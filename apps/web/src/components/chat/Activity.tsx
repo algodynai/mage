@@ -1,13 +1,13 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, Switch, Match, type JSX } from "solid-js";
-import { activityCallState, toolResultSummary, formatStepDuration, stepLabel, summarizeActivity, thoughtLabel, type ActivityCall } from "@mage/shared/activity-summary";
+import { activityCallState, toolResultSummary, formatStepDuration, stepLabel, summarizeActivity, thoughtLabel, activityLiveLabel, type ActivityStep } from "@mage/shared/activity-summary";
 import { normalizeToolName, toolTarget } from "@mage/shared/tool-labels";
 import { toolLabelTemplates } from "../../lib/tool-labels";
 import { Icon } from "../ui/Icon";
 import { ThreadWorking } from "./ThreadWorking";
 
-type ToolStep = ActivityCall & { type: "tool"; progress?: string };
-type ThoughtStep = { type: "thinking"; content: string; startedAt?: number; endedAt?: number; active?: boolean };
-export type ActivityStep = ToolStep | ThoughtStep;
+export type { ActivityStep } from "@mage/shared/activity-summary";
+type ToolStep = Extract<ActivityStep, { type: "tool" }>;
+type ThoughtStep = Extract<ActivityStep, { type: "thinking" }>;
 
 type ActivityProps = {
   steps: readonly ActivityStep[];
@@ -17,6 +17,7 @@ type ActivityProps = {
   failedWithoutReply?: boolean;
   pendingLabel?: string;
   liveGlyph?: () => JSX.Element;
+  defaultOpen?: boolean;
   openKey?: string;
   disclosures?: Map<string, boolean>;
 };
@@ -38,8 +39,10 @@ function remember(
   key: string,
   element: HTMLDetailsElement,
   opened: () => void,
+  defaultOpen: boolean,
 ) {
-  element.open = disclosures.get(key) ?? false;
+  element.open = disclosures.get(key) ?? defaultOpen;
+  if (defaultOpen && !disclosures.has(key)) disclosures.set(key, element.open);
   if (element.open) opened();
   element.addEventListener("toggle", () => {
     if (!element.isConnected) return;
@@ -102,7 +105,7 @@ function ToolWell(props: { step: ToolStep; failed: boolean }) {
 export function Activity(props: ActivityProps) {
   const disclosures = props.disclosures ?? new Map<string, boolean>();
   const bind = (key: string, element: HTMLDetailsElement, opened: () => void) =>
-    remember(disclosures, `${props.openKey ?? ""}/${key}`, element, opened);
+    remember(disclosures, `${props.openKey ?? ""}/${key}`, element, opened, key === "group" && !!props.defaultOpen);
   const [historyViewed, setHistoryViewed] = createSignal(false);
   const model = createMemo(() => summarizeActivity(props.steps.map((step) => step.type === "tool" ? step : undefined), props.stopped));
   const nova = () => props.liveGlyph?.() ?? <ThreadWorking decorative />;
@@ -121,19 +124,9 @@ export function Activity(props: ActivityProps) {
     onCleanup(() => clearInterval(timer));
   });
   const label = createMemo(() => {
-    if (props.running) {
-      const call = liveCall();
-      const thought = liveThought();
-      let activeLabel: string | undefined;
-      if (call) {
-        const original = [...model().attempts].find(([, attempts]) => attempts.includes(call))?.[0];
-        const peers = model().rows.find((row) => row.includes(call))?.filter((tool) => state(tool) === "running").length ?? 0;
-        activeLabel = original ? `Retrying ${statement(original)}` : statement(call) + (peers > 1 ? ` (${peers})` : "");
-      }
-      const text = call?.progress || activeLabel || props.pendingLabel ||
-        (thought && thoughtLabel(thought.content, { live: true })) || "Thinking";
-      return text.replace(/(?:…|\.{3})$/, "") + "…";
-    }
+    if (props.running) return activityLiveLabel(props.steps, props.pendingLabel, {
+      stopped: props.stopped, templates: toolLabelTemplates(),
+    });
     const elapsed = duration(props.steps);
     const { calls, retries, failed, steps } = model();
     if (!props.stopped && !calls && props.steps.length) return elapsed ? `Thought for ${elapsed}` : "Worked";
@@ -212,7 +205,7 @@ export function Activity(props: ActivityProps) {
       <span class="yp-activity__glyph">
         <Show when={props.running} fallback={<Marker summary nova={nova}
           state={props.stopped ? "stopped" : props.failedWithoutReply ? "failed" : "done"} />}>
-          <Show when={liveCall() || props.pendingLabel} fallback={<span class="yp-activity__pulse" aria-hidden="true" />}>{nova()}</Show>
+          <Show when={props.liveGlyph || liveCall() || props.pendingLabel} fallback={<span class="yp-activity__pulse" aria-hidden="true" />}>{nova()}</Show>
         </Show>
       </span>
       <span class="yp-activity__label" aria-live="polite">

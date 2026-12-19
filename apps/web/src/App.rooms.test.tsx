@@ -247,8 +247,8 @@ it("opens a working agent's run from Room and goes back", async () => {
       roomRuns: [{ agentId: "pilot", messageId: "r_7", runId: "run-1", startedBy: { id: "local", name: "Morgan" } }],
     });
     if (url === path + "/feed/messages/r_7") return Response.json(request);
-    if (url === path + "/agents/pilot/run") return Response.json({
-      runId: "run-1", items: [], live: { text: "", reasoning: ["Counting the pears"], toolCalls: [] },
+    if (url === path + "/agents/pilot/run?runId=run-1") return Response.json({
+      runId: "run-1", items: [], live: { text: "", reasoning: ["**Counting the pears**"], toolCalls: [] },
     });
   });
   dispose = render(() => <App />, root);
@@ -257,7 +257,7 @@ it("opens a working agent's run from Room and goes back", async () => {
   const roomPanel = within(await page.findByRole("complementary", { name: "Room" }));
   fireEvent.click(await roomPanel.findByRole("button", { name: "Pilot is working. Open the run" }));
   const run = within(await page.findByRole("complementary", { name: "Run" }));
-  expect(await run.findByText("Counting the pears")).toBeTruthy();
+  expect(await run.findByText("Counting the pears…")).toBeTruthy();
   fireEvent.click(run.getByRole("button", { name: "Back to room" }));
   expect(await page.findByRole("complementary", { name: "Room" })).toBeTruthy();
 });
@@ -271,8 +271,11 @@ it("tracks a mention through receipt, work, and reply and reads message sequence
       writes.push(JSON.parse(String(init.body)));
       return Response.json({ ok: true });
     }
-    if (url === path + "/agents/pilot/run") return Response.json({
-      runId: "run-1", items: [], live: { text: "", reasoning: ["Reading the ledger"], toolCalls: [] },
+    if (url === path + "/agents/pilot/run?runId=run-1") return Response.json({
+      runId: "run-1", items: [], live: { text: "", reasoning: [], toolCalls: [{
+        id: "read-ledger", name: "read", arguments: { path: "ledger.txt" }, status: "running",
+        label: "Reading the ledger", progress: "Checking page 3", isError: false,
+      }] },
     });
     if (url === path + "/feed/messages/r_8") return Response.json({
       id: "r_8", role: "assistant", timestamp: request.timestamp, text: "Ledger traced to the last receipt.", reasoning: [], toolCalls: [],
@@ -302,7 +305,7 @@ it("tracks a mention through receipt, work, and reply and reads message sequence
   socket()!.frame({ ...feed, type: "feed_delta", roomId: "orchard", seq: 2,
     roomRuns: [{ agentId: "pilot", messageId: "r_7", runId: "run-1", startedBy: { id: "local", name: "Morgan" } }],
     upsert: [{ ...request, mentions: [{ agentId: "pilot", state: "working" }] }] });
-  expect(await page.findByText("Reading the ledger")).toBeTruthy();
+  expect(await page.findByText("Checking page 3…")).toBeTruthy();
   expect(within(page.getByRole("button", { name: "@pilot, Working" })).getByRole("img", { name: "Nova" }).tagName).toBe("CANVAS");
   expect(page.getByRole("button", { name: "Stop" })).toBeTruthy();
   fireEvent.keyDown(page.getByRole("button", { name: "Open run" }), { key: "Escape" });
@@ -324,11 +327,16 @@ it("tracks a mention through receipt, work, and reply and reads message sequence
 });
 
 it("shows a CLI run's narration, reasoning and calls in arrival order and the final reply once", async () => {
+  setDetailLevel("full");
   const request = { id: "r_7", role: "user", sender: "Morgan", senderId: "local", timestamp: Date.now(), text: "@pilot check the beds" };
-  const call = (id: string, name: string, status: "running" | "done") => ({ id, name, arguments: {}, status, isError: false });
+  const call = (id: string, name: string, status: "running" | "done") => ({ id, name, arguments: {}, status, isError: false, ...(id === "b" ? { label: "Inspecting the soil" } : {}) });
   const final = "Water bed two.";
+  let replied = false;
   routes((url) => {
-    if (url === path + "/agents/pilot/run") return Response.json({
+    if (url === path + "/feed/messages/r_7") return Response.json({ ...request,
+      mentions: [{ agentId: "pilot", ...(replied ? { state: "replied", replyId: "r_8" } : { state: "working" }) }],
+    });
+    if (url === path + "/agents/pilot/run?runId=run-1") return Response.json({
       runId: "run-1", items: [], live: { text: "", reasoning: ["Soil may be dry."], toolCalls: [call("b", "probe_soil", "running"), call("a", "list_beds", "done")],
         parts: [
           { type: "text", text: "First I check the beds.", timestamp: 1 },
@@ -362,16 +370,37 @@ it("shows a CLI run's narration, reasoning and calls in arrival order and the fi
   pill.focus();
   fireEvent.pointerEnter(pill);
   fireEvent.click(await page.findByRole("button", { name: "Open run" }));
-  await page.findByRole("complementary", { name: "Run" });
-  const steps = () => [...root.querySelectorAll(".room-trace > *")].map((node) => node.textContent!.trim());
-  await waitFor(() => expect(steps().length).toBe(4));
-  expect(steps().map((text) => text.replace(/\s+/g, " "))).toEqual(["First I check the beds.", "list_beds", "ReasoningSoil may be dry.", "probe_soil"]);
+  const runPanel = await page.findByRole("complementary", { name: "Run" });
+  const panel = within(runPanel);
+  expect(await panel.findByRole("button", { name: "@pilot, Working" })).toBeTruthy();
+  const assertOrder = async (texts: string[]) => {
+    const nodes = await Promise.all(texts.map((text) => panel.findByText(text)));
+    nodes.slice(1).forEach((node, index) => {
+      expect(nodes[index].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  };
+  const history = ["First I check the beds.", "list_beds", "Soil may be dry", "probe_soil"];
+  await assertOrder(history);
+  fireEvent.click(activityDisclosure(runPanel, "Inspecting the soil…"));
+  panel.getByRole("button", { name: "@pilot, Working" }).focus();
+  fireEvent.click(await panel.findByRole("button", { name: "Open run" }));
+  await panel.findByText("Inspecting the soil…");
+  expect(activityDisclosure(runPanel, "Inspecting the soil…").parentElement).toHaveProperty("open", false);
+  replied = true;
   socket()!.frame({ ...feed, type: "feed_delta", roomId: "orchard", seq: 2,
     upsert: [{ ...request, mentions: [{ agentId: "pilot", state: "replied", replyId: "r_8" }] },
       { id: "r_8", role: "assistant", sender: "Pilot", timestamp: Date.now(), text: final, toolCallCount: 2 }] });
-  await waitFor(() => expect(steps()).toHaveLength(5));
-  expect(steps().map((text) => text.replace(/\s+/g, " "))).toEqual(["First I check the beds.", "list_beds", "ReasoningSoil may be dry.", "probe_soil", final]);
-  expect([...root.querySelectorAll(".room-trace *")].filter((node) => node.children.length === 0 && node.textContent === final)).toHaveLength(1);
+  expect(await panel.findByRole("button", { name: "@pilot, Replied" })).toBeTruthy();
+  await panel.findByText("Worked · 2 tool calls");
+  const settled = activityDisclosure(runPanel, "Worked · 2 tool calls");
+  expect(settled.parentElement).toHaveProperty("open", false);
+  fireEvent.click(settled);
+  await assertOrder([...history, final]);
+  expect(panel.getAllByText(final)).toHaveLength(1);
+  setDetailLevel("simple");
+  expect(panel.getByText("Worked · 2 steps")).toBeTruthy();
+  expect(panel.getByText("Inspecting the soil")).toBeTruthy();
+  expect(panel.queryByText("probe_soil")).toBeNull();
 });
 
 it("keeps an instruction draft after a failed save and allows cancel and retry", async () => {
@@ -434,6 +463,7 @@ it("opens the finished trace of a replied mention even when the feed has no tool
 });
 
 it("opens the run that produced each agent reply from its View run button", async () => {
+  setDetailLevel("full");
   const timestamp = Date.now();
   const items = [
     { id: "r_6", role: "user", sender: "Casey", senderId: "member", surface: "slack", timestamp, text: "The crates arrived." },
@@ -472,12 +502,20 @@ it("opens the run that produced each agent reply from its View run button", asyn
   expect(draft.value).toBe("@pilot ");
   expect(document.activeElement).toBe(draft);
   fireEvent.click(buttons[1]!);
-  const panel = within(await page.findByRole("complementary", { name: "Run" }));
-  expect(await panel.findByText("Counted the plum baskets.")).toBeTruthy();
+  const run = await page.findByRole("complementary", { name: "Run" });
+  const panel = within(run);
+  await panel.findByText("Nine plums.");
+  expect(panel.queryByText("Counted the plum baskets")).toBeNull();
+  fireEvent.click(activityDisclosure(run, "Worked"));
+  expect(await panel.findByText("Counted the plum baskets")).toBeTruthy();
   expect(panel.queryByRole("button", { name: "Back to room" })).toBeNull();
-  expect(panel.queryByText("Counted the pear crates.")).toBeNull();
+  expect(panel.queryByText("Counted the pear crates")).toBeNull();
   fireEvent.click(buttons[0]!);
-  expect(await within(await page.findByRole("complementary", { name: "Run" })).findByText("Counted the pear crates.")).toBeTruthy();
+  await panel.findByText("Forty pears.");
+  expect(panel.queryByText("Counted the pear crates")).toBeNull();
+  fireEvent.click(activityDisclosure(run, "Worked"));
+  expect(await panel.findByText("Counted the pear crates")).toBeTruthy();
+  setDetailLevel("simple");
 });
 
 it("shows View run on replies loaded earlier, and only on replies linked to a request", async () => {
@@ -1028,7 +1066,7 @@ it("keeps the question and the offline Stop error visible in a borrowed agent's 
     if (url === path) return Response.json({ ...room, agents: [{ id: agentId, name: "Iris", borrowed: true }] });
     if (url.startsWith(path + "/feed?")) return Response.json({ ...feed, items: [request], roomRuns: [run] });
     if (url === path + "/feed/messages/r_7") return Response.json(request);
-    if (url === path + "/agents/iris%40ridge/run") return Response.json({ runId: run.runId, items: [], live: null });
+    if (url === path + "/agents/iris%40ridge/run?runId=" + run.runId) return Response.json({ runId: run.runId, items: [], live: null });
     if (url === path + "/agents/iris%40ridge/stop") return Response.json({ error: "Agent's gateway is offline" }, { status: 409 });
   });
   dispose = render(() => <App />, root);
@@ -1327,4 +1365,30 @@ it("shows a room tool result in Full and follows a live change to Simple", async
   } finally {
     setDetailLevel("simple");
   }
+});
+
+it("reopens a stopped run from its ended mention on a fresh room load", async () => {
+  const request = { id: "r_7", role: "user", sender: "Morgan", timestamp: Date.now(), text: "@pilot check the ledger",
+    mentions: [{ agentId: "pilot", state: "ended", runId: "7-2" }] };
+  routes((url) => {
+    if (url.startsWith(path + "/feed?")) return Response.json({ ...feed, items: [request] });
+    if (url === path + "/feed/messages/r_7") return Response.json(request);
+    if (url === path + "/agents/pilot/run?runId=7-2") return Response.json({
+      runId: "7-2", stopped: true, live: null,
+      items: [{ reasoning: [], toolCalls: [{ id: "ledger", name: "read_ledger", status: "done", isError: false }] }],
+    });
+  });
+  setDetailLevel("full");
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  (await page.findByRole("button", { name: "@pilot, Ended" })).focus();
+  fireEvent.click(await page.findByRole("button", { name: "Open run" }));
+  const run = await page.findByRole("complementary", { name: "Run" });
+  const panel = within(run);
+  await panel.findByText("Run ended.");
+  expect(panel.queryByRole("button", { name: "Stop" })).toBeNull();
+  const summary = activityDisclosure(run, "Stopped · 1 tool call");
+  expect(panel.queryByText("read_ledger")).toBeNull();
+  fireEvent.click(summary);
+  expect(panel.getByText("read_ledger")).toBeTruthy();
 });

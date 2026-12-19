@@ -148,8 +148,8 @@ export const markRoomRead = (room: RoomRef, seq: number) =>
   roomRequest<{ ok: true }>(roomPath(room, "/read"), json("PUT", { seq }));
 export const postRoomMessage = (room: RoomScope, clientSendId: string, message: string, attachments?: { fileId: string }[]) =>
   roomRequest<{ id: string; seq: number; duplicate: boolean }>(scopedPath(room, "/messages"), json("POST", { clientSendId, message, attachments }));
-export const fetchRoomRun = (room: RoomScope, agentId: string, signal: AbortSignal) =>
-  roomRequest<RoomRunTrace>(scopedPath(room, `/agents/${encodeURIComponent(roomAgentWireId(agentId, room.gateway))}/run`), { signal });
+export const fetchRoomRun = (room: RoomScope, agentId: string, runId: string, signal: AbortSignal) =>
+  roomRequest<RoomRunTrace>(scopedPath(room, `/agents/${encodeURIComponent(roomAgentWireId(agentId, room.gateway))}/run?runId=${encodeURIComponent(runId)}`), { signal });
 export const stopRoomRun = (room: RoomScope, agentId: string, runId: string) =>
   roomRequest<{ status: "stopped" | "already_finished" }>(
     scopedPath(room, `/agents/${encodeURIComponent(roomAgentWireId(agentId, room.gateway))}/stop`), json("POST", { runId }),

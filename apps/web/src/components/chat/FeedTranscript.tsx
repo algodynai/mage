@@ -138,7 +138,7 @@ function feedToolRow(call: FeedToolCall, timestamp: number): ToolRow {
   return { id: call.id, name: call.name, arguments: call.arguments, result: toolResult(call, call.endedAt ?? timestamp) };
 }
 
-function markActive(items: ActivityStep[], running: boolean): ActivityStep[] {
+export function markActive(items: ActivityStep[], running: boolean): ActivityStep[] {
   const last = items.at(-1);
   return running && last?.type === "thinking" && last.endedAt === undefined
     ? [...items.slice(0, -1), { ...last, active: true }] : items;
@@ -248,7 +248,7 @@ function FeedActivity(props: TranscriptProps & ActivityContext & {
 }
 
 type TextPart = { type: "text"; text: string; timestamp?: number; liveTimestamp?: number };
-type AnswerPart = Exclude<FeedPart, { type: "text" }> | TextPart;
+export type AnswerPart = Exclude<FeedPart, { type: "text" }> | TextPart;
 type AnswerRow = TextPart | { type: "app"; row: ToolRow } | { type: "activity"; items: ActivityStep[] };
 
 function orderedAnswerParts(item: Assistant, detail: FeedDetail, live: FeedLive | undefined, previous?: AnswerPart[]): AnswerPart[] | undefined {
@@ -382,6 +382,40 @@ function settledFinal(parts: AnswerPart[], stored: string): AnswerPart[] {
   return parts.map((part, index) => index === parts.length - 1 ? { type: "text", text: rest } : part);
 }
 
+export function lastActivityFailed(parts: AnswerPart[]) {
+  const calls = new Set(parts.flatMap((part) => part.type === "tool" ? [part.call.id] : []));
+  const last = parts.findLast((part) => part.type === "thinking" || (part.type === "tool" &&
+    (!part.call.parentToolCallId || !calls.has(part.call.parentToolCallId))));
+  return last?.type === "tool" && activityCallState(last.call) === "failed";
+}
+
+export function feedActivityRows(parts: AnswerPart[], options: { timestamp: number; pendingLabel?: string; showApps: boolean }): AnswerRow[] {
+  const rows: AnswerRow[] = [];
+  const append = (item: ActivityStep) => {
+    const last = rows.at(-1);
+    if (last?.type === "activity") last.items.push(item);
+    else rows.push({ type: "activity", items: [item] });
+  };
+  const nestedApps: Extract<AnswerRow, { type: "app" }>[] = [];
+  for (const part of parts) {
+    if (part.type !== "tool" || !part.call.parentToolCallId) rows.push(...nestedApps.splice(0));
+    if (part.type === "text") {
+      if (part.text) rows.push(part);
+    } else if (part.type === "thinking") {
+      append(thinkingStep(part));
+    } else {
+      const app = options.showApps ? feedToolRow(part.call, options.timestamp) : undefined;
+      if (!app?.result?.view || part.call.parentToolCallId) append(feedToolStep(part.call));
+      if (app?.result?.view) (part.call.parentToolCallId ? nestedApps : rows).push({ type: "app", row: app });
+    }
+  }
+  rows.push(...nestedApps);
+  if (options.pendingLabel && rows.at(-1)?.type !== "activity") {
+    rows.push({ type: "activity", items: [] });
+  }
+  return rows;
+}
+
 function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
   parts: AnswerPart[];
   timestamp: number;
@@ -389,32 +423,9 @@ function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
   renderText: (part: Accessor<TextPart>, last: Accessor<boolean>) => JSX.Element;
   renderFooter: () => JSX.Element;
 }) {
-  const rows = createMemo(() => {
-    const rows: AnswerRow[] = [];
-    const append = (item: ActivityStep) => {
-      const last = rows.at(-1);
-      if (last?.type === "activity") last.items.push(item);
-      else rows.push({ type: "activity", items: [item] });
-    };
-    const nestedApps: Extract<AnswerRow, { type: "app" }>[] = [];
-    for (const part of props.parts) {
-      if (part.type !== "tool" || !part.call.parentToolCallId) rows.push(...nestedApps.splice(0));
-      if (part.type === "text") {
-        if (part.text) rows.push(part);
-      } else if (part.type === "thinking") {
-        append(thinkingStep(part));
-      } else {
-        const row = feedToolRow(part.call, props.timestamp);
-        if (!row.result?.view || part.call.parentToolCallId) append(feedToolStep(part.call));
-        if (row.result?.view) (part.call.parentToolCallId ? nestedApps : rows).push({ type: "app", row });
-      }
-    }
-    rows.push(...nestedApps);
-    if (props.running && props.pendingLabel && rows.at(-1)?.type !== "activity") {
-      rows.push({ type: "activity", items: [] });
-    }
-    return rows;
-  });
+  const rows = createMemo(() => feedActivityRows(props.parts, {
+    timestamp: props.timestamp, pendingLabel: props.running ? props.pendingLabel : undefined, showApps: true,
+  }));
   const lastText = createMemo(() => rows().findLastIndex((row) => row.type === "text"));
   return <>
     <Index each={rows()}>{(row, index) => {
@@ -915,12 +926,8 @@ export function FeedTranscript(props: TranscriptProps & {
       });
       const failedWithoutReply = () => {
         if (!settled() || assistant()?.stopped || (finalText()?.trim() && !silent())) return false;
-        const parts = orderedAnswer()?.parts;
-        const calls = parts?.flatMap((part) => part.type === "tool" ? [part.call] : []) ?? detail()?.toolCalls ?? [];
-        const topLevel = (call: FeedToolCall) => !call.parentToolCallId || !calls.some((parent) => parent.id === call.parentToolCallId);
-        const lastPart = parts?.findLast((part) => part.type === "thinking" || (part.type === "tool" && topLevel(part.call)));
-        const last = lastPart?.type === "tool" ? lastPart.call : parts ? undefined : calls.findLast(topLevel);
-        return !!last && activityCallState(last) === "failed";
+        return lastActivityFailed(orderedAnswer()?.parts ??
+          detail()?.toolCalls.map((call) => ({ type: "tool", call })) ?? []);
       };
       const flatLive = () => {
         const current = activity();

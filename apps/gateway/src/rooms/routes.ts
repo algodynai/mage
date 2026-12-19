@@ -353,7 +353,7 @@ export function createRoomRoutes(deps: {
   }
 
   async function runOf(c: Context, rooms: RoomStore, room: RoomSummary, userId: string, threadId?: string) {
-    const run = await deps.getDurableWeb(c).roomRun(room.id, c.req.param("agentId") ?? "", threadId);
+    const run = await deps.getDurableWeb(c).roomRun(room.id, c.req.param("agentId") ?? "", threadId, c.req.query("runId"));
     return run && rooms.mayAccess(room.id, userId) ? c.json(run) : notFound(c);
   }
 

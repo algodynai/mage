@@ -28,7 +28,7 @@ const hostedRoom = z.object({
 type HostedRoom = z.infer<typeof hostedRoom>;
 const threadUnavailable = () => new Error("Linked room thread is unavailable");
 
-const ref = z.object({ conversationId: seq, answerId: seq, toolCalls: seq.optional() });
+const ref = z.object({ conversationId: seq, answerId: seq, toolCalls: seq.optional(), hasTrace: z.literal(true).optional() });
 const completion = z.object({
   label: z.string(), status: z.enum(["done", "error", "interrupted"]), durationMs: z.number().int().nonnegative(),
 });

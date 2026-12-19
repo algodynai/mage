@@ -102,7 +102,7 @@ function scopeOf(threadId?: string) {
 function projectedLog({ log, mentions, key }: typeof ROOM_SCOPE | typeof THREAD_SCOPE) {
   return `
   SELECT ${log}.*,
-    (SELECT json_group_array(json_object('agentId', agentId, 'state', state, 'replyId', replyId))
+    (SELECT json_group_array(json_object('agentId', agentId, 'state', state, 'replyId', replyId, 'runId', runId))
      FROM ${mentions} WHERE ${key} = ${log}.${key} AND messageId = ${log}.id) AS mentionStates,
     (SELECT json_group_array(messageId ORDER BY source.seq)
      FROM ${mentions} JOIN ${log} AS source ON source.${key} = ${mentions}.${key} AND source.id = messageId
@@ -125,7 +125,7 @@ function decode({ mentions, ref, mentionStates, replyTo, completion, attachments
   const states = mentionStates ? JSON.parse(mentionStates) as RoomMention[] : undefined;
   return {
     ...row, ...(attachments && { attachments: JSON.parse(attachments) }), ...(completion && { completion: JSON.parse(completion) }), mentions: JSON.parse(mentions), ref: ref === null ? null : JSON.parse(ref),
-    mentionStates: states?.map(({ agentId, state, replyId }) => ({ agentId, state, ...(replyId && { replyId }) })),
+    mentionStates: states?.map(({ agentId, state, replyId, runId }) => ({ agentId, state, ...(replyId && { replyId }), ...(state === "ended" && runId && { runId }) })),
     replyTo: replyTo ? JSON.parse(replyTo) : undefined,
   };
 }
@@ -144,6 +144,10 @@ function migrate(db: Database.Database) {
       const columns = db.pragma(`table_info(${log})`) as { name: string }[];
       if (!columns.some(({ name }) => name === "completion")) db.exec(`ALTER TABLE ${log} ADD COLUMN completion TEXT`);
       if (!columns.some(({ name }) => name === "attachments")) db.exec(`ALTER TABLE ${log} ADD COLUMN attachments TEXT`);
+    }
+    for (const mentions of ["room_mentions", "room_thread_mentions"]) {
+      const columns = db.pragma(`table_info(${mentions})`) as { name: string }[];
+      if (!columns.some(({ name }) => name === "runId")) db.exec(`ALTER TABLE ${mentions} ADD COLUMN runId TEXT`);
     }
     const memberColumns = db.pragma("table_info(room_members)") as { name: string }[];
     if (!memberColumns.some(({ name }) => name === "mode")) {
@@ -1221,13 +1225,13 @@ export class RoomStore {
     }).immediate();
   }
 
-  updateSubmissionMentions(roomId: string, agentId: string, submissionId: number, state: "working" | "ended", threadId?: string) {
+  updateSubmissionMentions(roomId: string, agentId: string, submissionId: number, state: "working" | "ended", threadId?: string, runId?: string) {
     const { mentions, key } = scopeOf(threadId);
     const changed = this.open().prepare(`
-      UPDATE ${mentions} SET state = @state WHERE ${key} = @scope AND agentId = @agentId
+      UPDATE ${mentions} SET state = @state, runId = @runId WHERE ${key} = @scope AND agentId = @agentId
       AND submissionId = @submissionId AND (state = 'received' OR (@state = 'ended' AND state = 'working'))
       RETURNING messageId
-    `).pluck().all({ scope: threadId ?? roomId, agentId, submissionId, state }) as string[];
+    `).pluck().all({ scope: threadId ?? roomId, agentId, submissionId, state, runId: runId ?? null }) as string[];
     if (changed.length) this.emit({ type: "agentStatus", roomId, ...(threadId !== undefined && { threadId }), agentId, messageIds: changed });
   }
 

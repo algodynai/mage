@@ -312,7 +312,9 @@ export class DurableHost {
       answer: async (conversation, id) => {
         const answer = await this.publicAnswer(conversation, id);
         if (!answer?.text) return answer;
-        return { ...answer, toolCalls: (await this.feed.answerDetail(conversation, id))?.toolCalls.length };
+        const detail = await this.feed.answerDetail(conversation, id);
+        return { ...answer, toolCalls: detail?.toolCalls.length,
+          ...((detail?.reasoning.length || detail?.toolCalls.length) && { hasTrace: true as const }) };
       },
       failure: (conversation, id, result) => this.recordFailure(conversation, id, result),
       enqueue: (tx, conversationId, id, routes) => this.deliveries.enqueue(tx, conversationId, id, routes, this.now()),
@@ -542,15 +544,15 @@ export class DurableHost {
   async roomDetail(roomId: string, ref: { conversationId: number; answerId: number }, threadId?: string) {
     const conversation = await this.rooms?.conversationFor(roomId, threadId);
     if (!conversation || conversation.id !== ref.conversationId) return;
-    const detail = await this.feed.roomAnswerDetail(conversation, ref.answerId as EntryId);
+    const detail = await this.feed.answerDetail(conversation, ref.answerId as EntryId);
     // Removal or a config change can occur while the transcript is read.
     if (this.rooms?.mayRun(conversation.id)) return detail;
   }
 
-  async roomRun(roomId: string, threadId?: string) {
+  async roomRun(roomId: string, threadId?: string, runId?: string) {
     const conversation = await this.rooms?.conversationFor(roomId, threadId);
     if (!conversation) return;
-    const run = await this.feed.roomRun(conversation);
+    const run = await this.feed.roomRun(conversation, runId);
     if (this.rooms?.mayRun(conversation.id)) return run;
   }
 

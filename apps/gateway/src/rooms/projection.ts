@@ -17,7 +17,7 @@ export type RoomMessage = {
   authorKind?: "user" | "agent" | "digest" | "subagent";
   completion?: SubagentCompletion;
   agentId?: string | null;
-  ref?: { conversationId: number; answerId: number; toolCalls?: number } | null;
+  ref?: { conversationId: number; answerId: number; toolCalls?: number; hasTrace?: true } | null;
   mentions?: string[];
   mentionStates?: RoomMention[];
   replyTo?: string[];
@@ -29,7 +29,9 @@ export function projectRoomMessage(row: RoomMessage): FeedItem {
     return { id, role: "event", kind: "subagent-completion", text, timestamp, ...row.completion };
   }
   if (row.authorKind === "agent") {
-    return { id, role: "assistant", text, timestamp, sender: row.authorName, toolCallCount: row.ref?.toolCalls ?? 0,
+    const toolCallCount = row.ref?.toolCalls ?? 0;
+    return { id, role: "assistant", text, timestamp, sender: row.authorName, toolCallCount,
+      ...((row.ref?.hasTrace || toolCallCount > 0) && { hasTrace: true }),
       ...(row.replyTo?.length && { replyTo: row.replyTo }) };
   }
   if (row.authorKind === "digest") {

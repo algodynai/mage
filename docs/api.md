@@ -856,7 +856,7 @@ available independently of the Durable mode preference.
 | `POST /api/rooms/:roomId/agents` | `{ agentId }` | `{ ok: true }` |
 | `DELETE /api/rooms/:roomId/agents/:agentId` | | `{ ok: true }` |
 | `POST /api/rooms/:roomId/agents/:agentId/stop` | Optional `{ runId }` | `{ status: "stopped" \| "already_finished" }` |
-| `GET /api/rooms/:roomId/agents/:agentId/run` | | `{ runId, items, live }` |
+| `GET /api/rooms/:roomId/agents/:agentId/run` | Optional `runId` query parameter | `{ runId, items, live, stopped? }` |
 | `GET /api/rooms/:roomId/channels` | | `{ items: ChannelBinding[] }` |
 | `PUT /api/rooms/:roomId/channels` | `{ surface, workspace, channelId }` | `ChannelBinding` |
 | `DELETE /api/rooms/:roomId/channels/:bindingId` | | `{ ok: true }` |
@@ -872,7 +872,7 @@ available independently of the Durable mode preference.
 | `POST /api/rooms/:roomId/threads/:threadId/close` | `{ generation }` | Thread description |
 | `POST /api/rooms/:roomId/threads/:threadId/reopen` | | Thread description |
 | `POST /api/rooms/:roomId/threads/:threadId/agents/:agentId/stop` | Optional `{ runId }` | `{ status: "stopped" \| "already_finished" }` |
-| `GET /api/rooms/:roomId/threads/:threadId/agents/:agentId/run` | | `{ runId, items, live }` |
+| `GET /api/rooms/:roomId/threads/:threadId/agents/:agentId/run` | Optional `runId` query parameter | `{ runId, items, live, stopped? }` |
 | `DELETE /api/rooms/:roomId/threads/:threadId/messages/:messageId/mentions/:agentId` | | `{ ok: true }` |
 
 Lists include owned rooms, explicit shares and general-access rooms. The room
@@ -969,23 +969,33 @@ The mention author or room owner can cancel a `received` mention. The message
 stays in room context. Cancelling an admitted queued batch ends all its mentions.
 A working or terminal mention returns 409. An absent mention returns 404.
 
-Any member can inspect the working run via `GET .../run`. Its `items` contain
-the finished assistant rounds and their public reasoning, tool calls and
-results. `live` contains the current round as `FeedLive`. The route returns
-404 after the run ends.
+Any member can inspect the working run in a room or thread via `GET .../run`.
+Omit `runId` or use the active run ID for finished assistant rounds in `items`
+and the current round in `live`. Each round includes public reasoning, tool calls,
+and ordered `parts`.
+
+For a stopped local run, use `GET .../run?runId=<runId>` with the ID from the
+ended mention. The response is `{ runId, items, live: null, stopped: true }`.
+The partial trace survives gateway restart. Completed calls retain their results
+and calls cut by Stop have `status: "error"`, `isError: true` and `stopped: true`
+with no result or end time. Stopping a run adds no room message. The endpoint
+returns 404 for an inaccessible room, an unknown or mismatched run ID, a run
+that already replied, or an omitted ID when no run is active.
 
 Feed windows are ordered by increasing sequence. The default limit is 50 and the
 allowed range is 1–200. Supply at most one of `before`, `after`, or `around`
 with an `r_<seq>` anchor. A missing anchor or detail ID returns 404. All items
 have `id`, `text`, and `timestamp` (Unix milliseconds). Member messages have
 `role: "user"`, the display name in `sender`, the author ID in `senderId`, and
-`surface: "web"`. An item can include `mentions: [{ agentId, state, replyId? }]`.
+`surface: "web"`. An item can include `mentions: [{ agentId, state, replyId?, runId? }]`.
 `received` means queued or waiting for delivery. `working` means placed in a run.
 `replied` includes the public answer ID. `ended` covers stop, failure, cancellation
-and agent removal. Public agent answers appear once with `role: "assistant"`,
+and agent removal. An ended mention for a stopped local run includes its `runId`.
+Public agent answers appear once with `role: "assistant"`,
 the agent name in `sender`, `toolCallCount` (the answer's tool calls, 0 for
-answers stored before it was recorded), and optional `replyTo` with
-the IDs of mention messages they answer. Thread digests have `role: "user"` and
+answers stored before it was recorded), optional `hasTrace: true` when public thinking
+or tools are advertised, and optional `replyTo` with the IDs of mention messages
+they answer. The trace flag also applies in thread feeds and to linked agent rows. Thread digests have `role: "user"` and
 `sender: "Thread digest"`. Window `live` is null. The room-only `roomRuns`
 array contains `{ agentId, messageId, runId, startedBy: { id, name } }` for each working agent.
 `messageId` is the `r_<seq>` ID of the first mention in that run's inputs.
@@ -993,7 +1003,10 @@ The array is empty when the room has no active runs. `roomQueued` contains
 `{ agentId, messageId }` for every received mention across the entire room.
 
 Agent message detail keeps the room message ID, timestamp, and text, and includes
-the answer's public `reasoning` and `toolCalls`, including public results. A placed
+the answer's public `reasoning`, `toolCalls` with public results, and ordered
+`parts` for thinking, text and tools. Thinking parts in detail and run responses
+include `startedAt` and `endedAt` in Unix milliseconds when those times were
+recorded. A placed
 steer begins a new answer group, matching the Main feed. Member messages,
 thread digests, and answers whose Durable trace is unavailable return empty
 trace arrays.

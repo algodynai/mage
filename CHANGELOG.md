@@ -10,6 +10,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Added
+- Room and thread APIs retain stopped run traces after restart, preserve ordered thought timing, and flag replies with public thinking or tools. ([ALG-1102](https://linear.app/algodyn/issue/ALG-1102))
+
 - Durable Activity keeps thought times, nested Code Mode calls, and stopped CLI tool history after reload, and identifies answers with thought-only traces. ([ALG-1065](https://linear.app/algodyn/issue/ALG-1065))
 
 - Durable feeds include agent-written tool activity labels and live extension progress. ([ALG-1062](https://linear.app/algodyn/issue/ALG-1062))

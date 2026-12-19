@@ -639,7 +639,7 @@ it("returns ordered answer parts with each round's own timestamp and visible cal
   const roomRounds = projectRunRounds(records);
   expect(roomRounds).toHaveLength(3);
   expect(roomRounds[0]).toMatchObject({ text: "I’ll check the garden.", toolCalls: [{ id: "garden", status: "done" }] });
-  expect(roomRounds[0]).not.toHaveProperty("parts");
+  expect(roomRounds[0]?.parts?.[0]).toEqual({ type: "thinking", thinking: "Look outside." });
 });
 
 it("lists every user attachment next to the unchanged text, with fileId only when stored", () => {

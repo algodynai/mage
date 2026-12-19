@@ -326,12 +326,15 @@ export class DurableWeb {
     if (durableAgentEligible(agent)) return (await this.host(agent)).roomDetail(roomId, ref, threadId);
   }
 
-  async roomRun(roomId: string, agentId: string, threadId?: string): Promise<RoomRunTrace | undefined> {
+  async roomRun(roomId: string, agentId: string, threadId?: string, runId?: string): Promise<RoomRunTrace | undefined> {
     const membership = this.rooms?.membership(roomId, agentId);
-    if (membership?.peer) return this.rooms?.linked?.command(membership, { op: "room_run", threadId });
+    if (membership?.peer) {
+      const trace = await this.rooms?.linked?.command<RoomRunTrace | undefined>(membership, { op: "room_run", threadId });
+      return runId === undefined || trace?.runId === runId ? trace : undefined;
+    }
     if (!membership || membership.peer || this.closing || this.suspendedAgents.has(agentId)) return;
     const agent = getAgent(agentId);
-    if (durableAgentEligible(agent)) return (await this.host(agent)).roomRun(roomId, threadId);
+    if (durableAgentEligible(agent)) return (await this.host(agent)).roomRun(roomId, threadId, runId);
   }
 
   async stopRoom(roomId: string, agentId: string, userId: string, runId?: string, threadId?: string): Promise<DurableStopResult | { forbidden: true } | undefined> {

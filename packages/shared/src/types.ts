@@ -2885,11 +2885,12 @@ export type FeedHit = Pick<FeedMessage, "id" | "timestamp"> & { role: "user" | "
 export type FeedLive = Pick<FeedDetail, "text" | "reasoning" | "toolCalls"> & { runId?: string; plan?: TurnPlan; activity?: string; /** Thinking, text and calls in the order they happened. */ parts?: FeedPart[] };
 
 export type RoomRunStatus = { agentId: string; messageId: string; runId: string; startedBy: { id: string; name: string } };
-export type RoomMention = { agentId: string; state: "received" | "working" | "replied" | "ended"; replyId?: string };
+export type RoomMention = { agentId: string; state: "received" | "working" | "replied" | "ended"; replyId?: string; runId?: string };
 export type RoomRunTrace = {
   runId: string;
   items: (FeedDetail & { role: "assistant"; toolCallCount: number })[];
-  live: FeedLive;
+  live: FeedLive | null;
+  stopped?: true;
 };
 
 export type FeedWindow = {

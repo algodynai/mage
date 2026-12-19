@@ -12,9 +12,9 @@ import type { MaintenancePause } from "../durable-mode/maintenance.js";
 import { logError } from "../logging.js";
 import { roomHandoffTranscript, roomInput, roomRenewalTranscript } from "../rooms/context.js";
 import type { AgentRoomAuthor, RoomMembership, RoomStore, RoomThreadSource } from "../rooms/store.js";
-import { continueStoppedRun, observeFeed, runIdFor } from "./feed.js";
+import { continueStoppedRun, observeFeed, runIdFor, runPositionFor } from "./feed.js";
 import type { RoomDeliveryRoute } from "./delivery.js";
-import { InputEntry, RoomInput } from "./state.js";
+import { InputEntry, RoomInput, StoppedRoomRuns } from "./state.js";
 import { RuntimeDoc } from "./runtime.js";
 import { roomHistoryIds, type ReadableConversation } from "./session-history.js";
 
@@ -35,7 +35,7 @@ const RoomProgress = defineDoc<{
   mirror?: string;
   delivered: number;
   published: EntryId | null;
-  pending: { id: SubmissionId; mentioned: boolean; mentionIds?: string[]; report?: RoomReport; cardRefused?: true }[];
+  pending: { id: SubmissionId; mentioned: boolean; mentionIds?: string[]; stoppedRunId?: string; report?: RoomReport; cardRefused?: true }[];
   continuation?: { first: EntryId; afterTask: number; messageId: string };
 }>({
   kind: "yoplai.room-progress",
@@ -90,7 +90,7 @@ type RoomHost = {
   mutate<T>(id: ConversationId, action: () => Promise<T>): Promise<T>;
   configure(conversation: Conversation, useStoredInstructions?: boolean): Promise<(tx: Tx) => Promise<void>>;
   restore(conversation: Conversation, mirror: boolean): Promise<void>;
-  answer(conversation: Conversation, id: EntryId): Promise<{ text: string; toolCalls?: number } | undefined>;
+  answer(conversation: Conversation, id: EntryId): Promise<{ text: string; toolCalls?: number; hasTrace?: true } | undefined>;
   failure(conversation: Conversation, id: SubmissionId, result: Extract<SettledSubmissionRecord, { status: "unanswered" }>): Promise<unknown>;
   enqueue(tx: Tx, conversationId: ConversationId, id: SubmissionId, routes: RoomDeliveryRoute[]): Promise<void>;
   beforeFanout?(scope: Omit<RoomDelivery, "lastSeq">, signal: AbortSignal): void | Promise<void>;
@@ -296,6 +296,7 @@ export class RoomConversations {
         // between the read and abort. Only retry while the public ID matches.
         if (await this.harness.abortTask(run.taskId, context) === "marked") {
           await this.harness.waitForTask(run.taskId, context);
+          await this.recordStoppedRun(conversation, run);
           break;
         }
       }
@@ -306,6 +307,27 @@ export class RoomConversations {
       }
       return { status: "stopped" };
     });
+  }
+
+  private async recordStoppedRun(conversation: Conversation, run: NonNullable<LiveState["run"]>) {
+    const { id } = conversation;
+    // The room work lane keeps publication and continuation behind this commit.
+    await conversation.commit(async (tx) => {
+      const { runFailure } = await tx.doc(LiveDoc, id);
+      if (runFailure?.reason !== "aborted" || runFailure.taskId !== run.taskId) return;
+      const through = await tx.latestEntryId(id);
+      if (through === undefined) return;
+      const position = await runPositionFor(this.harness, conversation, run, tx);
+      if (!position) return;
+      const { first, runId, afterTask } = position;
+      const { runs } = await tx.doc(StoppedRoomRuns, id);
+      runs[runId] = { first, through, ...(afterTask !== undefined && { afterTask }) };
+      const inputs = new Set(runFailure.inputs);
+      const progress = await tx.doc(RoomProgress, id);
+      for (const item of progress.pending) {
+        if (inputs.has(item.id)) item.stoppedRunId = runId;
+      }
+    }, context);
   }
 
   async cancelMention(roomId: string, agentId: string, messageId: string, userId: string, threadId?: string) {
@@ -900,13 +922,13 @@ export class RoomConversations {
   private async publishSettlements(room: RoomIdentity, conversation: Conversation) {
     const progress = await this.harness.snapshot(RoomProgress, room.id, context);
     if (!progress?.pending.length) return;
-    const records = await conversation.commit((tx) => Promise.all(progress.pending.map(async ({ id, mentionIds = [], report, cardRefused }) =>
-      ({ record: await tx.submission(id), mentionIds, report, cardRefused }))), context);
+    const records = await conversation.commit((tx) => Promise.all(progress.pending.map(async ({ id, mentionIds = [], stoppedRunId, report, cardRefused }) =>
+      ({ record: await tx.submission(id), mentionIds, stoppedRunId, report, cardRefused }))), context);
     const finished = new Set<SubmissionId>();
     const answers = new Map<EntryId, { submissions: SubmissionId[]; mentionIds: string[]; reports: { id: SubmissionId; report: RoomReport; cardRefused?: true }[] }>();
     let published = progress.published;
     try {
-      for (const { record, mentionIds, report, cardRefused } of records) {
+      for (const { record, mentionIds, stoppedRunId, report, cardRefused } of records) {
         if (!record || !this.current(room) || this.shutdown.signal.aborted) return;
         this.store.linkMentions(room.roomId, this.agentId, record.id, mentionIds, room.threadId);
         if (record.status === "queued" || record.status === "placed") {
@@ -916,7 +938,7 @@ export class RoomConversations {
         }
         if (record.status === "unanswered") {
           if (report) await this.publishReportCard(room, conversation, { id: record.id, report, cardRefused });
-          this.store.updateSubmissionMentions(room.roomId, this.agentId, record.id, "ended", room.threadId);
+          this.store.updateSubmissionMentions(room.roomId, this.agentId, record.id, "ended", room.threadId, record.reason === "aborted" ? stoppedRunId : undefined);
           if (record.reason !== "aborted") await this.host.failure(conversation, record.id, record);
           finished.add(record.id);
           continue;
@@ -941,7 +963,8 @@ export class RoomConversations {
         }
         if (answer?.text) {
           const producer = `agent:${this.agentId}:${room.id}:${answerId}`;
-          const ref = { conversationId: room.id, answerId, ...(answer.toolCalls && { toolCalls: answer.toolCalls }) };
+          const ref = { conversationId: room.id, answerId, ...(answer.toolCalls && { toolCalls: answer.toolCalls }),
+            ...(answer.hasTrace && { hasTrace: answer.hasTrace }) };
           if (reportOnly) {
             if (cardsAccepted) await this.appendReportRow(room, reports.map(({ report }) => report), producer, answer.text, { kind: "agent", agentId: this.agentId, ref, report: true });
           } else {

@@ -1086,3 +1086,156 @@ it("lets members inspect completed public rounds and the current step of a room 
     await gateway.close();
   }
 });
+it("preserves native room thought order and recorded times across live rounds, detail and restart", async () => {
+  const first = latch();
+  const second = latch();
+  const cut = latch();
+  const extension = defineExtension({
+    name: "room-timing",
+    tools: [defineTool({
+      name: "check_bed", description: "Check the moisture of a bed.",
+      parameters: { type: "object", properties: { bed: { type: "string" } } },
+      async execute(args, _api, context) {
+        const { bed } = args as { bed: string };
+        const release = bed === "north" ? first : bed === "south" ? second : cut;
+        await Promise.race([release.promise, untilAbort(context.abortSignal)]);
+        return { output: [{ type: "text", text: "Moist." }] };
+      },
+    })],
+  });
+  const gateway = await startDurableTestGateway({
+    fixture: { extension }, tokensPerSecond: 100, fauxTokenSize: { min: 1, max: 1 },
+  });
+  try {
+    const room = await roomFor(gateway, "local");
+    await post(gateway, "local", room.path + "/agents", { agentId: "pilot" });
+    const tracePath = room.path + "/agents/pilot/run";
+    const readRun = async () => {
+      const response = await gateway.request("local", tracePath);
+      expect(response.status).toBe(200);
+      return response.json() as Promise<import("@mage/shared").RoomRunTrace>;
+    };
+    const script = () => gateway.script(
+      [{ thinking: "The north bed dries first." }, "Checking north.", { tool: "check_bed", id: "north", args: { bed: "north" } }],
+      [{ thinking: "The south bed is shaded." }, "Checking south.", { tool: "check_bed", id: "south", args: { bed: "south" } }],
+      "Both beds are moist.",
+    );
+    script();
+    await say(gateway, "local", room.path, "timed-beds", "@pilot Check both beds");
+    const observed = await vi.waitFor(async () => {
+      const run = await readRun();
+      expect(run.live?.toolCalls).toMatchObject([{ id: "north", status: "running" }]);
+      return run;
+    }, { timeout: 5000 });
+    expect(observed.live?.parts).toEqual([
+      { type: "thinking", thinking: "The north bed dries first.", startedAt: expect.any(Number), endedAt: expect.any(Number) },
+      { type: "text", text: "Checking north.", timestamp: expect.any(Number) },
+      { type: "tool", call: expect.objectContaining({ id: "north", status: "running" }) },
+    ]);
+    const thought = observed.live?.parts?.[0];
+    first.resolve();
+    const later = await vi.waitFor(async () => {
+      const run = await readRun();
+      expect(run.live?.toolCalls).toMatchObject([{ id: "south", status: "running" }]);
+      return run;
+    }, { timeout: 5000 });
+    expect(later.items[0]?.parts).toEqual([
+      thought, { type: "text", text: "Checking north.", timestamp: expect.any(Number) },
+      { type: "tool", call: expect.objectContaining({ id: "north", status: "done", result: { text: "Moist." } }) },
+    ]);
+    second.resolve();
+    const reply = await vi.waitFor(async () => {
+      const item = (await feed(gateway, "local", room.path)).at(-1);
+      expect(item).toMatchObject({ role: "assistant", text: "Both beds are moist." });
+      return item!;
+    });
+    const detailPath = room.path + "/feed/messages/" + reply.id;
+    const detail = await (await gateway.request("local", detailPath)).json() as import("@mage/shared").FeedDetail;
+    expect(detail.parts?.map(({ type }) => type)).toEqual(["thinking", "text", "tool", "thinking", "text", "tool", "text"]);
+    expect(detail.parts?.[0]).toEqual(thought);
+    expect(detail.parts?.[3]).toEqual(later.live?.parts?.[0]);
+    expect((await gateway.request("local", tracePath + "?runId=" + observed.runId)).status).toBe(404);
+
+    script();
+    expect((await gateway.send("local", "Check both beds", { clientSendId: "direct-timed-beds" })).status).toBe(202);
+    const directFeed = await gateway.waitForIdle("local");
+    const direct = await (await gateway.request("local", "/api/agents/pilot/feed/messages/" + directFeed.items.at(-1)?.id)).json() as import("@mage/shared").FeedDetail;
+    const timingShape = (parts: import("@mage/shared").FeedDetail["parts"]) => parts?.map((part) =>
+      part.type === "thinking" ? [part.type, part.startedAt !== undefined, part.endedAt !== undefined] : [part.type]);
+    expect(timingShape(detail.parts)).toEqual(timingShape(direct.parts));
+
+    gateway.script([{ thinking: "Check the seedlings slowly. ".repeat(20) }, "Checked."]);
+    await say(gateway, "local", room.path, "open-thought", "@pilot Check the seedlings");
+    const interrupted = await vi.waitFor(async () => {
+      const run = await readRun();
+      const part = run.live?.parts?.[0];
+      expect(part).toMatchObject({ type: "thinking", startedAt: expect.any(Number) });
+      expect(part).not.toHaveProperty("endedAt");
+      return run;
+    });
+    expect(await post(gateway, "local", room.path + "/agents/pilot/stop", { runId: interrupted.runId })).toEqual({ status: "stopped" });
+    await gateway.restart();
+    expect(await (await gateway.request("local", detailPath)).json()).toEqual(detail);
+    const stopped = await (await gateway.request("local", tracePath + "?runId=" + interrupted.runId)).json() as import("@mage/shared").RoomRunTrace;
+    expect(stopped.items[0]?.parts?.[0]).toMatchObject({ type: "thinking", startedAt: (interrupted.live?.parts?.[0] as { startedAt: number }).startedAt });
+    expect(stopped.items[0]?.parts?.[0]).not.toHaveProperty("endedAt");
+
+    gateway.script({ tool: "check_bed", id: "cut", args: { bed: "west" } });
+    await say(gateway, "local", room.path, "stop-native-tool", "@pilot Check the west bed");
+    const toolRun = await vi.waitFor(async () => {
+      const run = await readRun();
+      expect(run.live?.toolCalls).toMatchObject([{ id: "cut", status: "running" }]);
+      return run;
+    });
+    expect(await post(gateway, "local", room.path + "/agents/pilot/stop", { runId: toolRun.runId })).toEqual({ status: "stopped" });
+    const toolTrace = await (await gateway.request("local", tracePath + "?runId=" + toolRun.runId)).json() as import("@mage/shared").RoomRunTrace;
+    const call = toolTrace.items[0]?.toolCalls[0];
+    expect(call).toMatchObject({ id: "cut", status: "error", isError: true, stopped: true });
+    expect(call).not.toHaveProperty("result");
+    expect(call).not.toHaveProperty("endedAt");
+  } finally {
+    first.resolve();
+    second.resolve();
+    cut.resolve();
+    await gateway.close();
+  }
+}, 30_000);
+
+it("advertises public thinking and tools on room and thread rows after restart", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const room = await roomFor(gateway, "local");
+    await post(gateway, "local", room.path + "/agents", { agentId: "pilot" });
+    const { id } = await post(gateway, "local", room.path + "/threads", {}) as { id: string };
+    const paths = [room.path, room.path + "/threads/" + id];
+    const replies = async (path: string) => (await feed(gateway, "local", path)).filter((item) => item.role === "assistant");
+    for (const path of paths) {
+      gateway.script(
+        [{ thinking: "The pears need more time." }, "Check tomorrow."],
+        "The gate is shut.",
+        { tool: "room_files_list", id: "inventory" }, "The inventory is empty.",
+      );
+      for (const [index, message] of ["Check the pears", "Check the gate", "Check the inventory"].entries()) {
+        await say(gateway, "local", path, "trace-flag-" + index, "@pilot " + message);
+        await vi.waitFor(async () => expect(await replies(path)).toHaveLength(index + 1));
+      }
+    }
+    await gateway.restart();
+    for (const path of paths) {
+      const rows = await replies(path);
+      expect(rows).toMatchObject([
+        { text: "Check tomorrow.", toolCallCount: 0, hasTrace: true },
+        { text: "The gate is shut.", toolCallCount: 0 },
+        { text: "The inventory is empty.", toolCallCount: 1, hasTrace: true },
+      ]);
+      expect(rows[1]).not.toHaveProperty("hasTrace");
+      const detail = await (await gateway.request("local", path + "/feed/messages/" + rows[0]!.id)).json();
+      expect(detail).toMatchObject({
+        reasoning: ["The pears need more time."], toolCalls: [],
+        parts: [{ type: "thinking", thinking: "The pears need more time." }, { type: "text", text: "Check tomorrow." }],
+      });
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

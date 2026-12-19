@@ -118,7 +118,7 @@ it("keeps extension runtime agents local when they cannot use shared room tools"
 it("puts a local answer and a borrowed answer in the same room feed", async () => {
   const { hub, desktop } = await linkedGateways();
   try {
-    hub.script("Checked by the linked iris.");
+    hub.script([{ thinking: "The harvest is accounted for." }, "Checked by the linked iris."]);
     await vi.waitFor(async () => {
       const result = await desktop.request("/api/rooms/borrowable-agents");
       expect(await result.json()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id: "iris@ridge" })]) });
@@ -150,7 +150,11 @@ it("puts a local answer and a borrowed answer in the same room feed", async () =
     const window = await (await desktop.request(room + "/feed")).json() as FeedWindow;
     const borrowed = window.items.find((item) => item.role === "assistant" && item.text === "Checked by the linked iris.")!;
     const detail = await (await desktop.request(room + "/feed/messages/" + borrowed.id)).json();
-    expect(detail).not.toHaveProperty("parts");
+    expect(borrowed).toMatchObject({ toolCallCount: 0, hasTrace: true });
+    expect(detail.parts).toMatchObject([
+      { type: "thinking", thinking: "The harvest is accounted for.", startedAt: expect.any(Number), endedAt: expect.any(Number) },
+      { type: "text", text: "Checked by the linked iris." },
+    ]);
   } finally {
     await desktop.close();
     await hub.close();

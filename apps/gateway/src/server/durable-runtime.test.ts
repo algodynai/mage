@@ -1553,6 +1553,79 @@ it.each(["chat", "room"])("streams the held runtime trace without draft text in 
   }
 });
 
+it.each(["room", "thread"])("reopens a stopped CLI %s run after restart without publishing a reply", async (scope) => {
+  const release = latch();
+  const gateway = await startDurableTestGateway({
+    multiUser: true, extraYaml: "sdk: echo",
+    fixtureExtensions: [runtimeFixture(async ({ abortSignal, onEvent }) => {
+      onEvent({ type: "tool_call", id: "bed-a", name: "inspect", arguments: { bed: "A" } });
+      onEvent({ type: "tool_result", id: "bed-a", name: "inspect", content: "Watered.", isError: false });
+      onEvent({ type: "tool_call", id: "bed-b", name: "inspect", arguments: { bed: "B" } });
+      await Promise.race([release.promise, new Promise<void>((resolve) => {
+        abortSignal.addEventListener("abort", () => resolve(), { once: true });
+      })]);
+      return { text: "", aborted: true };
+    })],
+  });
+  const send = (user: "alice" | "bob", path: string, body: object) => gateway.request(user, path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  try {
+    const { id } = await (await send("alice", "/api/chat-projects", { name: "Seed bed" })).json() as { id: string };
+    const room = "/api/rooms/" + id;
+    expect((await send("alice", room + "/agents", { agentId: "pilot" })).ok).toBe(true);
+    expect((await send("alice", room + "/members", { userId: gateway.accountId("bob") })).ok).toBe(true);
+    const thread = await (await send("alice", room + "/threads", {})).json() as { id: string };
+    const threadPath = room + "/threads/" + thread.id;
+    const path = scope === "room" ? room : threadPath;
+    const runPath = path + "/agents/pilot/run";
+    expect((await send("bob", path + "/messages", { message: "@pilot Inspect both beds", clientSendId: "stop-beds" })).ok).toBe(true);
+    const runId = await vi.waitFor(async () => {
+      const res = await gateway.request("bob", runPath);
+      expect(res.status).toBe(200);
+      const run = await res.json() as RoomRunTrace;
+      expect(run.live?.toolCalls).toMatchObject([{ id: "bed-a", status: "done" }, { id: "bed-b", status: "running" }]);
+      return run.runId;
+    });
+    expect(await (await send("bob", path + "/agents/pilot/stop", { runId })).json()).toEqual({ status: "stopped" });
+    const readWindow = async () => (await gateway.request("alice", path + "/feed")).json() as Promise<FeedWindow>;
+    const stoppedMention = await vi.waitFor(async () => {
+      const { items } = await readWindow();
+      expect(items).toMatchObject([{ role: "user", mentions: [{ agentId: "pilot", state: "ended", runId }] }]);
+      const request = items[0];
+      return request?.role === "user" ? request.mentions?.[0] : undefined;
+    });
+    expect((await gateway.request("alice", runPath)).status).toBe(404);
+    const lookup = runPath + "?runId=" + stoppedMention?.runId;
+    const response = await gateway.request("alice", lookup);
+    expect(response.status).toBe(200);
+    const trace = await response.json() as RoomRunTrace;
+    expect(trace).toMatchObject({ runId, live: null, stopped: true, items: [{ toolCalls: [
+      { id: "bed-a", status: "done", result: { text: "Watered." } },
+      { id: "bed-b", status: "error", isError: true, stopped: true },
+    ] }] });
+    const cut = trace.items[0]?.toolCalls[1];
+    expect(cut).not.toHaveProperty("result");
+    expect(cut).not.toHaveProperty("endedAt");
+    await gateway.restart();
+    expect((await readWindow()).items).toMatchObject([{ role: "user", mentions: [{ agentId: "pilot", state: "ended", runId }] }]);
+    expect(await (await gateway.request("alice", lookup)).json()).toEqual(trace);
+    expect((await gateway.request("alice", runPath + "?runId=unknown")).status).toBe(404);
+    const otherScope = scope === "room" ? threadPath : room;
+    expect((await gateway.request("alice", otherScope + "/agents/pilot/run?runId=" + runId)).status).toBe(404);
+    const other = await (await send("alice", "/api/chat-projects", { name: "Separate beds" })).json() as { id: string };
+    const otherRoom = "/api/rooms/" + other.id;
+    expect((await send("alice", otherRoom + "/agents", { agentId: "pilot" })).ok).toBe(true);
+    expect((await gateway.request("alice", otherRoom + "/agents/pilot/run?runId=" + runId)).status).toBe(404);
+    expect((await gateway.request("carol", lookup)).status).toBe(404);
+    expect((await gateway.request("alice", room + "/members/" + gateway.accountId("bob"), { method: "DELETE" })).ok).toBe(true);
+    expect((await gateway.request("bob", lookup)).status).toBe(404);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+});
+
 it("shows a CLI room run's thinking, narration and tool calls in arrival order, live and settled", async () => {
   const release = latch();
   const gateway = await startDurableTestGateway({

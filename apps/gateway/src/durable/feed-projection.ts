@@ -32,7 +32,7 @@ type ToolDetails = {
 type PublicResult = Extract<FullHistoryMessage, { role: "toolResult" }>;
 type PublicToolCall = ToolCallBlock & { view?: McpAppViewReference; label?: string };
 type PublicBlock = Exclude<ContentBlock, ToolCallBlock> | PublicToolCall;
-type ToolResult = { message: PublicResult; startedAt?: number; nested: Array<{ call: PublicToolCall; message: PublicResult; startedAt?: number; endedAt?: number }> };
+type ToolResult = { message: PublicResult; startedAt?: number; aborted?: true; nested: Array<{ call: PublicToolCall; message: PublicResult; startedAt?: number; endedAt?: number }> };
 type PublicAssistant = Omit<Extract<FullHistoryMessage, { role: "assistant" }>, "content"> & { content: PublicBlock[] };
 export type PublicRecord =
   | UserRecord
@@ -40,7 +40,7 @@ export type PublicRecord =
   | { kind: "assistant"; id: string; entryId: EntryId; messageTimestamp: number; message: PublicAssistant }
   | { kind: "seam"; item: Extract<FeedItem, { role: "seam" }> }
   | EventRecord
-  | { kind: "result"; message: PublicResult; startedAt?: number; endedAt?: number; stopped?: true }
+  | { kind: "result"; message: PublicResult; startedAt?: number; endedAt?: number; stopped?: true; aborted?: true }
   | { kind: "plan"; entryId: EntryId; plan: TurnPlan };
 type FailureRecord = Extract<PublicRecord, { kind: "failure" }>;
 type UserRecord = { kind: "user"; id: string; sender: string; inTurn?: Extract<FeedItem, { role: "user" }>["inTurn"]; run?: string; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface: NonNullable<Extract<FeedItem, { role: "user" }>["surface"]>; message: Extract<FullHistoryMessage, { role: "user" }> };
@@ -381,7 +381,8 @@ export function projectRecords(
       }
       for (const [id, result] of results) {
         if (!result || !visible.has(id)) continue;
-        records.push({ kind: "result", message: result.message, ...(result.startedAt !== undefined ? { startedAt: result.startedAt } : {}) });
+        records.push({ kind: "result", message: result.message, ...(result.startedAt !== undefined ? { startedAt: result.startedAt } : {}),
+          ...(result.aborted && { aborted: true }) });
         for (const nested of result.nested) {
           if (!invisible.has(nested.call.name)) records.push({ kind: "result", message: nested.message, startedAt: nested.startedAt, endedAt: nested.endedAt });
         }
@@ -537,6 +538,7 @@ export function projectRecords(
           }
         }
         pending.results.set(toolCallId, {
+          ...(entry.data?.diagnostics?.some(({ code }) => code === "aborted") && { aborted: true }),
           ...(typeof durationMs === "number" ? { startedAt: timestamp - durationMs } : {}),
           message: {
             role: "toolResult", toolCallId, toolName, timestamp, isError,
@@ -639,6 +641,10 @@ export function feedDetail(records: readonly PublicRecord[], id: string): FeedDe
   if (item?.role !== "assistant") return;
   const { timestamp, text } = item;
   const trace = assistantTrace(records, id);
+  return { id, timestamp, text, ...trace, parts: assistantParts(records, id, trace.toolCalls) };
+}
+
+function assistantParts(records: readonly PublicRecord[], id: string, calls: readonly FeedToolCall[]) {
   const parts: FeedPart[] = [];
   let callIndex = 0;
   for (const record of records) {
@@ -646,13 +652,13 @@ export function feedDetail(records: readonly PublicRecord[], id: string): FeedDe
     for (const block of record.message.content) {
       if (block.type === "thinking") parts.push(block);
       if (block.type === "text") parts.push({ type: "text", text: block.text, timestamp: record.messageTimestamp });
-      if (block.type === "toolCall") parts.push({ type: "tool", call: trace.toolCalls[callIndex++]! });
+      if (block.type === "toolCall") parts.push({ type: "tool", call: calls[callIndex++]! });
     }
   }
-  return { id, timestamp, text, ...trace, parts };
+  return parts;
 }
 
-function assistantTrace(records: readonly PublicRecord[], id: string) {
+function assistantTrace(records: readonly PublicRecord[], id: string, stoppedRun = false) {
   const toolCalls: FeedToolCall[] = [];
   const reasoning: string[] = [];
   const round = new Map<string, FeedToolCall>();
@@ -675,7 +681,7 @@ function assistantTrace(records: readonly PublicRecord[], id: string) {
       tool.status = result.isError ? "error" : "done";
       tool.isError = result.isError;
       if (record.startedAt !== undefined) tool.startedAt = record.startedAt;
-      if (record.stopped) {
+      if (record.stopped || (stoppedRun && record.aborted)) {
         tool.stopped = true;
         continue;
       }
@@ -699,17 +705,19 @@ function assistantTrace(records: readonly PublicRecord[], id: string) {
   return { reasoning, toolCalls };
 }
 
-export function projectRunRounds(records: readonly PublicRecord[]) {
+export function projectRunRounds(records: readonly PublicRecord[], stopped = false) {
   const items = [];
   for (let index = 0; index < records.length; index++) {
     const round = records[index];
     if (round.kind !== "assistant") continue;
     const start = index;
     while (index + 1 < records.length && records[index + 1].kind === "result") index++;
-    const detail = assistantTrace(records.slice(start, index + 1), round.id);
+    const roundRecords = records.slice(start, index + 1);
+    const detail = assistantTrace(roundRecords, round.id, stopped);
     items.push({
       id: "m_" + round.entryId, role: "assistant" as const, timestamp: round.message.timestamp,
       text: publicText(round.message.content), toolCallCount: detail.toolCalls.length, ...detail,
+      parts: assistantParts([round], round.id, detail.toolCalls),
     });
   }
   return items;

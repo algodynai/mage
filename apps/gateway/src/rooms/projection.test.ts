@@ -20,13 +20,18 @@ it.each(["slack", "mattermost"] as const)("projects a public %s mention with its
   })).toEqual({ id: "r_4", role: "user", sender: "Morgan", senderId: "fixture", text: "Water the pears", timestamp: 1234, surface });
 });
 
-it("projects the stored tool-call count of an agent answer, defaulting to 0", () => {
+it("projects the stored trace flag and falls back to the tool-call count", () => {
   const row = {
     id: "r_5", roomId: "orchard", seq: 5, producerId: "agent:pear:1:9", authorId: "pear", authorName: "Pear",
     audience: "room:orchard", text: "Done", timestamp: 1234, authorKind: "agent" as const, agentId: "pear",
   };
-  expect(projectRoomMessage({ ...row, ref: { conversationId: 1, answerId: 9, toolCalls: 3 } })).toMatchObject({ toolCallCount: 3 });
-  expect(projectRoomMessage({ ...row, ref: { conversationId: 1, answerId: 9 } })).toMatchObject({ toolCallCount: 0 });
+  const ref = { conversationId: 1, answerId: 9 };
+  const thinkingRef = { ...ref, hasTrace: true as const };
+  expect(projectRoomMessage({ ...row, ref: thinkingRef })).toMatchObject({ toolCallCount: 0, hasTrace: true });
+  expect(projectRoomMessage({ ...row, ref: { ...ref, toolCalls: 3 } })).toMatchObject({ toolCallCount: 3, hasTrace: true });
+  const plain = projectRoomMessage({ ...row, ref });
+  expect(plain).toMatchObject({ toolCallCount: 0 });
+  expect(plain).not.toHaveProperty("hasTrace");
 });
 
 it("projects room file references and their filenames in the feed", () => {

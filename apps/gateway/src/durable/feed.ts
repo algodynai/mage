@@ -1,10 +1,10 @@
 import type { RuntimeLiveTools } from "./runtime.js";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AgentDoc, AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, type Conversation, type ConversationId, type ConversationView, type Cursor, type EntryId, type EntryQuery, type EntryRecord, type Harness, type LiveState, type RunFailure, type Storage, type SubmissionId, type Tx } from "@earendil-works/pi-durable";
-import type { AgentConfig, DeliveryFile, FeedItem, FeedLive, FeedWindow, RoomRunTrace, TurnPlan } from "@mage/shared";
+import type { AgentConfig, DeliveryFile, FeedItem, FeedLive, FeedPart, FeedWindow, RoomRunTrace, TurnPlan } from "@mage/shared";
 import { activeDurableContextUsage, feedBoundary, feedDetail, answerEndedAt, feedItems, isFeedMessage, projectLive, projectRecords, projectReplyRounds, projectRunRounds, publicText, closedThreadEvent, subagentReportAsUser, type PublicRecord } from "./feed-projection.js";
 import { ThreadError } from "./contract.js";
-import { AbortedRuns, ChildInputEntry, InputEntry, isPrivateThread, ReviewDoc, RUNTIME_API, RoomInput, ThreadMap, ThreadNoteEntry } from "./state.js";
+import { AbortedRuns, ChildInputEntry, InputEntry, isPrivateThread, ReviewDoc, RoomInput, RuntimeStoppedEntry, StoppedRoomRuns, ThreadMap, ThreadNoteEntry } from "./state.js";
 import type { DeliveryQueue } from "./outbox.js";
 
 export const emptyFeedWindow: FeedWindow = { items: [], hasBefore: false, hasAfter: false, live: null };
@@ -43,12 +43,17 @@ async function stoppedTasksBefore(harness: Harness, conversation: Conversation, 
   return stopped?.byFirst[run.first]?.filter((lastTask) => lastTask < run.taskId) ?? [];
 }
 
-export async function runIdFor(harness: Harness, conversation: Conversation, run: NonNullable<LiveState["run"]>, tx?: Tx) {
-  if (run.first === undefined) return;
+export async function runPositionFor(harness: Harness, conversation: Conversation, run: NonNullable<LiveState["run"]>, tx?: Tx) {
+  const { first } = run;
+  if (first === undefined) return;
   // An older watch revision can still be projected after an abort. Count only
   // the aborts that preceded this generation, even when the first entry is reused.
-  const count = (await stoppedTasksBefore(harness, conversation, run, tx)).length;
-  return `${run.first}-${count}`;
+  const stopped = await stoppedTasksBefore(harness, conversation, run, tx);
+  return { first, runId: `${first}-${stopped.length}`, afterTask: stopped.length ? Math.max(...stopped) : undefined };
+}
+
+export async function runIdFor(harness: Harness, conversation: Conversation, run: NonNullable<LiveState["run"]>, tx?: Tx) {
+  return (await runPositionFor(harness, conversation, run, tx))?.runId;
 }
 
 export async function continueStoppedRun(tx: Tx, conversation: Conversation, next: SubmissionId, failed?: RunFailure) {
@@ -237,32 +242,30 @@ export class DurableFeed {
     return answer && feedDetail(answer.records, answer.id);
   }
 
-  /** Room panels interleave only CLI runtime turns; native rounds keep the flat buckets. */
-  async roomAnswerDetail(conversation: Conversation, answerId: EntryId) {
-    const answer = await this.answerProjection(conversation, answerId);
-    const detail = answer && feedDetail(answer.records, answer.id);
-    if (!detail) return;
-    const runtime = answer.records.some((record) => record.kind === "assistant" && record.id === answer.id && record.message.meta?.api === RUNTIME_API);
-    if (runtime) return detail;
-    return { ...detail, parts: undefined };
+  private async runEntries(conversation: Conversation, first: EntryId, through: EntryId, afterTask?: number) {
+    const entries = await this.scan(conversation, { order: "ascending", minEntryId: first, maxEntryId: through });
+    if (afterTask === undefined) return entries;
+    const start = entries.findIndex((entry) => RuntimeStoppedEntry.is(entry) ? entry.data.task > afterTask :
+      AssistantEntry.is(entry) && entry.byTaskId !== undefined && entry.byTaskId > afterTask);
+    return start === -1 ? [] : entries.slice(start);
   }
 
-  async roomRun(conversation: Conversation): Promise<RoomRunTrace | undefined> {
+  async roomRun(conversation: Conversation, runId?: string): Promise<RoomRunTrace | undefined> {
     const observed = await this.observe(conversation);
     const run = observed.live?.run;
-    if (!run || run.first === undefined || observed.through === null) return;
-    let entries = await this.scan(conversation, { order: "ascending", minEntryId: run.first, maxEntryId: observed.through });
-    const stopped = await stoppedTasksBefore(this.harness, conversation, run);
-    if (stopped.length) {
-      const lastStoppedTask = Math.max(...stopped);
-      const firstRound = entries.findIndex((entry) => AssistantEntry.is(entry) &&
-        entry.byTaskId !== undefined && entry.byTaskId > lastStoppedTask);
-      entries = firstRound === -1 ? [] : entries.slice(firstRound);
+    const active = run && await runPositionFor(this.harness, conversation, run);
+    if (!active || observed.through === null || (runId !== undefined && runId !== active.runId)) {
+      if (runId === undefined || !/^\d+-\d+$/.test(runId)) return;
+      const saved = (await this.harness.snapshot(StoppedRoomRuns, conversation.id, context))?.runs[runId];
+      if (!saved) return;
+      const entries = await this.runEntries(conversation, saved.first, saved.through, saved.afterTask);
+      const projection = await this.project(conversation, entries, observed.selected);
+      return { runId, items: projectRunRounds(projection.records, true), live: null, stopped: true };
     }
+    const entries = await this.runEntries(conversation, active.first, observed.through, active.afterTask);
     const projection = await this.project(conversation, entries, observed.selected);
     const live = await this.live(conversation, observed, projection, false);
     if (!live?.runId) return;
-    if (observed.live?.generation?.message?.api !== RUNTIME_API) delete live.parts;
     const current = (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run;
     if (!current || await runIdFor(this.harness, conversation, current) !== live.runId) return;
     const items = projectRunRounds(projection.records);
@@ -271,6 +274,19 @@ export class DurableFeed {
       const currentRound = items.pop()!;
       live.text ||= currentRound.text;
       if (!live.reasoning.length) live.reasoning = currentRound.reasoning;
+      const settledCalls = new Map(currentRound.toolCalls.map((call) => [call.id, call]));
+      live.toolCalls = live.toolCalls.map((call) => {
+        const result = settledCalls.get(call.id)?.result;
+        return call.status !== "running" && result ? { ...call, result } : call;
+      });
+      const calls = new Map(live.toolCalls.map((call) => [call.id, call]));
+      live.parts = currentRound.parts.flatMap<FeedPart>((part) => {
+        if (part.type !== "tool") return [part];
+        const call = calls.get(part.call.id);
+        calls.delete(part.call.id);
+        return call ? [{ type: "tool", call }] : [];
+      });
+      for (const call of calls.values()) live.parts.push({ type: "tool", call });
     }
     return { runId: live.runId, items, live };
   }

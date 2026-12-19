@@ -111,7 +111,9 @@ export type RuntimeTextView = { type: "text"; text: string; afterThinking: numbe
 export type RuntimeRow = RuntimeToolView | RuntimeTextView;
 export const isRuntimeText = (row: RuntimeRow): row is RuntimeTextView => "type" in row;
 export const RuntimeToolsEntry = defineEntry<RuntimeRow[]>("yoplai.runtime-tools");
-export type RuntimeStoppedData = { task: TaskId; timestamp: number; provider: string; model: string; rows: RuntimeRow[] };
+type RuntimeRoundIdentity = { task: TaskId; timestamp: number; provider: string; model: string };
+export type RuntimeStoppedData = RuntimeRoundIdentity & { rows: RuntimeRow[] };
+export type FinishedRuntimeRound = RuntimeRoundIdentity & { entryId: EntryId };
 export const RuntimeStoppedEntry = defineEntry<RuntimeStoppedData>("yoplai.runtime-stopped");
 /** Passive marker: the CLI session was renewed. `firstKept` is the first input the new session received. */
 export const SessionRenewedEntry = defineEntry<{ firstKept: EntryId; timestamp: number; indexed?: number }>("yoplai.session-renewed");
@@ -126,7 +128,7 @@ export const AbortedRuns = defineDoc<{ byFirst: Record<string, number[]> }>({
   checkpointWhen: (_state, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
 });
 
-export const StoppedRoomRuns = defineDoc<{ runs: Record<string, { first: EntryId; through: EntryId; afterTask?: number }> }>({
+export const StoppedRoomRuns = defineDoc<{ runs: Record<string, { first: EntryId; through: EntryId; afterTask?: number; finishedRuntime?: FinishedRuntimeRound }> }>({
   kind: "mage.stopped-room-runs",
   version: 1,
   scope: "conversation",

@@ -40,7 +40,7 @@ export type PublicRecord =
   | { kind: "assistant"; id: string; entryId: EntryId; messageTimestamp: number; message: PublicAssistant }
   | { kind: "seam"; item: Extract<FeedItem, { role: "seam" }> }
   | EventRecord
-  | { kind: "result"; message: PublicResult; startedAt?: number; endedAt?: number; stopped?: true; aborted?: true }
+  | { kind: "result"; message: PublicResult; startedAt?: number; endedAt?: number; stopped?: true; aborted?: true; statusOnly?: true }
   | { kind: "plan"; entryId: EntryId; plan: TurnPlan };
 type FailureRecord = Extract<PublicRecord, { kind: "failure" }>;
 type UserRecord = { kind: "user"; id: string; sender: string; inTurn?: Extract<FeedItem, { role: "user" }>["inTurn"]; run?: string; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface: NonNullable<Extract<FeedItem, { role: "user" }>["surface"]>; message: Extract<FullHistoryMessage, { role: "user" }> };
@@ -313,6 +313,7 @@ export function projectRecords(
   hiddenNames: ReadonlySet<string>,
   language: Parameters<typeof runFailureMessage>[1],
   legacyNotes?: ReadonlyMap<EntryId, string>,
+  { heldRuntimeActivity = false } = {},
 ): PublicRecord[] {
   const records: PublicRecord[] = [];
   let anchor: string | undefined;
@@ -335,15 +336,21 @@ export function projectRecords(
         return result?.message.view ? { ...call, view: result.message.view } : call;
       }, { includeAborted: true });
       if (!projected) continue;
-      const runtimeTools = projected.showReply && message.api === RUNTIME_API &&
-        (message.stopReason !== "aborted" || (stopped && decision?.state === "stream"))
+      const heldActivity = heldRuntimeActivity && decision?.state === "held" && message.api === RUNTIME_API;
+      const runtimeTools = message.api === RUNTIME_API && (heldActivity || (projected.showReply &&
+        (message.stopReason !== "aborted" || (stopped && decision?.state === "stream"))))
         ? pending.runtimeTools ?? []
         : [];
+      const hideRuntimeCall = (name: string) => invisible.has(name) || (heldActivity && hiddenNames.has(name));
       const content: PublicBlock[] = [];
       const { bound: boundRuntime } = bindActivity(runtimeTools.map(runtimeBlock), false,
         (index) => runtimeTools[index].afterThinking !== runtimeTools[index - 1]?.afterThinking);
       const placed = boundRuntime.flatMap((block, index) => {
-        if (!block || (block.type === "toolCall" && invisible.has(block.name))) return [];
+        if (!block || (block.type === "toolCall" && hideRuntimeCall(block.name))) return [];
+        if (heldActivity) {
+          if (block.type === "toolCall") content.push({ ...block, view: undefined });
+          return [];
+        }
         const { afterThinking } = runtimeTools[index];
         if (afterThinking === undefined) {
           content.push(block);
@@ -357,7 +364,7 @@ export function projectRecords(
       const hasStoppedRows = stopped && (content.length > 0 || placed.length > 0);
       let thinking = 0;
       emitAfter(0);
-      for (const block of projected.content) {
+      for (const block of heldActivity ? [] : projected.content) {
         if (stopped && runtimeTools.length && block.type === "text") continue;
         content.push(block);
         if (block.type === "thinking") emitAfter(++thinking);
@@ -372,11 +379,13 @@ export function projectRecords(
         meta: { api: message.api, provider: message.provider, model: message.model, usage: publicUsage(message.usage), stopReason: message.stopReason },
       } });
       for (const row of runtimeTools) {
-        if (isRuntimeText(row) || invisible.has(row.name)) continue;
+        if (isRuntimeText(row) || hideRuntimeCall(row.name)) continue;
         const { id, name, view, timestamp, endedAt, outputPreview, isError, interrupted } = row;
-        records.push({ kind: "result", startedAt: timestamp, ...(interrupted ? { stopped: true } : {}), message: {
-          role: "toolResult", toolCallId: id, toolName: name, view, isError: interrupted ?? isError ?? false, timestamp: endedAt ?? timestamp,
-          content: outputPreview ? [{ type: "text", text: outputPreview }] : [],
+        records.push({ kind: "result", startedAt: timestamp, ...(interrupted ? { stopped: true } : {}),
+          ...(heldActivity ? { statusOnly: true } : {}), message: {
+          role: "toolResult", toolCallId: id, toolName: name, view: heldActivity ? undefined : view,
+          isError: interrupted ?? isError ?? false, timestamp: endedAt ?? timestamp,
+          content: !heldActivity && outputPreview ? [{ type: "text", text: outputPreview }] : [],
         } });
       }
       for (const [id, result] of results) {
@@ -692,6 +701,7 @@ function assistantTrace(records: readonly PublicRecord[], id: string, stoppedRun
         continue;
       }
       tool.endedAt = result.timestamp;
+      if (record.statusOnly) continue;
       tool.result = {
         text: publicText(result.content),
         ...(result.details?.diff !== undefined ? { diff: result.details.diff } : {}),

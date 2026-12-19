@@ -4,7 +4,7 @@ import { AgentDoc, AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, ty
 import type { AgentConfig, DeliveryFile, FeedItem, FeedLive, FeedPart, FeedWindow, RoomRunTrace, TurnPlan } from "@mage/shared";
 import { activeDurableContextUsage, feedBoundary, feedDetail, answerEndedAt, feedItems, isFeedMessage, projectLive, projectRecords, projectReplyRounds, projectRunRounds, publicText, closedThreadEvent, subagentReportAsUser, type PublicRecord } from "./feed-projection.js";
 import { ThreadError } from "./contract.js";
-import { AbortedRuns, ChildInputEntry, InputEntry, isPrivateThread, ReviewDoc, RoomInput, RuntimeStoppedEntry, StoppedRoomRuns, ThreadMap, ThreadNoteEntry } from "./state.js";
+import { AbortedRuns, ChildInputEntry, InputEntry, isPrivateThread, ReviewDoc, RoomInput, RuntimeStoppedEntry, RuntimeToolsEntry, StoppedRoomRuns, ThreadMap, ThreadNoteEntry, type FinishedRuntimeRound } from "./state.js";
 import type { DeliveryQueue } from "./outbox.js";
 
 export const emptyFeedWindow: FeedWindow = { items: [], hasBefore: false, hasAfter: false, live: null };
@@ -123,8 +123,8 @@ export class DurableFeed {
     const extensions = selected ?? (await this.harness.snapshot(AgentDoc, conversation.id, context))?.extensions;
     const hiddenNames = this.invisibleNames(Array.isArray(extensions) ? extensions : []);
     const review = await this.harness.snapshot(ReviewDoc, conversation.id, context);
-    const project = (entries: EntryRecord[], legacy?: ReadonlyMap<EntryId, string>) =>
-      projectRecords(entries, review?.byTask ?? {}, hiddenNames, this.agent.language ?? "en", legacy);
+    const project = (entries: EntryRecord[], legacy?: ReadonlyMap<EntryId, string>, options?: Parameters<typeof projectRecords>[5]) =>
+      projectRecords(entries, review?.byTask ?? {}, hiddenNames, this.agent.language ?? "en", legacy, options);
     return { project, review, hiddenNames };
   }
 
@@ -242,8 +242,17 @@ export class DurableFeed {
     return answer && feedDetail(answer.records, answer.id);
   }
 
-  private async runEntries(conversation: Conversation, first: EntryId, through: EntryId, afterTask?: number) {
+  private async runEntries(conversation: Conversation, first: EntryId, through: EntryId, afterTask?: number, finishedRuntime?: FinishedRuntimeRound) {
     const entries = await this.scan(conversation, { order: "ascending", minEntryId: first, maxEntryId: through });
+    if (finishedRuntime && !entries.some((entry) => RuntimeStoppedEntry.is(entry) && entry.data.task === finishedRuntime.task)) {
+      const { entryId, ...round } = finishedRuntime;
+      const index = entries.findIndex((entry) => entry.id === entryId);
+      const entry = entries[index];
+      if (RuntimeToolsEntry.is(entry)) {
+        // Reuse the stopped-round projection even if review never let an assistant entry commit.
+        entries[index] = { ...entry, kind: RuntimeStoppedEntry.kind, data: { ...round, rows: entry.data } };
+      }
+    }
     if (afterTask === undefined) return entries;
     const start = entries.findIndex((entry) => RuntimeStoppedEntry.is(entry) ? entry.data.task > afterTask :
       AssistantEntry.is(entry) && entry.byTaskId !== undefined && entry.byTaskId > afterTask);
@@ -258,9 +267,10 @@ export class DurableFeed {
       if (runId === undefined || !/^\d+-\d+$/.test(runId)) return;
       const saved = (await this.harness.snapshot(StoppedRoomRuns, conversation.id, context))?.runs[runId];
       if (!saved) return;
-      const entries = await this.runEntries(conversation, saved.first, saved.through, saved.afterTask);
-      const projection = await this.project(conversation, entries, observed.selected);
-      return { runId, items: projectRunRounds(projection.records, true), live: null, stopped: true };
+      const entries = await this.runEntries(conversation, saved.first, saved.through, saved.afterTask, saved.finishedRuntime);
+      const { project } = await this.projectionRules(conversation, observed.selected);
+      const records = project(entries, undefined, { heldRuntimeActivity: true });
+      return { runId, items: projectRunRounds(records, true), live: null, stopped: true };
     }
     const entries = await this.runEntries(conversation, active.first, observed.through, active.afterTask);
     const projection = await this.project(conversation, entries, observed.selected);

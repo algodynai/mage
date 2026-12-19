@@ -68,6 +68,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Stopped room and thread runs retain public CLI tool activity while the reply is held for review. ([ALG-1103](https://linear.app/algodyn/issue/ALG-1103))
+
 - Durable channel replies honor `NO_REPLY`, and feed delivery and room origin labels show channel logos and names. ([ALG-1093](https://linear.app/algodyn/issue/ALG-1093))
 - Device links reconnect automatically when a Mac wakes and its gateway connection has gone stale. ([ALG-1009](https://linear.app/algodyn/issue/ALG-1009))
 - Markdown links with blocked or empty destinations display as plain text.

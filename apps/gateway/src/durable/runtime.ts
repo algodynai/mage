@@ -19,7 +19,7 @@ import { validateAgentRuntime } from "../sdk/runtime-features.js";
 import { inputsFromRequester, isHumanInput } from "./requester.js";
 import { rememberRuntimeFailure } from "./runtime-failure.js";
 import { INPUT_CEILING_TOKENS } from "./compaction.js";
-import { FailureNoteEntry, InputEntry, isRuntimeText, ReviewDoc, RUNTIME_API, RuntimeStoppedEntry, RuntimeToolsEntry, SessionRenewedEntry, type RuntimeRow, type RuntimeTextView, type RuntimeToolView, type StoredInput } from "./state.js";
+import { FailureNoteEntry, InputEntry, isRuntimeText, ReviewDoc, RUNTIME_API, RuntimeStoppedEntry, RuntimeToolsEntry, SessionRenewedEntry, type FinishedRuntimeRound, type RuntimeRow, type RuntimeTextView, type RuntimeToolView, type StoredInput } from "./state.js";
 import type { createDurableTools } from "./tools.js";
 
 const alreadyDispatched = "The runtime request was already dispatched.";
@@ -29,7 +29,7 @@ const context = BACKGROUND_CONTEXT;
 type CliSession = { runtime: string; since: EntryId; tokens: number };
 
 // Durable stores persist these identifiers across upgrades.
-export const RuntimeDoc = defineDoc<{ dispatched?: EntryId; dispatchedTask?: TaskId; session?: CliSession; sessionMeta: Record<string, JsonValue> }>({
+export const RuntimeDoc = defineDoc<{ dispatched?: EntryId; dispatchedTask?: TaskId; finishedRound?: FinishedRuntimeRound; session?: CliSession; sessionMeta: Record<string, JsonValue> }>({
   kind: "yoplai.runtime",
   version: 1,
   scope: "conversation",
@@ -604,9 +604,17 @@ export function streamRuntime(
         if (result.text) message.content.push({ type: "text", text: result.text });
         if (kept.length) {
           // Delivery and forks can only see entries through the assistant answer.
-          await conversation.commit((tx) => {
+          await conversation.commit(async (tx) => {
             signal.throwIfAborted();
-            return tx.appendEntry(conversation.id, { kind: RuntimeToolsEntry.kind, data: kept });
+            const task = consumed.task;
+            const runtime = task !== undefined && principal.sessionId.startsWith("room:")
+              ? await tx.doc(RuntimeDoc, conversation.id) : undefined;
+            signal.throwIfAborted();
+            const entry = await tx.appendEntry(conversation.id, { kind: RuntimeToolsEntry.kind, data: kept });
+            if (runtime && task !== undefined) {
+              // A Stop during review can end the generation before Durable commits an assistant entry.
+              runtime.finishedRound = { task, entryId: entry.id, timestamp: message.timestamp, provider: model.provider, model: model.id };
+            }
           }, context);
           signal.throwIfAborted();
         }

@@ -14,7 +14,7 @@ import { roomHandoffTranscript, roomInput, roomRenewalTranscript } from "../room
 import type { AgentRoomAuthor, RoomMembership, RoomStore, RoomThreadSource } from "../rooms/store.js";
 import { continueStoppedRun, observeFeed, runIdFor, runPositionFor } from "./feed.js";
 import type { RoomDeliveryRoute } from "./delivery.js";
-import { InputEntry, RoomInput, StoppedRoomRuns } from "./state.js";
+import { InputEntry, ReviewDoc, RoomInput, StoppedRoomRuns } from "./state.js";
 import { RuntimeDoc } from "./runtime.js";
 import { roomHistoryIds, type ReadableConversation } from "./session-history.js";
 
@@ -321,7 +321,11 @@ export class RoomConversations {
       if (!position) return;
       const { first, runId, afterTask } = position;
       const { runs } = await tx.doc(StoppedRoomRuns, id);
-      runs[runId] = { first, through, ...(afterTask !== undefined && { afterTask }) };
+      const { finishedRound } = await tx.doc(RuntimeDoc, id);
+      const review = (await tx.doc(ReviewDoc, id)).byTask[run.taskId];
+      const finishedRuntime = finishedRound?.task === run.taskId && review?.state === "held" &&
+        review.by === undefined && review.unavailable !== true ? finishedRound : undefined;
+      runs[runId] = { first, through, ...(afterTask !== undefined && { afterTask }), ...(finishedRuntime && { finishedRuntime }) };
       const inputs = new Set(runFailure.inputs);
       const progress = await tx.doc(RoomProgress, id);
       for (const item of progress.pending) {

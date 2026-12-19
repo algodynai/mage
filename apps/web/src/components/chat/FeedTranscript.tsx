@@ -876,7 +876,10 @@ export function FeedTranscript(props: TranscriptProps & {
               <Show when={!direct()}><Time /></Show>
               <Show when={bubble.footer && timedAssistant()}>{(message) => <>
                 <Show when={message().stopped}>{" "}<span>Stopped</span></Show>
-                <For each={message().deliveries}>{(delivery) => <span>{delivery.surface} · {delivery.state}</span>}</For>
+                <For each={message().deliveries}>{(delivery) => <span class="feed-surface-label">
+                  <SurfaceLogo surface={delivery.surface} decorative />
+                  {channelSurface(delivery.surface)?.name ?? delivery.surface} · {delivery.state}
+                </span>}</For>
                 <Show when={direct()}><Time /></Show>
                 <Show when={direct() && !quiet(bubble) && message().text && settled()}>
                   <span class="feed-reply-actions">
@@ -898,6 +901,9 @@ export function FeedTranscript(props: TranscriptProps & {
         <Show when={user()}>
           {(message) => {
             const images = createUserImages(() => message().attachments, () => message().text, props.showAttachmentCards);
+            const origin = () => message().surface !== "web" ? message().surface : undefined;
+            const originBrand = () => channelSurface(origin());
+            const originName = () => originBrand()?.name ?? origin();
             return <>
               <Show when={direct() && channelSurface(message().surface)}>{(source) => <div class="feed-user-source">
                 <SurfaceLogo surface={message().surface} /><span>via {source().name} · DM</span>
@@ -907,14 +913,17 @@ export function FeedTranscript(props: TranscriptProps & {
                 <Show when={!direct()}>
                   <div class="message-time">
                     <Show when={props.userAvatar} fallback={<>
-                      {message().sender}{message().surface && message().surface !== "web" ? ` · ${message().surface}` : ""} · <FeedTime timestamp={message().timestamp} />
+                      {message().sender}{originName() ? ` · ${originName()}` : ""} · <FeedTime timestamp={message().timestamp} />
                       <SubmissionLabel mode={message().inTurn} agentName={props.agentName}
                         live={message().inTurn === "steer" && running() && message().id === lastUserId()} />
                     </>}>{(avatar) => <>
                       {avatar()(message())}
                       <strong class="feed-sender">{message().sender}</strong>
                       <Show when={props.isViewer?.(message())}><span class="feed-sender-tag">(you)</span></Show>
-                      <Show when={message().surface && message().surface !== "web"}><span class="feed-sender-tag">{message().surface}</span></Show>
+                      <Show when={originName()}>{(name) => <span class="feed-sender-tag" classList={{ "feed-surface-label": !!originBrand() }}>
+                        <Show when={originBrand()}><SurfaceLogo surface={origin()} decorative /></Show>
+                        {name()}
+                      </span>}</Show>
                       <FeedTime timestamp={message().timestamp} />
                     </>}</Show>
                   </div>

@@ -15,9 +15,9 @@ export function channelSurface(surface?: string) {
   return surface && Object.hasOwn(channelSurfaces, surface) ? channelSurfaces[surface as ChannelSurface] : undefined;
 }
 
-export function SurfaceLogo(props: { surface?: string }) {
+export function SurfaceLogo(props: { surface?: string; decorative?: boolean }) {
   const brand = () => channelSurface(props.surface);
   return <Show when={brand()} fallback={<Icon name="message-circle" size={12} aria-hidden="true" />}>
-    {(channel) => <img width="12" height="12" src={channel().logo} alt={channel().name} />}
+    {(channel) => <img width="12" height="12" src={channel().logo} alt={props.decorative ? "" : channel().name} />}
   </Show>;
 }

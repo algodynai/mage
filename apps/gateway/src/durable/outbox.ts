@@ -1,7 +1,7 @@
 import { addAbortListener } from "node:events";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { defineDoc, type Conversation, type ConversationId, type EntryId, type Harness, type Submission, type SubmissionId, type Tx } from "@earendil-works/pi-durable";
-import { channelWorkspace, type AgentConfig, type DeliveryFile, type DeliverySink, type FeedDelivery, type TurnPlan } from "@mage/shared";
+import { channelWorkspace, isNoReply, type AgentConfig, type DeliveryFile, type DeliverySink, type FeedDelivery, type TurnPlan } from "@mage/shared";
 import { getAgent, loadConfig } from "../config/index.js";
 import type { GatewayExtensionContext } from "../extensions/context.js";
 import { logWarn } from "../logging.js";
@@ -191,6 +191,10 @@ export class DeliveryQueue {
     const { route, owner, actor, answerId, conversationId } = effect;
     const conversation = await this.harness.conversation(conversationId, context);
     const answer = conversation && await this.publicAnswer(conversation, answerId);
+    if (answer && isNoReply(answer.text)) {
+      await this.transition(key, "pending", "dropped");
+      return;
+    }
     const { ingress } = route;
     const text = answer?.plan ? answer.text + "\n\n" + formatTurnPlan(answer.plan) : answer?.text;
     const ledger = text && this.receipts

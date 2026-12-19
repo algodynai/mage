@@ -291,6 +291,12 @@
           font-variant-numeric: tabular-nums;
         }
 
+        .feed-surface-label {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+        }
+
         .feed-silent-reply {
           color: var(--ink-faint);
           font-size: 14px;

@@ -456,7 +456,7 @@ it("opens the run that produced each agent reply from its View run button", asyn
   expect(buttons).toHaveLength(2);
   const roomFeed = within(page.getByLabelText("Room feed"));
   expect(roomFeed.getByText("(you)")).toBeTruthy();
-  expect(roomFeed.getByText("slack")).toBeTruthy();
+  expect(roomFeed.getByText("Slack")).toBeTruthy();
   expect(roomFeed.getAllByText("agent")).toHaveLength(2);
   const actions = page.getAllByRole("group", { name: "Message actions" });
   expect(within(actions[2]!).getAllByRole("button").map((button) => button.getAttribute("aria-label")))

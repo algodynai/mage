@@ -170,11 +170,22 @@ it("puts delivery, stop, time and actions beneath the final reply", () => {
     stopped: true, deliveries: [{ surface: "slack", state: "sent" }] }]);
   const time = getByRole(root, "time");
   const thread = getByRole(root, "button", { name: "Start a thread from here" });
-  expectOrder(getByText(root, "Forty pears."), getByText(root, "Stopped"), getByText(root, "slack · sent"), time,
+  const delivery = getByText(root, "Slack · sent");
+  expect(delivery.querySelector('img[alt=""]')?.getAttribute("src")).toMatch(/slack\.svg/);
+  expectOrder(getByText(root, "Forty pears."), getByText(root, "Stopped"), delivery, time,
     getByRole(root, "button", { name: "Copy reply" }), thread);
   expect(time.title).toMatch(/^Orchard · Thursday, October 1, 2026/);
   fireEvent.click(thread);
   expect(branch).toHaveBeenCalledWith("m_2");
+});
+
+it("shows only the silent notice for a settled NO_REPLY without a delivery", () => {
+  const { frame } = mount(async () => { throw new Error("no detail"); }, "simple", false, { agentName: "Orchard" });
+  frame([{ id: "m_2", role: "assistant", sender: "Orchard", timestamp: started, text: "NO_REPLY", toolCallCount: 0 }]);
+  expect(getByText(root, /chose not to reply anything/).textContent).toContain("Orchard chose not to reply anything.");
+  expect(queryByText(root, "NO_REPLY")).toBeNull();
+  expect(queryByText(root, / · (pending|sent|uncertain)$/)).toBeNull();
+  expect(queryByRole(root, "button", { name: "Copy reply" })).toBeNull();
 });
 
 it("labels only the stopped reply", () => {
@@ -794,7 +805,10 @@ it("keeps the room sender head when a message arrives from Slack", () => {
     userAvatar: () => <span>Avatar</span>,
   });
   frame([{ id: "dm", role: "user", timestamp: started, sender: "Orchard keeper", text: "Check the pears.", surface: "slack" }]);
-  expectOrder(getByText(root, "Avatar"), getByText(root, "Orchard keeper"));
+  const origin = getByText(root, "Slack");
+  expect(origin.querySelector('img[alt=""]')?.getAttribute("src")).toMatch(/slack\.svg/);
+  expectOrder(getByText(root, "Avatar"), getByText(root, "Orchard keeper"), origin, getByRole(root, "time"));
+  expect(queryByText(root, "slack")).toBeNull();
   expect(queryByText(root, "via Slack · DM")).toBeNull();
 });
 

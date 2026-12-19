@@ -156,3 +156,30 @@ export function summarizeActivity<T extends ActivityCall>(sequence: readonly (T 
   }
   return { calls: calls.length, retries: retryCount, failed, steps: rows.length, rows, children, attempts: retries };
 }
+
+type ActivityToolStep = ActivityCall & { type: "tool"; progress?: string };
+type ActivityThoughtStep = { type: "thinking"; content: string; startedAt?: number; endedAt?: number; active?: boolean };
+export type ActivityStep = ActivityToolStep | ActivityThoughtStep;
+
+export function activityLiveLabel(
+  steps: readonly ActivityStep[],
+  pendingLabel?: string,
+  options?: { stopped?: boolean; templates?: ToolLabelTemplates },
+): string {
+  const running = (call: ActivityCall) => activityCallState(call, options?.stopped) === "running";
+  const latest = [...steps].reverse();
+  const call = latest.find((step): step is ActivityToolStep => step.type === "tool" && running(step));
+  const thought = latest.find((step): step is ActivityThoughtStep => step.type === "thinking" && !!step.active);
+  let text = call?.progress;
+  if (call && !text) {
+    const model = summarizeActivity(steps.map((step) => step.type === "tool" ? step : undefined), options?.stopped);
+    const original = [...model.attempts].find(([, attempts]) => attempts.includes(call))?.[0];
+    const target = original ?? call;
+    const previous = steps[steps.indexOf(target) - 1];
+    const label = stepLabel(target, previous?.type === "thinking" ? previous.content : undefined, options?.templates);
+    const peers = model.rows.find((row) => row.includes(call))?.filter(running).length ?? 0;
+    text = original ? `Retrying ${label}` : label + (peers > 1 ? ` (${peers})` : "");
+  }
+  text ||= pendingLabel || (thought && thoughtLabel(thought.content, { live: true })) || "Thinking";
+  return text.replace(/(?:…|\.{3})$/, "") + "…";
+}

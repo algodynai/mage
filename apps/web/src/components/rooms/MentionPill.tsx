@@ -8,7 +8,10 @@ import { registerNova } from "../../lib/nova";
 import type { RoomAgentProfile } from "../../lib/room-agents";
 import { renderUserMarkdown } from "../chat/ChatBlocks";
 import { RoomAgentAvatar } from "./RoomAgentAvatar";
-import { argumentSummary } from "./RoomRunTrace";
+import { activityLiveLabel } from "@mage/shared/activity-summary";
+import { feedActivityRows, markActive } from "../chat/FeedTranscript";
+import { toolLabelTemplates } from "../../lib/tool-labels";
+import { roomRunParts } from "./room-run-activity";
 import "./MentionPill.css";
 
 export type RoomRunSelection = { agentId: string; name: string; messageId: string } &
@@ -83,7 +86,6 @@ function MentionPill(props: {
   const id = createUniqueId();
   const [open, setOpen] = createSignal(false);
   const [step, setStep] = createSignal("");
-  const [stepTool, setStepTool] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const [now, setNow] = createSignal(Date.now());
@@ -145,16 +147,14 @@ function MentionPill(props: {
   createEffect(() => {
     const currentRun = runId();
     setStep("");
-    setStepTool("");
     if (!open() || state() !== "working" || !currentRun) return;
     watchRoomRun(props.room, props.mention.agentId, currentRun, {
       onTrace(trace) {
-        const last = trace.live ?? trace.items.at(-1);
-        const round = last?.toolCalls.length || last?.reasoning.length ? last : trace.items.at(-1);
-        const text = round?.reasoning.at(-1)?.trim().split(/\n+/).at(-1);
-        const tool = round?.toolCalls.at(-1);
-        setStepTool(tool?.name ?? "");
-        setStep(tool ? argumentSummary(tool.arguments) : text ?? "");
+        const pending = trace.live?.activity;
+        const rounds = trace.live ? [...trace.items, trace.live] : trace.items;
+        const rows = feedActivityRows(roomRunParts(rounds), { timestamp: props.requestedAt, pendingLabel: pending, showApps: false });
+        const group = rows.findLast((row) => row.type === "activity");
+        setStep(group ? activityLiveLabel(markActive(group.items, true), pending, { templates: toolLabelTemplates() }) : "");
       },
     });
   });
@@ -245,8 +245,8 @@ function MentionPill(props: {
           <span><strong>{props.name}</strong>
             <span class="room-mention-status">{mentionStatusLine(state(), { elapsed: elapsed(), repliedAt: repliedAt() })}</span></span>
         </span>
-        <Show when={state() === "working" && (stepTool() || step())}>
-          <span class="room-mention-step"><Show when={stepTool()}><code>{stepTool()}</code>{step() ? " · " : ""}</Show>{step()}</span>
+        <Show when={state() === "working" && step()}>
+          <span class="room-mention-step">{step()}</span>
         </Show>
         <span class="room-mention-card-actions">
           <Show when={(state() === "working" && runId()) || (state() === "replied" && props.mention.replyId)}>

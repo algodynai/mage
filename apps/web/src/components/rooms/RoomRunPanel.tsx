@@ -1,18 +1,31 @@
 import { Icon } from "../ui/Icon";
-import { batch, createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from "solid-js";
 import type { FeedDetail, FeedItem, FeedPart, FeedLive, FeedWindow } from "@mage/shared/types";
-import { roomMentionId, roomMentionTokens } from "@mage/shared/room-mentions";
 import { fetchRoomMessage, stopRoomRun, type RoomScope } from "../../api/rooms";
 import type { RoomAgentProfile } from "../../lib/room-agents";
 import { Tooltip } from "../ui/Tooltip";
 import { useIsPhone } from "../../lib/viewport";
-import { formatElapsed, watchRoomRun, type RoomRunSelection } from "./MentionPill";
+import { mentionStatusLine, RoomMessageContent, watchRoomRun, type RoomRunSelection } from "./MentionPill";
+import { registerNova } from "../../lib/nova";
+import { Button } from "../ui/Button";
 import { RoomAgentAvatar } from "./RoomAgentAvatar";
-import { RoomRunTrace as RoomRunTraceView, type Round } from "./RoomRunTrace";
+import { Activity } from "../chat/Activity";
+import { feedActivityRows, lastActivityFailed, markActive } from "../chat/FeedTranscript";
+import { AssistantText } from "../chat/ChatBlocks";
+import { roomRunParts } from "./room-run-activity";
 import "./RoomRunPanel.css";
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 type UserMessage = Extract<FeedItem, { role: "user" }>;
+export type RoomRunDisclosures = Map<number, Map<string, boolean>>;
+const waitingGroup = -1;
+
+function RunNova() {
+  let host!: HTMLSpanElement;
+  return <span ref={host} class="room-run-nova" aria-hidden="true">
+    <canvas ref={(element) => onCleanup(registerNova(element, host))} />
+  </span>;
+}
 
 export function RoomRunPanel(props: {
   room: RoomScope;
@@ -26,6 +39,9 @@ export function RoomRunPanel(props: {
   singleUser: boolean;
   onClose: () => void;
   onBack?: () => void;
+  mode: "simple" | "full";
+  disclosures?: RoomRunDisclosures;
+  onOpenRun: (selection: RoomRunSelection) => void;
 }) {
   const isPhone = useIsPhone();
   let close!: HTMLButtonElement;
@@ -34,7 +50,8 @@ export function RoomRunPanel(props: {
   const [error, setError] = createSignal("");
   const [retry, setRetry] = createSignal(0);
   const [ended, setEnded] = createSignal(false);
-  const [replied, setReplied] = createSignal(false);
+  const [repliedAt, setRepliedAt] = createSignal<number>();
+  const replied = () => repliedAt() !== undefined;
   const [request, setRequest] = createSignal<UserMessage>();
   const [now, setNow] = createSignal(Date.now());
   const [stopping, setStopping] = createSignal(false);
@@ -57,23 +74,9 @@ export function RoomRunPanel(props: {
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     fetchRoomMessage(props.room, props.selection.messageId, controller.signal).then((item) => {
-      if (!controller.signal.aborted && item.role === "user") setRequest(item);
+      if (!controller.signal.aborted && item.role === "user") setRequest((settled) => settled ?? item);
     }, () => {});
   });
-  const asked = () => {
-    const item = request();
-    if (!item) return [];
-    const ids = item.mentions?.map(({ agentId }) => agentId) ?? [];
-    const parts: (string | { name: string })[] = [];
-    let last = 0;
-    for (const { agentId, index } of roomMentionTokens(item.text, ids)) {
-      const rawId = roomMentionId(agentId);
-      parts.push(item.text.slice(last, index));
-      parts.push({ name: [props.agent, ...(props.agents ?? [])].find((agent) => agent?.id === agentId)?.name ?? rawId });
-      last = index + rawId.length + 1;
-    }
-    return [...parts, item.text.slice(last)];
-  };
   async function stop() {
     const runId = props.selection.runId;
     if (stopping() || !runId) return;
@@ -88,18 +91,47 @@ export function RoomRunPanel(props: {
     }
   }
   // Only rounds materialized by the endpoint survive the run. A live sample may contain held thinking.
-  const [confirmedRounds, setConfirmedRounds] = createSignal<Round[]>([]);
-  const [liveRound, setLiveRound] = createSignal<Round>();
+  const [confirmedRounds, setConfirmedRounds] = createSignal<Pick<FeedDetail, "reasoning" | "toolCalls" | "parts">[]>([]);
+  const [liveRound, setLiveRound] = createSignal<FeedLive>();
   const [answer, setAnswer] = createSignal("");
   const rounds = () => {
     const live = working() ? liveRound() : undefined;
     return live ? [...confirmedRounds(), live] : confirmedRounds();
   };
+  const disclosures: RoomRunDisclosures = props.disclosures ?? new Map();
+  function disclosureFor(group: number) {
+    const saved = disclosures.get(group);
+    if (saved) return saved;
+    const created = new Map<string, boolean>();
+    disclosures.set(group, created);
+    return created;
+  }
+  const pendingLabel = () => working() ? liveRound()?.activity : undefined;
+  const parts = createMemo(() => roomRunParts(rounds()));
+  const rows = createMemo(() => {
+    const mapped = feedActivityRows(parts(), {
+      timestamp: request()?.timestamp ?? openedAt, pendingLabel: pendingLabel(), showApps: false,
+    });
+    const groups = mapped.filter((row) => row.type === "activity");
+    const waiting = working() && !groups.some((group) => group.items.length);
+    if (waiting && !groups.length) mapped.push({ type: "activity", items: [] });
+    if (!waiting && groups.length) {
+      // The waiting disclosure belongs to the live group, even after CLI narration arrives.
+      const initial = disclosures.get(waitingGroup);
+      if (initial) {
+        disclosures.set(groups.length - 1, initial);
+        disclosures.delete(waitingGroup);
+      }
+    }
+    return { mapped, waiting };
+  });
+  const lastGroup = () => rows().mapped.findLastIndex((row) => row.type === "activity");
+
   function show(items: Pick<FeedDetail, "reasoning" | "toolCalls" | "parts">[], live: FeedLive | null) {
     batch(() => {
       setError("");
-      setConfirmedRounds(items.map(({ reasoning, toolCalls, parts }) => ({ reasoning, toolCalls, live: false, parts })));
-      setLiveRound(live ? { reasoning: live.reasoning, toolCalls: live.toolCalls, live: true, parts: live.parts } : undefined);
+      setConfirmedRounds(items);
+      setLiveRound(live ?? undefined);
     });
   }
 
@@ -116,12 +148,14 @@ export function RoomRunPanel(props: {
       try {
         const value = await fetchRoomMessage(props.room, id, signal());
         if (controller.signal.aborted) return;
-        setEnded(false);
-        setReplied(true);
-        setAnswer(value.text);
         // The answer block shows the final reply, so the trace drops it as a step.
         const parts: FeedPart[] | undefined = value.parts?.at(-1)?.type === "text" ? value.parts.slice(0, -1) : value.parts;
-        show([{ ...value, parts }], null);
+        batch(() => {
+          setEnded(false);
+          setRepliedAt(value.timestamp);
+          setAnswer(value.text);
+          show([{ ...value, parts }], null);
+        });
       } catch {
         if (!controller.signal.aborted) failed();
       }
@@ -136,6 +170,7 @@ export function RoomRunPanel(props: {
       try {
         const item = await fetchRoomMessage(props.room, selection.messageId, signal());
         if (controller.signal.aborted || item.role !== "user") return;
+        setRequest(item);
         const mention = item.mentions?.find(({ agentId }) => agentId === selection.agentId);
         if (mention?.replyId) void readReply(mention.replyId);
         else if (tries > 1 && (mention?.state === "working" || mention?.state === "received")) {
@@ -170,13 +205,14 @@ export function RoomRunPanel(props: {
       </Show>
       <Show when={props.agent}>{(agent) => <RoomAgentAvatar agent={agent()} size={24} />}</Show>
       <h2>{name()}</h2>
-      <span class="room-run-status" classList={{ live: working() }} role="status">
-        {working() ? `Working · ${formatElapsed(elapsed())}` : replied() ? "Replied" : ended() ? "Ended" : ""}
+      <span class="room-run-status" role="status">
+        <Show when={working()}><RunNova /></Show>
+        <Show when={replied()}><Icon name="check" size={14} aria-hidden="true" /></Show>
+        {working() ? mentionStatusLine("working", { elapsed: elapsed() })
+          : replied() ? mentionStatusLine("replied", { repliedAt: repliedAt() }) : ended() ? "Ended" : ""}
       </span>
       <Show when={canStop()}>
-        <button type="button" class="room-run-stop" disabled={stopping()} onClick={() => void stop()}>
-          <Icon name="square" aria-hidden="true" />Stop
-        </button>
+        <Button size="sm" icon="square" classList={{ "room-run-stop": true }} disabled={stopping()} onClick={() => void stop()}>Stop</Button>
       </Show>
       <button ref={close} type="button" class="chat-toolbar-button room-panel-icon-btn" aria-label="Close run panel" onClick={props.onClose}>
         <Icon name="x" aria-hidden="true" />
@@ -186,15 +222,37 @@ export function RoomRunPanel(props: {
       <Show when={request()}>{(item) =>
         <div class="room-run-ask">
           <span class="room-run-by">Asked by {item().sender} · {clock.format(item().timestamp)}</span>
-          <For each={asked()}>{(part) => typeof part === "string" ? part : <span class="mention"><span>@</span>{part.name}</span>}</For>
+          <RoomMessageContent room={props.room} item={item()} agents={props.agents ?? (props.agent ? [props.agent] : [])}
+            status={props.status} viewerId={props.viewerId} owner={props.owner} onOpenRun={props.onOpenRun} />
         </div>
       }</Show>
       <Show when={stopError()}><p role="alert" class="room-error">{stopError()}</p></Show>
       <Show when={ended() && !replied()}><p class="room-ended-trace" role="status">Run ended.</p></Show>
-      <Show when={error()} fallback={<RoomRunTraceView rounds={rounds()} answer={answer()} />}>
-        <p role="alert" class="room-error">{error()} <button type="button" class="room-run-retry" onClick={() => { setError(""); setRetry((value) => value + 1); }}>Retry</button></p>
+      <Show when={error()} fallback={<>
+        <Index each={rows().mapped}>{(row, index) => {
+          const group = () => { const current = row(); return current.type === "activity" ? current : undefined; };
+          const narration = () => { const current = row(); return current.type === "text" ? current.text : undefined; };
+          const running = () => working() && index === lastGroup();
+          const groupPosition = () => rows().mapped.slice(0, index).filter((entry) => entry.type === "activity").length;
+          return <>
+            <Show when={group()}>{(activity) =>
+              <Show when={disclosureFor(rows().waiting ? waitingGroup : groupPosition())} keyed>{(disclosure) =>
+                <Activity steps={markActive(activity().items, running())} running={running()}
+                  failedWithoutReply={ended() && !replied() && index === lastGroup() && lastActivityFailed(parts())}
+                  liveGlyph={RunNova} defaultOpen={running()} mode={props.mode} pendingLabel={running() ? pendingLabel() : undefined}
+                  disclosures={disclosure} />
+              }</Show>
+            }</Show>
+            <Show when={narration()}>{(text) => <AssistantText class="room-run-reply markdown-content" text={text()} />}</Show>
+          </>;
+        }}</Index>
+        <Show when={answer()}>{(text) =>
+          <AssistantText class="room-run-reply markdown-content" text={text()} options={{ copyCode: true }} />
+        }</Show>
+      </>}>
+        <p role="alert" class="room-error">{error()} <Button size="sm" variant="ghost" onClick={() => { setError(""); setRetry((value) => value + 1); }}>Retry</Button></p>
       </Show>
     </div>
-    <Show when={!props.singleUser}><footer class="room-run-foot"><Icon name="users-round" aria-hidden="true" />Everyone in this room can see this run.</footer></Show>
+    <Show when={!props.singleUser}><footer class="room-run-foot"><Icon name="users" size={14} aria-hidden="true" />Everyone in this room can see this run.</footer></Show>
   </div>;
 }

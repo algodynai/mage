@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { summarizeActivity, stepLabel, thoughtLabel, toolResultSummary, formatStepDuration } from "./activity-summary.js";
+import { activityLiveLabel, summarizeActivity, stepLabel, thoughtLabel, toolResultSummary, formatStepDuration } from "./activity-summary.js";
 
 it("resolves one-line activity labels from explicit intent, reasoning, and tool details", () => {
   const thought = "Opening notes\n\n**Check September totals**\n\nThen compare the statement.";
@@ -44,4 +44,17 @@ it("counts nested calls and retries while folding parallel work in Simple mode",
     { id: "6", name: "bash", status: "error", stopped: true },
   ] as const;
   expect(summarizeActivity(calls)).toMatchObject({ calls: 6, retries: 1, failed: 1, steps: 3 });
+});
+
+it("uses the current Activity progress, tool, pending label, thought, or fallback in order", () => {
+  const thought = { type: "thinking", active: true, content: "**Checking the orchard**" } as const;
+  const read = { type: "tool", name: "read_file", arguments: { path: "logging.ts" }, status: "running" } as const;
+  expect(activityLiveLabel([{ ...read, progress: "Indexing 3 files..." }], "Waiting")).toBe("Indexing 3 files…");
+  expect(activityLiveLabel([read, thought], "Waiting")).toBe("Reading logging.ts…");
+  expect(activityLiveLabel([{ ...read, status: "error" }, read])).toBe("Retrying Reading logging.ts…");
+  expect(activityLiveLabel([{ ...read, label: "Checking logs" }, { ...read, label: "Checking logs" }]))
+    .toBe("Checking logs (2)…");
+  expect(activityLiveLabel([thought], "Waiting")).toBe("Waiting…");
+  expect(activityLiveLabel([thought])).toBe("Checking the orchard…");
+  expect(activityLiveLabel([])).toBe("Thinking…");
 });

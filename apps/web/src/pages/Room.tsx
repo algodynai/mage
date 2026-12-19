@@ -17,7 +17,7 @@ import { UserImageThumbnails } from "../components/chat/UserImageThumbnails";
 import { createFeedDetails, FeedTranscript } from "../components/chat/FeedTranscript";
 import { DashboardAccessDialog } from "../components/DashboardAccessDialog";
 import { ChatSidePanel } from "../components/chat/ChatSidePanel";
-import { RoomRunPanel } from "../components/rooms/RoomRunPanel";
+import { RoomRunPanel, type RoomRunDisclosures } from "../components/rooms/RoomRunPanel";
 import { RoomThreadFork, RoomThreadLink } from "../components/rooms/RoomThreadParts";
 import { roomThreadApi } from "../components/rooms/room-threads";
 import { createDurableThreads, DurableThreadTabs } from "../components/chat/DurableThreadTabs";
@@ -75,7 +75,7 @@ function RoomNextStep(props: { icon: IconName; title: string; description: strin
 type RoomPanelState =
   | { kind: "room"; section?: "files" }
   | { kind: "docs"; edit?: "instructions" }
-  | { kind: "run"; selection: RoomRunSelection; back?: "room" };
+  | { kind: "run"; selection: RoomRunSelection; disclosures: RoomRunDisclosures; back?: "room" };
 
 function RoomView(props: { room: RoomRef }) {
   const room = props.room;
@@ -169,9 +169,17 @@ function RoomView(props: { room: RoomRef }) {
     return selected?.kind === "run" ? selected.selection : undefined;
   });
   const openRoom = () => setPanel({ kind: "room" });
-  const openRun = (selection: RoomRunSelection) => setPanel({ kind: "run", selection });
+  const openRun = (selection: RoomRunSelection, back?: "room") => setPanel((current) => {
+    if (current?.kind !== "run" || current.selection.agentId !== selection.agentId ||
+      current.selection.messageId !== selection.messageId) {
+      return { kind: "run", selection, back, disclosures: new Map() };
+    }
+    const sameRun = current.selection.runId === selection.runId && current.selection.replyId === selection.replyId;
+    return { ...current, selection: sameRun ? current.selection : selection, back };
+  });
   const roomState = () => { const current = panel(); return current?.kind === "room" ? current : undefined; };
   const docsState = () => { const current = panel(); return current?.kind === "docs" ? current : undefined; };
+  const runDisclosures = () => { const current = panel(); return current?.kind === "run" ? current.disclosures : undefined; };
   const canGoBack = () => { const current = panel(); return current?.kind === "run" && current.back === "room"; };
   let input!: HTMLInputElement;
   let roomButton!: HTMLButtonElement;
@@ -725,7 +733,7 @@ function RoomView(props: { room: RoomRef }) {
                   files={files.error ? undefined : files.latest} filesLoading={files.loading} filesError={!!files.error}
                   onRefresh={loadDetail} onRefreshFiles={() => void refreshFiles()} onUpload={() => input.click()}
                   onDropFiles={(dropped) => void upload(dropped)} uploading={uploading()} onShare={openShare}
-                  onOpenRun={(selection) => setPanel({ kind: "run", selection, back: "room" })}
+                  onOpenRun={(selection) => openRun(selection, "room")}
                   onClose={closePanel} onExit={leaveView} />
               </Show>
               <Show when={docsVisited()}>
@@ -737,6 +745,7 @@ function RoomView(props: { room: RoomRef }) {
               <Show when={selectedRun()} keyed>{(selection) =>
                 <RoomRunPanel room={{ ...room, threadId: threadParam() }} selection={selection} onClose={closePanel}
                   onBack={canGoBack() ? backToRoom : undefined}
+                  mode={detailLevel()} onOpenRun={openRun} disclosures={runDisclosures()}
                   agent={profiles().find((agent) => agent.id === selection.agentId)} agents={profiles()} status={roomStatus()} viewerId={viewerId()}
                   owner={context().role === "owner"} singleUser={isSingleUser(requester())} />
               }</Show>

@@ -225,7 +225,7 @@ it("runs a mention in a thread through the thread's feed, run, stop and cancel r
   routes((url, init) => {
     if (url === path + "/threads") return Response.json({ items: [thread("th_1", { title: "Crate sizes" })] });
     if (url.startsWith(th + "/feed?")) return Response.json(feed);
-    if (url === th + "/agents/pilot/run") return Response.json({ runId: "run-1", items: [], live: { text: "", reasoning: ["Weighing crates"], toolCalls: [] } });
+    if (url === th + "/agents/pilot/run") return Response.json({ runId: "run-1", items: [], live: { text: "", reasoning: ["**Weighing crates**"], toolCalls: [] } });
     if (init?.method && (url.startsWith(th + "/") || url.includes("/read"))) {
       calls.push(init.method + " " + url + (init.body ? " " + init.body : ""));
       return Response.json(url.endsWith("/stop") ? { status: "stopped" } : { ok: true });
@@ -251,7 +251,7 @@ it("runs a mention in a thread through the thread's feed, run, stop and cancel r
 
   watch("th_1")!.frame({ ...feed, type: "feed_delta", roomId: "orchard", threadId: "th_1", seq: 2, upsert: [{ ...asked, mentions: [{ agentId: "pilot", state: "working" }] }],
     roomRuns: [{ agentId: "pilot", messageId: "t_2", runId: "run-1", startedBy: { id: "local", name: "Morgan" } }] });
-  expect(await page.findByText("Weighing crates")).toBeTruthy();
+  expect(await page.findByText("Weighing crates…")).toBeTruthy();
   fireEvent.click(page.getByRole("button", { name: "Open run" }));
   expect(await page.findByRole("complementary", { name: "Run" })).toBeTruthy();
   expect(fetch).toHaveBeenCalledWith(th + "/agents/pilot/run", expect.anything());

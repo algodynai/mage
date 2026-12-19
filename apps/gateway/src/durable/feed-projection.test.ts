@@ -4,6 +4,7 @@ import type { FeedItem } from "@mage/shared";
 import { expect, it } from "vitest";
 import { feedDelta } from "./feed-delta.js";
 import { answerEndedAt, feedBoundary, feedDetail, feedItems, feedSearch, projectLive, projectRecords, projectReplyRounds, projectRunRounds } from "./feed-projection.js";
+import { draftDigest } from "./review.js";
 import { ChildDigestEntry, FailureNoteEntry, InputEntry, RUNTIME_API, RuntimeStoppedEntry, RuntimeToolsEntry, SessionRenewedEntry, ThreadNoteEntry, type ReviewDecision } from "./state.js";
 
 const conversationId = 1 as ConversationId;
@@ -279,6 +280,80 @@ it.each(["matching", "other task", "input"])("anchors stopped runtime rows at th
     expect(items[0]).not.toHaveProperty("stopped");
     expect(items[0]).not.toHaveProperty("hasTrace");
     expect(feedDetail(hidden, items[0].id)?.toolCalls).toEqual([]);
+  }
+});
+
+it("projects held CLI calls from finished and synthetic stopped rounds in order", () => {
+  const view = { server: "orchard", tool: "inspect", recordId: "private-view", resourceUri: "ui://orchard/private" };
+  const finishedRows = entry(10, RuntimeToolsEntry.kind, { data: [
+    { type: "text", text: "private-narration\n» Checking a lamp\n", afterThinking: 1 },
+    { id: "wick", name: "check_wick", arguments: { lamp: 1 }, afterThinking: 1,
+      timestamp: 101, endedAt: 102, isError: true, outputPreview: "private-output", view },
+    { id: "hidden-task", name: "task_only", arguments: {}, timestamp: 103, endedAt: 104, afterThinking: 1 },
+  ] });
+  const finished = entry(11, AssistantEntry.kind, { model: [{
+    ...fauxAssistantMessage([
+      { type: "thinking", thinking: "private-thought" }, { type: "text", text: "private-draft" },
+    ], { timestamp: 100 }),
+    api: RUNTIME_API,
+  }] });
+  const stopped = entry(12, RuntimeStoppedEntry.kind, { data: {
+    task, timestamp: 110, provider: "fixture-cli", model: "fixture",
+    rows: [
+      { id: "hidden-current", name: "current_only", arguments: {}, timestamp: 111, endedAt: 112 },
+      { type: "text", text: "» Checking the door\n", afterThinking: 0 },
+      { id: "door", name: "inspect", arguments: {}, timestamp: 113, interrupted: true, afterThinking: 0 },
+    ],
+  } });
+  const nextTask = 9 as TaskId;
+  const next = { ...entry(15, AssistantEntry.kind, { model: [fauxAssistantMessage("Following run.")] }), byTaskId: nextTask };
+  const entries = [finishedRows, finished, stopped, next];
+  const hidden = new Set(["current_only"]);
+  const stoppedRoom = { heldRuntimeActivity: true };
+  const decisions = {
+    [task]: { state: "held", hiddenTools: ["task_only"] },
+    [nextTask]: { state: "stream" },
+  } satisfies Record<string, ReviewDecision>;
+  const rounds = projectRunRounds(projectRecords(entries, decisions, hidden, "en", undefined, stoppedRoom), true);
+  expect(rounds).toMatchObject([
+    { id: "m_11", text: "", reasoning: [], toolCalls: [
+      { id: "wick", name: "check_wick", arguments: { lamp: 1 }, label: "Checking a lamp",
+        status: "error", isError: true, startedAt: 101, endedAt: 102 },
+    ] },
+    { id: "m_12", text: "", reasoning: [], toolCalls: [
+      { id: "door", name: "inspect", arguments: {}, label: "Checking the door",
+        status: "error", isError: true, startedAt: 113, stopped: true },
+    ] },
+    { id: "m_15", text: "Following run.", toolCalls: [] },
+  ]);
+  expect(rounds[0].toolCalls[0]).not.toHaveProperty("result");
+  expect(rounds[1].toolCalls[0]).not.toHaveProperty("endedAt");
+  expect(rounds[1].toolCalls[0]).not.toHaveProperty("result");
+  expect(JSON.stringify(rounds)).not.toMatch(/private-|hidden-task|hidden-current/);
+  expect(projectRunRounds(projectRecords(entries, decisions, hidden, "en"), true)).toMatchObject([
+    { id: "m_15", toolCalls: [] },
+  ]);
+
+  for (const decision of [undefined, { state: "held", unavailable: true }, { state: "held", by: "offline" }, { state: "rejected" }] as const) {
+    expect(projectRunRounds(projectRecords(entries.slice(0, -1), decision ? { [task]: decision } : {},
+      hidden, "en", undefined, stoppedRoom), true)).toEqual([]);
+  }
+
+  for (const rows of [[{ type: "text", text: "private-narration", afterThinking: 0 }], [
+    { id: "only", name: "task_only", arguments: {}, timestamp: 111, interrupted: true },
+  ], []]) {
+    const entryWithoutCalls = { ...stopped, data: { task, timestamp: 110, provider: "fixture-cli", model: "fixture", rows } };
+    expect(projectRunRounds(projectRecords([entryWithoutCalls], decisions, hidden, "en", undefined, stoppedRoom), true)).toEqual([]);
+  }
+
+  for (const decision of [{ state: "stream" }, { state: "approved", digest: draftDigest([{ type: "thinking", thinking: "private-thought" }, { type: "text", text: "private-draft" }]) }] as const) {
+    const review = { [task]: decision };
+    const defaultRounds = projectRunRounds(projectRecords(entries.slice(0, -1), review, hidden, "en"), true);
+    expect(defaultRounds[0]).toMatchObject({ text: "private-narration\n\nprivate-draft", toolCalls: [
+      { id: "wick", status: "error", result: { text: "private-output", view } },
+      { id: "hidden-task", status: "done" },
+    ] });
+    expect(projectRunRounds(projectRecords(entries.slice(0, -1), review, hidden, "en", undefined, stoppedRoom), true)).toEqual(defaultRounds);
   }
 });
 

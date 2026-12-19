@@ -978,7 +978,10 @@ For a stopped local run, use `GET .../run?runId=<runId>` with the ID from the
 ended mention. The response is `{ runId, items, live: null, stopped: true }`.
 The partial trace survives gateway restart. Completed calls retain their results
 and calls cut by Stop have `status: "error"`, `isError: true` and `stopped: true`
-with no result or end time. Stopping a run adds no room message. The endpoint
+with no result or end time. When a CLI reply is held for review, the stopped
+trace includes only public calls. Finished calls keep their status without
+results or views, and the trace omits narration, thinking and the draft.
+Stopping a run adds no room message. The endpoint
 returns 404 for an inaccessible room, an unknown or mismatched run ID, a run
 that already replied, or an omitted ID when no run is active.
 

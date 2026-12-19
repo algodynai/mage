@@ -9,7 +9,10 @@ import type { FullToolResultMessage, HistoryViewMode } from "../../api/types";
 import { writeReplyClipboard } from "../../lib/clipboard";
 import { formatReplyClipboard } from "../../lib/reply-clipboard";
 import { CopyButton, createCopyFeedback } from "../CopyButton";
-import { ActivityGroup, AssistantText, McpAppToolRow, UserText, type ActivityItem } from "./ChatBlocks";
+import { AssistantText, McpAppToolRow, UserText } from "./ChatBlocks";
+import { Activity, type ActivityStep } from "./Activity";
+import { ThreadWorking } from "./ThreadWorking";
+import { activityCallState } from "@mage/shared/activity-summary";
 import type { AppViewCall, AppViews } from "./appViews";
 import type { createFeedWindow } from "./feed-window";
 import { subagentGist } from "./subagent-gist";
@@ -20,24 +23,24 @@ import type { SubagentRun } from "@mage/shared/types";
 type Assistant = Extract<FeedItem, { role: "assistant" }>;
 
 export function createFeedDetails(loadDetail: (id: string, signal: AbortSignal) => Promise<FeedDetail>, beforeChange: () => void) {
-  type Cached = { text: string; count: number; activity?: string; detail?: FeedDetail; loaded?: true; controller: AbortController };
+  type Cached = { text: string; count: number; hasTrace?: true; activity?: string; detail?: FeedDetail; loaded?: true; controller: AbortController };
   const cache = new Map<string, Cached>();
   const [revision, setRevision] = createSignal(0);
   onCleanup(() => cache.forEach(({ controller }) => controller.abort()));
 
   const matches = (entry: Cached | undefined, item: Assistant) =>
-    entry?.text === item.text && entry.count === item.toolCallCount;
+    entry?.text === item.text && entry.count === item.toolCallCount && entry.hasTrace === item.hasTrace;
 
   return {
     get(item: FeedItem, freshness?: "settled") {
-      if (item.role !== "assistant" || !item.toolCallCount) return undefined;
+      if (item.role !== "assistant" || (!item.toolCallCount && !item.hasTrace)) return undefined;
       revision();
       const entry = cache.get(item.id);
       if (freshness === "settled" && (!entry?.loaded || entry.activity || !matches(entry, item))) return undefined;
       return entry?.detail;
     },
     load(item: FeedItem, activity?: string) {
-      if (item.role !== "assistant" || !item.toolCallCount) return;
+      if (item.role !== "assistant" || (!item.toolCallCount && !item.hasTrace)) return;
       const previous = cache.get(item.id);
       const matching = matches(previous, item);
       if (matching && previous?.activity === activity) return;
@@ -50,7 +53,7 @@ export function createFeedDetails(loadDetail: (id: string, signal: AbortSignal) 
       }
       const detail = previous?.detail;
       const controller = new AbortController();
-      const entry = { text: item.text, count: item.toolCallCount, activity, controller, detail };
+      const entry = { text: item.text, count: item.toolCallCount, hasTrace: item.hasTrace, activity, controller, detail };
       cache.set(item.id, entry);
       void loadDetail(item.id, controller.signal).then((detail) => {
         if (controller.signal.aborted) return;
@@ -111,15 +114,34 @@ type TranscriptProps = {
   subagentModelName?: (run: SubagentRun) => string | undefined;
   onUserMessage: (viewKey: string, text: string) => Promise<void>;
 };
-type ToolRow = Extract<ActivityItem, { type: "tool" }> & { id: string };
-type TraceEntry = Extract<ActivityItem, { type: "thinking" }> | { type: "tool"; call: FeedToolCall };
+type ToolRow = { id: string; name: string; arguments?: unknown; result?: FullToolResultMessage };
+type TraceEntry = Extract<ActivityStep, { type: "thinking" }> | { type: "tool"; call: FeedToolCall };
+type ActivityContext = { disclosures: Map<string, boolean>; stopped?: true; pendingLabel?: string; failedWithoutReply?: boolean };
+
+type ThinkingPart = Extract<FeedPart, { type: "thinking" }>;
+
+function sameThought(first: ThinkingPart, second: ThinkingPart) {
+  return first.startedAt !== undefined && second.startedAt !== undefined
+    ? first.startedAt === second.startedAt
+    : first.thinking === second.thinking;
+}
+
+function thinkingStep(part: ThinkingPart): Extract<ActivityStep, { type: "thinking" }> {
+  return { type: "thinking", content: part.thinking, startedAt: part.startedAt, endedAt: part.endedAt };
+}
+
+function feedToolStep(call: FeedToolCall): Extract<ActivityStep, { type: "tool" }> {
+  return { ...call, type: "tool" };
+}
 
 function feedToolRow(call: FeedToolCall, timestamp: number): ToolRow {
-  return {
-    type: "tool", id: call.id, name: call.name, arguments: call.arguments,
-    parentToolCallId: call.parentToolCallId, status: call.status,
-    result: toolResult(call, call.endedAt ?? timestamp), at: call.startedAt ?? timestamp,
-  };
+  return { id: call.id, name: call.name, arguments: call.arguments, result: toolResult(call, call.endedAt ?? timestamp) };
+}
+
+function markActive(items: ActivityStep[], running: boolean): ActivityStep[] {
+  const last = items.at(-1);
+  return running && last?.type === "thinking" && last.endedAt === undefined
+    ? [...items.slice(0, -1), { ...last, active: true }] : items;
 }
 
 function FeedAppRow(props: TranscriptProps & { row: ToolRow }) {
@@ -133,22 +155,17 @@ function mergeToolCall(stored: FeedToolCall, live: FeedToolCall): FeedToolCall {
   return {
     ...stored, ...live, status: state.status, isError: state.isError,
     result: live.result ?? stored.result, view: live.view ?? stored.view,
+    label: live.label ?? stored.label, progress: state.progress,
     startedAt: live.startedAt ?? stored.startedAt, endedAt: live.endedAt ?? stored.endedAt,
   };
 }
 
-function WorkingIndicator() {
-  return <div class="message assistant thinking no-anim" role="status" aria-label="Working">
-    <div class="thinking-dots" aria-hidden="true"><span /><span /><span /></div>
-  </div>;
-}
-
-function FeedDispatchRows(props: TranscriptProps & { items: ActivityItem[] }) {
+function FeedDispatchRows(props: TranscriptProps & { items: ActivityStep[] }) {
   const calls = createMemo(() => new Map(props.items.flatMap((item) =>
     item.type === "tool" && item.id && subagentDispatchArgs(item)
       ? [[item.id, {
         id: item.id, name: item.name, arguments: item.arguments,
-        status: item.status ?? "done", isError: item.result?.isError ?? false,
+        status: item.status ?? "done", isError: item.isError ?? item.result?.isError ?? false,
       } satisfies FeedToolCall] as const] : []
   )));
   return <Show when={props.subagents} keyed>{(chat) =>
@@ -161,7 +178,7 @@ function FeedDispatchRows(props: TranscriptProps & { items: ActivityItem[] }) {
   }</Show>;
 }
 
-function FeedActivity(props: TranscriptProps & {
+function FeedActivity(props: TranscriptProps & ActivityContext & {
   detail?: FeedDetail;
   settled?: FeedDetail;
   live?: FeedLive;
@@ -173,6 +190,8 @@ function FeedActivity(props: TranscriptProps & {
   // detail catches up, and update the overlapping call without losing its result.
   const entries = createMemo<TraceEntry[]>((previous) => {
     const settled = props.settled;
+    if (settled?.parts?.length) return settled.parts.flatMap((part): TraceEntry[] =>
+      part.type === "text" ? [] : [part.type === "thinking" ? thinkingStep(part) : part]);
     if (settled) return [
       ...settled.reasoning.map((content): TraceEntry => ({ type: "thinking", content })),
       ...settled.toolCalls.map((call): TraceEntry => ({ type: "tool", call })),
@@ -204,7 +223,7 @@ function FeedActivity(props: TranscriptProps & {
     return next;
   }, []);
   const rows = createMemo(() => {
-    const activity: ActivityItem[] = [];
+    const activity: ActivityStep[] = [];
     const apps: ToolRow[] = [];
     for (const entry of entries()) {
       if (entry.type === "thinking") {
@@ -213,23 +232,24 @@ function FeedActivity(props: TranscriptProps & {
       }
       const row = feedToolRow(entry.call, props.timestamp);
       if (row.result?.view) apps.push(row);
-      else activity.push(row);
+      if (!row.result?.view || entry.call.parentToolCallId) activity.push(feedToolStep(entry.call));
     }
     return { activity, apps };
   });
   return <>
-    <Show when={props.waiting && entries().length === 0}><WorkingIndicator /></Show>
-    <Show when={rows().activity.length}>
-      <ActivityGroup items={rows().activity} simple={props.mode === "simple"} streaming={running()} working={running()} />
+    <Show when={rows().activity.length || props.waiting || props.pendingLabel}>
+      <Activity steps={markActive(rows().activity, running())} mode={props.mode} running={running()}
+        stopped={props.stopped} failedWithoutReply={props.failedWithoutReply} pendingLabel={props.pendingLabel}
+        openKey="0" disclosures={props.disclosures} />
       <FeedDispatchRows {...props} items={rows().activity} />
     </Show>
     <Index each={rows().apps}>{(row) => <FeedAppRow {...props} row={row()} />}</Index>
   </>;
 }
 
-type TextPart = { type: "text"; text: string; timestamp?: number };
+type TextPart = { type: "text"; text: string; timestamp?: number; liveTimestamp?: number };
 type AnswerPart = Exclude<FeedPart, { type: "text" }> | TextPart;
-type AnswerRow = TextPart | { type: "app"; row: ToolRow } | { type: "activity"; items: ActivityItem[] };
+type AnswerRow = TextPart | { type: "app"; row: ToolRow } | { type: "activity"; items: ActivityStep[] };
 
 function orderedAnswerParts(item: Assistant, detail: FeedDetail, live: FeedLive | undefined, previous?: AnswerPart[]): AnswerPart[] | undefined {
   if (!detail.parts?.length) return;
@@ -247,7 +267,7 @@ function orderedAnswerParts(item: Assistant, detail: FeedDetail, live: FeedLive 
   const topLevel = new Set<string>();
   for (const call of unmatched) {
     const parent = call.parentToolCallId;
-    if (!parent) topLevel.add(call.id);
+    if (!parent || (!storedIds.has(parent) && !liveCalls.has(parent))) topLevel.add(call.id);
     else {
       const siblings = children.get(parent) ?? [];
       siblings.push(call);
@@ -257,10 +277,17 @@ function orderedAnswerParts(item: Assistant, detail: FeedDetail, live: FeedLive 
   const parts: AnswerPart[] = [];
   const appendCall = (call: FeedToolCall) => {
     parts.push({ type: "tool", call });
-    children.get(call.id)?.forEach(appendCall);
+    const nested = children.get(call.id);
+    children.delete(call.id);
+    nested?.forEach(appendCall);
   };
+  const liveThoughts = currentLive?.parts?.filter((part): part is ThinkingPart => part.type === "thinking") ?? [];
+  const storedThoughts = detail.parts.filter((part): part is ThinkingPart => part.type === "thinking");
   for (const part of detail.parts) {
-    if (part.type !== "tool") parts.push(part);
+    if (part.type === "thinking") {
+      const current = liveThoughts.find((thought) => sameThought(thought, part));
+      parts.push(current ? { ...part, ...current, endedAt: current.endedAt ?? part.endedAt } : part);
+    } else if (part.type === "text") parts.push(part);
     else {
       // The next generation can clear the live tool list before detail refreshes.
       const earlier = previousCalls.get(part.call.id);
@@ -275,13 +302,12 @@ function orderedAnswerParts(item: Assistant, detail: FeedDetail, live: FeedLive 
   if (currentLive?.parts) {
     if (extraText) parts.push({ type: "text", text: extraText });
     const storedText = new Set(detail.parts.flatMap((part) => part.type === "text" ? [part.text] : []));
-    const storedThinking = new Set(detail.parts.flatMap((part) => part.type === "thinking" ? [part.thinking] : []));
     // The live round continues in the order it happened.
     for (const part of currentLive.parts) {
       if (part.type === "tool") {
         if (topLevel.delete(part.call.id)) appendCall(liveCalls.get(part.call.id)!);
       } else if (part.type === "thinking") {
-        if (!storedThinking.has(part.thinking)) parts.push(part);
+        if (!storedThoughts.some((thought) => sameThought(thought, part))) parts.push(part);
       } else if (!storedText.has(part.text)) parts.push({ type: "text", text: part.text });
     }
     liveCalls.forEach((call, id) => { if (topLevel.delete(id)) appendCall(call); });
@@ -297,7 +323,48 @@ function orderedAnswerParts(item: Assistant, detail: FeedDetail, live: FeedLive 
 
 /** Live text has no stored time yet. */
 function liveAnswerParts(parts: FeedPart[]): AnswerPart[] {
-  return parts.map((part) => part.type === "text" ? { type: "text", text: part.text } : part);
+  return parts.map((part) => part.type === "text" ? { type: "text", text: part.text, liveTimestamp: part.timestamp } : part);
+}
+
+/** Retain ordered live parts until detail can anchor the current round in storage. */
+function continueLiveAnswer(held: AnswerPart[], frame: FeedLive): AnswerPart[] {
+  const incoming: AnswerPart[] = frame.parts?.length ? liveAnswerParts(frame.parts) : [
+    ...frame.reasoning.map((thinking): ThinkingPart => ({ type: "thinking", thinking })),
+    ...frame.toolCalls.map((call): AnswerPart => ({ type: "tool", call })),
+    ...(frame.text ? [{ type: "text" as const, text: frame.text }] : []),
+  ];
+  const parts = held.slice();
+  let cursor = -1;
+  for (const part of incoming) {
+    const index = parts.findIndex((previous, position) => {
+      if (position <= cursor) return false;
+      if (part.type === "tool") return previous.type === "tool" && previous.call.id === part.call.id;
+      if (part.type === "thinking") return previous.type === "thinking" && sameThought(previous, part);
+      if (previous.type !== "text") return false;
+      const timestamp = part.liveTimestamp ?? part.timestamp;
+      const previousTimestamp = previous.liveTimestamp ?? previous.timestamp;
+      // The gateway starts a new text block each generation. Similar wording
+      // does not identify a draft when the two known timestamps differ.
+      if (timestamp !== undefined && previousTimestamp !== undefined && timestamp !== previousTimestamp) return false;
+      return part.text.startsWith(previous.text) || previous.text.startsWith(part.text);
+    });
+    if (index < 0) {
+      cursor = cursor < 0 ? parts.length : cursor + 1;
+      parts.splice(cursor, 0, part);
+      continue;
+    }
+    const previous = parts[index];
+    cursor = index;
+    if (part.type === "tool" && previous.type === "tool") {
+      parts[index] = { type: "tool", call: mergeToolCall(previous.call, part.call) };
+    } else if (part.type === "thinking" && previous.type === "thinking") {
+      const thinking = part.thinking.length >= previous.thinking.length ? part.thinking : previous.thinking;
+      parts[index] = { ...previous, ...part, thinking, endedAt: part.endedAt ?? previous.endedAt };
+    } else if (part.type === "text" && previous.type === "text" && part.text.length >= previous.text.length) {
+      parts[index] = { ...previous, ...part };
+    }
+  }
+  return parts;
 }
 
 /** Adds the settled final reply to held live parts: it replaces a trailing draft, or follows a trailing tool call. */
@@ -315,7 +382,7 @@ function settledFinal(parts: AnswerPart[], stored: string): AnswerPart[] {
   return parts.map((part, index) => index === parts.length - 1 ? { type: "text", text: rest } : part);
 }
 
-function FeedAnswerParts(props: TranscriptProps & {
+function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
   parts: AnswerPart[];
   timestamp: number;
   running: boolean;
@@ -324,20 +391,27 @@ function FeedAnswerParts(props: TranscriptProps & {
 }) {
   const rows = createMemo(() => {
     const rows: AnswerRow[] = [];
+    const append = (item: ActivityStep) => {
+      const last = rows.at(-1);
+      if (last?.type === "activity") last.items.push(item);
+      else rows.push({ type: "activity", items: [item] });
+    };
+    const nestedApps: Extract<AnswerRow, { type: "app" }>[] = [];
     for (const part of props.parts) {
+      if (part.type !== "tool" || !part.call.parentToolCallId) rows.push(...nestedApps.splice(0));
       if (part.type === "text") {
         if (part.text) rows.push(part);
-        continue;
-      }
-      const item = part.type === "thinking" ? { type: "thinking" as const, content: part.thinking }
-        : feedToolRow(part.call, props.timestamp);
-      if (item.type === "tool" && item.result?.view) {
-        rows.push({ type: "app", row: item });
+      } else if (part.type === "thinking") {
+        append(thinkingStep(part));
       } else {
-        const last = rows.at(-1);
-        if (last?.type === "activity") last.items.push(item);
-        else rows.push({ type: "activity", items: [item] });
+        const row = feedToolRow(part.call, props.timestamp);
+        if (!row.result?.view || part.call.parentToolCallId) append(feedToolStep(part.call));
+        if (row.result?.view) (part.call.parentToolCallId ? nestedApps : rows).push({ type: "app", row });
       }
+    }
+    rows.push(...nestedApps);
+    if (props.running && props.pendingLabel && rows.at(-1)?.type !== "activity") {
+      rows.push({ type: "activity", items: [] });
     }
     return rows;
   });
@@ -348,11 +422,16 @@ function FeedAnswerParts(props: TranscriptProps & {
         const answerRow = row();
         return answerRow.type === type ? answerRow as Extract<AnswerRow, { type: T }> : undefined;
       };
-      const streaming = () => props.running && index === rows().length - 1;
+      const streaming = () => props.running && rows().slice(index + 1).every((candidate) => candidate.type === "app");
+      const groupPosition = () => rows().slice(0, index).filter((candidate) => candidate.type === "activity").length;
       return <>
         <Show when={current("activity")}>
           {(group) => <>
-            <ActivityGroup items={group().items} simple={props.mode === "simple"} streaming={streaming()} working={streaming()} />
+            <Activity steps={markActive(group().items, streaming())} mode={props.mode} running={streaming()}
+              pendingLabel={streaming() ? props.pendingLabel : undefined}
+              stopped={props.stopped && !rows().slice(index + 1).some((candidate) => candidate.type === "activity") ? true : undefined}
+              failedWithoutReply={props.failedWithoutReply && !rows().slice(index + 1).some((candidate) => candidate.type === "activity")}
+              openKey={String(groupPosition())} disclosures={props.disclosures} />
             <FeedDispatchRows {...props} items={group().items} />
           </>}
         </Show>
@@ -494,10 +573,6 @@ type FeedEvent = Extract<FeedItem, { role: "event" }>;
 
 const surfaceNames = { slack: "Slack", mattermost: "Mattermost", discord: "Discord" } as const;
 
-function threadIcon(item: Extract<FeedEvent, { kind: "thread-closed" }>) {
-  return item.surface === "slack" ? "hash" : item.surface === "discord" ? "gamepad-2" : "messages-square";
-}
-
 function SubagentReportRow(props: { item: Extract<FeedEvent, { kind: "subagent" }> }) {
   const [expanded, setExpanded] = createSignal(false);
   const status = () => subagentStatuses[props.item.status];
@@ -555,31 +630,30 @@ function FeedEventRow(props: {
   const thread = () => props.item.kind === "thread-closed" ? props.item : undefined;
   const run = () => props.item.kind === "background" ? props.item : undefined;
   const outcome = () => props.item.text.trim();
-  return <div class="feed-event" data-kind={props.item.kind}
-    classList={{ warn: run()?.status === "unanswered" }}>
+  return <div class="feed-event" data-kind={props.item.kind}>
     <Show when={thread()}>{(item) => <>
-      <Icon name={threadIcon(item())} aria-hidden="true" />
+      <SurfaceLogo surface={item().surface} decorative />
       <span class="feed-event-text">
         {item().group ? "Group DM thread " : item().surface && item().surface !== "web" ? `${surfaceNames[item().surface as keyof typeof surfaceNames]} thread ` : "Thread "}
         <b>{item().title}</b> closed{outcome() ? ": " + outcome() : ""}
+        <Show when={item().threadId && props.onReopenThread && props.reopenable?.(item().threadId!)}>
+          {" · "}<button type="button" class="feed-event-link" disabled={props.busy}
+            onClick={() => props.onReopenThread?.(item().threadId!)}>Reopen</button>
+        </Show>
       </span>
       <FeedTime timestamp={item().timestamp} />
-      {/* Only threads the live thread list still holds as closed can be reopened; cached rows may be stale. */}
-      <Show when={item().threadId && props.onReopenThread && props.reopenable?.(item().threadId!)}>
-        <button type="button" class="feed-event-link" disabled={props.busy}
-          onClick={() => props.onReopenThread?.(item().threadId!)}>Reopen</button>
-      </Show>
     </>}</Show>
     <Show when={run()}>{(item) => <>
-      <Icon name={item().surface === "webhook" ? "zap" : "clock"}
+      <Icon name={item().surface === "webhook" ? "webhook" : "calendar-clock"}
         role="img" aria-label={item().surface === "webhook" ? "Webhook" : "Scheduled job"} />
       <span class="feed-event-text">
         <b>{item().name}</b>
-        {item().status === "done" ? (outcome() ? ": " + outcome() : " finished")
-          : (item().status === "aborted" ? " stopped" : " failed") + (outcome() ? ": " + outcome() : "")}
+        {" "}{item().status === "done" ? (item().surface === "webhook" ? "ran from its webhook" : "ran on schedule")
+          : item().status === "aborted" ? "stopped" : <span class="feed-event-warning">failed</span>}
+        {item().status === "done" && outcome() ? " · " + outcome() : ""}
+        {" · "}<A class="feed-event-link" href={`/chat/${encodeURIComponent(props.agentId)}?run=${encodeURIComponent(item().run)}`}>View run</A>
       </span>
       <FeedTime timestamp={item().timestamp} />
-      <A class="feed-event-link" href={`/chat/${encodeURIComponent(props.agentId)}?run=${encodeURIComponent(item().run)}`}>Open run</A>
     </>}</Show>
   </div>;
 }
@@ -589,7 +663,7 @@ const stepLabels = { pending: "Pending", in_progress: "In progress", stopped: "N
 // Once the turn is over nothing is in progress any more: a step the agent left
 // running is shown as not finished instead of spinning forever. A lost feed is
 // not a settled turn: the run may still be going, so the step stays in progress.
-function TurnChecklist(props: { plan: TurnPlan; settled: boolean }) {
+function TurnChecklist(props: { plan: TurnPlan; settled: boolean; running: boolean }) {
   const status = (step: TurnPlan["steps"][number]) => props.settled && step.status === "in_progress" ? "stopped" : step.status;
   return <div class="feed-plan">
     <div class="feed-plan-header">
@@ -601,9 +675,10 @@ function TurnChecklist(props: { plan: TurnPlan; settled: boolean }) {
     </Show>
     <ul role="list" aria-label="Turn plan">
       <Index each={props.plan.steps}>{(step) => <li data-status={status(step())}>
-        <span class="feed-plan-box" role="img" aria-label={stepLabels[status(step())]} data-status={status(step())}>
-          <Show when={step().status === "completed"}><Icon name="check" aria-hidden="true" /></Show>
-          <Show when={step().status === "attention"}><Icon name="exclamation-mark" aria-hidden="true" /></Show>
+        <span class="feed-plan-marker" role="img" aria-label={stepLabels[status(step())]} data-status={status(step())} data-live={props.running ? "" : undefined}>
+          <Show when={status(step()) === "in_progress" && props.running}><ThreadWorking decorative /></Show>
+          <Show when={step().status === "completed"}><Icon name="check" size={14} aria-hidden="true" /></Show>
+          <Show when={step().status === "attention"}><Icon name="exclamation-mark" size={14} aria-hidden="true" /></Show>
         </span>
         <div>
           <span>{step().text}</span>
@@ -745,6 +820,7 @@ export function FeedTranscript(props: TranscriptProps & {
       const isRunning = createMemo(() => transcript().active?.key === key);
       const activity = () => isRunning() ? live() ?? undefined : undefined;
       const [near, setNear] = createSignal(false);
+      const disclosures = new Map<string, boolean>();
       const observe = (row: HTMLElement) => {
         visible.set(row, setNear);
         observer?.observe(row);
@@ -829,12 +905,23 @@ export function FeedTranscript(props: TranscriptProps & {
         }
         const frame = activity();
         if (!message && frame?.parts?.length) return { id: "live", parts: liveAnswerParts(frame.parts) };
-        const held = lastLive();
-        if (message && !frame && held && message.toolCallCount > 0 &&
+        const held = previous && (previous.id === "live" || previous.id === message?.id)
+          ? previous.parts : liveAnswerParts(lastLive() ?? []);
+        if (message && frame && held.length) return { id: message.id, parts: continueLiveAnswer(held, frame) };
+        if (message && !frame && held.length && (message.toolCallCount > 0 || message.hasTrace) &&
           held.filter((part) => part.type === "tool").length === message.toolCallCount) {
-          return { id: message.id, parts: settledFinal(liveAnswerParts(held), message.text) };
+          return { id: message.id, parts: settledFinal(held, message.text) };
         }
       });
+      const failedWithoutReply = () => {
+        if (!settled() || assistant()?.stopped || (finalText()?.trim() && !silent())) return false;
+        const parts = orderedAnswer()?.parts;
+        const calls = parts?.flatMap((part) => part.type === "tool" ? [part.call] : []) ?? detail()?.toolCalls ?? [];
+        const topLevel = (call: FeedToolCall) => !call.parentToolCallId || !calls.some((parent) => parent.id === call.parentToolCallId);
+        const lastPart = parts?.findLast((part) => part.type === "thinking" || (part.type === "tool" && topLevel(part.call)));
+        const last = lastPart?.type === "tool" ? lastPart.call : parts ? undefined : calls.findLast(topLevel);
+        return !!last && activityCallState(last) === "failed";
+      };
       const flatLive = () => {
         const current = activity();
         const saved = assistant();
@@ -869,25 +956,27 @@ export function FeedTranscript(props: TranscriptProps & {
               </Show>
             </div>
           </Show>
-          <Show when={bubble.footer && plan()}>{(current) => <TurnChecklist plan={current()} settled={settled()} />}</Show>
+          <Show when={bubble.footer && plan()}>{(current) => <TurnChecklist plan={current()} settled={settled()} running={isRunning()} />}</Show>
           <Show when={(!quiet(bubble) && replyTime() !== undefined && !assistantSender())
             || (bubble.footer && timedAssistant() && (direct() && !quiet(bubble) || assistant()?.stopped || assistant()?.deliveries?.length))}>
             <div class="message-time" classList={{ "feed-reply-foot": direct() && bubble.footer, "feed-narration-time": direct() && !bubble.footer }}>
-              <Show when={!direct()}><Time /></Show>
               <Show when={bubble.footer && timedAssistant()}>{(message) => <>
-                <Show when={message().stopped}>{" "}<span>Stopped</span></Show>
+                <Show when={message().stopped}>
+                  <span class="feed-stopped">Stopped</span>
+                  <Show when={replyTime() !== undefined}><span aria-hidden="true">·</span></Show>
+                </Show>
                 <For each={message().deliveries}>{(delivery) => <span class="feed-surface-label">
                   <SurfaceLogo surface={delivery.surface} decorative />
                   {channelSurface(delivery.surface)?.name ?? delivery.surface} · {delivery.state}
                 </span>}</For>
-                <Show when={direct()}><Time /></Show>
+                <Time />
                 <Show when={direct() && !quiet(bubble) && message().text && settled()}>
                   <span class="feed-reply-actions">
                     <ReplyButtons message={message()} />
                   </span>
                 </Show>
               </>}</Show>
-              <Show when={direct() && (!bubble.footer || !timedAssistant())}><Time /></Show>
+              <Show when={!bubble.footer || !timedAssistant()}><Time /></Show>
             </div>
           </Show>
         </div>;
@@ -962,18 +1051,21 @@ export function FeedTranscript(props: TranscriptProps & {
           }</Show>
           <Show when={orderedAnswer()?.parts} fallback={<>
             <FeedActivity {...props} live={flatLive()} detail={detail()} settled={settledDetail()}
-              timestamp={assistant()?.timestamp ?? timestamp} waiting={!!activity() && !text() && !assistant()?.toolCallCount} />
+              disclosures={disclosures} pendingLabel={activity()?.activity} stopped={assistant()?.stopped}
+              failedWithoutReply={failedWithoutReply()} timestamp={assistant()?.timestamp ?? timestamp} waiting={!!activity() && !text() && !assistant()?.toolCallCount} />
             <Show when={!orderedAnswer() && joined().head}>
               <AnswerMessage text={joined().head} footer={false} />
             </Show>
-            <Show when={text() || assistant()?.deliveries?.length || plan()}>
+            <Show when={text() || assistant()?.stopped || assistant()?.deliveries?.length || plan()}>
               <AnswerMessage text={joined().tail} timestamp={timedAssistant()?.timestamp} footer streaming={isRunning()} />
             </Show>
           </>}>{(parts) =>
             <FeedAnswerParts {...props} parts={parts()} timestamp={assistant()?.timestamp ?? timestamp} running={isRunning()}
+              disclosures={disclosures} pendingLabel={activity()?.activity} stopped={assistant()?.stopped}
+              failedWithoutReply={failedWithoutReply()}
               renderText={(part, last) => <AnswerMessage text={part().text} timestamp={part().timestamp} footer={last()}
                 streaming={isRunning() && last() && (!!activity()?.parts || part().text === activity()?.text) && part().timestamp === undefined} />}
-              renderFooter={() => <Show when={assistant()?.deliveries?.length || plan()}><AnswerMessage footer /></Show>} />
+              renderFooter={() => <Show when={assistant()?.stopped || assistant()?.deliveries?.length || plan()}><AnswerMessage footer /></Show>} />
           }</Show>
         </Show>
         <Show when={props.roomReplyFiles && settledDetail()}>{(detail) => props.roomReplyFiles?.(detail())}</Show>
@@ -1013,7 +1105,7 @@ export function FeedTranscript(props: TranscriptProps & {
           </div>
         </Show>
       </>}</For>
-      <Show when={showWorking()}><WorkingIndicator /></Show>
+      <Show when={showWorking()}><Activity steps={[]} mode={props.mode} running /></Show>
     </Show>
   </>;
 }

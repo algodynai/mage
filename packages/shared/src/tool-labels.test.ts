@@ -8,6 +8,12 @@ import {
 } from "./tool-labels.js";
 
 describe("tool labels", () => {
+  it("uses present-tense built-ins for activity, including CLI aliases", () => {
+    expect(toolLabel("view_file", { file_path: "/tmp/statement.csv" }, undefined, { tense: "present" })).toBe("Reading statement.csv");
+    expect(toolLabel("rg", { pattern: "September", path: "/statements" }, undefined, { tense: "present" })).toBe("Searching for September");
+    expect(toolLabel("read", { path: "statement.csv" })).toBe("Read statement.csv");
+    expect(toolLabel("get_issue", { id: "ALG-1026" }, { get_issue: "Fetched {id}" }, { tense: "present" })).toBe("Fetched ALG-1026");
+  });
   it("humanizes names", () => {
     expect(humanizeToolName("mcp__claap__list_workspaces")).toBe("Claap · list workspaces");
     expect(humanizeToolName("getUserInfo")).toBe("Get user info");

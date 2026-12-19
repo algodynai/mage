@@ -33,6 +33,8 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- Redesigned chat Activity with live step labels, expandable tool and thought history, and refreshed plans and feed events. ([ALG-1026](https://linear.app/algodyn/issue/ALG-1026))
+
 - Edit agent settings beside the conversation, with unsaved changes protected when leaving the panel. ([ALG-1032](https://linear.app/algodyn/issue/ALG-1032))
 
 

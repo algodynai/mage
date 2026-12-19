@@ -153,7 +153,6 @@ const pickHeroOneLiner = () =>
   HERO_ONE_LINERS[Math.floor(Math.random() * HERO_ONE_LINERS.length)];
 
 
-export { ThinkingLine } from "./chat/ChatBlocks";
 
 export function ChatView() {
   const routeParams = useParams<{ agentId: string }>();

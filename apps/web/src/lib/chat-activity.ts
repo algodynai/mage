@@ -35,16 +35,6 @@ export function groupActivityItems<T>(
   return segments;
 }
 
-/**
- * Ticker excerpt of streaming text: last five complete words + ellipsis.
- * Text not ending in whitespace may end mid-token, so its last word is dropped.
- */
-export function lastFiveWords(text: string): string {
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length > 1 && !/\s$/.test(text)) words.pop();
-  return words.length ? `${words.slice(-5).join(" ")}…` : "";
-}
-
 type StreamingThinkingBlock = {
   type: "thinking";
   thinking: string;
@@ -85,14 +75,12 @@ export type StreamingActivityItem<R> =
  * Projects an activity segment of streaming blocks to display items.
  * Thinking ends at the next block's timestamp; the last block of a still
  * streaming turn stays open (`endedAt` undefined) and its final thinking item
- * is active. Tool result/status are included when `toolDetails` is set, and
- * for nested calls so their outputs remain inspectable in simple mode.
+ * is active. Both modes use the same tool outcomes.
  */
 export function streamingActivityItems<B extends StreamingBlockLike, R>(
   blocks: readonly B[],
   segment: Extract<ActivitySegment<B>, { kind: "activity" }>,
-  streaming: boolean,
-  toolDetails: boolean
+  streaming: boolean
 ): StreamingActivityItem<R>[] {
   const working = streaming && segment.endIndex === blocks.length - 1;
   return segment.items.map((block, itemIndex) => {
@@ -112,22 +100,14 @@ export function streamingActivityItems<B extends StreamingBlockLike, R>(
       ...(tool.id ? { id: tool.id } : {}),
       ...(tool.parentToolCallId ? { parentToolCallId: tool.parentToolCallId } : {}),
     };
-    return toolDetails || tool.parentToolCallId
-      ? {
-          type: "tool",
-          ...identity,
-          name: tool.name,
-          arguments: tool.arguments,
-          result: tool.result,
-          status: tool.status,
-          at: tool.timestamp,
-        }
-      : {
-          type: "tool",
-          ...identity,
-          name: tool.name,
-          arguments: tool.arguments,
-          at: tool.timestamp,
-        };
+    return {
+      type: "tool",
+      ...identity,
+      name: tool.name,
+      arguments: tool.arguments,
+      result: tool.result,
+      status: tool.status,
+      at: tool.timestamp,
+    };
   });
 }

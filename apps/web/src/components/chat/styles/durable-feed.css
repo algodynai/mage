@@ -211,3 +211,18 @@
     padding: 9px;
   }
 }
+
+.feed-stopped {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.feed-stopped::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: currentColor;
+}

@@ -34,7 +34,7 @@ export function RunViewer(props: { agentId: string; run: string }) {
   const detail = {
     get: (item: FeedItem) => details().get(item.id),
     load(item: FeedItem) {
-      if (item.role !== "assistant" || !item.toolCallCount || requested.has(item.id)) return;
+      if (item.role !== "assistant" || (!item.toolCallCount && !item.hasTrace) || requested.has(item.id)) return;
       requested.add(item.id);
       void fetchRunDetail(props.agentId, props.run, item.id, signal()).then((value) => {
         if (lifetime.signal.aborted) return;

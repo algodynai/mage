@@ -29,7 +29,7 @@ export function RunTranscript(props: {
         <button type="button" onClick={() => void props.feed.loadBefore()}>Load earlier messages</button>
       </Show>
       <FeedTranscript agentId={props.agentId} feed={props.feed} details={props.details} sending={false}
-        mode="simple" appViews={appViews} onUserMessage={async () => {}} showUserActions={props.showUserActions} />
+        mode="full" appViews={appViews} onUserMessage={async () => {}} showUserActions={props.showUserActions} />
       <Show when={props.feed.hasAfter()}>
         <button type="button" onClick={() => void props.feed.loadAfter()}>Load later messages</button>
       </Show>

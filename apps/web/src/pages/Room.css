@@ -189,7 +189,7 @@
 .room-view .message-time time, .room-assistant-attribution time { font-variant-numeric: tabular-nums; }
 
 .room-view .room-feed-avatar { position: absolute; top: 2px; left: -44px; }
-.room-view .feed-row:has(> .room-assistant-attribution) > .activity-group { margin: 2px 0 6px; }
+.room-view .feed-row:has(> .room-assistant-attribution) > .yp-activity { margin: 2px 0 6px; }
 
 .room-view .feed-row > .message.assistant:not(.system-message) {
   width: 100%;

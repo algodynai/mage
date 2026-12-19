@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   groupActivityItems,
-  lastFiveWords,
   streamingActivityItems,
 } from "./chat-activity";
 
@@ -26,18 +25,7 @@ describe("chat activity helpers", () => {
     ]);
   });
 
-  it("returns last five normalized words", () => {
-    expect(lastFiveWords("one  two\nthree four five six seven ")).toBe(
-      "three four five six seven…"
-    );
-    expect(lastFiveWords("  one two ")).toBe("one two…");
-    // Trailing partial token dropped
-    expect(lastFiveWords("one two three four five six sev")).toBe(
-      "two three four five six…"
-    );
-    expect(lastFiveWords("partial")).toBe("partial…");
-    expect(lastFiveWords("")).toBe("");
-  });
+
 });
 
 describe("streamingActivityItems", () => {
@@ -61,7 +49,7 @@ describe("streamingActivityItems", () => {
   >;
 
   it("keeps last thinking open and active while streaming", () => {
-    const items = streamingActivityItems(blocks, segment, true, true);
+    const items = streamingActivityItems(blocks, segment, true);
     expect(items).toEqual([
       {
         type: "thinking",
@@ -88,16 +76,18 @@ describe("streamingActivityItems", () => {
     ]);
   });
 
-  it("closes last thinking when not streaming and omits tool details in simple mode", () => {
+  it("closes last thinking when the stream settles and retains the tool outcome", () => {
     vi.useFakeTimers();
     vi.setSystemTime(1234);
-    const items = streamingActivityItems(blocks, segment, false, false);
+    const items = streamingActivityItems(blocks, segment, false);
     expect(items[2]).toMatchObject({ active: false });
     expect((items[2] as { endedAt: number }).endedAt).toBe(1234);
     expect(items[1]).toEqual({
       type: "tool",
       name: "t",
       arguments: { x: 1 },
+      result: "r",
+      status: "done",
       at: 20,
     });
   });
@@ -116,7 +106,7 @@ describe("streamingActivityItems", () => {
       { kind: "activity" }
     >;
     expect(
-      streamingActivityItems(offsetBlocks, offsetSegment, true, false)
+      streamingActivityItems(offsetBlocks, offsetSegment, true)
     ).toEqual([
       { type: "thinking", content: "x", startedAt: 40, endedAt: 50, active: false },
     ]);

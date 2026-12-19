@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, getByRole, getByText, queryAllByRole, queryAllByText, queryByRole, queryByText, queryByTitle, within } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { delegateEvents, render } from "solid-js/web";
-import { ChatView, ThinkingLine } from "./ChatView";
+import { ChatView } from "./ChatView";
+import { Activity } from "./chat/Activity";
+import { activityDisclosure, activityDisclosures } from "./chat/activity-test-utils";
 import { ToolbarOnlyShell } from "./ChatView.test-shell";
 import { TurnNotifier } from "./TurnNotifier";
 import { setImpersonationStatus } from "./ImpersonationBanner";
@@ -2129,6 +2131,23 @@ describe("ChatView abort handling", () => {
     }
   });
 
+  function expectNestedOutput(container: HTMLElement, mode: string, label: string | RegExp, output: string) {
+    const trace = activityDisclosure(container, label);
+    expect(trace.closest("details")?.open).toBe(false);
+    fireEvent.click(trace);
+    if (mode === "simple") {
+      expect(getByText(container, "Codemode")).toBeTruthy();
+      expect(queryByText(container, "scheduler_list_jobs")).toBeNull();
+      expect(queryByText(container, output)).toBeNull();
+    } else {
+      expect(queryAllByText(container, "scheduler_list_jobs")).toHaveLength(1);
+      const child = activityDisclosure(container, "scheduler_list_jobs");
+      expect(child.closest("details")?.open).toBe(false);
+      fireEvent.click(child);
+      expect(getByText(container, output, { selector: "pre" }).closest("details")?.open).toBe(true);
+    }
+  }
+
   it.each(["full", "simple"] as const)("nests history tool calls once, collapsed in %s mode", async (mode) => {
     setDetailLevel(mode === "full" ? "full" : "simple");
     fetchFullHistoryMock.mockResolvedValue({ messages: [
@@ -2140,18 +2159,8 @@ describe("ChatView abort handling", () => {
       { role: "toolResult", toolCallId: "code-1/1", parentToolCallId: "code-1", toolName: "scheduler_list_jobs", content: [{ type: "text", text: "child result" }], timestamp: 2 },
     ] });
     const { container, dispose } = renderView();
-    await waitFor(() => expect(container.querySelector(".activity-group-header")).not.toBeNull());
-    (container.querySelector(".activity-group-header") as HTMLButtonElement).click();
-    (container.querySelector("button.activity-line") as HTMLButtonElement).click();
-    const group = container.querySelector<HTMLDetailsElement>(".nested-tool-calls");
-    expect(group).not.toBeNull();
-    expect(group!.open).toBe(false);
-    expect(group!.parentElement!.querySelector('[title="codemode"]')).not.toBeNull();
-    expect(group!.querySelector('[title="ordinary_tool"]')).toBeNull();
-    expect(container.querySelectorAll('[title="scheduler_list_jobs"]')).toHaveLength(1);
-    group!.open = true;
-    (group!.querySelector(".tool-header") as HTMLButtonElement).click();
-    expect(group!.textContent).toContain("child result");
+    await waitFor(() => activityDisclosure(container, /Worked.*(?:2 steps|3 tool calls)/));
+    expectNestedOutput(container, mode, /Worked.*(?:2 steps|3 tool calls)/, "child result");
     dispose();
   });
 
@@ -2178,16 +2187,8 @@ describe("ChatView abort handling", () => {
       ] });
     }
     callbacks.onToolResult?.("code-1/1", "scheduler_list_jobs", "live child result", false, undefined, "code-1");
-    await waitFor(() => expect(container.querySelector("button.activity-line")).not.toBeNull());
-    (container.querySelector("button.activity-line") as HTMLButtonElement).click();
-    const group = container.querySelector<HTMLDetailsElement>(".nested-tool-calls");
-    expect(group).not.toBeNull();
-    expect(group!.open).toBe(false);
-    expect(group!.parentElement!.querySelector('[title="codemode"]')).not.toBeNull();
-    expect(container.querySelectorAll('[title="scheduler_list_jobs"]')).toHaveLength(1);
-    group!.open = true;
-    (group!.querySelector(".tool-header") as HTMLButtonElement).click();
-    expect(group!.textContent).toContain("live child result");
+    await waitFor(() => activityDisclosure(container, "Codemode…"));
+    expectNestedOutput(container, mode, "Codemode…", "live child result");
     dispose();
   });
 
@@ -2214,14 +2215,7 @@ describe("ChatView abort handling", () => {
     ], ...(source === "reconnect" ? { toolResults: [
       { id: "code-1/1", name: "scheduler_list_jobs", content: "completed child result", isError: false, parentToolCallId: "code-1" },
     ] } : {}) });
-    (container.querySelector("button.activity-line") as HTMLButtonElement).click();
-    const group = container.querySelector<HTMLDetailsElement>(".nested-tool-calls");
-    expect(group).not.toBeNull();
-    expect(group!.open).toBe(false);
-    group!.open = true;
-    (group!.querySelector(".tool-header") as HTMLButtonElement).click();
-    expect(group!.textContent).toContain("completed child result");
-    expect(container.querySelectorAll('[title="scheduler_list_jobs"]')).toHaveLength(1);
+    expectNestedOutput(container, mode, "Codemode…", "completed child result");
     dispose();
   });
 
@@ -2389,7 +2383,7 @@ describe("ChatView abort handling", () => {
       if (nextText) fireEvent.input(composer, { target: { value: nextText } });
       streamMessageMock.mock.calls[0][5](reason, code);
       expect(queryByText(container, "Attached file(s).")).toBeNull();
-      expect(queryByRole(container, "status", { name: "Working" })).toBeNull();
+      expect((activityDisclosures(container, "Thinking…")[0] ?? null)).toBeNull();
       expect(composer.value).toBe(nextText);
       expect(!!pendingFile()).toBe(restored);
       expect(container.querySelector(".upload-error")?.textContent).toBe(reason);
@@ -2805,19 +2799,8 @@ describe("ChatView abort handling", () => {
     expect(container.textContent).toContain("Worked");
     expect(container.textContent).toContain("final answer");
 
-    const groupToggle = container.querySelector(".activity-group-header");
-    if (!(groupToggle instanceof HTMLButtonElement))
-      throw new Error("Expected activity group toggle");
-    groupToggle.click();
-    await tick();
-    const thinkingToggle = container.querySelector("button.activity-line");
-    if (!(thinkingToggle instanceof HTMLButtonElement))
-      throw new Error("Expected thinking toggle");
-    thinkingToggle.click();
-    await tick();
-
-    expect(container.textContent).toContain("private chain summary");
-
+    fireEvent.click(activityDisclosure(container, "Worked"));
+    expect(queryByText(container, "private chain summary")).toBeNull();
     dispose();
   });
 
@@ -2863,9 +2846,9 @@ describe("ChatView abort handling", () => {
     const { container, dispose } = renderView();
     await waitFor(() => expect(container.textContent).toContain("next turn"));
 
-    expect(container.querySelectorAll(".activity-group")).toHaveLength(1);
+    expect(container.querySelectorAll(".yp-activity")).toHaveLength(1);
     expect(
-      container.querySelector(".activity-group-header")?.textContent
+      container.querySelector(".yp-activity__line")?.textContent
     ).toContain("2 tool calls");
     expect((container.textContent ?? "").indexOf("2 tool calls")).toBeLessThan(
       (container.textContent ?? "").indexOf("answer")
@@ -2914,56 +2897,26 @@ describe("ChatView abort handling", () => {
       await waitFor(() => expect(r.container.textContent).toContain("done"));
       return r;
     };
-    const click = async (el: Element | null) => {
-      if (!(el instanceof HTMLButtonElement)) throw new Error("no button");
-      el.click();
-      await tick();
-    };
-
     it.each([
-      [[{ name: "bash", arguments: { command: "ls" } }], "Ran commands"],
-      [[{ name: "read", arguments: {} }], "Called tools"],
-      [
-        [
-          { name: "bash", arguments: { command: "ls" } },
-          { name: "read", arguments: {} },
-        ],
-        "Ran commands, called tools",
-      ],
-    ])("labels section %#", async (calls, label) => {
-      const { container, dispose } = await open(calls);
-      await click(container.querySelector(".activity-group-header"));
-      const line = container.querySelector("button.activity-line");
-      expect(line?.textContent).toBe(label);
-      expect(container.querySelector(".activity-tool-run")).toBeNull();
+      [[{ name: "bash", arguments: { command: "ls" } }], ["Running ls"]],
+      [[{ name: "read", arguments: {} }], ["Reading"]],
+      [[{ name: "bash", arguments: { command: "ls" } }, { name: "read", arguments: {} }], ["Running ls", "Reading"]],
+    ] as const)("shows everyday step labels %#", async (calls, labels) => {
+      const { container, dispose } = await open([...calls]);
+      fireEvent.click(activityDisclosure(container, /Worked.*(?:1 step|2 steps)/));
+      for (const label of labels) expect(getByText(container, label)).toBeTruthy();
+      expect(queryByText(container, "out-0")).toBeNull();
       dispose();
     });
 
-    it("expands to show calls with command in code", async () => {
-      const { container, dispose } = await open([
-        { name: "bash", arguments: { command: "ls -la" } },
-      ]);
-      await click(container.querySelector(".activity-group-header"));
-      await click(container.querySelector("button.activity-line"));
-      const code = container.querySelector(".activity-tool-run code");
-      expect(code?.textContent).toBe("ls -la");
-      expect(container.querySelector(".activity-tool-run")?.textContent).toContain(
-        "Ran ls -la"
-      );
-      dispose();
-    });
-
-    it("renders full-view bash output in a code block", async () => {
-      const { container, dispose } = await open(
-        [{ name: "bash", arguments: { command: "ls" } }],
-        "full"
-      );
-      await click(container.querySelector(".activity-group-header"));
-      await click(container.querySelector("button.activity-line"));
-      await click(container.querySelector(".tool-header"));
-      const block = container.querySelector("pre.tool-terminal");
-      expect(block?.textContent).toContain("$ ls");
-      expect(block?.textContent).toContain("out-0");
+    it("renders a full-view shell command and output in the same disclosure", async () => {
+      const { container, dispose } = await open([{ name: "bash", arguments: { command: "ls" } }], "full");
+      fireEvent.click(activityDisclosure(container, /Worked.*1 tool call/));
+      const shell = activityDisclosure(container, "bash");
+      fireEvent.click(shell);
+      const well = within(shell.closest("details")!);
+      expect(well.getByText("$ ls", { selector: "pre" })).toBeTruthy();
+      expect(well.getByText("out-0", { selector: "pre" })).toBeTruthy();
       dispose();
     });
   });
@@ -3675,7 +3628,7 @@ describe("ChatView abort handling", () => {
     expect(send.slice(0, 2)).toEqual([agentId, "Check the nursery"]);
     expect(send.at(-1)).toMatchObject({ retryOnDisconnect: true });
     expect(queryAllByText(container, "Check the nursery")).toHaveLength(1);
-    expect(queryByRole(container, "status", { name: "Working" })).not.toBeNull();
+    expect((activityDisclosures(container, "Thinking…")[0] ?? null)).not.toBeNull();
     composer.value = "/stop";
     fireEvent.input(composer);
     fireEvent.keyDown(composer, { key: "Enter" });
@@ -3836,7 +3789,7 @@ describe("ChatView abort handling", () => {
       fireEvent.input(composer);
       fireEvent.keyDown(composer, { key: "Enter" });
       expect(queryByText(container, "Try a second coat.")).not.toBeNull();
-      expect(queryByRole(container, "status", { name: "Working" })).not.toBeNull();
+      expect((activityDisclosures(container, "Thinking…")[0] ?? null)).not.toBeNull();
       await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => {
         if (url !== "/api/agents/agent-1/messages" || !init?.body) return false;
         expect(JSON.parse(String(init.body))).toMatchObject({
@@ -3846,7 +3799,7 @@ describe("ChatView abort handling", () => {
       })).toBe(true));
       await waitFor(() => expect(composer.value).toBe("Try a second coat."));
       expect(queryByText(container, "Try a second coat.")).toBeNull();
-      expect(queryByRole(container, "status", { name: "Working" })).toBeNull();
+      expect((activityDisclosures(container, "Thinking…")[0] ?? null)).toBeNull();
       expect(queryByText(container, "Could not send. Try again.")).not.toBeNull();
       fireEvent.keyDown(composer, { key: "Enter" });
       await waitFor(() => expect(sendIds).toHaveLength(2));
@@ -3858,7 +3811,7 @@ describe("ChatView abort handling", () => {
       callbacks.onHistoryUpdated?.("thread:glaze");
       await waitFor(() => expect(queryByText(container, "Applying a second coat.")).not.toBeNull());
       expect(queryAllByText(container, "Try a second coat.")).toHaveLength(1);
-      expect(queryByRole(container, "status", { name: "Working" })).toBeNull();
+      expect((activityDisclosures(container, "Thinking…")[0] ?? null)).toBeNull();
       expect(streamMessageMock).not.toHaveBeenCalled();
       expect(queryByRole(container, "tab", { name: "Main" })).not.toBeNull();
     } finally {
@@ -4442,11 +4395,10 @@ describe("ChatView abort handling", () => {
     await waitFor(() => expect(queryByText(container, "Pear audit")).not.toBeNull());
     expect([...container.querySelectorAll(".feed-day")].map((row) => row.textContent)).toEqual(["Yesterday", "Today"]);
     const [closed, done, failed] = [...container.querySelectorAll<HTMLElement>(".feed-event")];
-    expect(closed.querySelector(".feed-event-text")?.textContent).toBe("Thread Pear audit closed: Two crates were bruised");
-    expect(done.querySelector(".feed-event-text")?.textContent).toBe("Morning count: Sent 12 pears");
-    expect(done.querySelector("a")?.getAttribute("href")).toBe("/chat/agent-1?run=job%3Acount%2F1");
-    expect(failed.classList.contains("warn")).toBe(true);
-    expect(failed.querySelector(".feed-event-text")?.textContent).toBe("Night count failed");
+    expect(closed.textContent).toContain("Thread Pear audit closed: Two crates were bruised · Reopen");
+    expect(done.textContent).toContain("Morning count ran on schedule · Sent 12 pears · View run");
+    expect(getByRole(done, "link", { name: "View run" }).getAttribute("href")).toBe("/chat/agent-1?run=job%3Acount%2F1");
+    expect(failed.textContent).toContain("Night count failed");
     expect(container.querySelectorAll(".message.user")).toHaveLength(1);
     await waitFor(() => expect(queryByText(closed, "Reopen")).not.toBeNull());
     const reopen = queryByText(closed, "Reopen") as HTMLButtonElement;
@@ -4696,13 +4648,11 @@ describe("ChatView abort handling", () => {
     expect(queryByRole(container, "button", { name: "Start a thread from here" })).toBeNull();
     expect(queryByRole(container, "button", { name: "Copy reply" })).not.toBeNull();
     expect(subscribeToRealtimeMock).not.toHaveBeenCalled();
-    await waitFor(() => expect(queryByRole(container, "button", { name: /Worked.*2 tool calls/ })).not.toBeNull());
+    await waitFor(() => expect(activityDisclosures(container, /Worked.*2 tool calls/)[0] ?? null).not.toBeNull());
     expect(fetchMock).toHaveBeenCalledWith("/api/agents/agent-1/feed/messages/m_2?run=job%3Aorchard%3A1", expect.anything());
-    fireEvent.click(getByRole(container, "button", { name: /Worked.*2 tool calls/ }));
-    fireEvent.click(getByRole(container, "button", { name: "Called tools" }));
-    fireEvent.click(getByText(container, "1 nested tool call"));
-    fireEvent.click(getByRole(container, "button", { name: /count[ _]pears/i }));
-    expect(getByText(container, "Three tagged pears in bin 4")).not.toBeNull();
+    fireEvent.click(activityDisclosure(container, /Worked.*2 tool calls/));
+    fireEvent.click(activityDisclosure(container, "count_pears"));
+    expect(getByText(container, "Three tagged pears in bin 4", { selector: "pre" })).not.toBeNull();
   });
 
   it.each([
@@ -5267,7 +5217,7 @@ describe("ChatView abort handling", () => {
     { text: "The pears are ripe.", reasoning: [], toolCalls: [] },
     { text: "", reasoning: ["Check their weight."], toolCalls: [] },
     { text: "", reasoning: [], toolCalls: [{ id: "weigh", name: "weigh_pears", status: "running" as const, isError: false }] },
-  ])("shows a Main send before the feed and replaces the dots with live content (%#)", async (live) => {
+  ])("shows a Main send before the feed and replaces the waiting line with live content (%#)", async (live) => {
     fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
     const socket = installFeedSocket();
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(feedWindow([feedMessage(1)]))));
@@ -5278,21 +5228,21 @@ describe("ChatView abort handling", () => {
     fireEvent.input(composer, { target: { value: "Weigh these pears" } });
     fireEvent.keyDown(composer, { key: "Enter" });
     expect(queryByText(container, "Weigh these pears")).not.toBeNull();
-    expect(queryByRole(container, "status", { name: "Working" })).not.toBeNull();
+    expect((activityDisclosures(container, "Thinking…")[0] ?? null)).not.toBeNull();
 
     socket().frame({
       type: "feed_snapshot", agentId: "agent-1", seq: 1, hasBefore: false,
       items: [feedMessage(1), { ...feedMessage(2), text: "Weigh these pears" }], live: null,
     });
     expect(queryAllByText(container, "Weigh these pears")).toHaveLength(1);
-    expect(queryByRole(container, "status", { name: "Working" })).not.toBeNull();
+    expect((activityDisclosures(container, "Thinking…")[0] ?? null)).not.toBeNull();
     socket().frame({
       type: "feed_delta", agentId: "agent-1", seq: 2, hasBefore: false, upsert: [],
       live: { runId: "pears", ...live },
     });
-    expect(queryByRole(container, "status", { name: "Working" })).toBeNull();
+    if (live.text) expect(activityDisclosures(container, "Thinking…")).toHaveLength(0);
     if (live.text) expect(queryByText(container, live.text)).not.toBeNull();
-    else expect(queryByRole(container, "button", { name: /^Working/ })).not.toBeNull();
+    else expect(activityDisclosures(container, /^Thinking…$|^Weigh pears…$/)).toHaveLength(1);
   });
 
   it("shows a tool once live and loads its settled result even when the reply text is unchanged", async () => {
@@ -5318,16 +5268,16 @@ describe("ChatView abort handling", () => {
     const { container } = await renderDurableView();
     await waitFor(() => expect(detailsRead).toBe(1));
     await tick();
-    expect(queryAllByRole(container, "button", { name: /tool call/ })).toHaveLength(1);
+    expect(activityDisclosures(container, /Thinking…|Weigh pears…/)).toHaveLength(1);
     settled = true;
     socket().frame({
       type: "feed_snapshot", agentId: "agent-1", seq: 1, items: [feedMessage(1), answer], hasBefore: false, live: null,
     });
     await waitFor(() => expect(detailsRead).toBe(2));
-    getByRole(container, "button", { name: "Worked · 1 tool call" }).click();
-    getByRole(container, "button", { name: "Called tools" }).click();
-    getByRole(container, "button", { name: /weigh[ _]pears/i }).click();
-    await waitFor(() => expect(queryByText(container, "Pears weigh six kilograms")).not.toBeNull());
+    activityDisclosure(container, "Worked · 1 tool call").click();
+    await waitFor(() => expect(activityDisclosure(container, "weigh_pears")).toBeTruthy());
+    activityDisclosure(container, "weigh_pears").click();
+    await waitFor(() => expect(queryByText(container, "Pears weigh six kilograms", { selector: "pre" })).not.toBeNull());
   });
 
   it("keeps one expanded Main trace across tool rounds and the first stored answer", async () => {
@@ -5338,7 +5288,7 @@ describe("ChatView abort handling", () => {
     const first = { id: "weigh", name: "weigh_pears", status: "running" as const, isError: false };
     const second = { id: "pack", name: "pack_pears", status: "running" as const, isError: false };
     const answer: FeedItem = { id: "m_2", role: "assistant", text: "", timestamp: 2, toolCallCount: 1 };
-    const detail = { id: "m_2", timestamp: 2, text: "", reasoning: ["Check the weight first."] };
+    const detail = { id: "m_2", timestamp: 2, text: "", reasoning: ["**Check the weight first**"] };
     let releaseSecond!: (detail: FeedDetail) => void;
     const secondDetail = new Promise<FeedDetail>((resolve) => { releaseSecond = resolve; });
     const readAnswer = vi.fn()
@@ -5354,42 +5304,40 @@ describe("ChatView abort handling", () => {
     const frame = (seq: number, items: FeedItem[], activity: FeedWindow["live"]) => socket().frame({
       type: "feed_snapshot", agentId: "agent-1", seq, hasBefore: false, items, live: activity,
     });
-    frame(1, [user], { ...live, reasoning: ["Check the weight first."] });
-    const trace = getByRole(container, "button", { name: "Working" });
+    frame(1, [user], { ...live, reasoning: ["**Check the weight first**"] });
+    const trace = activityDisclosure(container, "Check the weight first…");
 
     // Event rows can land mid-turn, before and after the stored answer; neither may split it.
     const before: FeedItem = { id: "m_e1", role: "event", kind: "thread-closed", title: "Crate check", text: "", timestamp: 2 };
     const after: FeedItem = { id: "m_e2", role: "event", kind: "thread-closed", title: "Label check", text: "", timestamp: 3 };
     frame(2, [user, before, answer], { ...live, toolCalls: [first] });
     await waitFor(() => expect(readAnswer).toHaveBeenCalled());
-    expect(getByRole(container, "button", { name: "Working · 1 tool call" })).toBe(trace);
+    await waitFor(() => expect(activityDisclosure(container, "Check the weight first…")).toBe(trace));
+    expect(trace.closest("details")?.open).toBe(false);
     trace.click();
     frame(3, [user, before, answer], live);
-    expect(queryByRole(container, "button", { name: "Calling tools" })).toBeNull();
-    expect(getByRole(container, "button", { name: "Working · 1 tool call" })).toBe(trace);
-    trace.click();
-    getByRole(container, "button", { name: "Calling tools" }).click();
-    expect(queryByRole(container, "button", { name: /weigh[ _]pears/i })).not.toBeNull();
+    expect(trace.closest("details")?.open).toBe(true);
+    expect(getByText(container, "weigh_pears")).toBeTruthy();
 
     frame(4, [user, before, { ...answer, toolCallCount: 2 }, after], { ...live, toolCalls: [second] });
     const expectRunningTrace = () => {
-      expect(queryAllByRole(container, "button", { name: /^Working|^Worked/ })).toEqual([trace]);
-      expect(getByRole(container, "button", { name: "Working · 2 tool calls" })).toBe(trace);
-      expect(queryByRole(container, "button", { name: /weigh[ _]pears/i })).not.toBeNull();
-      expect(queryByRole(container, "button", { name: /pack[ _]pears/i })).not.toBeNull();
-      expect(queryByRole(container, "status", { name: "Working" })).toBeNull();
+      expect(activityDisclosures(container, /^(?:Pack pears…|Worked)/)).toEqual([trace]);
+      expect(trace.closest("details")?.open).toBe(true);
+      expect(getByText(container, "weigh_pears")).toBeTruthy();
+      expect(getByText(container, "pack_pears")).toBeTruthy();
     };
     expectRunningTrace();
     releaseSecond({
       ...detail,
       toolCalls: [{ ...first, status: "done", result: { text: "Six kilograms" } }, second],
     });
-    getByRole(container, "button", { name: /weigh[ _]pears/i }).click();
-    await waitFor(() => expect(queryByText(container, "Six kilograms")).not.toBeNull());
+    await waitFor(() => expect(activityDisclosure(container, "weigh_pears")).toBeTruthy());
+    fireEvent.click(activityDisclosure(container, "weigh_pears"));
+    expect(getByText(container, "Six kilograms", { selector: "pre" }).closest("details")?.open).toBe(true);
     expectRunningTrace();
 
     frame(5, [user, before, { ...answer, text: "NO_REPLY", toolCallCount: 2 }, after], null);
-    const settled = getByRole(container, "button", { name: "Worked · 2 tool calls" });
+    const settled = activityDisclosure(container, "Worked · 2 tool calls");
     expect(settled).toBe(trace);
     const silentReply = getByText(container, "Orchard chose not to reply anything.");
     expect(settled.compareDocumentPosition(silentReply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -5398,6 +5346,7 @@ describe("ChatView abort handling", () => {
   });
 
   it("uses the persisted tool list for the settled trace after showing nested live activity", async () => {
+    setDetailLevel("full");
     fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
     const socket = installFeedSocket();
     const call = { id: "parent", name: "orchard_execute", status: "running" as const, isError: false };
@@ -5422,15 +5371,15 @@ describe("ChatView abort handling", () => {
       type: "feed_snapshot", agentId: "agent-1", seq: 1, hasBefore: false, items: [user, answer],
       live: { runId: "orchard", text: "", reasoning: [], toolCalls: [call, child] },
     });
-    await waitFor(() => expect(queryByRole(container, "button", { name: "Working · 2 tool calls" })).not.toBeNull());
-    const trace = getByRole(container, "button", { name: "Working · 2 tool calls" });
+    await waitFor(() => expect(activityDisclosures(container, "Orchard execute…")[0] ?? null).not.toBeNull());
+    const trace = activityDisclosure(container, "Orchard execute…");
     running = false;
     socket().frame({
       type: "feed_delta", agentId: "agent-1", seq: 2, hasBefore: false, live: null,
       upsert: [{ ...answer, text: "Orchard checked." }],
     });
     finish();
-    await waitFor(() => expect(queryByRole(container, "button", { name: "Worked · 1 tool call" })).toBe(trace));
+    await waitFor(() => expect(activityDisclosures(container, "Worked · 1 tool call")[0] ?? null).toBe(trace));
   });
 
   it("renders one turn checklist through plan-only, streaming and settled frames", async () => {
@@ -5517,7 +5466,7 @@ describe("ChatView abort handling", () => {
     })));
     const { container } = await renderDurableView();
     const stateOf = (text: string) => queryByText(container, text)?.parentElement?.parentElement
-      ?.querySelector(".feed-plan-box")?.getAttribute("aria-label");
+      ?.querySelector("[role=img]")?.getAttribute("aria-label");
     await waitFor(() => expect(stateOf("Pack the pears")).toBe("In progress"));
     expect(stateOf("Pick the pears")).toBe("Not finished");
     socket().frame({ type: "feed_end", agentId: "agent-1", reason: "unavailable" });
@@ -6735,16 +6684,16 @@ describe("ChatView abort handling", () => {
     onThinking?.("working through problem");
     await tick();
     expect(
-      container.querySelector(".activity-group-header")?.textContent
-    ).toContain("Working");
+      container.querySelector(".yp-activity__line")?.textContent
+    ).toContain("Thinking…");
     now.mockReturnValue(7_000);
     onDone?.();
     await tick();
     now.mockRestore();
 
     expect(
-      container.querySelector(".activity-group-header")?.textContent
-    ).toContain("Worked for 6s");
+      container.querySelector(".yp-activity__line")?.textContent
+    ).toContain("Thought for 6.0s");
     dispose();
   });
 
@@ -6817,28 +6766,20 @@ describe("ChatView abort handling", () => {
     callbacks?.onToolCall?.("tool-1", "bash", { command: "date" });
     callbacks?.onToolResult?.("tool-1", "bash", "tool output", false);
     onText?.(" Last text.");
-    await waitFor(() =>
-      expect(container.textContent).toContain("Ran commands")
-    );
-    (
-      container.querySelector("button.activity-line") as HTMLButtonElement
-    ).click();
-    await waitFor(() => expect(container.querySelector(".tool-header")).toBeTruthy());
-    const toolToggle = container.querySelector(".tool-header");
-    if (!(toolToggle instanceof HTMLButtonElement))
-      throw new Error("Expected tool toggle");
-    toolToggle.click();
+    await waitFor(() => expect(activityDisclosure(container, /Worked.*1 tool call/)).toBeTruthy());
+    fireEvent.click(activityDisclosure(container, /Worked.*1 tool call/));
+    fireEvent.click(activityDisclosure(container, "bash"));
     await waitFor(() => {
       const text = container.textContent ?? "";
       expect(text).toContain("First text.");
-      expect(text).toContain("Ran date");
+      expect(text).toContain("$ date");
       expect(text).toContain("tool output");
       expect(text).toContain("Last text.");
     });
 
     const liveText = container.textContent ?? "";
     expect(liveText.indexOf("First text.")).toBeLessThan(
-      liveText.indexOf("Ran date")
+      liveText.indexOf("$ date")
     );
     expect(liveText.indexOf("tool output")).toBeLessThan(
       liveText.indexOf("Last text.")
@@ -6854,7 +6795,7 @@ describe("ChatView abort handling", () => {
     expect(finalText.indexOf("1 tool call")).toBeLessThan(
       finalText.indexOf("Last text.")
     );
-    expect(finalText).not.toContain("tool output");
+    expect(getByText(container, "tool output", { selector: "pre" }).closest("details")?.open).toBe(true);
     expect(fetchFullHistoryMock.mock.calls.length).toBe(fetchesBeforeDone);
     subscriptionCallbacks?.onDone?.();
     await tick();
@@ -7001,6 +6942,21 @@ describe("ChatView abort handling", () => {
       callbacks: () => callbacks,
     };
   }
+
+  it("shows a Nova activity line before the first non-Durable tool block arrives", async () => {
+    setDetailLevel("simple");
+    const { container, dispose, callbacks } = await startFullStream();
+    callbacks()?.onToolStart?.("read_file");
+    await waitFor(() => expect(activityDisclosure(container, "Read file…")).toBeTruthy());
+    const pending = activityDisclosure(container, "Read file…");
+    expect(pending.querySelector("canvas")).toBeTruthy();
+    expect(pending.closest("details")?.open).toBe(false);
+    callbacks()?.onToolCall?.("file-call", "read_file", { file_path: "statement.csv" });
+    expect(activityDisclosures(container, /^Read file…$|^Reading statement.csv…$/)).toEqual([
+      activityDisclosure(container, "Reading statement.csv…"),
+    ]);
+    dispose();
+  });
 
   function enableAppViews() {
     setCapabilitiesForTests({ apps: { available: true } });
@@ -8515,7 +8471,8 @@ describe("ChatView abort handling", () => {
       callbacks()!.onToolEnd!("bash", false);
     }
     await tick();
-    expect(queryByRole(container, "button", { name: "Working · 1 tool call" })).not.toBeNull();
+    const liveActivity = activityDisclosure(container, status === "running" ? "Running pwd…" : "Thinking…");
+    expect(liveActivity.closest("details")?.open).toBe(false);
 
     streamMessageMock.mockImplementation(() => vi.fn());
     const input = container.querySelector("textarea")!;
@@ -8524,38 +8481,25 @@ describe("ChatView abort handling", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
 
-    expect(container.textContent).toContain("Pending question");
-    const group = queryByRole(container, "button", { name: /Worked.* · 1 tool call/ });
-    expect(group).not.toBeNull();
-    expect(group!.parentElement!.querySelector(".activity-group-items")).toBeNull();
-    expect(container.querySelector(".active-tools, .active-tool")).toBeNull();
-    expect(container.querySelector(".thinking-dots")).not.toBeNull();
-
+    expect(getByText(container, "Pending question")).toBeTruthy();
+    const group = activityDisclosure(container, /Worked.* · 1 (?:tool call|step)/);
+    expect(group.closest("details")?.open).toBe(false);
     if (status === "running") {
       callbacks()!.onToolResult!("before-queue", "bash", "before queue result", false);
       callbacks()!.onToolEnd!("bash", false);
       await tick();
-      expect(container.querySelector(".active-tools, .active-tool")).toBeNull();
-      expect(container.querySelector(".thinking-dots")).not.toBeNull();
     }
-    group!.click();
-    queryByRole(container, "button", { name: /Ran commands|Running commands/ })!.click();
-    expect(container.querySelectorAll('[title="bash"]')).toHaveLength(1);
+    fireEvent.click(group);
     if (mode === "full") {
-      (container.querySelector(".tool-header") as HTMLButtonElement).click();
-      expect(container.textContent).toContain("before queue result");
-    }
+      fireEvent.click(activityDisclosure(container, "bash"));
+      expect(getByText(container, "before queue result", { selector: "pre" }).closest("details")?.open).toBe(true);
+    } else expect(getByText(container, "Running pwd")).toBeTruthy();
 
     callbacks()!.onToolStart!("read");
     callbacks()!.onToolCall!("after-queue", "read", { path: "README.md" });
     await tick();
-    expect(queryByRole(container, "button", { name: "Working · 1 tool call" })).not.toBeNull();
-    queryByRole(container, "button", { name: "Calling tools" })!.click();
-    expect(container.querySelectorAll(".activity-group")).toHaveLength(2);
-    expect(container.querySelectorAll('[title="bash"]')).toHaveLength(1);
-    expect(container.querySelectorAll('[title="read"]')).toHaveLength(1);
-    expect(container.querySelector(".active-tools, .active-tool")).toBeNull();
-    expect(container.querySelector(".thinking-dots")).toBeNull();
+    expect(activityDisclosure(container, "Reading README.md…").closest("details")?.open).toBe(false);
+    expect(activityDisclosures(container, /Worked.* · 1 (?:tool call|step)|Reading README.md…/)).toHaveLength(2);
     dispose();
   });
 
@@ -8584,7 +8528,7 @@ describe("ChatView abort handling", () => {
     expect(container.textContent).toContain("Loading view…");
     const row = container.querySelector("#mcp-app-app-a");
     expect(row).not.toBeNull();
-    expect(row?.closest(".activity-group")).toBeNull();
+    expect(row?.closest(".yp-activity")).toBeNull();
     dispose();
   });
 
@@ -9125,7 +9069,7 @@ describe("ChatView abort handling", () => {
     const frame = container.querySelector('iframe[title="fixture MCP App"]')!;
     expect(frame.closest(".mcp-app-tool-row")).not.toBeNull();
     expect(queryByTitle(container, "fixture_draw")).toBeNull();
-    expect(frame.closest(".activity-group")).toBeNull();
+    expect(frame.closest(".yp-activity")).toBeNull();
     expect(loadMcpAppViewMock.mock.calls[0]?.slice(0, 3)).toEqual(["agent-1", "session-main", "app-a"]);
     dispose();
   });
@@ -9145,12 +9089,12 @@ describe("ChatView abort handling", () => {
     const { container, dispose } = renderView();
     await waitFor(() => expect(container.querySelector('iframe[title="fixture MCP App"]')).not.toBeNull());
     const frame = container.querySelector('iframe[title="fixture MCP App"]')!;
-    const activity = queryByRole(container, "button", { name: /Worked.*1 tool call/ })!;
+    const activity = activityDisclosures(container, /Worked.*1 (?:step|tool call)/)[0] ?? null!;
     expect(activity).not.toBeNull();
     activity.click();
     activity.click();
     expect(frame.isConnected).toBe(true);
-    expect(frame.closest(".activity-group")).toBeNull();
+    expect(frame.closest(".yp-activity")).toBeNull();
     expect(loadMcpAppViewMock.mock.calls[0]?.slice(0, 3)).toEqual(["agent-1", "session-main", "app-history"]);
     dispose();
   });
@@ -9197,7 +9141,7 @@ describe("ChatView abort handling", () => {
     expect(currentFrame).not.toBe(frameB);
     expect(loadMcpAppViewMock.mock.calls.at(-1)?.slice(0, 3)).toEqual(["agent-1", "session-main", "app-c"]);
     await tick(); expectCurrent();
-    const activity = queryAllByRole(container, "button", { name: /Worked.*1 tool call/ })[0];
+    const activity = activityDisclosures(container, /Worked.*1 (?:step|tool call)/)[0];
     activity?.click();
     expectCurrent();
     dispose();
@@ -9212,12 +9156,12 @@ describe("ChatView abort handling", () => {
     callbacks()?.onToolCall?.("ordinary-child", "ordinary_child", {}, "parent");
     callbacks()?.onToolCall?.("view-parent-child", "view_parent_child", {}, "view-child");
     await tick();
-    const groups = queryAllByRole(container, "button", { name: /Working|Worked/ });
+    const groups = activityDisclosures(container, /Worked|View parent child…/);
     expect(groups).toHaveLength(2);
-    for (const toggle of queryAllByRole(container, "button", { name: /Calling tools|Called tools/ })) toggle.click();
-    expect(container.querySelector('[title="ordinary_parent"]')).not.toBeNull();
-    expect(container.querySelector('[title="ordinary_child"]')).not.toBeNull();
-    expect(container.querySelector('[title="view_parent_child"]')).not.toBeNull();
+    for (const toggle of groups) fireEvent.click(toggle);
+    expect(getByText(container, mode === "full" ? "ordinary_parent" : "Ordinary parent")).toBeTruthy();
+    expect(getByText(container, mode === "full" ? "ordinary_child" : "Ordinary child")).toBeTruthy();
+    expect(getByText(container, mode === "full" ? "view_parent_child" : "View parent child")).toBeTruthy();
     expect(container.textContent).toContain("Loading view…");
     dispose();
   });
@@ -9237,7 +9181,7 @@ describe("ChatView abort handling", () => {
     fetchFullHistoryMock.mockResolvedValue({ messages: [], sessionId: "session-main", isStreaming: true, activeTurn });
     const { container, dispose } = renderView();
     await waitFor(() => expect(container.querySelector('iframe[title="fixture MCP App"]')).not.toBeNull());
-    expect(container.querySelector('iframe[title="fixture MCP App"]')?.closest(".activity-group")).toBeNull();
+    expect(container.querySelector('iframe[title="fixture MCP App"]')?.closest(".yp-activity")).toBeNull();
     subscription?.onActiveTurn?.({ ...activeTurn, text: "Reconnect text" });
     await tick();
     expect(container.textContent).toContain("Reconnect text");
@@ -9436,15 +9380,12 @@ describe("ChatView abort handling", () => {
     onText("batch complete");
     onDone();
     await tick();
-    (container.querySelector(".activity-group-header") as HTMLButtonElement).click();
-    (container.querySelector("button.activity-line") as HTMLButtonElement).click();
-    const group = container.querySelector<HTMLDetailsElement>(".nested-tool-calls");
-    expect(group).not.toBeNull();
-    expect(group!.open).toBe(false);
-    expect(container.querySelectorAll('[title="scheduler_list_jobs"]')).toHaveLength(1);
-    group!.open = true;
-    (group!.querySelector(".tool-header") as HTMLButtonElement).click();
-    expect(group!.textContent).toContain("direct child result");
+    fireEvent.click(activityDisclosure(container, /Worked.*(?:1 step|2 tool calls)/));
+    if (mode === "full") {
+      const child = activityDisclosure(container, "scheduler_list_jobs");
+      fireEvent.click(child);
+      expect(getByText(container, "direct child result", { selector: "pre" }).closest("details")?.open).toBe(true);
+    } else expect(queryByText(container, "direct child result")).toBeNull();
     dispose();
   });
 
@@ -9455,14 +9396,13 @@ describe("ChatView abort handling", () => {
       const { container, dispose, callbacks, onText } = await startFullStream();
       callbacks()?.onThinking?.("Check the inputs ");
       await tick();
-      const activity = container.querySelector<HTMLElement>(".activity-group")!;
-      expect(activity.querySelector(".activity-group-items")).not.toBeNull();
-      activity.querySelector<HTMLButtonElement>(".activity-group-header")!.click();
+      const activity = container.querySelector<HTMLDetailsElement>(".yp-activity")!;
+      expect(activity.open).toBe(false);
       callbacks()?.onThinking?.("and choose a result.");
       await tick();
-      expect(container.querySelector(".activity-group")).toBe(activity);
+      expect(container.querySelector(".yp-activity")).toBe(activity);
       expect(activity.isConnected).toBe(true);
-      expect(activity.querySelector(".activity-group-items")).toBeNull();
+      expect(activity.open).toBe(false);
 
       const textNodes = () => container.querySelectorAll<HTMLElement>(
         mode === "full" ? ".streaming .block-text" : ".message.streaming .content"
@@ -9476,14 +9416,14 @@ describe("ChatView abort handling", () => {
       expect(textNodes()[0]).toBe(first);
       expect(first.isConnected).toBe(true);
       expect(first.textContent?.trim()).toBe("First answer grows.");
-      expect(container.querySelector(".activity-group")).toBe(activity);
-      expect(activity.querySelector(".activity-group-items")).toBeNull();
+      expect(container.querySelector(".yp-activity")).toBe(activity);
+      expect(activity.open).toBe(false);
 
       callbacks()?.onToolCall?.("node-tool", "bash", { command: "pwd" });
       await tick();
-      const toolActivity = container.querySelectorAll<HTMLElement>(".activity-group")[1];
-      expect(toolActivity.querySelector(".activity-group-items")).not.toBeNull();
-      toolActivity.querySelector<HTMLButtonElement>(".activity-group-header")!.click();
+      const toolActivity = container.querySelectorAll<HTMLDetailsElement>(".yp-activity")[1];
+      expect(toolActivity.open).toBe(false);
+      toolActivity.querySelector<HTMLElement>("summary")!.click();
       callbacks()?.onToolResult?.("node-tool", "bash", "/conversation", false);
       onText("Later answer");
       await tick();
@@ -9496,9 +9436,9 @@ describe("ChatView abort handling", () => {
       expect(later.textContent?.trim()).toBe("Later answer also grows.");
       expect(textNodes()[0]).toBe(first);
       expect(first.isConnected).toBe(true);
-      expect(container.querySelectorAll(".activity-group")[1]).toBe(toolActivity);
+      expect(container.querySelectorAll(".yp-activity")[1]).toBe(toolActivity);
       expect(toolActivity.isConnected).toBe(true);
-      expect(toolActivity.querySelector(".activity-group-items")).toBeNull();
+      expect(toolActivity.open).toBe(true);
       dispose();
     }
   );
@@ -9527,18 +9467,13 @@ describe("ChatView abort handling", () => {
       await tick();
       callbacks()?.onToolCall?.("t1", "bash", {});
       await tick();
-      await waitFor(() =>
-        expect(
-          container.querySelectorAll(
-            ".activity-item,.tool-block,.activity-line"
-          ).length
-        ).toBeGreaterThan(1)
-      );
-      const text = container.textContent ?? "";
-      const thought = text.search(/plan it|Thinking|Thought/);
-      const tool = text.indexOf("Running commands");
-      expect(thought).toBeGreaterThanOrEqual(0);
-      expect(thought).toBeLessThan(tool);
+      const trace = activityDisclosure(container, "Running a command…");
+      fireEvent.click(trace);
+      const tool = getByText(container, mode === "full" ? "bash" : "Running a command");
+      if (mode === "full") {
+        const thought = activityDisclosure(container, "plan it");
+        expect(thought.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      } else expect(queryByText(container, "plan it")).toBeNull();
       dispose();
     }
   );
@@ -9572,10 +9507,10 @@ describe("ChatView abort handling", () => {
     const { container, dispose } = renderView();
     await waitFor(() => expect(container.textContent).toContain("answer"));
     (
-      container.querySelector(".activity-group-header") as HTMLButtonElement
+      container.querySelector(".yp-activity__line") as HTMLButtonElement
     ).click();
     await tick();
-    expect(container.querySelector(".activity-group-items")).not.toBeNull();
+    expect(container.querySelector("details[open] > .yp-activity__history")).not.toBeNull();
 
     fetchFullHistoryMock.mockResolvedValue(
       history([
@@ -9588,84 +9523,45 @@ describe("ChatView abort handling", () => {
     );
     subscription?.onHistoryUpdated?.();
     await waitFor(() => expect(container.textContent).toContain("appended"));
-    expect(container.querySelector(".activity-group-items")).not.toBeNull();
+    expect(container.querySelector("details[open] > .yp-activity__history")).not.toBeNull();
     dispose();
   });
 });
 
-describe("ThinkingLine ticker", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    document.body.innerHTML = "";
-  });
-
-  it("samples streamed content every five seconds and clears its interval", () => {
-    vi.useFakeTimers();
-    const [content, setContent] = createSignal("one two three four five ");
-    const [active, setActive] = createSignal(true);
+describe("Activity thought headings", () => {
+  it("waits for the next finished heading while reasoning streams", () => {
+    const [content, setContent] = createSignal("**Check the first statement**");
     const container = document.createElement("div");
-    document.body.appendChild(container);
-    const dispose = render(
-      () => (
-        <ThinkingLine type="thinking" content={content()} active={active()} />
-      ),
-      container
-    );
-
-    expect(container.textContent).toContain("one two three four five…");
-    setContent("six seven eight nine ten ");
-    vi.advanceTimersByTime(4999);
-    expect(container.textContent).toContain("one two three four five…");
-    vi.advanceTimersByTime(1);
-    expect(container.textContent).toContain("six seven eight nine ten…");
-
-    setActive(false);
-    expect(container.textContent).toContain("Thought");
-    expect(vi.getTimerCount()).toBe(0);
-    setActive(true);
-    expect(vi.getTimerCount()).toBe(1);
+    const dispose = render(() => <Activity mode="full" running
+      steps={[{ type: "thinking", active: true, content: content() }]} />, container);
+    expect(activityDisclosure(container, "Check the first statement…")).toBeTruthy();
+    setContent("**Check the first statement**\n\n# Compare Sept");
+    expect(activityDisclosure(container, "Check the first statement…")).toBeTruthy();
+    setContent("**Check the first statement**\n\n# Compare September totals\n");
+    expect(activityDisclosure(container, "Compare September totals…")).toBeTruthy();
     dispose();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-});
-
-describe("ThinkingLine ticker (shared item source)", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    document.body.innerHTML = "";
   });
 
-  it("does not resample per token when content and active share a source", () => {
+  it("counts time while a thought is running and clears its timer when it settles", () => {
     vi.useFakeTimers();
-    const [item, setItem] = createSignal({
-      content: "one two three four five ",
-      active: true,
-    });
+    const [running, setRunning] = createSignal(true);
     const container = document.createElement("div");
-    document.body.appendChild(container);
-    const dispose = render(
-      () => (
-        <ThinkingLine
-          type="thinking"
-          content={item().content}
-          active={item().active}
-        />
-      ),
-      container
-    );
-
-    setItem({ content: "six seven eight nine ten ", active: true });
-    vi.advanceTimersByTime(2000);
-    setItem({
-      content: "eleven twelve thirteen fourteen fifteen ",
-      active: true,
-    });
-    expect(container.textContent).toContain("one two three four five…");
-    vi.advanceTimersByTime(3000);
-    expect(container.textContent).toContain(
-      "eleven twelve thirteen fourteen fifteen…"
-    );
-    dispose();
+    vi.setSystemTime(1000);
+    const dispose = render(() => <Activity mode="full" running={running()}
+      steps={[{ type: "thinking", active: running(), content: "**Check totals**", startedAt: 1000,
+        endedAt: running() ? undefined : 1600 }]} />, container);
+    try {
+      fireEvent.click(activityDisclosure(container, "Check totals…"));
+      expect(getByText(container, "0.0s")).toBeTruthy();
+      vi.advanceTimersByTime(600);
+      expect(getByText(container, "0.6s")).toBeTruthy();
+      setRunning(false);
+      expect(activityDisclosure(container, "Thought for 0.6s").closest("details")?.open).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      dispose();
+      vi.useRealTimers();
+    }
   });
 });
 

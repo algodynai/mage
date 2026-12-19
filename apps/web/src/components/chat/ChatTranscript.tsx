@@ -10,7 +10,9 @@ import { formatReplyClipboard } from "../../lib/reply-clipboard";
 import { writeReplyClipboard } from "../../lib/clipboard";
 import { CopyButton } from "../CopyButton";
 import { LegacyUserMessage } from "./UserImageThumbnails";
-import { ChatReadOnlyContext, CompactionSummary, CompactStatusView, ActivityGroup, ContentBlocks, TranscriptFileCard, ModelMetaDisplay, ActiveToolIndicator, AssistantText, McpAppToolRow } from "./ChatBlocks";
+import { Activity, type ActivityStep } from "./Activity";
+import { humanizeToolName } from "@mage/shared/tool-labels";
+import { ChatReadOnlyContext, CompactionSummary, CompactStatusView, legacyActivitySteps, ContentBlocks, TranscriptFileCard, ModelMetaDisplay, AssistantText, McpAppToolRow } from "./ChatBlocks";
 import { userText, compactSummary, fullHistoryDisplayRows, type SimpleViewMessage, type SimpleToolMessage, type SimpleSummaryMessage, type FullDisplayRow } from "./chat-history";
 import type { AppViews } from "./appViews";
 
@@ -69,6 +71,14 @@ function messageItem<T>(segment: ActivitySegment<T>): T | undefined {
 export function ChatTranscript(props: { agentId: string; gateway?: string; gatewayPending?: boolean; session: ChatTranscriptSession; viewMode: Accessor<HistoryViewMode>; appViews: AppViews; readOnly?: boolean; highlightHistoryIndex?: number; onUserMessage?: (viewKey: string, text: string) => Promise<void> }) {
   const { simpleMessages, fullMessages, streamingBlocks: liveBlocks, streamingText, streamingThinking, streamingToolCalls, streamingFiles, streamingTextAt, streamingStartedAt, isStreaming, streamingFinished, showInterrupted, activeTools, historyCursor, loadingEarlier, historyError, compactStatusForCurrentSession, copyTurnFor, shouldAnimate, loadEarlierHistory } = props.session;
   const streamingBlocks = createMemo(() => liveBlocks().filter((block) => block.type !== "toolCall" || !block.view || !props.appViews.isLiveDuplicate(block.id)));
+  const disclosures = new Map<string, boolean>();
+  function SessionActivity(activity: { steps: ActivityStep[]; mode: HistoryViewMode; running?: boolean }) {
+    const first = activity.steps[0];
+    const identity = first?.type === "thinking" ? first.startedAt : first?.id;
+    const openKey = identity === undefined ? undefined : `${props.agentId}/${first?.type}/${identity}`;
+    return <Activity steps={activity.steps} mode={activity.mode} running={activity.running}
+      openKey={openKey} disclosures={openKey === undefined ? undefined : disclosures} />;
+  }
   const viewMode = props.viewMode;
   const visibleFullMessages = fullMessages;
   // Build a map of toolCallId -> toolResult for grouping tool calls with their results
@@ -139,9 +149,9 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                   segment={segment()}
                   activity={(items) => (
                     <>
-                      <ActivityGroup
-                        simple={!props.readOnly}
-                        items={items().map((msg) =>
+                      <SessionActivity
+                        mode={props.readOnly ? "full" : "simple"}
+                        steps={legacyActivitySteps(items().map((msg) =>
                           msg.role === "thinking"
                             ? {
                                 type: "thinking" as const,
@@ -158,7 +168,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                                 arguments: (msg as SimpleToolMessage).arguments,
                                 at: msg.timestamp,
                               }
-                        )}
+                        ))}
                       />
                       <Show
                         when={segment().endIndex === compactStatusAnchorIndex()}
@@ -244,12 +254,12 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                 <SegmentView
                   segment={segment()}
                   activity={(items) => (
-                    <ActivityGroup
-                      items={items().map(
+                    <SessionActivity mode="full"
+                      steps={legacyActivitySteps(items().map(
                         (row) =>
                           (row as Extract<FullDisplayRow, { kind: "activity" }>)
                             .item
-                      )}
+                      ))}
                     />
                   )}
                   message={(row) => (
@@ -390,14 +400,13 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                       <SegmentView
                         segment={segment()}
                         activity={() => (
-                          <ActivityGroup
-                            streaming={isStreaming()}
-                            working={
+                          <SessionActivity mode="full"
+                            running={
                               isStreaming() &&
                               segment().endIndex ===
                                 streamingBlocks().length - 1
                             }
-                            items={streamingActivityItems<
+                            steps={legacyActivitySteps(streamingActivityItems<
                               StreamingBlock,
                               FullToolResultMessage
                             >(
@@ -405,9 +414,8 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                               segment() as ActivitySegment<StreamingBlock> & {
                                 kind: "activity";
                               },
-                              isStreaming(),
-                              true
-                            )}
+                              isStreaming()
+                            ))}
                           />
                         )}
                         message={() => {
@@ -482,14 +490,12 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                     <SegmentView
                       segment={segment()}
                       activity={() => (
-                        <ActivityGroup
-                          simple
-                          streaming={isStreaming()}
-                          working={
+                        <SessionActivity mode="simple"
+                          running={
                             isStreaming() &&
                             segment().endIndex === streamingBlocks().length - 1
                           }
-                          items={streamingActivityItems<
+                          steps={legacyActivitySteps(streamingActivityItems<
                             StreamingBlock,
                             FullToolResultMessage
                           >(
@@ -497,9 +503,8 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                             segment() as ActivitySegment<StreamingBlock> & {
                               kind: "activity";
                             },
-                            isStreaming(),
-                            false
-                          )}
+                            isStreaming()
+                          ))}
                         />
                       )}
                       message={() => {
@@ -544,6 +549,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
         {isStreaming() &&
           !streamingThinking() &&
           streamingToolCalls().length === 0 &&
+          !(viewMode() === "simple" && activeTools().length) &&
           !streamingText() &&
           streamingFiles().length === 0 && (
             <div class="message assistant thinking">
@@ -567,7 +573,9 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
             streamingBlocks().length === 0
           }
         >
-          <ActiveToolIndicator tools={activeTools()} />
+          <Activity mode="simple" running={isStreaming()} steps={activeTools().map((tool) => ({
+            type: "tool", id: tool.id, name: tool.toolName, status: tool.status, label: humanizeToolName(tool.toolName),
+          }))} />
         </Show>
 
         <Show when={showInterrupted()}>

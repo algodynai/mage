@@ -44,10 +44,7 @@
         .stop-btn:focus-visible,
         .attachment-remove:focus-visible,
         .file-download:focus-visible,
-        .mcp-app-panel-card:focus-visible,
-        .activity-group-header:focus-visible,
-        .activity-line:focus-visible,
-        .tool-header:focus-visible {
+        .mcp-app-panel-card:focus-visible {
           outline: 2px solid var(--focus-ring);
           outline-offset: 2px;
         }

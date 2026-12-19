@@ -1,3 +1,4 @@
+import { activityDisclosure, activityDisclosures } from "./activity-test-utils";
 import type { ComponentProps } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, getAllByText, getByRole, getByText, queryAllByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
@@ -83,7 +84,7 @@ it("keeps a subagent call in the activity group and shows its progress below it"
     runId: "turn", text: "", reasoning: [], toolCalls: [call], parts: [{ type: "tool", call }],
   });
   const row = getByRole(root, "button", { name: /Subagent Survey working/ });
-  expectOrder(getByRole(root, "button", { name: /1 tool call/ }), row);
+  expectOrder(activityDisclosure(root, "Subagent · start…"), row);
   fireEvent.click(row);
   expect(getByText(root, "Check the orchard.")).toBeTruthy();
   expect(getByText(root, "Started")).toBeTruthy();
@@ -131,7 +132,7 @@ it("keeps a plain activity group when the extension is disabled", async () => {
   const { frame } = mount(async () => { throw new Error("no stored detail"); }, "simple", false, {}, true);
   frame([], { runId: "turn", text: "", reasoning: [], toolCalls: [call], parts: [{ type: "tool", call }] });
   await waitFor(() => expect(queryByRole(root, "button", { name: /Subagent Survey working/ })).toBeNull());
-  expect(getByRole(root, "button", { name: /1 tool call/ })).toBeTruthy();
+  expect(activityDisclosure(root, "Subagent · start…")).toBeTruthy();
 });
 
 it.each(["simple", "full"] as const)("shows the stored trace, messages and file in order in %s view", async (mode) => {
@@ -148,13 +149,13 @@ it.each(["simple", "full"] as const)("shows the stored trace, messages and file 
   };
   const { frame, openMap } = mount(async () => detail, mode);
   frame([{ id: "m_2", role: "assistant", timestamp: started, text: detail.text, toolCallCount: 2 }]);
-  await waitFor(() => getByRole(root, "button", { name: /tool call/ }));
+  await waitFor(() => activityDisclosure(root, /Worked · 1 (step|tool call)/));
   openMap();
   const first = getByText(root, "I’ll look around.");
   const second = getByText(root, "Here is the orchard map.");
   const last = getByText(root, "The orchard is ready.");
-  expectOrder(getByRole(root, "button", { name: "Worked" }), first,
-    getByRole(root, "button", { name: "Worked · 1 tool call" }), second,
+  expectOrder(activityDisclosure(root, "Worked"), first,
+    activityDisclosure(root, mode === "simple" ? "Worked · 1 step" : "Worked · 1 tool call"), second,
     getByRole(root, "button", { name: /orchard\.png/ }), last);
   expect(queryByRole(root, "button", { name: "Thought" })).toBeNull();
   expect(Array.from(root.querySelectorAll("time"), (time) => time.dateTime)).toEqual([
@@ -256,14 +257,14 @@ it("holds unordered live calls while detail loads and reconciles each call in st
   frame([item(firstText.text, 1)], live([doneScan]));
   await waitFor(() => expect(pending).toHaveLength(1));
   expect(getByText(root, firstText.text)).toBeTruthy();
-  expect(queryByRole(root, "button", { name: /tool call/ })).toBeNull();
+  expect(activityDisclosures(root, /tool call|Check weather…/)[0] ?? null).toBeNull();
   pending.shift()!(firstDetail);
-  const scanning = await waitFor(() => getByRole(root, "button", { name: "Working · 1 tool call" }));
+  const scanning = await waitFor(() => activityDisclosure(root, "Thinking…"));
   expectOrder(getByText(root, firstText.text), scanning);
-  expect(queryAllByRole(root, "button", { name: /1 tool call/ })).toHaveLength(1);
-  getByRole(root, "button", { name: "Calling tools" }).click();
-  getByRole(root, "button", { name: /scan[ _]orchard/i }).click();
-  expect(getByText(root, "The gate is clear.")).toBeTruthy();
+  expect(activityDisclosures(root, /^Thinking…$|^Worked/)).toHaveLength(1);
+  activityDisclosure(root, "Thinking…").click();
+  activityDisclosure(root, "scan_orchard").click();
+  expect(getByText(root, "The gate is clear.", { selector: "pre" }).closest("details")?.open).toBe(true);
 
   const text = "I’ll look around.\nHere is the orchard map.";
   frame([item(text, 4)], live([parent, sibling, nested], secondText.text));
@@ -271,23 +272,23 @@ it("holds unordered live calls while detail loads and reconciles each call in st
   const second = getByText(root, secondText.text);
   expectOrder(getByText(root, firstText.text), scanning, second);
   expect(queryByRole(root, "button", { name: /orchard\.png/ })).toBeNull();
-  expect(queryAllByRole(root, "button", { name: /tool call/ })).toEqual([scanning]);
+  expect(activityDisclosures(root, /Worked · 1 tool call/)).toEqual([scanning]);
 
   const saved = [doneScan, parent, nested, sibling];
   pending.shift()!({ ...firstDetail, text, toolCalls: saved, parts: [
     firstText, { type: "tool", call: doneScan }, secondText,
     { type: "tool", call: parent }, { type: "tool", call: nested }, { type: "tool", call: sibling },
   ] });
-  await waitFor(() => expect(queryAllByRole(root, "button", { name: /tool call/ })).toHaveLength(3));
+  await waitFor(() => expect(activityDisclosures(root, /tool call|Check weather…/)).toHaveLength(3));
   openMap();
-  const groups = queryAllByRole(root, "button", { name: /tool call/ });
+  const groups = activityDisclosures(root, /tool call|Check weather…/);
   const card = getByRole(root, "button", { name: /orchard\.png/ });
   expectOrder(getByText(root, firstText.text), groups[0], getByText(root, secondText.text), groups[1], card, groups[2]);
   expect(queryByText(root, "I’ll look around. Here is the orchard map.")).toBeNull();
 
   frame([item(text, 4)], live([], "Ready to hand this over.", ["Review the map."]));
   groups[2].click();
-  expectOrder(card, getByRole(root, "button", { name: "Thought" }), getByText(root, "Ready to hand this over."));
+  expectOrder(card, activityDisclosure(root, "Review the map"), getByText(root, "Ready to hand this over."));
 });
 
 it("places a live-only nested file after its stored parent and before the next top-level call", async () => {
@@ -301,14 +302,13 @@ it("places a live-only nested file after its stored parent and before the next t
   frame([{ id: "m_2", role: "assistant", timestamp: started, text: detail.text, toolCallCount: 2 }], {
     text: "", reasoning: [], toolCalls: [parent, sibling, { ...file, parentToolCallId: parent.id }],
   });
-  await waitFor(() => getByRole(root, "button", { name: /Working.*tool call/ }));
+  await waitFor(() => activityDisclosure(root, "Check weather…"));
   openMap();
   const card = getByRole(root, "button", { name: /orchard\.png/ });
-  getByRole(root, "button", { name: "Worked · 1 tool call" }).click();
-  getByRole(root, "button", { name: "Called tools" }).click();
-  getByRole(root, "button", { name: "Calling tools" }).click();
-  expectOrder(getByText(root, "Here is the orchard map."), getByRole(root, "button", { name: /plan[ _]route/i }),
-    card, getByRole(root, "button", { name: /check[ _]weather/i }));
+  activityDisclosure(root, "Worked · 2 tool calls").click();
+  activityDisclosure(root, "Check weather…").click();
+  expectOrder(getByText(root, "Here is the orchard map."), getByText(root, "plan_route"),
+    getByText(root, "send_file"), card, getByText(root, "check_weather"));
 });
 
 it("shows how long a settled Durable tool call worked", async () => {
@@ -319,7 +319,7 @@ it("shows how long a settled Durable tool call worked", async () => {
   };
   const { frame } = mount(async () => detail, "simple");
   frame([{ id: "m_2", role: "assistant", timestamp: finished, text: detail.text, toolCallCount: 1 }]);
-  await waitFor(() => getByRole(root, "button", { name: "Worked for 12s · 1 tool call" }));
+  await waitFor(() => activityDisclosure(root, "Worked for 12s · 1 step"));
 });
 
 it("uses the existing flat display for a Room answer with an empty parts list", async () => {
@@ -328,7 +328,7 @@ it("uses the existing flat display for a Room answer with an empty parts list", 
   };
   const { frame } = mount(async () => detail, "simple", true);
   frame([{ id: "m_2", role: "assistant", timestamp: started, text: detail.text, sender: "Surveyor", toolCallCount: 1 }]);
-  const trace = await waitFor(() => getByRole(root, "button", { name: "Worked · 1 tool call" }));
+  const trace = await waitFor(() => activityDisclosure(root, "Worked · 1 step"));
   expectOrder(getByText(root, "Surveyor"), trace, getByText(root, "The orchard is ready."));
   expect(root.querySelector("time")?.dateTime).toBe("2026-10-01T10:00:00.000Z");
 });
@@ -346,10 +346,9 @@ it("shows a file-bearing call as an ordinary tool in a read-only run bookmark", 
     <Route path="/" component={() => <RunViewer agentId="orchard" run="job:orchard:1" />} />
   </MemoryRouter>, root);
   await waitFor(() => getByRole(root, "heading", { name: "Orchard handoff" }));
-  const group = await waitFor(() => getByRole(root, "button", { name: "Worked · 1 tool call" }));
+  const group = await waitFor(() => activityDisclosure(root, "Worked · 1 tool call"));
   group.click();
-  getByRole(root, "button", { name: "Called tools" }).click();
-  expectOrder(getByText(root, "Here is the orchard map."), getByText(root, "Called tool: Send file"));
+  expectOrder(getByText(root, "Here is the orchard map."), getByText(root, "send_file"));
   expect(queryByText(root, "Loading view…")).toBeNull();
 });
 
@@ -383,15 +382,14 @@ it("keeps a visible live result while the next detail request is pending", async
   frame([saved], { text: "", reasoning: [], toolCalls: [{ ...scan, result: { text: "The gate is clear." } }] });
   await waitFor(() => expect(pending).toHaveLength(1));
   pending.shift()!(detail);
-  await waitFor(() => getByRole(root, "button", { name: "Working · 1 tool call" }));
-  getByRole(root, "button", { name: "Calling tools" }).click();
-  getByRole(root, "button", { name: /scan[ _]orchard/i }).click();
-  expect(getByText(root, "The gate is clear.")).toBeTruthy();
+  (await waitFor(() => activityDisclosure(root, "Thinking…"))).click();
+  activityDisclosure(root, "scan_orchard").click();
+  expect(getByText(root, "The gate is clear.", { selector: "pre" }).closest("details")?.open).toBe(true);
 
   frame([saved], { text: "", reasoning: [], toolCalls: [] });
   await waitFor(() => expect(pending).toHaveLength(1));
-  expect(getByText(root, "The gate is clear.")).toBeTruthy();
-  expect(queryAllByRole(root, "button", { name: /scan[ _]orchard/i })).toHaveLength(1);
+  expect(getByText(root, "The gate is clear.", { selector: "pre" }).closest("details")?.open).toBe(true);
+  expect(activityDisclosures(root, "scan_orchard")).toHaveLength(1);
 });
 
 it("does not append an older live partial after detail already contains newer messages", async () => {
@@ -564,7 +562,7 @@ it("shows live narration between the activity groups it happened around, with no
   const calls = runCalls();
   frame([], liveRun(runParts(calls), calls));
   const first = await waitFor(() => getByText(root, "Reading the trays."));
-  const groups = queryAllByRole(root, "button", { name: /tool call/ });
+  const groups = activityDisclosures(root, /tool call|Check weather…/);
   expect(groups).toHaveLength(2);
   expectOrder(first, groups[0], getByText(root, "Now watering."), groups[1], getByText(root, "All watered."));
 });
@@ -575,11 +573,11 @@ it("keeps the same narration order through live, settled-without-detail and sett
   const calls = runCalls();
   const parts = runParts(calls);
   const check = () => {
-    expect(queryAllByRole(root, "button", { name: /tool call/ })).toHaveLength(2);
+    expect(activityDisclosures(root, /tool call|Check weather…/)).toHaveLength(2);
     expect(root.textContent!.match(/Reading the trays\./g)).toHaveLength(1);
     expect(root.textContent!.match(/Now watering\./g)).toHaveLength(1);
     expect(root.textContent!.match(/All watered\./g)).toHaveLength(1);
-    const groups = queryAllByRole(root, "button", { name: /tool call/ });
+    const groups = activityDisclosures(root, /tool call|Check weather…/);
     expectOrder(getByText(root, "Reading the trays."), groups[0], getByText(root, "Now watering."), groups[1], getByText(root, "All watered."));
   };
   const live = liveRun(parts, calls);
@@ -672,7 +670,7 @@ it("puts the settled final reply after a trailing tool call, before and after de
   const text = "Checking\nDone";
   frame([{ id: "m_2", role: "assistant", timestamp: started, text, toolCallCount: 1 }], null);
   await waitFor(() => getByText(root, "Done"));
-  const check = () => expectOrder(getByText(root, "Checking"), getByRole(root, "button", { name: /tool call/ }), getByText(root, "Done"));
+  const check = () => expectOrder(getByText(root, "Checking"), activityDisclosure(root, /tool call/), getByText(root, "Done"));
   check();
   await waitFor(() => expect(pending).toHaveLength(1));
   pending.shift()!({ id: "m_2", timestamp: started, text, reasoning: [], toolCalls: calls, parts: [...parts, narrate("Done")] });
@@ -831,4 +829,108 @@ it.each([true, false])("places the sender in the time tooltip and respects threa
   } else {
     expect(thread).toBeNull();
   }
+});
+
+it("loads a timed thought-only answer and retains a disclosure opened live", async () => {
+  const part = { type: "thinking", thinking: "**Preparing a summary**\n\nCheck the totals.", startedAt: started,
+    endedAt: started + 3_000 } as const;
+  const detail: FeedDetail = { id: "thought-only", timestamp: finished, text: "The totals agree.",
+    reasoning: [part.thinking], toolCalls: [], parts: [part, { type: "text", text: "The totals agree.", timestamp: finished }] };
+  const load = vi.fn(async () => detail);
+  const { frame } = mount(load, "full");
+  frame([], { text: "", reasoning: [part.thinking], toolCalls: [], parts: [{ ...part, endedAt: undefined }] });
+  fireEvent.click(getAllByText(root, "Preparing a summary…")[0].closest("summary")!);
+  const thought = activityDisclosure(root, "Preparing a summary");
+  fireEvent.click(thought);
+  frame([{ ...detail, role: "assistant", toolCallCount: 0, hasTrace: true }]);
+  await waitFor(() => expect(load).toHaveBeenCalledWith(detail.id, expect.any(AbortSignal)));
+  expect((await waitFor(() => getByText(root, "Thought for 3.0s"))).closest("details")?.open).toBe(true);
+  expect(getByText(root, /Check the totals/).closest("details")?.open).toBe(true);
+  dispose?.();
+  const fresh = mount(load, "full");
+  fresh.frame([{ ...detail, role: "assistant", toolCallCount: 0, hasTrace: true }]);
+  expect((await waitFor(() => getByText(root, "Thought for 3.0s"))).closest("details")?.open).toBe(false);
+});
+
+it("renders CLI stop history and preview after hard reload", async () => {
+  const calls: FeedToolCall[] = [
+    { id: "done", name: "run_command", status: "done", isError: false, arguments: { command: "pwd" },
+      label: "Checking the folder", startedAt: started, endedAt: started + 400, result: { text: "/workspace" } },
+    { id: "stop", name: "run_command", status: "error", isError: true, stopped: true,
+      label: "Exporting the report", startedAt: started + 900 },
+  ];
+  const detail: FeedDetail = { id: "stopped-cli", timestamp: finished, text: "", reasoning: [], toolCalls: calls,
+    parts: calls.map((call) => ({ type: "tool", call })) };
+  const chat = mount(async () => detail, "full");
+  chat.frame([{ ...detail, role: "assistant", toolCallCount: 2, hasTrace: true, stopped: true }]);
+  fireEvent.click(await waitFor(() => activityDisclosure(root, "Stopped after 0.4s · 2 tool calls")));
+  fireEvent.click(activityDisclosure(root, "Checking the folder"));
+  expect(getByText(root, "/workspace", { selector: "pre" })).toBeTruthy();
+  expect(getAllByText(root, "Stopped")).toHaveLength(2);
+  expect(queryByText(root, "Failed")).toBeNull();
+});
+
+it("uses Nova for an active plan step and keeps its settled unfinished status", () => {
+  const { frame } = mount(noLoad, "full");
+  const plan: FeedLive["plan"] = { steps: [{ id: "current", status: "in_progress", text: "Check totals", note: "September" }] };
+  frame([], { text: "", toolCalls: [], reasoning: [], activity: "Reading statements", plan });
+  expect(activityDisclosure(root, "Reading statements…")).toBeTruthy();
+  expect(getByRole(root, "img", { name: "In progress" }).querySelector("canvas")).toBeTruthy();
+  expect(getByText(root, "September")).toBeTruthy();
+  frame([{ id: "answer", role: "assistant", text: "Checked.", plan, timestamp: finished, toolCallCount: 0 }]);
+  expect(getByRole(root, "img", { name: "Not finished" }).querySelector("canvas")).toBeNull();
+});
+
+it("keeps a view-bearing child and a later sibling beneath the same Code Mode parent", async () => {
+  const parent: FeedToolCall = { ...scan, id: "batch", name: "codemode" };
+  const child = { ...file, parentToolCallId: parent.id };
+  const sibling = { ...scan, id: "totals", name: "check_totals", parentToolCallId: parent.id, result: { text: "Totals agree" } };
+  const calls = [parent, child, sibling];
+  const detail: FeedDetail = { id: "m_batch", timestamp: finished, text: "Checked.", reasoning: [],
+    toolCalls: calls, parts: calls.map((call) => ({ type: "tool", call })) };
+  const { frame, openMap } = mount(async () => detail, "full");
+  frame([{ ...detail, role: "assistant", toolCallCount: 3 }]);
+  const trace = await waitFor(() => activityDisclosure(root, "Worked · 3 tool calls"));
+  fireEvent.click(trace);
+  openMap();
+  expectOrder(getByText(root, "codemode"), getByText(root, "send_file"), getByText(root, "check_totals"),
+    getByRole(root, "button", { name: /orchard\.png/ }));
+  expect(activityDisclosures(root, /Worked/)).toHaveLength(1);
+});
+
+it("keeps the timed live thought and its open rail when a partial assistant item arrives before detail", async () => {
+  const first: FeedPart = { type: "thinking", thinking: "**Review the orchard**\n\nCheck the pears.", startedAt: started };
+  const chat = mount(() => new Promise<FeedDetail>(() => {}), "full");
+  chat.frame([], { text: "", reasoning: [first.thinking], toolCalls: [], parts: [first] });
+  fireEvent.click(activityDisclosure(root, "Review the orchard…"));
+  fireEvent.click(activityDisclosure(root, "Review the orchard"));
+  chat.frame([{ id: "m_review", role: "assistant", text: "", timestamp: finished, toolCallCount: 0, hasTrace: true }],
+    { text: "", reasoning: [first.thinking], toolCalls: [], parts: [first] });
+  expect(activityDisclosure(root, "Review the orchard…").closest("details")?.open).toBe(true);
+  expect(getByRole(root, "time").textContent).toMatch(/s$/);
+  expect(getByText(root, /Check the pears/).closest("details")?.open).toBe(true);
+  const call = { ...scan, status: "running" as const, label: "Checking the trees" };
+  const draft: FeedPart = { type: "text", text: "The pears", timestamp: started };
+  const message: FeedItem = { id: "m_review", role: "assistant", text: "", timestamp: finished, toolCallCount: 0, hasTrace: true };
+  chat.frame([message], { text: draft.text, reasoning: [first.thinking], toolCalls: [], parts: [first, draft] });
+  const reply = { ...draft, text: "The pears are healthy." };
+  chat.frame([message], { text: reply.text, reasoning: [first.thinking], toolCalls: [call],
+    parts: [first, reply, { type: "tool", call }] });
+  expect(getByText(root, reply.text)).toBeTruthy();
+  expect(queryByText(root, draft.text)).toBeNull();
+  expect(activityDisclosure(root, "Checking the trees…")).toBeTruthy();
+  expect(getByText(root, /Check the pears/).closest("details")?.open).toBe(true);
+
+});
+
+it("keeps separately timed narration in order when live parts reset for the next generation", () => {
+  const opening: FeedPart = { type: "text", text: "Checking", timestamp: started };
+  const followup: FeedPart = { type: "text", text: "Checking totals", timestamp: later };
+  const second = { ...scan, id: "count", name: "count_pears", status: "running" as const, label: "Counting pears" };
+  const chat = mount(() => new Promise<FeedDetail>(() => {}), "full");
+  chat.frame([], { text: opening.text, reasoning: [], toolCalls: [scan], parts: [opening, { type: "tool", call: scan }] });
+  chat.frame([{ id: "m_rounds", role: "assistant", text: opening.text, timestamp: started, toolCallCount: 1 }],
+    { text: followup.text, reasoning: [], toolCalls: [second], parts: [followup, { type: "tool", call: second }] });
+  expectOrder(getByText(root, opening.text), activityDisclosure(root, "Worked · 1 tool call"),
+    getByText(root, followup.text), activityDisclosure(root, "Counting pears…"));
 });

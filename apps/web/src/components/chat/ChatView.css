@@ -2,4 +2,5 @@
 @import "./styles/chat-side-panel.css";
 @import "./styles/chat-header.css";
 @import "./styles/chat-feed.css";
+@import "./styles/chat-activity.css";
 @import "./styles/chat-composer.css";

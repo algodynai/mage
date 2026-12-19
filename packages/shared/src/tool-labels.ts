@@ -13,6 +13,21 @@ export function isBuiltinTool(name: string): boolean {
   return BUILTIN_TOOLS.has(name.toLowerCase());
 }
 
+const CLI_ALIASES = new Map([
+  ["read_file", "read"], ["view_file", "read"],
+  ["write_file", "write"], ["create_file", "write"],
+  ["edit_file", "edit"],
+  ["run_command", "bash"], ["shell", "bash"], ["exec", "bash"],
+  ["rg", "grep"], ["grep_search", "grep"],
+  ["glob", "find"], ["find_by_name", "find"],
+  ["list", "ls"],
+]);
+
+export function normalizeToolName(name: string): string {
+  const lower = name.toLowerCase();
+  return lower.startsWith("str_replace") ? "edit" : CLI_ALIASES.get(lower) ?? lower;
+}
+
 function truncateText(value: string, max: number): string {
   const singleLine = value.replace(/\s+/g, " ").trim();
   return singleLine.length > max
@@ -123,13 +138,58 @@ export function fillToolLabelTemplate(
   return missing ? null : filled;
 }
 
+const PRIMARY_ARGUMENTS: Record<string, readonly string[]> = {
+  bash: ["command", "cmd"],
+  grep: ["pattern", "query"],
+  find: ["pattern", "query"],
+  ls: ["path", "directory", "dir", "cwd"],
+};
+const TARGET_ARGUMENTS = ["path", "file_path", "file", "command", "cmd", "pattern", "query", "directory"];
+
+export function toolTarget(args: unknown, name?: string): string | undefined {
+  const keys = name && Object.hasOwn(PRIMARY_ARGUMENTS, normalizeToolName(name))
+    ? [...PRIMARY_ARGUMENTS[normalizeToolName(name)], ...TARGET_ARGUMENTS] : TARGET_ARGUMENTS;
+  for (const key of keys) {
+    const value = stringArg(args, key);
+    if (value) return value.trim();
+  }
+  if (!args || typeof args !== "object") return undefined;
+  return Object.values(args).find((value): value is string =>
+    typeof value === "string" && !!value.trim() && value.length <= ARG_VALUE_MAX_LENGTH)?.trim();
+}
+
+function presentBuiltinLabel(name: string, args: unknown): string | undefined {
+  const file = stringArg(args, "path") ?? stringArg(args, "file_path") ?? stringArg(args, "file");
+  const basename = file?.split("/").filter(Boolean).at(-1);
+  const target = toolTarget(args, name);
+  switch (name) {
+    case "read": return basename ? `Reading ${basename}` : "Reading";
+    case "edit": return basename ? `Editing ${basename}` : "Editing";
+    case "write": return basename ? `Writing ${basename}` : "Writing";
+    case "bash": return target ? `Running ${truncateText(target, ARG_VALUE_MAX_LENGTH)}` : "Running a command";
+    case "grep": return target ? `Searching for ${truncateText(target, ARG_VALUE_MAX_LENGTH)}` : "Searching";
+    case "find": return target ? `Finding ${truncateText(target, ARG_VALUE_MAX_LENGTH)}` : "Finding files";
+    case "ls": return target ? `Listing ${truncateText(target, ARG_VALUE_MAX_LENGTH)}` : "Listing files";
+    case "agent_update_instructions": return "Updating instructions";
+    case "shared_update_system_file": return file ? `Updating ${truncateText(file, ARG_VALUE_MAX_LENGTH)}` : "Updating shared file";
+  }
+}
+
 export function toolLabel(
   name: string,
   args: unknown,
-  templates?: ToolLabelTemplates
+  templates?: ToolLabelTemplates,
+  options?: { tense?: "past" | "present" }
 ): string {
+  if (options?.tense === "present") {
+    const builtIn = presentBuiltinLabel(normalizeToolName(name), args);
+    if (builtIn) return builtIn;
+  }
   if (isBuiltinTool(name)) return fallbackToolLabel(name, args);
   const template = templates?.[name];
   const filled = template ? fillToolLabelTemplate(template, args) : null;
-  return filled ?? fallbackToolLabel(name, args);
+  if (filled) return filled;
+  if (options?.tense !== "present") return fallbackToolLabel(name, args);
+  const target = toolTarget(args);
+  return [humanizeToolName(name), target && truncateText(target, ARG_VALUE_MAX_LENGTH)].filter(Boolean).join(" · ");
 }

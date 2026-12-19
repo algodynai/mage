@@ -40,6 +40,11 @@
       "import": "./dist/local-profile.js",
       "types": "./dist/local-profile.d.ts"
     },
+    "./activity-summary": {
+      "development": "./src/activity-summary.ts",
+      "import": "./dist/activity-summary.js",
+      "types": "./dist/activity-summary.d.ts"
+    },
     "./tool-labels": {
       "development": "./src/tool-labels.ts",
       "import": "./dist/tool-labels.js",

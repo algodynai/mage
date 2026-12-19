@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryByRole, queryByText } from "@testing-library/dom";
+import { activityDisclosure } from "../components/chat/activity-test-utils";
 import { delegateEvents, render } from "solid-js/web";
 import { SharedChat } from "./SharedChat";
 import type { FullHistoryMessage } from "../api/types";
@@ -62,12 +63,9 @@ describe("SharedChat", () => {
     const container = mount();
     await tick();
     await tick();
-    queryByRole(container, "button", { name: /Worked.*1 tool call/ })!.click();
-    queryByRole(container, "button", { name: "Ran commands" })!.click();
-    const tool = queryByRole(container, "button", { name: /printf status/ });
-    expect(tool).not.toBeNull();
-    tool!.click();
-    expect(container.textContent).toContain("All services healthy");
+    activityDisclosure(container, /Worked.*1 tool call/).click();
+    activityDisclosure(container, "bash").click();
+    expect(queryByText(container, "All services healthy", { selector: "pre" })?.closest("details")?.open).toBe(true);
   });
 
   it("shows the unavailable-link message for a revoked or unknown link", async () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { activityDisclosure } from "./components/chat/activity-test-utils";
 import { render } from "solid-js/web";
 import App from "./App";
 import { saveDurableMode } from "./api/durable-mode";
@@ -1317,10 +1318,10 @@ it("shows a room tool result in Full and follows a live change to Simple", async
     const page = within(root);
     expect(await page.findByText("Checked the orchard report.")).toBeTruthy();
     expect(page.queryByRole("button", { name: /^(Simple|Full)$/ })).toBeNull();
-    fireEvent.click(await page.findByRole("button", { name: /Worked.*1 tool call/ }));
-    fireEvent.click(page.getByRole("button", { name: "Called tools" }));
-    fireEvent.click(page.getByRole("button", { name: /read.report/i }));
-    expect(await page.findByText("Found 24 trees.")).toBeTruthy();
+    await page.findByText(/Worked.*1 tool call/);
+    fireEvent.click(activityDisclosure(root, /Worked.*1 tool call/));
+    fireEvent.click(activityDisclosure(root, "read_report"));
+    expect(await page.findByText("Found 24 trees.", { selector: "pre" })).toBeTruthy();
     setDetailLevel("simple");
     expect(page.queryByText("Found 24 trees.")).toBeNull();
   } finally {

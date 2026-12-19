@@ -11,7 +11,7 @@ it.each(["feed then 404", "404 alone"])("discards held thinking when a room run 
   const multiUser = end === "feed then 404";
   const run = { agentId: "pilot", messageId: "r_7", runId: "run-1", startedBy: { id: "local", name: "Morgan" } };
   const requestUrl = "/api/rooms/orchard/feed/messages/r_7";
-  const runUrl = "/api/rooms/orchard/agents/pilot/run";
+  const runUrl = "/api/rooms/orchard/agents/pilot/run?runId=run-1";
   const confirmed = "Checked the ledger.";
   const held = "**Unreviewed conclusion**";
   let ended = false;
@@ -71,7 +71,7 @@ it.each(["feed then 404", "404 alone"])("discards held thinking when a room run 
 
 it("keeps the first live Activity closed when the CLI trace arrives in separate groups", async () => {
   const snapshot = Promise.withResolvers<Response>();
-  const fetch = vi.fn(async (url: string) => url.endsWith("/run") ? snapshot.promise : Response.json({
+  const fetch = vi.fn(async (url: string) => url.endsWith("/run?runId=run-1") ? snapshot.promise : Response.json({
     id: "r_7", role: "user", sender: "Morgan", timestamp: Date.now(), text: "Check the orchard.",
   }));
   vi.stubGlobal("fetch", fetch);

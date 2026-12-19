@@ -50,6 +50,7 @@ export function RoomRunPanel(props: {
   const [error, setError] = createSignal("");
   const [retry, setRetry] = createSignal(0);
   const [ended, setEnded] = createSignal(false);
+  const [stopped, setStopped] = createSignal(false);
   const [repliedAt, setRepliedAt] = createSignal<number>();
   const replied = () => repliedAt() !== undefined;
   const [request, setRequest] = createSignal<UserMessage>();
@@ -180,7 +181,10 @@ export function RoomRunPanel(props: {
     }
 
     watchRoomRun(props.room, selection.agentId, selection.runId, {
-      onTrace(trace) { show(trace.items, trace.live); },
+      onTrace(trace) {
+        setStopped(trace.stopped === true);
+        show(trace.items, trace.live);
+      },
       onEnd() {
         batch(() => {
           setEnded(true);
@@ -238,6 +242,7 @@ export function RoomRunPanel(props: {
             <Show when={group()}>{(activity) =>
               <Show when={disclosureFor(rows().waiting ? waitingGroup : groupPosition())} keyed>{(disclosure) =>
                 <Activity steps={markActive(activity().items, running())} running={running()}
+                  stopped={stopped() && index === lastGroup()}
                   failedWithoutReply={ended() && !replied() && index === lastGroup() && lastActivityFailed(parts())}
                   liveGlyph={RunNova} defaultOpen={running()} mode={props.mode} pendingLabel={running() ? pendingLabel() : undefined}
                   disclosures={disclosure} />

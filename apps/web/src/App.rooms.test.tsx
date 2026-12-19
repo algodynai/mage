@@ -247,7 +247,7 @@ it("opens a working agent's run from Room and goes back", async () => {
       roomRuns: [{ agentId: "pilot", messageId: "r_7", runId: "run-1", startedBy: { id: "local", name: "Morgan" } }],
     });
     if (url === path + "/feed/messages/r_7") return Response.json(request);
-    if (url === path + "/agents/pilot/run") return Response.json({
+    if (url === path + "/agents/pilot/run?runId=run-1") return Response.json({
       runId: "run-1", items: [], live: { text: "", reasoning: ["**Counting the pears**"], toolCalls: [] },
     });
   });
@@ -271,7 +271,7 @@ it("tracks a mention through receipt, work, and reply and reads message sequence
       writes.push(JSON.parse(String(init.body)));
       return Response.json({ ok: true });
     }
-    if (url === path + "/agents/pilot/run") return Response.json({
+    if (url === path + "/agents/pilot/run?runId=run-1") return Response.json({
       runId: "run-1", items: [], live: { text: "", reasoning: [], toolCalls: [{
         id: "read-ledger", name: "read", arguments: { path: "ledger.txt" }, status: "running",
         label: "Reading the ledger", progress: "Checking page 3", isError: false,
@@ -336,7 +336,7 @@ it("shows a CLI run's narration, reasoning and calls in arrival order and the fi
     if (url === path + "/feed/messages/r_7") return Response.json({ ...request,
       mentions: [{ agentId: "pilot", ...(replied ? { state: "replied", replyId: "r_8" } : { state: "working" }) }],
     });
-    if (url === path + "/agents/pilot/run") return Response.json({
+    if (url === path + "/agents/pilot/run?runId=run-1") return Response.json({
       runId: "run-1", items: [], live: { text: "", reasoning: ["Soil may be dry."], toolCalls: [call("b", "probe_soil", "running"), call("a", "list_beds", "done")],
         parts: [
           { type: "text", text: "First I check the beds.", timestamp: 1 },
@@ -1066,7 +1066,7 @@ it("keeps the question and the offline Stop error visible in a borrowed agent's 
     if (url === path) return Response.json({ ...room, agents: [{ id: agentId, name: "Iris", borrowed: true }] });
     if (url.startsWith(path + "/feed?")) return Response.json({ ...feed, items: [request], roomRuns: [run] });
     if (url === path + "/feed/messages/r_7") return Response.json(request);
-    if (url === path + "/agents/iris%40ridge/run") return Response.json({ runId: run.runId, items: [], live: null });
+    if (url === path + "/agents/iris%40ridge/run?runId=" + run.runId) return Response.json({ runId: run.runId, items: [], live: null });
     if (url === path + "/agents/iris%40ridge/stop") return Response.json({ error: "Agent's gateway is offline" }, { status: 409 });
   });
   dispose = render(() => <App />, root);
@@ -1365,4 +1365,30 @@ it("shows a room tool result in Full and follows a live change to Simple", async
   } finally {
     setDetailLevel("simple");
   }
+});
+
+it("reopens a stopped run from its ended mention on a fresh room load", async () => {
+  const request = { id: "r_7", role: "user", sender: "Morgan", timestamp: Date.now(), text: "@pilot check the ledger",
+    mentions: [{ agentId: "pilot", state: "ended", runId: "7-2" }] };
+  routes((url) => {
+    if (url.startsWith(path + "/feed?")) return Response.json({ ...feed, items: [request] });
+    if (url === path + "/feed/messages/r_7") return Response.json(request);
+    if (url === path + "/agents/pilot/run?runId=7-2") return Response.json({
+      runId: "7-2", stopped: true, live: null,
+      items: [{ reasoning: [], toolCalls: [{ id: "ledger", name: "read_ledger", status: "done", isError: false }] }],
+    });
+  });
+  setDetailLevel("full");
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  (await page.findByRole("button", { name: "@pilot, Ended" })).focus();
+  fireEvent.click(await page.findByRole("button", { name: "Open run" }));
+  const run = await page.findByRole("complementary", { name: "Run" });
+  const panel = within(run);
+  await panel.findByText("Run ended.");
+  expect(panel.queryByRole("button", { name: "Stop" })).toBeNull();
+  const summary = activityDisclosure(run, "Stopped · 1 tool call");
+  expect(panel.queryByText("read_ledger")).toBeNull();
+  fireEvent.click(summary);
+  expect(panel.getByText("read_ledger")).toBeTruthy();
 });

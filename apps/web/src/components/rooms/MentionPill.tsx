@@ -32,10 +32,11 @@ export function watchRoomRun(room: RoomScope, agentId: string, runId: string, ca
     if (pending) return;
     pending = true;
     try {
-      const trace = await fetchRoomRun(room, agentId, AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]));
+      const trace = await fetchRoomRun(room, agentId, runId, AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]));
       if (lifetime.signal.aborted) return;
-      if (trace.runId === runId) callbacks.onTrace(trace);
-      else end();
+      if (trace.runId !== runId) return end();
+      callbacks.onTrace(trace);
+      if (trace.stopped) end();
     } catch (reason) {
       if (lifetime.signal.aborted) return;
       if (typeof reason === "object" && reason !== null && "status" in reason && reason.status === 404) end();
@@ -200,6 +201,7 @@ function MentionPill(props: {
     const reply = props.mention.replyId;
     if (state() === "working" && active) props.onOpenRun({ ...base, runId: active });
     if (state() === "replied" && reply) props.onOpenRun({ ...base, replyId: reply });
+    if (state() === "ended" && props.mention.runId) props.onOpenRun({ ...base, runId: props.mention.runId });
     hide();
   }
 
@@ -249,7 +251,7 @@ function MentionPill(props: {
           <span class="room-mention-step">{step()}</span>
         </Show>
         <span class="room-mention-card-actions">
-          <Show when={(state() === "working" && runId()) || (state() === "replied" && props.mention.replyId)}>
+          <Show when={(state() === "working" && runId()) || (state() === "replied" && props.mention.replyId) || (state() === "ended" && props.mention.runId)}>
             <button type="button" class="room-mention-btn primary" onClick={openRun}>
               <Icon name="maximize-2" aria-hidden="true" />Open run
             </button>

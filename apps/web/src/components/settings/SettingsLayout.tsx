@@ -49,8 +49,8 @@ export function SettingRow(props: {
 }
 
 /** The list that holds `ListRow`s. */
-export function ListRows(props: { children: JSX.Element }) {
-  return <ul class="list-rows">{props.children}</ul>;
+export function ListRows(props: { children: JSX.Element; busy?: boolean; label?: string }) {
+  return <ul class="list-rows" role="list" aria-label={props.label} aria-busy={props.busy}>{props.children}</ul>;
 }
 
 /**
@@ -59,6 +59,7 @@ export function ListRows(props: { children: JSX.Element }) {
  */
 export function ListRow(props: {
   name: JSX.Element;
+  label?: string;
   version?: string;
   description?: JSX.Element;
   meta?: JSX.Element;
@@ -75,7 +76,7 @@ export function ListRow(props: {
 }) {
   const description = () => <Show when={props.description}><div class="list-row-description">{props.description}</div></Show>;
   const meta = () => <Show when={props.meta}><div class="list-row-meta">{props.meta}</div></Show>;
-  return <li class="list-row" classList={{ "list-row--dimmed": props.dimmed }}>
+  return <li class="list-row" aria-label={props.label} classList={{ "list-row--dimmed": props.dimmed }}>
     <Show when={props.tile} fallback={
       <span class="list-row-tile">
         <Show when={props.logo}>{(logo) => <img src={logo()} alt="" />}</Show>

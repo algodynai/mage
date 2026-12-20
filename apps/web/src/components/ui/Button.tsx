@@ -40,12 +40,13 @@ export function Button(props: ButtonProps) {
 }
 
 /** An outlined navigation action with button styling and standard link behavior. */
-export function ButtonLink(props: AnchorProps & { size: "sm" | "md"; icon?: IconName }) {
+export function ButtonLink(props: AnchorProps & { size?: "sm" | "md"; icon?: IconName }) {
   const [local, rest] = splitProps(props, ["size", "icon", "children", "classList"]);
   return <A {...rest} classList={{
     ...local.classList,
     "ui-button": true,
     "ui-button--secondary": true,
+    "ui-button-link": true,
     "ui-button--sm": local.size === "sm",
     "ui-button--md": local.size === "md",
   }}>

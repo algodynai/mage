@@ -9,7 +9,7 @@ type ModalProps = {
   children: JSX.Element;
   footer?: JSX.Element;
   size?: "sm" | "md" | "lg";
-  initialFocus?: HTMLElement;
+  initialFocus?: HTMLElement | (() => HTMLElement | undefined);
   dismissible?: boolean;
   error?: string;
   /** Shows a close icon button in the header. */
@@ -25,6 +25,7 @@ type ModalProps = {
 
 export function Modal(props: ModalProps) {
   let panelRef: HTMLElement | undefined;
+  const initialFocus = () => typeof props.initialFocus === "function" ? props.initialFocus() : props.initialFocus;
   const dismissible = () => props.dismissible ?? true;
   const titleId = createUniqueId();
   let previousActiveElement: Element | null = null;
@@ -36,6 +37,11 @@ export function Modal(props: ModalProps) {
         'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
       )
     ).filter((element) => element.tabIndex >= 0 && !element.closest("[inert]"));
+  };
+
+  const firstFocus = (focusable: HTMLElement[]) => {
+    const preferred = initialFocus();
+    return preferred && focusable.includes(preferred) ? preferred : focusable[0];
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -54,9 +60,9 @@ export function Modal(props: ModalProps) {
         panelRef?.focus();
         return;
       }
-      if (focusable.length === 1 || document.activeElement === panelRef) {
+      if (focusable.length === 1 || !panelRef?.contains(document.activeElement) || document.activeElement === panelRef) {
         event.preventDefault();
-        focusable[event.shiftKey ? focusable.length - 1 : 0].focus();
+        (event.shiftKey ? focusable[focusable.length - 1] : firstFocus(focusable))?.focus();
         return;
       }
 
@@ -88,14 +94,7 @@ export function Modal(props: ModalProps) {
       }
     });
 
-    queueMicrotask(() => {
-      if (props.initialFocus) {
-        props.initialFocus.focus();
-      } else {
-        const focusable = getFocusableElements();
-        focusable[0]?.focus();
-      }
-    });
+    queueMicrotask(() => firstFocus(getFocusableElements())?.focus());
   });
 
   return (

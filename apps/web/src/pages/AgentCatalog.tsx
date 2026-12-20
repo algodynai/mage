@@ -121,20 +121,22 @@ function AgentRow(props: { agent: Agent; main: boolean; onMakeMain: () => void }
   const agent = () => props.agent;
   return (
     <li class="catalog-row">
-      <span class="catalog-avatar">
-        <AgentAvatarFill avatar={agent().avatar} agentId={agent().id} class="avatar-img" emojiClass="avatar-emoji" label={agent().name} />
-      </span>
-      <div class="catalog-name">
-        <A href={`/chat/${agent().id}`} class="catalog-link" aria-label={`Chat with ${agent().name}`} onClick={() => startNewChat(agent().id)}>{agent().name}</A>
-        <RemoteAgentMark gateway={agent().gateway} />
-        <Show when={agent().sdk !== "pi" && agent().runtimeName}>
-          {(name) => <span class="catalog-runtime" title={`Runs on ${name()}`}>{name()}</span>}
+      <A href={`/chat/${agent().id}`} class="catalog-link" aria-label={`Chat with ${agent().name}`} onClick={() => startNewChat(agent().id)}>
+        <span class="catalog-avatar">
+          <AgentAvatarFill avatar={agent().avatar} agentId={agent().id} class="avatar-img" emojiClass="avatar-emoji" label={agent().name} />
+        </span>
+        <span class="catalog-name">
+          <span class="catalog-name-text">{agent().name}</span>
+          <RemoteAgentMark gateway={agent().gateway} />
+          <Show when={agent().sdk !== "pi" && agent().runtimeName}>
+            {(name) => <span class="catalog-runtime" title={`Runs on ${name()}`}>{name()}</span>}
+          </Show>
+          <ScheduleAlertDot agentId={agent().id} gateway={agent().gateway} />
+        </span>
+        <Show when={agent().role?.trim() || agent().description}>
+          {(subtitle) => <span class="catalog-role">{subtitle()}</span>}
         </Show>
-        <ScheduleAlertDot agentId={agent().id} gateway={agent().gateway} />
-      </div>
-      <Show when={agent().role?.trim() || agent().description}>
-        {(subtitle) => <p class="catalog-role">{subtitle()}</p>}
-      </Show>
+      </A>
       <Show when={!agent().gateway}>
         <div class="catalog-end">
           <Show

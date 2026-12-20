@@ -1,4 +1,5 @@
 import { Button } from "./Button";
+import "./DialogSheet.css";
 import { createSignal, createEffect, onCleanup, Show, createUniqueId, type JSX } from "solid-js";
 
 type ConfirmDialogProps = {
@@ -14,6 +15,8 @@ type ConfirmDialogProps = {
   dismissible?: boolean;
   children?: JSX.Element;
   class?: string;
+  /** The overhaul look: raised panel, 17 px title, 32 px buttons, and a bottom sheet on a phone. */
+  sheet?: boolean;
 };
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
@@ -102,6 +105,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       <div
         ref={dialogRef}
         class={`ui-confirm-dialog ${props.class ?? ""}`}
+        classList={{ "ui-confirm-dialog--sheet": props.sheet }}
         role="alertdialog"
         tabIndex={-1}
         aria-modal="true"
@@ -117,6 +121,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         <div class="ui-confirm-actions">
           <Button
             variant="secondary"
+            size={props.sheet ? "md" : undefined}
             ref={cancelRef}
             disabled={confirming()}
             onClick={props.onCancel}
@@ -125,6 +130,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           </Button>
           <Button
             variant={props.danger ? "danger" : "primary"}
+            size={props.sheet ? "md" : undefined}
             disabled={confirming()}
             onClick={() => void handleConfirm()}
           >

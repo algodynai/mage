@@ -1,36 +1,45 @@
-import { Icon } from "../components/ui/Icon";
-import { fetchCreationGateways } from "../api/agent-management";
-import { isDesktopWindow } from "../lib/desktop-window";
-import "../components/agent-management/agent-management.css";
+import { createCanCreateAgent } from "../lib/can-create-agent";
 import { setupRepairHref } from "../desktop-setup/repair";
-import { createEffect, createMemo, createResource, createSignal, For, Show, onCleanup } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Match, Show, Switch, onCleanup } from "solid-js";
 import { RemoteAgentMark } from "../components/RemoteAgentMark";
 import { A, useNavigate } from "@solidjs/router";
 import { fetchAgents } from "../api";
+import type { Agent } from "../api/types";
 import { startNewChat } from "../api/chat";
 import { capabilities } from "../lib/capabilities";
 import { subscribeToRealtime } from "../api/realtime-client";
 import { fetchMainAgentPreference, saveMainAgentPreference } from "../api/main-agent";
 import { showToast } from "../lib/toast";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Icon } from "../components/ui/Icon";
+import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Skeleton } from "../components/ui/Skeleton";
+import { Tooltip } from "../components/ui/Tooltip";
 import { ScheduleAlertDot } from "../components/ScheduleAlertDot";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import "./AgentCatalog.css";
 
-export function AgentCatalog(props: { hideHeading?: boolean }) {
+export function AgentCatalog() {
   const [mainAgent, { mutate: setMainAgent }] = createResource(() => fetchMainAgentPreference().catch(() => null));
   const [savingMain, setSavingMain] = createSignal<string | null>(null);
   const navigate = useNavigate();
   const [pendingMain, setPendingMain] = createSignal<{ agentId: string; name: string } | null>(null);
   const [mainAgentError, setMainAgentError] = createSignal("");
-  const [creationGateways] = createResource(fetchCreationGateways);
+  const canCreate = createCanCreateAgent();
   const [agents, { refetch: refetchAgents }] = createResource(fetchAgents);
-  const loadedAgents = () => agents.error ? undefined : agents();
+  // Read the list only once it is there: reading a pending resource would swap the whole page for the shell's "Loading…" and hide the skeleton.
+  const loadedAgents = () => agents.state === "ready" || agents.state === "refreshing" ? agents() : undefined;
   createEffect(() => {
     if (typeof window === "undefined") return;
     const unsubscribe = subscribeToRealtime({ interests: [{ type: "project" }], onEvent: (event) => { if (event.type === "agent_changed" && event.projectId === "membership") void refetchAgents(); } });
     onCleanup(unsubscribe);
   });
-  const isMainCard = (agentId: string) => mainAgent()?.accessible === true && mainAgent()?.mainAgentId === agentId;
+  // Never read the preference while it loads (see loadedAgents). Rows show without a star until it arrives.
+  const preference = () => mainAgent.state === "ready" || mainAgent.state === "refreshing" ? mainAgent() : undefined;
+  const isMainCard = (agentId: string) => preference()?.accessible === true && preference()?.mainAgentId === agentId;
   // Main agent first; Array.sort is stable so the rest keep their order.
   const sortedAgents = createMemo(() => [...(loadedAgents() ?? [])].sort((a, b) => Number(isMainCard(b.id)) - Number(isMainCard(a.id))));
   const makeMainAgent = async (agentId: string, name: string) => {
@@ -48,11 +57,28 @@ export function AgentCatalog(props: { hideHeading?: boolean }) {
     }
   };
 
+  // Exactly one of: skeleton, error notice, empty variant, rows. An empty list waits for the create check so no wrong variant flashes.
+  const view = () => {
+    if (agents.error) return "error";
+    const list = loadedAgents();
+    if (list === undefined) return "loading";
+    if (list.length > 0) return "rows";
+    return canCreate() === undefined ? "loading" : "empty";
+  };
+  const showNewAgent = () => canCreate() === true && loadedAgents()?.length !== 0;
+
   return (
     <div class="agent-catalog">
-      <Show when={!props.hideHeading}><h1 class="catalog-heading">Agents</h1></Show>
+      <PageHeader
+        title="Agents"
+        lead="Pick an agent to start a new chat with it."
+        actions={<Show when={showNewAgent()}>
+          <Button variant="primary" size="md" icon="plus" onClick={() => navigate("/agents/new")}>New agent</Button>
+        </Show>}
+      />
       <Show when={pendingMain()}>{(pending) => (
         <ConfirmDialog
+          sheet
           title={`Make ${pending().name} your main agent?`}
           description={`Home opens a fresh chat with ${pending().name}. Every agent stays available.`}
           confirmLabel="Make main agent"
@@ -62,308 +88,99 @@ export function AgentCatalog(props: { hideHeading?: boolean }) {
         />
       )}</Show>
 
-      <Show when={agents.loading}>
-        <div class="loading">Loading agents...</div>
-      </Show>
+      <Switch>
+        <Match when={view() === "loading"}>
+          <Skeleton avatar rows={6} label="Loading agents" class="catalog-skeleton" />
+        </Match>
+        <Match when={view() === "error"}>
+          <Notice onAction={() => void refetchAgents()}>Couldn’t load your agents.</Notice>
+        </Match>
+        <Match when={view() === "empty"}>
+          <EmptyAgents canCreate={canCreate() === true} />
+        </Match>
+        <Match when={view() === "rows"}>
+          <ul class="catalog-rows">
+            <For each={sortedAgents()}>
+              {(agent) => (
+                <AgentRow
+                  agent={agent}
+                  main={isMainCard(agent.id)}
+                  onMakeMain={() => { setMainAgentError(""); setPendingMain({ agentId: agent.id, name: agent.name }); }}
+                />
+              )}
+            </For>
+          </ul>
+        </Match>
+      </Switch>
+    </div>
+  );
+}
 
-      <Show when={agents.error}>
-        <div class="error">Failed to load agents</div>
+/** One agent: the name is the row's one link and its hit area covers the row; the star stays above it. */
+function AgentRow(props: { agent: Agent; main: boolean; onMakeMain: () => void }) {
+  const agent = () => props.agent;
+  return (
+    <li class="catalog-row">
+      <span class="catalog-avatar">
+        <AgentAvatarFill avatar={agent().avatar} agentId={agent().id} class="avatar-img" emojiClass="avatar-emoji" label={agent().name} />
+      </span>
+      <div class="catalog-name">
+        <A href={`/chat/${agent().id}`} class="catalog-link" aria-label={`Chat with ${agent().name}`} onClick={() => startNewChat(agent().id)}>{agent().name}</A>
+        <RemoteAgentMark gateway={agent().gateway} />
+        <Show when={agent().sdk !== "pi" && agent().runtimeName}>
+          {(name) => <span class="catalog-runtime" title={`Runs on ${name()}`}>{name()}</span>}
+        </Show>
+        <ScheduleAlertDot agentId={agent().id} gateway={agent().gateway} />
+      </div>
+      <Show when={agent().role?.trim() || agent().description}>
+        {(subtitle) => <p class="catalog-role">{subtitle()}</p>}
       </Show>
-
-      <Show when={capabilities.desktopSetup && !capabilities.multiUser && loadedAgents()?.length === 0}>
-        <h2>Create your first agent</h2>
-        <button type="button" onClick={() => navigate(setupRepairHref("agent", "/agents"))}>Create agent</button>
-      </Show>
-
-      <Show when={loadedAgents()}>
-        <div class="catalog-grid">
-          <For each={sortedAgents()}>
-            {(agent) => (
-              <div
-                class="catalog-card"
-                classList={{ "is-main": isMainCard(agent.id) }}
-                // Whole-card click starts a chat; the Chat link stays the keyboard path.
-                onClick={(event) => {
-                  if ((event.target as Element).closest("a, button")) return;
-                  startNewChat(agent.id);
-                  navigate(`/chat/${agent.id}`);
-                }}
-              >
-                <A
-                  href={`/agents/${agent.id}/edit`}
-                  class="catalog-edit"
-                  aria-label={`Edit ${agent.name}`}
-                  title="Edit agent"
-                >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="M12 20h9" />
-                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                  </svg>
-                </A>
-                <button
-                  type="button"
-                  class="catalog-star"
-                  classList={{ "is-main": isMainCard(agent.id) }}
-                  disabled={isMainCard(agent.id)}
-                  aria-pressed={isMainCard(agent.id)}
-                  aria-label={isMainCard(agent.id) ? `${agent.name} is your main agent` : `Make ${agent.name} your main agent`}
-                  title={isMainCard(agent.id) ? "Main agent" : "Make main agent"}
-                  onClick={() => { setMainAgentError(""); setPendingMain({ agentId: agent.id, name: agent.name }); }}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill={isMainCard(agent.id) ? "currentColor" : "none"} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z" /></svg>
-                </button>
-                <div class="catalog-avatar">
-                  <AgentAvatarFill avatar={agent.avatar} agentId={agent.id} class="avatar-img" emojiClass="avatar-emoji" label={agent.name} />
-                  <Show when={agent.sdk !== "pi" && agent.runtimeName}>
-                    {(name) => <span class="catalog-runtime" title={`Runs on ${name()}`}>{name()}</span>}
-                  </Show>
-                </div>
-                <div class="catalog-name">{agent.name}<RemoteAgentMark gateway={agent.gateway} /><ScheduleAlertDot agentId={agent.id} gateway={agent.gateway} /></div>
-                <Show when={agent.role?.trim() || agent.description}>
-                  {(subtitle) => <div class="catalog-description" classList={{ "catalog-role": !!agent.role?.trim() }}>{subtitle()}</div>}
-                </Show>
-                <div class="catalog-divider" />
-                <A
-                  href={`/chat/${agent.id}`}
-                  class="catalog-chat-link"
-                  onClick={() => startNewChat(agent.id)}
-                >
-                  Chat
-                </A>
-              </div>
-            )}
-          </For>
+      <Show when={!agent().gateway}>
+        <div class="catalog-end">
+          <Show
+            when={props.main}
+            fallback={<Tooltip label="Make main agent">
+              <button type="button" class="catalog-star" aria-pressed="false" aria-label={`Make ${agent().name} your main agent`} onClick={props.onMakeMain}>
+                <Icon name="star" aria-hidden="true" />
+              </button>
+            </Tooltip>}
+          >
+            <Tooltip label="Main agent" detail={`Home opens a chat with ${agent().name}`}>
+              {/* aria-disabled keeps the tooltip, which a disabled button would not show. */}
+              <button type="button" class="catalog-star is-main" aria-pressed="true" aria-disabled="true" aria-label={`${agent().name} is your main agent`}>
+                <Icon name="star" fill="currentColor" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          </Show>
         </div>
       </Show>
+    </li>
+  );
+}
 
-      <Show when={isDesktopWindow() || !!creationGateways()?.length}>
-        <button type="button" class="agent-create-fab" aria-label="New agent" title="New agent" onClick={() => navigate("/agents/new")}>
-          <Icon name="plus" aria-hidden="true" />
-        </button>
-      </Show>
-      <style>{`
-        .agent-catalog {
-          padding: 24px;
-        }
-
-        .catalog-heading {
-          font-size: 24px;
-          font-weight: 600;
-          color: var(--ink);
-          margin-bottom: 20px;
-        }
-
-        .loading, .error {
-          padding: 24px;
-          text-align: center;
-          color: var(--ink-faint);
-        }
-
-        .error {
-          color: var(--danger);
-        }
-
-        .catalog-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-          gap: 16px;
-        }
-
-        .catalog-card {
-          position: relative;
-          cursor: pointer;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          text-align: center;
-          height: 100%;
-          padding: 20px 16px;
-          background: var(--surface);
-          border: 1px solid var(--ink-faint);
-          border-radius: 12px;
-          transition: border-color 0.2s ease, background 0.2s ease;
-        }
-
-        .catalog-card:hover,
-        .catalog-card:focus-within {
-          border-color: var(--line-control);
-          background: var(--hover);
-        }
-
-        .catalog-edit {
-          position: absolute;
-          top: 8px;
-          right: 8px;
-          z-index: 1;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: 28px;
-          height: 28px;
-          border-radius: 8px;
-          color: var(--ink-muted);
-          background: color-mix(in srgb, var(--surface) 80%, transparent);
-          text-decoration: none;
-          opacity: 0;
-          transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease;
-        }
-
-        .catalog-card:hover .catalog-edit,
-        .catalog-card:focus-within .catalog-edit,
-        .catalog-edit:focus-visible,
-        .catalog-card:hover .catalog-star,
-        .catalog-card:focus-within .catalog-star,
-        .catalog-star:focus-visible,
-        .catalog-star.is-main {
-          opacity: 1;
-        }
-
-        .catalog-card.is-main,
-        .catalog-card.is-main:hover,
-        .catalog-card.is-main:focus-within {
-          border-color: var(--success);
-          box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 35%, transparent), 0 0 18px color-mix(in srgb, var(--success) 28%, transparent);
-        }
-
-        .catalog-star {
-          position: absolute;
-          top: 8px;
-          left: 8px;
-          z-index: 1;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: 28px;
-          height: 28px;
-          padding: 0;
-          border: 0;
-          border-radius: 8px;
-          color: var(--ink-muted);
-          background: color-mix(in srgb, var(--surface) 80%, transparent);
-          cursor: pointer;
-          opacity: 0;
-          transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease;
-        }
-
-        .catalog-star:hover:not(:disabled) {
-          background: var(--line-control);
-          color: var(--ink);
-        }
-
-        .catalog-star.is-main {
-          color: var(--success);
-          cursor: default;
-        }
-
-        .catalog-star:focus-visible { outline: 2px solid var(--success); outline-offset: 2px; }
-
-        .catalog-edit:hover {
-          background: var(--line-control);
-          color: var(--ink);
-        }
-
-        .catalog-avatar {
-          position: relative;
-          width: calc(100% + 32px);
-          aspect-ratio: 1 / 1;
-          border-radius: 12px 12px 0 0;
-          background: var(--hover);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          overflow: hidden;
-          margin: -20px -16px 12px -16px;
-        }
-
-        .catalog-runtime {
-          position: absolute;
-          left: 10px;
-          bottom: 10px;
-          box-sizing: border-box;
-          max-width: calc(100% - 20px);
-          height: 26px;
-          padding: 0 10px;
-          border-radius: 999px;
-          background: var(--surface);
-          color: var(--ink);
-          box-shadow: 0 0 0 1px var(--line-control), 0 1px 3px color-mix(in srgb, var(--scrim) 50%, transparent);
-          font-size: 12px;
-          font-weight: 600;
-          line-height: 26px;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        .avatar-emoji {
-          font-size: 96px;
-          line-height: 1;
-        }
-
-        .avatar-img {
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-        }
-
-        .catalog-name {
-          font-size: 16px;
-          font-weight: 700;
-          color: var(--ink);
-        }
-
-        .catalog-description {
-          font-size: 12px;
-          color: var(--ink-faint);
-          margin-top: 6px;
-        }
-
-        .catalog-role {
-          max-width: 100%;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        .catalog-divider {
-          width: 100%;
-          height: 1px;
-          background: var(--line-control);
-          margin: 14px 0;
-          margin-top: auto;
-        }
-
-        .catalog-chat-link {
-          display: inline-block;
-          padding: 8px 20px;
-          border-radius: 8px;
-          background: var(--hover);
-          color: var(--ink);
-          text-decoration: none;
-          font-size: 14px;
-          font-weight: 500;
-          transition: background 0.2s ease;
-        }
-
-        .catalog-chat-link:hover {
-          background: var(--line-control);
-        }
-
-        @media (max-width: 768px) {
-          .catalog-grid {
-            grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-          }
-        }
-      `}</style>
-    </div>
+/** First match wins: desktop setup, then can create, then multi-user without create, then single-user without create. */
+function EmptyAgents(props: { canCreate: boolean }) {
+  const navigate = useNavigate();
+  return (
+    <Switch>
+      <Match when={capabilities.desktopSetup && !capabilities.multiUser}>
+        <EmptyState icon="contact" title="Create your first agent" action={{ label: "Create agent", icon: "plus", solid: true, onClick: () => navigate(setupRepairHref("agent", "/agents")) }}>
+          Give it a name and a job. You can chat with it right after.
+        </EmptyState>
+      </Match>
+      <Match when={props.canCreate}>
+        <EmptyState icon="contact" title="No agents yet" action={{ label: "New agent", icon: "plus", solid: true, onClick: () => navigate("/agents/new") }}>
+          Create one to start chatting.
+        </EmptyState>
+      </Match>
+      <Match when={capabilities.multiUser}>
+        <EmptyState icon="contact" title="No agents for you yet">
+          An admin can share an agent with you or add it to one of your teams.
+        </EmptyState>
+      </Match>
+      <Match when={true}>
+        <EmptyState icon="contact" title="No agents yet" />
+      </Match>
+    </Switch>
   );
 }

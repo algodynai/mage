@@ -44,27 +44,8 @@
 .agent-folder-option { display: grid; gap: 8px; margin-top: 10px; }
 .agent-folder-choice { display: flex; align-items: center; gap: 6px; width: fit-content; color: var(--ink-muted); font-size: 13px; cursor: pointer; }
 .agent-folder-choice input { margin: 0; accent-color: var(--ink); }
-.agent-create-fab {
-  position: absolute;
-  bottom: 24px;
-  right: 24px;
-  z-index: 4;
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: 0;
-  font-size: 22px;
-  color: var(--on-ink);
-  background: var(--ink);
-  box-shadow: var(--elev-2);
-  cursor: pointer;
-}
-.agent-create-fab:hover { filter: brightness(1.1); }
-.agent-create-fab:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.agent-catalog:has(.agent-create-fab) { padding-bottom: 88px; }
 @media (max-width: 480px) {
   .new-agent-page { width: calc(100% - 32px); padding-top: 20px; }
-  .agent-create-fab { right: 16px; bottom: 16px; }
 }
 
 .panel-surface-body:has(> .agent-settings-form) {

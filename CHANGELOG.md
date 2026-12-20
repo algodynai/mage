@@ -40,6 +40,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 - The Dashboards list is redrawn: one list, newest first, grouped by date, with a search field and one filter chip per agent, a hover Pin and Ask button on each row, and a row menu (Open in new tab, Copy link, Manage access, Delete). Owners see who a dashboard is shared with. Loading, empty, error, no-match and delete use the new states. A dashboard that takes inputs now opens its dashboard view. The page toolbar has a Back button. The sidebar keeps its last known counts and pins during reloads and linked gateway outages. ([ALG-1069](https://linear.app/algodyn/issue/ALG-1069))
+- Redrew the Agents roster as compact rows with a page header, skeleton, error (with Retry) and empty states, and made "Make main" and "Pick your main agent" bottom sheets on a phone. The pencil and the "Chat" button are gone: the name opens a new chat. ([ALG-1087](https://linear.app/algodyn/issue/ALG-1087))
+
 - Redrew the Settings sidebar, the phone Settings list and the "← Settings" link, and renamed the "Configuration" group to "This computer". The line above each page that named the computer or gateway is gone. Added shared page pieces (page header, section, setting row, list row, notice, empty state, skeleton, status word, segmented control, team tile) for the Settings page redraws. ([ALG-1071](https://linear.app/algodyn/issue/ALG-1071))
 
 - Rooms use the shared Activity trace in conversations and run panels, with live step labels, Simple mode, and reply times. ([ALG-1055](https://linear.app/algodyn/issue/ALG-1055))
@@ -76,6 +78,8 @@ Breaking changes are marked **⚠ BREAKING**.
 - Dashboards default to the Mage palette in light and dark and honor the new deployment theme tokens.
 
 ### Fixed
+
+- Linked agents no longer get a "make main" star or appear in the main-agent picker, and "New agent" (roster, empty state, sidebar "+") shows only to people who may create agents. ([ALG-1087](https://linear.app/algodyn/issue/ALG-1087))
 
 - Desktop remembers the main window's size and position when you quit or close Mage, and reopens it there. A window whose display is gone opens fully visible on a connected display. ([ALG-1086](https://linear.app/algodyn/issue/ALG-1086))
 

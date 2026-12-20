@@ -204,11 +204,6 @@ function Layout(props: { children?: JSX.Element }) {
         .desktop-window :is(button, a, input, select, textarea, label, [role="menu"], [role="button"], [contenteditable]) {
           -webkit-app-region: no-drag;
         }
-        .agents-toolbar-title {
-          margin: 0;
-          font-size: 15px;
-          font-weight: 600;
-        }
         .app.zen-mode {
           background: var(--bg-base);
         }
@@ -302,8 +297,9 @@ function HomeRoute() {
 function AgentsRoute() {
   return (
     <>
-      <PageToolbar><h1 class="agents-toolbar-title">Agents</h1></PageToolbar>
-      <AgentCatalog hideHeading />
+      {/* The page names itself. An empty toolbar keeps the shell from printing its section title in the phone top bar. */}
+      <PageToolbar>{null}</PageToolbar>
+      <AgentCatalog />
     </>
   );
 }

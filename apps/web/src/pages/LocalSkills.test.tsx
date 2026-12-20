@@ -55,6 +55,18 @@ it("organizes local skills and offers actions only where allowed", async () => {
   expect(getAllByRole(root, "menuitem")).toHaveLength(1);
 });
 
+it("shows workspace chips in gateway order and moves to the next agent with an arrow key", async () => {
+  const root = open(() => Response.json({
+    skills, system,
+    agent: [...agent, { id: "agent:iris:report", name: "usage-report", agentId: "iris", agentName: "Iris" }],
+  }));
+  const tabs = within(await findByRole(root, "tablist", { name: "Agents" }));
+  const jony = tabs.getByRole("tab", { name: /^Jony/, selected: true });
+  fireEvent.keyDown(jony, { key: "ArrowRight" });
+  expect(tabs.getByRole("tab", { name: /^Iris/, selected: true })).toBe(document.activeElement);
+  expect(within(getByRole(root, "tabpanel", { name: "Iris" })).getByRole("link", { name: "usage-report" })).toBeTruthy();
+});
+
 it("waits for the path check and asks before moving a workspace skill", async () => {
   const check = Promise.withResolvers<Response>();
   const writes: string[] = [];

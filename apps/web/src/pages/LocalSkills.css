@@ -7,3 +7,14 @@
 .local-skills-paths code { display: block; font: 400 12px/16px var(--mono); overflow-wrap: anywhere; }
 .local-skills-lead-link { color: inherit; text-decoration-color: var(--line-control); text-underline-offset: 3px; }
 .local-skills-lead-link:hover { color: var(--ink); }
+
+.local-skills [role="tabpanel"] .list-row { column-gap: 16px; }
+.local-skills [role="tabpanel"] .list-row-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 64ch;
+  margin-top: 2px;
+  white-space: normal;
+}
+.local-skills [role="tabpanel"] .ui-button--sm { font: 500 12px/18px var(--font); }

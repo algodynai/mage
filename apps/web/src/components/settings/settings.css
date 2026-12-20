@@ -270,6 +270,7 @@
   padding: 5px;
 }
 .settings-row-menu-trigger + .action-menu button {
+  height: 34px;
   gap: 10px;
   font: 400 14px/20px var(--font);
 }

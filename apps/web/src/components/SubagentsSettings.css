@@ -94,7 +94,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--ink);
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;

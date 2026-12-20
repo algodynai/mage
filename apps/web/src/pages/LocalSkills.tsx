@@ -86,7 +86,7 @@ export default function LocalSkills() {
         </SettingsSection>
         <SettingsSection title="From agent workspaces" help="A skill in one agent’s workspace helps only that agent. Make it default to give it to every agent.">
           <Show when={result().agent.length} fallback={<p class="local-skills-empty">None of your agents has skills in its workspace.</p>}>
-            <AgentSkillTabs flat disabled={locked()} rows={result().agent} selected={agentTab()} onSelect={setAgentTab}
+            <AgentSkillTabs flat workspaceOrder disabled={locked()} rows={result().agent} selected={agentTab()} onSelect={setAgentTab}
               renderRow={(row) => <ListRow tileless name={name(row)} description={row.description}
                 actions={<Button size="sm" disabled={locked()} aria-label={`Make ${row.name} a default skill`} onClick={() => setMakingDefault(row)}>Make default</Button>} />} />
           </Show>

@@ -149,7 +149,7 @@ const teamIconGlyphs = [
   "fa-globe",
 ] as const;
 
-export const teamIconOptions = teamIconGlyphs.map(glyph => ({ label: `fa-solid ${glyph}`, name: legacyTeamIcons[glyph] }));
+export const teamIconOptions = teamIconGlyphs.map(glyph => ({ label: glyph.replace(/^fa-/, "").replaceAll("-", " "), name: legacyTeamIcons[glyph] }));
 
 function isLegacyTeamIcon(token: string): token is keyof typeof legacyTeamIcons {
   return Object.hasOwn(legacyTeamIcons, token);

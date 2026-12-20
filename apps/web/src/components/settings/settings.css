@@ -232,6 +232,13 @@
   .list-row-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
   .list-row--phone-actions { grid-template-columns: 32px minmax(0, 1fr); }
   .list-row--phone-actions .list-row-actions { grid-column: 1 / -1; grid-row: auto; margin-top: 10px; }
+  .list-row--stack-actions { grid-template-columns: 32px minmax(0, 1fr); }
+  .list-row--stack-actions > .list-row-custom-tile { grid-row: 1 / span 4; align-self: start; margin-top: 2px; }
+  .list-row--stack-actions .list-row-description { white-space: normal; }
+  .list-row--stack-actions .list-row-actions { grid-column: 2 / -1; grid-row: auto; width: 100%; margin-top: 8px; }
+  .list-row--stack-actions .list-row-actions .ui-select { flex: 1; }
+  .list-row--stack-actions .list-row-actions .ui-select-trigger { width: 100%; }
+  .list-row--stack-actions .list-row-actions .ui-button { flex: none; }
 }
 
 .settings-row-menu-trigger {

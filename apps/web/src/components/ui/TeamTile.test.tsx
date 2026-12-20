@@ -30,3 +30,10 @@ it("passes the team's hue to the CSS, the same in light and dark", () => {
 it.each([null, "#6b7280", "gray"])("gives a team with color %s no hue, so it draws gray", (color) => {
   expect(tile({ color, icon: "fa-users" }).style.getPropertyValue("--team-hue")).toBe("");
 });
+
+it("supports the 44 px size used by the team preview", () => {
+  const el = tile({ color: "#3b82f6", icon: "rocket", size: 44 });
+  expect(el.style.width).toBe("44px");
+  expect(el.style.height).toBe("44px");
+});
+

@@ -60,6 +60,7 @@
 .ui-select--compact .ui-select-trigger:hover:not(:disabled),
 .ui-select--compact .ui-select-trigger[aria-expanded="true"] { background: var(--hover); }
 .ui-select--compact .ui-select-trigger:disabled { opacity: 0.5; cursor: progress; }
+.ui-select--compact .ui-select-placeholder { color: var(--ink-faint); font-weight: 400; }
 .ui-select--compact .ui-select-trigger .ui-select-chevron { width: 14px; height: 14px; }
 .ui-select--compact .ui-select-options {
   inset-inline: auto 0;

@@ -90,7 +90,7 @@ export function Select(props: {
               event.preventDefault();
               choose(item.value);
             }}>
-            <Show when={props.compact}><span class="ui-select-check" aria-hidden="true"><Show when={props.value === item.value}><Icon name="check" aria-hidden="true" /></Show></span></Show>
+            <Show when={props.compact && !item.icon}><span class="ui-select-check" aria-hidden="true"><Show when={props.value === item.value}><Icon name="check" aria-hidden="true" /></Show></span></Show>
             <OptionText option={item} />
           </button>
         }</For>

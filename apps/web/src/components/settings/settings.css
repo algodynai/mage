@@ -264,3 +264,14 @@
 .list-row .action-menu-separator { margin: 5px 4px; }
 
 .settings-page--surface .ui-notice .ui-button .lucide { color: var(--danger); }
+
+.settings-row-menu-trigger + .action-menu {
+  min-width: min(232px, calc(100vw - 16px));
+  padding: 5px;
+}
+.settings-row-menu-trigger + .action-menu button {
+  gap: 10px;
+  font: 400 14px/20px var(--font);
+}
+.settings-row-menu-trigger + .action-menu button .lucide { width: 16px; height: 16px; }
+.settings-row-menu-trigger + .action-menu .action-menu-separator { margin: 5px 4px; }

@@ -23,3 +23,4 @@
   border-radius: var(--r-md);
   font: 500 13px/18px var(--font);
 }
+.ui-empty-state code { color: var(--ink); font: 400 13px/1 var(--mono); font-variant-ligatures: none; }

@@ -14,6 +14,26 @@
 .settings-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .settings-back .lucide { width: 15px; height: 15px; }
 
+/* Account pages use the inset surface from the Settings mockup. */
+.left-nav-main:has(> .settings-frame > .settings-page--account) {
+  background: var(--surface);
+  -webkit-font-smoothing: antialiased;
+}
+@media (min-width: 769px) {
+  .left-nav-main:has(> .settings-frame > .settings-page--account) { border-top-left-radius: var(--r-lg); box-shadow: inset 1px 1px 0 0 var(--line); }
+}
+.settings-page--account .ui-notice .ui-button {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line-control);
+}
+.settings-page--account .ui-notice .ui-button .lucide { color: var(--danger); }
+
+/* A lone pending group aligns its skeleton with the page header and retains its accessible gateway name. */
+.settings-page--account > .settings-group:only-of-type:has(> .ui-skeleton):not(:has(> .list-rows, > .ui-notice)) {
+  margin-top: 0;
+  & > .list-group-label { display: none; }
+}
+
 /* The page column. */
 .settings-page {
   box-sizing: border-box;
@@ -47,9 +67,36 @@
   padding: 14px 0;
 }
 .setting-row + .setting-row { box-shadow: 0 -1px 0 var(--line); }
-.setting-row-label strong { display: block; font: 500 14px/20px var(--font); }
+.setting-row-label :is(strong, label) { display: block; font: 500 14px/20px var(--font); }
 .setting-row-label p { max-width: 52ch; margin: 2px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.setting-row-label p.setting-row-error { color: var(--danger); }
+.setting-row-label p a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-control); text-underline-offset: 3px; }
+.setting-row-label p a:hover { text-decoration-color: var(--ink-muted); }
+.setting-row-label p.setting-row-error a { color: inherit; }
+.setting-row-label p .setting-row-note { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .setting-row-control { display: flex; align-items: center; gap: 8px; justify-self: end; }
+
+/* A one-line text field in a setting row: 280 px wide, filled, ringed on focus (or in danger when invalid). */
+.setting-input {
+  box-sizing: border-box;
+  width: 280px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--field);
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+  outline: none;
+  box-shadow: inset 0 0 0 1px transparent;
+}
+.setting-input:focus { box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.setting-input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--danger); }
+.setting-input:disabled { opacity: 0.5; }
+.setting-saved { display: inline-flex; align-items: center; gap: 4px; color: var(--success); font: 400 12px/16px var(--font); }
+.setting-saved .lucide { width: 13px; height: 13px; }
+/* Nothing to say: take back the control gap so the field lines up with the others. */
+.setting-saved:empty { margin-inline-end: -8px; }
 .setting-row--nested { padding-left: 24px; }
 .setting-row--nested::before {
   content: "";
@@ -79,6 +126,11 @@
 .list-row + .list-row { box-shadow: 0 -1px 0 var(--line); }
 .list-row:hover { background: var(--hover); box-shadow: none; }
 .list-row:hover + .list-row { box-shadow: none; }
+
+/* Pairings sections keep independent reads and show one continuous list. */
+.pairing-section:has(.list-row:last-child:not(:hover)) + .pairing-section > .list-rows > .list-row:first-child:not(:hover) {
+  box-shadow: 0 -1px 0 var(--line);
+}
 
 .list-row-tile,
 .list-row-custom-tile { grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
@@ -119,6 +171,17 @@
   white-space: nowrap;
 }
 .list-row :is(.list-row-description, .list-row-meta) code { font: 400 12px/16px var(--mono); font-variant-ligatures: none; }
+.list-row-under {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 8px;
+  color: var(--ink-muted);
+  font: 400 12px/16px var(--font);
+}
+.list-row-under > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.list-row-under b { color: var(--ink-faint); font-weight: 400; }
 .list-row-actions { position: relative; z-index: 1; grid-column: 3; grid-row: 1 / span 3; display: flex; align-items: center; gap: 6px; }
 .list-row-extra { grid-column: 2 / -1; margin-top: 10px; }
 .list-row--dimmed :is(.list-row-name, .list-row-description) { color: var(--ink-faint); }
@@ -134,13 +197,22 @@
   font: 600 13px/18px var(--font);
 }
 .list-group-label:first-child { margin-top: 4px; }
+/* A group of rows under its own label, one per gateway: the label sits 24px under the header or the group above. */
+.settings-group { margin-top: 24px; }
 .list-group-label > .lucide { width: 13px; height: 13px; align-self: center; color: var(--ink-faint); }
 .list-group-label-right { margin-left: auto; color: var(--ink-faint); font-size: 12px; font-weight: 400; }
+.list-group-label-right a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-control); text-underline-offset: 3px; }
+.list-group-label-right a:hover { text-decoration-color: var(--ink-muted); }
+
+/* A quiet status line: "Checking gateways…", "No multi-user gateways to show.". */
+.settings-note { margin: 0; padding: 14px 0; color: var(--ink-muted); font: 400 14px/21px var(--font); }
 
 @media (max-width: 768px) {
   .setting-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .setting-row-control { justify-self: start; width: 100%; }
+  .setting-row-control .setting-input { flex: 1; width: 100%; min-width: 0; }
   .setting-row--inline { grid-template-columns: minmax(0, 1fr) auto; }
   .setting-row--inline .setting-row-control { justify-self: end; width: auto; }
+  .list-row-under { flex-direction: column; }
   .list-row-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 }

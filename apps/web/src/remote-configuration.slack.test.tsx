@@ -75,10 +75,10 @@ describe("Slack pairings of a chosen gateway", () => {
     mount("/settings/pairings");
     const screen = within(container);
     const eastGroup = await screen.findByRole("region", { name: "east" });
-    await vi.waitFor(() => expect(within(eastGroup).getByText("Slack user UEAST")).toBeTruthy());
+    await vi.waitFor(() => expect(within(eastGroup).getByText("UEAST")).toBeTruthy());
     const westGroup = screen.getByRole("region", { name: "west" });
-    await vi.waitFor(() => expect(within(westGroup).getByText("Slack user UWEST")).toBeTruthy());
-    expect(within(eastGroup).queryByText("Slack user UWEST")).toBeNull();
+    await vi.waitFor(() => expect(within(westGroup).getByText("UWEST")).toBeTruthy());
+    expect(within(eastGroup).queryByText("UWEST")).toBeNull();
     expect(text()).not.toContain("ULOCAL");
     expect(container.querySelector("select")).toBeNull();
     expect(log().filter((line) => line === "GET /api/slack/pairings")).toEqual([]);
@@ -114,7 +114,7 @@ describe("Slack pairings of a chosen gateway", () => {
     gateways.on("GET", `${east}/api/slack/pairings`, { status: 409, json: { error: "multi_user_required" } });
     gateways.on("GET", `${east}/api/surface-links`, { status: 409, json: { error: "multi_user_required" } });
     mount("/settings/pairings");
-    await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toBe("No pairings on east."));
+    await vi.waitFor(() => expect(within(container).getByRole("heading", { name: "No paired accounts" })).toBeTruthy());
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(unpairButtons()).toHaveLength(0);
   });
@@ -123,14 +123,14 @@ describe("Slack pairings of a chosen gateway", () => {
     gateways.on("GET", `${east}/api/slack/pairings`, { status: 404, json: { error: "extension_disabled" } });
     gateways.on("GET", `${east}/api/surface-links`, { status: 404, json: { error: "extension_disabled" } });
     mount("/settings/pairings");
-    await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toBe("No pairings on east."));
+    await vi.waitFor(() => expect(within(container).getByRole("heading", { name: "No paired accounts" })).toBeTruthy());
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("keeps a 404 with another code as an error", async () => {
     gateways.on("GET", `${east}/api/slack/pairings`, { status: 404, json: { error: "unknown_gateway" } });
     mount("/settings/pairings");
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toBe("Failed to load Slack pairings"));
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t load your pairings from east."));
   });
 
   it("shows Retry when the remote capabilities fail, and reads after a good retry", async () => {
@@ -141,7 +141,7 @@ describe("Slack pairings of a chosen gateway", () => {
     expect(log().filter((line) => line.includes("slack"))).toEqual([]);
     failing = false;
     button("Retry")!.click();
-    await vi.waitFor(() => expect(text()).toContain("Slack user UEAST"));
+    await vi.waitFor(() => expect(text()).toContain("UEAST"));
   });
 
   it("starts nothing after the page closes during an unpair", async () => {
@@ -227,7 +227,7 @@ describe("Slack pairings of a chosen gateway", () => {
     unpairButtons()[0].click();
     await vi.waitFor(() => expect(button("Retry")).toBeDefined());
     expect(text()).toContain("The remote gateway is offline.");
-    expect(text()).not.toContain("No pairings on east.");
+    expect(text()).not.toContain("No paired accounts");
     expect(unpairButtons()).toHaveLength(0);
     expect(writes()).toHaveLength(1);
   });

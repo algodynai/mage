@@ -1,13 +1,16 @@
-import { Icon } from "../components/ui/Icon";
-import { TeamIcon } from "../components/TeamIcon";
 import { A } from "@solidjs/router";
 import { For, Show, createMemo, createResource, createSignal } from "solid-js";
 import { fetchAgents } from "../api/agents";
 import type { MyTeam, TeamMemberProfile } from "../api/teams";
 import type { Agent } from "../api/types";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import { ListGroupLabel, ListRow, ListRows, SettingsPage } from "../components/settings";
 import { UserAvatar } from "../components/UserAvatar";
 import { Button } from "../components/ui/Button";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Notice } from "../components/ui/Notice";
+import { Skeleton } from "../components/ui/Skeleton";
+import { TeamTile } from "../components/ui/TeamTile";
 import { type AccountTeamGateway, useAccountTeams } from "../lib/account-teams";
 import { useRequester } from "../lib/requester";
 import { TeamDetail } from "./Teams";
@@ -26,23 +29,19 @@ export function AccountTeams() {
   });
 
   return (
-    <main class="account-teams">
-      <header class="account-teams-intro">
-        <h1>Your teams</h1>
-        <p>Teams decide which agents you can chat with. Ask an admin to join or leave one.</p>
-      </header>
+    <SettingsPage account title="Your teams" lead="Teams decide which agents you can chat with. Ask an admin to add you to a team or take you off one.">
       <Show when={state.linkListFailed()}>
-        <div class="account-teams-failure"><p role="alert">Could not list linked gateways.</p><Button onClick={state.retryLinks}>Retry</Button></div>
+        <Notice onAction={state.retryLinks}>Could not list linked gateways.</Notice>
       </Show>
       <For each={state.gateways()}>
         {(gateway) => <GatewayTeams gateway={gateway} agents={agentsById()} />}
       </For>
       <Show when={state.gateways().length === 0 && !state.linkListFailed()}>
-        <Show when={state.loadingGateways()} fallback={<p>No multi-user gateways to show.</p>}>
-          <p role="status">Checking gateways…</p>
+        <Show when={state.loadingGateways()} fallback={<p class="settings-note">No multi-user gateways to show.</p>}>
+          <p class="settings-note" role="status">Checking gateways…</p>
         </Show>
       </Show>
-    </main>
+    </SettingsPage>
   );
 }
 
@@ -52,20 +51,28 @@ function GatewayTeams(props: { gateway: AccountTeamGateway; agents: Map<string, 
   const isSuperadmin = () => localRequester?.().isSuperadmin === true;
   const [editing, edit] = createSignal<MyTeam>();
   return (
-    <section aria-label={gateway.label}>
-      <header class="account-teams-gateway">
-        <h2><Icon name="server" aria-hidden="true" />{gateway.label}</h2>
-        <Show when={isSuperadmin()}><A class="team-button" href="/settings/admin/teams">Manage in Admin</A></Show>
-      </header>
-      <Show when={gateway.loading() && !gateway.teams()}><p role="status">Loading teams…</p></Show>
+    <section class="settings-group" aria-label={gateway.label}>
+      <ListGroupLabel icon="server"
+        right={<Show when={isSuperadmin()}><A href="/settings/admin/teams">Manage in Administration</A></Show>}>
+        {gateway.label}
+      </ListGroupLabel>
+      <Show when={gateway.loading() && !gateway.teams()}><Skeleton rows={2} /></Show>
       <Show when={gateway.failed()}>
-        <div class="account-teams-failure"><p role="alert">Could not load teams.</p><Button onClick={gateway.retry}>Retry</Button></div>
+        <Notice onAction={gateway.retry}>Couldn’t load your teams from {gateway.name ?? "this gateway"}.</Notice>
       </Show>
       <Show when={gateway.teams()}>{(teams) => (
-        <For each={teams().toSorted((a, b) => Number(a.allUsers) - Number(b.allUsers))} fallback={<p>You do not belong to any teams here.</p>}>
-          {(team) => <TeamCard team={team} callerId={gateway.user()?.id} agents={props.agents}
-            onEdit={gateway.name === undefined && team.canManage && !isSuperadmin() ? () => edit(team) : undefined} />}
-        </For>
+        <Show when={teams().length > 0} fallback={
+          <EmptyState icon="users" title={gateway.name === undefined ? "You’re not in a team" : `You’re not in a team on ${gateway.name}`}>
+            You can chat only with agents shared with everyone. Ask an admin to add you to a team.
+          </EmptyState>
+        }>
+          <ListRows>
+            <For each={teams().toSorted((a, b) => Number(a.allUsers) - Number(b.allUsers))}>
+              {(team) => <TeamRow team={team} callerId={gateway.user()?.id} agents={props.agents}
+                onEdit={gateway.name === undefined && team.canManage && !isSuperadmin() ? () => edit(team) : undefined} />}
+            </For>
+          </ListRows>
+        </Show>
       )}</Show>
       <Show when={editing()} keyed>
         {(team) => <TeamDetail team={team} isAdmin membersOnly onClose={() => edit(undefined)} onMembersChanged={gateway.retry} />}
@@ -74,46 +81,40 @@ function GatewayTeams(props: { gateway: AccountTeamGateway; agents: Map<string, 
   );
 }
 
-function TeamCard(props: { team: MyTeam; callerId?: string; agents: Map<string, Agent>; onEdit?: () => void }) {
-  const teamAgents = () => props.team.agentIds.flatMap((id) => props.agents.get(id) ?? []);
-  return (
-    <article class="account-team">
-      <header class="account-team-head">
-        <span class="account-team-icon" style={{ background: props.team.color }}><TeamIcon value={props.team.icon} /></span>
-        <div class="account-team-title">
-          <h3>{props.team.name}</h3>
-          <Show when={props.team.description}><p>{props.team.description}</p></Show>
-        </div>
-        <Show when={props.onEdit}><button type="button" class="team-button" onClick={() => props.onEdit?.()}>Edit members</button></Show>
-      </header>
-      <dl class="account-team-rows">
-        <dt>People</dt>
-        <dd>
-          <Show when={!props.team.allUsers} fallback={<span class="account-team-muted">All {props.team.memberCount} users</span>}>
-            <ul class="account-team-chips">
-              <For each={props.team.members}>{(member) => <MemberChip member={member} self={member.id === props.callerId} />}</For>
-            </ul>
-          </Show>
-        </dd>
-        <dt>Agents</dt>
-        <dd>
-          <ul class="account-team-chips">
-            <For each={teamAgents()}>{(agent) => (
-              <li><span class="account-team-avatar" aria-hidden="true"><AgentAvatarFill avatar={agent.avatar} agentId={agent.id} draggable={false} /></span><span>{agent.name}</span></li>
-            )}</For>
-          </ul>
-        </dd>
-      </dl>
-    </article>
-  );
-}
+const memberName = (member: TeamMemberProfile) => member.name || member.email || member.id;
 
-function MemberChip(props: { member: TeamMemberProfile; self: boolean }) {
-  const name = () => props.member.name || props.member.email || props.member.id;
+function TeamRow(props: { team: MyTeam; callerId?: string; agents: Map<string, Agent>; onEdit?: () => void }) {
+  const teamAgents = () => props.team.agentIds.flatMap((id) => props.agents.get(id) ?? []);
+  const members = () => props.team.members ?? [];
+  const peopleNames = () => members().map((member) => member.id === props.callerId ? "You" : memberName(member)).join(", ");
   return (
-    <li>
-      <UserAvatar name={name().trim().slice(0, 1)} image={props.member.image} class="account-team-avatar" />
-      <span>{name()}{props.self ? " (you)" : ""}</span>
-    </li>
+    <ListRow
+      tile={<TeamTile color={props.team.color} icon={props.team.icon} />}
+      name={props.team.name}
+      description={props.team.description}
+      under={<>
+        <Show when={props.team.allUsers || members().length > 0}>
+          <span>
+            <b>People</b>
+            <Show when={!props.team.allUsers} fallback={`All ${props.team.memberCount} users`}>
+              <span class="team-faces">
+                <For each={members()}>{(member) => <UserAvatar name={memberName(member).trim().slice(0, 1)} image={member.image} class="team-face" />}</For>
+              </span>
+              {peopleNames()}
+            </Show>
+          </span>
+        </Show>
+        <Show when={teamAgents().length > 0}>
+          <span>
+            <b>Agents</b>
+            <span class="team-faces">
+              <For each={teamAgents()}>{(agent) => <span class="team-face" aria-hidden="true"><AgentAvatarFill avatar={agent.avatar} agentId={agent.id} draggable={false} /></span>}</For>
+            </span>
+            {teamAgents().map((agent) => agent.name).join(", ")}
+          </span>
+        </Show>
+      </>}
+      actions={props.onEdit ? <Button size="sm" onClick={() => props.onEdit?.()}>Edit members</Button> : undefined}
+    />
   );
 }

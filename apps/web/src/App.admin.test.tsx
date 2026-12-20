@@ -523,18 +523,46 @@ it("shows a member's teams, colleagues, and available agents in Account settings
   const { loadCapabilities, requests } = openAdmin("/settings/teams", "user");
   loadCapabilities();
   const view = within(await findByRole(document.body, "main"));
-  expect(view.getByRole("heading", { name: "This computer" })).toBeTruthy();
-  expect(await view.findByText("Mira (you)")).toBeTruthy();
-  expect(view.getByText("Vale")).toBeTruthy();
+  expect(view.getByRole("heading", { name: "This gateway" })).toBeTruthy();
+  expect(await view.findByText("You, Vale")).toBeTruthy();
   expect(view.getByText("All 5 users")).toBeTruthy();
   expect(await view.findByText("The Scout")).toBeTruthy();
   expect(view.queryByText("missing")).toBeNull();
   expect(view.queryByRole("button", { name: "Edit members" })).toBeNull();
-  expect(view.queryByRole("link", { name: "Manage in Admin" })).toBeNull();
+  expect(view.queryByRole("link", { name: "Manage in Administration" })).toBeNull();
   const sidebar = within(getByRole(document.body, "navigation", { name: "Settings" }));
   const item = within(sidebar.getByRole("link", { name: /^Your teams/, current: "page" }));
   expect(item.getByRole("img", { name: "2 items" })).toBeTruthy();
   expect(requests.filter((path) => path === "/api/me/teams")).toHaveLength(1);
+});
+
+it("tells a member who is in no team what they can chat with and whom to ask", async () => {
+  const { loadCapabilities } = openAdmin("/settings/teams", "user", {
+    gateways: ["north"],
+    additionalResponse: (path) => {
+      if (path === "/api/me/teams") return Response.json({ teams: [] });
+      if (path === "/api/relay/gateways/north/api/capabilities") return Response.json({ multiUser: true, user: { id: "remote-mira", role: "user" }, extensions: {} });
+      if (path === "/api/relay/gateways/north/api/me/teams") return Response.json({ teams: [] });
+    },
+  });
+  loadCapabilities();
+  const view = within(await findByRole(document.body, "main"));
+  expect(view.getByText("Teams decide which agents you can chat with. Ask an admin to add you to a team or take you off one.")).toBeTruthy();
+  expect(await view.findByRole("heading", { name: "You’re not in a team" })).toBeTruthy();
+  expect(view.getAllByText("You can chat only with agents shared with everyone. Ask an admin to add you to a team.")).toHaveLength(1);
+});
+
+it("names the linked gateway when you are in none of its teams", async () => {
+  const { loadCapabilities } = openAdmin("/settings/teams", undefined, {
+    gateways: ["north"],
+    additionalResponse: (path) => {
+      if (path === "/api/relay/gateways/north/api/capabilities") return Response.json({ multiUser: true, user: { id: "remote-mira", role: "user" }, extensions: {} });
+      if (path === "/api/relay/gateways/north/api/me/teams") return Response.json({ teams: [] });
+    },
+  });
+  loadCapabilities();
+  const view = within(await findByRole(document.body, "main"));
+  expect(await view.findByRole("heading", { name: "You’re not in a team on north" })).toBeTruthy();
 });
 
 it.each(["capabilities", "me/teams"])("keeps a linked gateway's %s failure apart and retries it", async (failure) => {
@@ -564,13 +592,13 @@ it.each(["capabilities", "me/teams"])("keeps a linked gateway's %s failure apart
   const view = within(await findByRole(document.body, "main"));
   const north = within(await view.findByRole("region", { name: "north" }));
   expect(await north.findByText("North Scout")).toBeTruthy();
-  expect(north.getByText("Remote Mira (you)")).toBeTruthy();
+  expect(north.getByText("You")).toBeTruthy();
   expect(view.queryByText("Local Scout")).toBeNull();
   expect(view.queryByRole("heading", { name: "single" })).toBeNull();
   const south = within(view.getByRole("region", { name: "south" }));
-  expect(await south.findByRole("alert")).toBeTruthy();
+  expect((await south.findByRole("alert")).textContent).toContain("Couldn’t load your teams from south.");
   expect(view.queryByRole("button", { name: "Edit members" })).toBeNull();
-  expect(view.queryByRole("link", { name: "Manage in Admin" })).toBeNull();
+  expect(view.queryByRole("link", { name: "Manage in Administration" })).toBeNull();
 
   const sidebar = within(getByRole(document.body, "navigation", { name: "Settings" }));
   const count = within(sidebar.getByRole("link", { name: /^Your teams/ }));
@@ -578,7 +606,7 @@ it.each(["capabilities", "me/teams"])("keeps a linked gateway's %s failure apart
   expect(requests).not.toContain("/api/relay/gateways/single/api/me/teams");
   offline = false;
   south.getByRole("button", { name: "Retry" }).click();
-  expect(await south.findByRole("heading", { name: "south Operations" })).toBeTruthy();
+  expect(await south.findByText("south Operations")).toBeTruthy();
   expect(count.getByRole("img", { name: "2 items" })).toBeTruthy();
   expect(requests.filter((path) => path === "/api/relay/gateways/north/api/me/teams")).toHaveLength(1);
 });
@@ -587,15 +615,15 @@ it.each(["admin", "superadmin"])("offers the local team action for %s", async (r
   const { loadCapabilities, requests } = openAdmin("/settings/teams", role);
   loadCapabilities();
   const view = within(await findByRole(document.body, "main"));
-  await view.findByRole("heading", { name: "Field Notes" });
+  await view.findByText("Field Notes");
   if (role === "superadmin") {
-    expect(view.getByRole("link", { name: "Manage in Admin" }).getAttribute("href")).toBe("/settings/admin/teams");
+    expect(view.getByRole("link", { name: "Manage in Administration" }).getAttribute("href")).toBe("/settings/admin/teams");
     expect(view.queryByRole("button", { name: "Edit members" })).toBeNull();
     return;
   }
-  expect(view.queryByRole("link", { name: "Manage in Admin" })).toBeNull();
+  expect(view.queryByRole("link", { name: "Manage in Administration" })).toBeNull();
   await view.findByText("The Scout");
-  const managed = view.getAllByRole("article").find((card) => within(card).queryByRole("heading", { name: "Field Notes" }))!;
+  const managed = view.getByText("Field Notes").closest("li")!;
   const edit = view.getAllByRole("button", { name: "Edit members" });
   expect(edit).toEqual([within(managed).getByRole("button", { name: "Edit members" })]);
   edit[0].click();
@@ -629,13 +657,13 @@ it("keeps the local Your teams link available when its roster read fails", async
   });
   loadCapabilities();
   const view = within(await findByRole(document.body, "main"));
-  await view.findByRole("alert");
+  expect((await view.findByRole("alert")).textContent).toContain("Couldn’t load your teams from this gateway.");
   const sidebar = within(getByRole(document.body, "navigation", { name: "Settings" }));
   const item = within(sidebar.getByRole("link", { name: "Your teams", current: "page" }));
   expect(item.queryByRole("img")).toBeNull();
   unavailable = false;
   view.getByRole("button", { name: "Retry" }).click();
-  expect(await view.findByText("Mira (you)")).toBeTruthy();
+  expect(await view.findByText("You, Vale")).toBeTruthy();
   expect(item.getByRole("img", { name: "2 items" })).toBeTruthy();
 });
 
@@ -663,17 +691,17 @@ it("drops a replaced link's old roster and Administration access while it is cla
   });
   loadCapabilities();
   const view = within(await findByRole(document.body, "main"));
-  await view.findByText("Original Caller (you)");
+  await view.findByText("Original team");
   const sidebar = within(getByRole(document.body, "navigation", { name: "Settings" }));
   expect(within(sidebar.getByRole("link", { name: /^Your teams/ })).getByRole("img", { name: "1 item" })).toBeTruthy();
   expect(await sidebar.findByRole("heading", { name: /Administration\s*north/ })).toBeTruthy();
   await startLink("https://north.example", "north");
-  expect(view.queryByText("Original Caller (you)")).toBeNull();
+  expect(view.queryByText("Original team")).toBeNull();
   expect(sidebar.queryByRole("link", { name: /^Your teams/ })).toBeNull();
   expect(sidebar.queryByRole("heading", { name: /Administration/ })).toBeNull();
 
   replacement.resolve(Response.json({ multiUser: true, user: { id: "replacement", role: "user" } }));
-  expect(await view.findByText("New Caller (you)")).toBeTruthy();
+  expect(await view.findByText("Replacement team")).toBeTruthy();
   expect(within(sidebar.getByRole("link", { name: /^Your teams/ })).getByRole("img", { name: "1 item" })).toBeTruthy();
   expect(sidebar.queryByRole("heading", { name: /Administration/ })).toBeNull();
 });
@@ -732,7 +760,7 @@ it("shows the whole settings list as the page on a phone, and a back link on eac
 it("lists Your teams without its count on the phone Settings list, as the desktop sidebar shows it with one", async () => {
   const { loadCapabilities, requests } = openAdmin("/settings/teams", "user", { mobile: true });
   loadCapabilities();
-  expect(await findByText(document.body, "Mira (you)")).toBeTruthy();
+  expect(await findByText(document.body, "You, Vale")).toBeTruthy();
   expect(requests).toContain("/api/me/teams");
   getByRole(document.body, "link", { name: "Settings" }).click();
   const list = within(await findByRole(document.body, "navigation", { name: "Settings" }));

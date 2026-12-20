@@ -4,8 +4,10 @@ import { archiveRoom, deleteRoom, roomHref } from "../api/rooms";
 import { listArchivedRooms, refreshRooms, type SidebarRoom } from "../lib/rooms";
 import { relativeTime } from "../lib/relative-time";
 import { showToast } from "../lib/toast";
+import { SettingsSection } from "./settings";
 import { Button } from "./ui/Button";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
+import { Notice } from "./ui/Notice";
 
 type Archive = { rooms: SidebarRoom[]; failed: string[]; error?: string };
 
@@ -78,23 +80,15 @@ export function ArchivedRooms() {
   }
 
   return (
-    <section class="archived-rooms" aria-labelledby="archived-rooms-heading">
+    <SettingsSection title="Archived rooms" help="Archived rooms leave the sidebar. Open one to read it, or restore it.">
       <style>{styles}</style>
-      <h2 id="archived-rooms-heading">Archived rooms</h2>
-      <p class="archived-rooms-help">Archived rooms leave the sidebar. Open one to read it, or restore it.</p>
       <Show when={archive()?.error}>{(message) => (
-        <p role="alert" class="archived-rooms-error">
-          Could not load archived rooms. {message()}{" "}
-          <button type="button" class="archived-rooms-link" onClick={retry}>Retry archived rooms</button>
-        </p>
+        <Notice actionLabel="Retry archived rooms" onAction={retry}>Could not load archived rooms. {message()}</Notice>
       )}</Show>
       <Show when={failed().length > 0}>
-        <p role="alert" class="archived-rooms-error">
-          Could not load archived rooms from {failed().join(", ")}.{" "}
-          <button type="button" class="archived-rooms-link" onClick={retry}>Retry archived rooms</button>
-        </p>
+        <Notice actionLabel="Retry archived rooms" onAction={retry}>Could not load archived rooms from {failed().join(", ")}.</Notice>
       </Show>
-      <Show when={actionError()}>{(message) => <p role="alert" class="archived-rooms-error">{message()}</p>}</Show>
+      <Show when={actionError()}>{(message) => <Notice>{message()}</Notice>}</Show>
       <Show when={loading() && !archive()}>
         <p role="status" class="archived-rooms-empty">Loading archived rooms…</p>
       </Show>
@@ -129,24 +123,11 @@ export function ArchivedRooms() {
           description="This will permanently delete the room and all its history."
           confirmLabel="Delete" danger onConfirm={confirmDelete} onCancel={() => setDeleting(undefined)} />
       </Show>
-    </section>
+    </SettingsSection>
   );
 }
 
 const styles = `
-  .archived-rooms {
-    margin: 32px -16px 0; padding: 16px;
-    background: var(--surface); -webkit-font-smoothing: antialiased;
-  }
-  @media (max-width: 760px) {
-    .archived-rooms { margin-inline: -18px; }
-  }
-  .archived-rooms #archived-rooms-heading {
-    margin: 0 0 4px; color: var(--ink); font-size: var(--type-2xl); line-height: var(--leading-2xl); font-weight: 600;
-  }
-  .archived-rooms .archived-rooms-help {
-    margin: 0 0 24px; color: var(--ink-muted); font-size: var(--type-md); line-height: var(--leading-md);
-  }
   .archived-rooms-list { margin: 0; padding: 0; list-style: none; }
   .archived-room {
     display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center;
@@ -168,10 +149,5 @@ const styles = `
   .archived-room-actions .ui-button:hover { background: var(--field); }
   .archived-room-actions .archived-room-delete { color: var(--danger); }
   .archived-room-actions .archived-room-delete:hover { background: var(--danger-wash); }
-  .archived-rooms .archived-rooms-empty { padding: 24px 0; color: var(--ink-muted); font-size: var(--type-md); }
-  .archived-rooms .archived-rooms-error {
-    padding: 12px 16px; margin: 0 0 12px; border-radius: var(--r-md);
-    background: var(--danger-wash); color: var(--danger); font-size: var(--type-md);
-  }
-  .archived-rooms-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+  .archived-rooms-empty { margin: 0; padding: 14px 0; color: var(--ink-muted); font-size: var(--type-md); }
 `;

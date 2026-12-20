@@ -1,9 +1,11 @@
 import { Icon } from "../components/ui/Icon";
-import { Show, createSignal, createUniqueId, onCleanup } from "solid-js";
+import { Show, createSignal, onCleanup } from "solid-js";
 import { isProfileEmail, profileFieldErrors, profilePhotoError, profilePhotoLimit, profilePhotoTypes } from "@mage/shared/local-profile";
 import { loadLocalProfile, profileLoadFailed, saveLocalPhoto, saveLocalProfile, useLocalProfile } from "../api/local-profile";
 import { UserAvatar } from "../components/UserAvatar";
+import { SettingRow, SettingsSection } from "../components/settings";
 import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
 import "./LocalProfileSettings.css";
 
 function ProfileField(props: {
@@ -14,7 +16,6 @@ function ProfileField(props: {
   saved?: string | null;
   ready: boolean;
 }) {
-  const id = createUniqueId();
   const [draft, setDraft] = createSignal<string>();
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -22,6 +23,7 @@ function ProfileField(props: {
   let timer: ReturnType<typeof setTimeout>;
   onCleanup(() => clearTimeout(timer));
   const value = () => draft() ?? props.saved ?? "";
+  const invalid = () => error() === profileFieldErrors[props.field];
 
   function clearStatus() {
     clearTimeout(timer);
@@ -55,16 +57,15 @@ function ProfileField(props: {
     }
   }
 
-  return <div class="account-settings-row profile-row">
-    <div>
-      <label for={id}><strong>{props.label}</strong></label>
-      <p id={`${id}-description`}>{props.description}</p>
-    </div>
-    <div class="profile-field">
-      <input id={id} type={props.field === "email" ? "email" : "text"} autocomplete={props.field}
-        class="profile-input" placeholder={props.placeholder} value={value()}
-        aria-describedby={`${id}-description ${id}-status`}
-        aria-invalid={error() === profileFieldErrors[props.field]} disabled={!props.ready} readOnly={saving()}
+  return <SettingRow label={props.label} help={props.description} error={props.field === "email" && invalid()
+    ? <>Enter an email like <a href="mailto:name@example.com">name@example.com</a>.</>
+    : error() || undefined}>
+    {(field) => <>
+      <span role="status" class="setting-saved"><Show when={savedNotice()}><Icon name="check" aria-hidden="true" />Saved</Show></span>
+      <input id={field.id} type={props.field === "email" ? "email" : "text"} autocomplete={props.field}
+        class="setting-input" placeholder={props.placeholder} value={value()}
+        aria-describedby={field.describedBy}
+        aria-invalid={invalid()} disabled={!props.ready} readOnly={saving()}
         onInput={(event) => { setDraft(event.currentTarget.value); clearStatus(); }}
         onBlur={() => void commit()}
         onKeyDown={(event) => {
@@ -76,13 +77,8 @@ function ProfileField(props: {
             clearStatus();
           }
         }} />
-      <div id={`${id}-status`} role="status" class="profile-status"
-        classList={{ "profile-status-saved": savedNotice(), "profile-status-error": !!error() }}>
-        <Show when={savedNotice()}><Icon name="check" aria-hidden="true" /> Saved</Show>
-        {error()}
-      </div>
-    </div>
-  </div>;
+    </>}
+  </SettingRow>;
 }
 
 export function LocalProfileSettings() {
@@ -119,37 +115,29 @@ export function LocalProfileSettings() {
     }
   }
 
-  return <>
-    <div class="account-settings-row profile-photo-row">
-      <div>
-        <strong>Photo</strong>
-        <p>{description()}</p>
-        <p class="profile-status profile-status-error" role="status">{photoError()}</p>
-        <Show when={profileLoadFailed()}>
-          <p role="status">Could not load your profile.</p>
-          <Button onClick={() => void loadLocalProfile()}>Retry</Button>
-        </Show>
-      </div>
-      <div class="profile-photo-control">
-        <UserAvatar image={uploaded()} fallbackImage={gravatar()} iconFallback class="profile-settings-avatar" onLoad={setLoadedImage}
-          onError={(src) => { if (loadedImage() === src) setLoadedImage(undefined); }} />
-        <input ref={fileInput} type="file" accept={profilePhotoTypes.join(",")} hidden onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (file) void changePhoto(file);
-        }} />
-        <Button ref={(button) => { uploadButton = button; }} classList={{ "profile-photo-button": true }} disabled={!profile() || !!changingPhoto()}
-          onClick={() => fileInput.click()}>
-          {changingPhoto() === "upload" ? "Uploading…" : uploaded() ? "Change photo" : "Upload photo"}
-        </Button>
-        <Show when={uploaded()}>
-          <Button classList={{ "profile-photo-button": true }} disabled={!!changingPhoto()} onClick={() => void changePhoto()}>Remove</Button>
-        </Show>
-      </div>
-    </div>
-    <ProfileField field="name" label="Name" description="What your agents call you, and what people see in shared rooms."
+  return <SettingsSection title="Profile" help="What your agents call you, and what people see in shared rooms.">
+    <Show when={profileLoadFailed()}>
+      <Notice onAction={() => void loadLocalProfile()}>Could not load your profile.</Notice>
+    </Show>
+    <SettingRow label="Photo" help={description()} error={photoError() || undefined}>
+      <UserAvatar image={uploaded()} fallbackImage={gravatar()} iconFallback class="profile-settings-avatar" onLoad={setLoadedImage}
+        onError={(src) => { if (loadedImage() === src) setLoadedImage(undefined); }} />
+      <input ref={fileInput} type="file" accept={profilePhotoTypes.join(",")} hidden onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) void changePhoto(file);
+      }} />
+      <Button size="sm" ref={(button) => { uploadButton = button; }} disabled={!profile() || !!changingPhoto()}
+        onClick={() => fileInput.click()}>
+        {changingPhoto() === "upload" ? "Uploading…" : uploaded() ? "Change photo" : "Upload photo"}
+      </Button>
+      <Show when={uploaded()}>
+        <Button size="sm" disabled={!!changingPhoto()} onClick={() => void changePhoto()}>Remove</Button>
+      </Show>
+    </SettingRow>
+    <ProfileField field="name" label="Name" description="Used in chat and in rooms."
       placeholder="Your name" saved={profile()?.name} ready={!!profile()} />
-    <ProfileField field="email" label="Email" description="Used to find your Gravatar photo."
+    <ProfileField field="email" label="Email" description="Used to find your Gravatar photo. Never shown to others."
       placeholder="name@example.com" saved={profile()?.email} ready={!!profile()} />
-  </>;
+  </SettingsSection>;
 }

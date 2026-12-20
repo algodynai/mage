@@ -7,7 +7,15 @@ const { navigateMock, showToastMock, refreshRoomsMock } = vi.hoisted(() => ({
   navigateMock: vi.fn(), showToastMock: vi.fn(), refreshRoomsMock: vi.fn(),
 }));
 
-vi.mock("@solidjs/router", () => ({ useNavigate: () => navigateMock }));
+vi.mock("@solidjs/router", () => ({
+  useNavigate: () => navigateMock,
+  A: (props: { href: string; children?: Node }) => {
+    const link = document.createElement("a");
+    link.href = props.href;
+    if (props.children) link.append(props.children);
+    return link;
+  },
+}));
 vi.mock("../lib/toast", () => ({ showToast: showToastMock }));
 vi.mock("../lib/rooms", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/rooms")>(), refreshRooms: refreshRoomsMock,
@@ -77,6 +85,102 @@ afterEach(() => {
 const mount = () => { dispose = render(() => <AccountSettings />, root); return within(root); };
 const rowOf = async (page: ReturnType<typeof mount>, name: string) =>
   within((await page.findByText(name)).closest("li") as HTMLElement);
+
+describe("Chat section", () => {
+  it("names linked gateways in the Natural conversations help only when one is linked", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    serve();
+    const page = mount();
+    expect(await page.findByText("One ongoing conversation per agent, here and on linked gateways. Mage manages context and memory for you.")).toBeTruthy();
+    dispose();
+    root.replaceChildren();
+    serve((url) => url === "/api/relay/gateways" ? Response.json({ gateways: [] }) : undefined);
+    const alone = mount();
+    expect(await alone.findByText("One ongoing conversation per agent. Mage manages context and memory for you.")).toBeTruthy();
+  });
+});
+
+describe("General page states", () => {
+  it("shows a loading status until the account settings are read", async () => {
+    // The preference is cached per account, so read it as an account that has not read it yet.
+    setCapabilitiesForTests({ multiUser: true, user: { id: "loading-reader", role: "user" } });
+    let answer!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/me/durable-mode"
+      ? await new Promise<Response>((resolve) => { answer = resolve; })
+      : Response.json({ name: null, email: null, photoUrl: null, gravatarUrl: null })));
+    const page = mount();
+    expect(page.getByRole("status", { name: "Loading" })).toBeTruthy();
+    expect(page.queryByRole("switch", { name: "Natural conversations" })).toBeNull();
+    answer(Response.json({ enabled: true }));
+    expect(await page.findByRole("switch", { name: "Natural conversations" })).toBeTruthy();
+    expect(page.queryByRole("status", { name: "Loading" })).toBeNull();
+    setCapabilitiesForTests({ multiUser: false });
+  });
+
+  it("replaces the Natural conversations row with a notice and Retry when the account settings fail to load", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "failing-reader", role: "superadmin" } });
+    let failing = true;
+    serve((url) => url === "/api/me/durable-mode" && failing ? Response.json({ error: "down" }, { status: 500 }) : undefined);
+    const page = mount();
+    const notice = within(await page.findByRole("alert"));
+    expect(notice.getByText("Couldn’t load your account settings.")).toBeTruthy();
+    expect(page.queryByRole("switch", { name: "Natural conversations" })).toBeNull();
+    expect(page.getByRole("radiogroup", { name: "Conversation detail" })).toBeTruthy();
+    failing = false;
+    fireEvent.click(notice.getByRole("button", { name: "Retry" }));
+    expect(await page.findByRole("switch", { name: "Natural conversations" })).toBeTruthy();
+    setCapabilitiesForTests({ multiUser: false });
+  });
+
+  it("links Quota in the usage help to the Quota page of a single-user gateway and of a multi-user server", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    serve();
+    const single = mount();
+    await single.findByRole("switch", { name: "Show usage rings" });
+    expect(single.getByRole("link", { name: "Quota" }).getAttribute("href")).toBe("/settings/quota");
+    dispose();
+    root.replaceChildren();
+    setCapabilitiesForTests({ multiUser: true, user: { id: "root", role: "superadmin" } });
+    serve();
+    const multi = mount();
+    await multi.findByRole("switch", { name: "Show usage rings" });
+    expect(multi.getByRole("link", { name: "Quota" }).getAttribute("href")).toBe("/settings/admin/quota");
+    setCapabilitiesForTests({ multiUser: false });
+  });
+
+  it("shows a multi-user member only the Natural conversations row and archived rooms", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "member", role: "user" } });
+    serve((url) => url === "/api/admin/model-quota" ? new Response(null, { status: 403 }) : undefined);
+    const page = mount();
+    expect(await page.findByRole("switch", { name: "Natural conversations" })).toBeTruthy();
+    expect(await page.findByText("Archived rooms")).toBeTruthy();
+    expect(page.queryByText("Profile")).toBeNull();
+    expect(page.queryByRole("radiogroup", { name: "Conversation detail" })).toBeNull();
+    expect(page.queryByText("Usage limits")).toBeNull();
+    expect(page.getByText("One ongoing conversation per agent. Mage manages context and memory for you.")).toBeTruthy();
+    setCapabilitiesForTests({ multiUser: false });
+  });
+
+  it("swaps the email help for an error and rings the field when the email is invalid", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    serve();
+    const page = mount();
+    const email = await page.findByRole("textbox", { name: "Email" }) as HTMLInputElement;
+    await waitFor(() => expect(email.disabled).toBe(false));
+    expect(email.getAttribute("aria-describedby")).toBeTruthy();
+    expect(page.getByText("Used to find your Gravatar photo. Never shown to others.")).toBeTruthy();
+    email.focus();
+    fireEvent.input(email, { target: { value: "thinh@tobal" } });
+    email.blur();
+    const error = page.getByRole("alert");
+    const example = within(error).getByRole("link", { name: "name@example.com" });
+    expect(example.getAttribute("href")).toBe("mailto:name@example.com");
+    expect(page.queryByText("Used to find your Gravatar photo. Never shown to others.")).toBeNull();
+    expect(email.getAttribute("aria-invalid")).toBe("true");
+    expect(email.getAttribute("aria-describedby")).toBe(error.id);
+    expect(error.textContent).toBe("Enter an email like name@example.com.");
+  });
+});
 
 describe("Archived rooms section", () => {
   it("lists archived rooms of every gateway and offers restore and delete to owners only", async () => {
@@ -202,7 +306,7 @@ describe("Archived rooms section", () => {
   });
 });
 
-it("lets an eligible user choose Conversation detail with arrow keys and keeps the saved value for members", () => {
+it("lets an eligible user choose Conversation detail with arrow keys and keeps the saved value for members", async () => {
   setCapabilitiesForTests({ multiUser: false });
   setDetailLevel("simple");
   localStorage.removeItem("mage:detail-level");
@@ -210,7 +314,7 @@ it("lets an eligible user choose Conversation detail with arrow keys and keeps t
   const page = mount();
   try {
     expect(page.getByRole("heading", { level: 1, name: "General" })).toBeTruthy();
-    const group = within(page.getByRole("radiogroup", { name: "Conversation detail" }));
+    const group = within(await page.findByRole("radiogroup", { name: "Conversation detail" }));
     const simple = group.getByRole("radio", { name: "Simple", checked: true });
     const full = group.getByRole("radio", { name: "Full", checked: false });
     expect(simple.tabIndex).toBe(0);
@@ -235,7 +339,7 @@ describe("Usage limits setting", () => {
   it("sits below Conversation detail and shows the used/left choice only while on", async () => {
     serve();
     const page = mount();
-    const toggle = await page.findByRole("switch", { name: "Usage limits" });
+    const toggle = await page.findByRole("switch", { name: "Show usage rings" });
     const detail = page.getByRole("radiogroup", { name: "Conversation detail" });
     expect(detail.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -244,7 +348,7 @@ describe("Usage limits setting", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(page.queryByRole("radiogroup", { name: "Show usage as" })).toBeNull());
     expect(quotaPuts).toEqual([{ enabled: false }]);
-    await waitFor(() => expect(toggle.getAttribute("aria-busy")).toBe("false"));
+    await waitFor(() => expect(toggle.getAttribute("aria-busy")).toBeNull());
     fireEvent.click(toggle);
     expect(await page.findByRole("radiogroup", { name: "Show usage as" })).toBeTruthy();
     expect(quotaPuts).toEqual([{ enabled: false }, { enabled: true }]);
@@ -299,7 +403,7 @@ describe("Usage limits setting", () => {
     const page = mount();
     await page.findByText("Natural conversations");
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(page.queryByRole("switch", { name: "Usage limits" })).toBeNull();
+    expect(page.queryByRole("switch", { name: "Show usage rings" })).toBeNull();
   });
 });
 

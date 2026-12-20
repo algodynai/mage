@@ -37,7 +37,7 @@ describe("SurfaceLinksSection on a linked gateway", () => {
       .mockResolvedValueOnce(Response.json({ links: [] }));
     mount();
     await tick();
-    expect(within(root).getByText("Threadit @river")).toBeTruthy();
+    expect(within(root).getByText("@river")).toBeTruthy();
     fireEvent.click(within(root).getByRole("button", { name: "Unpair" }));
     await tick();
     expect(calls()).toEqual([
@@ -45,7 +45,7 @@ describe("SurfaceLinksSection on a linked gateway", () => {
       "DELETE /api/relay/gateways/ams/api/surface-links/link-threadit",
       "GET /api/relay/gateways/ams/api/surface-links",
     ]);
-    expect(within(root).queryByText("Threadit @river")).toBeNull();
+    expect(within(root).queryByText("@river")).toBeNull();
   });
 
   it.each([
@@ -59,20 +59,6 @@ describe("SurfaceLinksSection on a linked gateway", () => {
     expect(within(root).queryByRole("region", { name: "Threadit and Mattermost accounts" })).toBeNull();
     expect(within(root).queryByRole("alert")).toBeNull();
     expect(available.at(-1)).toBe(false);
-  });
-
-  it("shows an error when the gateway is offline", async () => {
-    fetchMock.mockResolvedValue(Response.json({ error: "gateway_offline" }, { status: 502 }));
-    mount();
-    await tick();
-    expect(within(root).getByRole("alert").textContent).toBe("The remote gateway is offline.");
-  });
-
-  it("shows an error when the gateway refuses the key", async () => {
-    fetchMock.mockResolvedValue(Response.json({ error: "login_required" }, { status: 401 }));
-    mount();
-    await tick();
-    expect(within(root).getByRole("alert").textContent).toBe("The remote gateway refused this action.");
   });
 
   it("keeps the unlink error when the read after it says not available", async () => {

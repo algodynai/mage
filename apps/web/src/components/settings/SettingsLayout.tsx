@@ -15,17 +15,36 @@ export function SettingsSection(props: { title: string; count?: number; right?: 
   </section>;
 }
 
+export type SettingField = { id: string; describedBy: string };
+
 /**
  * One setting: label and help on the left, its control on the right. On a phone the control drops under the label,
- * unless `inline` keeps it on the right (a switch). `nested` hangs the row off the one above.
+ * unless `inline` keeps it on the right (a switch). `nested` hangs the row off the one above. `error` takes the help's
+ * place as danger text. Give `children` as a function to get the ids that tie a field to its `<label>` and its help
+ * or error line.
  */
-export function SettingRow(props: { label: JSX.Element; help?: JSX.Element; nested?: boolean; inline?: boolean; children?: JSX.Element }) {
+export function SettingRow(props: {
+  label: JSX.Element;
+  help?: JSX.Element;
+  error?: JSX.Element;
+  nested?: boolean;
+  inline?: boolean;
+  children?: JSX.Element | ((field: SettingField) => JSX.Element);
+}) {
+  const id = createUniqueId();
+  const helpId = `${id}-help`;
+  const control = () => {
+    const children = props.children;
+    return typeof children === "function" ? children({ id, describedBy: helpId }) : children;
+  };
   return <div class="setting-row" classList={{ "setting-row--nested": props.nested, "setting-row--inline": props.inline }}>
     <div class="setting-row-label">
-      <strong>{props.label}</strong>
-      <Show when={props.help}><p>{props.help}</p></Show>
+      {typeof props.children === "function" ? <label for={id}>{props.label}</label> : <strong>{props.label}</strong>}
+      <Show when={props.error} fallback={<Show when={props.help}><p id={helpId}>{props.help}</p></Show>}>
+        <p id={helpId} class="setting-row-error" role="alert">{props.error}</p>
+      </Show>
     </div>
-    <div class="setting-row-control">{props.children}</div>
+    <div class="setting-row-control">{control()}</div>
   </div>;
 }
 
@@ -36,7 +55,7 @@ export function ListRows(props: { children: JSX.Element }) {
 
 /**
  * A row of a list: a tile (a logo, an icon, or your own `tile` such as a team tile), the name with an optional version,
- * a one-line description and meta line, actions on the right and an optional block under the text.
+ * a one-line description and meta line, a line of facts under them, actions on the right and an optional block under the text.
  */
 export function ListRow(props: {
   name: JSX.Element;
@@ -48,6 +67,8 @@ export function ListRow(props: {
   tile?: JSX.Element;
   actions?: JSX.Element;
   extra?: JSX.Element;
+  /** A line of facts under the text, such as a team's people and agents. */
+  under?: JSX.Element;
   dimmed?: boolean;
   /** Draw the meta line above the description (Local CLIs: the path, then what to know). */
   metaFirst?: boolean;
@@ -66,6 +87,7 @@ export function ListRow(props: {
       <Show when={props.version}><span class="list-row-version">{props.version}</span></Show>
     </div>
     {props.metaFirst ? <>{meta()}{description()}</> : <>{description()}{meta()}</>}
+    <Show when={props.under}><div class="list-row-under">{props.under}</div></Show>
     <Show when={props.actions}><div class="list-row-actions">{props.actions}</div></Show>
     <Show when={props.extra}><div class="list-row-extra">{props.extra}</div></Show>
   </li>;

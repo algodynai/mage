@@ -14,6 +14,7 @@ export function SegmentedControl<T extends string>(props: {
   value: T;
   onChange(next: T): void;
   disabled?: boolean;
+  "aria-describedby"?: string;
 }) {
   function onKeyDown(event: KeyboardEvent, index: number) {
     const last = props.options.length - 1;
@@ -29,7 +30,7 @@ export function SegmentedControl<T extends string>(props: {
     (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')[target]?.focus();
   }
 
-  return <div class="ui-segmented" role="radiogroup" aria-label={props.label}>
+  return <div class="ui-segmented" role="radiogroup" aria-label={props.label} aria-describedby={props["aria-describedby"]}>
     <For each={props.options}>{(option, index) =>
       <button type="button" role="radio" disabled={props.disabled}
         aria-checked={props.value === option.value} tabIndex={props.value === option.value ? 0 : -1}

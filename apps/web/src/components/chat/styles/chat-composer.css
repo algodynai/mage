@@ -47,24 +47,17 @@
           background: linear-gradient(to bottom, color-mix(in oklch, var(--accent) 7%, transparent), transparent 35%);
         }
 
-        .desktop-chat-repair {
-          display: flex;
+        .ui-warning-box.desktop-chat-repair {
           align-items: center;
           flex-wrap: wrap;
-          gap: 8px;
           margin: 0 0 8px;
-          padding: 8px 10px;
-          border-radius: var(--r-lg);
-          background: var(--warning-wash);
-          color: var(--ink);
-          font-size: var(--type-sm);
-          line-height: var(--leading-sm);
+          padding: 8px 8px 8px 12px;
         }
-
-        .desktop-chat-repair > svg { flex: none; color: var(--warning); }
-        .desktop-chat-repair p { flex: 1; min-width: 12ch; margin: 0; overflow-wrap: anywhere; }
+        .desktop-chat-repair > svg { width: 16px; height: 16px; }
+        .desktop-chat-repair > span { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
+        .desktop-chat-repair strong { font-weight: 500; }
         .desktop-chat-repair-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-inline-start: auto; }
-        .desktop-chat-repair-actions .ui-button { padding: 4px 8px; white-space: nowrap; }
+        .desktop-chat-repair-actions .ui-button { white-space: nowrap; }
 
         .file-input { display: none; }
 

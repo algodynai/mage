@@ -1,8 +1,11 @@
 import { Icon } from "../components/ui/Icon";
-import { configuredPlatformName } from "../lib/capabilities";
-import { For, Show, createMemo, createSignal, createUniqueId, type JSX } from "solid-js";
+import { capabilities, configuredPlatformName } from "../lib/capabilities";
+import { For, Show, createMemo, createSignal, createUniqueId } from "solid-js";
 import type { ModelSource } from "@mage/shared/types";
-import { SearchPicker } from "../components/SearchPicker";
+import { Tooltip } from "../components/ui/Tooltip";
+import { SearchPicker, type PickerPanelParts } from "../components/SearchPicker";
+import { Button } from "../components/ui/Button";
+import { isDesktopWindow } from "../lib/desktop-window";
 import { Loading } from "../components/ui/Loading";
 import { modelKey, type Access, type Model } from "./api";
 import { ModelSourceIcon } from "./ModelSourceIcon";
@@ -56,19 +59,19 @@ function accountType(model: Model) {
   return `${model.provider === "anthropic" ? "Claude" : providerBrand(model.provider)} subscription`;
 }
 
-function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; isDefault?: boolean; hideReady?: boolean }) {
+function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; gone?: boolean; isDefault?: boolean; hideReady?: boolean; inPanel?: boolean }) {
   return <>
     <Show when={props.fieldTrigger} fallback={<Show when={props.tab}>{(tab) => <ModelSourceIcon source={tab()} image={props.icon} />}</Show>}>
-      <Icon name="cpu" aria-hidden="true" />
+      <Icon name={props.gone ? "circle-alert" : "cpu"} class={props.gone ? "model-picker-warning" : undefined} aria-hidden="true" />
     </Show>
     <span class="model-picker-name" title={props.name}>
       <Show when={props.isDefault} fallback={<strong>{props.name}</strong>}>
         <span class="model-picker-title"><strong>{props.name}</strong><span class="model-picker-default">Default</span></span>
       </Show>
-      <Show when={props.detail}><small>{props.detail}</small></Show>
+      <Show when={props.detail}><small classList={{ "model-picker-warning": props.gone && props.fieldTrigger }}>{props.detail}</small></Show>
     </span>
-    <Show when={!props.fieldTrigger && props.model?.free}><span class="model-picker-tag">Free</span></Show>
-    <Show when={!props.hideReady && !props.fieldTrigger && props.model?.ready}><span class="model-picker-ready" role="img" aria-label="Ready" title="Ready" /></Show>
+    <Show when={!props.fieldTrigger && props.model?.free}><span class="model-picker-tag model-picker-free">Free</span></Show>
+    <Show when={!props.hideReady && !props.fieldTrigger && props.model?.ready}><Tooltip label="Ready: worked since the gateway started" topLayer={props.inPanel}><span class="model-picker-ready" role="img" aria-label="Ready" /></Tooltip></Show>
   </>;
 }
 
@@ -85,7 +88,7 @@ export function ModelPicker(props: {
   preferBelow?: boolean;
   models: Model[];
   selected?: Model;
-  unavailable?: { model: string; source?: ModelSource; runtime?: string };
+  unavailable?: { model: string; provider?: string; source?: ModelSource; runtime?: string; credentialType?: Model["credentialType"] };
   disabled: boolean;
   /** The model list is still being read. Until then, a saved model cannot be named. */
   loading?: boolean;
@@ -130,6 +133,10 @@ export function ModelPicker(props: {
     const requested = requestedTab();
     return requested && tabs().includes(requested) ? requested : tabs()[0];
   });
+  const searchRows = (query: string) => {
+    const tokens = normalize(query).split(" ").filter(Boolean);
+    return catalog().filter(({ text }) => matchesSearch(text, tokens));
+  };
   const tabModels = createMemo(() => catalog().filter((row) => row.tab === tab()));
   const detail = () => {
     const current = tab();
@@ -160,8 +167,16 @@ export function ModelPicker(props: {
     if (props.inlineSummary && model && current) return current === "keys" ? providerBrand(model.provider) : label(current);
     return selectedDetail();
   };
+  const gone = () => !props.selected && !props.loading ? props.unavailable : undefined;
   const name = () => props.selected ? displayName(props.selected) : props.unavailable?.model;
-  const summaryTab = (): string | undefined => selectedTab() ?? (unavailableTab() === "owned" ? "keys" : unavailableTab());
+  const summaryTab = (): string | undefined => {
+    const saved = props.unavailable;
+    const source = unavailableTab();
+    // Saved choices usually omit credential type. Treat known sign-in providers as subscriptions unless a key was specified.
+    const ownedTab = source === "owned" && saved?.provider
+      ? tabFor(saved.provider, source, saved.credentialType ?? "oauth") : undefined;
+    return selectedTab() ?? ownedTab ?? (source === "owned" ? "keys" : source);
+  };
   const openTab = () => {
     setError("");
     const saved = summaryTab();
@@ -179,35 +194,62 @@ export function ModelPicker(props: {
     setRequestedTab(value);
     reset();
   };
-  const tabKey = (event: KeyboardEvent, value: Tab, reset: () => void) => {
+  const tabKey = (event: KeyboardEvent, value: Tab, reset: () => void, phone: boolean) => {
     const items = tabs();
     const index = items.indexOf(value);
     const next = event.key === "Home" ? items[0] : event.key === "End" ? items.at(-1)
-      : event.key === "ArrowDown" ? items[(index + 1) % items.length]
-      : event.key === "ArrowUp" ? items[(index - 1 + items.length) % items.length] : undefined;
+      : event.key === (phone ? "ArrowRight" : "ArrowDown") ? items[(index + 1) % items.length]
+      : event.key === (phone ? "ArrowLeft" : "ArrowUp") ? items[(index - 1 + items.length) % items.length] : undefined;
     if (!next) return;
     event.preventDefault();
     selectTab(next, reset);
     document.getElementById(`${id}-${next}`)?.focus();
   };
-  const renderPanel = ({ search, results, reset, close }: { search: JSX.Element; results: JSX.Element; reset: () => void; close: () => void }) => <>
+  const missingLogin = () => {
+    const saved = gone();
+    if (!props.access || saved?.source !== "owned" || props.access.data.owned.some(({ providerId }) => providerId === saved.provider)) return;
+    if (saved.provider === "anthropic") return "Claude";
+    if (saved.provider === "openai-codex") return "ChatGPT";
+  };
+  const goneNote = (close: () => void) => <Show when={gone()}>{(saved) =>
+    <div class="model-picker-gone">
+      <Icon name="circle-alert" aria-hidden="true" />
+      <p><strong>{saved().model}</strong>{" "}<Show when={missingLogin()} fallback="isn’t available anymore. Pick another model.">
+        {(provider) => <>isn’t available: there is no {provider()} sign-in anymore. Pick another model, or{" "}
+          <button type="button" class="model-picker-link" onClick={() => { close(); props.access?.open(); }}>sign in to {provider()}</button>.</>}
+      </Show></p>
+    </div>
+  }</Show>;
+  const renderPanel = ({ phone, search, results, reset, close }: PickerPanelParts) => <Show when={tabs().length} fallback={
+    <div class="model-picker-no-models">
+      <strong>No models yet</strong>
+      {goneNote(close)}
+      <Show when={props.access} fallback={<Show when={capabilities.multiUser} fallback={
+        <Show when={!isDesktopWindow()}><p>Open the {configuredPlatformName()} app on this computer to sign in to a provider or add an API key.</p></Show>
+      }><p>An admin adds model access on the gateway’s computer.</p></Show>}>
+        {(access) => <Button variant="primary" size="md" icon="plus" onClick={() => { close(); access().open(); }}>Add model access</Button>}
+      </Show>
+    </div>
+  }>
     <div class="model-picker-rail">
-      <div role="tablist" aria-label="Model sources" aria-orientation="vertical">
+      <div role="tablist" aria-label="Model sources" aria-orientation={phone() ? "horizontal" : "vertical"}>
         <For each={rail}>{({ group, ids }) => <Show when={groupTabs(group, ids).some((source) => tabs().includes(source))}>
           <div class="model-picker-rail-group" role={group ? "group" : "presentation"} aria-label={group === "platform" ? configuredPlatformName() : group || undefined}>
             <Show when={group}><span aria-hidden="true">{group === "platform" ? configuredPlatformName() : group}</span></Show>
-            <For each={groupTabs(group, ids).filter((source) => tabs().includes(source))}>{(source) => <button type="button" role="tab" id={`${id}-${source}`}
-              title={label(source)} aria-label={label(source)}
+            <For each={groupTabs(group, ids).filter((source) => tabs().includes(source))}>{(source) => <Tooltip label={label(source)} placement="right" topLayer><button type="button" role="tab" id={`${id}-${source}`}
+              aria-label={label(source)}
               aria-selected={tab() === source} aria-controls={`${id}-models`} tabindex={tab() === source ? 0 : -1}
-              onClick={() => selectTab(source, reset)} onKeyDown={(event) => tabKey(event, source, reset)}>
+              onClick={() => selectTab(source, reset)} onKeyDown={(event) => tabKey(event, source, reset, phone())}>
               <ModelSourceIcon source={source} image={icon(source)} />
-            </button>}</For>
+              <Show when={phone()}><span>{label(source)}</span></Show>
+            </button></Tooltip>}</For>
           </div>
         </Show>}</For>
       </div>
-      <Show when={props.access}><button type="button" class="model-picker-add" title="Add model access" aria-label="Add model access" onClick={() => { close(); props.access?.open(); }}>
+      <Show when={props.access}><Tooltip label="Add model access" placement="right" topLayer><button type="button" class="model-picker-add" aria-label="Add model access" onClick={() => { close(); props.access?.open(); }}>
         <Icon name="plus" aria-hidden="true" />
-      </button></Show>
+        <Show when={phone()}><span>Add</span></Show>
+      </button></Tooltip></Show>
     </div>
     <div class="model-picker-pane" id={`${id}-models`} role={tab() ? "tabpanel" : undefined} aria-labelledby={tab() ? `${id}-${tab()}` : undefined}>
       <Show when={tab()}>{(current) => <>
@@ -225,10 +267,11 @@ export function ModelPicker(props: {
         </header>
       </>}</Show>
       <Show when={error()}><p class="model-picker-error" role="alert">{error()}</p></Show>
+      {goneNote(close)}
       {search}
       {results}
     </div>
-  </>;
+  </Show>;
 
   // While the list loads, a saved model has no name or source yet: show the wait, not the raw id.
   const waiting = () => props.loading === true && !props.selected;
@@ -237,13 +280,29 @@ export function ModelPicker(props: {
     selectionLabel={props.loadError ? "Couldn’t load models" : waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
     summary={props.loadError ? <><Icon name="circle-alert" aria-hidden="true" /><span>Couldn’t load models</span></>
       : waiting() ? <Loading class="model-picker-loading" label="Loading models" announce={false} />
-      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger} hideReady={props.inlineSummary}
+      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger} gone={!!gone()} hideReady={props.inlineSummary}
         isDefault={props.defaultKey !== undefined && !!props.selected && modelKey(props.selected) === props.defaultKey} />
       : props.fieldTrigger ? <><Icon name="cpu" aria-hidden="true" /><span class="search-picker-muted">Select a model</span></> : undefined}
     onOpen={openTab} onSelect={props.onSelect} panel={{ minWidth: props.preferBelow ? 0 : 380, preferBelow: props.preferBelow, class: "model-picker-panel", layout: renderPanel }}
+    empty={(query, refresh) => {
+      if (!normalize(query)) return;
+      const counts = new Map<Tab, number>();
+      for (const { tab: source } of searchRows(query)) counts.set(source, (counts.get(source) ?? 0) + 1);
+      const others = tabs().filter((source) => source !== tab() && counts.has(source));
+      const current = tab();
+      if (!current || !others.length) return;
+      return <div class="model-picker-matches">
+        <p role="status">No match in {label(current)}.</p>
+        <For each={others}>{(source) => <button type="button" aria-label={`${label(source)} ${counts.get(source)} ${counts.get(source) === 1 ? "match" : "matches"}`} onClick={() => selectTab(source, refresh)}>
+          <ModelSourceIcon source={source} image={icon(source)} />
+          <span>{label(source)}</span>
+          <small>{counts.get(source)} {counts.get(source) === 1 ? "match" : "matches"}</small>
+          <Icon name="arrow-right" aria-hidden="true" />
+        </button>}</For>
+      </div>;
+    }}
     groups={(query) => {
-      const tokens = normalize(query).split(" ").filter(Boolean);
-      const visible = tabModels().filter((entry) => matchesSearch(entry.text, tokens));
+      const visible = searchRows(query).filter((entry) => entry.tab === tab());
       const byProvider = tab() === "keys" || new Set(tabModels().map(({ model }) => model.provider)).size > 1;
       const groups = new Map<string, Model[]>();
       for (const { model } of visible) {
@@ -254,7 +313,7 @@ export function ModelPicker(props: {
       }
       return [...groups].map(([provider, models]) => ({
         id: provider, label: provider ? providerBrand(provider) : undefined,
-        rows: models.map((model) => ({ id: modelKey(model), value: modelKey(model), content: <ModelSummary name={displayName(model)} detail={model.runtime ? accountType(model) : undefined} model={model} isDefault={props.defaultKey !== undefined && modelKey(model) === props.defaultKey} /> })),
+        rows: models.map((model) => ({ id: modelKey(model), value: modelKey(model), content: <ModelSummary name={displayName(model)} model={model} inPanel isDefault={props.defaultKey !== undefined && modelKey(model) === props.defaultKey} /> })),
       }));
     }} />;
 }

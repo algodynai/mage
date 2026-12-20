@@ -1,3 +1,4 @@
+import { Button } from "./ui/Button";
 import { Icon } from "./ui/Icon";
 import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, onMount, type JSX } from "solid-js";
 import "./SearchPicker.css";
@@ -7,6 +8,15 @@ export type PickerRow = {
   content: JSX.Element;
   value?: string;
   expand?: string;
+};
+
+export type PickerPanelParts = {
+  phone: () => boolean;
+  search: JSX.Element;
+  results: JSX.Element;
+  reset: () => void;
+  refresh: () => void;
+  close: () => void;
 };
 
 type PickerGroup = { id: string; label?: string; rows: PickerRow[] };
@@ -22,6 +32,7 @@ export function SearchPicker(props: {
   invalid?: boolean;
   describedBy?: string;
   groups: (query: string, expanded: string | undefined) => PickerGroup[];
+  empty?: (query: string, refresh: () => void) => JSX.Element;
   focusOnMount?: boolean;
   onQuery?: (query: string) => void;
   onOpen?: () => void;
@@ -29,11 +40,18 @@ export function SearchPicker(props: {
     minWidth: number;
     preferBelow?: boolean;
     class: string;
-    layout: (parts: { search: JSX.Element; results: JSX.Element; reset: () => void; close: () => void }) => JSX.Element;
+    layout: (parts: PickerPanelParts) => JSX.Element;
   };
   onSelect: (value: string) => void;
 }) {
   const id = createUniqueId();
+  const mobile = props.panel && window.matchMedia?.("(max-width: 760px)");
+  const [phone, setPhone] = createSignal(!!mobile?.matches);
+  if (mobile) {
+    const update = () => setPhone(mobile.matches);
+    mobile.addEventListener?.("change", update);
+    onCleanup(() => mobile.removeEventListener?.("change", update));
+  }
   const [open, setOpen] = createSignal(false);
   const [started, setStarted] = createSignal(false);
   const [query, setQuery] = createSignal("");
@@ -51,7 +69,7 @@ export function SearchPicker(props: {
   onMount(() => { if (props.focusOnMount) trigger.focus(); });
 
   const position = (event?: Event) => {
-    if (event?.target === list) return;
+    if (event?.target === list || mobile?.matches) return;
     const rect = trigger.getBoundingClientRect();
     const gap = 6;
     const preferBelow = props.panel?.preferBelow;
@@ -104,7 +122,7 @@ export function SearchPicker(props: {
     panel.style.display = "flex";
     panel.showPopover?.();
     position();
-    input.focus({ preventScroll: true });
+    (panel.contains(input) ? input : panel).focus({ preventScroll: true });
     list.scrollTop = 0;
     moveTo(last ? rows().at(-1) : selectedRow() ?? rows()[0]);
     document.addEventListener("pointerdown", dismiss);
@@ -121,6 +139,13 @@ export function SearchPicker(props: {
       props.onSelect(row.value);
       close(true);
     }
+  };
+
+  const refresh = () => {
+    position();
+    input.focus({ preventScroll: true });
+    list.scrollTop = 0;
+    moveTo(rows()[0]);
   };
 
   const search = (
@@ -166,7 +191,11 @@ export function SearchPicker(props: {
           </div>}</For>
         </div>}</For>
       </div>
-      <Show when={!rows().length && open()}><div class="search-picker-empty" role="status">No matches. Change the search text.</div></Show>
+      <Show when={!rows().length && open()}>
+        <Show when={props.empty?.(query(), refresh)} fallback={<div class="search-picker-empty" role="status">No matches. Change the search text.</div>}>
+          {(empty) => empty()}
+        </Show>
+      </Show>
   </>;
 
   return <div class="search-picker">
@@ -185,7 +214,12 @@ export function SearchPicker(props: {
       <Icon name="chevron-down" class="search-picker-chevron" aria-hidden="true" />
     </button>
     <div ref={panel} id={`${id}-panel`} class={`search-picker-panel ${props.panel?.class ?? ""}`} popover="manual"
-      role={props.panel ? "dialog" : undefined} aria-labelledby={props.panel ? `${id}-label` : undefined}
+      role={props.panel ? "dialog" : undefined} tabindex={props.panel ? -1 : undefined} aria-labelledby={props.panel ? `${id}-label` : undefined}
+      onPointerDown={(event) => {
+        if (!phone() || event.target !== panel) return;
+        const bounds = panel.getBoundingClientRect();
+        if (event.clientY < bounds.top) close();
+      }}
       data-open={open()} aria-hidden={open() ? undefined : true} inert={!open()}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.isComposing) return;
@@ -193,7 +227,13 @@ export function SearchPicker(props: {
         event.stopPropagation();
         close(true);
       }}>
-      {props.panel ? props.panel.layout({ search, results, reset: () => {
+      <Show when={phone()}>
+        <header class="search-picker-sheet-header">
+          <strong>{props.label}</strong>
+          <Button variant="ghost" size="md" icon="x" aria-label="Close" onClick={() => close(true)} />
+        </header>
+      </Show>
+      {props.panel ? props.panel.layout({ phone, search, results, refresh, reset: () => {
         setQuery("");
         position();
         list.scrollTop = 0;

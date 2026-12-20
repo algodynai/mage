@@ -10,6 +10,7 @@ import { decodeRibbonAvatar, encodeRibbonAvatar } from "@mage/shared/ribbon-avat
 import { createDiscardPrompt } from "./discard";
 import { Button } from "../ui/Button";
 import { AvatarField, AvatarPreview, preventFileNavigation, type AvatarDraft } from "./AvatarField";
+import { resolveModelChoice } from "../../desktop-setup/api";
 import { useOptionalSetup } from "../../desktop-setup/SetupGate";
 import { ModelField, reasoningOptions } from "./ModelField";
 import { Switch } from "../ui/Switch";
@@ -62,7 +63,9 @@ function piOnlyNote(settings: string[] | undefined) {
   if (!labels.length) return undefined;
   const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!.toLowerCase()}` : labels[0];
   const name = configuredPlatformName();
-  return `${list} only ${labels.length > 1 ? "apply" : "applies"} on ${name}'s built-in runtime. ${labels.length > 1 ? "They're" : "It's"} kept and come back when you pick a ${name} model.`;
+  return labels.length > 1
+    ? `${list} only apply on ${name}’s built-in runtime. They’re kept and come back when you pick a ${name} model.`
+    : `${list} only applies on ${name}’s built-in runtime. It’s kept and comes back when you pick a ${name} model.`;
 }
 
 function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
@@ -100,6 +103,10 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
 
   const [fields, setFields] = createSignal(initialFields);
   const [model, setModel] = createSignal(initial.model);
+  const modelGone = () => {
+    const saved = model();
+    return saved && !modelsLoading() && !models.error && !resolveModelChoice(knownModels(), saved, props.agent.authMode);
+  };
   const [fallbackOn, setFallbackOn] = createSignal(!!initial.fallbackModel);
   const [fallback, setFallback] = createSignal<NonNullable<AgentSettings["fallbackModel"]> & Pick<ModelChoice, "source"> | undefined>(initial.fallbackModel ?? undefined);
   const [avatar, setAvatar] = createSignal(initialAvatar);
@@ -165,7 +172,10 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
     return patch;
   });
   const dirty = () => fallbackOn() !== !!savedFallback() || !!(Object.keys(identityPatch()).length || teamsChanged() || workspaceChanged() || personalChanged());
-  const saveDisabled = () => !dirty() || saving() || !fields().name?.trim() || (fallbackOn() && !fallback());
+  const fallbackMissing = () => fallbackOn() && !fallback();
+  const fallbackLocked = () => !!model()?.runtime && !fallbackOn();
+  const fallbackHint = () => <p role="alert" class="agent-model-hint agent-model-danger"><Icon name="circle-alert" aria-hidden="true" />Pick a fallback model, or turn the switch off.</p>;
+  const saveDisabled = () => !dirty() || saving() || !fields().name?.trim() || fallbackMissing();
   createEffect(() => props.onDirty(dirty()));
 
   const discard = createDiscardPrompt(dirty, "Discard unsaved changes?");
@@ -302,28 +312,44 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
       </section>
       <Show when={initial.canEditAgent}>
         <section class="agent-edit-fields">
-          <ModelField fieldTrigger models={knownModels()} value={model()} authMode={props.agent.authMode}
-            disabled={modelsLocked()} loading={modelsLoading()} local={!props.agent.gateway} onAccessChanged={retryModels} onChange={setModel} />
-          <Show when={models.error}><p role="alert" class="agent-form-error">Could not load models. <button type="button" onClick={() => void retryModels()}>Retry</button></p></Show>
-          <Show when={model()?.runtime && piOnlyNote(initial.piOnlySettings)}>
-            {(note) => <p class="agent-pi-only-note">{note()}</p>}
-          </Show>
+          <div>
+            <ModelField fieldTrigger models={knownModels()} value={models.error ? undefined : model()} authMode={props.agent.authMode}
+              disabled={modelsLocked()} loading={modelsLoading()} local={!props.agent.gateway} onAccessChanged={retryModels} onChange={setModel} />
+            <Show when={models.error}>
+              <p role="alert" class="agent-model-hint agent-model-danger"><Icon name="circle-alert" aria-hidden="true" />
+                <span>Couldn’t load models. <button type="button" onClick={() => void retryModels()}>Try again</button></span>
+              </p>
+            </Show>
+            <Show when={modelGone()}>
+              <p class="agent-model-hint agent-model-warning"><Icon name="circle-alert" aria-hidden="true" />
+                <span>{agentName()} can’t reply until you pick an available model.</span>
+              </p>
+            </Show>
+            <Show when={model()?.runtime && piOnlyNote(initial.piOnlySettings)}>
+              {(note) => <p class="agent-model-help">{note()}</p>}
+            </Show>
+          </div>
           <div class="agent-form-field">
             <span>Reasoning</span>
             <Select label="Reasoning" value={fields().reasoning ?? ""} options={reasoningChoices}
               disabled={saving()} onChange={(value) => edit("reasoning", reasoningOptions.find(([key]) => key === value)?.[0] || null)} />
           </div>
-          <div class="agent-skill-row">
+          <div class="agent-skill-row agent-fallback-switch" classList={{ "agent-fallback-locked": fallbackLocked() }}>
             <Switch label="Use a fallback model" checked={fallbackOn()}
-              disabled={saving() || (!!model()?.runtime && !fallbackOn())} onChange={setFallbackOn} />
-            <span>Use a fallback model</span>
+              disabled={saving() || fallbackLocked()} onChange={setFallbackOn} />
+            <div>Use a fallback model
+              <Show when={fallbackLocked()}><p class="agent-model-help">Not available with a local CLI model.</p></Show>
+              <Show when={model()?.runtime && fallbackMissing()}>{fallbackHint()}</Show>
+            </div>
           </div>
           <Show when={fallbackOn() && !model()?.runtime}>
             <div>
-              <ModelField fieldTrigger fallback label="Fallback model" models={knownModels()} value={fallback()} authMode={props.agent.authMode}
+              <ModelField fieldTrigger fallback invalid={fallbackMissing()} label="Fallback model" models={knownModels()} value={models.error ? undefined : fallback()} authMode={props.agent.authMode}
                 disabled={modelsLocked()} loading={modelsLoading()} local={!props.agent.gateway} onAccessChanged={retryModels}
                 onChange={setFallback} />
-              <p>Used when the main model fails, for example during an outage or a rate limit.</p>
+              <Show when={fallbackMissing()} fallback={
+                <p class="agent-model-help">Used when the main model fails, for example during an outage or a rate limit.</p>
+              }>{fallbackHint()}</Show>
             </div>
           </Show>
           <label class="agent-form-field">Instructions<textarea rows={5} class="agent-system-prompt" placeholder="Give the agent instructions."

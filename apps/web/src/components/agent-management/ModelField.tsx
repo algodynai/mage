@@ -33,7 +33,11 @@ export function ModelField(props: {
 }) {
   const index = createMemo(() => new Map(props.models.map((model) => [modelKey(model), model])));
   const selected = createMemo(() => props.value && resolveModelChoice(props.models, props.value, props.authMode));
-  return <ManagedModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={selected()} unavailable={props.value} disabled={props.disabled === true}
+  const unavailable = () => props.value && {
+    ...props.value,
+    credentialType: !props.fallback && props.authMode === "api_key" ? "api_key" as const : undefined,
+  };
+  return <ManagedModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={selected()} unavailable={unavailable()} disabled={props.disabled === true}
     loading={props.loading} loadError={props.loadError} fallback={props.fallback} fieldTrigger={props.fieldTrigger} inlineSummary={props.inlineSummary}
     defaultKey={props.defaultModel && modelKey(props.defaultModel)} local={props.local} onAccessChanged={props.onAccessChanged}
     onSelect={(key) => { const model = index().get(key); if (model) props.onChange(modelChoiceOf(model)); }} />;

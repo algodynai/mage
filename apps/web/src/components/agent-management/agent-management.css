@@ -258,3 +258,18 @@
   .ui-confirm-backdrop:has(> .agent-discard-dialog) { align-items: flex-end; padding: 0; }
   .ui-confirm-dialog.agent-discard-dialog { border-radius: 14px 14px 0 0; }
 }
+
+.agent-settings-content :is(.agent-model-help, .agent-model-hint) {
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+  font: 400 13px/18px var(--font);
+}
+.agent-model-hint { display: flex; align-items: baseline; gap: 6px; }
+.agent-model-hint svg { flex: none; width: 14px; height: 14px; align-self: flex-start; margin-block-start: 2px; }
+.agent-settings-content .agent-model-danger { color: var(--danger); }
+.agent-settings-content .agent-model-warning { color: var(--warning); }
+.agent-model-hint button { padding: 0; border: 0; background: transparent; color: inherit; text-decoration: underline; }
+.agent-fallback-switch { align-items: flex-start; }
+.agent-fallback-locked .ui-switch:disabled { opacity: .45; }
+.agent-settings-content .agent-fallback-switch .agent-model-help { margin-block-start: 2px; }
+.agent-settings-content .search-picker-trigger .model-picker-name small.model-picker-warning { color: var(--warning); }

@@ -374,7 +374,7 @@ it.each([
   ["/admin", undefined, "/settings/general", "General"],
   ["/admin/extensions", undefined, "/settings/extensions", "Extensions"],
   ["/admin/mcp-servers", undefined, "/settings/mcp-servers", "MCP servers"],
-  ["/admin/skills", undefined, "/settings/skills", "Skills"],
+  ["/admin/skills", undefined, "/settings/skills", "Skills on this computer"],
   ["/admin/quota", undefined, "/settings/quota", "Quota"],
   ["/admin/users", "admin", "/settings/admin/users", "User access"],
   ["/admin/users", "superadmin", "/settings/admin/users", "User access"],

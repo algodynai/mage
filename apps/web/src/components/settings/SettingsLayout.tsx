@@ -1,13 +1,14 @@
 import { Show, createUniqueId, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { Icon, type IconName } from "../ui/Icon";
 import "./settings.css";
 
 /** A titled block of a Settings page: heading with an optional count and one control on the right, a help line, then its rows. */
-export function SettingsSection(props: { title: string; count?: number; right?: JSX.Element; help?: JSX.Element; children?: JSX.Element }) {
+export function SettingsSection(props: { title: string; heading?: "h2" | "h3"; count?: number; right?: JSX.Element; help?: JSX.Element; children?: JSX.Element }) {
   const id = createUniqueId();
   return <section class="settings-section" aria-labelledby={id}>
     <div class="settings-section-head">
-      <h2><span id={id}>{props.title}</span><Show when={props.count !== undefined}><span class="settings-count">{props.count}</span></Show></h2>
+      <Dynamic component={props.heading ?? "h2"} class="settings-section-title"><span id={id}>{props.title}</span><Show when={props.count !== undefined}><span class="settings-count">{props.count}</span></Show></Dynamic>
       <Show when={props.right}><div class="settings-section-right">{props.right}</div></Show>
     </div>
     <Show when={props.help}><p class="settings-section-help">{props.help}</p></Show>
@@ -61,6 +62,8 @@ export function ListRow(props: {
   name: JSX.Element;
   label?: string;
   version?: string;
+  nameAside?: JSX.Element;
+  tileless?: boolean;
   description?: JSX.Element;
   meta?: JSX.Element;
   logo?: string;
@@ -76,15 +79,16 @@ export function ListRow(props: {
 }) {
   const description = () => <Show when={props.description}><div class="list-row-description">{props.description}</div></Show>;
   const meta = () => <Show when={props.meta}><div class="list-row-meta">{props.meta}</div></Show>;
-  return <li class="list-row" aria-label={props.label} classList={{ "list-row--dimmed": props.dimmed }}>
-    <Show when={props.tile} fallback={
+  return <li class="list-row" aria-label={props.label} classList={{ "list-row--dimmed": props.dimmed, "list-row--tileless": props.tileless }}>
+    <Show when={!props.tileless}><Show when={props.tile} fallback={
       <span class="list-row-tile">
         <Show when={props.logo}>{(logo) => <img src={logo()} alt="" />}</Show>
         <Show when={props.icon}>{(icon) => <Icon name={icon()} aria-hidden="true" />}</Show>
       </span>
-    }>{(tile) => <span class="list-row-custom-tile">{tile()}</span>}</Show>
+    }>{(tile) => <span class="list-row-custom-tile">{tile()}</span>}</Show></Show>
     <div class="list-row-name">
       <span class="list-row-name-text">{props.name}</span>
+      {props.nameAside}
       <Show when={props.version}><span class="list-row-version">{props.version}</span></Show>
     </div>
     {props.metaFirst ? <>{meta()}{description()}</> : <>{description()}{meta()}</>}

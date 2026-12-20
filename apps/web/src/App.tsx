@@ -92,6 +92,7 @@ const LazyAdminQuotaPage = lazy(() => import("./pages/admin/Quota"));
 const LazyAgentManagementPage = lazy(() => import("./pages/admin/AgentManagement"));
 const LazySubagentsPage = lazy(() => import("./pages/Subagents"));
 const LazyAdminSkillsPage = lazy(() => import("./pages/admin/Skills"));
+const LazyLocalSkillsPage = lazy(() => import("./pages/LocalSkills"));
 
 function Layout(props: { children?: JSX.Element }) {
   const location = useLocation();
@@ -360,7 +361,7 @@ export default function App() {
           <Route path="/local-clis" component={() => <ConfigurationRoute page="local-clis" component={LocalClis} />} />
           <Route path="/extensions/:tab?" component={() => <ConfigurationRoute page="extensions" component={LazyAdminExtensionsPage} />} />
           <Route path="/mcp-servers/:tab?" component={() => <ConfigurationRoute page="mcp-servers" component={LazyAdminMcpServersPage} />} />
-          <Route path="/skills" component={() => <ConfigurationRoute page="skills" component={LazyAdminSkillsPage} />} />
+          <Route path="/skills" component={() => <ConfigurationRoute page="skills" component={LazyLocalSkillsPage} />} />
           <Route path="/subagents" component={() => <ConfigurationRoute page="subagents" component={LazySubagentsPage} />} />
           <Route path="/quota" component={() => <ConfigurationRoute page="quota" component={LazyAdminQuotaPage} />} />
           <Route path="/admin/users" component={() => <AdministrationRoute page="users" component={LazyAdminUsersPage} />} />

@@ -56,7 +56,7 @@ function accountType(model: Model) {
   return `${model.provider === "anthropic" ? "Claude" : providerBrand(model.provider)} subscription`;
 }
 
-function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; isDefault?: boolean }) {
+function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; isDefault?: boolean; hideReady?: boolean }) {
   return <>
     <Show when={props.fieldTrigger} fallback={<Show when={props.tab}>{(tab) => <ModelSourceIcon source={tab()} image={props.icon} />}</Show>}>
       <Icon name="cpu" aria-hidden="true" />
@@ -68,7 +68,7 @@ function ModelSummary(props: { name: string; detail?: string; tab?: string; icon
       <Show when={props.detail}><small>{props.detail}</small></Show>
     </span>
     <Show when={!props.fieldTrigger && props.model?.free}><span class="model-picker-tag">Free</span></Show>
-    <Show when={!props.fieldTrigger && props.model?.ready}><span class="model-picker-ready" role="img" aria-label="Ready" title="Ready" /></Show>
+    <Show when={!props.hideReady && !props.fieldTrigger && props.model?.ready}><span class="model-picker-ready" role="img" aria-label="Ready" title="Ready" /></Show>
   </>;
 }
 
@@ -89,8 +89,10 @@ export function ModelPicker(props: {
   disabled: boolean;
   /** The model list is still being read. Until then, a saved model cannot be named. */
   loading?: boolean;
+  loadError?: boolean;
   fallback?: boolean;
   fieldTrigger?: boolean;
+  inlineSummary?: boolean;
   /** The key of the gateway's default row. When set, that row carries a "Default" tag, in the list and in the trigger. */
   defaultKey?: string;
   access?: AccessActions;
@@ -151,6 +153,12 @@ export function ModelPicker(props: {
     if (model && current) return `${current === "keys" ? providerBrand(model.provider) : label(current)} · ${accountType(model)}`;
     const saved = unavailableTab();
     return saved ? `${saved === "owned" ? configuredPlatformName() : saved === "cli" ? labels.cli : label(saved)} · Unavailable` : "Source not set";
+  };
+  const summaryDetail = () => {
+    const model = props.selected;
+    const current = selectedTab();
+    if (props.inlineSummary && model && current) return current === "keys" ? providerBrand(model.provider) : label(current);
+    return selectedDetail();
   };
   const name = () => props.selected ? displayName(props.selected) : props.unavailable?.model;
   const summaryTab = (): string | undefined => selectedTab() ?? (unavailableTab() === "owned" ? "keys" : unavailableTab());
@@ -224,13 +232,14 @@ export function ModelPicker(props: {
 
   // While the list loads, a saved model has no name or source yet: show the wait, not the raw id.
   const waiting = () => props.loading === true && !props.selected;
-  return <SearchPicker label={props.label ?? "Model"} invalid={props.invalid} describedBy={props.describedBy} searchLabel="Search models" placeholder="Select a model" disabled={props.disabled || waiting()}
+  return <SearchPicker label={props.label ?? "Model"} invalid={props.invalid} describedBy={props.describedBy} searchLabel="Search models" placeholder="Select a model" disabled={props.disabled || props.loadError || waiting()}
     selected={props.selected && modelKey(props.selected)}
-    selectionLabel={waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
-    summary={waiting() ? <Loading class="model-picker-loading" label="Loading models" announce={false} />
-      : name() ? <ModelSummary name={name()!} detail={selectedDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger}
+    selectionLabel={props.loadError ? "Couldn’t load models" : waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
+    summary={props.loadError ? <><Icon name="circle-alert" aria-hidden="true" /><span>Couldn’t load models</span></>
+      : waiting() ? <Loading class="model-picker-loading" label="Loading models" announce={false} />
+      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger} hideReady={props.inlineSummary}
         isDefault={props.defaultKey !== undefined && !!props.selected && modelKey(props.selected) === props.defaultKey} />
-        : props.fieldTrigger ? <><Icon name="cpu" aria-hidden="true" /><span class="search-picker-muted">Select a model</span></> : undefined}
+      : props.fieldTrigger ? <><Icon name="cpu" aria-hidden="true" /><span class="search-picker-muted">Select a model</span></> : undefined}
     onOpen={openTab} onSelect={props.onSelect} panel={{ minWidth: props.preferBelow ? 0 : 380, preferBelow: props.preferBelow, class: "model-picker-panel", layout: renderPanel }}
     groups={(query) => {
       const tokens = normalize(query).split(" ").filter(Boolean);

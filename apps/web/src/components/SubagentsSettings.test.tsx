@@ -23,12 +23,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(data: SubagentsSettingsData, write: (url: URL, init: RequestInit) => Response | Promise<Response>, models: object[] = [], read = () => Promise.resolve(Response.json(data))) {
+function open(data: SubagentsSettingsData, write: (url: URL, init: RequestInit) => Response | Promise<Response>, models: object[] = [], read = () => Promise.resolve(Response.json(data)), readModels = () => Response.json({ models })) {
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     const url = new URL(input, location.origin);
     if (init?.method && init.method !== "GET") return write(url, init);
     if (url.pathname === base) return read();
-    return Response.json({ models });
+    return readModels();
   });
   dispose = render(() => <SubagentsSettings place="this computer" />, document.body);
 }
@@ -42,10 +42,11 @@ it("shows the built-in catalog and rolls back a failed save without blocking the
   });
   const control = await findByRole(document.body, "switch", { name: "Built-in models" });
   expect(await findByText(document.body, "Claude Haiku")).toBeTruthy();
-  expect(await findByText(document.body, "No profiles yet")).toBeTruthy();
+  expect(await findByText(document.body, "No profiles yet. Add one, like a careful reviewer on Codex.")).toBeTruthy();
   fireEvent.click(control);
   expect(control.getAttribute("aria-checked")).toBe("false");
-  expect(getByRole(document.body, "status").textContent).toContain("Agents have no target to pick.");
+  expect(getByRole(document.body, "note").textContent).toBe("Agents have nothing to hand work to. Add a profile or turn built-in models on.");
+  expect(queryByText(document.body, "Off. Agents see only your profiles.")).toBeNull();
   expect(getByRole<HTMLButtonElement>(document.body, "button", { name: "Add profile" }).disabled).toBe(false);
   pending.resolve(Response.json({ error: "fixture failure" }, { status: 500 }));
   expect(await findByText(document.body, "Couldn't save. Try again.")).toBeTruthy();
@@ -53,16 +54,28 @@ it("shows the built-in catalog and rolls back a failed save without blocking the
   expect(writes).toEqual([{ path: base + "/builtin-models", method: "PUT", body: { enabled: false } }]);
 });
 
-it("shows handwritten profiles and their unavailable CLI without showing the built-in catalog when disabled", async () => {
+it("shows handwritten profiles and their unavailable CLI alongside the built-in catalog when disabled", async () => {
   open({ ...initial, builtinModels: false, profiles: [{ name: "reviewer", cli: "claude",
     description: "Careful review.", model: "opus", reasoning: "high", type: "legacy-review" }] }, () => Response.json({}));
   expect(await findByRole(document.body, "button", { name: "reviewer" })).toBeTruthy();
   expect(await findByText(document.body, "Careful review.")).toBeTruthy();
   expect(await findByText(document.body, "High reasoning")).toBeTruthy();
-  expect(await findByText(document.body, "Claude Code isn't installed on this computer. Runs with this profile fail.")).toBeTruthy();
+  expect(await findByText(document.body, "Claude Code isn’t installed on this computer. Runs with this profile fail.")).toBeTruthy();
   expect(await findByText(document.body, "Off. Agents see only your profiles.")).toBeTruthy();
-  expect(queryByText(document.body, "Claude Haiku")).toBeNull();
+  expect(within(getByRole(document.body, "table", { name: "Built-in models" })).getByRole("cell", { name: "Claude Haiku" })).toBeTruthy();
   expect(queryByText(document.body, "legacy-review")).toBeNull();
+});
+
+it("shows CLI model IDs as code and CLI defaults and API-key names as text", async () => {
+  open({ ...initial, profiles: [
+    { name: "worker", cli: "codex", model: "terra" },
+    { name: "reviewer", cli: "codex" },
+    { name: "quick", runtime: "pi-sdk", provider: "anthropic", model: "haiku" },
+  ] }, () => Response.json({}), [{ provider: "anthropic", model: "haiku", name: "Claude Haiku 5.5", source: "environment" }]);
+  const profiles = within(await findByRole(document.body, "region", { name: "Profiles" }));
+  expect(profiles.getByRole("code").textContent).toBe("terra");
+  expect(profiles.getByText("CLI default")).toBeTruthy();
+  expect(await profiles.findByText("Claude Haiku 5.5")).toBeTruthy();
 });
 
 it("validates the profile form before saving a gateway model to Pi SDK", async () => {
@@ -78,6 +91,7 @@ it("validates the profile form before saving a gateway model to Pi SDK", async (
   fireEvent.click(await findByRole(document.body, "button", { name: "Add profile" }));
   const dialog = within(await findByRole(document.body, "dialog", { name: "Add profile" }));
   const name = dialog.getByLabelText("Name");
+  await waitFor(() => expect(document.activeElement).toBe(name));
   const submit = dialog.getByRole("button", { name: "Add profile" });
   fireEvent.click(submit);
   expect(dialog.getByText("Give the profile a name.")).toBeTruthy();
@@ -123,23 +137,24 @@ it("preselects a saved CLI model and asks before removing the profile", async ()
   fireEvent.click(getByRole(document.body, "button", { name: "Actions for reviewer" }));
   fireEvent.click(getByRole(document.body, "menuitem", { name: "Remove" }));
   const confirm = within(await findByRole(document.body, "alertdialog", { name: "Remove reviewer?" }));
+  expect(confirm.getByText("Agents that call it get an error until you add it again.")).toBeTruthy();
   expect(writes).toEqual([]);
   fireEvent.click(confirm.getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(writes).toEqual([`DELETE ${base}/profiles?name=reviewer`]));
-  await findByText(document.body, "No profiles yet");
+  await findByText(document.body, "No profiles yet. Add one, like a careful reviewer on Codex.");
 });
 
 it.each([
-  ["Claude Code", "Claude Sonnet", { name: "delegate", cli: "claude", model: "sonnet" }],
-  ["Pi CLI", "Pi Small", { name: "delegate", cli: "pi", model: "small" }],
-  ["Codex CLI", "Default", { name: "delegate", cli: "codex" }],
-] as const)("saves the %s Device choice in its profile format", async (tab, model, expected) => {
+  ["Claude Code", "Claude Sonnet", "Runs Claude Code on this computer, with its own login.", { name: "delegate", cli: "claude", model: "sonnet" }],
+  ["Pi CLI", "Pi Small", "Runs Pi CLI on this computer, with its own login.", { name: "delegate", cli: "pi", model: "small" }],
+  ["Codex CLI", "Default", "Runs the Codex CLI on this computer, with its own login.", { name: "delegate", cli: "codex" }],
+] as const)("saves the %s Device choice in its profile format", async (tab, model, hint, expected) => {
   const write = vi.fn((_url: URL, _init: RequestInit) => Response.json({ ok: true }));
   open(initial, write, [
     { provider: "anthropic", model: "haiku", name: "Claude Haiku", source: "environment" },
     { provider: "claude-code", runtime: "claude-code", model: "sonnet", name: "Claude Sonnet", source: "claude-code" },
     { provider: "pi-cli", runtime: "pi-cli", model: "small", name: "Pi Small", source: "pi" },
-    { provider: "codex", runtime: "codex", model: "default", name: "Default", source: "codex" },
+    { provider: "codex", runtime: "codex", model: "default", name: "Default", source: "codex", ready: true },
   ]);
   fireEvent.click(await findByRole(document.body, "button", { name: "Add profile" }));
   const dialog = within(await findByRole(document.body, "dialog", { name: "Add profile" }));
@@ -149,7 +164,9 @@ it.each([
   expect(device.getAllByRole("tab").map((item) => item.getAttribute("aria-label"))).toEqual(["Pi CLI", "Codex CLI", "Claude Code"]);
   fireEvent.click(device.getByRole("tab", { name: tab }));
   fireEvent.click(dialog.getByRole("option", { name: new RegExp(`^${model}`) }));
-  expect(dialog.getByText(`Runs ${tab} on this computer, with its own login.`)).toBeTruthy();
+  expect(dialog.getByText(hint)).toBeTruthy();
+  const picker = dialog.getByRole("button", { name: new RegExp(`^Model: ${model}, ${tab}`) });
+  expect(within(picker).queryByRole("img", { name: "Ready" })).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "Add profile" }));
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   expect(JSON.parse(String(write.mock.calls[0][1].body))).toEqual({ profile: expected });
@@ -177,7 +194,7 @@ it.each([
   fireEvent.click(dialog.getByRole("option", { name: /^Example Model/ }));
   fireEvent.click(dialog.getByRole("button", { name: "Add profile" }));
   await waitFor(() => expect(writes).toEqual([{ profile: { name: "scout", cli, model } }]));
-  expect(await findByText(document.body, `${tab} isn't installed on this computer. Runs with this profile fail.`)).toBeTruthy();
+  expect(await findByText(document.body, `${tab} isn’t installed on this computer. Runs with this profile fail.`)).toBeTruthy();
 });
 
 it("keeps the saved switch value when a pending profile refresh returns older settings", async () => {
@@ -197,6 +214,24 @@ it("keeps the saved switch value when a pending profile refresh returns older se
   fireEvent.click(control);
   await waitFor(() => expect(saved).toBe(false));
   followup.resolve(Response.json(initial));
-  await findByText(document.body, "No profiles yet");
+  await findByText(document.body, "No profiles yet. Add one, like a careful reviewer on Codex.");
   expect(control.getAttribute("aria-checked")).toBe("false");
+});
+
+it("retries a failed model catalog in the edit dialog", async () => {
+  const data = { ...initial, profiles: [{ name: "worker", cli: "codex" as const, model: "terra" }] };
+  let reads = 0;
+  open(data, () => new Response(null, { status: 500 }), [], undefined, () => {
+    if (++reads === 1) return new Response(null, { status: 503 });
+    return Response.json({ models: [{ provider: "codex", runtime: "codex", model: "terra", name: "GPT Terra", source: "codex" }] });
+  });
+  fireEvent.click(await findByRole(document.body, "button", { name: "worker" }));
+  const dialog = within(await findByRole(document.body, "dialog", { name: "Edit profile" }));
+  const unavailable = await dialog.findByRole<HTMLButtonElement>("button", { name: "Model: Couldn’t load models" });
+  expect(unavailable.disabled).toBe(true);
+  expect(dialog.getByRole("alert").textContent).toContain("Couldn’t load models.");
+  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  const picker = await dialog.findByRole<HTMLButtonElement>("button", { name: /^Model: GPT Terra, Codex CLI/ });
+  expect(picker.disabled).toBe(false);
+  expect(reads).toBe(2);
 });

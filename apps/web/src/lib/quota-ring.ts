@@ -31,13 +31,13 @@ export type QuotaRingModel = {
   updated: string;
 };
 
-const PROVIDER_NAMES: Record<string, string> = { anthropic: "Claude", "openai-codex": "ChatGPT", "opencode-go": "OpenCode Go", grok: "Grok", antigravity: "Antigravity" };
+export const PROVIDER_NAMES: Record<string, string> = { anthropic: "Claude", "openai-codex": "ChatGPT", "opencode-go": "OpenCode Go", grok: "Grok", antigravity: "Antigravity" };
 const PROVIDER_ORDER = Object.keys(PROVIDER_NAMES);
 /**
  * Providers whose logins are model groups of one subscription, not separate accounts:
  * the rail shows one ring for all of them (see `quotaRings`).
  */
-const GROUPED_PROVIDERS = new Set(["antigravity"]);
+export const GROUPED_PROVIDERS = new Set(["antigravity"]);
 /** CLI-login providers: signing in again happens in the CLI, not in Settings. */
 const PROVIDER_ERROR_TEXT: Record<string, Record<string, string>> = {
   grok: { token_error: "Grok sign-in expired. Run `grok login` on this machine to see usage." },
@@ -57,7 +57,7 @@ export const shownPercent = (usedPercent: number, display: QuotaDisplay) =>
   Math.max(0, Math.min(100, Math.round(display === "left" ? 100 - usedPercent : usedPercent)));
 /** Tones always follow the share used, so little left still reads as critical. */
 export const toneFor = (percent: number): QuotaTone => (percent >= 90 ? "crit" : percent >= 75 ? "warn" : "calm");
-const atLimit = (window: QuotaWindow | null) => !!window && (window.usedPercent >= 100 || window.status === "rejected" || window.status === "limited");
+export const atLimit = (window: QuotaWindow | null) => !!window && (window.usedPercent >= 100 || window.status === "rejected" || window.status === "limited");
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Fixed rail order: provider (Claude, ChatGPT, then others), then account. */

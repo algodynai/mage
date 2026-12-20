@@ -10,7 +10,7 @@ export function EmptyState(props: {
   details?: JSX.Element;
   tone?: "danger";
   children?: JSX.Element;
-  action?: { label: string; icon?: IconName } & ({ onClick: () => void; solid?: boolean; disabled?: boolean } | { href: string });
+  action?: { label: string; icon?: IconName } & ({ onClick: () => void; solid?: boolean; size?: "sm" | "md"; disabled?: boolean } | { href: string });
 }) {
   return <div class="ui-empty-state">
     <Show when={props.icon}>{(icon) => <span class="ui-empty-state-tile" classList={{ "ui-empty-state-tile--danger": props.tone === "danger" }}><Icon name={icon()} aria-hidden="true" /></span>}</Show>
@@ -27,7 +27,7 @@ export function EmptyState(props: {
         return "onClick" in action ? action : undefined;
       };
       return <Show when={link()} fallback={<Show when={button()}>{(action) =>
-        <Button variant={action().solid ? "primary" : "secondary"} size={action().solid ? "md" : undefined}
+        <Button variant={action().solid ? "primary" : "secondary"} size={action().size ?? (action().solid ? "md" : undefined)}
           icon={action().icon} disabled={action().disabled} onClick={() => action().onClick()}>{action().label}</Button>
       }</Show>}>
         {(action) => <ButtonLink href={action().href} icon={action().icon}>{action().label}</ButtonLink>}

@@ -1,0 +1,25 @@
+.ui-progress {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--field);
+}
+
+.ui-progress__fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-muted);
+}
+
+.ui-progress[data-tone="warning"] .ui-progress__fill { background: var(--warning); }
+.ui-progress[data-tone="critical"] .ui-progress__fill { background: var(--danger); }
+
+.ui-progress__marker {
+  position: absolute;
+  inset-block: -4px;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--surface);
+}

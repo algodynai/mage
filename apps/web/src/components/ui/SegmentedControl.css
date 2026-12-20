@@ -1,0 +1,27 @@
+.ui-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: var(--field);
+}
+
+.ui-segmented button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 13px/18px var(--font);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms;
+}
+
+.ui-segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: var(--hover); color: var(--ink); }
+.ui-segmented button[aria-checked="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--elev-1); }
+.ui-segmented button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ui-segmented button:disabled { opacity: 0.5; cursor: default; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-segmented button { transition: none; }
+}

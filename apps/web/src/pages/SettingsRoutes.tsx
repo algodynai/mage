@@ -15,7 +15,7 @@ export function SettingsIndexRoute() {
   const phone = useIsPhone();
   return <Show when={phone()} fallback={<Navigate href="/settings/general" />}>
     <div class="settings-list-page">
-      <SettingsSidebar collapsed={() => false} isCurrentSection />
+      <SettingsSidebar collapsed={() => false} isCurrentSection list />
     </div>
   </Show>;
 }

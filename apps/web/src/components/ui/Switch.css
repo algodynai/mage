@@ -11,6 +11,8 @@
   cursor: pointer;
 }
 .ui-switch[aria-checked="true"] { background: var(--ink); }
+.ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 22%, transparent); }
+.ui-switch[aria-checked="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 85%, var(--surface)); }
 .ui-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ui-switch:disabled { opacity: 0.5; cursor: default; }
 .ui-switch > span {

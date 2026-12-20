@@ -1,0 +1,16 @@
+.ui-team-tile {
+  --team-tint: 1;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  color: oklch(0.32 calc(0.06 * var(--team-tint)) var(--team-hue, 0));
+  background: oklch(0.91 calc(0.035 * var(--team-tint)) var(--team-hue, 0));
+}
+
+[data-theme="dark"] .ui-team-tile {
+  color: oklch(0.9 calc(0.04 * var(--team-tint)) var(--team-hue, 0));
+  background: oklch(0.34 calc(0.05 * var(--team-tint)) var(--team-hue, 0));
+}
+
+.ui-team-tile[data-tone="gray"] { --team-tint: 0; }
+.ui-team-tile svg { width: var(--team-glyph); height: var(--team-glyph); }

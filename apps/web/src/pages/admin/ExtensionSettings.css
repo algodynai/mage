@@ -3,14 +3,6 @@
   background: var(--canvas);
 }
 
-.settings-frame:has(> .extension-settings-page) > .settings-frame-head {
-  max-width: 760px;
-  margin-inline: auto;
-  padding: 36px 40px 0;
-}
-
-.settings-frame-head + .extension-settings-page { padding-top: 4px; }
-
 .extension-settings-page .admin-page-header {
   margin-bottom: 20px;
 }

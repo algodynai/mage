@@ -229,17 +229,6 @@
 .subagent-remove-dialog .ui-confirm-actions .ui-button { min-height: 36px; padding: 0 14px; font-size: 14px; }
 
 @media (max-width: 768px) {
-  .settings-frame > .settings-frame-head.settings-frame-head--subagents:has(.settings-scope) {
-    display: flex;
-    flex-direction: row-reverse;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding-top: 0;
-  }
-  .settings-frame-head--subagents:has(.settings-scope) :is(.settings-back, .settings-scope) { margin: 0 0 4px; }
-  .settings-frame-head--subagents .settings-scope { min-width: 0; overflow-wrap: anywhere; }
-  .settings-frame-head--subagents .settings-back { flex: none; }
   .settings-frame-head + .account-page.subagents-page { padding-top: 0; }
   .subagents-profile { align-items: start; }
   .subagents-profile-menu-trigger { position: relative; }

@@ -1,0 +1,35 @@
+.ui-page-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin: 0 0 20px;
+}
+
+.ui-page-header-text { flex: 1; min-width: 0; }
+
+.ui-page-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font: 600 24px/30px var(--font);
+  letter-spacing: -0.01em;
+}
+
+.ui-page-header-lead {
+  max-width: 58ch;
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+  font: 400 14px/20px var(--font);
+}
+
+.ui-page-header-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+
+/* On a phone the lead spans the full width under the title, and the actions sit beside the title. */
+@media (max-width: 768px) {
+  .ui-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .ui-page-header-text { display: contents; }
+  .ui-page-header h1 { font-size: 22px; line-height: 28px; }
+  .ui-page-header-lead { grid-column: 1 / -1; max-width: none; margin: 0; }
+  .ui-page-header-actions { grid-row: 1; grid-column: 2; align-self: start; }
+}

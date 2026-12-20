@@ -131,6 +131,8 @@ export function SidebarItem(props: Omit<RowProps, "href"> & {
   icon?: IconName;
   avatar?: JSX.Element;
   count?: number;
+  /** An icon at the far end of the row. A list page (the phone Settings list) shows a chevron; desktop rows show none. */
+  trailing?: IconName;
   onSelect?: () => void;
 }) {
   const content = () => <>
@@ -138,6 +140,7 @@ export function SidebarItem(props: Omit<RowProps, "href"> & {
     {props.avatar}
     <span class="sidebar-item-label">{props.children}</span>
     <SidebarCount count={props.count} />
+    <Show when={props.trailing}>{(icon) => <Icon name={icon()} class="sidebar-item-trailing" aria-hidden="true" />}</Show>
   </>;
   return <li>
     <Show when={!props.disabled && props.href} fallback={<span class="sidebar-item sidebar-item-static" aria-disabled={props.disabled || undefined}>{content()}</span>}>{(href) =>

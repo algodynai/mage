@@ -10,6 +10,24 @@
 .ui-empty-state + .settings-section { margin-top: 40px; }
 
 /* Member / teamless list rows */
+.teamless-avatar,
+.team-detail__avatar {
+  background: oklch(0.91 0.035 var(--avatar-hue, 260));
+  color: oklch(0.32 0.06 var(--avatar-hue, 260));
+}
+[data-theme="dark"] .teamless-avatar,
+[data-theme="dark"] .team-detail__avatar {
+  background: oklch(0.34 0.05 var(--avatar-hue, 260));
+  color: oklch(0.9 0.04 var(--avatar-hue, 260));
+}
+.teamless-avatar > span,
+.team-detail__avatar > span {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .teamless-avatar {
   width: 32px;
   height: 32px;
@@ -18,8 +36,6 @@
   justify-content: center;
   overflow: hidden;
   border-radius: 50%;
-  background: var(--field);
-  color: var(--ink-muted);
   font: 600 12px/1 var(--font);
 }
 .teamless-avatar img { width: 100%; height: 100%; object-fit: cover; }
@@ -316,8 +332,6 @@
   justify-content: center;
   overflow: hidden;
   border-radius: 50%;
-  background: var(--field);
-  color: var(--ink-muted);
   font: 600 10px/1 var(--font);
 }
 .team-detail__avatar img { width: 100%; height: 100%; object-fit: cover; }

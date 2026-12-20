@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ErrorBoundary } from "solid-js";
+import { ErrorBoundary, Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { within } from "@testing-library/dom";
 import type { Team } from "../api/teams";
@@ -295,6 +295,7 @@ describe("team organization", () => {
     remove.click();
     const confirm = () => container.querySelector<HTMLElement>('[role="alertdialog"]');
     expect(confirm()?.textContent).toContain("If you remove Sales from this team, Sales has no team. Only a superadmin can assign Sales to a team again.");
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(removeForkFromTeam).not.toHaveBeenCalled();
     button(confirm()!, "Remove")!.click();
     await vi.waitFor(() => expect(removeForkFromTeam).toHaveBeenCalledWith("sales", team.id, undefined));
@@ -350,6 +351,7 @@ describe("team organization", () => {
     button(dialog(), "Cancel")!.click();
     const confirm = () => container.querySelector<HTMLElement>('[role="alertdialog"]');
     expect(confirm()?.textContent).toContain("unsaved changes");
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
     button(confirm()!, "Cancel")!.click();
     expect(confirm()).toBeNull();
     expect(dialog()).not.toBeNull();
@@ -526,11 +528,13 @@ describe("teams page states and show rules", () => {
     expect(within(engineering).getByRole("menuitem", { name: "Delete team" })).toBeTruthy();
   });
 
-  it("renders the shared loading skeleton while teams load", async () => {
+  it("renders the shared loading skeleton while teams load inside the route Suspense boundary", async () => {
     const pending = Promise.withResolvers<Team[]>();
     mocks.fetchTeams.mockReturnValue(pending.promise);
-    renderTeams("superadmin");
+    mocks.useSession.mockReturnValue(() => ({ data: { user: { role: "superadmin" } } }));
+    dispose = render(() => <Suspense fallback={<p>Route loading</p>}><Teams /></Suspense>, container);
     expect(within(container).getByRole("status", { name: "Loading" })).toBeTruthy();
+    expect(container.textContent).not.toContain("Route loading");
     expect(container.textContent).not.toContain("Loading teams…");
     pending.resolve([]);
     await vi.waitFor(() => expect(container.textContent).toContain("No teams yet"));

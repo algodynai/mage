@@ -308,6 +308,13 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+/** Stable avatar hue per user, matching the mockup's tinted person avatars. */
+function avatarHue(seed: string): number {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index++) hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  return hash % 360;
+}
+
 export function TeamDetail(props: {
   gateway?: GatewayName;
   team: Pick<Team, "id" | "name" | "description" | "color" | "icon">;
@@ -483,7 +490,11 @@ export function TeamDetail(props: {
     }
   };
 
+  const confirming = () => removeTarget() !== null || confirmClose();
+
   return (
+    <>
+    <Show when={!confirming()}>
     <div
       class="team-modal-overlay"
       onMouseDown={(event) => {
@@ -560,7 +571,9 @@ export function TeamDetail(props: {
                   <For each={displayedMembers()}>
                     {(member) => (
                       <li class="team-detail__row">
-                        <UserAvatar class="team-detail__avatar" name={member.name} email={member.email} image={member.image} />
+                        <span class="team-detail__avatar" style={{ "--avatar-hue": avatarHue(member.id) }}>
+                          <UserAvatar name={member.name} email={member.email} image={member.image} />
+                        </span>
                         <span class="team-detail__text">
                           <strong>{member.name}</strong>
                           <Show when={member.email}><span>{member.email}</span></Show>
@@ -681,6 +694,8 @@ export function TeamDetail(props: {
           </Show>
         </footer>
       </section>
+    </div>
+    </Show>
       <Show when={removeTarget()}>
         {(target) => (
           <ConfirmDialog
@@ -708,7 +723,7 @@ export function TeamDetail(props: {
           onCancel={() => setConfirmClose(false)}
         />
       </Show>
-    </div>
+    </>
   );
 }
 
@@ -738,7 +753,7 @@ function TeamlessUserRow(props: { gateway?: GatewayName; user: TeamlessUser; tea
   return (
     <ListRow
       stackActions
-      tile={<span class="teamless-avatar"><UserAvatar name={props.user.name} email={props.user.email} image={props.user.image} /></span>}
+      tile={<span class="teamless-avatar" style={{ "--avatar-hue": avatarHue(props.user.id) }}><UserAvatar name={props.user.name} email={props.user.email} image={props.user.image} /></span>}
       name={label()}
       nameAside={<Show when={!props.user.approved}><StatusWord tone="warn" icon="clock">Pending</StatusWord></Show>}
       description={props.user.email && props.user.email !== label() ? props.user.email : undefined}
@@ -827,13 +842,13 @@ export function Teams(props: { gateway?: GatewayName; requester?: Accessor<Reque
     void refetchTeamless();
   };
 
-  const teamsValue = () => teams.error ? undefined : teams();
+  const teamsValue = () => teams.loading || teams.error ? undefined : teams();
   const sortedTeams = createMemo(() =>
     [...(teamsValue() ?? [])].sort((left, right) =>
       left.name.localeCompare(right.name)
     )
   );
-  const teamsLoaded = () => !teams.loading && teamsValue() !== undefined;
+  const teamsLoaded = () => teamsValue() !== undefined;
 
   const closeModal = () => setModalTeam(undefined);
   const onSaved = () => {

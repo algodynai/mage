@@ -1,3 +1,5 @@
+import { RUN_ROUTE_PATTERN } from "./path";
+
 export type SectionId =
   | "chats" | "agents" | "orchestrator"
   | "skills" | "dashboards" | "artifacts" | "settings";
@@ -47,6 +49,7 @@ const owners: Record<string, SectionId> = {
 
 /** The section a path (without base) belongs to. Single source for the rail, sidebar host, gear and top bar. */
 export function sectionForPath(pathname: string): Section {
+  if (RUN_ROUTE_PATTERN.test(pathname)) return { id: "chats", title: titles.chats };
   const segment = pathname.split("/")[1] ?? "";
   const id = Object.hasOwn(owners, segment) ? owners[segment] : "chats";
   return { id, title: titles[id] };

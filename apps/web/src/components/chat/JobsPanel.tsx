@@ -6,12 +6,10 @@ import { ActionMenu } from "../ui/ActionMenu";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Icon } from "../ui/Icon";
 import { Switch } from "../ui/Switch";
-import { formatNextRun, formatRunStart, type createAgentJobs } from "./agent-jobs";
+import { formatNextRun, formatRunStart, runStatuses, type createAgentJobs } from "./agent-jobs";
 import { Button } from "../ui/Button";
 import { NewJobForm } from "./NewJobForm";
 import "./JobsPanel.css";
-
-const runStatuses = { ok: "Done", error: "Failed", interrupted: "Interrupted", running: "Running" };
 
 export function JobsPanel(props: { agentName: string; state: ReturnType<typeof createAgentJobs> }) {
   const actions = props.state.actions;

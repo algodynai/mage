@@ -39,3 +39,12 @@ export function decodeRouteParam(value: string): string {
     return value;
   }
 }
+
+/** Scheduled or webhook run history or detail route, without the deployment base. */
+export const RUN_ROUTE_PATTERN = /^\/agents\/([^/]+)\/(?:schedules|webhooks)\/[^/]+\/runs(?:\/|$)/;
+
+/** Agent addressed by a run route. */
+export function runRouteAgentId(pathname: string): string | undefined {
+  const match = RUN_ROUTE_PATTERN.exec(stripBase(pathname));
+  return match ? decodeRouteParam(match[1]) : undefined;
+}

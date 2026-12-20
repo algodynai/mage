@@ -44,6 +44,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Redrew the Agents roster as compact rows with a page header, skeleton, error (with Retry) and empty states, and made "Make main" and "Pick your main agent" bottom sheets on a phone. The pencil and the "Chat" button are gone: the name opens a new chat. ([ALG-1087](https://linear.app/algodyn/issue/ALG-1087))
 
 - Redrew the Settings sidebar, the phone Settings list and the "← Settings" link, and renamed the "Configuration" group to "This computer". The line above each page that named the computer or gateway is gone. Added shared page pieces (page header, section, setting row, list row, notice, empty state, skeleton, status word, segmented control, team tile) for the Settings page redraws. ([ALG-1071](https://linear.app/algodyn/issue/ALG-1071))
+- Scheduled job history opens in Chats and shows compact run rows, the job schedule, and Run now for eligible viewers. ([ALG-1095](https://linear.app/algodyn/issue/ALG-1095))
 
 - Rooms use the shared Activity trace in conversations and run panels, with live step labels, Simple mode, and reply times. ([ALG-1055](https://linear.app/algodyn/issue/ALG-1055))
 

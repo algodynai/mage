@@ -315,6 +315,67 @@ it("shows live activity before an assistant message is saved and updates it on e
   expect(mocks.window).toHaveBeenCalledTimes(3);
 });
 
+it("follows a scheduler job's Natural conversation through completion", async () => {
+  vi.useFakeTimers();
+  const key = "job:job/b:1791187200000";
+  const active = (activity: string) => ({
+    ...windowFor(undefined, "job"),
+    items: [input],
+    live: { text: "", reasoning: [], toolCalls: [], activity },
+  });
+  mocks.trace.mockResolvedValueOnce(trace(running({ sessionId: "scheduler:job/b:temporary" }), []))
+    .mockResolvedValueOnce(trace(running({ sessionId: "scheduler:job/b:temporary" }), []))
+    .mockResolvedValue(trace({ sessionId: key }, []));
+  mocks.window.mockResolvedValueOnce(active("Reading the bank statement"))
+    .mockResolvedValueOnce(active("Reconciling the ledger"))
+    .mockResolvedValue(windowFor("done", "job"));
+  mocks.detail.mockResolvedValue({ ...answer, reasoning: [], toolCalls: [] });
+
+  show(JOB_URL);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getByText(root, "Running")).toBeTruthy();
+  expect(getByText(root, /Reading the bank statement/)).toBeTruthy();
+  expect(mocks.window).toHaveBeenLastCalledWith("agent/a", key, {}, expect.any(Number), expect.any(AbortSignal));
+
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(queryByText(root, /Reconciling the ledger/)).toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(getByText(root, /Reconciling the ledger/)).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, "Done")).toBeTruthy();
+  expect(getByText(root, "Run answer")).toBeTruthy();
+  expect(mocks.detail).toHaveBeenLastCalledWith("agent/a", key, "m_2", expect.any(AbortSignal));
+
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(mocks.trace).toHaveBeenCalledTimes(3);
+  expect(mocks.window).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  { surface: "job", url: JOB_URL, traceReads: 2 },
+  { surface: "webhook", url: "/chat/agent%2Fa?run=webhook%3Abank%3A1", traceReads: 0 },
+] as const)("stops $surface polling when the running page closes", async ({ surface, url, traceReads }) => {
+  vi.useFakeTimers();
+  mocks.trace.mockResolvedValue(trace(running({ sessionId: "scheduler:job/b:temporary" }), []));
+  mocks.window.mockResolvedValue(windowFor(undefined, surface));
+  mocks.detail.mockResolvedValue({ ...answer, reasoning: [], toolCalls: [] });
+  show(url);
+
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getByText(root, "Running")).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(mocks.window).toHaveBeenCalledTimes(2);
+  expect(mocks.detail).toHaveBeenCalledTimes(1);
+  expect(mocks.trace).toHaveBeenCalledTimes(traceReads);
+
+  dispose?.();
+  dispose = undefined;
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(mocks.window).toHaveBeenCalledTimes(2);
+  expect(mocks.detail).toHaveBeenCalledTimes(1);
+  expect(mocks.trace).toHaveBeenCalledTimes(traceReads);
+});
+
 it("shows the failure and error output of an Older chat tool call", async () => {
   mocks.trace.mockResolvedValue(trace({}, [
     messages[1]!,

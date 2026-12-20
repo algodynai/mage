@@ -23,12 +23,14 @@ const { fetchWebhooksMock, updateWebhookMock, createWebhookMock, deleteWebhookMo
   })
 );
 
+const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
 vi.mock("@solidjs/router", () => ({
   useParams: () => ({
     get agentId() {
       return route.agentId?.() ?? "scribe";
     },
   }),
+  useNavigate: () => navigateMock,
   A: (props: { href: string; children?: JSX.Element }) => (
     <a href={props.href}>{props.children}</a>
   ),
@@ -51,6 +53,10 @@ vi.mock("../api/webhooks", () => ({
   rotateWebhook: rotateWebhookMock,
 }));
 vi.mock("../api/agents", () => ({ fetchAgents: fetchAgentsMock }));
+vi.mock("../api/gateway", async (original) => ({
+  ...(await original<typeof import("../api/gateway")>()),
+  fetchGatewayCapabilities: () => Promise.resolve({ multiUser: false }),
+}));
 vi.mock("../api/extensions", () => ({ fetchAgentExtensions: fetchAgentExtensionsMock }));
 
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
@@ -89,6 +95,7 @@ beforeEach(() => {
   deleteWebhookMock.mockReset().mockResolvedValue(undefined);
   rotateWebhookMock.mockReset();
   fetchAgentsMock.mockReset().mockResolvedValue([{ id: "scribe", name: "Iris" }]);
+  navigateMock.mockReset();
   updateWebhookMock.mockReset().mockResolvedValue({
     name: "triage",
     enabled: true,
@@ -718,6 +725,27 @@ describe("WebhooksConfigPage", () => {
     });
     const openMenu = async (name = "triage") => click(body().querySelector<HTMLElement>(`[aria-label="More actions for ${name}"]`)!);
 
+    it("opens Run history from the first menu item and closes the menu", async () => {
+      dispose = render(() => <WebhooksConfigPage />, container);
+      await settle();
+      await openMenu();
+      const items = Array.from(body().querySelectorAll<HTMLElement>('[role="menuitem"]'));
+      expect(items[0]?.textContent?.trim()).toBe("Run history");
+      await click(items[0]);
+      expect(navigateMock).toHaveBeenCalledWith("/agents/scribe/webhooks/triage/runs");
+      expect(queryByRole(body(), "menu")).toBeNull();
+    });
+
+    it("opens Run history for a linked agent with its qualified id", async () => {
+      route.agentId = () => "pif@mac-studio";
+      fetchAgentsMock.mockResolvedValue([{ id: "pif@mac-studio", name: "Pif", gateway: "mac-studio" }]);
+      dispose = render(() => <WebhooksConfigPage />, container);
+      await settle();
+      await openMenu();
+      await click(body().querySelector<HTMLElement>('[role="menuitem"]')!);
+      expect(navigateMock).toHaveBeenCalledWith("/agents/pif%40mac-studio/webhooks/triage/runs");
+    });
+
     it("shows the agent's name in the description and an empty state with an Add button", async () => {
       fetchWebhooksMock.mockResolvedValue([]);
       dispose = render(() => <WebhooksConfigPage />, container);
@@ -911,7 +939,40 @@ describe("WebhooksConfigPage", () => {
       expect(container.textContent?.match(/Set · checked before each run/g)).toHaveLength(1);
     });
 
-    it("shows the review banner for a webhook waiting for approval and approves it with the switch", async () => {
+    it("links the latest call time to its run when the call started one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 19, 21));
+    fetchWebhooksMock.mockResolvedValue([{
+      name: "triage", enabled: true, credentialMode: "team", url: WEBHOOK_URL,
+      lastCall: {
+        at: new Date(2026, 11, 18, 19, 15).toISOString(), outcome: "done",
+        run: "webhook:triage:delivery-1",
+      },
+    }]);
+    dispose = render(() => <WebhooksConfigPage />, container);
+    await settle();
+    const details = container.querySelector(".wh-details")!;
+    const link = details.querySelector("a")!;
+    expect(link.textContent).toBe("yesterday 7:15 PM");
+    expect(link.getAttribute("href")).toBe("/chat/scribe?run=webhook%3Atriage%3Adelivery-1");
+    expect(details.querySelector("dd")?.textContent).toBe("yesterday 7:15 PM · Done");
+  });
+
+  it("keeps the latest call time as plain text when the call has no run key", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 19, 21));
+    fetchWebhooksMock.mockResolvedValue([{
+      name: "triage", enabled: true, credentialMode: "team", url: WEBHOOK_URL,
+      lastCall: { at: new Date(2026, 11, 18, 19, 15).toISOString(), outcome: "refused", reason: "bad_signature" },
+    }]);
+    dispose = render(() => <WebhooksConfigPage />, container);
+    await settle();
+    const details = container.querySelector(".wh-details")!;
+    expect(details.querySelector("a")).toBeNull();
+    expect(details.querySelector("dd")?.textContent).toContain("yesterday 7:15 PM · Refused");
+  });
+
+  it("shows the review banner for a webhook waiting for approval and approves it with the switch", async () => {
       fetchWebhooksMock.mockResolvedValue([hook({ enabled: false, pendingApproval: true })]);
       updateWebhookMock.mockResolvedValue(hook({ enabled: true, pendingApproval: false }));
       dispose = render(() => <WebhooksConfigPage />, container);
@@ -950,7 +1011,7 @@ describe("WebhooksConfigPage", () => {
       dispose = render(() => <WebhooksConfigPage />, container);
       await settle();
       await openMenu();
-      expect(Array.from(body().querySelectorAll('[role="menuitem"]')).map((i) => i.textContent)).toEqual(["Edit…", "Regenerate URL…", "Delete…"]);
+      expect(Array.from(body().querySelectorAll('[role="menuitem"]')).map((i) => i.textContent)).toEqual(["Run history", "Edit…", "Regenerate URL…", "Delete…"]);
       await click(byText('[role="menuitem"]', "Regenerate URL…"));
       expect(body().textContent).toContain("Regenerate the URL of “triage”?");
       expect(rotateWebhookMock).not.toHaveBeenCalled();

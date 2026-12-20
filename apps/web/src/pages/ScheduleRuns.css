@@ -64,13 +64,15 @@ a.schedule-run:hover + .schedule-run { box-shadow: none; }
 .schedule-run-list:has(.schedule-run-columns + a.schedule-run:hover) .schedule-run-columns { box-shadow: none; }
 .schedule-run:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .schedule-run time { color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.schedule-run:not(a) time { color: var(--ink-faint); }
 .schedule-run-result { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .schedule-run-status { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 96px; font: 500 13px/18px var(--font); }
 .schedule-run-status .lucide { width: 14px; height: 14px; }
-.schedule-run[data-status="ok"] .schedule-run-status { color: var(--ink-muted); }
-.schedule-run[data-status="ok"] .schedule-run-status .lucide { color: var(--success); }
-.schedule-run[data-status="error"] .schedule-run-status { color: var(--danger); }
-.schedule-run[data-status="interrupted"] .schedule-run-status { color: var(--warning); }
+.schedule-run[data-tone="ok"] .schedule-run-status { color: var(--ink-muted); }
+.schedule-run[data-tone="ok"] .schedule-run-status .lucide { color: var(--success); }
+.schedule-run[data-tone="error"] .schedule-run-status { color: var(--danger); }
+.schedule-run[data-tone="warning"] .schedule-run-status { color: var(--warning); }
+.schedule-run[data-tone="muted"] .schedule-run-status { color: var(--ink-muted); }
 .schedule-run-status i {
   width: 7px;
   height: 7px;
@@ -84,7 +86,7 @@ a.schedule-run:hover + .schedule-run { box-shadow: none; }
 @keyframes schedule-run-pulse { 50% { opacity: 0.5; } }
 
 .schedule-run-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-muted); }
-.schedule-run[data-status="ok"] .schedule-run-text { color: var(--ink-faint); }
+.schedule-run[data-tone="ok"] .schedule-run-text { color: var(--ink-faint); }
 .schedule-run-duration { white-space: nowrap; text-align: right; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .schedule-run > .lucide { width: 15px; height: 15px; color: var(--ink-faint); }
 .schedule-run-count { margin: 16px 12px 0; font: 400 12px/16px var(--font); color: var(--ink-faint); }

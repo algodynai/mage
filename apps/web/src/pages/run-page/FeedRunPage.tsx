@@ -1,12 +1,16 @@
 import { useNavigate } from "@solidjs/router";
-import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createResource, createSignal, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import type { WebhookCall } from "@mage/shared/types";
 import { fetchRunDetail, fetchRunWindow, type RunFeedWindow } from "../../api/feed";
 import { fetchScheduleRuns } from "../../api/schedules";
+import { fetchWebhookCalls } from "../../api/webhooks";
 import { FEED_PAGE_SIZE } from "../../components/chat/feed-window";
 import { Notice } from "../../components/ui/Notice";
 import { formatRunStart } from "../../components/chat/agent-jobs";
 import { useAgentTarget } from "../../lib/agent-target";
 import { useRequester } from "../../lib/requester";
+import { elapsedTime } from "../../lib/schedule-format";
+import { webhookNameFromRunKey, webhookRunsPath } from "../../lib/webhook-runs";
 import { firstUserMessage, NaturalConversation } from "./RunConversation";
 import { createRunAgent, RunCrumbs, RunFacts, RunLoadError, RunLoading, RunNoticeView, RunShell, RunStatusWord, RunUnavailable, type Crumb, type RunScrollPhase } from "./RunParts";
 import { createRunConversation, pollWhile } from "./run-conversation";
@@ -59,24 +63,51 @@ function JobEventLookup(props: { agentId: string; run: string; jobId: string; ag
   });
   return <>
     <header class="run-head">
-      <RunCrumbs items={crumbs(props.agentId, props.agentName, true)} />
+      <RunCrumbs items={crumbs(props.agentId, props.agentName, true, props.run)} />
       <div class="run-title-row"><div class="run-title"><h1>Run</h1></div></div>
     </header>
     <RunLoading />
   </>;
 }
 
-const crumbs = (agentId: string, agentName: string, job: boolean): Crumb[] => [
-  { label: agentName, href: `/chat/${encodeURIComponent(agentId)}` },
-  job ? { label: "Jobs", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Jobs panel" }
-    : { label: "Webhooks", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Webhooks panel" },
-];
+const crumbs = (agentId: string, agentName: string, job: boolean, runKey: string): Crumb[] => {
+  const items: Crumb[] = [
+    { label: agentName, href: `/chat/${encodeURIComponent(agentId)}` },
+    job ? { label: "Jobs", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Jobs panel" }
+      : { label: "Webhooks", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Webhooks panel" },
+  ];
+  if (!job) {
+    const name = webhookNameFromRunKey(runKey);
+    if (name !== undefined) items.push({ label: "Run history", href: webhookRunsPath(agentId, name) });
+  }
+  return items;
+};
 
 function FeedRun(props: { agentId: string; run: string; job: boolean; agentName: string; onScrollUpdate: (phase: RunScrollPhase) => void }) {
+  const { target } = useAgentTarget(() => props.agentId);
   const [phase, setPhase] = createSignal<"loading" | "ready" | "missing" | "error">("loading");
   const [meta, setMeta] = createSignal<RunFeedWindow["run"]>();
   const [pollError, setPollError] = createSignal<string>();
   const [now, setNow] = createSignal(Date.now());
+  const [calls] = createResource(
+    () => {
+      const name = props.job ? undefined : webhookNameFromRunKey(props.run);
+      const current = target();
+      if (name === undefined || current.state !== "ready" || meta()?.status === undefined) return false;
+      return { agentId: props.agentId, name, gateway: current.gateway };
+    },
+    ({ agentId, name, gateway }) => fetchWebhookCalls(agentId, name, gateway).catch(() => [] as WebhookCall[]),
+  );
+  const webhookHistoryHref = () => {
+    const name = props.job ? undefined : webhookNameFromRunKey(props.run);
+    return name === undefined ? undefined : webhookRunsPath(props.agentId, name);
+  };
+  const callDuration = () => {
+    const list = calls();
+    const match = Array.isArray(list) ? list.find((candidate) => candidate.run === props.run) : undefined;
+    if (!match?.finishedAt) return undefined;
+    return elapsedTime(Date.parse(match.finishedAt) - Date.parse(match.at));
+  };
   const conversation = createRunConversation<RunFeedWindow>({
     agentId: props.agentId,
     read: async (selector, signal) => {
@@ -127,30 +158,35 @@ function FeedRun(props: { agentId: string; run: string; job: boolean; agentName:
   });
 
   const head = () => <header class="run-head">
-    <RunCrumbs items={crumbs(props.agentId, props.agentName, props.job)} />
+    <RunCrumbs items={crumbs(props.agentId, props.agentName, props.job, props.run)} />
     <div class="run-title-row"><div class="run-title"><h1>Run</h1></div></div>
   </header>;
   return <Switch>
     <Match when={phase() === "loading"}>{head()}<RunLoading /></Match>
     <Match when={phase() === "missing"}>
       {head()}
-      <RunUnavailable>{props.job ? "It may belong to someone else’s job, or the job was deleted." : "It may belong to someone else’s webhook, or the webhook was deleted."}</RunUnavailable>
+      <RunUnavailable historyHref={props.job ? undefined : webhookHistoryHref()}>
+        {props.job ? "It may belong to someone else’s job, or the job was deleted." : "It may belong to someone else’s webhook, or the webhook was deleted."}
+      </RunUnavailable>
     </Match>
     <Match when={phase() === "error"}>{head()}<RunLoadError agentName={props.agentName} onRetry={() => void load()} /></Match>
     <Match when={meta()}>{(run) => {
       const status = () => feedRunStatus(run().status);
       const notice = () => feedRunNotice(status());
       const prompt = () => props.job ? undefined : firstUserMessage(conversation.feed);
+      const duration = () => status() === "running"
+        ? runDuration(run().startedAt, undefined, true, now())
+        : callDuration();
       return <>
         <header class="run-head">
-          <RunCrumbs items={crumbs(props.agentId, props.agentName, props.job)} />
+          <RunCrumbs items={crumbs(props.agentId, props.agentName, props.job, props.run)} />
           <div class="run-title-row">
             <div class="run-title">
               <h1>{run().name}</h1>
               <p class="run-meta">
                 <RunStatusWord status={status()} />
                 <span>{formatRunStart(new Date(run().startedAt).toISOString())}</span>
-                <Show when={runDuration(run().startedAt, undefined, status() === "running", now())}>{(text) => <span>{text()}</span>}</Show>
+                <Show when={duration()}>{(text) => <span>{text()}</span>}</Show>
               </p>
             </div>
           </div>

@@ -10,6 +10,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Added
+- Webhooks have a run history page: the webhooks panel menu opens it, the last call time links to its run, and webhook run pages show the run’s history and duration. ([ALG-1098](https://linear.app/algodyn/issue/ALG-1098))
+
 - The New agent page is redrawn: the gateway's default model is preselected and tagged "Default", errors show as notices with clearer copy, and the crafting overlay and discard dialog use the new look. ([ALG-1088](https://linear.app/algodyn/issue/ALG-1088))
 
 - Webhooks keep a history of their last 200 calls (start, outcome, finish time, run) and list it at `GET /api/agents/:id/webhooks/:name/calls`; `lastCall` gains the run key. ([ALG-1097](https://linear.app/algodyn/issue/ALG-1097))

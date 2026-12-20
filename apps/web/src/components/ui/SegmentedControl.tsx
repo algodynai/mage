@@ -18,12 +18,17 @@ export function SegmentedControl<T extends string>(props: {
   locked?: boolean;
   /** The option being saved: shows a spinner there, sets `aria-busy` and ignores picks. */
   busy?: T;
+  /** Icon options show only their icon; the label becomes the button's accessible name and title. */
+  iconOnly?: boolean;
+  /** Only left and right change the value; up, down, Home and End bubble to an enclosing menu. */
+  horizontalOnly?: boolean;
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
 }) {
   const off = () => !!(props.disabled || props.locked || props.busy !== undefined);
 
   function onKeyDown(event: KeyboardEvent, index: number) {
+    if (props.horizontalOnly && event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     const last = props.options.length - 1;
     const target = event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % props.options.length
       : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index - 1 + props.options.length) % props.options.length
@@ -40,12 +45,14 @@ export function SegmentedControl<T extends string>(props: {
     radios()?.[target]?.focus();
   }
 
-  return <div class="ui-segmented" role="radiogroup" aria-label={props.label} aria-labelledby={props["aria-labelledby"]}
+  return <div class="ui-segmented" classList={{ "ui-segmented-icon-only": !!props.iconOnly }} role="radiogroup" aria-label={props.label} aria-labelledby={props["aria-labelledby"]}
     aria-describedby={props["aria-describedby"]} aria-disabled={props.locked ? true : undefined}
     aria-busy={props.busy !== undefined ? true : undefined}
     onMouseDown={(event) => { if (props.busy !== undefined) event.preventDefault(); }}>
     <For each={props.options}>{(option, index) =>
       <button type="button" role="radio" disabled={props.disabled || props.locked}
+        aria-label={props.iconOnly && option.icon ? option.label : undefined}
+        title={props.iconOnly && option.icon ? option.label : undefined}
         aria-checked={props.value === option.value} tabIndex={props.value === option.value ? 0 : -1}
         onClick={(event) => {
           if (props.disabled || props.locked || props.busy !== undefined) return;
@@ -54,7 +61,8 @@ export function SegmentedControl<T extends string>(props: {
         }}
         onKeyDown={(event) => onKeyDown(event, index())}>
         <Show when={props.busy === option.value}><Icon name="loader-circle" aria-hidden="true" /></Show>
-        <Show when={option.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>{option.label}
+        <Show when={option.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>
+        <Show when={!(props.iconOnly && option.icon)}>{option.label}</Show>
       </button>
     }</For>
   </div>;

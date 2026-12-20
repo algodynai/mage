@@ -1,35 +1,18 @@
 import { Icon } from "./ui/Icon";
+import { SegmentedControl } from "./ui/SegmentedControl";
 import { Tooltip } from "./ui/Tooltip";
 import { A, useLocation } from "@solidjs/router";
-import { For, Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
-import { setThemeChoice, themeChoice, type ThemeChoice } from "../theme";
+import { Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { setThemeChoice, themeChoice } from "../theme";
 import { stripBase } from "../lib/path";
 import { sectionForPath } from "../lib/sections";
 import "./SidebarAccountMenu.css";
 
 const themes = [
-  { choice: "light", label: "Light" },
-  { choice: "dark", label: "Dark" },
-  { choice: "system", label: "System" },
+  { value: "light", label: "Light", icon: "sun" },
+  { value: "dark", label: "Dark", icon: "moon" },
+  { value: "system", label: "System", icon: "monitor" },
 ] as const;
-
-function ThemeIcon(props: { choice: ThemeChoice }) {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <Show when={props.choice === "light"}>
-        <circle cx="12" cy="12" r="4" />
-        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m-14.2 0 1.4-1.4M17.7 6.3l1.4-1.4" />
-      </Show>
-      <Show when={props.choice === "dark"}>
-        <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z" />
-      </Show>
-      <Show when={props.choice === "system"}>
-        <rect x="3" y="4" width="18" height="12" rx="2" />
-        <path d="M8 20h8m-4-4v4" />
-      </Show>
-    </svg>
-  );
-}
 
 /** The gear and its menu: Settings, Archive, Theme, who you are, and Sign out when given. */
 export function SidebarAccountMenu(props: {
@@ -45,7 +28,6 @@ export function SidebarAccountMenu(props: {
   const location = useLocation();
   const [open, setOpen] = createSignal(false);
   const inSettings = () => sectionForPath(stripBase(location.pathname)).id === "settings";
-  const radios: HTMLButtonElement[] = [];
   let menu: HTMLDivElement | undefined;
   let trigger: HTMLButtonElement | undefined;
 
@@ -89,15 +71,6 @@ export function SidebarAccountMenu(props: {
     choices[next]?.focus();
   }
 
-  function moveTheme(event: KeyboardEvent, from: number) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const step = event.key === "ArrowLeft" ? -1 : 1;
-    const next = (from + step + themes.length) % themes.length;
-    setThemeChoice(themes[next].choice);
-    radios[next]?.focus();
-  }
-
   const identity = () => <>
     {props.avatar}
     <div class="sidebar-account-body">
@@ -130,7 +103,7 @@ export function SidebarAccountMenu(props: {
         </button>
       </Tooltip>
       <Show when={open()}>
-        <div ref={menu} class="account-menu" role="menu" onKeyDown={moveFocus} onClick={(event) => {
+        <div ref={menu} class="account-menu" role="menu" aria-label="Settings" onKeyDown={moveFocus} onClick={(event) => {
           if (event.target instanceof Element && event.target.closest('[role="menuitem"]')) setOpen(false);
         }}>
           <A href="/settings" class="account-menu-item" role="menuitem">
@@ -145,24 +118,8 @@ export function SidebarAccountMenu(props: {
           </Show>
           <hr class="account-menu-separator" />
           <div class="account-theme-row">
-            <span><Icon name="contrast" aria-hidden="true" />Theme</span>
-            <div class="account-theme-switch" role="radiogroup" aria-label="Theme">
-              <For each={themes}>{({ choice, label: themeLabel }, index) => (
-                <button
-                  ref={(button) => { radios[index()] = button; }}
-                  type="button"
-                  role="radio"
-                  aria-label={themeLabel}
-                  title={themeLabel}
-                  aria-checked={themeChoice() === choice}
-                  tabIndex={themeChoice() === choice ? 0 : -1}
-                  onClick={() => setThemeChoice(choice)}
-                  onKeyDown={(event) => moveTheme(event, index())}
-                >
-                  <ThemeIcon choice={choice} />
-                </button>
-              )}</For>
-            </div>
+            <span><Icon name="sun-moon" aria-hidden="true" />Theme</span>
+            <SegmentedControl label="Theme" options={themes} value={themeChoice()} onChange={setThemeChoice} iconOnly horizontalOnly />
           </div>
           <hr class="account-menu-separator" />
           <Show when={props.identityHref} fallback={<div class="account-menu-identity">{identity()}</div>}>

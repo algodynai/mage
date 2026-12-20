@@ -116,3 +116,49 @@ it("keeps moving to the right option after the options are reordered", () => {
   fireEvent.keyDown(document.activeElement!, { key: "Home" });
   expect(group.getByRole("radio", { name: "Beta", checked: true })).toBe(document.activeElement);
 });
+
+const themes = [
+  { value: "light", label: "Light", icon: "sun" },
+  { value: "dark", label: "Dark", icon: "moon" },
+  { value: "system", label: "System", icon: "monitor" },
+] as const;
+
+it("renders icon options as icon buttons named and titled by their label", () => {
+  const [value, setValue] = createSignal("system");
+  dispose = render(() => <SegmentedControl label="Theme" options={themes} value={value()} iconOnly onChange={setValue} />, document.body);
+  const group = within(getByRole(document.body, "radiogroup", { name: "Theme" }));
+  const dark = group.getByRole("radio", { name: "Dark" });
+  expect(dark.getAttribute("title")).toBe("Dark");
+  expect(dark.textContent).toBe("");
+  fireEvent.click(dark);
+  expect(group.getByRole("radio", { name: "Dark", checked: true })).toBe(dark);
+});
+
+it("can limit its keys to left and right so up, down, Home and End bubble out", () => {
+  const [value, setValue] = createSignal("dark");
+  dispose = render(() => <SegmentedControl label="Theme" options={themes} value={value()} iconOnly horizontalOnly onChange={setValue} />, document.body);
+  const group = within(getByRole(document.body, "radiogroup", { name: "Theme" }));
+  const dark = group.getByRole("radio", { name: "Dark" });
+  const bubbled: string[] = [];
+  const record = (event: KeyboardEvent) => bubbled.push(event.key);
+  document.addEventListener("keydown", record);
+  dark.focus();
+  for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    dark.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(value()).toBe("dark");
+    expect(document.activeElement).toBe(dark);
+  }
+  document.removeEventListener("keydown", record);
+  expect(bubbled).toEqual(["ArrowDown", "ArrowUp", "Home", "End"]);
+  const right = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+  dark.dispatchEvent(right);
+  expect(right.defaultPrevented).toBe(true);
+  expect(value()).toBe("system");
+  expect(group.getByRole("radio", { name: "System", checked: true })).toBe(document.activeElement);
+  const left = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true });
+  document.activeElement!.dispatchEvent(left);
+  expect(left.defaultPrevented).toBe(true);
+  expect(value()).toBe("dark");
+});

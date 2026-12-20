@@ -24,6 +24,8 @@
 .ui-segmented button[aria-checked="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--elev-1); }
 .ui-segmented button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .ui-segmented button:disabled { opacity: 0.5; cursor: default; }
+.ui-segmented.ui-segmented-icon-only button:has(> .lucide) { width: 34px; padding: 0; display: grid; place-items: center; gap: 0; }
+.ui-segmented.ui-segmented-icon-only button > .lucide { width: 15px; height: 15px; color: inherit; }
 .ui-segmented[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 .ui-segmented[aria-disabled="true"] button:disabled { opacity: 1; cursor: inherit; }
 .ui-segmented[aria-busy="true"],

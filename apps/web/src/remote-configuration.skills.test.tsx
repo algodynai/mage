@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { queryByRole } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { within } from "@testing-library/dom";
 import { AccountTeamsProvider } from "./lib/account-teams";
@@ -126,12 +127,12 @@ describe("skills of a chosen gateway", () => {
     mount("/skills?view=agents&gateway=west");
     await vi.waitFor(() => expect(sidebarLink("/skills?view=agents&gateway=west")?.querySelector('[aria-label="2 items"]')).toBeTruthy());
     expect(sidebarLink("/skills?view=shared&gateway=west")?.querySelector('[aria-label="0 items"]')).toBeTruthy();
-    expect(Array.from(current() ?? [], (item) => item.textContent)).toEqual(["Agent skills2"]);
+    expect(Array.from(current() ?? [], (item) => item.textContent)).toEqual(["All agents2"]);
     expect(container.querySelector("main")?.textContent).toContain("Leave calendar");
     expect(container.querySelector("main")?.textContent).toContain("Meeting notes");
 
     sidebarLink("/skills?view=agents&agent=pom%40quiet&gateway=west")?.click();
-    await vi.waitFor(() => expect(container.querySelector("main h1")?.textContent).toBe("Pom’s skills"));
+    await vi.waitFor(() => expect(container.querySelector("main h1")?.textContent).toBe("Pom"));
     expect(history.get()).toBe("/skills?view=agents&agent=pom%40quiet&gateway=west");
     expect(Array.from(current() ?? [], (item) => item.getAttribute("href"))).toEqual(["/skills?view=agents&agent=pom%40quiet&gateway=west"]);
     expect(container.querySelector("main")?.textContent).toContain("Meeting notes");
@@ -215,7 +216,7 @@ describe("skills of a chosen gateway", () => {
     const priorListReads = log().filter((line) => line.endsWith("/api/relay/gateways")).length;
     button("Retry")?.click();
     await vi.waitFor(() => expect(Array.from(picker()?.options ?? [], (option) => option.textContent)).toEqual(["This computer", "east", "west"]));
-    await vi.waitFor(() => expect(text()).toContain("No skills in this workspace."));
+    await vi.waitFor(() => expect(text()).toContain("No workspace skills"));
     expect(log().filter((line) => line.endsWith("/api/relay/gateways"))).toHaveLength(priorListReads + 1);
     choose("west");
     await vi.waitFor(() => expect(history.get()).toBe("/skills?view=agents&gateway=west"));
@@ -239,12 +240,12 @@ describe("skills of a chosen gateway", () => {
     const add = () => sidebar()?.querySelector<HTMLButtonElement>('button[aria-label="Add skill"]');
     await vi.waitFor(() => expect(add()?.disabled).toBe(false));
     add()?.click();
-    expect(Array.from(sidebar()?.querySelectorAll('[role="menuitem"]') ?? [], (item) => item.textContent)).toEqual([
+    expect(Array.from(container.querySelectorAll('[role="menuitem"]') ?? [], (item) => item.textContent)).toEqual([
       "Upload zip", "Upload folder", "Import from Claude or ChatGPT",
     ]);
     const input = labelled("Skill zip file") as HTMLInputElement;
     const openFile = vi.spyOn(input, "click").mockImplementation(() => undefined);
-    sidebar()?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.click();
+    container.querySelector<HTMLButtonElement>('[role="menuitem"]')?.click();
     expect(openFile).toHaveBeenCalledOnce();
     Object.defineProperty(input, "files", { value: [new File(["zip"], "skill.zip")] });
     input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -252,7 +253,7 @@ describe("skills of a chosen gateway", () => {
     expect(add()?.disabled).toBe(true);
     expect(button("Add skill")?.disabled).toBe(true);
     add()?.click();
-    expect(sidebar()?.querySelector('[role="menu"]')).toBeNull();
+    expect(container.querySelector('[role="menu"]')).toBeNull();
     gateways.on("GET", `${east}/api/skills`, { status: 503, json: {} });
     finishUpload({ status: 502, json: {} });
     await vi.waitFor(() => expect(add()?.hasAttribute("aria-busy")).toBe(false));
@@ -335,15 +336,29 @@ describe("skills of a chosen gateway", () => {
   it("shows a refusal and an offline gateway as errors, and keeps no local rows", async () => {
     gateways.on("GET", `${east}/api/skills`, { status: 403, json: { error: "forbidden" } });
     mount("/skills?gateway=east");
-    await vi.waitFor(() => expect(text()).toContain("Unable to load skills."));
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t load skills from east."));
     expect(text()).not.toContain("Local Skill");
     expect(gateways.requests.map((request) => request.url)).not.toContain("/api/skills");
     dispose?.();
     container.replaceChildren();
     gateways.on("GET", `${east}/api/skills`, { status: 502, json: { error: "gateway_offline" } });
     mount("/skills?gateway=east");
-    await vi.waitFor(() => expect(text()).toContain("Unable to load skills."));
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t load skills from east."));
     expect(text()).not.toContain("No skills yet");
+  });
+
+  it("restores multi-user controls when retry recovers an offline gateway", async () => {
+    gateways.on("GET", `${east}/api/capabilities`, { status: 502, json: { error: "gateway_offline" } });
+    gateways.on("GET", `${east}/api/skills`, { status: 502, json: { error: "gateway_offline" } });
+    mount("/skills?gateway=east");
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t load skills from east."));
+    gateways.on("GET", `${east}/api/capabilities`, { json: caps() });
+    gateways.on("GET", `${east}/api/skills`, { json: groups(skill("s1", "Recovered Skill")) });
+    button("Retry")!.click();
+    await vi.waitFor(() => expect(text()).toContain("Recovered Skill"));
+    await vi.waitFor(() => expect(text()).toContain("Private"));
+    labelled("More for Recovered Skill")!.click();
+    expect(queryByRole(container, "menuitem", { name: "Share…" })).toBeTruthy();
   });
 
   describe("upload", () => {
@@ -369,10 +384,10 @@ describe("skills of a chosen gateway", () => {
       gateways.on("GET", `${east}/api/skills`, { json: groups(skill(id, "Replace Me")) });
       gateways.on("PUT", `${east}/api/skill-ids/${wire(id)}/content`, { json: { id, name: "Replace Me" } });
       mount("/skills?gateway=east");
-      await vi.waitFor(() => expect(labelled("Actions for Replace Me")).not.toBeNull());
-      labelled("Actions for Replace Me")!.click();
+      await vi.waitFor(() => expect(labelled("More for Replace Me")).not.toBeNull());
+      labelled("More for Replace Me")!.click();
       await tick();
-      labelled("Update Replace Me")!.click();
+      queryByRole(container, "menuitem", { name: "Upload new version" })!.click();
       await tick();
       button("Update from zip")!.click();
       await tick();
@@ -399,7 +414,7 @@ describe("skills of a chosen gateway", () => {
       button("Add skill")!.click();
       await tick();
       expect(container.querySelector('[role="menuitem"]')).not.toBeNull();
-      expect(Array.from(container.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent)).not.toContain("Create skill");
+      expect(Array.from(container.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent)).not.toContain("Create with an agent");
     });
   });
 
@@ -408,13 +423,13 @@ describe("skills of a chosen gateway", () => {
       gateways.on("GET", `${east}/api/skills/recipients`, { json: { users: [{ id: "bob", name: "Bob", email: "bob@example.test" }] } });
       gateways.on("PUT", `${east}/api/skill-ids/${wire("same-id")}/shares`, { json: { ok: true } });
       mount("/skills?gateway=east");
-      await vi.waitFor(() => expect(labelled("Actions for East Skill")).not.toBeNull());
-      await vi.waitFor(() => expect(labelled("Actions for East Skill")).not.toBeNull());
-      labelled("Actions for East Skill")!.click();
+      await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+      await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+      labelled("More for East Skill")!.click();
       await tick();
       // The remote requester is multi-user, so Share shows. Local single-user mode would hide it.
-      await vi.waitFor(() => expect(labelled("Share East Skill")).not.toBeNull());
-      labelled("Share East Skill")!.click();
+      await vi.waitFor(() => expect(queryByRole(container, "menuitem", { name: "Share…" })).not.toBeNull());
+      queryByRole(container, "menuitem", { name: "Share…" })!.click();
       await vi.waitFor(() => expect(log()).toContain(`GET ${east}/api/skills/recipients`));
       await vi.waitFor(() => generalAccess());
       await setGeneral("Everyone on the platform");
@@ -424,11 +439,11 @@ describe("skills of a chosen gateway", () => {
 
     it("hides Share for a single-user gateway, as the local page does", async () => {
       mount("/skills?gateway=west");
-      await vi.waitFor(() => expect(labelled("Actions for West Skill")).not.toBeNull());
-      labelled("Actions for West Skill")!.click();
+      await vi.waitFor(() => expect(labelled("More for West Skill")).not.toBeNull());
+      labelled("More for West Skill")!.click();
       await tick();
-      expect(labelled("Share West Skill")).toBeNull();
-      expect(labelled("Delete West Skill")).not.toBeNull();
+      expect(queryByRole(container, "menuitem", { name: "Share…" })).toBeNull();
+      expect(queryByRole(container, "menuitem", { name: "Delete" })).not.toBeNull();
     });
 
     it("lists versions and restores one through the gateway, then deletes through the gateway", async () => {
@@ -436,19 +451,19 @@ describe("skills of a chosen gateway", () => {
       gateways.on("POST", `${east}/api/skill-ids/${wire("same-id")}/versions/v-1/restore`, { json: { id: "same-id", name: "East Skill" } });
       gateways.on("DELETE", `${east}/api/skill-ids/${wire("same-id")}`, { json: { ok: true } });
       mount("/skills?gateway=east");
-      await vi.waitFor(() => expect(labelled("Actions for East Skill")).not.toBeNull());
-      labelled("Actions for East Skill")!.click();
+      await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+      labelled("More for East Skill")!.click();
       await tick();
-      labelled("Versions of East Skill")!.click();
+      queryByRole(container, "menuitem", { name: "Version history" })!.click();
       await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
       labelled("Restore version v-1")!.click();
       await vi.waitFor(() => expect(log()).toContain(`POST ${east}/api/skill-ids/${wire("same-id")}/versions/v-1/restore`));
       await vi.waitFor(() => expect((document.querySelector('[aria-label="Close versions"]') as HTMLButtonElement | null)?.disabled).toBe(false));
       (document.querySelector('[aria-label="Close versions"]') as HTMLButtonElement).click();
       await vi.waitFor(() => expect(document.querySelector('[aria-label="Close versions"]')).toBeNull());
-      labelled("Actions for East Skill")!.click();
+      labelled("More for East Skill")!.click();
       await tick();
-      labelled("Delete East Skill")!.click();
+      queryByRole(container, "menuitem", { name: "Delete" })!.click();
       await tick();
       Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((item) => item.textContent?.trim() === "Delete")[0].click();
       await vi.waitFor(() => expect(log()).toContain(`DELETE ${east}/api/skill-ids/${wire("same-id")}`));
@@ -460,10 +475,10 @@ describe("skills of a chosen gateway", () => {
       gateways.on("GET", `${east}/api/skill-ids/${wire("same-id")}/versions`, { json: { versions: [{ id: "v-1", createdAt: "2026-01-01T00:00:00.000Z" }] } });
       gateways.on("POST", `${east}/api/skill-ids/${wire("same-id")}/versions/v-1/restore`, () => new Promise<FakeAnswer>((resolve) => { finish = () => resolve({ json: { id: "same-id", name: "x" } }); }));
       mount("/skills?gateway=east");
-      await vi.waitFor(() => expect(labelled("Actions for East Skill")).not.toBeNull());
-      labelled("Actions for East Skill")!.click();
+      await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+      labelled("More for East Skill")!.click();
       await tick();
-      labelled("Versions of East Skill")!.click();
+      queryByRole(container, "menuitem", { name: "Version history" })!.click();
       await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
       labelled("Restore version v-1")!.click();
       await vi.waitFor(() => expect(finish).toBeDefined());
@@ -542,9 +557,9 @@ describe("skills of a chosen gateway", () => {
     await vi.waitFor(() => expect(text()).toContain("Local Skill"));
     expect(log().filter((line) => line.includes("/api/relay/gateways/") && !line.endsWith("/capabilities"))).toEqual([]);
     expect(log()).toContain("GET /api/skills");
-    labelled("Actions for Local Skill")!.click();
+    labelled("More for Local Skill")!.click();
     await tick();
-    expect(labelled("Share Local Skill")).toBeNull();
+    expect(queryByRole(container, "menuitem", { name: "Share…" })).toBeNull();
   });
 });
 
@@ -708,9 +723,9 @@ it("reads versions after an uncertain restore before retry", async () => {
   gateways.on("GET", path, { json: { versions: [{ id: "v-1", createdAt: "2026-01-01T00:00:00Z" }] } });
   gateways.on("POST", `${path}/v-1/restore`, { status: 502, json: { error: "gateway_offline" } });
   mount("/skills?gateway=east");
-  await vi.waitFor(() => expect(labelled("Actions for East Skill")).not.toBeNull());
-  labelled("Actions for East Skill")!.click(); await tick();
-  labelled("Versions of East Skill")!.click();
+  await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+  labelled("More for East Skill")!.click(); await tick();
+  queryByRole(container, "menuitem", { name: "Version history" })!.click();
   await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
   labelled("Restore version v-1")!.click();
   await vi.waitFor(() => expect(document.body.textContent).toContain("The remote gateway is offline."));
@@ -734,8 +749,10 @@ it("reads shares after an uncertain save before retry", async () => {
   gateways.on("GET", `${east}/api/skills/recipients`, { json: { users: [] } });
   gateways.on("PUT", `${east}/api/skill-ids/${wire("same-id")}/shares`, { status: 502, json: { error: "gateway_offline" } });
   mount("/skills?gateway=east");
-  await vi.waitFor(() => expect(labelled("Share East Skill")).not.toBeNull());
-  labelled("Share East Skill")!.click();
+  await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+  labelled("More for East Skill")!.click();
+  await vi.waitFor(() => expect(queryByRole(container, "menuitem", { name: "Share…" })).not.toBeNull());
+  queryByRole(container, "menuitem", { name: "Share…" })!.click();
   await vi.waitFor(() => generalAccess());
   await setGeneral("Everyone on the platform");
   const save = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(x => x.textContent?.trim() === "Save")!;
@@ -765,8 +782,10 @@ it.each([undefined, "east"])("keeps local HTTP but refuses remote HTTP for %s", 
 it("blocks delete after failed recovery", async () => {
   gateways.on("DELETE", `${east}/api/skill-ids/${wire("same-id")}`, { status: 502, json: { error: "gateway_offline" } });
   mount("/skills?gateway=east");
-  await vi.waitFor(() => expect(labelled("Delete East Skill")).not.toBeNull());
-  labelled("Delete East Skill")!.click(); await tick();
+  await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+  labelled("More for East Skill")!.click();
+  await vi.waitFor(() => expect(queryByRole(container, "menuitem", { name: "Delete" })).not.toBeNull());
+  queryByRole(container, "menuitem", { name: "Delete" })!.click(); await tick();
   gateways.on("GET", `${east}/api/skills`, { status: 502, json: { error: "gateway_offline" } });
   const confirm = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(x => x.textContent?.trim() === "Delete")!;
   confirm().click();
@@ -782,9 +801,9 @@ describe("recovery of uncertain dialog writes", () => {
   const openVersions = async () => {
     gateways.on("GET", versionsPath, { json: { versions: [{ id: "v-1", createdAt: "2026-01-01T00:00:00Z" }] } });
     mount("/skills?gateway=east");
-    await vi.waitFor(() => expect(labelled("Actions for East Skill")).not.toBeNull());
-    labelled("Actions for East Skill")!.click(); await tick();
-    labelled("Versions of East Skill")!.click();
+    await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+    labelled("More for East Skill")!.click(); await tick();
+    queryByRole(container, "menuitem", { name: "Version history" })!.click();
     await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
   };
   const restoreButton = () => document.querySelector<HTMLButtonElement>('[aria-label="Restore version v-1"]')!;
@@ -858,8 +877,10 @@ describe("recovery of uncertain dialog writes", () => {
     gateways.on("GET", `${east}/api/skills`, { json: groups(skill("same-id", "East Skill", { shares })) });
     gateways.on("GET", `${east}/api/skills/recipients`, { json: { users: [{ id: "u-1", name: "Una", email: "una@example.test" }] } });
     mount("/skills?gateway=east");
-    await vi.waitFor(() => expect(labelled("Share East Skill")).not.toBeNull());
-    labelled("Share East Skill")!.click();
+    await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
+    labelled("More for East Skill")!.click();
+    await vi.waitFor(() => expect(queryByRole(container, "menuitem", { name: "Share…" })).not.toBeNull());
+    queryByRole(container, "menuitem", { name: "Share…" })!.click();
     await vi.waitFor(() => generalAccess());
   };
 

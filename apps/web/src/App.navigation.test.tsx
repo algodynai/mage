@@ -346,7 +346,7 @@ it("highlights the clicked route immediately and shows progress only for a slow 
     expect(getByRole(root, "link", { name: "Chat with Demo agent" })).toBeTruthy();
 
     skillsRequest.release({ error: "unavailable" }, 503);
-    await findByText(root, "Unable to load skills.", { exact: false });
+    await findByText(root, "Couldn’t load skills from this computer.", { exact: false });
     await waitFor(() => expect(progress()).toBeNull());
 
     agentsLink.click();

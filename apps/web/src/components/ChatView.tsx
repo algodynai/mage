@@ -283,7 +283,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   };
   void refreshToolLabels();
   const navigate = useNavigate();
-  const location = useLocation<{ mainAgentHome?: boolean; draftMessage?: string; feedSearch?: number }>();
+  const location = useLocation<{ mainAgentHome?: boolean; draftMessage?: string; feedSearch?: number; openPanel?: "settings" }>();
   const modeEnabled = useDurableMode();
   const isPhone = useIsPhone();
   const [settingsDirty, setSettingsDirty] = createSignal(false);
@@ -1504,6 +1504,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     navigate(target, { scroll: false, state: { ...location.state, feedSearch: Date.now() } });
   }
 
+
+  createEffect(() => {
+    const state = location.state;
+    if (state?.openPanel !== "settings" || !hasSettings()) return;
+    panels.open("settings");
+    const remainingState = { ...state };
+    delete remainingState.openPanel;
+    navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, scroll: false, state: remainingState });
+  });
 
   let draftMessageUsed = false;
   createEffect(() => {

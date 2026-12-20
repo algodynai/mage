@@ -45,8 +45,8 @@
   font: 400 13px/18px var(--font);
 }
 
+.quota-plan { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .quota-group-title { font-weight: 600; }
-.quota-plan .ui-status-word { display: inline-flex; vertical-align: middle; }
 
 .quota-alert {
   margin-bottom: 20px;

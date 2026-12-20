@@ -21,3 +21,7 @@
 @media (max-width: 768px) {
   .action-menu--room-panel button { height: 44px; }
 }
+
+.action-menu button:has(.action-menu-detail) { align-items: flex-start; height: auto; min-height: 44px; padding-block: 7px; }
+.action-menu-detail { display: block; color: var(--ink-faint); font-size: 12px; line-height: 16px; }
+.action-menu button:has(.action-menu-detail) .lucide { margin-top: 2px; }

@@ -27,6 +27,8 @@
   display: flex; flex-direction: column; background: var(--setup-paper); color: var(--setup-ink);
   font-family: var(--font);
 }
+/* The avatar dialog is drawn with app tokens; inside the wizard they read the wizard's palette, as its legacy aliases did. */
+.setup-wizard .ribbon-dialog { --surface: var(--setup-card); --ink: var(--setup-ink); --line-control: var(--setup-line); }
 [data-theme="light"] .setup-window {
   --setup-paper: #fff;
   --setup-ink: #000;

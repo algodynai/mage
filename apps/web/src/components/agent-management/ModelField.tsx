@@ -6,6 +6,11 @@ import type { ModelChoice } from "../../api/agent-management";
 import type { Agent } from "../../api/types";
 import { SearchPicker } from "../SearchPicker";
 
+/** The model fields the gateway's strict create and settings schemas accept: a full `Model` row has more. */
+export function modelChoiceOf(model: Model): ModelChoice {
+  return { provider: model.provider, model: model.model, source: model.source, runtime: model.runtime };
+}
+
 export function ModelField(props: {
   label?: string;
   invalid?: boolean;
@@ -15,6 +20,8 @@ export function ModelField(props: {
   value?: Omit<ModelChoice, "provider"> & { provider?: string };
   fallback?: boolean;
   fieldTrigger?: boolean;
+  /** Tag the gateway's default row "Default", in the trigger and the list. */
+  defaultModel?: Model;
   authMode?: Agent["authMode"];
   disabled?: boolean;
   loading?: boolean;
@@ -25,8 +32,8 @@ export function ModelField(props: {
   const index = createMemo(() => new Map(props.models.map((model) => [modelKey(model), model])));
   const selected = createMemo(() => props.value && resolveModelChoice(props.models, props.value, props.authMode));
   return <ManagedModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={selected()} unavailable={props.value} disabled={props.disabled === true} loading={props.loading}
-    fallback={props.fallback} fieldTrigger={props.fieldTrigger} local={props.local} onAccessChanged={props.onAccessChanged}
-    onSelect={(key) => { const model = index().get(key); if (model) props.onChange({ provider: model.provider, model: model.model, source: model.source, runtime: model.runtime }); }} />;
+    fallback={props.fallback} fieldTrigger={props.fieldTrigger} defaultKey={props.defaultModel && modelKey(props.defaultModel)} local={props.local} onAccessChanged={props.onAccessChanged}
+    onSelect={(key) => { const model = index().get(key); if (model) props.onChange(modelChoiceOf(model)); }} />;
 }
 
 export const reasoningOptions: ReadonlyArray<readonly [ThinkLevel | "", string]> = [

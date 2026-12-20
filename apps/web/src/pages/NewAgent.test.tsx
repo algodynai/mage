@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { findByRole, fireEvent, getByLabelText, getByRole, queryByRole, waitFor, within } from "@testing-library/dom";
-import { Route, Router } from "@solidjs/router";
+import { A, Route, Router } from "@solidjs/router";
+import { ribbonAvatarSchema } from "@mage/shared/ribbon-avatar";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
+import { PageToolbarSlot } from "../components/PageToolbar";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 import { NewAgent } from "./NewAgent";
 
 let dispose: (() => void) | undefined;
+// The app shell draws the page's toolbar; tests draw it the same way.
+const Shell = (props: { children: unknown }) => <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header>{props.children as never}</>}</PageToolbarSlot>;
 afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
@@ -36,16 +41,16 @@ it("protects the draft and creates with the selected gateway's model and optiona
     }
     return Response.json({}, { status: 404 });
   });
-  dispose = render(() => <Router>
+  dispose = render(() => <Shell><Router>
     <Route path="/agents/new" component={NewAgent} />
     <Route path="/agents" component={() => <h1>Agents</h1>} />
     <Route path="/chat/:agentId" component={() => <h1>Chat opened</h1>} />
-  </Router>, document.body);
+  </Router></Shell>, document.body);
 
   const byRole = (role: string, name: string | RegExp) => getByRole(document.body, role, { name });
   const create = byRole("button", "Create agent") as HTMLButtonElement;
   expect(create.disabled).toBe(true);
-  const role = byRole("textbox", "Role");
+  const role = byRole("textbox", /^Role/);
   fireEvent.input(role, { target: { value: "Garden planner" } });
   const name = byRole("textbox", "Name");
   fireEvent.click(document.body);
@@ -87,7 +92,7 @@ it("protects the draft and creates with the selected gateway's model and optiona
   fireEvent.click(create);
   await waitFor(() => expect(writes).toHaveLength(1));
   fireEvent.keyDown(name, { key: "Escape" });
-  fireEvent.click(byRole("link", "Agents"));
+  fireEvent.click(byRole("button", "Back"));
   expect(queryByRole(document.body, "alertdialog")).toBeNull();
   expect(location.pathname).toBe("/agents/new");
   const screen = byRole("dialog", "Agent creation");
@@ -215,4 +220,246 @@ it("submits and retries with the same UUID on plain HTTP", async () => {
   await waitFor(() => expect(byRole("heading", "Chat opened")).toBeTruthy());
   expect(location.pathname).toBe("/chat/orchard-guide");
   expect(requestIds).toEqual([requestIds[0], requestIds[0]]);
+});
+
+// ALG-1088 Testing Decisions (Groom GO on the issue) approve the New agent page seam: the rendered page against a stubbed gateway.
+type Row = { provider: string; model: string; name: string; source: string; runtime?: string; credentialType: string; ready: boolean; default?: boolean };
+const heron: Row = { provider: "anthropic", model: "heron", name: "Heron", source: "owned", runtime: "claude-cli", credentialType: "api_key", ready: true, default: true };
+const linden: Row = { provider: "openai", model: "linden", name: "Linden", source: "owned", credentialType: "api_key", ready: true };
+const byRole = (role: string, name: string | RegExp) => getByRole(document.body, role, { name });
+
+function stubGateways(options: {
+  linked?: string[];
+  canCreate?: (gateway: string | undefined) => boolean;
+  models?: (gateway: string | undefined) => Row[] | Response;
+  create?: (gateway: string | undefined, body: Record<string, unknown>) => Response;
+  ribbonAvatars?: boolean;
+} = {}) {
+  const created: Array<{ gateway?: string; image?: FormDataEntryValue | null; body: { model?: unknown } & Record<string, unknown> }> = [];
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === "/api/relay/gateways") return Response.json({ gateways: (options.linked ?? []).map((name) => ({ name })) });
+    const match = /^(?:\/api\/relay\/gateways\/([^/]+))?\/api\/agent-management\/(permissions|models|agents)$/.exec(path);
+    if (!match) return Response.json({}, { status: 404 });
+    const [, gateway, kind] = match;
+    if (kind === "permissions") return Response.json({ canCreate: options.canCreate?.(gateway) ?? true, ribbonAvatars: options.ribbonAvatars });
+    if (kind === "models") {
+      const reply = options.models?.(gateway) ?? [heron, linden];
+      return reply instanceof Response ? reply : Response.json({ models: reply });
+    }
+    const form = init?.body instanceof FormData ? init.body : undefined;
+    const body = JSON.parse(String(form ? form.get("fields") : init?.body));
+    created.push({ gateway, image: form?.get("image"), body });
+    return options.create?.(gateway, body) ?? Response.json({ id: "nora" });
+  });
+  return created;
+}
+
+function mountPage() {
+  history.replaceState(null, "", "/agents/new");
+  dispose = render(() => <Shell><Router root={(shell) => <><A href="/agents">Agents link</A>{shell.children}</>}>
+    <Route path="/agents/new" component={NewAgent} />
+    <Route path="/agents" component={() => <h1>Agents</h1>} />
+    <Route path="/chat/:agentId" component={() => <h1>Chat opened</h1>} />
+  </Router></Shell>, document.body);
+}
+
+const modelTrigger = () => byRole("button", /^Model:/) as HTMLButtonElement;
+const modelReady = () => waitFor(() => expect(modelTrigger().disabled).toBe(false));
+
+it("preselects the gateway's default model and creates with it without opening the picker", async () => {
+  const created = stubGateways();
+  mountPage();
+  await modelReady();
+  expect(modelTrigger().textContent).toContain("Heron");
+  expect(within(modelTrigger()).getByText("Default")).toBeTruthy();
+  fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
+  fireEvent.click(byRole("button", "Create agent"));
+  await waitFor(() => expect(created).toHaveLength(1));
+  expect(created[0].body.model).toStrictEqual({ provider: "anthropic", model: "heron", source: "owned", runtime: "claude-cli" });
+});
+
+it("leaves a form holding only the preselected model without asking, and asks once a model is picked", async () => {
+  stubGateways();
+  mountPage();
+  await modelReady();
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(byRole("heading", "Agents")).toBeTruthy());
+  dispose?.();
+  document.body.replaceChildren();
+
+  mountPage();
+  await modelReady();
+  fireEvent.click(modelTrigger());
+  fireEvent.click(byRole("option", /Linden/));
+  expect(within(modelTrigger()).queryByText("Default")).toBeNull();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(byRole("alertdialog", "Discard this new agent?")).toBeTruthy();
+  expect(location.pathname).toBe("/agents/new");
+});
+
+it("selects the new gateway's default when a switch drops the earlier model", async () => {
+  const finch: Row = { provider: "google", model: "finch", name: "Finch", source: "owned", credentialType: "api_key", ready: true, default: true };
+  stubGateways({ linked: ["Mac-Studio"], models: (gateway) => gateway ? [finch] : [heron, linden] });
+  mountPage();
+  await modelReady();
+  fireEvent.click(modelTrigger());
+  fireEvent.click(byRole("option", /Linden/));
+  expect(modelTrigger().textContent).toContain("Linden");
+  fireEvent.click(byRole("radio", "Mac-Studio"));
+  await waitFor(() => expect(modelTrigger().textContent).toContain("Finch"));
+  expect(within(modelTrigger()).getByText("Default")).toBeTruthy();
+  fireEvent.click(byRole("radio", "This computer"));
+  await waitFor(() => expect(modelTrigger().textContent).toContain("Heron"));
+});
+
+it.each([
+  { target: "a linked gateway", linked: ["Mac-Studio"], pick: "Mac-Studio", copy: "Couldn’t load the models on Mac-Studio." },
+  { target: "this computer", linked: [], pick: undefined, copy: "Couldn’t load the models on this computer." },
+])("names $target when its models fail to load, and retries on request", async ({ linked, pick, copy }) => {
+  let failing = true;
+  const reads: Array<string | undefined> = [];
+  stubGateways({
+    linked,
+    models: (gateway) => {
+      reads.push(gateway);
+      return failing && (!pick || gateway === pick) ? new Response(JSON.stringify({ message: "Fixture models failure." }), { status: 500 }) : [heron];
+    },
+  });
+  mountPage();
+  if (pick) {
+    await waitFor(() => expect(byRole("radio", pick)).toBeTruthy());
+    fireEvent.click(byRole("radio", pick));
+  }
+  const notice = await findByRole(document.body, "alert");
+  expect(notice.textContent).toContain(copy);
+  expect(modelTrigger().disabled).toBe(true);
+  expect((byRole("button", "Create agent") as HTMLButtonElement).disabled).toBe(true);
+  const before = reads.length;
+  failing = false;
+  fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(queryByRole(document.body, "alert")).toBeNull());
+  expect(reads.length).toBe(before + 1);
+  await modelReady();
+  expect(modelTrigger().textContent).toContain("Heron");
+});
+
+it.each([
+  { multiUser: true, copy: "No connected gateway lets you create agents. Ask a superadmin to change “Who can create and edit agents”." },
+  { multiUser: false, copy: "This gateway doesn’t allow creating agents from this address." },
+])("explains in a notice under the header why nothing can be created (multi-user: $multiUser)", async ({ multiUser, copy }) => {
+  setCapabilitiesForTests({ multiUser });
+  try {
+    let answer!: () => void;
+    const gate = new Promise<void>((resolve) => { answer = resolve; });
+    stubGateways({ canCreate: () => false });
+    const fetchStub = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/permissions")) await gate;
+      return fetchStub(path, init);
+    });
+    mountPage();
+    expect(queryByRole(document.body, "alert")).toBeNull();
+    answer();
+    const notice = await findByRole(document.body, "alert");
+    expect(notice.textContent).toBe(copy);
+    expect(queryByRole(document.body, "radiogroup", { name: "Create on" })).toBeNull();
+    expect(modelTrigger().disabled).toBe(true);
+    expect((byRole("button", "Create agent") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
+    expect((byRole("textbox", "Name") as HTMLInputElement).value).toBe("Nora");
+  } finally {
+    resetCapabilitiesForTests();
+  }
+});
+
+it("titles the page with the typed name and names the agent in the description hint", async () => {
+  stubGateways();
+  mountPage();
+  expect(byRole("heading", "New agent")).toBeTruthy();
+  expect(document.body.textContent).toContain("Used to write the agent’s instructions.");
+  fireEvent.input(byRole("textbox", "Name"), { target: { value: "  Nora " } });
+  expect(byRole("heading", "Nora")).toBeTruthy();
+  expect(document.body.textContent).toContain("Nora’s instructions are written from this.");
+  expect(byRole("textbox", /^Role · optional/)).toBeTruthy();
+  expect(byRole("textbox", /^Description · optional/)).toBeTruthy();
+});
+
+it("goes back through the discard guard, with a body line that says nothing was created", async () => {
+  stubGateways();
+  mountPage();
+  await modelReady();
+  fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
+  fireEvent.click(byRole("button", "Back"));
+  const dialog = byRole("alertdialog", "Discard this new agent?");
+  expect(dialog.textContent).toContain("Nothing has been created yet. What you typed is lost.");
+  expect(location.pathname).toBe("/agents/new");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+  expect(queryByRole(document.body, "alertdialog")).toBeNull();
+  fireEvent.click(byRole("button", "Back"));
+  fireEvent.click(within(byRole("alertdialog", "Discard this new agent?")).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(byRole("heading", "Agents")).toBeTruthy());
+  expect(location.pathname).toBe("/agents");
+});
+
+it("goes back at once from a blank form", async () => {
+  stubGateways();
+  mountPage();
+  await modelReady();
+  fireEvent.click(byRole("button", "Back"));
+  await waitFor(() => expect(byRole("heading", "Agents")).toBeTruthy());
+  expect(queryByRole(document.body, "alertdialog")).toBeNull();
+});
+
+it("shows the folder rules under Agent folder when a linked gateway is chosen", async () => {
+  stubGateways({ linked: ["Mac-Studio"] });
+  mountPage();
+  await waitFor(() => expect(byRole("radio", "Mac-Studio")).toBeTruthy());
+  expect(byRole("radiogroup", "Create on")).toBeTruthy();
+  expect(queryByRole(document.body, "checkbox", { name: "Choose folder" })).toBeNull();
+  fireEvent.click(byRole("radio", "Mac-Studio"));
+  fireEvent.click(byRole("checkbox", "Choose folder"));
+  const folder = byRole("textbox", "Agent folder");
+  expect(document.getElementById(folder.getAttribute("aria-describedby")!)?.textContent)
+    .toBe("Start with / or ~/. The folder must be new or empty, inside a folder that already exists.");
+});
+
+it("sends a shuffled face, and asks before an in-app link drops the draft", async () => {
+  const created = stubGateways({ ribbonAvatars: true });
+  mountPage();
+  await modelReady();
+  fireEvent.click(byRole("link", "Agents link"));
+  await waitFor(() => expect(byRole("heading", "Agents")).toBeTruthy());
+  dispose?.();
+  document.body.replaceChildren();
+
+  mountPage();
+  await modelReady();
+  fireEvent.click(byRole("button", "Shuffle face"));
+  fireEvent.click(byRole("link", "Agents link"));
+  const dialog = byRole("alertdialog", "Discard this new agent?");
+  expect(location.pathname).toBe("/agents/new");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+  fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
+  fireEvent.click(byRole("button", "Create agent"));
+  await waitFor(() => expect(created).toHaveLength(1));
+  expect(ribbonAvatarSchema.safeParse(created[0].body.avatar).success).toBe(true);
+});
+
+it("highlights the avatar row while an image is dragged over it, and creates with the dropped image", async () => {
+  const created = stubGateways();
+  mountPage();
+  await modelReady();
+  const row = byRole("button", "Customize avatar").closest(".agent-avatar-field") as HTMLElement;
+  const image = new File(["image bytes"], "nora.png", { type: "image/png" });
+  fireEvent.dragOver(row, { dataTransfer: { types: ["Files"], files: [image] } });
+  expect(within(row).getByText("Drop image")).toBeTruthy();
+  fireEvent.drop(row, { dataTransfer: { types: ["Files"], files: [image] } });
+  expect(within(row).queryByText("Drop image")).toBeNull();
+  expect(within(row).getByRole("button", { name: "Remove image" })).toBeTruthy();
+  fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
+  fireEvent.click(byRole("button", "Create agent"));
+  await waitFor(() => expect(created).toHaveLength(1));
+  expect(created[0].image).toBe(image);
 });

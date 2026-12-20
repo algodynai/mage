@@ -1,16 +1,22 @@
 import { Icon } from "../components/ui/Icon";
 import { agentIdFromName } from "@mage/shared/ribbon-avatar";
-import { A, useBeforeLeave, useNavigate } from "@solidjs/router";
-import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { useBeforeLeave, useNavigate } from "@solidjs/router";
+import { Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { avatarForGateway, createAgent, fetchAgentModels, fetchCreationGateways, type CreationGateway, type ModelChoice } from "../api/agent-management";
 import { startNewChat } from "../api/chat";
 import { qualifiedAgentId } from "../api/gateway";
 import { AgentCraftingScreen, finishCrafting } from "../components/agent-management/AgentCraftingScreen";
 import { AvatarField, preventFileNavigation, type AvatarDraft } from "../components/agent-management/AvatarField";
-import { ModelField } from "../components/agent-management/ModelField";
+import { ModelField, modelChoiceOf } from "../components/agent-management/ModelField";
 import { createDiscardPrompt } from "../components/agent-management/discard";
+import { PageToolbar } from "../components/PageToolbar";
 import { Button } from "../components/ui/Button";
-import { resolveModelChoice } from "../desktop-setup/api";
+import { Notice, WarningBox } from "../components/ui/Notice";
+import { PageHeader } from "../components/ui/PageHeader";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Tooltip } from "../components/ui/Tooltip";
+import { defaultModel, resolveModelChoice } from "../desktop-setup/api";
+import { capabilities } from "../lib/capabilities";
 
 function createRequestId() {
   // LAN HTTP origins have getRandomValues but may lack randomUUID.
@@ -32,10 +38,19 @@ export function NewAgent() {
   const customFolder = () => gateway()?.name && chooseFolder() ? folderPath().trim() : undefined;
   const [models, { refetch: retryModels }] = createResource(gateway, (target) => fetchAgentModels(target.name));
   const [model, setModel] = createSignal<ModelChoice>();
+  // A model the person picked counts as a change; the preselected default does not.
+  const [modelPicked, setModelPicked] = createSignal(false);
+  const modelRows = () => models.error ? [] : models.latest ?? [];
+  const gatewayDefault = createMemo(() => defaultModel(modelRows()));
   createEffect(() => {
     if (models.state !== "ready") return;
     const current = model();
-    if (current && !resolveModelChoice(models() ?? [], current)) setModel(undefined);
+    if (current && !resolveModelChoice(models() ?? [], current)) {
+      setModel(undefined);
+      setModelPicked(false);
+    }
+    const preselected = gatewayDefault();
+    if (!model() && preselected) setModel(modelChoiceOf(preselected));
   });
   const [name, setName] = createSignal("");
   const [role, setRole] = createSignal("");
@@ -51,8 +66,8 @@ export function NewAgent() {
   let requestId: string | undefined;
   onCleanup(() => { disposed = true; });
 
-  const dirty = () => !finished && !!(name() || role() || purpose() || model() || avatar().file || avatar().ribbon || chosen() || chooseFolder());
-  const discard = createDiscardPrompt(dirty, "Discard this new agent?");
+  const dirty = () => !finished && !!(name() || role() || purpose() || avatar().file || avatar().ribbon || chosen() || chooseFolder() || modelPicked());
+  const discard = createDiscardPrompt(dirty, "Discard this new agent?", "Nothing has been created yet. What you typed is lost.", "agent-discard-dialog");
   useBeforeLeave((event) => {
     if (saving() && !finished) { event.preventDefault(); return; }
     if (!dirty()) return;
@@ -109,61 +124,87 @@ export function NewAgent() {
     }
   };
 
+  const folderHintId = createUniqueId();
+  const descriptionId = createUniqueId();
+  const descriptionHintId = createUniqueId();
+  const targets = createMemo(() => (gateways() ?? []).map((target) => ({
+    value: target.name ?? "", label: target.label, icon: target.name ? "server" as const : "laptop" as const,
+  })));
+  const pickTarget = (value: string) => {
+    const target = gateways()?.find((candidate) => (candidate.name ?? "") === value);
+    if (!target) return;
+    setChosen(target);
+    setError("");
+    if (!target.name) {
+      setChooseFolder(false);
+      setFolderPath("");
+    }
+  };
+
   return <main class="new-agent-page">
-    <A class="agent-form-back" href="/agents"><Icon name="arrow-left" aria-hidden="true" /> Agents</A>
-    <h1>{name().trim() || "New agent"}</h1>
+    <PageToolbar>
+      <Tooltip label="Back" placement="bottom">
+        <button type="button" class="new-agent-back" aria-label="Back" onClick={() => navigate("/agents")}>
+          <Icon name="arrow-left" aria-hidden="true" />
+        </button>
+      </Tooltip>
+    </PageToolbar>
+    <PageHeader title={name().trim() || "New agent"} />
+    <Show when={gateways()?.length === 0}>
+      <WarningBox icon="lock" role="alert">{capabilities.multiUser
+        ? "No connected gateway lets you create agents. Ask a superadmin to change “Who can create and edit agents”."
+        : "This gateway doesn’t allow creating agents from this address."}</WarningBox>
+    </Show>
     <form class="agent-edit-fields" onSubmit={submit}>
       <Show when={gateways()?.some((target) => target.name !== undefined)}>
-        <fieldset class="agent-gateway-target" disabled={saving()}>
-          <legend> Create on </legend>
-          <div class="agent-gateway-options">
-            <For each={gateways()}>{(target) => <label>
-              <input type="radio" name="creation-gateway" checked={gateway() === target} onChange={() => {
-                setChosen(target);
-                setError("");
-                if (!target.name) {
-                  setChooseFolder(false);
-                  setFolderPath("");
-                }
-              }} />
-              <span>{target.label}</span>
-            </label>}</For>
-          </div>
+        <div class="agent-gateway-target">
+          <div class="agent-target-label" aria-hidden="true">Create on</div>
+          <SegmentedControl label="Create on" options={targets()} value={gateway()?.name ?? ""} onChange={pickTarget} disabled={saving()} />
           <Show when={gateway()?.name}>
             <div class="agent-folder-option">
               <label class="agent-folder-choice">
-                <input type="checkbox" checked={chooseFolder()} onChange={(event) => setChooseFolder(event.currentTarget.checked)} />
+                <input type="checkbox" checked={chooseFolder()} disabled={saving()} onChange={(event) => setChooseFolder(event.currentTarget.checked)} />
+                <span class="agent-folder-box" aria-hidden="true"><Icon name="check" /></span>
                 Choose folder
               </label>
               <Show when={chooseFolder()}>
-                <label class="agent-form-field">Agent folder
-                  <input name="folder" placeholder="~/agent-name" spellcheck={false} value={folderPath()}
-                    onInput={(event) => setFolderPath(event.currentTarget.value)} />
-                </label>
+                <div class="agent-folder-field">
+                  <label class="agent-form-field">Agent folder
+                    <input name="folder" placeholder="~/agent-name" spellcheck={false} value={folderPath()} disabled={saving()} aria-describedby={folderHintId}
+                      onInput={(event) => setFolderPath(event.currentTarget.value)} />
+                  </label>
+                  <p class="agent-field-note" id={folderHintId}>Start with / or ~/. The folder must be new or empty, inside a folder that already exists.</p>
+                </div>
               </Show>
             </div>
           </Show>
-        </fieldset>
+        </div>
       </Show>
-      <AvatarField value={avatar()} agentId={previewId()} onChange={setAvatar} disabled={saving()} />
+      <AvatarField value={avatar()} agentId={previewId()} onChange={setAvatar} disabled={saving()} inlineEditor badge />
       <label class="agent-form-field">Name
         <input name="name" required maxLength={60} placeholder="Name your agent" value={name()} disabled={saving()}
           onInput={(event) => setName(event.currentTarget.value)} />
       </label>
-      <label class="agent-form-field">Role
+      <label class="agent-form-field">
+        <span>Role <span class="agent-field-optional">· optional</span></span>
         <input name="role" placeholder="Graphics designer" value={role()} disabled={saving()}
           onInput={(event) => setRole(event.currentTarget.value)} />
       </label>
-      <label class="agent-form-field">
-        <span>Description <span class="agent-field-hint">· Used to generate the system instructions.</span></span>
-        <textarea name="purpose" maxLength={2000} rows={3} placeholder="Plan trips, compare options, or help with writing." value={purpose()} disabled={saving()}
-          onInput={(event) => setPurpose(event.currentTarget.value)} />
-      </label>
-      <ModelField models={models.error ? [] : models.latest ?? []} value={model()} disabled={models.state !== "ready" || saving()}
-        loading={models.loading && !models.error} local={!!gateway() && !gateway()?.name} onAccessChanged={retryModels} onChange={setModel} />
-      <Show when={models.error}><p class="agent-form-error" role="alert">Could not load models. <button type="button" onClick={() => void retryModels()}>Retry</button></p></Show>
-      <Show when={gateways()?.length === 0}><p class="agent-form-error" role="alert">No connected gateway allows agent creation.</p></Show>
-      <Show when={error()}><p class="agent-form-error" role="alert">{error()}</p></Show>
+      <div class="agent-form-field">
+        <label for={descriptionId}>Description <span class="agent-field-optional">· optional</span></label>
+        <textarea id={descriptionId} name="purpose" maxLength={2000} rows={3} placeholder="Plan trips, compare options, or help with writing." value={purpose()} disabled={saving()}
+          aria-describedby={descriptionHintId} onInput={(event) => setPurpose(event.currentTarget.value)} />
+        <p class="agent-field-note" id={descriptionHintId}>{name().trim() ? `${name().trim()}’s instructions are written from this.` : "Used to write the agent’s instructions."}</p>
+      </div>
+      <div class="agent-model-field">
+        <ModelField models={modelRows()} value={model()} disabled={models.state !== "ready" || saving()} fieldTrigger defaultModel={gatewayDefault()}
+          loading={models.loading && !models.error} local={!!gateway() && !gateway()?.name} onAccessChanged={retryModels}
+          onChange={(choice) => { setModelPicked(true); setModel(choice); }} />
+        <Show when={models.error}>
+          <Notice onAction={() => void retryModels()}>Couldn’t load the models on {gateway()?.name ? gateway()?.label : "this computer"}.</Notice>
+        </Show>
+      </div>
+      <Show when={error()}><Notice>{error()}</Notice></Show>
       <footer class="agent-form-actions">
         <Button onClick={leave} disabled={saving()}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={!ready()} loading={saving()} loadingLabel="Creating…">Create agent</Button>

@@ -1,7 +1,8 @@
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
+import { Icon, type IconName } from "./Icon";
 import "./SegmentedControl.css";
 
-export type SegmentedOption<T extends string> = { value: T; label: string };
+export type SegmentedOption<T extends string> = { value: T; label: string; icon?: IconName };
 
 /**
  * One choice out of a few, as a radio group. The selected option is the only tab stop; arrow keys move and select
@@ -33,7 +34,9 @@ export function SegmentedControl<T extends string>(props: {
       <button type="button" role="radio" disabled={props.disabled}
         aria-checked={props.value === option.value} tabIndex={props.value === option.value ? 0 : -1}
         onClick={() => { if (props.value !== option.value) props.onChange(option.value); }}
-        onKeyDown={(event) => onKeyDown(event, index())}>{option.label}</button>
+        onKeyDown={(event) => onKeyDown(event, index())}>
+        <Show when={option.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>{option.label}
+      </button>
     }</For>
   </div>;
 }

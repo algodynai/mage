@@ -95,6 +95,17 @@
   color: var(--text-secondary);
   font-size: 11px;
 }
+.model-picker-title { display: flex; align-items: center; min-width: 0; }
+.model-picker-title strong { flex: 0 1 auto; min-width: 0; }
+.model-picker-default {
+  flex: none;
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--field);
+  color: var(--ink-muted);
+  font: 500 11px/16px var(--font);
+}
 .model-picker-ready { width: 7px; aspect-ratio: 1; border-radius: 50%; background: currentColor; flex: none; }
 
 .setup-wizard.model-access-dialog {

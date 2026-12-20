@@ -3,10 +3,10 @@
   max-height: calc(100dvh - 32px);
   margin: auto;
   padding: 0;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--line-control);
   border-radius: 16px;
-  background: var(--bg-surface);
-  color: var(--text-primary);
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: 0 16px 48px rgb(0 0 0 / 24%);
   overscroll-behavior: contain;
 }
@@ -22,11 +22,11 @@
 .ribbon-dialog-header button, .ribbon-dialog-footer button { min-height: 44px; }
 .ribbon-dialog-header button { min-width: 44px; }
 .ribbon-dialog-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); padding: 0 24px 24px; }
-.ribbon-stage { display: grid; align-content: start; justify-items: center; padding: 0 24px 0 0; gap: 8px; border-right: 1px solid var(--border-subtle); }
+.ribbon-stage { display: grid; align-content: start; justify-items: center; padding: 0 24px 0 0; gap: 8px; border-right: 1px solid var(--line); }
 .ribbon-stage-art { width: min(100%, 278px); aspect-ratio: 420 / 311; }
-.ribbon-states { display: flex; padding: 2px; background: var(--bg-raised); border-radius: 8px; }
+.ribbon-states { display: flex; padding: 2px; background: var(--hover); border-radius: 8px; }
 .ribbon-states button { min-width: 44px; min-height: 44px; padding-inline: 8px; }
-.ribbon-states button[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border-default) inset; }
+.ribbon-states button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line-control) inset; }
 .ribbon-small { display: flex; align-items: center; gap: 8px; }
 .ribbon-controls { display: grid; align-content: start; gap: 20px; padding-left: 24px; }
 .ribbon-controls fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
@@ -40,14 +40,14 @@
   justify-items: center;
   gap: 4px;
   padding: 6px 2px 8px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--line-control);
   border-radius: 12px;
   font-size: 13px;
 }
 .ribbon-tiles img { width: min(100%, 88px); height: 64px; object-fit: contain; }
-.ribbon-tiles input:hover + span { background-color: var(--bg-raised); }
-.ribbon-tiles input:checked + span { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
-.ribbon-option input:focus-visible + span { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.ribbon-tiles input:hover + span { background-color: var(--hover); }
+.ribbon-tiles input:checked + span { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+.ribbon-option input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
 .ribbon-swatches { display: flex; flex-wrap: wrap; }
 .ribbon-swatches .ribbon-option { width: 44px; height: 44px; place-items: center; border-radius: 8px; }
 .ribbon-swatches .ribbon-option > span {
@@ -66,10 +66,10 @@
   background: linear-gradient(135deg, var(--ribbon-light) calc(50% - var(--edge)), var(--ribbon-dark) calc(50% + var(--edge)));
   mask-image: radial-gradient(circle closest-side, black calc(100% - var(--edge)), transparent calc(100% + var(--edge)));
 }
-.ribbon-swatches input:checked + span { outline: 2px solid var(--text-primary); outline-offset: 2px; }
-.ribbon-swatches input:focus-visible + span { outline: 2px dashed var(--text-primary); outline-offset: 4px; }
-.ribbon-swatches .ribbon-option:hover { background-color: var(--bg-raised); }
-.ribbon-dialog-footer { border-top: 1px solid var(--border-subtle); }
+.ribbon-swatches input:checked + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ribbon-swatches input:focus-visible + span { outline: 2px dashed var(--ink); outline-offset: 4px; }
+.ribbon-swatches .ribbon-option:hover { background-color: var(--hover); }
+.ribbon-dialog-footer { border-top: 1px solid var(--line); }
 .ribbon-dialog-footer > div { display: flex; flex-wrap: wrap; gap: 4px; }
 @media (max-width: 720px) {
   .ribbon-dialog-header, .ribbon-dialog-footer { padding-inline: 12px; }

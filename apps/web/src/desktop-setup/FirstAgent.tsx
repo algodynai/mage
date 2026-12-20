@@ -6,7 +6,7 @@ import { AgentCraftingScreen, finishCrafting } from "../components/agent-managem
 import { ManagedModelPicker } from "./ManagedModelPicker";
 import { avatarForGateway, UnsupportedRibbonAvatar, type ModelChoice } from "../api/agent-management";
 import { capabilities } from "../lib/capabilities";
-import { errorText, modelKey, request, resolveModelChoice, type Model } from "./api";
+import { defaultModel, errorText, modelKey, request, resolveModelChoice, type Model } from "./api";
 
 const names = ["Jarvis", "Samantha", "MageBot", "AI Chief of Staff"];
 const randomName = () => names[Math.floor(Math.random() * names.length)];
@@ -18,7 +18,6 @@ const suggestions = [
   ["Coding helper", "Help me write and review code."],
   ["Learning coach", "Explain new topics and help me practice."],
 ];
-const rank = (source: string) => source === "owned" ? 0 : source === "environment" ? 2 : 1;
 
 type Draft = { sessionId?: string; turnId?: string; requestId: string; name: string; purpose: string; avatar: RibbonAvatar | number | null; model: ModelChoice };
 
@@ -42,9 +41,7 @@ export function FirstAgent(props: { models: Model[]; onCreated: (id: string, ses
   const [customizing, setCustomizing] = createSignal(false);
   const [createdId, setCreatedId] = createSignal<string>();
   const previewId = () => createdId() ?? agentIdFromName(name());
-  const defaultModel = props.models.filter((model) => model.default)
-    .sort((a, b) => rank(a.source) - rank(b.source) || props.models.indexOf(a) - props.models.indexOf(b))[0];
-  const initialModel = saved ? resolveModelChoice(props.models, saved.model) : defaultModel;
+  const initialModel = saved ? resolveModelChoice(props.models, saved.model) : defaultModel(props.models);
   const [selected, setSelected] = createSignal(initialModel ? modelKey(initialModel) : "");
   const [creating, setCreating] = createSignal<Draft>();
   const [doneAt, setDoneAt] = createSignal<number>();

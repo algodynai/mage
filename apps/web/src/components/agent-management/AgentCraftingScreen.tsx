@@ -119,12 +119,12 @@ export function AgentCraftingScreen(props: { name: string; agentId: string; ribb
   return <dialog ref={dialog} class="agent-crafting" aria-label="Agent creation" onCancel={(event) => event.preventDefault()}
     classList={{ "agent-crafting-done": done() }} style={{ "--craft-tint": tint() }}>
     <canvas ref={canvas} aria-hidden="true" />
-    <div class="agent-crafting-avatar" aria-hidden="true">
-      <img src={imageUrl() ?? ribbonAvatarUrl(props.ribbon ?? defaultRibbonAvatar(props.agentId), { still: true })} classList={{ "craft-upload": !!imageUrl() }} alt=""
-        onLoad={(event) => setTint(avatarTint(event.currentTarget))} onError={() => setImageUrl(undefined)} />
-    </div>
     <div class="agent-crafting-drag" aria-hidden="true" />
-    <div class="agent-crafting-copy">
+    <div class="agent-crafting-column">
+      <div class="agent-crafting-avatar" aria-hidden="true">
+        <img src={imageUrl() ?? ribbonAvatarUrl(props.ribbon ?? defaultRibbonAvatar(props.agentId), { still: true })} classList={{ "craft-upload": !!imageUrl() }} alt=""
+          onLoad={(event) => setTint(avatarTint(event.currentTarget))} onError={() => setImageUrl(undefined)} />
+      </div>
       <div role="status" aria-live="polite">
         <h1>{done() ? `${props.name} is ready.` : `Crafting ${props.name}`}</h1>
         <div class="agent-crafting-status">

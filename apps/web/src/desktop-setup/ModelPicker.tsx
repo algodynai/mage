@@ -56,13 +56,15 @@ function accountType(model: Model) {
   return `${model.provider === "anthropic" ? "Claude" : providerBrand(model.provider)} subscription`;
 }
 
-function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean }) {
+function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; isDefault?: boolean }) {
   return <>
     <Show when={props.fieldTrigger} fallback={<Show when={props.tab}>{(tab) => <ModelSourceIcon source={tab()} image={props.icon} />}</Show>}>
       <Icon name="cpu" aria-hidden="true" />
     </Show>
     <span class="model-picker-name" title={props.name}>
-      <strong>{props.name}</strong>
+      <Show when={props.isDefault} fallback={<strong>{props.name}</strong>}>
+        <span class="model-picker-title"><strong>{props.name}</strong><span class="model-picker-default">Default</span></span>
+      </Show>
       <Show when={props.detail}><small>{props.detail}</small></Show>
     </span>
     <Show when={!props.fieldTrigger && props.model?.free}><span class="model-picker-tag">Free</span></Show>
@@ -89,6 +91,8 @@ export function ModelPicker(props: {
   loading?: boolean;
   fallback?: boolean;
   fieldTrigger?: boolean;
+  /** The key of the gateway's default row. When set, that row carries a "Default" tag, in the list and in the trigger. */
+  defaultKey?: string;
   access?: AccessActions;
   onSelect: (value: string) => void;
 }) {
@@ -224,7 +228,9 @@ export function ModelPicker(props: {
     selected={props.selected && modelKey(props.selected)}
     selectionLabel={waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
     summary={waiting() ? <Loading class="model-picker-loading" label="Loading models" announce={false} />
-      : name() ? <ModelSummary name={name()!} detail={selectedDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger} /> : undefined}
+      : name() ? <ModelSummary name={name()!} detail={selectedDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger}
+        isDefault={props.defaultKey !== undefined && !!props.selected && modelKey(props.selected) === props.defaultKey} />
+        : props.fieldTrigger ? <><Icon name="cpu" aria-hidden="true" /><span class="search-picker-muted">Select a model</span></> : undefined}
     onOpen={openTab} onSelect={props.onSelect} panel={{ minWidth: props.preferBelow ? 0 : 380, preferBelow: props.preferBelow, class: "model-picker-panel", layout: renderPanel }}
     groups={(query) => {
       const tokens = normalize(query).split(" ").filter(Boolean);
@@ -239,7 +245,7 @@ export function ModelPicker(props: {
       }
       return [...groups].map(([provider, models]) => ({
         id: provider, label: provider ? providerBrand(provider) : undefined,
-        rows: models.map((model) => ({ id: modelKey(model), value: modelKey(model), content: <ModelSummary name={displayName(model)} detail={model.runtime ? accountType(model) : undefined} model={model} /> })),
+        rows: models.map((model) => ({ id: modelKey(model), value: modelKey(model), content: <ModelSummary name={displayName(model)} detail={model.runtime ? accountType(model) : undefined} model={model} isDefault={props.defaultKey !== undefined && modelKey(model) === props.defaultKey} /> })),
       }));
     }} />;
 }

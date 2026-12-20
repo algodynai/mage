@@ -215,11 +215,15 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
                   image={cliRuntime(row.id) ? imageFor(row.id) : undefined} />
               </div>
             </Show>
-            <div class="setup-row-label"><strong>{row.name}</strong>
+            <div class="setup-row-label"><Show when={props.editing} fallback={<><strong>{row.name}</strong>
               <Show when={cliRuntime(row.id)}><span>Found on this device</span></Show>
               <Show when={installing() === row.id}><span role="status">Installing…</span></Show>
-              <Show when={row.id === "anthropic"}><small class="setup-tag">Experimental</small></Show>
-            </div>
+              <Show when={row.id === "anthropic"}><small class="setup-tag">Experimental</small></Show></>}>{
+              <><div class="setup-row-title"><strong>{row.name}</strong>
+                <Show when={row.id === "anthropic"}><small class="setup-tag">Experimental</small></Show></div>
+                <Show when={cliRuntime(row.id)}><span>Found on this device</span></Show>
+                <Show when={installing() === row.id}><span role="status">Installing…</span></Show></>
+            }</Show></div>
             <Show when={ready(row.id) && !subBlockOpen()}><ReadyMark /></Show>
             <Show when={cliRuntime(row.id)} fallback={
               <Show when={row.id === "key"} fallback={

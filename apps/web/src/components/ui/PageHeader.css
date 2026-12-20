@@ -24,3 +24,12 @@
 }
 
 .ui-page-header-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+
+/* On a phone the lead spans the full width under the title, and the actions sit beside the title. */
+@media (max-width: 768px) {
+  .ui-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .ui-page-header-text { display: contents; }
+  .ui-page-header h1 { font-size: 22px; line-height: 28px; }
+  .ui-page-header-lead { grid-column: 1 / -1; max-width: none; margin: 0; }
+  .ui-page-header-actions { grid-row: 1; grid-column: 2; align-self: start; }
+}

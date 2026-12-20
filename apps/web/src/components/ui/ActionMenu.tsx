@@ -14,7 +14,7 @@ export function createMenuDismiss(open: () => boolean, root: () => HTMLElement |
   });
 }
 
-type MenuItem = { label: string; icon?: IconName; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
+type MenuItem = { label: string; detail?: string; icon?: IconName; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
 
 /** A selectable action list with optional separation before destructive actions. */
 export function ActionMenu(props: { label: string; class: string; trigger: JSX.Element; items: MenuItem[]; disabled?: boolean; fitViewport?: boolean; placement?: "overlap"; selection?: boolean; separateDanger?: boolean }) {
@@ -85,11 +85,11 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
           </Show>
           <button type="button" role={props.selection && item.checked !== undefined ? "menuitemradio" : "menuitem"}
             aria-checked={props.selection ? item.checked : undefined} classList={{ "action-menu-danger-item": item.danger }}
-            aria-disabled={item.disabled || undefined} aria-description={item.disabled ? item.reason : undefined}
+            aria-label={item.detail ? item.label : undefined} aria-disabled={item.disabled || undefined} aria-description={item.disabled ? item.reason : item.detail}
             title={item.disabled ? item.reason : item.title}
             onClick={() => { if (!item.disabled) { close(true); item.onSelect(); } }}>
             <Show when={item.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>
-            <span>{item.label}</span>
+            <span>{item.label}<Show when={item.detail}><small class="action-menu-detail">{item.detail}</small></Show></span>
             <Show when={item.checked}><Icon name="check" class="action-menu-check" aria-hidden="true" /></Show>
           </button>
         </>}</For>

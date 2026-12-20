@@ -151,11 +151,11 @@ export function SidebarItem(props: Omit<RowProps, "href"> & {
   </li>;
 }
 
-/** An item nested under another, with an avatar instead of an icon. */
-export function SidebarChild(props: RowProps & { avatar?: JSX.Element; count?: number }) {
+/** An item with an avatar, indented by default when nested under another row. */
+export function SidebarChild(props: RowProps & { avatar?: JSX.Element; count?: number; indented?: boolean }) {
   return (
     <li>
-      <SidebarLink class="sidebar-item sidebar-child" href={props.href} current={props.current}>
+      <SidebarLink class={props.indented === false ? "sidebar-item" : "sidebar-item sidebar-child"} href={props.href} current={props.current}>
         {props.avatar}
         <span class="sidebar-item-label">{props.children}</span>
         <SidebarCount count={props.count} />

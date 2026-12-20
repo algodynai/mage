@@ -27,7 +27,7 @@ it("opens from the trigger with the arrow keys and moves with Home, End and the 
   const container = document.createElement("div");
   document.body.appendChild(container);
   const dispose = render(() => <ActionMenu label="More" class="" trigger="More"
-    items={["One", "Two", "Three"].map((label) => ({ label, onSelect: () => {} }))} />, container);
+    items={["One", "Two", "Three"].map((label) => ({ label, detail: label === "One" ? "More context" : undefined, onSelect: () => {} }))} />, container);
   try {
     const trigger = getByRole(container, "button", { name: "More" });
     trigger.focus();
@@ -36,6 +36,7 @@ it("opens from the trigger with the arrow keys and moves with Home, End and the 
     expect(document.activeElement).toBe(items()[2]);
     fireEvent.keyDown(items()[2]!, { key: "Home" });
     expect(document.activeElement).toBe(items()[0]);
+    expect(items()[0]?.textContent).toContain("More context");
     fireEvent.keyDown(items()[0]!, { key: "ArrowUp" });
     expect(document.activeElement).toBe(items()[2]);
     fireEvent.keyDown(items()[2]!, { key: "Escape" });

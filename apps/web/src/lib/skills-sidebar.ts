@@ -1,3 +1,4 @@
+import type { createSkillAddMenu } from "../components/SkillAddMenu";
 import type { IconName } from "../components/ui/Icon";
 import { useLocation } from "@solidjs/router";
 import { createSignal, onCleanup, type Accessor } from "solid-js";
@@ -7,12 +8,12 @@ import type { Agent } from "../api/types";
 
 type AgentSkills = { id: string; name: string; rows: SkillRow[] };
 type SkillCategoryDetail = Pick<SkillRow, "id" | "kind" | "canManage" | "agentId" | "agentName">;
-type SkillVisit = { gateway: GatewayName; add?: SkillAddAction };
+type SkillVisit = { gateway: GatewayName; add?: ReturnType<typeof createSkillAddMenu> };
 
 export type SkillAddAction = {
   disabled: boolean;
   busy: boolean;
-  items: readonly { label: string; icon: IconName; run: () => void }[];
+  items: readonly { label: string; icon: IconName; detail?: string; dividerAfter?: boolean; run: () => void }[];
 };
 
 export function groupAgentSkills(rows: readonly SkillRow[]) {

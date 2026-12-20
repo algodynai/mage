@@ -76,6 +76,7 @@ export function SkillsSidebar(props: SectionSidebarProps) {
     </SidebarGroup>
     <Show when={agents().size}><SidebarGroup label="Agents">
       <For each={Array.from(agents().keys())}>{(id) => <SidebarChild
+        indented={false}
         href={skillsCategoryPath({ view: "agents", agent: id }, gateway())}
         current={activeAgent() === id}
         avatar={<SkillAgentAvatar id={id} gateway={gateway()} />}

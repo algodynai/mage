@@ -62,8 +62,9 @@ it("shows an empty state's title and line, and runs its action", () => {
   expect(open).toHaveBeenCalledTimes(1);
 });
 
-it("shows an empty state with no button when it has no action", () => {
-  const body = mount(() => <EmptyState title="No linked devices">Link this gateway from your computer.</EmptyState>);
+it("shows only the title when the body and action are omitted", () => {
+  const body = mount(() => <EmptyState title="No linked devices" />);
+  expect(body.textContent).toBe("No linked devices");
   expect(queryByRole(body, "button")).toBeNull();
 });
 

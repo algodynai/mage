@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeSkillId } from "@mage/shared/skill-id-wire";
 import {
-  checkSkillDefault, deleteSkill, fetchSkill, fetchSkillVersions, makeSkillDefault, restoreSkillVersion, saveSkillShares, setSkillAdminDisabled,
-  setSkillSystem, SkillRequestError, transferSkillOwner, uploadSkill,
+  checkSkillDefault, deleteSkill, fetchSkill, fetchSkillAgents, fetchSkillVersions, makeSkillDefault, restoreSkillVersion, saveSkillShares, setSkillAdminDisabled,
+  setSkillAgent, setSkillSystem, SkillRequestError, transferSkillOwner, uploadSkill,
 } from "./skills";
 
 const ids = ["plain", "agent:hr:category/folder-name", "100%25 literal/%2F", "Ünï/日本語:x@east", "import", "../import", "agent:ams@east:a/b"];
@@ -31,6 +31,8 @@ const helpers: Array<[string, (id: string, gateway?: string) => Promise<unknown>
   ["makeSkillDefault", (id, g) => makeSkillDefault(id, g), "POST", "/default"],
   ["setSkillSystem", (id, g) => setSkillSystem(id, true, g), "PUT", "/system"],
   ["setSkillAdminDisabled", (id, g) => setSkillAdminDisabled(id, true, g), "PUT", "/admin"],
+  ["fetchSkillAgents", (id, g) => fetchSkillAgents(id, g), "GET", "/agents"],
+  ["setSkillAgent", (id, g) => setSkillAgent(id, "pi@east/1", true, g), "PUT", "/agents/pi%40east%2F1"],
 ];
 
 describe("skill object helpers", () => {
@@ -48,6 +50,18 @@ describe("skill object helpers", () => {
       await call(id);
       expect(calls).toEqual([{ method, url: `/api/skills/${encodeURIComponent(id)}${suffix}` }]);
     }
+  });
+
+  it("sends the new state of one agent as JSON and returns the entry and the agent list the gateway answered", async () => {
+    const entry = { agentId: "pi", agentName: "Pi", avatar: "🙂", enabled: false, canToggle: true };
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(init?.body === undefined ? undefined : { type: new Headers(init.headers).get("content-type"), body: JSON.parse(String(init.body)) });
+      return Response.json(init?.method === "PUT" ? entry : { agents: [entry] });
+    }));
+    expect(await setSkillAgent("plain", "pi", false)).toEqual(entry);
+    expect(await fetchSkillAgents("plain")).toEqual({ agents: [entry] });
+    expect(bodies).toEqual([{ type: "application/json", body: { enabled: false } }, undefined]);
   });
 
   it("creates an upload on the collection route, not the alias", async () => {
@@ -88,6 +102,18 @@ describe("old peer errors", () => {
     expect(failure.code).toBe("not_found");
     vi.stubGlobal("fetch", answer(403, JSON.stringify({ error: "forbidden" }), "application/json"));
     expect((await failureOf(() => setSkillSystem("agent:hr:a/b", true, "east"))).code).toBe("forbidden");
+  });
+
+  it("explains a refused agent toggle, and tells an old linked gateway to upgrade", async () => {
+    vi.stubGlobal("fetch", answer(403, JSON.stringify({ error: "forbidden" }), "application/json"));
+    expect((await failureOf(() => setSkillAgent("skill", "pi", true))).message).toBe("You don't have permission to do this.");
+    for (const call of [() => fetchSkillAgents("agent:hr:a/b", "east"), () => setSkillAgent("agent:hr:a/b", "pi", true, "east")]) {
+      const mock = answer(404, "404 Not Found");
+      vi.stubGlobal("fetch", mock);
+      const failure = await failureOf(call);
+      expect(failure.code).toBe("remote_skill_route_unsupported");
+      expect(mock).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("does not use the upgrade error for a local plain 404, and does not call another route", async () => {

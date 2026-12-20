@@ -70,7 +70,9 @@ const rules: Rule[] = [
   { methods: ["PUT"], path: /^\/api\/skills\/[^/]+\/content$/, multipart: true },
   { methods: ["PUT"], path: /^\/api\/skills\/[^/]+\/(?:shares|system|owner|admin)$/, json: true },
   { methods: ["GET"], path: /^\/api\/admin\/skills$/ },
-  { methods: ["GET"], path: /^\/api\/skills\/[^/]+\/(?:default|versions)$/ },
+  { methods: ["GET"], path: /^\/api\/skills\/[^/]+\/(?:default|versions|agents)$/ },
+  // The agent ID is the remote gateway's own ID, as its `agents` answer lists it. It passes as an opaque segment.
+  { methods: ["PUT"], path: /^\/api\/skills\/[^/]+\/agents\/[^/]+$/, json: true },
   { methods: ["POST"], path: /^\/api\/skills\/[^/]+\/default$/, bodyless: true },
   { methods: ["POST"], path: /^\/api\/skills\/[^/]+\/versions\/[^/]+\/restore$/, bodyless: true },
   // Skill object alias for IDs that the generic path guard cannot carry, such as a nested agent skill. `W` is one canonical
@@ -80,7 +82,8 @@ const rules: Rule[] = [
   { methods: ["DELETE"], path: /^\/api\/skill-ids\/[^/]+$/, bodyless: true },
   { methods: ["PUT"], path: /^\/api\/skill-ids\/[^/]+\/content$/, multipart: true },
   { methods: ["PUT"], path: /^\/api\/skill-ids\/[^/]+\/(?:shares|system|owner|admin)$/, json: true },
-  { methods: ["GET"], path: /^\/api\/skill-ids\/[^/]+\/(?:default|versions)$/ },
+  { methods: ["GET"], path: /^\/api\/skill-ids\/[^/]+\/(?:default|versions|agents)$/ },
+  { methods: ["PUT"], path: /^\/api\/skill-ids\/[^/]+\/agents\/[^/]+$/, json: true },
   { methods: ["POST"], path: /^\/api\/skill-ids\/[^/]+\/default$/, bodyless: true },
   { methods: ["POST"], path: /^\/api\/skill-ids\/[^/]+\/versions\/[^/]+\/restore$/, bodyless: true },
   // Slack pairing management. Both identifiers stay opaque and unchanged. The remote authenticates the linked bearer and

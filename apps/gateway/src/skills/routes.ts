@@ -11,13 +11,16 @@ import { readWorkspaceSkills } from "./workspace.js";
 import { inspectSkillDirectory, type SkillStore } from "./store.js";
 import type { SkillAccessPolicy } from "./access.js";
 import { isSkillImportToken, type ImportTokenStore } from "./import-tokens.js";
-import { SkillError, type SkillActor, type SkillDirectory, type SkillInput, type SkillRow } from "./types.js";
+import { isPersonalSkill } from "./resolver.js";
+import { enabledAgentSkills, SkillError, type SkillActor, type SkillDirectory, type SkillInput, type SkillRow } from "./types.js";
 
 type SkillRoutesDeps = {
   getContext(): Promise<{ store: SkillStore; policy: SkillAccessPolicy; multiUser: boolean }>;
   tokens: ImportTokenStore;
   getActor(c: Context): Promise<SkillActor | undefined>;
   getAgents(c: Context): Promise<{ id: string; name: string; directory: string }[]>;
+  /** My agents on this gateway, in `GET /api/agents` order. `canLoadSkills` is false for agents that never load library skills. */
+  getChatAgents(c: Context): Promise<{ id: string; name: string; avatar?: string; canLoadSkills: boolean }[]>;
   getOwnerName(id: string): Promise<string>;
   getRecipients(): Promise<{ id: string; name: string; email: string; image?: string | null }[]>;
   publicBaseUrl(): string;
@@ -135,6 +138,15 @@ export function createSkillRoutes(deps: SkillRoutesDeps): Hono {
     locked: false, ...await policy.permissions(skill, actor),
     mode: skill.ownerId === actor.userId ? "write" : skill.shares.find((share) => share.kind === "user" && share.id === actor.userId)?.mode ?? "read",
   });
+  // One entry per agent of mine for one skill, from the same state file the agent settings panel saves.
+  const skillAgents = async (c: Context, { store, policy, actor, skill }: { store: SkillStore; policy: SkillAccessPolicy; actor: SkillActor; skill: SkillRow }) => {
+    const usable = isPersonalSkill(skill, actor.userId) && await policy.canRead(skill, actor);
+    const state = await store.getState(actor.userId);
+    return (await deps.getChatAgents(c)).map((agent) => ({
+      agentId: agent.id, agentName: agent.name, ...(agent.avatar ? { avatar: agent.avatar } : {}),
+      enabled: enabledAgentSkills(state, agent.id).includes(skill.id), canToggle: agent.canLoadSkills && usable,
+    }));
+  };
   const agentSkills = async (c: Context) =>
     (await Promise.all((await deps.getAgents(c)).map(readWorkspaceSkills))).flat();
   const directoryRow = (skill: SkillDirectory & { agentId?: string; agentName?: string }) => {
@@ -147,8 +159,13 @@ export function createSkillRoutes(deps: SkillRoutesDeps): Hono {
   routes.get("/skills", async (c) => {
     const { store, policy, actor, multiUser } = await context(c);
     const visible = await policy.filterVisible(await store.list(), actor);
-    const mine = await Promise.all(visible.filter((skill) => skill.ownerId === actor.userId).map((skill) => present(policy, actor, skill)));
-    const sharedWithMe = await Promise.all(visible.filter((skill) => skill.ownerId !== actor.userId && skill.shares.some((share) => share.kind === "all" || share.id === actor.userId)).map((skill) => present(policy, actor, skill)));
+    const state = await store.getState(actor.userId);
+    const agentIds = (await deps.getChatAgents(c)).map((agent) => agent.id);
+    const presentWithAgents = async (skill: SkillRow) => ({
+      ...await present(policy, actor, skill), enabledAgents: agentIds.filter((id) => enabledAgentSkills(state, id).includes(skill.id)),
+    });
+    const mine = await Promise.all(visible.filter((skill) => skill.ownerId === actor.userId).map(presentWithAgents));
+    const sharedWithMe = await Promise.all(visible.filter((skill) => skill.ownerId !== actor.userId && skill.shares.some((share) => share.kind === "all" || share.id === actor.userId)).map(presentWithAgents));
     const hidden = new Set(multiUser ? await store.systemAgentSkills() : []);
     return c.json({
       mine, sharedWithMe: multiUser ? sharedWithMe : [],
@@ -215,6 +232,17 @@ export function createSkillRoutes(deps: SkillRoutesDeps): Hono {
     }
     const { store, policy, actor, skill } = await userRow(c);
     return c.json({ ...await present(policy, actor, skill), ...await store.detail(skill.id) });
+  });
+  object("GET", "/agents", async (c) => c.json({ agents: await skillAgents(c, await userRow(c)) }));
+  object("PUT", "/agents/:agentId", async (c) => {
+    const ctx = await userRow(c);
+    const body = z.object({ enabled: z.boolean() }).strict().safeParse(await jsonBody(c).catch((error) => { if (error instanceof SkillError && error.code === "invalid_json") return undefined; throw error; }));
+    if (!body.success) throw new SkillError("invalid_agent_skill");
+    const agentId = c.req.param("agentId")!;
+    const before = (await skillAgents(c, ctx)).find((entry) => entry.agentId === agentId);
+    if (!before?.canToggle) throw new SkillError("forbidden", 403);
+    await ctx.store.setAgentSkill(ctx.actor.userId, agentId, ctx.skill.id, body.data.enabled);
+    return c.json((await skillAgents(c, ctx)).find((entry) => entry.agentId === agentId));
   });
   object("PUT", "/content", async (c) => {
     const { store, skill } = await userRow(c, true);

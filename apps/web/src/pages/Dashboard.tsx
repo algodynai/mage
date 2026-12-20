@@ -169,7 +169,7 @@ export function Dashboard() {
             </a>
           </Tooltip>
           <ActionMenu label="More dashboard actions" class="dashboard-toolbar-icon"
-            trigger={<Icon name="ellipsis" aria-hidden="true" />} items={items()} fitViewport separateDanger />
+            trigger={<Icon name="ellipsis" aria-hidden="true" />} items={items()} fitViewport separateDanger appearance="batch" />
         </div>
       </div>
     </PageToolbar>;

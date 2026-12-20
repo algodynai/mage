@@ -88,7 +88,7 @@ export function DashboardPageRow(props: {
         </Tooltip>
       }</Show>
       <ActionMenu label={`More actions for ${dashboard().title}`} class="dashboard-row-action" trigger={<Icon name="ellipsis" aria-hidden="true" />}
-        items={menuItems()} fitViewport separateDanger />
+        items={menuItems()} fitViewport separateDanger appearance="batch" />
     </div>
   </li>;
 }

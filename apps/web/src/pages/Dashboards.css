@@ -227,21 +227,6 @@
   .dashboard-row-hover:not([aria-pressed="true"]) { display: none; }
 }
 
-/* The row menu is the batch 1 menu: ActionMenu drawn as the batch 1 popup. */
-.dashboard-row .action-menu {
-  min-width: 232px;
-  padding: 5px;
-  border-color: transparent;
-  border-radius: var(--r-lg);
-  background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--line), var(--elev-3);
-}
-
-.dashboard-row .action-menu button { height: 34px; gap: 10px; padding: 0 10px; border-radius: var(--r-md); font: 400 14px/20px var(--font); }
-.dashboard-row .action-menu button .lucide { width: 16px; height: 16px; color: var(--ink-muted); }
-.dashboard-row .action-menu button.action-menu-danger-item .lucide { color: var(--danger); }
-.dashboard-row .action-menu .action-menu-separator { margin: 5px 4px; }
-
 /* The delete confirm is drawn as the batch 2 frame. */
 .dashboards-page .ui-confirm-dialog {
   width: min(480px, 100%);

@@ -69,9 +69,6 @@
 .dashboard-toolbar-icon:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 .dashboard-toolbar :is(a, button) { -webkit-app-region: no-drag; }
-.dashboard-toolbar .action-menu { min-width: 232px; }
-.dashboard-toolbar .action-menu button { height: 34px; padding-inline: 12px; }
-.dashboard-toolbar .action-menu button .lucide { height: 14px; }
 
 .dashboard-button-link {
   box-sizing: border-box;

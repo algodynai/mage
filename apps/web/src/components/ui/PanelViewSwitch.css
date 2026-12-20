@@ -1,0 +1,16 @@
+.panel-view-switch { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 20px 0; background: var(--surface); }
+.panel-view-switch-tabs { display: flex; padding: 2px; border-radius: var(--r-md); background: var(--field); }
+.panel-view-switch-tabs button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 13px/18px var(--font);
+  cursor: pointer;
+}
+.panel-view-switch-tabs button:hover { color: var(--ink); }
+.panel-view-switch-tabs button[aria-selected="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--elev-1); }
+.panel-view-switch-tabs button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.panel-view-switch-trailing { display: flex; gap: 2px; margin-left: auto; }

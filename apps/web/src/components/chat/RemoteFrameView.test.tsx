@@ -4,7 +4,7 @@ import { getByRole, getByTitle, queryByRole, queryByText } from "@testing-librar
 import { render } from "solid-js/web";
 import { createSignal, Show } from "solid-js";
 import { Route, Router } from "@solidjs/router";
-import { FrameView, type FrameViewProps } from "./FrameView";
+import { FrameView, hasDashboardControls, type FrameViewProps } from "./FrameView";
 import { createDashboardAnnotations, DashboardAnnotationsContext } from "./dashboardAnnotations";
 import { PREPARE_TIMEOUT_MS, READY_TIMEOUT_MS } from "./remoteDashboardHost";
 import { setThemeChoice } from "../../theme";
@@ -626,6 +626,22 @@ describe("remote dashboard host: links", () => {
     expect(prepares()[1].body).toMatchObject({ gateway: "east", dashboardId: NEXT, query: "week=5" });
     expect(container.querySelector("iframe")).toBeNull();
     expect(getByRole(container, "link", { name: "Open in browser" }).getAttribute("href")).toBe(`/remote-dashboards/east/${NEXT}?week=5`);
+  });
+
+  it("gives a custom header the controls of the dashboard now on screen, following links inside the frame", async () => {
+    const seen: { id: () => string; openHref: () => string; copy: () => Promise<boolean> }[] = [];
+    mount({ renderHeader: (controls) => { if (!hasDashboardControls(controls)) return null; seen.push(controls); return <p>{controls.id()}</p>; } });
+    const frame = await showReady();
+    expect(seen[0].id()).toBe(ID);
+    expect(seen[0].openHref()).toBe(`/remote-dashboards/east/${ID}`);
+    fromShell(frame, "link-request", { href: `${origin}/api/relay/dashboard-views/${NEXT}/?week=5` });
+    expect(seen[0].id()).toBe(NEXT);
+    expect(seen[0].openHref()).toBe(`/remote-dashboards/east/${NEXT}?week=5`);
+    await expect(seen[0].copy()).resolves.toBe(true);
+    expect(writeText).toHaveBeenCalledWith(`${origin}/remote-dashboards/east/${NEXT}?week=5`);
+    expect(queryByText(container, "Link copied")).toBeTruthy();
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    await expect(seen[0].copy()).resolves.toBe(false);
   });
 
   it("hands a same-gateway link to the owner of the route when one is given", async () => {

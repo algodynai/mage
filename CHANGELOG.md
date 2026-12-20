@@ -18,6 +18,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - Skills lists show which of your agents use each skill, and a skill's agents can be read and turned on or off one agent at a time, on this gateway or a linked one, without touching the agent's other skills. ([ALG-1066](https://linear.app/algodyn/issue/ALG-1066))
 
+- See an agent’s dashboards in the chat’s Artifacts panel behind a Files | Dashboards switch: search, date groups, owner and access, open as a tab with a header, copy link, claim, and manage access. A superadmin gets the eye for other users’ private dashboards and jobs in the Dashboards view and the Jobs panel. ([ALG-1089](https://linear.app/algodyn/issue/ALG-1089))
+
 - Room and thread APIs retain stopped run traces after restart, preserve ordered thought timing, and flag replies with public thinking or tools. ([ALG-1102](https://linear.app/algodyn/issue/ALG-1102))
 
 - Durable Activity keeps thought times, nested Code Mode calls, and stopped CLI tool history after reload, and identifies answers with thought-only traces. ([ALG-1065](https://linear.app/algodyn/issue/ALG-1065))

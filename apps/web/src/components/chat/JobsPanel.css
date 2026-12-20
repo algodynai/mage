@@ -135,6 +135,8 @@
   border: 0;
   box-shadow: inset 0 0 0 1px var(--line-control);
 }
+.jobs-panel-count .private-items-toggle { margin-inline-start: auto; }
+.jobs-panel-count .private-items-toggle + .jobs-panel-new { margin-inline-start: 0; }
 .jobs-panel-count .jobs-panel-new:hover {
   background: var(--hover);
 }

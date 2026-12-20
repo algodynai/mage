@@ -48,28 +48,7 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { teamRemovalWarning } from "../lib/team-removal";
 import { usePrivateItemsVisibility, visibleDashboards } from "../lib/private-items";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
-
-function dashboardSections(dashboards: AgentDashboard[]) {
-  const bySlug = new Map(dashboards.map((dashboard) => [dashboard.slug, dashboard]));
-  const top = dashboards.filter((dashboard) => dashboard.params.length === 0);
-  const usedBy = new Map<string, AgentDashboard[]>();
-  for (const root of top) {
-    const seen = new Set<string>();
-    const visit = (dashboard: AgentDashboard) => {
-      for (const slug of dashboard.linksTo) {
-        const child = bySlug.get(slug);
-        if (!child?.params.length || seen.has(slug)) continue;
-        seen.add(slug);
-        usedBy.set(slug, [...(usedBy.get(slug) ?? []), root]);
-        visit(child);
-      }
-    };
-    visit(root);
-  }
-  const sub = dashboards.filter((dashboard) => dashboard.params.length > 0)
-    .map((dashboard) => ({ dashboard, usedBy: usedBy.get(dashboard.slug) ?? [] }));
-  return { top, sub };
-}
+import { dashboardSections } from "../components/chat/dashboardList";
 
 function TeamAssignment(props: {
   agentId: string;

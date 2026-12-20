@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Swi
 import { Button } from "../ui/Button";
 import { loadMcpAppData } from "../../api/mcp-apps";
 import type { DashboardFrame } from "./appViews";
-import { DashboardAnnotationsContext } from "./dashboardAnnotations";
+import { DashboardAnnotationsContext, type DashboardFrameAnnotation } from "./dashboardAnnotations";
 import { ExtensionFrameViewSchema, isExtensionPageUrl, type ExtensionFrameView } from "@mage/shared/types";
 import frameViewStyles from "./FrameView.css?inline";
 import type { HostError } from "./remoteDashboardHost";
@@ -19,12 +19,24 @@ export type FrameControls = {
   reload: () => void;
 };
 
+/** What a custom header needs from the dashboard on screen. */
+export type DashboardControls = FrameControls & {
+  /** The dashboard shown now. A linked dashboard follows links inside its frame. */
+  id: Accessor<string>;
+  openHref: Accessor<string>;
+  /** Copies the dashboard link. Resolves to false when the copy failed. */
+  copy: () => Promise<boolean>;
+  annotation?: DashboardFrameAnnotation;
+};
+
+export const hasDashboardControls = (controls: FrameControls): controls is DashboardControls => "id" in controls;
+
 export type FrameViewProps = {
   target: FrameTarget;
   mode: "inline" | "panel";
   onExpand?: () => void;
   onCollapse?: () => void;
-  /** Replaces the built-in toolbar with a header above the frame. */
+  /** Replaces the built-in toolbar with a header above the frame. A dashboard also gets its controls. */
   renderHeader?: (controls: FrameControls) => JSX.Element;
   /** Fills the standalone dashboard stage and delegates its loading and error UI. */
   stage?: boolean;
@@ -66,10 +78,6 @@ function LocalFrameView(props: FrameViewProps) {
   const [revision, setRevision] = createSignal(0);
   const instance = createMemo(() => ({ url: url(), revision: revision() }));
   const [loaded, setLoaded] = createSignal<ReturnType<typeof instance>>();
-  const controls: FrameControls = {
-    loading: () => loaded() !== instance(),
-    reload: () => setRevision((value) => value + 1),
-  };
   const renderFrame = (src: Accessor<string>, onLoad?: () => void) => <iframe
     ref={frame}
     title={`${title()} ${props.target.kind === "dashboard" ? "dashboard" : "view"}`}
@@ -78,15 +86,37 @@ function LocalFrameView(props: FrameViewProps) {
     sandbox="allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
     referrerpolicy="no-referrer"
   />;
+  // A custom header keeps the page when only the title changes. A new revision of a dashboard still reloads it.
+  const revisionOf = (target: FrameTarget) => target.kind === "dashboard" ? target.revision : undefined;
+  let shownRevision = revisionOf(props.target);
   createEffect(
     on(
       () => props.target,
-      () => {
-        if (frame && !props.stage && !props.renderHeader) frame.src = url();
+      (target) => {
+        const nextRevision = revisionOf(target);
+        const same = nextRevision === shownRevision;
+        shownRevision = nextRevision;
+        if (!frame || props.stage || (props.renderHeader && same)) return;
+        frame.src = url();
       },
       { defer: true }
     )
   );
+  const controls: DashboardControls = {
+    loading: () => loaded() !== instance(),
+    reload: () => setRevision((value) => value + 1),
+    id: () => props.target.kind === "dashboard" ? props.target.id : "",
+    openHref: url,
+    copy: async () => {
+      try {
+        await navigator.clipboard.writeText(`${window.location.origin}${url()}`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    annotation,
+  };
   return (
     <>
       {props.renderHeader?.(controls)}
@@ -169,6 +199,7 @@ export function CapturedFrameView(props: {
   onCollapse?: () => void;
   startCallId?: string;
   onShown?: (callId: string) => void;
+  renderHeader?: FrameViewProps["renderHeader"];
 }) {
   const [target, setTarget] = createSignal<FrameTarget>();
   // A moved host starts at the last shown call, then loads the latest, so a failed update keeps it.
@@ -256,6 +287,7 @@ export function CapturedFrameView(props: {
             mode={props.mode}
             onExpand={props.onExpand}
             onCollapse={props.onCollapse}
+            renderHeader={props.renderHeader}
           />
         </>
       )}

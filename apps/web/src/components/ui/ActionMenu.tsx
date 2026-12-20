@@ -17,7 +17,7 @@ export function createMenuDismiss(open: () => boolean, root: () => HTMLElement |
 export type ActionMenuItem = { label: string; detail?: string; icon?: IconName; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
 
 /** A selectable action list with optional separation before destructive actions. */
-export function ActionMenu(props: { label: string; class: string; trigger: JSX.Element; items: ActionMenuItem[]; disabled?: boolean; fitViewport?: boolean; placement?: "overlap"; selection?: boolean; separateDanger?: boolean; appearance?: "batch" }) {
+export function ActionMenu(props: { label: string; class: string; trigger: JSX.Element; items: ActionMenuItem[]; disabled?: boolean; fitViewport?: boolean; placement?: "overlap"; selection?: boolean; separateDanger?: boolean; menuClass?: string; appearance?: "batch" }) {
   const [open, setOpen] = createSignal(false);
   let root!: HTMLSpanElement;
   let trigger!: HTMLButtonElement;
@@ -78,7 +78,7 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
       }}
       onClick={() => { setOpen(!open()); if (open()) queueMicrotask(() => entries()[0]?.focus()); }}>{props.trigger}</button>
     <Show when={open()}>
-      <div class="action-menu" classList={{ "action-menu--viewport": props.fitViewport, "action-menu--room-panel": props.separateDanger, "action-menu--batch": props.appearance === "batch" }} role="menu" aria-label={props.label} ref={list} onKeyDown={navigate}>
+      <div class={props.menuClass ? `action-menu ${props.menuClass}` : "action-menu"} classList={{ "action-menu--viewport": props.fitViewport, "action-menu--room-panel": props.separateDanger, "action-menu--batch": props.appearance === "batch" }} role="menu" aria-label={props.label} ref={list} onKeyDown={navigate}>
         <For each={props.items}>{(item, index) => <>
           <Show when={props.separateDanger && item.danger && index() > 0 && !props.items[index() - 1]?.danger}>
             <div class="action-menu-separator" role="separator" />

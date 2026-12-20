@@ -68,7 +68,7 @@ export function AgentCatalog() {
   const showNewAgent = () => canCreate() === true && loadedAgents()?.length !== 0;
 
   return (
-    <div class="agent-catalog">
+    <div class="agent-catalog"><div class="agent-catalog-page">
       <PageHeader
         title="Agents"
         lead="Pick an agent to start a new chat with it."
@@ -112,7 +112,7 @@ export function AgentCatalog() {
           </ul>
         </Match>
       </Switch>
-    </div>
+    </div></div>
   );
 }
 

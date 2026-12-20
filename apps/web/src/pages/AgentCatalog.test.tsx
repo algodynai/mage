@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
-import { getByRole, getByTitle, queryAllByText, queryAllByTitle, queryByRole, queryByTitle, within } from "@testing-library/dom";
+import { getByRole, getByTestId, getByTitle, queryAllByText, queryAllByTitle, queryByRole, queryByTitle, within } from "@testing-library/dom";
 import type { Agent } from "../api/types";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -59,6 +59,7 @@ vi.mock("@solidjs/router", () => ({
 }));
 
 import { AgentCatalog } from "./AgentCatalog";
+import { ToastHost } from "../lib/toast";
 import { defaultAvatarSources, defaultAvatarUrl } from "../lib/default-avatar.fixture";
 import { refreshScheduleAlerts } from "../lib/schedule-alerts";
 import {
@@ -259,6 +260,21 @@ describe("AgentCatalog main agent", () => {
     expect(byLabel("beta is your main agent")).not.toBeNull();
   });
 
+  it("tells the person with a success toast once the new main agent is saved", async () => {
+    const disposeToasts = render(() => <ToastHost />, document.body.appendChild(document.createElement("div")));
+    try {
+      await mountWithMain("gamma");
+      saveMainAgentPreferenceMock.mockResolvedValue({ mainAgentId: "alpha", accessible: true, pickerDismissedAt: null });
+      byLabel("Make alpha your main agent")!.click();
+      expect(document.body.textContent).not.toContain("alpha is your main agent");
+      buttonText("Make main agent").click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(getByTestId(document.body, "toast-success").textContent).toContain("alpha is your main agent");
+    } finally {
+      disposeToasts();
+    }
+  });
+
   it("does not save when the confirmation is cancelled", async () => {
     await mountWithMain("gamma");
     byLabel("Make alpha your main agent")!.click();
@@ -356,7 +372,7 @@ describe("AgentCatalog header", () => {
 });
 
 describe("AgentCatalog loading and error", () => {
-  it("shows six skeleton rows announced as Loading agents while the list loads", async () => {
+  it("announces Loading agents and shows no list while the list loads", async () => {
     fetchAgentsMock.mockReturnValue(new Promise(() => undefined));
     await mountCatalog();
     getByRole(container, "status", { name: "Loading agents" });

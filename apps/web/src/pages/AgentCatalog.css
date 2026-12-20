@@ -1,4 +1,12 @@
+/* The page sits on the mockup's white panel: raised surface, rounded top-left corner, hairline on the top and left edges. */
 .agent-catalog {
+  box-sizing: border-box;
+  min-height: 100%;
+  background: var(--surface);
+  border-top-left-radius: var(--r-lg);
+  box-shadow: inset 1px 1px 0 var(--line);
+}
+.agent-catalog-page {
   box-sizing: border-box;
   max-width: 1040px;
   margin: 0 auto;
@@ -105,6 +113,7 @@
 @media (hover: none) { .catalog-star { opacity: 1; } }
 
 @media (max-width: 760px) {
-  .agent-catalog { padding: 20px 16px 96px; }
+  .agent-catalog { border-top-left-radius: 0; box-shadow: inset 0 1px 0 var(--line); }
+  .agent-catalog-page { padding: 20px 16px 96px; }
   .catalog-rows, .catalog-skeleton { grid-template-columns: 1fr; }
 }

@@ -1,12 +1,11 @@
-import { Icon } from "./ui/Icon";
-import { configuredPlatformName } from "../lib/capabilities";
 import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { fetchSkillVersions, restoreSkillVersion, type SkillRow } from "../api/skills";
 import type { GatewayName } from "../api/gateway";
 import { Modal } from "./ui/Modal";
 import { Button } from "./ui/Button";
-
-const formatDate = (value: string) => new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+import { formatSkillDate } from "../lib/skill-page";
+import "./RoomDialog.css";
+import "./SkillVersionsDialog.css";
 
 /**
  * The dialog belongs to one skill of one gateway. It reads both once, and the page mounts a new dialog for each
@@ -54,19 +53,28 @@ export function SkillVersionsDialog(props: { skill: SkillRow; gateway?: GatewayN
     if (!disposed && mine === attempt) setBusy(false);
   };
   const list = () => versions.error ? [] : versions()?.versions ?? [];
-  return <Modal title={`Version history: ${props.skill.name}`} onClose={props.onClose} dismissible={!busy()} error={error()} footer={<Button aria-label="Close versions" disabled={busy()} onClick={props.onClose}>Done</Button>}>
-    <p class="skill-dialog-intro">Roll back to a saved version. {configuredPlatformName()} saves the current content first, and keeps sharing and enable settings. It keeps the last 10 versions.</p>
+  const updated = () => formatSkillDate(props.skill.updatedAt);
+  return <Modal title={`Versions of ${props.skill.name}`} class="room-dialog skill-versions-dialog" closeButton
+    onClose={props.onClose} dismissible={!busy()} error={error()}
+    footer={<Button aria-label="Close versions" disabled={busy()} onClick={props.onClose}>Close</Button>}>
+    <p class="skill-versions-note">Restoring a version makes it the current one. The current content is kept as a version too.</p>
     <Show when={versions.loading}><p class="skill-dialog-status" role="status">Loading versions…</p></Show>
-    <Show when={versions.error}><p class="skill-dialog-status" role="alert">Unable to load versions. <button class="skill-dialog-link" onClick={() => void retryRead()}>Retry</button></p></Show>
+    <Show when={versions.error}><p class="skill-dialog-status" role="alert">Unable to load versions. <button type="button" class="skill-dialog-link" onClick={() => void retryRead()}>Retry</button></p></Show>
     <Show when={!versions.loading && !versions.error}>
-      <Show when={list().length} fallback={<div class="skill-dialog-empty"><Icon name="rotate-ccw-clock" aria-hidden="true" /><p>No saved versions yet</p><span>Each update saves the previous content here.</span></div>}>
-        <ul class="skill-dialog-list">
-          <For each={list()}>{(version, index) => <li>
-            <div><strong>{formatDate(version.createdAt)}</strong><Show when={index() === 0}><span>Latest saved version</span></Show></div>
-            <Button disabled={busy() || unknown()} icon="rotate-ccw" aria-label={`Restore version ${version.id}`} onClick={() => void restore(version.id)}>Roll back</Button>
-          </li>}</For>
-        </ul>
-      </Show>
+      <div class="skill-versions">
+        <div class="skill-version skill-version--current">
+          <div class="skill-version__head"><strong>Version {list().length + 1}</strong><span class="skill-version__current">Current</span></div>
+          <Show when={updated()}>{(date) => <span class="skill-version__date">{date()}</span>}</Show>
+        </div>
+        <For each={list()}>{(version, index) => {
+          const number = () => list().length - index();
+          return <div class="skill-version">
+            <div class="skill-version__head"><strong>Version {number()}</strong></div>
+            <span class="skill-version__date">{formatSkillDate(version.createdAt)}</span>
+            <Button class="skill-version__restore" size="sm" disabled={busy() || unknown()} aria-label={`Restore version ${number()}`} onClick={() => void restore(version.id)}>Restore</Button>
+          </div>;
+        }}</For>
+      </div>
     </Show>
   </Modal>;
 }

@@ -195,8 +195,8 @@ describe("Skills", () => {
   it("rolls back a saved version and confirms deletion", async () => {
     respond = (path) => path === "/api/skills/s1/versions" ? Response.json({ versions: [{ id: "v1", createdAt: "2026-10-18T12:00:00Z" }] }) : undefined;
     await mount(); actions(); click("Version history");
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Version history"));
-    await vi.waitFor(() => expect(control<HTMLButtonElement>("button", "Restore version v1").disabled).toBe(false)); click("Restore version v1");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Versions of meeting-notes"));
+    await vi.waitFor(() => expect(control<HTMLButtonElement>("button", "Restore version 1").disabled).toBe(false)); click("Restore version 1");
     await vi.waitFor(() => expect(requests.some((request) => request.path === "/api/skills/s1/versions/v1/restore" && request.method === "POST")).toBe(true));
     await vi.waitFor(() => expect(control<HTMLButtonElement>("button", "Close versions").disabled).toBe(false)); click("Close versions"); actions(); click("Delete");
     expect(requests.some((request) => request.method === "DELETE")).toBe(false);
@@ -503,7 +503,7 @@ describe("Skills", () => {
     const versions = getByRole(root, "menuitem", { name: "Version history" });
     expect(document.activeElement).toBe(versions);
     versions.click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Version history"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Versions of meeting-notes"));
   });
   it("shows a recoverable list error when the server is unavailable", async () => {
     respond = (path) => path === "/api/skills" ? Response.json({ error: "unavailable" }, { status: 503 }) : undefined;
@@ -523,5 +523,16 @@ describe("Skills", () => {
     const skill = new File(["replacement"], "SKILL.md"); Object.defineProperty(skill, "webkitRelativePath", { value: "replacement/SKILL.md" });
     const input = control<HTMLInputElement>("file", "Skill folder files"); Object.defineProperty(input, "files", { value: [skill], configurable: true }); input.dispatchEvent(new Event("change", { bubbles: true }));
     await vi.waitFor(() => expect(requests.some((request) => request.path === "/api/skills/shared1/content" && request.method === "PUT")).toBe(true));
+  });
+
+  it("uses the same Delete text on a list row with what the row knows", async () => {
+    mine = [row("s1", "meeting-notes", { shares: [{ kind: "user", id: "audrey", mode: "read" }], enabledAgents: ["hr"] })];
+    respond = (path) => path === "/api/skills/recipients" ? Response.json({ users: [{ id: "audrey", name: "Audrey", email: "audrey@example.test" }] }) : undefined;
+    await mount();
+    await vi.waitFor(() => expect(getByText(root, "Shared with Audrey")).toBeTruthy());
+    actions(); click("Delete");
+    const dialog = document.body.querySelector('[role="alertdialog"]')!;
+    expect(dialog.querySelector("h3")?.textContent).toBe("Delete meeting-notes?");
+    await vi.waitFor(() => expect(dialog.querySelector("p")?.textContent).toBe("Its share with Audrey goes too. HR stops using it. This can’t be undone."));
   });
 });

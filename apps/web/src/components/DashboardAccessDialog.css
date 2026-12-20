@@ -55,8 +55,8 @@
 .share-access { min-height: 28px; padding: 0; color: var(--ink); font-size: var(--type-md); line-height: var(--leading-md); font-weight: 500; }
 .share-general__detail { color: var(--ink-muted); font-size: var(--type-sm); line-height: var(--leading-sm); }
 .share-note {
-  display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 12px;
-  color: var(--ink-faint); font-size: var(--type-xs); line-height: var(--leading-xs);
+  display: flex; align-items: flex-start; gap: 8px; margin: 0 0 14px;
+  color: var(--ink-muted); font: 400 14px/21px var(--font);
 }
 .share-note .lucide { flex: none; width: 14px; height: 14px; margin-top: 1px; }
 @media (max-width: 760px) {

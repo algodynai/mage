@@ -3,23 +3,21 @@ import os from "node:os";
 import path from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai-durable/models";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, Harness, type ConversationId, type EntryId } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import type { ChannelActor, ChannelPlaceKind, ChannelRoute, DeliverySink } from "@mage/shared";
+import { channelWorkspace, type ChannelActor, type ChannelPlaceKind, type ChannelRoute, type DeliverySink, type TurnPlan } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { writeTestV3Config } from "../test-utils/v3-config.js";
 import type { DeliveryRoute } from "./delivery.js";
 
-const actor = { surface: "slack", team: "T-garden", id: "U-flora", name: "Flora" } satisfies ChannelActor;
-const routeFor = (channel: string): ChannelRoute => ({
-  sink: "slack", destination: { channel },
-  ingress: { surface: "slack", team: "T-garden", botKey: "component", channel },
-});
+type ChannelPlace = Parameters<typeof channelWorkspace>[0];
+const slack = { surface: "slack", team: "T-garden" } satisfies ChannelPlace;
 const report = { fileId: "garden-report", filename: "report.txt", size: 14 };
 
 async function fixture(
   sink: DeliverySink,
   allowed: () => boolean = () => true,
+  answer: { text: string; plan?: TurnPlan } = { text: "The report is attached." },
 ) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "mage-delivery-queue-"));
   vi.stubEnv("MAGE_HOME", home);
@@ -31,15 +29,20 @@ async function fixture(
   const { RoomStore } = await import("../rooms/store.js");
   const { MainMap } = await import("./state.js");
   const { DeliveryQueue } = await import("./outbox.js");
+  const { ReceiptLedger } = await import("./receipt-ledger.js");
   await new DurableModeStore(home).set(true);
 
   const rooms = new RoomStore(home);
   const storage = await openNodeSqliteStorage(":memory:");
   const harness = await Harness.open(storage, { registry: createRegistry(), models: createModels() }, context);
-  const queue = new DeliveryQueue(harness, "pilot", async (_conversation, submission) => {
+  const receipts = new ReceiptLedger(home);
+  const answers = new Map<ConversationId, EntryId>();
+  const queue = new DeliveryQueue(harness, "pilot", async (conversation, submission) => {
     const status = await submission.status(context);
-    return status.type === "write" && status.status === "done" ? status.entry : undefined;
-  }, async () => ({ text: "The report is attached." }), async () => [report], () => {}, undefined, rooms);
+    if (status.type !== "write" || status.status !== "done") return undefined;
+    answers.set(conversation.id, status.entry);
+    return status.entry;
+  }, async () => answer, async () => [report], () => {}, undefined, rooms, receipts);
   const channels = {
     ...createExtensionContext(loadConfig()),
     getDeliverySink: () => sink,
@@ -49,18 +52,24 @@ async function fixture(
   };
 
   return {
-    async enqueue(kind: "owner" | "room" | ChannelPlaceKind, channel: string) {
-      const route = routeFor(channel);
+    queue,
+    async enqueue(kind: "owner" | "room" | ChannelPlaceKind, channel: string, place: ChannelPlace = slack) {
+      const actor: ChannelActor = { ...place, id: "U-flora", name: "Flora" };
+      const route: ChannelRoute = {
+        sink: place.surface, destination: { channel },
+        ingress: { ...place, botKey: "component", channel },
+      };
+      const workspace = channelWorkspace(place);
       const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
       let destination: DeliveryRoute = { actor, route, owner: "local" };
       if (kind === "room") {
         const roomId = "room-" + channel;
         rooms.ensureRoom(roomId, "local", 100);
         rooms.addAgent(roomId, "pilot");
-        const binding = rooms.bindChannel(roomId, "local", { surface: "slack", workspace: "T-garden", channelId: channel }, 100);
+        const binding = rooms.bindChannel(roomId, "local", { surface: place.surface, workspace, channelId: channel }, 100);
         destination = { actor, route, room: { id: roomId, bindingId: binding.id, generation: 1 } };
       } else if (kind !== "owner") {
-        const key = `${kind}:slack:T-garden:${kind === "dm" ? actor.id : channel}`;
+        const key = `${kind}:${place.surface}:${workspace}:${kind === "dm" ? actor.id : channel}`;
         const { id } = conversation;
         await harness.commit(async (tx) => {
           const map = await tx.doc(MainMap);
@@ -73,10 +82,20 @@ async function fixture(
         const submission = await conversation.admit(tx, { type: "write", entry: { kind: "fixture.request" } });
         await queue.enqueue(tx, conversation.id, submission, destination, 100);
       }, context);
+      return {
+        id: conversation.id,
+        receipt(text: string) {
+          const answerId = answers.get(conversation.id);
+          if (answerId === undefined) throw new Error("No settled answer for the delivery receipt");
+          const key = JSON.stringify([conversation.id, answerId, place.surface, workspace, "component", channel, null]);
+          return receipts.delivery("pilot", key, text, []).lookup();
+        },
+      };
     },
     scan: () => queue.scan(channels, new AbortController().signal),
     async close() {
       await harness.close(context);
+      receipts.close();
       rooms.close();
       await fs.rm(home, { recursive: true, force: true });
       vi.unstubAllEnvs();
@@ -84,19 +103,49 @@ async function fixture(
   };
 }
 
+it.each([
+  [slack, "NO_REPLY"],
+  [{ surface: "mattermost", server: "garden-server" }, "**NO_REPLY**"],
+  [{ surface: "discord", guild: "garden-guild" }, "NO_REPLY."],
+] satisfies [ChannelPlace, string][])("drops silent channel replies for %j across all routes", async (place, text) => {
+  const sink = vi.fn<DeliverySink>(async () => ({ receipt: "123.456" }));
+  const delivery = await fixture(sink, () => true, {
+    text,
+    plan: { steps: [{ id: "harvest", text: "Pick the pears", status: "completed" }] },
+  });
+  try {
+    const owner = await delivery.enqueue("owner", "D-owner", place);
+    const shared = await delivery.enqueue("group", "D-group", place);
+    const room = await delivery.enqueue("room", "C-room", place);
+    expect(await delivery.queue.settledFor("local")).toBe(false);
+    expect(await delivery.queue.metrics()).toMatchObject({ pending: 3 });
+    await delivery.scan();
+    expect(sink).not.toHaveBeenCalled();
+    expect(await delivery.queue.settledFor("local")).toBe(true);
+    expect(await delivery.queue.metrics()).toMatchObject({ pending: 0, uncertain: 0 });
+    for (const conversation of [owner, shared, room]) {
+      expect(await delivery.queue.forFeed(conversation.id)).toEqual(new Map());
+      expect(conversation.receipt(text + "\n\n- [x] Pick the pears")).toBeUndefined();
+    }
+  } finally {
+    await delivery.close();
+  }
+});
+
 it("uses the text delivery eligibility and receipt for owner, shared and room files", async () => {
   let allowed = true;
   const sink = vi.fn<DeliverySink>(async ({ destination, text }) =>
     destination.channel === "D-no-receipt" || !text ? undefined : { receipt: "123.456" });
   const delivery = await fixture(sink, () => allowed);
   try {
-    await delivery.enqueue("owner", "D-owner");
+    const owner = await delivery.enqueue("owner", "D-owner");
     await delivery.enqueue("group", "D-group");
     await delivery.enqueue("dm", "D-unpaired");
     await delivery.enqueue("channel", "C-shared");
     await delivery.enqueue("room", "C-room");
     await delivery.enqueue("owner", "D-no-receipt");
     await delivery.scan();
+    expect(owner.receipt("The report is attached.")).toEqual({ state: "sent", receipt: "123.456" });
     expect(sink.mock.calls.map(([{ destination, text, durable }]) => [destination.channel, text, durable?.files])).toEqual([
       ["D-owner", "The report is attached.", undefined],
       ["D-owner", "", [report]],

@@ -145,10 +145,10 @@ it("preselects a saved CLI model and asks before removing the profile", async ()
 });
 
 it.each([
-  ["Claude Code", "Claude Sonnet", { name: "delegate", cli: "claude", model: "sonnet" }],
-  ["Pi CLI", "Pi Small", { name: "delegate", cli: "pi", model: "small" }],
-  ["Codex CLI", "Default", { name: "delegate", cli: "codex" }],
-] as const)("saves the %s Device choice in its profile format", async (tab, model, expected) => {
+  ["Claude Code", "Claude Sonnet", "Runs Claude Code on this computer, with its own login.", { name: "delegate", cli: "claude", model: "sonnet" }],
+  ["Pi CLI", "Pi Small", "Runs Pi CLI on this computer, with its own login.", { name: "delegate", cli: "pi", model: "small" }],
+  ["Codex CLI", "Default", "Runs the Codex CLI on this computer, with its own login.", { name: "delegate", cli: "codex" }],
+] as const)("saves the %s Device choice in its profile format", async (tab, model, hint, expected) => {
   const write = vi.fn((_url: URL, _init: RequestInit) => Response.json({ ok: true }));
   open(initial, write, [
     { provider: "anthropic", model: "haiku", name: "Claude Haiku", source: "environment" },
@@ -164,7 +164,7 @@ it.each([
   expect(device.getAllByRole("tab").map((item) => item.getAttribute("aria-label"))).toEqual(["Pi CLI", "Codex CLI", "Claude Code"]);
   fireEvent.click(device.getByRole("tab", { name: tab }));
   fireEvent.click(dialog.getByRole("option", { name: new RegExp(`^${model}`) }));
-  expect(dialog.getByText(`Runs ${tab} on this computer, with its own login.`)).toBeTruthy();
+  expect(dialog.getByText(hint)).toBeTruthy();
   const picker = dialog.getByRole("button", { name: new RegExp(`^Model: ${model}, ${tab}`) });
   expect(within(picker).queryByRole("img", { name: "Ready" })).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "Add profile" }));

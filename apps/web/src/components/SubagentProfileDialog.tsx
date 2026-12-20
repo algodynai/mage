@@ -58,6 +58,7 @@ export function SubagentProfileDialog(props: {
   const cli = () => cliFor(model()?.runtime);
   const hint = () => {
     const chosen = cli();
+    if (chosen === "codex") return `Runs the Codex CLI on ${props.place}, with its own login.`;
     if (chosen) return `Runs ${cliTargets[chosen].label} on ${props.place}, with its own login.`;
     if (!model()) return "Gateway models run here with Pi and your keys. Local CLIs run with their own login.";
   };

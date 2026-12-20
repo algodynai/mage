@@ -116,7 +116,6 @@
 .subagent-profile-dialog .model-picker-pane .search-picker-row .model-picker-name small { display: none; }
 
 @media (max-width: 768px) {
-  .subagent-profile-field > input { font-size: 16px; }
   .subagent-profile-dialog .model-picker-panel { height: 340px; }
   .subagent-profile-dialog .model-picker-panel[data-side=below] {
     max-height: calc(100dvh - var(--picker-edge));

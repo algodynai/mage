@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { getByRole, getByTestId, getByTitle, queryAllByText, queryAllByTitle, queryByRole, queryByTitle, within } from "@testing-library/dom";
 import type { Agent } from "../api/types";
@@ -41,20 +42,10 @@ vi.mock("@solidjs/router", () => ({
   A: (props: {
     href: string;
     class?: string;
-    children: unknown;
+    "aria-label"?: string;
+    children: JSX.Element;
     onClick?: (e: MouseEvent) => void;
-  }) => {
-    const a = document.createElement("a");
-    a.setAttribute("href", props.href);
-    const label = (props as { "aria-label"?: string })["aria-label"];
-    if (label) a.setAttribute("aria-label", label);
-    if (props.class) a.className = props.class;
-    a.textContent = String(props.children ?? "");
-    if (props.onClick) {
-      a.addEventListener("click", (e) => props.onClick!(e as MouseEvent));
-    }
-    return a;
-  },
+  }) => <a href={props.href} class={props.class} aria-label={props["aria-label"]} onClick={props.onClick}>{props.children}</a>,
   useNavigate: () => navigateMock,
 }));
 

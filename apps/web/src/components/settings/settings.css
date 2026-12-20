@@ -257,7 +257,8 @@
 .settings-row-menu-trigger[aria-expanded="true"] { background: var(--selected); color: var(--ink); }
 .settings-row-menu-trigger:focus-visible { outline: 2px solid var(--focus-ring); }
 .settings-row-menu-trigger:disabled { opacity: .45; cursor: default; }
-.list-row-actions:has(.settings-row-menu-trigger[aria-expanded="true"]) { z-index: 3; }
+.list-row-actions:has(.settings-row-menu-trigger[aria-expanded="true"]),
+.list-row-actions:has(.ui-select-trigger[aria-expanded="true"]) { z-index: 3; }
 
 .list-row .action-menu--room-panel {
   box-sizing: border-box;

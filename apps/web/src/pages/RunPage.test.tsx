@@ -13,7 +13,7 @@ const staff = vi.hoisted(() => ({ loggedIn: false, user: { id: "staff", role: "a
 vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: staff.loggedIn ? { user: staff.user } : null }) }));
 const mocks = vi.hoisted(() => ({
   trace: vi.fn(), runs: vi.fn(), schedules: vi.fn(), runNow: vi.fn(),
-  window: vi.fn(), detail: vi.fn(), teamWindow: vi.fn(), teamDetail: vi.fn(), agent: vi.fn(),
+  window: vi.fn(), detail: vi.fn(), teamWindow: vi.fn(), teamDetail: vi.fn(), agent: vi.fn(), calls: vi.fn(),
 }));
 vi.mock("../api/schedules", async (original) => ({
   ...(await original<typeof import("../api/schedules")>()),
@@ -24,6 +24,7 @@ vi.mock("../api/feed", async (original) => ({
   fetchRunWindow: mocks.window, fetchRunDetail: mocks.detail, fetchTeamRunWindow: mocks.teamWindow, fetchTeamRunDetail: mocks.teamDetail,
 }));
 vi.mock("../api/agents", async (original) => ({ ...(await original<typeof import("../api/agents")>()), fetchAgent: mocks.agent }));
+vi.mock("../api/webhooks", async (original) => ({ ...(await original<typeof import("../api/webhooks")>()), fetchWebhookCalls: mocks.calls }));
 
 import { FeedRunPage, JobRunPage } from "./RunPage";
 
@@ -55,6 +56,7 @@ function show(url: string, history = createMemoryHistory()) {
   dispose = render(() => <Suspense><MemoryRouter history={history} root={ToolbarOnlyShell}>
     <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />
     <Route path="/agents/:agentId/schedules/:jobId/runs" component={() => <h1>Run history page</h1>} />
+    <Route path="/agents/:agentId/webhooks/:name/runs" component={() => <h1>Webhook history page</h1>} />
     <Route path="/chat/:agentId" component={() => {
       const run = new URLSearchParams(history.get().split("?")[1]).get("run")!;
       return <FeedRunPage agentId="agent/a" run={run} />;
@@ -77,6 +79,7 @@ beforeEach(() => {
   mocks.agent.mockResolvedValue({ id: "agent/a", name: "Pif", role: "Bookkeeper" });
   mocks.window.mockResolvedValue({ items: [], hasBefore: false, hasAfter: false, live: null, run: { name: "x", surface: "job", startedAt: 0 } });
   mocks.detail.mockRejectedValue(new Error("no detail"));
+  mocks.calls.mockReset().mockResolvedValue([]);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private readonly callback: IntersectionObserverCallback) {}
@@ -247,6 +250,56 @@ it("keeps webhook input only in Prompt and stops polling after the window report
   expect(getByText(root, "Run answer")).toBeTruthy();
   await vi.advanceTimersByTimeAsync(6_000);
   expect(mocks.window).toHaveBeenCalledTimes(2);
+});
+
+it("shows the webhook Run history crumb while the run loads, decoding the name from the key", async () => {
+  mocks.window.mockReturnValue(new Promise(() => {}));
+  show(`/chat/agent%2Fa?run=${encodeURIComponent("webhook:build%2Fmain:x")}`);
+  await waitFor(() => expect(getByRole(root, "navigation", { name: "Breadcrumb" }).textContent).toBe("PifWebhooksRun history"));
+  const nav = getByRole(root, "navigation", { name: "Breadcrumb" });
+  expect(within(nav).getByRole("link", { name: "Run history" }).getAttribute("href")).toBe(
+    "/agents/agent%2Fa/webhooks/build%2Fmain/runs",
+  );
+});
+
+it.each([403, 404])("shows the webhook Run history crumb and button when the run returns %s", async (status) => {
+  mocks.window.mockRejectedValue(Object.assign(new Error("unavailable"), { status }));
+  show("/chat/agent%2Fa?run=webhook%3Abank%3A1");
+  await waitFor(() => getByRole(root, "heading", { name: "This run isn’t available" }));
+  const nav = getByRole(root, "navigation", { name: "Breadcrumb" });
+  expect(nav.textContent).toBe("PifWebhooksRun history");
+  expect(within(nav).getByRole("link", { name: "Run history" }).getAttribute("href")).toBe(
+    "/agents/agent%2Fa/webhooks/bank/runs",
+  );
+  expect(getByText(root, "It may belong to someone else’s webhook, or the webhook was deleted.")).toBeTruthy();
+  fireEvent.click(getByRole(root, "button", { name: "Run history" }));
+  await waitFor(() => getByRole(root, "heading", { name: "Webhook history page" }));
+});
+
+it("shows a finished webhook run's duration from its matching call record", async () => {
+  mocks.window.mockResolvedValue(windowFor("done"));
+  mocks.calls.mockResolvedValue([
+    { id: "c1", at: "2026-11-30T22:14:00.000Z", outcome: "done", finishedAt: "2026-11-30T22:14:46.000Z", run: "webhook:bank:1" },
+  ]);
+  show("/chat/agent%2Fa?run=webhook%3Abank%3A1");
+  await waitFor(() => getByRole(root, "heading", { name: "Bank notification" }));
+  await waitFor(() => expect(getByText(root, "46s")).toBeTruthy());
+  expect(Array.from(root.querySelectorAll(".run-meta > span"), (span) => span.textContent)).toEqual([
+    "Done", expect.any(String), "46s",
+  ]);
+  expect(mocks.calls).toHaveBeenCalledWith("agent/a", "bank", undefined);
+});
+
+it.each([
+  ["no matching call", [{ id: "c2", at: "2026-11-30T22:14:00.000Z", outcome: "done", finishedAt: "2026-11-30T22:14:46.000Z", run: "webhook:other:1" }]],
+  ["a matching call without finishedAt", [{ id: "c1", at: "2026-11-30T22:14:00.000Z", outcome: "done", run: "webhook:bank:1" }]],
+]) ("omits the duration for a finished webhook run with %s", async (_name, calls) => {
+  mocks.window.mockResolvedValue(windowFor("done"));
+  mocks.calls.mockResolvedValue(calls);
+  show("/chat/agent%2Fa?run=webhook%3Abank%3A1");
+  await waitFor(() => getByRole(root, "heading", { name: "Bank notification" }));
+  await waitFor(() => expect(mocks.calls).toHaveBeenCalled());
+  expect(Array.from(root.querySelectorAll(".run-meta > span"), (span) => span.textContent)).toHaveLength(2);
 });
 
 it("renders a file-bearing call as an ordinary tool without an embedded app view", async () => {

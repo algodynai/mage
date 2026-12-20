@@ -1,3 +1,4 @@
+import { A, useNavigate } from "@solidjs/router";
 import { Portal } from "solid-js/web";
 import { createComputed, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
 import {
@@ -22,6 +23,8 @@ import { useAgentTarget } from "../lib/agent-target";
 import { isSingleUser, useRequester } from "../lib/requester";
 import { fetchAgentExtensions } from "../api/extensions";
 import { gatewayKey, rawAgentId } from "../api/gateway";
+import { Tooltip } from "../components/ui/Tooltip";
+import { webhookCallHref, webhookRunsPath } from "../lib/webhook-runs";
 
 function WebhookUrl(props: { name: string; url: string }) {
   return (
@@ -111,7 +114,7 @@ const CALL_REASON = {
   owner_needs_multi_user: "needs multi-user mode",
 };
 
-function LastWebhookCall(props: { call: NonNullable<WebhookCredentials["lastCall"]> }) {
+function LastWebhookCall(props: { call: NonNullable<WebhookCredentials["lastCall"]>; agentId: string }) {
   const outcome = () => {
     const value = props.call.outcome;
     return value !== undefined && Object.hasOwn(CALL_STATUS, value) ? value : undefined;
@@ -119,7 +122,11 @@ function LastWebhookCall(props: { call: NonNullable<WebhookCredentials["lastCall
   const reason = () => props.call.reason ? CALL_REASON[props.call.reason] : undefined;
   return (
     <>
-      {formatWebhookTime(props.call.at)}
+      <Show when={props.call.run} fallback={formatWebhookTime(props.call.at)}>
+        <Tooltip label="Open this run">
+          <A class="wh-call-time-link" href={webhookCallHref(props.agentId, props.call)!}>{formatWebhookTime(props.call.at)}</A>
+        </Tooltip>
+      </Show>
       <Show when={outcome()}>
         {(outcome) => <>
           {" · "}
@@ -168,6 +175,7 @@ export function WebhooksBody(props: {
   onRefreshNeeded?: (agentId: string, gateway: string | undefined) => void;
   onFormBackdropClick?: (event: MouseEvent, closeForm: () => void) => void;
 }) {
+  const navigate = useNavigate();
   const { target, retry } = useAgentTarget(() => props.agentId);
   const gateway = () => { const current = target(); return current.state === "ready" ? current.gateway : undefined; };
   const requester = useRequester(gateway);
@@ -715,6 +723,15 @@ export function WebhooksBody(props: {
                               <Show when={menuFor() === webhook.name}>
                                 <ul class="wh-menu" role="menu">
                                   <li>
+                                    <button type="button" role="menuitem" onClick={() => {
+                                      setMenuFor(undefined);
+                                      navigate(webhookRunsPath(props.agentId, webhook.name));
+                                    }}>
+                                      <UiIcon name="history" aria-hidden="true" />
+                                      Run history
+                                    </button>
+                                  </li>
+                                  <li>
                                     <button type="button" role="menuitem" onClick={() => openForm(webhook)}>
                                       <UiIcon name="pencil" aria-hidden="true" />
                                       Edit…
@@ -752,7 +769,7 @@ export function WebhooksBody(props: {
                         </>}
                       </Show>
                       <Show when={!readOnly() && webhook.lastCall}>
-                        {(call) => <><dt>Last call</dt><dd><LastWebhookCall call={call()} /></dd></>}
+                        {(call) => <><dt>Last call</dt><dd><LastWebhookCall call={call()} agentId={props.agentId} /></dd></>}
                       </Show>
                       <Show when={!readOnly() && webhook.hasSigningSecret}>
                         <dt>Signing secret</dt><dd>Set · checked before each run</dd>
@@ -1194,6 +1211,9 @@ const STYLES = `
 .wh-call-status { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: baseline; color: var(--ink-muted); font: 500 12px/16px var(--font); }
 .wh-call-status svg { flex: none; }
 .wh-call-status[data-outcome="done"] { color: var(--success); }
+.wh-call-time-link { color: inherit; text-decoration: underline; text-decoration-color: var(--line-control); text-decoration-thickness: 1px; text-underline-offset: 3px; border-radius: var(--r-xs); }
+.wh-call-time-link:hover { text-decoration-color: currentColor; }
+.wh-call-time-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .wh-call-status:is([data-outcome="failed"], [data-outcome="refused"]) { color: var(--danger); }
 .wh-prompt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .wh-credentials { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

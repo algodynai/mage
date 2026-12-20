@@ -17,6 +17,7 @@ describe("sectionForPath", () => {
     ["/agents/new", "agents", "Agents"],
     ["/agents/sage/edit", "agents", "Agents"],
     ["/agents/sage/schedules/j/runs", "chats", "Chats"],
+    ["/agents/pif/webhooks/revolut-statement/runs", "chats", "Chats"],
     ["/agents/sage/webhooks/h/runs/r", "chats", "Chats"],
     ["/projects", "chats", "Chats"],
     ["/projects/ALG-1", "chats", "Chats"],

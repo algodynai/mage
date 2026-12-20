@@ -1,4 +1,4 @@
-import { A, useParams } from "@solidjs/router";
+import { useParams } from "@solidjs/router";
 import { createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import type { ScheduleRun } from "@mage/shared/types";
 import { fetchScheduleRuns, fetchSchedules, runScheduleNow, type ScheduleJob } from "../api/schedules";
@@ -7,19 +7,15 @@ import { useAgentTarget } from "../lib/agent-target";
 import { PageVisit } from "../lib/page-visit";
 import { describeSchedule, elapsedTime } from "../lib/schedule-format";
 
-import { canRunJob, formatNextRunSentenceTime, formatRunStart, runNowError, runStatuses } from "../components/chat/agent-jobs";
-import { Icon } from "../components/ui/Icon";
+import { canRunJob, formatNextRunSentenceTime, formatRunStart, runNowError } from "../components/chat/agent-jobs";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Notice } from "../components/ui/Notice";
 import { Skeleton } from "../components/ui/Skeleton";
-import { PageToolbar } from "../components/PageToolbar";
-import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { Tooltip } from "../components/ui/Tooltip";
 import { fetchAgents } from "../api/agents";
 import { Button } from "../components/ui/Button";
 import { useRequester, type Requester } from "../lib/requester";
-import "../components/chat/styles/chat-header.css";
-import "./ScheduleRuns.css";
+import { RunHistoryHeader, RunHistoryRow, RunHistoryToolbar } from "./RunHistoryParts";
 
 
 export function ScheduleRuns() {
@@ -59,26 +55,7 @@ export function ScheduleRuns() {
   return (
     <main class="schedule-runs-page">
       <div class="schedule-runs">
-        <PageToolbar>
-          <div class="chat-toolbar">
-            <Tooltip label="Back">
-              <A href={chatHref()} class="chat-toolbar-button" aria-label="Back"><Icon name="arrow-left" /></A>
-            </Tooltip>
-            <div class="agent-info">
-              <Show when={agent()}>{(current) =>
-                <div class="agent-avatar-wrap"><div class="agent-avatar">
-                  <AgentAvatarFill avatar={current().avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji" />
-                </div></div>
-              }</Show>
-              <div class="agent-info-text">
-                <span class="agent-name">{agentName()}</span>
-                <Show when={agent()?.role?.trim() || agent()?.description}>{(role) =>
-                  <span class="agent-description-inline">{role()}</span>
-                }</Show>
-              </div>
-            </div>
-          </div>
-        </PageToolbar>
+        <RunHistoryToolbar agentId={params.agentId} agentName={agentName()} agent={agent()} backHref={chatHref()} />
         <Show when={!ready() || (gateway() !== undefined && !requester().ready) || requester().unknown}>{header()}</Show>
         <Show when={target().state === "missing"}>
           <Notice icon="circle-alert" actionIcon={false} onAction={() => { retry(); void refetchAgents(); }}>
@@ -111,33 +88,6 @@ export function ScheduleRuns() {
       </div>
     </main>
   );
-}
-
-function RunHistoryHeader(props: {
-  agentName: string;
-  agentHref: string;
-  sectionLabel: string;
-  sectionHref: string;
-  title: string;
-  lead?: string;
-  actions?: JSX.Element;
-}) {
-  return <header class="schedule-runs-header">
-    <nav aria-label="Breadcrumb">
-      <A href={props.agentHref}>{props.agentName}</A>
-      <Icon name="chevron-right" aria-hidden="true" />
-      <Tooltip label={`Opens the ${props.sectionLabel} panel`}>
-        <A href={props.sectionHref}>{props.sectionLabel}</A>
-      </Tooltip>
-    </nav>
-    <div class="schedule-runs-heading">
-      <div>
-        <h1>{props.title}</h1>
-        <Show when={props.lead}><p>{props.lead}</p></Show>
-      </div>
-      {props.actions}
-    </div>
-  </header>;
 }
 
 function RunHistory(props: {
@@ -236,7 +186,7 @@ function RunHistory(props: {
               started={formatRunStart(run.startedAt)}
               dateTime={run.startedAt}
               status={run.status}
-              jobTitle={props.jobTitle}
+              name={props.jobTitle}
               text={run.status === "error" ? run.error?.split(/\r?\n/).find((line) => line.trim())
                 : run.status === "ok" && run.runKind === "silent_tick" ? "Skipped: nothing new" : undefined}
               duration={elapsedTime((run.finishedAt ? Date.parse(run.finishedAt) : now()) - Date.parse(run.startedAt))}
@@ -248,35 +198,4 @@ function RunHistory(props: {
       </Show>
     </>
   );
-}
-
-function RunHistoryRow(props: {
-  started: string;
-  dateTime: string;
-  status: ScheduleRun["status"];
-  jobTitle: string;
-  text?: string;
-  duration: string;
-  href?: string;
-}) {
-  const label = () => `${runStatuses[props.status]} run of ${props.jobTitle}, ${props.started}`;
-  const content = (): JSX.Element => <>
-    <time datetime={props.dateTime}>{props.started}</time>
-    <span class="schedule-run-result">
-      <span class="schedule-run-status">
-        <Show when={props.status !== "running"} fallback={<i aria-hidden="true" />}>
-          <Icon name={props.status === "ok" ? "check" : "circle-alert"} aria-hidden="true" />
-        </Show>
-        {runStatuses[props.status]}
-      </span>
-      <Show when={props.text}><span class="schedule-run-text">{props.text}</span></Show>
-    </span>
-    <span class="schedule-run-duration">{props.duration}</span>
-    <Show when={props.href}><Icon name="chevron-right" aria-hidden="true" /></Show>
-  </>;
-  return <Show when={props.href} fallback={
-    <div class="schedule-run" role="listitem" aria-label={label()} data-status={props.status}>{content()}</div>
-  }>{(href) =>
-    <A class="schedule-run" href={href()} role="listitem" aria-label={label()} data-status={props.status}>{content()}</A>
-  }</Show>;
 }

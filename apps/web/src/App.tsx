@@ -32,6 +32,7 @@ import { AgentCatalog } from "./pages/AgentCatalog";
 import { MainAgentHome } from "./pages/MainAgentHome";
 import { EditAgent } from "./pages/EditAgent";
 import { ScheduleRuns } from "./pages/ScheduleRuns";
+import { WebhookRuns } from "./pages/WebhookRuns";
 import { JobRunPage } from "./pages/RunPage";
 import { ExtensionDetails } from "./pages/ExtensionDetails";
 import { McpServerDetails } from "./pages/McpServerDetails";
@@ -338,6 +339,7 @@ export default function App() {
         <Route path="/agents/new" component={NewAgent} />
         <Route path="/agents/:agentId/edit" component={EditAgent} />
         <Route path="/agents/:agentId/schedules/:jobId/runs" component={ScheduleRuns} />
+        <Route path="/agents/:agentId/webhooks/:name/runs" component={WebhookRuns} />
         <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />
         <Route path="/agents/:agentId/mcp-servers/:serverName" component={McpServerDetails} />
         <Route

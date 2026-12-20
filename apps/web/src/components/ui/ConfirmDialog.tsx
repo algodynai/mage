@@ -8,6 +8,8 @@ type ConfirmDialogProps = {
   descriptionId?: string;
   cancelLabel?: string;
   confirmLabel: string;
+  /** The confirm label while the action runs. Defaults to an ellipsis. */
+  loadingLabel?: string;
   danger?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
@@ -135,7 +137,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
             disabled={confirming() || props.disabled}
             onClick={() => void handleConfirm()}
           >
-            {confirming() ? "…" : props.confirmLabel}
+            {confirming() ? (props.loadingLabel ?? "…") : props.confirmLabel}
           </Button>
         </div>
       </div>

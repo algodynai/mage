@@ -5,10 +5,10 @@ import { render } from "solid-js/web";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
 import { fireEvent, within } from "@testing-library/dom";
 
-
 import type { LinkRow } from "../api/relay-link";
+import { GatewayLinkInline } from "../components/GatewayLinkFlow";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
-import { GatewayLinkPanel, RemoteGateways } from "./RemoteGateways";
+import { RemoteGateways } from "./RemoteGateways";
 
 /** The local gateway is a scripted fake at the fetch edge. Each request is recorded with its URL, headers and body. */
 type Sent = { url: string; headers: Headers; body: Record<string, unknown> | undefined };
@@ -43,6 +43,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Pr
 const requestsTo = (prefix: string) => sent.filter((request) => request.url.startsWith(prefix));
 let openedPages: string[];
 
+const YEAR = new Date().getFullYear();
 const REMOTE = "https://remote.example.test";
 const browserRow = (overrides: Partial<LinkRow> = {}): LinkRow => ({
   name: "work",
@@ -51,7 +52,7 @@ const browserRow = (overrides: Partial<LinkRow> = {}): LinkRow => ({
   account: "alice@example.test",
   deviceLabel: "Work laptop",
   linkId: "link-1",
-  expiresAt: "2026-04-02T00:00:00.000Z",
+  expiresAt: `${YEAR + 1}-02-20T12:00:00.000Z`,
   keyState: "active",
   connection: "connected",
   ...overrides,
@@ -65,11 +66,11 @@ let dispose: (() => void) | undefined;
 
 function mount() {
   const history = createMemoryHistory();
-  history.set({ value: "/remote-gateways", replace: true });
+  history.set({ value: "/settings/linked-gateways", replace: true });
   dispose = render(
     () => (
       <MemoryRouter history={history} root={(props: { children?: JSX.Element }) => <Suspense>{props.children}</Suspense>}>
-        <Route path="/remote-gateways" component={RemoteGateways} />
+        <Route path="/settings/linked-gateways" component={RemoteGateways} />
       </MemoryRouter>
     ),
     root,
@@ -77,17 +78,63 @@ function mount() {
   return within(root);
 }
 
+const row = (screen: ReturnType<typeof mount>, name: string) => within(screen.getByRole("listitem", { name }));
+const dialog = (screen: ReturnType<typeof mount>) => within(screen.getByRole("dialog", { name: "Link a gateway" }));
+const openDialog = (screen: ReturnType<typeof mount>) => {
+  const buttons = screen.getAllByRole("button", { name: "Link gateway" });
+  fireEvent.click(buttons[0]!);
+  return dialog(screen);
+};
+const fillAndSubmit = (screen: ReturnType<typeof mount>, remote: string, name?: string) => {
+  const d = dialog(screen);
+  fireEvent.input(d.getByRole("textbox", { name: "Gateway address" }), { target: { value: remote } });
+  if (name !== undefined) fireEvent.input(d.getByRole("textbox", { name: /Name/ }), { target: { value: name } });
+  fireEvent.click(d.getByRole("button", { name: "Continue in browser" }));
+};
+const openRowMenu = (screen: ReturnType<typeof mount>, name: string) => {
+  fireEvent.click(screen.getByRole("button", { name: `More actions for ${name}` }));
+  return within(screen.getByRole("menu", { name: `More actions for ${name}` }));
+};
+const chooseMenuItem = (screen: ReturnType<typeof mount>, rowName: string, itemName: string) => {
+  const menu = openRowMenu(screen, rowName);
+  fireEvent.click(menu.getByRole("menuitem", { name: itemName }));
+};
+const disconnectRow = (screen: ReturnType<typeof mount>, name: string) => chooseMenuItem(screen, name, "Disconnect");
+
+const flush = () => vi.advanceTimersByTimeAsync(1600);
+const startLink = async (screen: ReturnType<typeof mount>, remote = REMOTE, name?: string) => {
+  openDialog(screen);
+  fillAndSubmit(screen, remote, name);
+  await vi.advanceTimersByTimeAsync(1);
+};
+
 it("shows the link form without the account page heading in desktop setup", () => {
-  dispose = render(() => <GatewayLinkPanel onLinked={async () => {}} />, root);
+  dispose = render(() => <GatewayLinkInline onLinked={async () => {}} />, root);
   const screen = within(root);
-  expect(screen.getByRole("textbox", { name: "Remote gateway address" })).toBeTruthy();
+  expect(screen.getByText("Mage opens the gateway’s sign-in page in your browser. Approve this computer there, and its agents show up here.")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Gateway address" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: /Name/ })).toBeTruthy();
+  expect(screen.getByText("How it shows in the sidebar. Defaults to the address’s host name.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Continue in browser" })).toBeTruthy();
   expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
 });
 
-const flush = () => vi.advanceTimersByTimeAsync(1600);
+it("resumes a saved setup attempt without a host until the first status reply, and no reopen link", async () => {
+  sessionStorage.setItem("mage:desktop-setup-link", JSON.stringify({ attemptId: pendingStart.attemptId, controlToken: pendingStart.controlToken, expiresAt: pendingStart.expiresAt }));
+  statuses = [json(200, { status: "pending", name: "work", remote: "https://resumed.example.test" })];
+  dispose = render(() => <GatewayLinkInline onLinked={async () => {}} />, root);
+  const screen = within(root);
+  expect(screen.getByText("Waiting for your approval")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Open the sign-in page again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(screen.getByText("Waiting for your approval on resumed.example.test")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Open the sign-in page again" })).toBeNull();
+});
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: false });
+  sessionStorage.clear();
   sent = [];
   rows = [];
   statuses = [json(200, pending)];
@@ -111,6 +158,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   root.remove();
+  sessionStorage.clear();
   resetCapabilitiesForTests();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -118,59 +166,211 @@ afterEach(() => {
 });
 
 describe("RemoteGateways", () => {
-  it("shows the link form with no saved gateway, and an empty list", async () => {
+  it("shows the page header, the empty state and no saved links heading", async () => {
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    expect(screen.getByRole("textbox", { name: /Remote gateway address/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Link gateway" })).toBeTruthy();
-    expect(screen.getByText("No gateway is linked.")).toBeTruthy();
+    const pageEl = screen.getByRole("main", { name: "Linked gateways" });
+    const page = within(pageEl);
+    expect(page.getByRole("heading", { level: 1, name: "Linked gateways" })).toBeTruthy();
+    expect(pageEl.textContent).toContain("Use the agents of another Mage gateway here. You sign in on that gateway, and this computer keeps a key for it.");
+    expect(page.getAllByRole("button", { name: "Link gateway" })).toHaveLength(2);
+    expect(page.getByRole("heading", { name: "No linked gateway" })).toBeTruthy();
+    expect(page.getByText(/Link your team’s gateway to chat with its agents from this computer/)).toBeTruthy();
+    expect(pageEl.textContent).toContain("https://mage.example.com");
+    expect(page.queryByRole("heading", { name: "Saved links" })).toBeNull();
   });
 
-  it("hides the form and says why when this gateway cannot receive the callback", async () => {
+  it("opens the link dialog from the header button and from the empty state with an empty form", async () => {
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    const header = screen.getAllByRole("button", { name: "Link gateway" })[0]!;
+    fireEvent.click(header);
+    let d = dialog(screen);
+    expect(d.getByText("Mage opens the gateway’s sign-in page in your browser. Approve this computer there, and its agents show up here.")).toBeTruthy();
+    expect(d.getByRole("button", { name: "Close" })).toBeTruthy();
+    expect((d.getByRole("textbox", { name: "Gateway address" }) as HTMLInputElement).placeholder).toBe("https://mage.example.com");
+    expect(d.getByText("· optional")).toBeTruthy();
+    expect(d.getByText("How it shows in the sidebar. Defaults to the address’s host name.")).toBeTruthy();
+    expect(d.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(d.getByRole("button", { name: "Continue in browser" })).toBeTruthy();
+    fireEvent.click(d.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    const empty = screen.getAllByRole("button", { name: "Link gateway" })[1]!;
+    fireEvent.click(empty);
+    d = dialog(screen);
+    expect((d.getByRole("textbox", { name: "Gateway address" }) as HTMLInputElement).value).toBe("");
+    expect((d.getByRole("textbox", { name: /Name/ }) as HTMLInputElement).value).toBe("");
+  });
+
+  it("closes the form dialog without a request on Cancel, Close and Escape", async () => {
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    let d = openDialog(screen);
+    fireEvent.input(d.getByRole("textbox", { name: "Gateway address" }), { target: { value: REMOTE } });
+    fireEvent.click(d.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    d = openDialog(screen);
+    expect((d.getByRole("textbox", { name: "Gateway address" }) as HTMLInputElement).value).toBe("");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requestsTo("/api/relay/link/start")).toEqual([]);
+    expect(requestsTo("/api/relay/link/cancel")).toEqual([]);
+  });
+
+  it("disables Continue in browser while the address is empty", async () => {
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    const d = openDialog(screen);
+    expect((d.getByRole("button", { name: "Continue in browser" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.input(d.getByRole("textbox", { name: "Gateway address" }), { target: { value: "   " } });
+    expect((d.getByRole("button", { name: "Continue in browser" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.input(d.getByRole("textbox", { name: "Gateway address" }), { target: { value: REMOTE } });
+    expect((d.getByRole("button", { name: "Continue in browser" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("hides the link actions and says why when this gateway cannot receive the callback", async () => {
     setCapabilitiesForTests({ relayLink: { available: false } });
     rows = [browserRow()];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
     expect(screen.queryByRole("button", { name: "Link gateway" })).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("127.0.0.1");
-    expect(screen.getByText("work")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Link work again" })).toBeNull();
+    const work = row(screen, "work");
+    expect(work.getByText("work")).toBeTruthy();
+    expect(work.queryByRole("button", { name: "Link again" })).toBeNull();
+    const menu = openRowMenu(screen, "work");
+    expect(menu.getByRole("menuitem", { name: "Open work" })).toBeTruthy();
+    expect(menu.getByRole("menuitem", { name: "Its linked devices page" })).toBeTruthy();
+    expect(menu.getByRole("menuitem", { name: "Disconnect" })).toBeTruthy();
+    expect(menu.queryByRole("menuitem", { name: "Link again" })).toBeNull();
   });
 
-  it("lists each link with account, device, key state, and connection state, and unknown fields for a manual link", async () => {
-    rows = [browserRow({ connection: "replaced" }), manualRow, browserRow({ name: "old", keyState: "expired", connection: "unauthorized" })];
+  it("lists each link with its connection, description, key meta and missing fields", async () => {
+    rows = [browserRow(), manualRow, browserRow({ name: "old", keyState: "expired", connection: "unauthorized", expiresAt: `${YEAR}-12-12T12:00:00.000Z`, deviceLabel: "Old Mac" })];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    expect(screen.getAllByText(/Account: alice@example.test · Device: Work laptop/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Account: unknown · Device: unknown/)).toBeTruthy();
-    expect(screen.getByText(/Key state unknown/)).toBeTruthy();
-    expect(screen.getByText(/Device link replaced/)).toBeTruthy();
-    expect(screen.getByText(/Key expired: link again/)).toBeTruthy();
-    expect(screen.getByText(/Device link refused by the remote/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Link work again" })).toBeTruthy();
-    // A manual link has no browser key, so it has no link-again control.
-    expect(screen.queryByRole("button", { name: "Link manual again" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Disconnect manual" })).toBeTruthy();
+    const work = row(screen, "work");
+    expect(work.getByText("work")).toBeTruthy();
+    expect(work.getByText("Connected")).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "work" }).textContent).toContain("remote.example.test · Signed in as alice@example.test");
+    expect(screen.getByRole("listitem", { name: "work" }).textContent).toContain(`Key active · Expires Feb 20, ${YEAR + 1} · This computer is “Work laptop”`);
+    expect(work.queryByRole("button", { name: "Link again" })).toBeNull();
+
+    const manual = row(screen, "manual");
+    expect(manual.getByText("Offline")).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "manual" }).textContent).toContain("manual.example.test");
+    expect(screen.getByRole("listitem", { name: "manual" }).textContent).not.toContain("Signed in as");
+    expect(screen.getByRole("listitem", { name: "manual" }).textContent).toContain("Key state unknown (linked with a copied token)");
+    expect(manual.queryByRole("button", { name: "Link again" })).toBeNull();
+
+    const old = row(screen, "old");
+    expect(old.getByText("Not authorized")).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "old" }).textContent).toContain("Key expired Dec 12. Its agents are unavailable here until you link again.");
+    expect(screen.getByRole("listitem", { name: "old" }).textContent).not.toContain("This computer is");
+    expect(old.getByRole("button", { name: "Link again" })).toBeTruthy();
   });
 
-  it("starts a link, opens the sign-in page, and shows the linked gateway after approval", async () => {
+  it.each([
+    ["connected", "Connected"],
+    ["connecting", "Connecting…"],
+    ["unauthorized", "Not authorized"],
+    ["replaced", "Replaced"],
+    ["offline", "Offline"],
+  ] as const)("shows the connection state %s as %s", async (connection, label) => {
+    rows = [browserRow({ name: connection, connection })];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(row(screen, connection).getByText(label)).toBeTruthy();
+  });
+
+  it("renders the key state on the meta line for every state", async () => {
+    rows = [
+      browserRow({ name: "active", expiresAt: `${YEAR + 1}-02-20T12:00:00.000Z`, deviceLabel: "Thinhs-MacBook-Pro" }),
+      browserRow({ name: "expired", keyState: "expired", expiresAt: `${YEAR}-12-12T12:00:00.000Z`, deviceLabel: "Laptop" }),
+      browserRow({ name: "expired-null", keyState: "expired", expiresAt: null }),
+      browserRow({ name: "rejected", keyState: "rejected" }),
+      browserRow({ name: "open", kind: "open", keyState: "none", deviceLabel: "Mac" }),
+      browserRow({ name: "copied", kind: "token", keyState: "unknown", deviceLabel: "Old Mac" }),
+      manualRow,
+    ];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(screen.getByRole("listitem", { name: "active" }).textContent).toContain(`Key active · Expires Feb 20, ${YEAR + 1} · This computer is “Thinhs-MacBook-Pro”`);
+    expect(screen.getByRole("listitem", { name: "expired" }).textContent).toContain("Key expired Dec 12. Its agents are unavailable here until you link again.");
+    expect(screen.getByRole("listitem", { name: "expired" }).textContent).not.toContain("This computer is");
+    expect(screen.getByRole("listitem", { name: "expired-null" }).textContent).toContain("Key expired. Its agents are unavailable here until you link again.");
+    expect(screen.getByRole("listitem", { name: "rejected" }).textContent).toContain("The gateway refused the key. Its agents are unavailable here until you link again.");
+    expect(screen.getByRole("listitem", { name: "open" }).textContent).toContain("No key (open gateway) · This computer is “Mac”");
+    expect(screen.getByRole("listitem", { name: "copied" }).textContent).toContain("Key state unknown (linked with a copied token) · This computer is “Old Mac”");
+    expect(screen.getByRole("listitem", { name: "manual" }).textContent).toContain("Key state unknown (linked with a copied token)");
+  });
+
+  it("puts Link again on an expired or rejected browser row, and in the menu for the other browser rows only", async () => {
+    rows = [
+      browserRow({ name: "active", keyState: "active" }),
+      browserRow({ name: "expired", keyState: "expired" }),
+      browserRow({ name: "rejected", keyState: "rejected" }),
+      browserRow({ name: "open", kind: "open", keyState: "none" }),
+      manualRow,
+    ];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(row(screen, "active").queryByRole("button", { name: "Link again" })).toBeNull();
+    const activeMenu = openRowMenu(screen, "active");
+    expect(activeMenu.getByRole("menuitem", { name: "Link again" })).toBeTruthy();
+    expect(activeMenu.getByRole("menuitem", { name: "Its linked devices page" })).toBeTruthy();
+
+    for (const name of ["expired", "rejected"]) {
+      expect(row(screen, name).getByRole("button", { name: "Link again" })).toBeTruthy();
+      const menu = openRowMenu(screen, name);
+      expect(menu.queryByRole("menuitem", { name: "Link again" })).toBeNull();
+      expect(menu.getByRole("menuitem", { name: "Its linked devices page" })).toBeTruthy();
+    }
+
+    for (const name of ["open", "manual"]) {
+      expect(row(screen, name).queryByRole("button", { name: "Link again" })).toBeNull();
+      const menu = openRowMenu(screen, name);
+      expect(menu.queryByRole("menuitem", { name: "Link again" })).toBeNull();
+      expect(menu.queryByRole("menuitem", { name: "Its linked devices page" })).toBeNull();
+      expect(menu.getByRole("menuitem", { name: "Disconnect" })).toBeTruthy();
+    }
+  });
+
+  it("opens the gateway and its linked devices page from the row menu", async () => {
+    rows = [browserRow({ remote: "https://remote.example.test:8443/some/path" }), manualRow];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    chooseMenuItem(screen, "work", "Open work");
+    chooseMenuItem(screen, "work", "Its linked devices page");
+    chooseMenuItem(screen, "manual", "Open manual");
+    expect(openedPages).toEqual([
+      "https://remote.example.test:8443/some/path",
+      "https://remote.example.test:8443/account/gateway-links",
+      "https://manual.example.test",
+    ]);
+  });
+
+  it("starts a link, opens the sign-in page, and shows the result after approval", async () => {
     statuses = [json(200, pending), json(200, { status: "linked", name: "work", remote: REMOTE })];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: ` ${REMOTE} ` } });
-    fireEvent.input(screen.getByRole("textbox", { name: /Name/ }), { target: { value: "work" } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
-    await vi.advanceTimersByTimeAsync(1);
+    await startLink(screen, ` ${REMOTE} `, "work");
     expect(requestsTo("/api/relay/link/start").map((request) => request.body)).toEqual([{ remote: REMOTE, name: "work" }]);
     expect(openedPages).toEqual([pendingStart.consentUrl]);
-    expect(screen.getByRole("link", { name: "Open the sign-in page" }).getAttribute("href")).toBe(pendingStart.consentUrl);
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    const d = dialog(screen);
+    expect(d.getByText("Waiting for your approval on remote.example.test")).toBeTruthy();
+    expect(d.getByText("Sign in on the page that opened in your browser and approve this computer.")).toBeTruthy();
+    expect(d.getByRole("link", { name: "Open the sign-in page again" }).getAttribute("href")).toBe(pendingStart.consentUrl);
+    expect(d.getByRole("button", { name: "Cancel" })).toBeTruthy();
     rows = [browserRow()];
     await flush();
     await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Linked work.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Disconnect work" })).toBeTruthy();
+    expect(row(screen, "work").getByText("Connected")).toBeTruthy();
     // The page sends the control token to the status route and nothing else secret.
     const polls = requestsTo("/api/relay/link/status/");
     expect(polls.length).toBeGreaterThan(1);
@@ -180,28 +380,85 @@ describe("RemoteGateways", () => {
     }
   });
 
-  it("cancels a pending link", async () => {
+  it("cancels a pending link from the dialog", async () => {
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
-    await vi.advanceTimersByTimeAsync(1);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await startLink(screen);
+    fireEvent.click(dialog(screen).getByRole("button", { name: "Cancel" }));
     await vi.advanceTimersByTimeAsync(1);
     const [cancel] = requestsTo("/api/relay/link/cancel");
-    expect(cancel.body).toEqual({ attemptId: pendingStart.attemptId });
-    expect(cancel.headers.get("x-link-control")).toBe(pendingStart.controlToken);
+    expect(cancel!.body).toEqual({ attemptId: pendingStart.attemptId });
+    expect(cancel!.headers.get("x-link-control")).toBe(pendingStart.controlToken);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("The link was cancelled.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("cancels a pending link on Escape in the waiting state", async () => {
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    await startLink(screen);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requestsTo("/api/relay/link/cancel")).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("The link was cancelled.")).toBeTruthy();
+  });
+
+  it("closes the dialog and shows an unknown cancel failure on the page", async () => {
+    cancelAnswer = apiError(404, "unknown_attempt", "This link request no longer exists.");
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    await startLink(screen);
+    fireEvent.click(dialog(screen).getByRole("button", { name: "Cancel" }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("no longer exists");
+  });
+
+  it("keeps the waiting dialog with the error and Resume status checks when a cancel fails", async () => {
+    cancelAnswer = apiError(503, "failed", "Try to cancel again.");
+    statuses = [json(200, pending), json(200, { status: "linked", name: "work", remote: REMOTE })];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    await startLink(screen);
+    fireEvent.click(dialog(screen).getByRole("button", { name: "Cancel" }));
+    await vi.advanceTimersByTimeAsync(1);
+    const d = dialog(screen);
+    expect(d.getByRole("alert").textContent).toContain("Try to cancel again.");
+    expect(d.getByText("Waiting for your approval on remote.example.test")).toBeTruthy();
+    rows = [browserRow()];
+    fireEvent.click(d.getByRole("button", { name: "Resume status checks" }));
+    await flush();
+    await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Linked work.")).toBeTruthy();
+  });
+
+  it("shows a polling error in the waiting dialog and resumes status checks", async () => {
+    statuses = [apiError(503, "failed", "Try to read the status again."), json(200, { status: "linked", name: "work", remote: REMOTE })];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    await startLink(screen);
+    await flush();
+    const d = dialog(screen);
+    expect(d.getByRole("alert").textContent).toContain("Try to read the status again.");
+    expect(d.getByRole("button", { name: "Resume status checks" })).toBeTruthy();
+    rows = [browserRow()];
+    fireEvent.click(d.getByRole("button", { name: "Resume status checks" }));
+    await flush();
+    await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Linked work.")).toBeTruthy();
   });
 
   it("shows a refusal on the remote", async () => {
     statuses = [json(200, { status: "denied", name: "work", remote: REMOTE })];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
+    await startLink(screen);
     await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("The link was refused on the remote gateway.")).toBeTruthy();
   });
 
@@ -213,9 +470,9 @@ describe("RemoteGateways", () => {
     })];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
+    await startLink(screen);
     await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("Revoke it");
     expect(screen.getByRole("link", { name: /linked devices page/ }).getAttribute("href")).toBe(`${REMOTE}/account/gateway-links`);
   });
@@ -225,60 +482,85 @@ describe("RemoteGateways", () => {
     statuses = [json(200, { status: "failed", name: "work", remote: REMOTE, message })];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
+    await startLink(screen);
     await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText(message)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
-  it("shows the recovery note when a fresh start finds an unconfirmed key", async () => {
+  it("shows the recovery note inside the waiting dialog when a fresh start finds an unconfirmed key", async () => {
     startAnswer = json(201, { ...pendingStart, recoveryNote: "Revoke the old key first." });
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
-    await vi.advanceTimersByTimeAsync(1);
-    expect(screen.getByText("Revoke the old key first.")).toBeTruthy();
+    await startLink(screen);
+    const d = dialog(screen);
+    expect(d.getByText("Revoke the old key first.")).toBeTruthy();
   });
 
-  it("links a single-user remote at once with no sign-in page", async () => {
+  it("links a single-user remote at once with no sign-in page and closes the dialog", async () => {
     startAnswer = json(200, { status: "linked", name: "open" });
+    rows = [browserRow({ name: "open", kind: "open", keyState: "none", connection: "offline" })];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
-    await vi.advanceTimersByTimeAsync(1);
+    await startLink(screen);
     expect(openedPages).toEqual([]);
-    expect(screen.getByText(/Linked open/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/Linked open\. This gateway needs no sign-in\./)).toBeTruthy();
   });
 
-  it("shows the gateway message when the start fails", async () => {
+  it("shows the gateway message inside the dialog when the start fails", async () => {
     startAnswer = apiError(400, "invalid_remote", "The remote gateway must use https://.");
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: "http://x.test" } });
-    fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
-    await vi.advanceTimersByTimeAsync(1);
-    expect(screen.getByRole("alert").textContent).toContain("must use https://");
+    await startLink(screen, "http://x.test");
+    const d = dialog(screen);
+    expect(d.getByRole("alert").textContent).toContain("must use https://");
+    expect(d.getByRole("textbox", { name: "Gateway address" })).toBeTruthy();
   });
 
-  it("links a saved gateway again under its own name", async () => {
+  it("links a saved gateway again from the menu and opens the waiting dialog without a form step", async () => {
     rows = [browserRow()];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.click(screen.getByRole("button", { name: "Link work again" }));
+    chooseMenuItem(screen, "work", "Link again");
     await vi.advanceTimersByTimeAsync(1);
     expect(requestsTo("/api/relay/link/start").map((request) => request.body)).toEqual([{ remote: REMOTE, name: "work" }]);
+    const d = dialog(screen);
+    expect(d.getByText("Waiting for your approval on remote.example.test")).toBeTruthy();
+    expect(d.queryByRole("textbox", { name: "Gateway address" })).toBeNull();
+    expect(d.getByRole("link", { name: "Open the sign-in page again" })).toBeTruthy();
   });
 
-  it("disconnects a link, and offers a local-only removal with a warning when the remote does not confirm", async () => {
+  it("links an expired row again from the row button in the waiting dialog", async () => {
+    rows = [browserRow({ keyState: "expired" })];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    fireEvent.click(row(screen, "work").getByRole("button", { name: "Link again" }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requestsTo("/api/relay/link/start").map((request) => request.body)).toEqual([{ remote: REMOTE, name: "work" }]);
+    expect(dialog(screen).getByText("Waiting for your approval on remote.example.test")).toBeTruthy();
+    expect(dialog(screen).queryByRole("textbox")).toBeNull();
+  });
+
+  it("disables Link again on the row and in the menu while a link attempt is pending", async () => {
+    rows = [browserRow({ name: "active", keyState: "active" }), browserRow({ name: "expired", keyState: "expired" })];
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    fireEvent.click(row(screen, "expired").getByRole("button", { name: "Link again" }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect((row(screen, "expired").getByRole("button", { name: "Link again" }) as HTMLButtonElement).disabled).toBe(true);
+    const menu = openRowMenu(screen, "active");
+    expect(menu.getByRole("menuitem", { name: "Link again" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("disconnects a link from the row menu, and offers a local-only removal with a warning when the remote does not confirm", async () => {
     rows = [browserRow()];
     disconnectAnswers = [apiError(502, "revoke_failed", "The remote gateway did not confirm the revoke. The link stays."), json(200, { name: "work", revoked: "skipped" })];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
     expect(screen.queryByRole("button", { name: /from this computer only/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect work" }));
+    disconnectRow(screen, "work");
     await vi.advanceTimersByTimeAsync(1);
     expect(requestsTo("/api/relay/link/disconnect").map((request) => request.body)).toEqual([{ name: "work", localOnly: false }]);
     expect(screen.getByRole("alert").textContent).toContain("did not confirm the revoke");
@@ -314,8 +596,8 @@ describe("RemoteGateways", () => {
 
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect manual" }));
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect work" }));
+    disconnectRow(screen, "manual");
+    disconnectRow(screen, "work");
     await vi.advanceTimersByTimeAsync(1);
     expect(reads).toBe(2);
     completeManual();
@@ -325,8 +607,8 @@ describe("RemoteGateways", () => {
     releaseSnapshot();
     await vi.advanceTimersByTimeAsync(1);
 
-    expect(screen.queryByRole("button", { name: "Disconnect manual" })).toBeNull();
-    expect(screen.getByText("No gateway is linked.")).toBeTruthy();
+    expect(screen.queryByRole("listitem", { name: "manual" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "No linked gateway" })).toBeTruthy();
     expect(reads).toBe(3);
   });
 
@@ -334,7 +616,7 @@ describe("RemoteGateways", () => {
     rows = [browserRow()];
     const screen = mount();
     await vi.advanceTimersByTimeAsync(1);
-    expect(screen.getByText("work")).toBeTruthy();
+    expect(row(screen, "work").getByText("work")).toBeTruthy();
     expect(requestsTo("/api/relay/link/status/")).toEqual([]);
   });
 
@@ -345,37 +627,40 @@ describe("RemoteGateways", () => {
     expect(screen.getByText("Linked gateways are off for this gateway.")).toBeTruthy();
   });
 
+  it("reads the saved links again from Retry when the load fails", async () => {
+    metadataAnswer = () => apiError(500, "failed", "The read failed.");
+    const screen = mount();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(screen.getByRole("alert").textContent).toContain("The read failed.");
+    metadataAnswer = undefined;
+    rows = [browserRow()];
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(row(screen, "work").getByText("work")).toBeTruthy();
+  });
+
   describe("after a link", () => {
     const metadataReads = () => requestsTo("/api/relay/link/metadata").length;
     const linkAtOnce = async (screen: ReturnType<typeof mount>) => {
-      fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-      fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
-      await vi.advanceTimersByTimeAsync(1);
+      await startLink(screen);
     };
 
-    it("reads connecting as Device connecting and offline as Device not connected", async () => {
-      rows = [browserRow({ name: "a", connection: "connecting" }), browserRow({ name: "b", connection: "offline" })];
-      const screen = mount();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(screen.getAllByText("Device connecting…")).toHaveLength(1);
-      expect(screen.getAllByText("Device not connected")).toHaveLength(1);
-    });
-
-    it("shows offline, then connecting, then connected, and stops reading when connected", async () => {
+    it("shows offline while watched as Connecting…, and offline after the cycle as Offline", async () => {
       startAnswer = json(200, { status: "linked", name: "work" });
       rows = [];
       const screen = mount();
       await vi.advanceTimersByTimeAsync(1);
       rows = [browserRow({ connection: "offline" })];
       await linkAtOnce(screen);
-      expect(screen.getByText("Device connecting…")).toBeTruthy();
-      expect(screen.queryByText("Device not connected")).toBeNull();
+      expect(row(screen, "work").getByText("Connecting…")).toBeTruthy();
+      expect(screen.queryByText("Offline")).toBeNull();
       rows = [browserRow({ connection: "connecting" })];
       await vi.advanceTimersByTimeAsync(2000);
-      expect(screen.getByText("Device connecting…")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connecting…")).toBeTruthy();
       rows = [browserRow({ connection: "connected" })];
       await vi.advanceTimersByTimeAsync(2000);
-      expect(screen.getByText("Device connected")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connected")).toBeTruthy();
+      expect(row(screen, "work").queryByText("Connecting…")).toBeNull();
       const reads = metadataReads();
       await vi.advanceTimersByTimeAsync(20000);
       expect(metadataReads()).toBe(reads);
@@ -420,21 +705,21 @@ describe("RemoteGateways", () => {
       rows = [browserRow({ connection: "connecting" })];
       const screen = mount();
       await vi.advanceTimersByTimeAsync(1);
-      expect(screen.getByText("Device connecting…")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connecting…")).toBeTruthy();
       rows = [browserRow({ connection: "connected" })];
       await vi.advanceTimersByTimeAsync(2000);
-      expect(screen.getByText("Device connected")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connected")).toBeTruthy();
     });
 
-    it("reads offline as Device not connected again when the cycle gives up", async () => {
+    it("reads offline as Offline again when the cycle gives up", async () => {
       startAnswer = json(200, { status: "linked", name: "work" });
       rows = [browserRow({ connection: "offline" })];
       const screen = mount();
       await vi.advanceTimersByTimeAsync(1);
       await linkAtOnce(screen);
-      expect(screen.getByText("Device connecting…")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connecting…")).toBeTruthy();
       await vi.advanceTimersByTimeAsync(2000 * 40);
-      expect(screen.getByText("Device not connected")).toBeTruthy();
+      expect(row(screen, "work").getByText("Offline")).toBeTruthy();
     });
 
     it("starts no cycle on page load when no row is connecting", async () => {
@@ -467,8 +752,8 @@ describe("RemoteGateways", () => {
     const linkAfterApproval = async (screen: ReturnType<typeof mount>) => {
       startAnswer = json(201, pendingStart);
       statuses = [json(200, { status: "linked", name: "work", remote: REMOTE })];
-      fireEvent.input(screen.getByRole("textbox", { name: /Remote gateway address/ }), { target: { value: REMOTE } });
-      fireEvent.click(screen.getByRole("button", { name: "Link gateway" }));
+      openDialog(screen);
+      fillAndSubmit(screen, REMOTE);
       await vi.advanceTimersByTimeAsync(1600);
     };
 
@@ -512,7 +797,7 @@ describe("RemoteGateways", () => {
       await linkAtOnce(screen);
       rows = [browserRow({ connection: "connected" })];
       await vi.advanceTimersByTimeAsync(2000);
-      expect(screen.getByText("Device connected")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connected")).toBeTruthy();
     });
 
     it("still reads again when the first read after an approved link fails", async () => {
@@ -523,7 +808,7 @@ describe("RemoteGateways", () => {
       await linkAfterApproval(screen);
       rows = [browserRow({ connection: "connected" })];
       await vi.advanceTimersByTimeAsync(2000);
-      expect(screen.getByText("Device connected")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connected")).toBeTruthy();
     });
 
     it("starts no second read when a link finishes while a timer read is pending", async () => {
@@ -539,7 +824,7 @@ describe("RemoteGateways", () => {
       rows = [browserRow({ connection: "connected" })];
       release();
       await vi.advanceTimersByTimeAsync(2000);
-      expect(screen.getByText("Device connected")).toBeTruthy();
+      expect(row(screen, "work").getByText("Connected")).toBeTruthy();
     });
 
     it("ends a metadata read that never answers, keeps one read in flight, and recovers on the next read", async () => {
@@ -552,14 +837,12 @@ describe("RemoteGateways", () => {
       await linkAtOnce(screen);
       await vi.advanceTimersByTimeAsync(9000);
       expect(metadataReads() - before).toBe(1);
-      expect((screen.getByRole("button", { name: "Link gateway" }) as HTMLButtonElement).disabled).toBe(true);
       await vi.advanceTimersByTimeAsync(2000);
-      expect((screen.getByRole("button", { name: "Link gateway" }) as HTMLButtonElement).disabled).toBe(false);
       metadataHold = undefined;
       rows = [browserRow({ connection: "connected" })];
       await vi.advanceTimersByTimeAsync(2500);
-      expect(screen.getByText("Device connected")).toBeTruthy();
-      expect(screen.queryByText("Loading linked gateways…")).toBeNull();
+      expect(row(screen, "work").getByText("Connected")).toBeTruthy();
+      expect(screen.queryByRole("status", { name: "Loading linked gateways" })).toBeNull();
     });
 
     it("starts no second read when a link finishes while the first page read is pending", async () => {
@@ -578,7 +861,7 @@ describe("RemoteGateways", () => {
       rows = [browserRow({ connection: "connecting" })];
       const screen = mount();
       await vi.advanceTimersByTimeAsync(1);
-      fireEvent.click(screen.getByRole("button", { name: "Disconnect work" }));
+      disconnectRow(screen, "work");
       rows = [];
       await vi.advanceTimersByTimeAsync(1);
       const reads = metadataReads();

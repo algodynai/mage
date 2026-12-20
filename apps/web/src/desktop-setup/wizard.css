@@ -51,7 +51,7 @@
   --setup-error: var(--tone-error);
   --setup-dot: #888;
 }
-.setup-wizard button, .setup-wizard select, .setup-wizard input { font: inherit; }
+.setup-wizard button:not(.ui-button), .setup-wizard select, .setup-wizard input { font: inherit; }
 .setup-wizard button { cursor: pointer; }
 .setup-wizard button:disabled { opacity: .5; cursor: default; }
 .setup-wizard :focus-visible { outline: 2px solid var(--setup-focus); outline-offset: 3px; }
@@ -133,8 +133,24 @@
 .setup-window .setup-suggestions { scrollbar-width: none; }
 .setup-wizard .setup-suggestions .setup-outline { flex: none; font-size: clamp(12px, 1.08vw, 17px); }
 .setup-agent .setup-primary { margin-top: clamp(20px, 5.6vh, 56px); }
-.setup-link .remote-gateways { text-align: left; }
-.setup-link .remote-gateways button { border-radius: 99px; }
+.setup-link .gateway-link-inline {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: clamp(20px, 4vh, 40px) auto 0;
+  padding: 0 24px;
+  text-align: left;
+  --ink: var(--setup-ink);
+  --ink-muted: var(--setup-muted);
+  --ink-faint: var(--setup-muted);
+  --on-ink: var(--setup-paper);
+  --field: var(--setup-card);
+  --line: var(--setup-line);
+  --raised: var(--setup-paper);
+  --focus-ring: var(--setup-focus);
+  --danger: var(--setup-error);
+}
+.setup-link .gateway-link-inline .ui-notice { margin-top: 16px; }
 .setup-wizard [role="alert"] { color: var(--setup-error); }
 .setup-footer { flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: clamp(10px, 2vh, 20px) clamp(20px, 2.5vw, 40px); }
 .setup-footer button { border: 0; min-height: 36px; padding: 5px 0; background: transparent; color: var(--setup-muted); font-size: clamp(12px, .96vw, 15px); }

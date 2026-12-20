@@ -1,7 +1,8 @@
 import { configuredPlatformName } from "../lib/capabilities";
 import { For, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
-import { GatewayLinkPanel, readPendingSetupLink } from "../pages/RemoteGateways";
+import { GatewayLinkInline } from "../components/GatewayLinkFlow";
+import { readPendingSetupLink } from "../lib/gateway-link-flow";
 import { isDesktopWindow } from "../lib/desktop-window";
 import { Loading } from "../components/ui/Loading";
 import { AgentMark, Wordmark } from "./Marks";
@@ -169,7 +170,7 @@ export default function Wizard() {
         </Match>
         <Match when={step() === "choice" && link()}>
           <h1>Connect to a {configuredPlatformName()} server</h1>
-          <GatewayLinkPanel registerLeave={(leave) => { leaveLink = leave; }} onLinked={() => exit("/agents")} />
+          <GatewayLinkInline registerLeave={(leave) => { leaveLink = leave; }} onLinked={() => exit("/agents")} />
         </Match>
         <Match when={step() === "model"}>
           <AgentMark />

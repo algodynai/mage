@@ -56,7 +56,7 @@ function accountType(model: Model) {
   return `${model.provider === "anthropic" ? "Claude" : providerBrand(model.provider)} subscription`;
 }
 
-function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; isDefault?: boolean }) {
+function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; isDefault?: boolean; hideReady?: boolean }) {
   return <>
     <Show when={props.fieldTrigger} fallback={<Show when={props.tab}>{(tab) => <ModelSourceIcon source={tab()} image={props.icon} />}</Show>}>
       <Icon name="cpu" aria-hidden="true" />
@@ -68,7 +68,7 @@ function ModelSummary(props: { name: string; detail?: string; tab?: string; icon
       <Show when={props.detail}><small>{props.detail}</small></Show>
     </span>
     <Show when={!props.fieldTrigger && props.model?.free}><span class="model-picker-tag">Free</span></Show>
-    <Show when={!props.fieldTrigger && props.model?.ready}><span class="model-picker-ready" role="img" aria-label="Ready" title="Ready" /></Show>
+    <Show when={!props.hideReady && !props.fieldTrigger && props.model?.ready}><span class="model-picker-ready" role="img" aria-label="Ready" title="Ready" /></Show>
   </>;
 }
 
@@ -237,7 +237,7 @@ export function ModelPicker(props: {
     selectionLabel={props.loadError ? "Couldn’t load models" : waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
     summary={props.loadError ? <><Icon name="circle-alert" aria-hidden="true" /><span>Couldn’t load models</span></>
       : waiting() ? <Loading class="model-picker-loading" label="Loading models" announce={false} />
-      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger}
+      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger} hideReady={props.inlineSummary}
         isDefault={props.defaultKey !== undefined && !!props.selected && modelKey(props.selected) === props.defaultKey} />
       : props.fieldTrigger ? <><Icon name="cpu" aria-hidden="true" /><span class="search-picker-muted">Select a model</span></> : undefined}
     onOpen={openTab} onSelect={props.onSelect} panel={{ minWidth: props.preferBelow ? 0 : 380, preferBelow: props.preferBelow, class: "model-picker-panel", layout: renderPanel }}

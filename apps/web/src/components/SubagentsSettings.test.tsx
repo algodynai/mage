@@ -154,7 +154,7 @@ it.each([
     { provider: "anthropic", model: "haiku", name: "Claude Haiku", source: "environment" },
     { provider: "claude-code", runtime: "claude-code", model: "sonnet", name: "Claude Sonnet", source: "claude-code" },
     { provider: "pi-cli", runtime: "pi-cli", model: "small", name: "Pi Small", source: "pi" },
-    { provider: "codex", runtime: "codex", model: "default", name: "Default", source: "codex" },
+    { provider: "codex", runtime: "codex", model: "default", name: "Default", source: "codex", ready: true },
   ]);
   fireEvent.click(await findByRole(document.body, "button", { name: "Add profile" }));
   const dialog = within(await findByRole(document.body, "dialog", { name: "Add profile" }));
@@ -165,6 +165,8 @@ it.each([
   fireEvent.click(device.getByRole("tab", { name: tab }));
   fireEvent.click(dialog.getByRole("option", { name: new RegExp(`^${model}`) }));
   expect(dialog.getByText(`Runs ${tab} on this computer, with its own login.`)).toBeTruthy();
+  const picker = dialog.getByRole("button", { name: new RegExp(`^Model: ${model}, ${tab}`) });
+  expect(within(picker).queryByRole("img", { name: "Ready" })).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "Add profile" }));
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   expect(JSON.parse(String(write.mock.calls[0][1].body))).toEqual({ profile: expected });

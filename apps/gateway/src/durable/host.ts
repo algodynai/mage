@@ -865,7 +865,7 @@ export class DurableHost {
       (result): TurnOutcome => result.meta.aborted ? "stopped" : "done",
       (): TurnOutcome => "failed",
     );
-    return { status: "admitted", duplicate: child.duplicate, settled };
+    return { status: "admitted", duplicate: child.duplicate, settled, run: key };
   }
 
   async runJobTick(input: JobTickInput, afterAdmission?: () => void): Promise<JobTickResult> {

@@ -1595,6 +1595,94 @@ describe("api core session resolution", () => {
         expect((await send("POST", "/agents/alpha/webhooks", { name: "constructor", prompt: "x" })).status).toBe(201);
       });
 
+      describe("call history", () => {
+        const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
+        const startStore = async () => {
+          const webhooks = await import("@mage/extension-webhooks");
+          webhooks.startWebhookCallStore(configDir, () => undefined);
+          return webhooks.getWebhookCallStore(configDir)!;
+        };
+        const seed = async () => {
+          const store = await startStore();
+          store.recordCall("alpha", "incoming", { id: "first", at: at(1), outcome: "running" });
+          store.recordCall("alpha", "incoming", { id: "second", at: at(2), outcome: "running" });
+          store.setCallRun("alpha", "incoming", "second", "webhook:incoming:second");
+          store.settleCall("alpha", "incoming", "first", "failed");
+          return store;
+        };
+        afterEach(async () => { (await import("@mage/extension-webhooks")).stopWebhookCallStore(configDir); });
+
+        it("lists every call newest first, and the last call carries its run", async () => {
+          await seed();
+          const response = await send("GET", "/agents/alpha/webhooks/incoming/calls");
+          expect(response.status).toBe(200);
+          expect(response.headers.get("cache-control")).toBe("no-store");
+          expect(await response.json()).toEqual({ calls: [
+            { id: "second", at: at(2), outcome: "running", run: "webhook:incoming:second" },
+            { id: "first", at: at(1), outcome: "failed", finishedAt: expect.any(String) },
+          ] });
+          expect(await (await send("GET", "/agents/alpha/webhooks")).json()).toMatchObject([
+            { lastCall: { at: at(2), outcome: "running", run: "webhook:incoming:second" } },
+          ]);
+        });
+
+        it("answers an empty list when nothing was recorded or the store is not running", async () => {
+          expect(await (await send("GET", "/agents/alpha/webhooks/incoming/calls")).json()).toEqual({ calls: [] });
+          await startStore();
+          expect(await (await send("GET", "/agents/alpha/webhooks/incoming/calls")).json()).toEqual({ calls: [] });
+        });
+
+        it("answers 404 for an unknown webhook, including a prototype name", async () => {
+          await seed();
+          for (const name of ["missing", "constructor"]) {
+            const response = await send("GET", `/agents/alpha/webhooks/${name}/calls`);
+            expect(response.status).toBe(404);
+            expect(await response.json()).toEqual({ error: "Webhook not found" });
+          }
+        });
+
+        it("answers 403 to a requester who may not change the webhook", async () => {
+          await seed();
+          signIn("bob", "user");
+          const team = await send("GET", "/agents/alpha/webhooks/incoming/calls");
+          expect(team.status).toBe(403);
+          expect(await team.json()).toEqual({ error: "Only agent managers can change team webhooks" });
+          await fs.appendFile(yamlPath(), "    credentialMode: owner\n    ownerUserId: alice\n");
+          for (const role of ["user", "superadmin"]) {
+            signIn("bob", role);
+            const owned = await send("GET", "/agents/alpha/webhooks/incoming/calls");
+            expect(owned.status).toBe(403);
+            expect(await owned.json()).toEqual({ error: "Only the webhook owner can change its credentials" });
+          }
+        });
+
+        it("lists the calls for the local user in single-user mode", async () => {
+          multiUserState.loaded = false;
+          multiUserState.authContext = null;
+          loadConfigValue = { ...loadConfigValue, extensions: { multiUser: { enabled: false } } };
+          await seed();
+          const { calls } = await (await send("GET", "/agents/alpha/webhooks/incoming/calls")).json() as { calls: { id: string }[] };
+          expect(calls.map(({ id }) => id)).toEqual(["second", "first"]);
+        });
+
+        it("keeps the history when the URL is rotated and removes it when the webhook is deleted", async () => {
+          await seed();
+          expect((await send("POST", "/agents/alpha/webhooks/incoming/rotate")).status).toBe(200);
+          const kept = await (await send("GET", "/agents/alpha/webhooks/incoming/calls")).json() as { calls: unknown[] };
+          expect(kept.calls).toHaveLength(2);
+          expect((await send("DELETE", "/agents/alpha/webhooks/incoming")).status).toBe(200);
+          await send("POST", "/agents/alpha/webhooks", { name: "incoming", prompt: "Fresh" });
+          expect(await (await send("GET", "/agents/alpha/webhooks/incoming/calls")).json()).toEqual({ calls: [] });
+        });
+
+        it("shows the pre-upgrade last call as the same lastCall and as one listed record", async () => {
+          await fs.writeFile(path.join(configDir, "webhook-calls.json"), JSON.stringify({ "alpha:incoming": { at: at(7), outcome: "done", requestId: "legacy" } }));
+          await startStore();
+          expect(await (await send("GET", "/agents/alpha/webhooks")).json()).toMatchObject([{ lastCall: { at: at(7), outcome: "done" } }]);
+          expect(await (await send("GET", "/agents/alpha/webhooks/incoming/calls")).json()).toEqual({ calls: [{ id: "legacy", at: at(7), outcome: "done" }] });
+        });
+      });
+
       it("regenerates the URL secret at once", async () => {
         const original = await fs.readFile(yamlPath(), "utf8");
         const response = await send("POST", "/agents/alpha/webhooks/incoming/rotate");

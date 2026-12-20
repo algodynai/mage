@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentConfig,
   ExtensionContext,
@@ -1693,4 +1693,98 @@ it("does not attribute a slow delivery to the webhook recreated under the same n
     await webhooksExtension.stop();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+describe("webhook call history", () => {
+  let dataDir: string;
+  beforeEach(() => { dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "webhook-history-")); });
+  afterEach(async () => {
+    await webhooksExtension.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  async function start(config: Partial<WebhookConfig> = {}, files: Record<string, string> = {}, prepare?: (ctx: ExtensionContext) => void) {
+    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dataDir, name), content);
+    const agent = AgentConfigSchema.parse({
+      id: "pif", name: "Pif", workspace: dataDir,
+      model: { model: "default" }, webhooks: { build: { prompt: "Review this build", ...config } },
+    });
+    const ctx = createContext({ agent, dataDir });
+    prepare?.(ctx);
+    saveWebhookSecrets(dataDir, { "pif:build": "test-key" });
+    await webhooksExtension.start(ctx);
+    const call = async () => (await createApp().request("http://localhost/hooks/pif/build/test-key", { method: "POST", body: "{}" })).json() as Promise<{ requestId: string }>;
+    return { call, calls: () => getWebhookCallStore(dataDir)!.listCalls("pif", "build") };
+  }
+
+  it("saves the run key as soon as a Natural run is admitted, then settles that call", async () => {
+    let finish!: (outcome: "done") => void;
+    const settled = new Promise<"done">((resolve) => { finish = resolve; });
+    const hook = await start({}, {}, (ctx) => {
+      ctx.submitWebhookInput = async () => ({ status: "admitted", duplicate: false, settled, run: "webhook:build:fixture-run" });
+    });
+    const { requestId } = await hook.call();
+    await vi.waitFor(() => expect(hook.calls()).toEqual([
+      { id: requestId, at: expect.any(String), outcome: "running", run: "webhook:build:fixture-run" },
+    ]));
+    finish("done");
+    await vi.waitFor(() => expect(hook.calls()).toEqual([
+      { id: requestId, at: expect.any(String), outcome: "done", run: "webhook:build:fixture-run", finishedAt: expect.any(String) },
+    ]));
+  });
+
+  it("keeps each overlapping call's own outcome", async () => {
+    const pending: Array<(outcome: "done" | "failed") => void> = [];
+    const hook = await start({}, {}, (ctx) => {
+      let n = 0;
+      ctx.submitWebhookInput = async () => {
+        n += 1;
+        return { status: "admitted", duplicate: false, run: `webhook:build:run-${n}`, settled: new Promise((resolve) => { pending.push(resolve); }) };
+      };
+    });
+    const first = await hook.call();
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    const second = await hook.call();
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[1]!("failed");
+    pending[0]!("done");
+    await vi.waitFor(() => expect(hook.calls().map(({ id, outcome, run }) => ({ id, outcome, run }))).toEqual([
+      { id: second.requestId, outcome: "failed", run: "webhook:build:run-2" },
+      { id: first.requestId, outcome: "done", run: "webhook:build:run-1" },
+    ]));
+    expect(hook.calls().every((call) => call.finishedAt)).toBe(true);
+  });
+
+  it("records a duplicate delivery as skipped with no run", async () => {
+    const hook = await start({}, {}, (ctx) => {
+      ctx.submitWebhookInput = async () => ({ status: "admitted", duplicate: true });
+    });
+    const { requestId } = await hook.call();
+    await vi.waitFor(() => expect(hook.calls()).toEqual([
+      { id: requestId, at: expect.any(String), outcome: "skipped", reason: "duplicate", finishedAt: expect.any(String) },
+    ]));
+  });
+
+  it("records a gate skip as skipped with no run", async () => {
+    const hook = await start({ prompt: "hook.md" }, {
+      "hook.md": "---\nscript: gate.sh\n---\nHandle it",
+      "gate.sh": "echo '{\"wakeAgent\":false}'\n",
+    });
+    const { requestId } = await hook.call();
+    await vi.waitFor(() => expect(hook.calls()).toEqual([
+      { id: requestId, at: expect.any(String), outcome: "skipped", finishedAt: expect.any(String) },
+    ]));
+  });
+
+  it("records a refused call at once with its own id, no finish time and no run", async () => {
+    const hook = await start({ signingSecret: "fixture-signing-value" });
+    await hook.call();
+    await hook.call();
+    const calls = hook.calls();
+    expect(calls).toEqual([
+      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), at: expect.any(String), outcome: "refused", reason: "bad_signature" },
+      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), at: expect.any(String), outcome: "refused", reason: "bad_signature" },
+    ]);
+    expect(calls[0]!.id).not.toBe(calls[1]!.id);
+  });
 });

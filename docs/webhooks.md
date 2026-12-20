@@ -108,7 +108,8 @@ returns errors as `{ error, field? }`.
 | GET | `/api/agents/:id/webhooks` | List of settings items |
 | POST | `/api/agents/:id/webhooks` | Create from `name` and settings; 201 with the item, 409 when the name is taken |
 | PATCH | `/api/agents/:id/webhooks/:name` | Change any editable field; returns the item |
-| DELETE | `/api/agents/:id/webhooks/:name` | Remove the entry, its last call, its derived signing-secret variable and its URL secret |
+| GET | `/api/agents/:id/webhooks/:name/calls` | `{ calls }`: the call history, newest first, at most 200; 404 for an unknown webhook, 403 when the requester may not change it |
+| DELETE | `/api/agents/:id/webhooks/:name` | Remove the entry, its call history, its derived signing-secret variable and its URL secret |
 | POST | `/api/agents/:id/webhooks/:name/rotate` | New URL secret; the old URL stops working at once |
 
 A settings item has `name`, `credentialMode`, `enabled`, `pendingApproval`,
@@ -132,7 +133,16 @@ Its optional `reason` is `duplicate`, `bad_signature`, `too_large`,
 `owner_missing` or `owner_needs_multi_user`. Calls with a wrong URL secret,
 disabled webhooks and setup checks leave the last call unchanged. A restart
 leaves only the time for an unfinished call. URL rotation preserves the
-last call. The panel updates it when it reloads the list.
+last call. The panel updates it when it reloads the list. When the call
+started a Natural conversation run, `lastCall` also has `run`, the run key.
+
+The gateway keeps the last 200 calls per webhook in `webhook-call-history.json`
+in its data dir. Each call has `id`, `at`, optional `outcome` and `reason`, an
+ISO `finishedAt` once it settles, and `run` when it started a Natural
+conversation run (set when the run is admitted, before it ends). Overlapping
+calls each keep their own outcome. After a restart a running call loses its
+outcome but keeps its `run`. On first start the old `webhook-calls.json` seeds
+one call per webhook; it is then left untouched for older gateways.
 
 Editable fields: `prompt` (non-empty), `credentialMode`, `enabled`,
 `langfuseTracing`, `maxPayloadSize` (positive integer, bytes), `verification`

@@ -1,4 +1,4 @@
-import type { WebhookAskedBy, WebhookLastCall } from "@mage/shared/types";
+import type { WebhookAskedBy, WebhookCall, WebhookLastCall } from "@mage/shared/types";
 import { API_BASE, apiFetch } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
@@ -84,6 +84,14 @@ const jsonBody = (method: string, body: unknown): RequestInit => ({
 
 export function fetchWebhooks(agentId: string, gateway?: GatewayName): Promise<WebhookCredentials[]> {
   return request(webhooksPath(agentId, gateway), undefined, "Failed to load webhooks. Try again.", "Loading webhooks timed out. Try again.");
+}
+
+export async function fetchWebhookCalls(agentId: string, name: string, gateway?: GatewayName): Promise<WebhookCall[]> {
+  const { calls } = await request<{ calls: WebhookCall[] }>(
+    webhooksPath(agentId, gateway, `/${encodeURIComponent(name)}/calls`), undefined,
+    "Failed to load webhook calls. Try again.", "Loading webhook calls timed out. Try again."
+  );
+  return calls;
 }
 
 export function createWebhook(agentId: string, webhook: NewWebhook, gateway?: GatewayName): Promise<WebhookCredentials> {

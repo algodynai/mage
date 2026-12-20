@@ -316,8 +316,18 @@ export const WebhookLastCallSchema = z.object({
   at: z.string().datetime(),
   outcome: z.enum(["running", "done", "failed", "stopped", "skipped", "refused"]).optional(),
   reason: z.enum(["duplicate", "bad_signature", "too_large", "owner_missing", "owner_needs_multi_user"]).optional(),
+  /** Durable run key, only when the call started a Natural conversation run. */
+  run: z.string().optional(),
 });
 export type WebhookLastCall = z.infer<typeof WebhookLastCallSchema>;
+
+/** One recorded call in a webhook's history. */
+export const WebhookCallSchema = WebhookLastCallSchema.extend({
+  /** The call's requestId; a new random id for a refused call. */
+  id: z.string(),
+  finishedAt: z.string().datetime().optional(),
+});
+export type WebhookCall = z.infer<typeof WebhookCallSchema>;
 
 /** A webhook as the settings API and the webhooks.* tools return it. Never carries a signing secret value. */
 export type WebhookSettings = {
@@ -1643,7 +1653,7 @@ export type JobTickInput = BackgroundInputScope & {
 
 export type JobTickResult = { status: "done"; result: RunAgentResult } | { status: "not_durable" };
 
-export type WebhookAdmission = { status: "admitted"; duplicate: boolean; settled?: Promise<TurnOutcome> } | { status: "not_durable" };
+export type WebhookAdmission = { status: "admitted"; duplicate: boolean; settled?: Promise<TurnOutcome>; run?: string } | { status: "not_durable" };
 export type TurnOutcome = "done" | "failed" | "stopped";
 /** `settled` is set only when this input started a turn the gateway observes. It never rejects. */
 export type ChannelAdmission = { status: "admitted"; duplicate: boolean; settled?: Promise<TurnOutcome> } | { status: "not_durable" | "ignored" };

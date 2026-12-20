@@ -585,6 +585,29 @@ it("admits team webhooks without a personal Durable preference and dedupes acros
   }
 });
 
+it("returns the admitted run key that its feed event carries", async () => {
+  let ctx!: ExtensionContext;
+  const gateway = await webhookGateway({
+    multiUser: true,
+    extraYaml: 'webhooks:\n  dispatch:\n    credentialMode: team\n    prompt: "Body=$WEBHOOK_PAYLOAD"',
+    startChannels(context) { ctx = context; },
+  });
+  try {
+    gateway.script("North gate checked.");
+    const input = { agentId: "pilot", team: true as const, name: "dispatch", text: "Check the north gate.", deliveryId: "orchard:notice" };
+    const admitted = await ctx.submitWebhookInput!({ ...input, requestId: "first-request" });
+    expect(admitted).toMatchObject({ status: "admitted", duplicate: false, run: "webhook:dispatch:orchard%3Anotice" });
+    if (admitted.status !== "admitted") throw new Error("Webhook was not admitted");
+    await expect(admitted.settled).resolves.toBe("done");
+    await vi.waitFor(async () => {
+      const response = await gateway.request("alice", teamRuns + "/feed?run=hook:dispatch");
+      expect(((await response.json()) as FeedWindow).items).toMatchObject([{ surface: "webhook", run: admitted.run }]);
+    });
+  } finally {
+    await gateway.close();
+  }
+});
+
 it("reports the outcome of an admitted webhook child", async () => {
   let ctx!: ExtensionContext;
   const gateway = await startDurableTestGateway({ startChannels(context) { ctx = context; } });

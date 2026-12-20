@@ -119,7 +119,7 @@ export function NavRail(props: {
         <Show when={capabilities.multiUser} fallback={
           <SidebarAccountMenu
             hideArchive={durable()}
-            avatar={<UserAvatar image={profile()?.photoUrl} fallbackImage={profile()?.gravatarUrl} iconFallback class="sidebar-account-avatar" />}
+            avatar={<UserAvatar image={profile()?.photoUrl} fallbackImage={profile()?.gravatarUrl} iconFallback fallbackIcon="user-round" class="sidebar-account-avatar" />}
             name={profile()?.name ?? "Local user"}
             detail={noProfile() ? "Add your name and email" : profile()?.email}
             identityHref="/settings/general"

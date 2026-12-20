@@ -1224,6 +1224,34 @@ describe("AgentSidebar", () => {
     }
   });
 
+  it("moves focus from the checked theme radio to menu items without changing the theme", () => {
+    setCapabilitiesForTests({ multiUser: false });
+    const container = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <NavRail showUnread={false} />, container);
+    try {
+      const toggle = getByRole(container, "button", { name: "Settings" });
+      fireEvent.keyDown(toggle, { key: "ArrowDown" });
+      const menu = within(getByRole(container, "menu", { name: "Settings" }));
+      const themes = within(menu.getByRole("radiogroup", { name: "Theme" }));
+      themes.getByRole("radio", { name: "Light" }).click();
+      const checked = themes.getByRole("radio", { name: "Light", checked: true });
+      expect(document.activeElement).toBe(checked);
+      fireEvent.keyDown(checked, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(menu.getByRole("menuitem", { name: "Local user Add your name and email" }));
+      expect(themes.getByRole("radio", { name: "Light", checked: true })).toBeTruthy();
+      expect(localStorage.getItem("mage-theme")).toBe("light");
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+      expect(document.activeElement).toBe(checked);
+      fireEvent.keyDown(checked, { key: "ArrowUp" });
+      expect(document.activeElement).toBe(menu.getByRole("menuitem", { name: "Archive" }));
+      expect(themes.getByRole("radio", { name: "Light", checked: true })).toBeTruthy();
+      expect(localStorage.getItem("mage-theme")).toBe("light");
+    } finally {
+      dispose();
+      container.remove();
+    }
+  });
+
   it("keeps one toolbar toggle in both sidebar states", () => {
     setPathname("/chat/x");
     setSidebarCollapsedPersistent(false);

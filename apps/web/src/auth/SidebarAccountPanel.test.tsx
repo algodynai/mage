@@ -51,7 +51,7 @@ describe("SidebarAccountPanel", () => {
     sessionDataSignal[1]({ data: { user: { name: "Test User", image: "https://lh3.googleusercontent.com/old-photo" } } });
     const dispose = render(() => <SidebarAccountPanel />, document.body);
     openMenu();
-    const avatar = document.querySelector(".account-menu-identity .sidebar-account-avatar")!;
+    const avatar = document.querySelector(".account-menu-identity .room-person-face-fill")!;
     expect(avatar.querySelector("img")?.getAttribute("src")).toBe("https://lh3.googleusercontent.com/old-photo");
     avatar.querySelector("img")!.dispatchEvent(new Event("error"));
     expect(avatar.querySelector("img")).toBeNull();
@@ -89,6 +89,19 @@ describe("SidebarAccountPanel", () => {
     expect(rows.slice(-2)).toEqual(["TUTest Usertest@example.com", "Sign out"]);
     expect(within(menu).getByRole("radiogroup", { name: "Theme" })).toBeTruthy();
     expect(menu.querySelector(".account-menu-separator")).not.toBeNull();
+    dispose();
+  });
+
+  it("names the menu Settings and offers Light, Dark and System radios", () => {
+    setCapabilitiesForTests({ multiUser: true });
+    const dispose = render(() => <SidebarAccountPanel />, document.body);
+    const toggle = getByRole(document.body, "button", { name: "Settings" });
+    toggle.click();
+    const menu = getByRole(document.body, "menu", { name: "Settings" });
+    const theme = within(menu).getByRole("radiogroup", { name: "Theme" });
+    for (const label of ["Light", "Dark", "System"]) {
+      expect(within(theme).getByRole("radio", { name: label }).getAttribute("title")).toBe(label);
+    }
     dispose();
   });
 

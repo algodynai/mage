@@ -1,4 +1,4 @@
-import { Icon } from "./ui/Icon";
+import { Icon, type IconName } from "./ui/Icon";
 import { Show, createSignal } from "solid-js";
 
 export function UserAvatar(props: {
@@ -7,6 +7,7 @@ export function UserAvatar(props: {
   image?: string | null;
   fallbackImage?: string | null;
   iconFallback?: boolean;
+  fallbackIcon?: IconName;
   onLoad?: (url: string) => void;
   onError?: (url: string) => void;
   class?: string;
@@ -24,7 +25,7 @@ export function UserAvatar(props: {
   };
   const image = () => props.image && props.image !== failedImage() ? props.image
     : props.fallbackImage && props.fallbackImage !== failedFallback() ? props.fallbackImage : undefined;
-  const fallback = () => props.iconFallback ? <Icon name="user" /> : initials();
+  const fallback = () => props.iconFallback ? <Icon name={props.fallbackIcon ?? "user"} /> : initials();
   return (
     <span class={props.class} aria-hidden="true" style={{ overflow: "hidden" }}>
       <Show when={props.iconFallback ? !image() || image() !== loadedImage() : !image()}>{fallback()}</Show>

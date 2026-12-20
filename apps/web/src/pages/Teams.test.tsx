@@ -652,7 +652,7 @@ describe("teams page states and show rules", () => {
     const confirm = await vi.waitFor(() => {
       const found = within(container).getByRole("alertdialog", { name: "Delete “Research”?" });
       expect(found.textContent).toContain("Its 4 members will be removed from it; anyone with no other team will be left teamless. This cannot be undone.");
-      expect(found.textContent).toContain("These users will have no team: Marc B., Léo R.");
+      expect(within(found).getByText("These users will have no team: Marc B., Léo R.")).toBeTruthy();
       return found;
     });
     expect(within(confirm).queryByRole("button", { name: "Close" })).toBeNull();

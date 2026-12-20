@@ -281,11 +281,15 @@ function DeleteTeamDialog(props: {
           This cannot be undone.
         </p>
         <Show when={teamlessUserNames().length > 0}>
-          <p>These users will have no team: {teamlessUserNames().join(", ")}.</p>
+          <p>These users will have no team: {withSentencePeriod(teamlessUserNames().join(", "))}</p>
         </Show>
       </div>
     </ConfirmDialog>
   );
+}
+
+function withSentencePeriod(text: string): string {
+  return text.endsWith(".") ? text : `${text}.`;
 }
 
 function userLabel(

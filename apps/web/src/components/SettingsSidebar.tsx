@@ -62,7 +62,7 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
   const trailing = () => props.list ? "chevron-right" as const : undefined;
   const pairings = () => capabilities.multiUser || yourTeams.linkedNames().length > 0;
   const accountItem = (page: string, icon: IconName, label: string, count?: () => number | undefined) =>
-    <SidebarItem href={path(page)} icon={icon} count={count?.()} current={current("account", page)} onSelect={props.onSelect}
+    <SidebarItem href={path(page)} icon={icon} count={props.list ? undefined : count?.()} current={current("account", page)} onSelect={props.onSelect}
       trailing={trailing()}>{label}</SidebarItem>;
 
   return <SidebarNav label="Settings" class="settings-sidebar">

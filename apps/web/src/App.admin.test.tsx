@@ -729,6 +729,17 @@ it("shows the whole settings list as the page on a phone, and a back link on eac
   expect(back.getAttribute("href")).toBe("/settings");
 });
 
+it("lists Your teams without its count on the phone Settings list, as the desktop sidebar shows it with one", async () => {
+  const { loadCapabilities, requests } = openAdmin("/settings/teams", "user", { mobile: true });
+  loadCapabilities();
+  expect(await findByText(document.body, "Mira (you)")).toBeTruthy();
+  expect(requests).toContain("/api/me/teams");
+  getByRole(document.body, "link", { name: "Settings" }).click();
+  const list = within(await findByRole(document.body, "navigation", { name: "Settings" }));
+  const row = list.getByRole("link", { name: /^Your teams/ });
+  expect(within(row).queryByRole("img", { name: "2 items" })).toBeNull();
+});
+
 it("shows the gateway picker with each role on the phone Settings list, and keeps one back link on a page", async () => {
   const { loadCapabilities } = openAdmin("/settings", undefined, {
     mobile: true,

@@ -35,10 +35,14 @@ it("uses the shared picker and saves only the fallback provider and model", asyn
     fireEvent.click(await findByRole(root, "switch", { name: "Use a fallback model" }));
     const trigger = await findByRole(root, "button", { name: /^Fallback model:/ }) as HTMLButtonElement;
     await waitFor(() => expect(trigger.disabled).toBe(false));
+    expect(trigger.getAttribute("aria-invalid")).toBe("true");
+    expect(getByText(root, "Pick a fallback model, or turn the switch off.")).toBeTruthy();
     fireEvent.click(trigger);
     expect(queryByRole(root, "tab", { name: "Claude Code" })).toBeNull();
     fireEvent.click(getByRole(root, "tab", { name: "Claude" }));
     const search = getByRole(root, "combobox", { name: "Search models" });
+    fireEvent.input(search, { target: { value: "willow" } });
+    expect(getByText(root, "No matches. Change the search text.")).toBeTruthy();
     fireEvent.input(search, { target: { value: "haiku" } });
     fireEvent.click(getByRole(root, "option", { name: "Claude Haiku 5.5" }));
     const chosen = () => getByRole(root, "button", { name: /Fallback model: Claude Haiku 5\.5.*Claude · Subscription/ });
@@ -122,7 +126,7 @@ it("shows a saved removed-login choice as Unavailable and lets it be re-picked f
   try {
     const main = await findByRole(root, "button", { name: /Model: marigold.*OpenCode CLI · Unavailable/ });
     fireEvent.click(main);
-    fireEvent.click(getByRole(root, "option", { name: /Marigold CLI.*Local CLI/ }));
+    fireEvent.click(getByRole(root, "option", { name: "Marigold CLI" }));
     expect(queryByRole(root, "button", { name: /^Fallback model:/ })).toBeNull();
     const toggle = getByRole(root, "switch", { name: "Use a fallback model" }) as HTMLButtonElement;
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -130,6 +134,7 @@ it("shows a saved removed-login choice as Unavailable and lets it be re-picked f
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(toggle.disabled).toBe(true);
+    expect(getByText(root, "Not available with a local CLI model.")).toBeTruthy();
     fireEvent.click(getByRole(root, "button", { name: "Save" }));
     await waitFor(() => expect(patches).toEqual([{ model: { ...identity, runtime: "opencode" }, fallbackModel: null }]));
 
@@ -144,14 +149,17 @@ it("shows a saved removed-login choice as Unavailable and lets it be re-picked f
   }
 });
 
-it("notes which Pi-only settings pause on a CLI model, and only for CLI models", async () => {
+it.each([
+  { settings: ["codemode"], note: "Code mode only applies on Mage’s built-in runtime. It’s kept and comes back when you pick a Mage model." },
+  { settings: ["codemode", "modelRouting"], note: "Code mode and model routing only apply on Mage’s built-in runtime. They’re kept and come back when you pick a Mage model." },
+])("explains the paused settings $settings only for CLI models", async ({ settings, note }) => {
   const cli: Model = { provider: "opencode", model: "marigold", name: "Marigold CLI", source: "opencode", runtime: "opencode", credentialType: "oauth", default: true, ready: true, free: false };
   const owned: Model = { ...cli, provider: "orchid", model: "tulip", source: "owned", runtime: undefined, name: "Tulip", credentialType: "api_key" };
   vi.stubGlobal("fetch", async (path: string) => {
     if (path === "/api/agent-management/models") return Response.json({ models: [cli, owned] });
     if (path === "/api/agents/fixture/settings") return Response.json({
       canEditAgent: true, name: "Fixture", skills: { global: [], agent: [], user: [] },
-      model: { provider: "orchid", model: "tulip", source: "owned" }, piOnlySettings: ["codemode"],
+      model: { provider: "orchid", model: "tulip", source: "owned" }, piOnlySettings: settings,
     });
     return new Response(null, { status: 404 });
   });
@@ -160,16 +168,16 @@ it("notes which Pi-only settings pause on a CLI model, and only for CLI models",
     onDirty={() => {}} onSaving={() => {}} onAgentChanged={() => {}} />, root);
   try {
     const picker = await findByRole(root, "button", { name: /Model: Tulip/ });
-    expect(queryByText(root, /on Mage's built-in runtime/)).toBeNull();
+    expect(queryByText(root, /on Mage’s built-in runtime/)).toBeNull();
     fireEvent.click(picker);
     fireEvent.click(getByRole(root, "tab", { name: /CLI/ }));
     fireEvent.click(getByRole(root, "option", { name: /Marigold CLI/ }));
-    expect(getByText(root, /^Code mode only applies on Mage's built-in runtime\. It's kept/)).toBeTruthy();
+    expect(getByText(root, note)).toBeTruthy();
     expect(queryByText(root, /Tool deferral/)).toBeNull();
     fireEvent.click(getByRole(root, "button", { name: /Model: Marigold CLI/ }));
     fireEvent.click(getByRole(root, "tab", { name: /owned|API|Your/i }));
     fireEvent.click(getByRole(root, "option", { name: /Tulip/ }));
-    expect(queryByText(root, /on Mage's built-in runtime/)).toBeNull();
+    expect(queryByText(root, /on Mage’s built-in runtime/)).toBeNull();
   } finally {
     dispose();
     root.remove();
@@ -308,6 +316,36 @@ it("keeps a failed draft, then discards identity, fallback and personal skill ed
     expect(fallback.getAttribute("aria-checked")).toBe("true");
     expect(queryByRole(root, "alert")).toBeNull();
     expect(discard.disabled).toBe(true);
+  } finally {
+    dispose();
+    root.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows a retry for a failed catalog and distinguishes a missing saved model after recovery", async () => {
+  let reads = 0;
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path === "/api/agent-management/models") {
+      reads += 1;
+      return reads === 1 ? new Response(null, { status: 503 }) : Response.json({ models: [] });
+    }
+    if (path === "/api/agents/fixture/settings") return Response.json({
+      canEditAgent: true, name: "Pif", model: { provider: "anthropic", model: "haiku", source: "owned" },
+      skills: { global: [], agent: [], user: [] },
+    });
+    return new Response(null, { status: 404 });
+  });
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <AgentSettingsPanel agent={{ id: "fixture", name: "Pif" }}
+    onDirty={() => {}} onSaving={() => {}} onAgentChanged={() => {}} />, root);
+  try {
+    const retry = await findByRole(root, "button", { name: "Try again" });
+    expect((getByRole(root, "button", { name: "Model: Select a model" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(retry);
+    await waitFor(() => expect(getByText(root, "Pif can’t reply until you pick an available model.")).toBeTruthy());
+    expect(reads).toBe(2);
+    expect(getByRole(root, "button", { name: "Model: haiku, Mage · Unavailable" })).toBeTruthy();
   } finally {
     dispose();
     root.remove();

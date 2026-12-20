@@ -111,13 +111,6 @@
 .subagent-profile-dialog .search-picker-summary .model-picker-name strong { font-weight: 400; }
 .subagent-profile-dialog .search-picker-summary .model-picker-name small { color: var(--ink-faint); font-size: 13px; }
 .subagent-profile-dialog .search-picker-summary .model-source-icon { width: 16px; height: 16px; background: transparent; }
-.subagent-profile-dialog .model-picker-panel { height: 316px; }
-.subagent-profile-dialog .model-picker-pane .search-picker-row { min-height: 40px; }
-.subagent-profile-dialog .model-picker-pane .search-picker-row .model-picker-name small { display: none; }
-
-@media (max-width: 768px) {
-  .subagent-profile-dialog .model-picker-panel { height: 340px; }
-  .subagent-profile-dialog .model-picker-panel[data-side=below] {
-    max-height: calc(100dvh - var(--picker-edge));
-  }
+@media (width > 760px) {
+  .subagent-profile-dialog .model-picker-panel:has(.model-picker-rail) { height: 316px; }
 }

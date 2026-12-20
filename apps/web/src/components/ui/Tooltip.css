@@ -17,6 +17,8 @@
   pointer-events: none;
 }
 
+.tooltip[popover] { inset: auto; margin: 0; border: 0; overflow: visible; }
+
 .tooltip-right { transform: translateY(-50%); }
 .tooltip-detail, .tooltip kbd { color: var(--ink-faint); }
 .tooltip-warning { color: var(--warning); }

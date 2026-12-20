@@ -21,9 +21,9 @@ const runtimeRow = (id: string, name: string, extra: object = {}) => ({
   provider: id, model: "default", name, source: id === "pi-cli" ? "pi" : id, runtime: id,
   credentialType: "oauth" as const, default: true, ready: false, free: false, ...extra,
 }) as Awaited<ReturnType<typeof readModels>>[number];
-const mount = () => {
+const mount = (editing = false) => {
   const root = document.body.appendChild(document.createElement("div"));
-  const dispose = render(() => <ModelAccess onContinue={() => undefined} />, root);
+  const dispose = render(() => <ModelAccess editing={editing} onContinue={() => undefined} />, root);
   return { root, done: () => { dispose(); root.remove(); vi.resetAllMocks(); } };
 };
 const noAccess = { owned: [], attempts: [], apiKeyProviders: [] };
@@ -148,5 +148,59 @@ it("shows a loading line on the first read and keeps the rows while it reads aga
     dispose();
     root.remove();
     vi.resetAllMocks();
+  }
+});
+
+it("places the Claude warning in its dialog row and restores the row action on cancel", async () => {
+  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: [], owned: [{ providerId: "anthropic", type: "oauth" }] });
+  vi.mocked(readModels).mockResolvedValue([{
+    provider: "anthropic", model: "haiku", name: "Haiku", source: "owned",
+    credentialType: "oauth", default: false, ready: true, free: false,
+  }]);
+  vi.mocked(request).mockRejectedValue(new SetupError("warning_required", "Use an API key to stay inside the terms."));
+  const { root, done } = mount(true);
+  try {
+    const row = () => within(getByRole(root, "region", { name: "Claude subscription" }));
+    const signIn = await waitFor(() => {
+      expect(row().getByText("Ready")).toBeTruthy();
+      return row().getByRole("button", { name: "Sign in" });
+    });
+    fireEvent.click(signIn);
+    const confirm = await waitFor(() => row().getByRole("alertdialog", { name: "Confirm model access" }));
+    expect(confirm.textContent).toContain("Use an API key to stay inside the terms.");
+    expect(row().queryByText("Ready")).toBeNull();
+    expect(row().queryByRole("button", { name: "Sign in" })).toBeNull();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(row().getByText("Ready")).toBeTruthy();
+    expect(row().getByRole("button", { name: "Sign in" })).toBeTruthy();
+  } finally {
+    done();
+  }
+});
+
+it("retries a failed access read from the dialog alert and offers the key form in its row", async () => {
+  vi.mocked(readAccess)
+    .mockRejectedValueOnce(new SetupError("request_failed", "Couldn’t reach the gateway."))
+    .mockResolvedValue({ ...noAccess, cliRuntimes: [], apiKeyProviders: [{ id: "openrouter", name: "OpenRouter" }] });
+  vi.mocked(readModels).mockResolvedValue([]);
+  const { root, done } = mount(true);
+  try {
+    const alert = await waitFor(() => getByRole(root, "alert"));
+    expect(alert.textContent).toContain("Couldn’t reach the gateway.");
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    const row = () => within(getByRole(root, "region", { name: "API key" }));
+    await waitFor(() => expect(readAccess).toHaveBeenCalledTimes(2));
+    const addKey = await waitFor(() => {
+      const button = row().getByRole<HTMLButtonElement>("button", { name: "Add a key" });
+      expect(button.disabled).toBe(false);
+      return button;
+    });
+    fireEvent.click(addKey);
+    const form = within(row().getByRole("form", { name: "Add an API key" }));
+    expect(form.getByRole("button", { name: "Provider: Select a provider" })).toBeTruthy();
+    expect(row().queryByRole("button", { name: "Add a key" })).toBeNull();
+    expect((form.getByRole("button", { name: "Save key" }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    done();
   }
 });

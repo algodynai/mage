@@ -9,7 +9,7 @@ type ButtonProps = {
   loading?: boolean;
   loadingLabel?: string;
   icon?: IconName;
-  children: JSX.Element;
+  children?: JSX.Element;
 } & JSX.ButtonHTMLAttributes<HTMLButtonElement>;
 
 export function Button(props: ButtonProps) {

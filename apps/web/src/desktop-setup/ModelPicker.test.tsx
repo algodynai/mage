@@ -2,8 +2,10 @@
 import { fireEvent, getByRole, queryByRole, within } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { ModelField } from "../components/agent-management/ModelField";
 import { ModelPicker } from "./ModelPicker";
+import { loadCapabilities, resetCapabilitiesForTests } from "../lib/capabilities";
 import { modelKey, type Model } from "./api";
 
 const gptAstra: Model = {
@@ -31,7 +33,7 @@ it("shows a Device tab only when its runtime has rows, never for a login row", (
     const panel = within(getByRole(root, "tabpanel", { name: "Claude Code" }));
     expect(panel.getByText("Local CLI · uses its own login")).toBeTruthy();
     expect(panel.queryByText("Anthropic terms")).toBeNull();
-    expect(panel.getByRole("option", { name: /Willow CLI.*Local CLI/ })).toBeTruthy();
+    expect(panel.getByRole("option", { name: "Willow CLI" })).toBeTruthy();
   } finally {
     dispose();
     root.remove();
@@ -45,7 +47,7 @@ it("sends the runtime's choice from its Device tab", () => {
   try {
     fireEvent.click(getByRole(root, "button", { name: /Model: GPT-6 Astra/ }));
     fireEvent.click(getByRole(root, "tab", { name: "Claude Code" }));
-    fireEvent.click(getByRole(root, "option", { name: /Willow CLI.*Local CLI/ }));
+    fireEvent.click(getByRole(root, "option", { name: "Willow CLI" }));
     expect(chosen).toEqual(['["claude-code","claude-code","willow","claude-code"]']);
   } finally {
     dispose();
@@ -179,6 +181,160 @@ it("shows no Default tag when the picker is not given a default", () => {
     const trigger = getByRole(root, "button", { name: /^Model:/ });
     fireEvent.click(trigger);
     expect(root.textContent).not.toContain("Default");
+  } finally {
+    dispose();
+    root.remove();
+  }
+});
+
+it("offers other sources with matches and keeps the query when switching", () => {
+  const haiku: Model = { ...gptAstra, provider: "anthropic", model: "haiku", name: "Claude Haiku" };
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <ModelPicker models={[gptAstra, haiku, { ...willow, name: "Haiku CLI" }]}
+    selected={gptAstra} disabled={false} onSelect={() => undefined} />, root);
+  try {
+    fireEvent.click(getByRole(root, "button", { name: /Model: GPT-6 Astra/ }));
+    const search = getByRole(root, "combobox", { name: "Search models" }) as HTMLInputElement;
+    fireEvent.input(search, { target: { value: "haiku" } });
+    expect(within(root).getByText("No match in ChatGPT.")).toBeTruthy();
+    expect(within(root).getAllByRole("button", { name: /1 match/ })).toEqual([
+      getByRole(root, "button", { name: "Claude 1 match" }),
+      getByRole(root, "button", { name: "Claude Code 1 match" }),
+    ]);
+    fireEvent.click(getByRole(root, "button", { name: "Claude 1 match" }));
+    expect(search.value).toBe("haiku");
+    expect(getByRole(root, "option", { name: "Claude Haiku" })).toBeTruthy();
+  } finally {
+    dispose();
+    root.remove();
+  }
+});
+
+it("offers model access instead of search when the catalog is empty", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  let opened = false;
+  const dispose = render(() => <ModelPicker models={[]} disabled={false} onSelect={() => undefined} access={{
+    data: { owned: [], cliRuntimes: [], attempts: [], apiKeyProviders: [] },
+    open: () => { opened = true; },
+    signOut: async () => {},
+  }} />, root);
+  try {
+    fireEvent.click(getByRole(root, "button", { name: "Model: Select a model" }));
+    expect(within(root).getByText("No models yet")).toBeTruthy();
+    expect(queryByRole(root, "tablist")).toBeNull();
+    expect(queryByRole(root, "combobox")).toBeNull();
+    fireEvent.click(getByRole(root, "button", { name: "Add model access" }));
+    expect(opened).toBe(true);
+    expect(queryByRole(root, "dialog")).toBeNull();
+  } finally {
+    dispose();
+    root.remove();
+  }
+});
+
+it("moves horizontally through the phone sheet tabs and restores focus on close", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <ModelPicker models={[gptAstra, willow]} disabled={false} onSelect={() => undefined} />, root);
+  try {
+    const trigger = getByRole(root, "button", { name: "Model: Select a model" });
+    fireEvent.click(trigger);
+    expect(getByRole(root, "tablist").getAttribute("aria-orientation")).toBe("horizontal");
+    const search = getByRole(root, "combobox") as HTMLInputElement;
+    fireEvent.input(search, { target: { value: "astra" } });
+    fireEvent.keyDown(getByRole(root, "tab", { name: "ChatGPT" }), { key: "ArrowRight" });
+    const cli = getByRole(root, "tab", { name: "Claude Code", selected: true });
+    expect(document.activeElement).toBe(cli);
+    expect(search.value).toBe("");
+    fireEvent.keyDown(cli, { key: "ArrowLeft" });
+    expect(getByRole(root, "tab", { name: "ChatGPT", selected: true })).toBe(document.activeElement);
+    fireEvent.click(getByRole(root, "button", { name: "Close" }));
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    dispose();
+    root.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("explains a removed sign-in and opens model access from the saved model note", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  const open = vi.fn();
+  const dispose = render(() => <ModelPicker models={[gptAstra]} disabled={false}
+    unavailable={{ provider: "anthropic", source: "owned", model: "claude-opus-5-5" }} onSelect={() => undefined} access={{
+      data: { owned: [], cliRuntimes: [], attempts: [], apiKeyProviders: [] }, open, signOut: async () => {},
+    }} />, root);
+  try {
+    fireEvent.click(getByRole(root, "button", { name: /Model: claude-opus-5-5/ }));
+    expect(root.textContent).toContain("claude-opus-5-5 isn’t available: there is no Claude sign-in anymore.");
+    fireEvent.click(getByRole(root, "button", { name: "sign in to Claude" }));
+    expect(open).toHaveBeenCalledOnce();
+    expect(queryByRole(root, "dialog")).toBeNull();
+  } finally {
+    dispose();
+    root.remove();
+  }
+});
+
+it("names model source marks and explains the Ready indicator on hover", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <ModelPicker models={[{ ...gptAstra, ready: true }]} disabled={false}
+    onSelect={() => undefined} />, root);
+  try {
+    fireEvent.click(getByRole(root, "button", { name: "Model: Select a model" }));
+    fireEvent.pointerOver(getByRole(root, "tab", { name: "ChatGPT" }));
+    expect(getByRole(root, "tooltip").textContent).toBe("ChatGPT");
+    fireEvent.pointerOver(getByRole(root, "img", { name: "Ready" }));
+    expect(getByRole(root, "tooltip").textContent).toBe("Ready: worked since the gateway started");
+  } finally {
+    dispose();
+    root.remove();
+  }
+});
+
+it.each([
+  { multiUser: true, desktop: false, help: "An admin adds model access on the gateway’s computer." },
+  { multiUser: false, desktop: false, help: "Open the Mage app on this computer to sign in to a provider or add an API key." },
+  { multiUser: false, desktop: true, help: undefined },
+])("explains an empty catalog without access actions for $multiUser and $desktop", async ({ multiUser, desktop, help }) => {
+  vi.stubGlobal("fetch", async () => Response.json({ multiUser }));
+  document.documentElement.toggleAttribute("data-mage-desktop", desktop);
+  const root = document.body.appendChild(document.createElement("div"));
+  let dispose: (() => void) | undefined;
+  try {
+    await loadCapabilities();
+    dispose = render(() => <ModelPicker models={[]} disabled={false} onSelect={() => undefined} />, root);
+    fireEvent.click(getByRole(root, "button", { name: "Model: Select a model" }));
+    const dialog = within(getByRole(root, "dialog", { name: "Model" }));
+    expect(dialog.getByText("No models yet")).toBeTruthy();
+    expect(dialog.queryByRole("tablist")).toBeNull();
+    expect(dialog.queryByRole("button", { name: "Add model access" })).toBeNull();
+    if (help) expect(dialog.getByText(help)).toBeTruthy();
+    else expect(getByRole(root, "dialog").textContent).toBe("No models yet");
+  } finally {
+    dispose?.();
+    root.remove();
+    document.documentElement.removeAttribute("data-mage-desktop");
+    resetCapabilitiesForTests();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { authMode: undefined, hasClaude: false, tab: "ChatGPT", option: "GPT-6 Astra" },
+  { authMode: undefined, hasClaude: true, tab: "Claude", option: "Claude Sonnet" },
+  { authMode: "api_key" as const, hasClaude: true, tab: "API keys", option: "Kimi K3" },
+])("opens $tab for a missing saved model", ({ authMode, hasClaude, tab, option }) => {
+  const apiKey: Model = { ...gptAstra, provider: "openrouter", model: "kimi-k3", name: "Kimi K3", credentialType: "api_key" };
+  const claude: Model = { ...gptAstra, provider: "anthropic", model: "claude-sonnet", name: "Claude Sonnet" };
+  const saved = { provider: "anthropic", model: "claude-opus-5-5", source: "owned" as const };
+  const root = document.body.appendChild(document.createElement("div"));
+  const models = hasClaude ? [gptAstra, apiKey, claude] : [gptAstra, apiKey];
+  const dispose = render(() => <ModelField models={models} value={saved} authMode={authMode} onChange={() => undefined} />, root);
+  try {
+    fireEvent.click(getByRole(root, "button", { name: /Model: claude-opus-5-5/ }));
+    expect(getByRole(root, "tab", { name: tab, selected: true })).toBeTruthy();
+    expect(getByRole(root, "option", { name: option })).toBeTruthy();
   } finally {
     dispose();
     root.remove();

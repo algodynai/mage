@@ -105,6 +105,7 @@ import { SuggestionCards } from "./SuggestionCards";
 import { showToast } from "../lib/toast";
 import { ChatSettingsMenu } from "./ChatSettingsMenu";
 import { Button } from "./ui/Button";
+import { WarningBox } from "./ui/Notice";
 import { agentActivity, agentExitPhase, markAgentRead } from "../lib/agent-activity";
 import { registerNova } from "../lib/nova";
 import { AgentAvatarFill } from "./AgentAvatarFill";
@@ -1770,16 +1771,16 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       </Show>
 
       <Show when={firstChat.failed() || missingModel()}>
-        <div class="desktop-chat-repair">
-          <Icon name="circle-exclamation-point" aria-hidden="true" />
-          <p role="alert">{firstChat.failed()
-            ? `${configuredPlatformName()} could not complete the first turn.`
-            : `${agent()?.model?.model} isn't set up on this computer, so ${agentName()} can't reply.`}</p>
+        <WarningBox class="desktop-chat-repair" icon="circle-alert" role="alert" actions={
           <div class="desktop-chat-repair-actions">
-            <Show when={firstChat.failed()}><Button onClick={() => void firstChat.retry()}>Try again</Button></Show>
-            <Button variant="primary" onClick={() => navigate(repairModel())}>Fix model access</Button>
+            <Show when={firstChat.failed()}><Button size="sm" icon="rotate-cw" onClick={() => void firstChat.retry()}>Try again</Button></Show>
+            <Button variant="primary" size="sm" onClick={() => navigate(repairModel())}>Fix model access</Button>
           </div>
-        </div>
+        }>
+          {firstChat.failed()
+            ? `${configuredPlatformName()} could not complete the first turn.`
+            : <><strong>{agent()?.model?.model}</strong> isn’t set up on this computer, so {agentName()} can’t reply.</>}
+        </WarningBox>
       </Show>
 
       <ComposerAttachmentNotices drop={drop.isFileDragActive()} error={composer().files.uploadError() || durableSendError()} />

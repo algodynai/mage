@@ -12,10 +12,17 @@ export function Tooltip(props: {
   shortcut?: string;
   placement?: "bottom" | "right";
   disabled?: Accessor<boolean>;
+  topLayer?: boolean;
   children: JSX.Element;
 }) {
   const trigger = children(() => props.children);
   const [open, setOpen] = createSignal(false);
+  const host = () => {
+    const element = trigger();
+    return props.topLayer && element instanceof HTMLElement
+      ? element.closest<HTMLElement>("[popover], dialog") ?? undefined
+      : undefined;
+  };
   const right = () => props.placement === "right";
   const close = () => {
     if (dismissActive === close) dismissActive = undefined;
@@ -39,6 +46,11 @@ export function Tooltip(props: {
     };
     const leave = (event: PointerEvent) => { if (!inside(event.relatedTarget)) close(); };
     const focus = () => { if (element.matches(":focus-visible")) show(); };
+    const parentPopover = props.topLayer ? element.closest("[popover]") : null;
+    const dismissOnClose = (event: Event) => {
+      if ((event as ToggleEvent).newState === "closed") close();
+    };
+    parentPopover?.addEventListener("beforetoggle", dismissOnClose);
     element.addEventListener("focus", focus);
     element.addEventListener("blur", close);
     element.addEventListener("click", close);
@@ -46,6 +58,7 @@ export function Tooltip(props: {
     element.addEventListener("pointerout", leave);
     onCleanup(() => {
       close();
+      parentPopover?.removeEventListener("beforetoggle", dismissOnClose);
       element.removeEventListener("focus", focus);
       element.removeEventListener("blur", close);
       element.removeEventListener("click", close);
@@ -58,6 +71,7 @@ export function Tooltip(props: {
     onMount(() => {
       const element = trigger();
       if (!(element instanceof HTMLElement)) return;
+      if (bubble.hasAttribute("popover")) bubble.showPopover();
       const update = () => {
         const bounds = element.getBoundingClientRect();
         const width = bubble.offsetWidth;
@@ -79,17 +93,18 @@ export function Tooltip(props: {
     });
   }
 
+  const bubble = () => <div ref={position} class="tooltip" classList={{ "tooltip-right": right() }}
+    popover={props.topLayer && typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined} role="tooltip">
+    <span>{props.label}</span>
+    <Show when={props.detail}><span class="tooltip-detail">{props.detail}</span></Show>
+    <Show when={props.warning}><span class="tooltip-warning">{props.warning}</span></Show>
+    <Show when={props.shortcut}><kbd>{props.shortcut}</kbd></Show>
+  </div>;
+
   return <>
     {trigger()}
     <Show when={open() && !props.disabled?.()}>
-      <Portal>
-        <div ref={position} class="tooltip" classList={{ "tooltip-right": right() }} role="tooltip">
-          <span>{props.label}</span>
-          <Show when={props.detail}><span class="tooltip-detail">{props.detail}</span></Show>
-          <Show when={props.warning}><span class="tooltip-warning">{props.warning}</span></Show>
-          <Show when={props.shortcut}><kbd>{props.shortcut}</kbd></Show>
-        </div>
-      </Portal>
+      <Portal mount={host()}>{bubble()}</Portal>
     </Show>
   </>;
 }

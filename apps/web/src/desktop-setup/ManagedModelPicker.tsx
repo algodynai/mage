@@ -1,4 +1,4 @@
-import { Icon } from "../components/ui/Icon";
+import { Button } from "../components/ui/Button";
 import { Show, createResource, createSignal, onMount, type ComponentProps } from "solid-js";
 import { Portal } from "solid-js/web";
 import { isDesktopWindow } from "../lib/desktop-window";
@@ -6,7 +6,7 @@ import { readAccess, signOutProvider } from "./api";
 import { ModelPicker } from "./ModelPicker";
 import { ModelAccess } from "./ModelAccess";
 import { useOptionalSetup } from "./SetupGate";
-import styles from "./wizard.css?inline";
+import "./ModelAccess.css";
 
 export function ManagedModelPicker(props: Omit<ComponentProps<typeof ModelPicker>, "access"> & {
   local?: boolean;
@@ -47,13 +47,12 @@ function AccessDialog(props: { addKey: boolean; onClose: () => void; onDetachedA
   let dialog!: HTMLDialogElement;
   onMount(() => dialog.showModal());
   const close = () => { dialog.close(); props.onClose(); };
-  return <dialog ref={dialog} class="setup-wizard setup-window model-access-dialog" aria-label="Model access"
+  return <dialog ref={dialog} class="model-access-dialog" aria-label="Model access"
     onCancel={(event) => { event.preventDefault(); close(); }}
     onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}>
-    <style>{styles}</style>
     <header>
       <h2>Model access</h2>
-      <button type="button" aria-label="Close model access" onClick={close}><Icon name="x" aria-hidden="true" /></button>
+      <Button variant="ghost" size="md" icon="x" aria-label="Close model access" onClick={close} />
     </header>
     <ModelAccess onContinue={close} editing addKey={props.addKey} onDetachedActionSettled={props.onDetachedActionSettled} />
   </dialog>;

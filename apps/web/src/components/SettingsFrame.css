@@ -22,3 +22,8 @@
     background: var(--surface);
   }
 }
+
+.settings-frame:has(> .settings-page--surface) {
+  min-height: 100%;
+  background: var(--surface);
+}

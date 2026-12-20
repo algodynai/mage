@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { findByRole, fireEvent, getByRole, queryByRole } from "@testing-library/dom";
+import { findByRole, fireEvent, getByRole, queryByRole, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
@@ -48,26 +48,33 @@ beforeEach(() => {
 });
 afterEach(() => { dispose?.(); dispose = undefined; root.remove(); resetCapabilitiesForTests(); vi.unstubAllGlobals(); });
 
+function addServerButton() {
+  const page = within(getByRole(root, "main", { name: "MCP servers" }));
+  return page.getAllByRole<HTMLButtonElement>("button", { name: "Add server" })[0]!;
+}
+
 function go(path: string) { history.pushState({}, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }
 
 it("shows the MCP controls after an install and hides them after a removal, in one app mount", async () => {
   history.replaceState({}, "", "/admin/extensions");
   dispose = render(() => <App />, root);
-  const card = await findByRole(root, "article", { name: "MCP" });
+  const card = await findByRole(root, "listitem", { name: "MCP" });
   fireEvent.click(getByRole(card, "button", { name: "Install" }));
-  await vi.waitFor(() => expect(getByRole(root, "article", { name: "MCP" }).textContent).toContain("Installed"));
+  await vi.waitFor(() => expect(getByRole(root, "button", { name: "Actions for MCP" })).toBeTruthy());
   go("/admin/mcp-servers");
-  fireEvent.click(await findByRole(root, "button", { name: "Add server" }));
-  expect(getByRole(root, "textbox", { name: "Server URL" })).toBeTruthy();
+  await findByRole(root, "main", { name: "MCP servers" });
+  await vi.waitFor(() => expect(addServerButton().disabled).toBe(false));
+  addServerButton().click();
+  expect(await findByRole(root, "textbox", { name: "Server URL" })).toBeTruthy();
 
   go("/admin/extensions");
-  await findByRole(root, "article", { name: "MCP" });
-  await vi.waitFor(() => expect(queryByRole(root, "button", { name: "Remove" })).not.toBeNull());
-  fireEvent.click(getByRole(root, "button", { name: "Remove" }));
-  fireEvent.click(await findByRole(root, "button", { name: "Confirm removal" }));
-  await vi.waitFor(() => expect(getByRole(root, "article", { name: "MCP" }).textContent).not.toContain("Installed"));
+  await findByRole(root, "listitem", { name: "MCP" });
+  fireEvent.click(await findByRole(root, "button", { name: "Actions for MCP" }));
+  fireEvent.click(getByRole(root, "menuitem", { name: "Remove" }));
+  fireEvent.click(await findByRole(root, "button", { name: "Remove" }));
+  await vi.waitFor(() => expect(getByRole(root, "button", { name: "Install" })).toBeTruthy());
   go("/admin/mcp-servers");
-  await vi.waitFor(() => expect(queryByRole(root, "status")?.textContent).toContain("not installed"));
+  await findByRole(root, "heading", { name: "Install the MCP extension first" });
   expect(queryByRole(root, "button", { name: "Add server" })).toBeNull();
 });
 
@@ -81,28 +88,30 @@ it("keeps a failed local capability read a failure with Retry, not 'not installe
   expect(queryByRole(root, "button", { name: "Add server" })).toBeNull();
   capabilitiesFail = false;
   fireEvent.click(getByRole(root, "button", { name: "Retry" }));
-  fireEvent.click(await findByRole(root, "button", { name: "Add server" }));
-  expect(getByRole(root, "textbox", { name: "Server URL" })).toBeTruthy();
+  await findByRole(root, "main", { name: "MCP servers" });
+  await vi.waitFor(() => expect(addServerButton().disabled).toBe(false));
+  addServerButton().click();
+  expect(await findByRole(root, "textbox", { name: "Server URL" })).toBeTruthy();
   expect(queryByRole(root, "button", { name: "Retry" })).toBeNull();
 });
 
 it("reads again after a removal that finishes while the install refresh is held", async () => {
   history.replaceState({}, "", "/admin/extensions");
   dispose = render(() => <App />, root);
-  const card = await findByRole(root, "article", { name: "MCP" });
+  const card = await findByRole(root, "listitem", { name: "MCP" });
   let release!: () => void;
   capabilitiesGate = new Promise<void>((resolve) => { release = resolve; });
   fireEvent.click(getByRole(card, "button", { name: "Install" }));
-  await vi.waitFor(() => expect(getByRole(root, "article", { name: "MCP" }).textContent).toContain("Installed"));
-  await vi.waitFor(() => expect(queryByRole(root, "button", { name: "Remove" })).not.toBeNull());
-  fireEvent.click(getByRole(root, "button", { name: "Remove" }));
-  fireEvent.click(await findByRole(root, "button", { name: "Confirm removal" }));
-  await vi.waitFor(() => expect(getByRole(root, "article", { name: "MCP" }).textContent).not.toContain("Installed"));
+  await vi.waitFor(() => expect(getByRole(root, "button", { name: "Actions for MCP" })).toBeTruthy());
+  fireEvent.click(await findByRole(root, "button", { name: "Actions for MCP" }));
+  fireEvent.click(getByRole(root, "menuitem", { name: "Remove" }));
+  fireEvent.click(await findByRole(root, "button", { name: "Remove" }));
+  await vi.waitFor(() => expect(getByRole(root, "button", { name: "Install" })).toBeTruthy());
   expect(capabilitiesReads).toBe(2);
   capabilitiesGate = undefined;
   release();
   await vi.waitFor(() => expect(capabilitiesReads).toBe(3));
   go("/admin/mcp-servers");
-  await vi.waitFor(() => expect(queryByRole(root, "status")?.textContent).toContain("not installed"));
+  await findByRole(root, "heading", { name: "Install the MCP extension first" });
   expect(queryByRole(root, "button", { name: "Add server" })).toBeNull();
 });

@@ -23,7 +23,7 @@ it("shows the required version sent by an older linked gateway", async () => {
   }));
   dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite
     icon={() => null} onChange={() => undefined} />, document.body);
-  const card = () => within(getByRole(document.body, "article", { name: "Sample" }));
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
   await vi.waitFor(() => expect(card().getByText("Needs Mage 99.0.0")).toBeTruthy());
 });
 
@@ -37,8 +37,8 @@ it("renders only inlined icon sources and leaves missing icons to the fallback",
     icon={(src) => <span>{src ?? "No icon source"}</span>} onChange={() => undefined} />, document.body);
 
   await vi.waitFor(() => {
-    expect(within(getByRole(document.body, "article", { name: "Sample" })).getByText(iconDataUri)).toBeTruthy();
-    expect(within(getByRole(document.body, "article", { name: "Other" })).getByText("No icon source")).toBeTruthy();
+    expect(within(getByRole(document.body, "listitem", { name: "Sample" })).getByText(iconDataUri)).toBeTruthy();
+    expect(within(getByRole(document.body, "listitem", { name: "Other" })).getByText("No icon source")).toBeTruthy();
   });
 });
 
@@ -52,10 +52,10 @@ it("keeps the displayed icon after install while the catalog list reloads", asyn
   dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite
     icon={(src) => <span>{src}</span>} onChange={() => undefined} />, document.body);
 
-  const card = () => within(getByRole(document.body, "article", { name: "Sample" }));
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
   await vi.waitFor(() => expect(card().getByText(iconDataUri)).toBeTruthy());
   fireEvent.click(card().getByRole("button", { name: "Install" }));
-  await vi.waitFor(() => expect(card().getByText("Installed")).toBeTruthy());
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Actions for Sample" })).toBeTruthy());
   expect(card().getByText(iconDataUri)).toBeTruthy();
 });
 
@@ -81,30 +81,37 @@ it("filters the catalog and installs, updates, and removes an extension", async 
     throw new Error(`Unexpected request: ${target}`);
   });
   dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} onChange={() => undefined} />, document.body);
-  const card = () => within(getByRole(document.body, "article", { name: "Sample" }));
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
   await vi.waitFor(() => expect(card().getByRole("button", { name: "Install" })).toBeTruthy());
   fireEvent.click(getByRole(document.body, "button", { name: "data" }));
-  expect(queryByRole(document.body, "article", { name: "Other" })).toBeNull();
-  fireEvent.input(getByRole(document.body, "searchbox", { name: "Search the catalog" }), { target: { value: "missing" } });
-  expect(queryByRole(document.body, "article", { name: "Sample" })).toBeNull();
-  fireEvent.input(getByRole(document.body, "searchbox", { name: "Search the catalog" }), { target: { value: "records" } });
+  expect(queryByRole(document.body, "listitem", { name: "Other" })).toBeNull();
+  fireEvent.input(getByRole(document.body, "searchbox", { name: "Search extensions" }), { target: { value: "missing" } });
+  expect(queryByRole(document.body, "listitem", { name: "Sample" })).toBeNull();
+  expect(within(document.body).getByText("No extensions match “missing”.")).toBeTruthy();
+  fireEvent.click(getByRole(document.body, "button", { name: "Clear search" }));
+  expect(getByRole(document.body, "button", { name: "All", pressed: true })).toBeTruthy();
+  expect(getByRole<HTMLInputElement>(document.body, "searchbox", { name: "Search extensions" }).value).toBe("");
+  expect(getByRole(document.body, "listitem", { name: "Other" })).toBeTruthy();
+  fireEvent.input(getByRole(document.body, "searchbox", { name: "Search extensions" }), { target: { value: "records" } });
   fireEvent.click(card().getByRole("button", { name: "Sample" }));
   expect(card().getByText("Sample details")).toBeTruthy();
   fireEvent.click(card().getByRole("button", { name: "Install" }));
-  await vi.waitFor(() => expect(card().getByText("Installed")).toBeTruthy());
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Actions for Sample" })).toBeTruthy());
   fireEvent.click(getByRole(document.body, "button", { name: "Refresh" }));
-  await vi.waitFor(() => expect(card().getByRole("button", { name: "Update" })).toBeTruthy());
-  fireEvent.click(card().getByRole("button", { name: "Update" }));
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Update to 2.0.0" })).toBeTruthy());
+  fireEvent.click(card().getByRole("button", { name: "Update to 2.0.0" }));
   await vi.waitFor(() => expect(card().getByText("Updated")).toBeTruthy());
-  expect(card().queryByText("Installed")).toBeNull();
-  fireEvent.click(card().getByRole("button", { name: "Remove" }));
+  expect(card().queryByText("Installed", { exact: true })).toBeNull();
+  fireEvent.click(card().getByRole("button", { name: "Actions for Sample" }));
+  fireEvent.click(card().getByRole("menuitem", { name: "Remove" }));
   const dialog = within(getByRole(document.body, "alertdialog", { name: "Remove Sample?" }));
-  expect(dialog.getByText("Used by 2 agents.")).toBeTruthy();
+  expect(dialog.getByText("Used by 2 agents. You can install it again later.")).toBeTruthy();
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   expect(queryByRole(document.body, "alertdialog")).toBeNull();
   expect(writes).toEqual(["install 1.0.0", "install 2.0.0"]);
-  fireEvent.click(card().getByRole("button", { name: "Remove" }));
-  fireEvent.click(getByRole(document.body, "button", { name: "Confirm removal" }));
+  fireEvent.click(card().getByRole("button", { name: "Actions for Sample" }));
+  fireEvent.click(card().getByRole("menuitem", { name: "Remove" }));
+  fireEvent.click(getByRole(document.body, "button", { name: "Remove" }));
   await vi.waitFor(() => expect(card().getByRole("button", { name: "Install" })).toBeTruthy());
   expect(writes).toEqual(["install 1.0.0", "install 2.0.0", "remove"]);
 });
@@ -114,7 +121,7 @@ it("shows the server error or a fallback on the extension row", async () => {
   request.mockResolvedValueOnce(Response.json({ error: "The archive contains a file that is not allowed." }, { status: 409 }));
   request.mockResolvedValueOnce(new Response("Gateway failure", { status: 502 }));
   dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} onChange={() => undefined} />, document.body);
-  const card = () => within(getByRole(document.body, "article", { name: "Sample" }));
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
   await vi.waitFor(() => expect(card().getByRole("button", { name: "Install" })).toBeTruthy());
   fireEvent.click(card().getByRole("button", { name: "Install" }));
   await vi.waitFor(() => expect(card().getByRole("alert").textContent).toBe("The archive contains a file that is not allowed."));
@@ -148,11 +155,11 @@ it("loads binary status when a runtime row opens and saves or clears its optiona
   onTestFinished(() => window.removeEventListener(releaseCatalogChanged, onChange));
   dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} onChange={() => undefined} />, document.body);
 
-  const row = () => within(getByRole(document.body, "article", { name: "Sample" }));
+  const row = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
   await vi.waitFor(() => expect(row().getByRole("button", { name: "Sample" })).toBeTruthy());
   expect(request.mock.calls.map(([url]) => url)).toEqual([path]);
   fireEvent.click(row().getByRole("button", { name: "Sample" }));
-  await vi.waitFor(() => expect(row().getByText("Detected: /opt/bin/sample")).toBeTruthy());
+  await vi.waitFor(() => expect(row().getByRole("status").textContent).toBe("Detected /opt/bin/sample"));
   const input = row().getByRole<HTMLInputElement>("textbox", { name: "Binary path" });
   expect(input.required).toBe(false);
   expect(input.value).toBe("");
@@ -161,7 +168,7 @@ it("loads binary status when a runtime row opens and saves or clears its optiona
   await vi.waitFor(() => expect(row().getByText("Not found. Install the CLI or enter its path.")).toBeTruthy());
   expect(input.value).toBe("/custom/sample");
   fireEvent.click(row().getByRole("button", { name: "Clear" }));
-  await vi.waitFor(() => expect(row().getByText("Detected: /opt/bin/sample")).toBeTruthy());
+  await vi.waitFor(() => expect(row().getByRole("status").textContent).toBe("Detected /opt/bin/sample"));
   expect(input.value).toBe("");
   expect(writes).toEqual([{ path: "/custom/sample" }, { path: null }]);
   expect(changes).toEqual(["east", "east"]);
@@ -186,13 +193,56 @@ it.each([
     throw new Error(`Unexpected request: ${target}`);
   });
   dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} onChange={() => undefined} />, document.body);
-  const card = () => within(getByRole(document.body, "article", { name: "Sample" }));
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
   await vi.waitFor(() => expect(card().getByRole("button", { name: "Install" })).toBeTruthy());
   fireEvent.click(card().getByRole("button", { name: "Install" }));
   await vi.waitFor(() => expect(card().getByRole("alert").textContent).toContain("unknown"));
   expect(card().queryByRole("button", { name: "Install" })).toBeNull();
   await new Promise((done) => setTimeout(done, 40));
   fireEvent.click(card().getByRole("button", { name: "Check current status" }));
-  await vi.waitFor(() => expect(card().getByText("Installed")).toBeTruthy());
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Actions for Sample" })).toBeTruthy());
   expect(installs).toBe(1);
+});
+
+it("groups manual and installed incompatible extensions with updates", async () => {
+  request.mockResolvedValueOnce(Response.json({ source: "fixture", fetchedAt: null, stale: false, entries: [
+    { ...available, id: "update", name: "Updates", state: "update", installedVersion: "0.9.0" },
+    { ...available, id: "needs", name: "Needs upgrade", state: "incompatible", installedVersion: "0.9.0", minMage: "99.0.0" },
+    { ...available, id: "future", name: "Future", state: "incompatible", minMage: "99.0.0" },
+    other,
+  ] }));
+  dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} />, document.body);
+
+  const installed = within(await within(document.body).findByRole("list", { name: "Installed" }));
+  expect(installed.getByRole("listitem", { name: "Needs upgrade" })).toBeTruthy();
+  expect(installed.getByRole("listitem", { name: "Other" })).toBeTruthy();
+  const heading = within(getByRole(document.body, "heading", { name: /^Installed/ }));
+  expect(heading.getByText("3")).toBeTruthy();
+  expect(heading.getByText("1 update")).toBeTruthy();
+  const availableGroup = within(getByRole(document.body, "list", { name: "Available" }));
+  expect(availableGroup.getByRole("listitem", { name: "Future" })).toBeTruthy();
+});
+
+it("shows usage counts only where relevant and limits the actions for a hand-managed extension", async () => {
+  request.mockResolvedValueOnce(Response.json({ source: "fixture", fetchedAt: null, stale: false, entries: [
+    { ...available, docsUrl: "https://docs.example.test/sample" },
+    { ...other, docsUrl: "https://docs.example.test/other" },
+    { ...available, id: "runtime", name: "Runtime", runtime: true, installedVersion: "1.0.0", state: "installed", docsUrl: "https://" },
+    { ...available, id: "unused", name: "Unused", usedByAgents: 0 },
+  ] }));
+  dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} />, document.body);
+  const scope = within(document.body);
+  const manual = within(await scope.findByRole("listitem", { name: "Other" }));
+  expect(manual.getByText(/Not used by any agent/)).toBeTruthy();
+  fireEvent.click(manual.getByRole("button", { name: "Actions for Other" }));
+  expect(manual.getByRole("menuitem", { name: "Documentation" })).toBeTruthy();
+  expect(manual.queryByRole("menuitem", { name: "Remove" })).toBeNull();
+
+  const runtime = within(scope.getByRole("listitem", { name: "Runtime" }));
+  expect(runtime.queryByText(/used by/i)).toBeNull();
+  fireEvent.click(runtime.getByRole("button", { name: "Actions for Runtime" }));
+  expect(runtime.getByRole("menuitem", { name: "Remove" })).toBeTruthy();
+  expect(runtime.queryByRole("menuitem", { name: "Documentation" })).toBeNull();
+  expect(within(scope.getByRole("listitem", { name: "Unused" })).queryByText(/used by/i)).toBeNull();
+  expect(within(scope.getByRole("listitem", { name: "Sample" })).getByText(/Used by 2 agents/)).toBeTruthy();
 });

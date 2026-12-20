@@ -14,10 +14,10 @@ export function createMenuDismiss(open: () => boolean, root: () => HTMLElement |
   });
 }
 
-type MenuItem = { label: string; detail?: string; icon?: IconName; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
+export type ActionMenuItem = { label: string; detail?: string; icon?: IconName; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
 
 /** A selectable action list with optional separation before destructive actions. */
-export function ActionMenu(props: { label: string; class: string; trigger: JSX.Element; items: MenuItem[]; disabled?: boolean; fitViewport?: boolean; placement?: "overlap"; selection?: boolean; separateDanger?: boolean; appearance?: "batch" }) {
+export function ActionMenu(props: { label: string; class: string; trigger: JSX.Element; items: ActionMenuItem[]; disabled?: boolean; fitViewport?: boolean; placement?: "overlap"; selection?: boolean; separateDanger?: boolean; appearance?: "batch" }) {
   const [open, setOpen] = createSignal(false);
   let root!: HTMLSpanElement;
   let trigger!: HTMLButtonElement;
@@ -29,7 +29,7 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
     if (!open() || !props.fitViewport) return;
     const position = () => {
       const anchor = trigger.getBoundingClientRect();
-      const gap = 4;
+      const gap = parseFloat(getComputedStyle(list).getPropertyValue("--action-menu-gap")) || 4;
       const inset = 8;
       const height = list.scrollHeight + list.offsetHeight - list.clientHeight;
       const overlap = props.placement === "overlap";
@@ -85,7 +85,7 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
           </Show>
           <button type="button" role={props.selection && item.checked !== undefined ? "menuitemradio" : "menuitem"}
             aria-checked={props.selection ? item.checked : undefined} classList={{ "action-menu-danger-item": item.danger }}
-            aria-label={item.detail ? item.label : undefined} aria-disabled={item.disabled || undefined} aria-description={item.disabled ? item.reason : item.detail}
+            aria-label={item.detail ? item.label : undefined} aria-disabled={item.disabled || undefined} aria-description={item.disabled && item.reason ? item.reason : item.detail}
             title={item.disabled ? item.reason : item.title}
             onClick={() => { if (!item.disabled) { close(true); item.onSelect(); } }}>
             <Show when={item.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>

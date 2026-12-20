@@ -51,7 +51,10 @@ function AdminSkillsView(props: { gateway?: GatewayName; requester: Accessor<Req
   onCleanup(() => { disposed = true; });
   const [skills, { refetch }] = createResource(permitted, () => fetchAdminSkills(gateway));
   const [recipients] = createResource(() => permitted() && multiUser(), () => fetchSkillRecipients(gateway).catch(() => ({ users: [] })));
-  const data = () => skills.error ? undefined : skills.latest;
+  // Read `latest` only once the first answer is in, so the pending read does not hold the route Suspense
+  // and hide the page header instead of showing the skeleton.
+  const loadingFirst = () => skills.state === "pending";
+  const data = () => skills.error || loadingFirst() || skills.state === "unresolved" ? undefined : skills.latest;
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   // After an uncertain write the remote may hold the change although the answer failed. Every control stays off until a
@@ -83,7 +86,7 @@ function AdminSkillsView(props: { gateway?: GatewayName; requester: Accessor<Req
   const retry = async () => { setBusy(true); await settle(); if (!disposed) setBusy(false); };
   return <>
     <Show when={permitted()} fallback={<Notice>Superadmin access required.</Notice>}>
-      <Show when={skills.loading && !data()}><Skeleton rows={3} label="Loading skills" /></Show>
+      <Show when={loadingFirst()}><Skeleton rows={3} label="Loading skills" /></Show>
       <Show when={skills.error || error() || unknown()}><Notice busy={busy()} onAction={() => void retry()}>{error() || `Couldn’t load the skills on ${props.place}.`}</Notice></Show>
       <Show when={data()}>{(result) => <div class="admin-skills" classList={{ "admin-skills--multi": multiUser() }}>
         <SkillAdminSections variant={variant()} multiUser={multiUser()} gateway={gateway} data={result()} locked={locked()} userName={userName}
@@ -101,7 +104,7 @@ function AdminSkillsView(props: { gateway?: GatewayName; requester: Accessor<Req
         onCancel={() => setTransferring(undefined)}
         onConfirm={async () => { if (!newOwner()) { setError("Choose a new owner."); return; } await run(async () => { await transferSkillOwner(row().id, newOwner(), gateway); setTransferring(undefined); }); }}>
         <div class="admin-skills-owner-field"><span class="admin-skills-owner-label">New owner</span>
-          <UserPicker class="admin-skills-transfer-picker" value={newOwner()} onChange={setNewOwner}
+          <UserPicker inlineList class="admin-skills-transfer-picker" value={newOwner()} onChange={setNewOwner}
             users={(recipients.latest?.users ?? []).filter((user) => user.id !== row().ownerId).map((user) => ({ id: user.id, label: user.name, detail: user.email, name: user.name, image: user.image }))} />
         </div>
       </ConfirmDialog>}</Show>

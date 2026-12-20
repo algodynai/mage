@@ -15,6 +15,8 @@ export function UserPicker(props: {
   /** Overrides the search hint, e.g. to say why the picker is disabled. */
   placeholder?: string;
   class?: string;
+  /** Draw the match list in the flow below the field so a dialog footer stays visible. */
+  inlineList?: boolean;
 }) {
   const listId = createUniqueId();
   const [query, setQuery] = createSignal("");
@@ -54,34 +56,34 @@ export function UserPicker(props: {
       setOpen(false);
     }
   };
-  return (
-    <div class={`user-picker ${props.class ?? ""}`}>
-      <Icon name="search" class="user-picker__icon" aria-hidden="true" />
-      <input type="text" role="combobox" aria-label="Select a user" aria-autocomplete="list" aria-controls={listId}
-        aria-expanded={open()} aria-activedescendant={open() && matches()[active()] ? `${listId}-${active()}` : undefined}
-        placeholder={props.placeholder ?? "Search by name or email…"} autocomplete="off" value={query()} disabled={props.disabled}
-        onInput={(event) => {
-          setQuery(event.currentTarget.value);
-          setActive(0);
-          setOpen(true);
-          if (props.value) props.onChange("");
-        }}
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        on:keydown={onKeyDown} />
-      <Show when={open()}>
-        <ul id={listId} role="listbox" class="user-picker__list">
-          <For each={matches()} fallback={<li class="user-picker__empty">No matching users</li>}>{(user, index) => (
-            <li id={`${listId}-${index()}`} role="option" aria-selected={index() === active()} class="user-picker__option"
-              onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index())} onClick={() => pick(user)}>
-              <UserAvatar class="user-picker__avatar" name={user.name ?? user.label} image={user.image} />
-              <span class="user-picker__text">{user.label}<Show when={user.detail}>{(detail) => <> <span class="user-picker__detail">({detail()})</span></>}</Show></span>
-            </li>
-          )}</For>
-        </ul>
-      </Show>
-      <style>{`
+  const field = () => <>
+    <Icon name="search" class="user-picker__icon" aria-hidden="true" />
+    <input type="text" role="combobox" aria-label="Select a user" aria-autocomplete="list" aria-controls={listId}
+      aria-expanded={open()} aria-activedescendant={open() && matches()[active()] ? `${listId}-${active()}` : undefined}
+      placeholder={props.placeholder ?? "Search by name or email…"} autocomplete="off" value={query()} disabled={props.disabled}
+      onInput={(event) => {
+        setQuery(event.currentTarget.value);
+        setActive(0);
+        setOpen(true);
+        if (props.value) props.onChange("");
+      }}
+      onFocus={() => setOpen(true)}
+      onClick={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+      on:keydown={onKeyDown} />
+  </>;
+  const list = () => <Show when={open()}>
+    <ul id={listId} role="listbox" class={`user-picker__list${props.inlineList ? " user-picker__list--inline" : ""}`}>
+      <For each={matches()} fallback={<li class="user-picker__empty">No matching users</li>}>{(user, index) => (
+        <li id={`${listId}-${index()}`} role="option" aria-selected={index() === active()} class="user-picker__option"
+          onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index())} onClick={() => pick(user)}>
+          <UserAvatar class="user-picker__avatar" name={user.name ?? user.label} image={user.image} />
+          <span class="user-picker__text">{user.label}<Show when={user.detail}>{(detail) => <> <span class="user-picker__detail">({detail()})</span></>}</Show></span>
+        </li>
+      )}</For>
+    </ul>
+  </Show>;
+  const styles = <style>{`
         div.user-picker { position: relative; display: flex; align-items: center; box-sizing: border-box; height: 34px; padding: 0; border-radius: var(--r-md); background: var(--field); color: var(--ink); }
         .user-picker__icon { position: absolute; left: 10px; width: 15px; height: 15px; font-size: 15px; color: var(--ink-faint); pointer-events: none; }
         .user-picker input { flex: 1; min-width: 0; height: 100%; padding: 0 10px 0 33px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: 400 14px/20px var(--font); outline: none; }
@@ -96,7 +98,16 @@ export function UserPicker(props: {
         .user-picker__avatar { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--hover); color: var(--ink-muted); font-size: 10px; font-weight: 600; }
         .user-picker__option[aria-selected="true"] { background: var(--selected); }
         .user-picker__empty { padding: 0 8px; height: 36px; display: flex; align-items: center; font: 400 14px/20px var(--font); color: var(--ink-muted); }
-      `}</style>
-    </div>
-  );
+        .user-picker__list--inline { position: static; margin-top: 6px; }
+      `}</style>;
+  if (props.inlineList) return <div class={`user-picker-inline ${props.class ?? ""}`}>
+    <div class="user-picker">{field()}</div>
+    {list()}
+    {styles}
+  </div>;
+  return <div class={`user-picker ${props.class ?? ""}`}>
+    {field()}
+    {list()}
+    {styles}
+  </div>;
 }

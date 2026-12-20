@@ -253,6 +253,18 @@ describe("team organization", () => {
     expect(rows.find((row) => row.textContent?.includes("Support"))?.textContent).toContain("Private");
   });
 
+  it("falls back to the fork id for agents the viewer cannot resolve", async () => {
+    mocks.fetchTeamAgents.mockResolvedValue([
+      { sourcePoolId: "sales", forkAgentId: "sales", public: false, assignment: { mode: "list", teamIds: [team.id] } },
+      { sourcePoolId: "local-dev", forkAgentId: "local-dev", public: true, assignment: { mode: "list", teamIds: [team.id] } },
+    ]);
+    mocks.fetchAgents.mockResolvedValue([{ id: "sales", name: "Sales Assistant" }]);
+    await openMembers("Research");
+    await vi.waitFor(() => expect(dialog().textContent).toContain("Sales Assistant"));
+    const rows = within(dialog()).getAllByRole("listitem");
+    expect(rows.find((row) => row.textContent?.includes("local-dev"))).toBeTruthy();
+  });
+
   it("shows the default avatar for a team agent with no avatar", async () => {
     mocks.fetchTeamAgents.mockResolvedValue([
       { sourcePoolId: "support", forkAgentId: "support", public: false, assignment: { mode: "list", teamIds: [team.id] } },

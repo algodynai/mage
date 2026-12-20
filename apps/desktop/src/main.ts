@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell, type MenuItem, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell, type MenuItem, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { createDesktopTheme } from "./desktop-theme.js";
 import { attachDesktopFolderPicker } from "./desktop-folder.js";
 import { createDevHome, seedDevHome } from "./dev-home.js";
@@ -10,10 +10,11 @@ import { LogBuffer } from "./log-buffer.js";
 import { createDevLaunchPlan, createPackagedLaunchPlan, type LaunchPlan, type LaunchPorts } from "./launch-plan.js";
 import { preparePackagedHome } from "./packaged-env.js";
 import { readEnv } from "@mage/shared/config-path";
-import { readSplashPreference, writeSplashPreference } from "./preferences.js";
+import { readSplashPreference, readWindowBounds, writeSplashPreference } from "./preferences.js";
 import { fallbackPath, probeShellPath } from "./shell-path.js";
 import { startStack } from "./stack.js";
 import { createStackController } from "./stack-controller.js";
+import { fitWindowBounds, saveWindowBounds } from "./window-state.js";
 import { attachWindowButtons, windowButtonPosition } from "./window-buttons.js";
 
 const log = new LogBuffer(50);
@@ -84,9 +85,10 @@ const SECURE_WEB_PREFERENCES = {
   experimentalFeatures: false,
 } as const;
 
-function createWindow(theme: ReturnType<typeof createDesktopTheme>): BrowserWindow {
+function createWindow(userData: string, theme: ReturnType<typeof createDesktopTheme>): BrowserWindow {
+  const start = fitWindowBounds(readWindowBounds(userData), screen.getAllDisplays(), screen.getPrimaryDisplay());
   const win = new BrowserWindow({
-    width: 1280, height: 860, titleBarStyle: "hiddenInset", trafficLightPosition: windowButtonPosition(1), backgroundColor: theme.background(),
+    width: 1280, height: 860, ...start, titleBarStyle: "hiddenInset", trafficLightPosition: windowButtonPosition(1), backgroundColor: theme.background(),
     webPreferences: { ...SECURE_WEB_PREFERENCES, preload: path.join(import.meta.dirname, "theme-preload.cjs") },
   });
   const activeOrigin = () => mainWindow === win && !quitting ? stackController.current()?.uiOrigin : undefined;
@@ -105,6 +107,7 @@ function createWindow(theme: ReturnType<typeof createDesktopTheme>): BrowserWind
     if (decision === "restart") void startAndLoad("wait");
     else if (decision === "system-browser") openExternal(url);
   });
+  win.on("close", () => saveWindowBounds(userData, win));
   win.on("closed", () => {
     invalidateAttempt();
     mainWindow = null;
@@ -230,6 +233,7 @@ async function startAndLoad(mode: SplashMode): Promise<void> {
 async function shutdown(): Promise<void> {
   if (quitting) return;
   quitting = true;
+  if (mainWindow && !mainWindow.isDestroyed()) saveWindowBounds(app.getPath("userData"), mainWindow);
   invalidateAttempt();
   await stackController.shutdown();
   app.exit(0);
@@ -260,7 +264,7 @@ void app.whenReady().then(async () => {
   installPermissionHandlers();
   installOAuthUserAgent();
   const userData = app.getPath("userData");
-  mainWindow = createWindow(createDesktopTheme(userData, nativeTheme));
+  mainWindow = createWindow(userData, createDesktopTheme(userData, nativeTheme));
   const splash = readSplashPreference(userData);
   installMenu(userData, splash);
   await startAndLoad(splash ? "splash" : "wait");

@@ -12,7 +12,7 @@ import {
   saveWebhookSecrets,
   webhookSecretKey,
 } from "@mage/extension-webhooks";
-import { WebhookConfigSchema, type AgentConfig, type WebhookAdminActor, type WebhookAdminRequest, type WebhookSettings } from "@mage/shared";
+import { WebhookConfigSchema, type AgentConfig, type WebhookAdminActor, type WebhookAdminRequest, type WebhookCall, type WebhookSettings } from "@mage/shared";
 import { CONFIG_DIR, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { secretEnvName, updateAgentConfig, withAgentConfigLock } from "../extensions/agent-config-writer.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
@@ -284,6 +284,12 @@ function findWebhook(agent: AgentConfig, name: string, actor: WebhookAdminActor)
 export async function listWebhooks(agent: AgentConfig, actor: WebhookAdminActor): Promise<WebhookSettings[]> {
   const raws = Object.entries(readRawWebhooks(agent)).filter(([, raw]) => visible(raw, actor));
   return Promise.all(raws.map(([name, raw]) => settings(agent.id, name, raw, actor)));
+}
+
+/** One webhook's recorded calls, newest first. Only a requester who may change the webhook can read them, as for `lastCall`. */
+export async function listWebhookCalls(agent: AgentConfig, name: string, authorize: AuthorizeWebhookActor): Promise<{ calls: WebhookCall[] }> {
+  findWebhook(agent, name, await authorize());
+  return { calls: getWebhookCallStore(CONFIG_DIR)?.listCalls(agent.id, name) ?? [] };
 }
 
 /** Apply a patch to both the YAML node and the intended effective entry. */

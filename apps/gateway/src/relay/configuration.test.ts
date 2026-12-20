@@ -107,6 +107,7 @@ describe("configuration transport", () => {
 
   it.each([
     "/api/agents/agent@east/extensions", "/api/agents/agent%40east/connections",
+    "/api/agents/agent@east/webhooks/hook/calls",
     "/api/oauth/google/status?agent=agent%40east&scope=personal", "/api/mcp/servers?agent=agent%40east&live=0",
     "/api/mcp/servers/config?agent=agent@east&server=agent@east", "/api/mcp/servers/personal-status?agent=agent@east&url=https%3A%2F%2Fmcp.test",
     "/api/mcp/oauth/status?agent=agent@east&scope=team", "/api/schedules?agent=agent%40east",
@@ -269,6 +270,8 @@ describe("configuration transport", () => {
     ["PUT", "/api/agents/agent@east/webhooks", {}, 405],
     ["POST", "/api/agents/agent@east/webhooks/hook", {}, 405],
     ["GET", "/api/agents/agent@east/webhooks/hook/rotate", undefined, 405],
+    ["POST", "/api/agents/agent@east/webhooks/hook/calls", {}, 405],
+    ["DELETE", "/api/agents/agent@east/webhooks/hook/calls", undefined, 405],
     ["GET", "/api/mcp/servers?agent=agent@east&agent=local", undefined, 400],
     ["GET", `${prefix()}/api/mcp/servers`, undefined, 400],
     ["GET", "/api/oauth/google/authorize?agent=agent@east&scope=team", undefined, 405],

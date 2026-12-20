@@ -141,4 +141,4 @@ export {
   webhookSecretKey,
 } from "./secrets.js";
 export { interpolateWebhookPrompt, resolveWebhookPrompt } from "./prompt.js";
-export { getWebhookCallStore } from "./calls.js";
+export { getWebhookCallStore, startWebhookCallStore, stopWebhookCallStore } from "./calls.js";

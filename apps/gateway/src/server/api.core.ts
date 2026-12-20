@@ -55,7 +55,7 @@ import {
   updateAgentExtensionConfig,
   type ExtensionConfigPatch,
 } from "../extensions/agent-config-writer.js";
-import { createWebhook, deleteWebhook, isSingleUserWebhookMode, listWebhooks, rotateWebhook, updateWebhook, WebhookAdminError, type AuthorizeWebhookActor } from "../webhooks/admin.js";
+import { createWebhook, deleteWebhook, isSingleUserWebhookMode, listWebhookCalls, listWebhooks, rotateWebhook, updateWebhook, WebhookAdminError, type AuthorizeWebhookActor } from "../webhooks/admin.js";
 import {
   runAgent,
   getAllSessionsForAgent,
@@ -1423,6 +1423,8 @@ api.post("/agents/:id/webhooks", async (c) => {
   }
   return webhookRoute(c, async (agent, authorize) => c.json(await createWebhook(agent, body, authorize), 201));
 });
+
+api.get("/agents/:id/webhooks/:name/calls", (c) => webhookRoute(c, async (agent, authorize) => c.json(await listWebhookCalls(agent, c.req.param("name")!, authorize))));
 
 api.patch("/agents/:id/webhooks/:name", async (c) => {
   const body = await readJson(c);

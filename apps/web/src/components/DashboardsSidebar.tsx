@@ -9,6 +9,7 @@ import { useSectionGateways } from "../lib/section-gateway";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { dashboardViewHref } from "./DashboardListRow";
 import type { SectionSidebarProps } from "./SectionSidebars";
+import "./DashboardsSidebar.css";
 import { SidebarGatewayPicker, SidebarGroup, SidebarHeader, SidebarItem, SidebarNav, SidebarPickerSlot } from "./SidebarLayout";
 
 export function DashboardsSidebar(props: SectionSidebarProps) {
@@ -35,7 +36,7 @@ export function DashboardsSidebar(props: SectionSidebarProps) {
   const pinned = createMemo(() => new Map(list().pinned.map((row) => [state.rowKey(row), row])));
 
   onMount(() => state.readGatewayNames());
-  return <SidebarNav label="Dashboards">
+  return <SidebarNav label="Dashboards" class="dashboards-sidebar">
     <SidebarHeader title="Dashboards" />
     <SidebarPickerSlot>
       <Show when={state.knownNames().length}>

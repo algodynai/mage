@@ -61,6 +61,22 @@ it("shows only the user's dashboards and hides sharing controls on an unlinked s
   expect(item("Delete")).toBeDefined();
 });
 
+it("has a toolbar Back button that returns to the previous page", async () => {
+  setCapabilitiesForTests({ multiUser: false });
+  vi.stubGlobal("fetch", async (input: string) => {
+    if (input === "/api/relay/gateways") return Response.json({ gateways: [] });
+    if (input === "/api/dashboards") return Response.json({ owned: [row("Local budget", true)], shared: [] });
+    return Response.json([]);
+  });
+  const history = showPage("/remote-gateways");
+  await vi.waitFor(() => expect(root.textContent).toContain("Links"));
+  history.set({ value: "/dashboards" });
+  await vi.waitFor(() => expect(dashboard("Local budget")).toBeDefined());
+
+  getByRole(root, "button", { name: "Back" }).click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Links"));
+});
+
 it.each(["failure", "timeout"])("rolls back a pin on %s and lets another gateway’s same-ID row pin independently", async (failure) => {
   vi.useFakeTimers();
   vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {

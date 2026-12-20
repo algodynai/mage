@@ -10,6 +10,7 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
 import { Notice } from "../components/ui/Notice";
+import { PageToolbar } from "../components/PageToolbar";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Skeleton } from "../components/ui/Skeleton";
 import { useGatewayModes } from "../lib/account-teams";
@@ -107,6 +108,9 @@ export function Dashboards() {
 
   return (
     <main class="dashboards-page">
+      <PageToolbar>
+        <button type="button" class="dashboards-back" aria-label="Back" onClick={() => navigate(-1)}><Icon name="arrow-left" aria-hidden="true" /></button>
+      </PageToolbar>
       <PageHeader title={shared() ? "Shared with me" : "Your dashboards"}
         lead={shared() ? "Dashboards other people shared with you." : "Your agents build these in chat. Ask one to build a new dashboard or change one."} />
       <Show when={!list()[view()].length}>{notices()}</Show>
@@ -115,7 +119,7 @@ export function Dashboards() {
         <Match when={list()[view()].length === 0 && list().complete}>
           <Show when={shared()} fallback={
             <EmptyState icon="chart-line" title="No dashboards yet" action={{ label: "Open a chat", icon: "message-circle", onClick: () => void openChat() }}>
-              Ask any agent in chat: “Build me a dashboard of my spending by month.” It shows up here, with live data.
+              Ask any agent in chat: <span class="dashboards-empty-quote">“Build me a dashboard of my spending by month.”</span> It shows up here, with live data.
             </EmptyState>
           }>
             <EmptyState title="Nothing shared with you yet">When someone shares a dashboard with you, it shows here.</EmptyState>

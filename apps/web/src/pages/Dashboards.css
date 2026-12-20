@@ -169,6 +169,8 @@
 /* ── groups and rows ── */
 .dashboards-group h3 { margin: 24px 0 4px; color: var(--ink-muted); font: 600 13px/18px var(--font); }
 .dashboards-group ul { margin: 0; padding: 0; list-style: none; }
+/* The mockup keeps the toolbar's 16 px and the label's 24 px apart from each other. */
+.dashboards-group:first-of-type h3 { margin-top: 40px; }
 
 .dashboard-row {
   position: relative;
@@ -274,7 +276,6 @@
   .dashboard-row-access { display: none; }
   .dashboard-row-actions { grid-column: 3; }
   .dashboard-row-hover:not([aria-pressed="true"]) { display: none; }
-  .dashboards-chip { height: 36px; }
 }
 
 /* The row menu is the batch 1 menu: ActionMenu drawn as the batch 1 popup. */
@@ -303,6 +304,32 @@
 }
 
 .dashboards-page .ui-confirm-dialog h3 { margin: 0; padding: 18px 24px 4px; font: 600 17px/24px var(--font); }
-.dashboards-page .ui-confirm-dialog p { margin: 0; padding: 10px 24px 22px; font: 400 14px/21px var(--font); }
-.dashboards-page .ui-confirm-dialog p.ui-confirm-error { padding-top: 0; }
+.dashboards-page .ui-confirm-dialog p { margin: 0; padding: 10px 24px 36px; font: 400 14px/21px var(--font); }
+.dashboards-page .ui-confirm-dialog p.ui-confirm-error { padding-top: 0; padding-bottom: 22px; }
 .dashboards-page .ui-confirm-actions { margin: 0; padding: 0 24px 20px; }
+
+/* On a phone the confirm is a sheet pinned to the bottom edge. */
+@media (max-width: 768px) {
+  .dashboards-page .ui-confirm-backdrop { align-items: flex-end; padding: 0; }
+  .dashboards-page .ui-confirm-dialog { width: 100%; border-radius: 14px 14px 0 0; }
+}
+
+/* The shell toolbar's back button, drawn like the sidebar toggle beside it. */
+.dashboards-back {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.dashboards-back:hover { background: var(--hover); color: var(--ink); }
+.dashboards-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.dashboards-back .lucide { width: 16px; height: 16px; }
+
+.dashboards-empty-quote { color: var(--ink); }

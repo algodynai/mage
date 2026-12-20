@@ -43,6 +43,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Changed
 - Open dashboards fill the stage beneath a compact toolbar, request required inputs before loading, and show clear loading and retry states. The toolbar and list use the same dashboard menu styling. ([ALG-1070](https://linear.app/algodyn/issue/ALG-1070))
 - Job and webhook runs share a page in Chats with run details, live steps and the saved conversation. ([ALG-1096](https://linear.app/algodyn/issue/ALG-1096))
+- Redraw Local CLIs, Extensions, and MCP servers in Settings, and move shared MCP server editing to a dialog. ([ALG-1074](https://linear.app/algodyn/issue/ALG-1074))
 - The agent's Settings panel now holds team sharing: team chips, the Everyone switch and the removal confirm sit in its Sharing section and save with the panel's own Save. Admins can turn Everyone off in the same save that removes their last shared team. A failed team save says "Couldn’t save the teams." and the remove confirm follows the Everyone value being saved. ([ALG-1091](https://linear.app/algodyn/issue/ALG-1091))
 - Redesigned the Skills library with searchable lists, clearer skill actions and an overview of each agent’s workspace and enabled library skills. ([ALG-1067](https://linear.app/algodyn/issue/ALG-1067))
 

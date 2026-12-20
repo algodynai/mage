@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getByRole, queryByRole } from "@testing-library/dom";
+import { getByRole, queryByRole, queryAllByRole } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { Suspense, type JSX } from "solid-js";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
@@ -304,8 +304,13 @@ describe("MCP catalog administration", () => {
   const dialog = () => getByRole(container, "dialog", { name: "Add MCP server" });
   const submitAdd = () => getByRole<HTMLButtonElement>(dialog(), "button", { name: "Add server" });
   const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
-  const row = (name: string) => container.querySelector<HTMLElement>(`[data-server="${name}"]`);
-  const rowButton = (name: string, label: string) => Array.from(row(name)?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((item) => item.textContent?.trim() === label);
+  const row = (name: string) => queryAllByRole(container, "listitem").find((item) => item.textContent?.includes(server(name).url));
+  const actions = (name: string) => row(name)?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
+  const selectAction = (name: string, label: string) => {
+    actions(name)!.click();
+    getByRole(container, "menuitem", { name: label }).click();
+  };
+  const confirmRemove = () => getByRole(getByRole(container, "alertdialog"), "button", { name: "Remove" }).click();
 
   beforeEach(() => {
     gateways.on("GET", "/api/mcp/catalog", { json: { servers: [server("docs", { displayName: "Local Docs" })] } });
@@ -335,17 +340,17 @@ describe("MCP catalog administration", () => {
     submitAdd().click();
     await vi.waitFor(() => expect(gateways.requests.find((request) => request.method === "POST" && request.url === eastCatalog)?.body).toMatchObject({ url: "https://new.example.test/mcp" }));
     await vi.waitFor(() => expect(button("Add server")?.disabled).toBe(false));
-    rowButton(name, "Edit")!.click();
+    selectAction(name, "Edit");
     await tick();
-    type(field(`Name for ${name}`), "Edited");
-    rowButton(name, "Save")!.click();
+    type(field("Name"), "Edited");
+    getByRole(getByRole(container, "dialog", { name: "Edit East Docs" }), "button", { name: "Save" }).click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${eastCatalog}/update?server=${name}`));
     await vi.waitFor(() => expect(text()).toContain("Edited"));
-    rowButton(name, "Refresh icon")!.click();
+    selectAction(name, "Refresh icon");
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${eastCatalog}/icon/refresh?server=${name}`));
-    rowButton(name, "Remove")!.click();
-    await vi.waitFor(() => expect(text()).toContain("Remove for every agent on east?"));
-    rowButton(name, "Confirm remove")!.click();
+    selectAction(name, "Remove");
+    await vi.waitFor(() => expect(text()).toContain("Remove Edited for every agent?"));
+    confirmRemove();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${eastCatalog}/remove?server=${name}`));
     expect(gateways.requests.filter((request) => request.method !== "GET").every((request) => request.url.startsWith(east))).toBe(true);
   });
@@ -354,12 +359,12 @@ describe("MCP catalog administration", () => {
     gateways.on("POST", `${eastCatalog}/remove?server=docs`, { status: 403, json: { error: "forbidden" } });
     mount("/admin/mcp-servers?gateway=east");
     await vi.waitFor(() => expect(text()).toContain("East Docs"));
-    await vi.waitFor(() => expect(rowButton("docs", "Remove")?.disabled).toBe(false));
-    rowButton("docs", "Remove")!.click();
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
+    selectAction("docs", "Remove");
     await tick();
     const reads = () => gateways.log().filter((line) => line === `GET ${eastCatalog}`).length;
     const before = reads();
-    rowButton("docs", "Confirm remove")!.click();
+    confirmRemove();
     await vi.waitFor(() => expect(text()).toContain("The remote gateway refused this action."));
     await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
@@ -373,15 +378,15 @@ describe("MCP catalog administration", () => {
     type(field("Server URL"), "https://new.example.test/mcp");
     gateways.on("GET", eastCatalog, { status: 502, json: { error: "gateway_offline" } });
     submitAdd().click();
-    await vi.waitFor(() => expect(text()).toContain("The server list could not be read after the error"));
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t read the server list after the last change"));
     expect(button("Add server")?.disabled).toBe(true);
     const posts = () => gateways.requests.filter((request) => request.method === "POST").length;
     expect(posts()).toBe(1);
     gateways.on("GET", eastCatalog, { json: { servers: [server("docs", { displayName: "East Docs" }), server("new")] } });
     button("Read list")!.click();
     await vi.waitFor(() => expect(button("Add server")?.disabled).toBe(false));
-    expect(text()).not.toContain("The server list could not be read");
-    await vi.waitFor(() => expect(row("new")).not.toBeNull());
+    expect(text()).not.toContain("Couldn’t read the server list");
+    await vi.waitFor(() => expect(row("new")).toBeTruthy());
   });
 
   it("turns Add server on after Retry reads the permissions again, without navigation", async () => {
@@ -417,18 +422,17 @@ describe("MCP catalog administration", () => {
   it("drops the form drafts and the open dialogs when the gateway changes, so nothing reaches Local", async () => {
     mount("/admin/mcp-servers?gateway=east");
     await vi.waitFor(() => expect(text()).toContain("East Docs"));
-    await vi.waitFor(() => expect(rowButton("docs", "Edit")?.disabled).toBe(false));
-    rowButton("docs", "Edit")!.click();
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
+    selectAction("docs", "Edit");
     await tick();
-    expect(field("Name for docs")).not.toBeNull();
-    button("Add server")!.click();
-    type(field("Server URL"), "https://draft.example.test/mcp");
+    expect(field("Name").value).toBe("East Docs");
+    type(field("Name"), "Unsaved name");
     history.set({ value: "/admin/mcp-servers" });
     await vi.waitFor(() => expect(text()).toContain("Local Docs"));
     expect(queryByRole(container, "dialog")).toBeNull();
     button("Add server")!.click();
     expect(field("Server URL").value).toBe("");
-    expect(container.querySelector('input[aria-label="Name for docs"]')).toBeNull();
+    expect(text()).not.toContain("Unsaved name");
     expect(gateways.requests.filter((request) => request.method === "POST")).toEqual([]);
   });
 
@@ -436,10 +440,10 @@ describe("MCP catalog administration", () => {
     let finish: (() => void) | undefined;
     gateways.on("POST", `${eastCatalog}/remove?server=docs`, () => new Promise<FakeAnswer>((resolve) => { finish = () => resolve({ status: 403, json: { error: "forbidden" } }); }));
     mount("/admin/mcp-servers?gateway=east");
-    await vi.waitFor(() => expect(rowButton("docs", "Remove")?.disabled).toBe(false));
-    rowButton("docs", "Remove")!.click();
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
+    selectAction("docs", "Remove");
     await tick();
-    rowButton("docs", "Confirm remove")!.click();
+    confirmRemove();
     await vi.waitFor(() => expect(finish).toBeDefined());
     history.set({ value: "/admin/mcp-servers" });
     await vi.waitFor(() => expect(text()).toContain("Local Docs"));
@@ -452,36 +456,35 @@ describe("MCP catalog administration", () => {
     await tick();
     expect(text()).not.toContain("The remote gateway refused this action.");
     expect(reads()).toBe(before);
-    expect(rowButton("docs", "Remove")?.disabled).toBe(false);
+    expect(actions("docs")?.disabled).toBe(false);
   });
 
   it("reads the catalog after the actual relay answer 502 gateway_offline for an icon refresh, with the controls off during the read", async () => {
     gateways.on("POST", `${eastCatalog}/icon/refresh?server=docs`, { status: 502, json: { error: "gateway_offline" } });
     mount("/admin/mcp-servers?gateway=east");
-    await vi.waitFor(() => expect(rowButton("docs", "Refresh icon")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
     const reads = () => gateways.log().filter((line) => line === `GET ${eastCatalog}`).length;
     const before = reads();
     let releaseRead: (() => void) | undefined;
     gateways.on("GET", eastCatalog, () => new Promise<FakeAnswer>((resolve) => { releaseRead = () => resolve({ json: { servers: [server("docs", { displayName: "East Docs", iconUrl: "https://icons.example.test/new.png" })] } }); }));
-    rowButton("docs", "Refresh icon")!.click();
+    selectAction("docs", "Refresh icon");
     await vi.waitFor(() => expect(text()).toContain("The remote gateway is offline."));
     await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
     // Every catalog control stays off while the read of the same catalog is pending.
-    expect(rowButton("docs", "Edit")?.disabled).toBe(true);
-    expect(rowButton("docs", "Remove")?.disabled).toBe(true);
+    expect(actions("docs")?.disabled).toBe(true);
     expect(button("Add server")?.disabled).toBe(true);
     releaseRead!();
-    await vi.waitFor(() => expect(rowButton("docs", "Edit")?.disabled).toBe(false));
-    expect(container.querySelector('[data-server="docs"] img')?.getAttribute("src")).toBe("https://icons.example.test/new.png");
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
+    expect(row("docs")?.querySelector("img")?.getAttribute("src")).toBe("https://icons.example.test/new.png");
   });
 
   it("keeps the unknown state and Read list after a failed catalog read that follows an icon failure", async () => {
     gateways.on("POST", `${eastCatalog}/icon/refresh?server=docs`, { status: 502, json: { error: "gateway_offline" } });
     mount("/admin/mcp-servers?gateway=east");
-    await vi.waitFor(() => expect(rowButton("docs", "Refresh icon")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
     gateways.on("GET", eastCatalog, { status: 502, json: { error: "gateway_offline" } });
-    rowButton("docs", "Refresh icon")!.click();
-    await vi.waitFor(() => expect(text()).toContain("The server list could not be read after the error"));
+    selectAction("docs", "Refresh icon");
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t read the server list after the last change"));
     expect(button("Add server")?.disabled).toBe(true);
     gateways.on("GET", eastCatalog, { json: { servers: [server("docs", { displayName: "East Docs" })] } });
     button("Read list")!.click();
@@ -492,16 +495,16 @@ describe("MCP catalog administration", () => {
     let finish: (() => void) | undefined;
     gateways.on("POST", `${eastCatalog}/icon/refresh?server=docs`, { status: 502, json: { error: "gateway_offline" } });
     mount("/admin/mcp-servers?gateway=east");
-    await vi.waitFor(() => expect(rowButton("docs", "Refresh icon")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
     gateways.on("GET", eastCatalog, () => new Promise<FakeAnswer>((resolve) => { finish = () => resolve({ status: 502, json: { error: "gateway_offline" } }); }));
-    rowButton("docs", "Refresh icon")!.click();
+    selectAction("docs", "Refresh icon");
     await vi.waitFor(() => expect(finish).toBeDefined());
     history.set({ value: "/admin/mcp-servers" });
     await vi.waitFor(() => expect(text()).toContain("Local Docs"));
     finish!();
     await tick();
     await tick();
-    expect(text()).not.toContain("The server list could not be read");
+    expect(text()).not.toContain("Couldn’t read the server list");
     expect(button("Add server")?.disabled).toBe(false);
   });
 
@@ -514,10 +517,10 @@ describe("MCP catalog administration", () => {
     });
     gateways.on("POST", `${eastCatalog}/icon/refresh?server=docs`, () => new Promise<FakeAnswer>(() => undefined));
     mount("/admin/mcp-servers?gateway=east");
-    await vi.waitFor(() => expect(rowButton("docs", "Refresh icon")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(actions("docs")?.disabled).toBe(false));
     const reads = () => gateways.log().filter((line) => line === `GET ${eastCatalog}`).length;
     const before = reads();
-    rowButton("docs", "Refresh icon")!.click();
+    selectAction("docs", "Refresh icon");
     await vi.advanceTimersByTimeAsync(ICON_REFRESH_TIMEOUT_MS + 1);
     await vi.waitFor(() => expect(text()).toContain("did not answer in time"));
     await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));

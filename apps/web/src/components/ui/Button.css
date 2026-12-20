@@ -69,3 +69,5 @@
 .ui-button--ghost:hover:not(:disabled) {
   background: var(--hover);
 }
+
+.ui-button-link { text-decoration: none; }

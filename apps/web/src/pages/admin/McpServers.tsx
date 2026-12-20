@@ -9,10 +9,18 @@ import {
   updateMcpCatalogServer,
   type McpCatalogServer,
 } from "../../api/mcp-servers";
-import { McpIcon, MCP_EXTENSION_STYLES } from "../../components/McpExtensionCard";
+import { McpIcon } from "../../components/McpExtensionCard";
 import { Button } from "../../components/ui/Button";
 import { gatewayKey } from "../../api/gateway";
-import { AddMcpServerDialog } from "./AddMcpServerDialog";
+import { McpServerDialog, unknownServerList, type McpServerDraft } from "./McpServerDialog";
+import { ListGroupLabel, ListRow, ListRows } from "../../components/settings";
+import { ActionMenu } from "../../components/ui/ActionMenu";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { Icon } from "../../components/ui/Icon";
+import { Notice } from "../../components/ui/Notice";
+import { Skeleton } from "../../components/ui/Skeleton";
+import { adminHref } from "../../lib/settings-nav";
 import { ExtensionSettings, useExtensionSettings } from "./ExtensionSettings";
 import { createResourceKey } from "../../lib/resource-key";
 
@@ -30,16 +38,14 @@ export default function AdminMcpServersPage() {
   );
   // The catalog of another gateway is never current data. Server names repeat across gateways.
   const servers = createMemo<McpCatalogServer[] | undefined>(() => {
-    if (result.error || !choice.ready() || !mcpOn()) return undefined;
+    if (!choice.ready() || !mcpOn() || result.state === "unresolved" || result.state === "pending" || result.error) return undefined;
     // `latest` keeps the last data while a read runs, and it does not suspend the page.
     const value = result.latest;
     return value?.key === gatewayKey(gateway()) ? value.servers : undefined;
   });
   const [error, setError] = createSignal<string>();
   const [addOpen, setAddOpen] = createSignal(false);
-  const [editing, setEditing] = createSignal<string>();
-  const [editName, setEditName] = createSignal("");
-  const [editDescription, setEditDescription] = createSignal("");
+  const [editing, setEditing] = createSignal<McpCatalogServer>();
   const [confirming, setConfirming] = createSignal<string>();
   const [iconResults, setIconResults] = createSignal<Record<string, { busy?: boolean; message?: string; error?: string }>>({});
   // After an uncertain write error the list read failed too. Another write stays off until a read works.
@@ -63,7 +69,11 @@ export default function AdminMcpServersPage() {
     setListUnknown(false);
   });
   createComputed(() => {
-    if (!mcpOn() || settings.visibility()) setAddOpen(false);
+    if (!mcpOn() || settings.visibility()) {
+      setAddOpen(false);
+      setEditing(undefined);
+      setConfirming(undefined);
+    }
   });
   onCleanup(() => { visit++; });
 
@@ -82,7 +92,7 @@ export default function AdminMcpServersPage() {
   };
 
   const refreshIcon = async (server: McpCatalogServer) => {
-    if (!canWrite() || !choice.ready()) return;
+    if (writeOff() || !choice.ready() || iconResults()[server.name]?.busy) return;
     const host = gateway();
     const mine = visit;
     const key = server.name;
@@ -123,7 +133,7 @@ export default function AdminMcpServersPage() {
     if (live()) setBusy(false);
   }
 
-  const add = (draft: { url: string; displayName: string; description: string }) => {
+  const add = (draft: McpServerDraft) => {
     void run(async (host, live) => {
       await addMcpCatalogServer(draft, host);
       if (!live()) return;
@@ -131,13 +141,8 @@ export default function AdminMcpServersPage() {
       await settleList(live);
     }, "Failed to add MCP server.");
   };
-  const startEdit = (server: McpCatalogServer) => {
-    setEditing(server.name);
-    setEditName(server.displayName ?? "");
-    setEditDescription(server.description ?? "");
-  };
-  const saveEdit = (server: McpCatalogServer) => run(async (host, live) => {
-    const saved = await updateMcpCatalogServer(server.name, { displayName: editName(), description: editDescription() }, host);
+  const saveEdit = (server: McpCatalogServer, draft: McpServerDraft) => run(async (host, live) => {
+    const saved = await updateMcpCatalogServer(server.name, { displayName: draft.displayName, description: draft.description }, host);
     if (!live()) return;
     mutate((value) => value && value.key === gatewayKey(host) ? { ...value, servers: value.servers.map((item) => (item.name === server.name ? { ...item, displayName: saved.displayName, description: saved.description } : item)) } : value);
     setEditing(undefined);
@@ -150,82 +155,80 @@ export default function AdminMcpServersPage() {
   }, "Failed to remove MCP server.");
 
   const writeOff = () => busy() || !canWrite() || listUnknown();
-  const dialogOpen = () => addOpen() && mcpOn() && !settings.visibility();
-  const closeAdd = () => { setAddOpen(false); setError(undefined); };
-  const addButton = () => (
-    <Button variant="primary" icon="plus" disabled={writeOff()} onClick={() => {
-      setError(undefined);
-      setAddOpen(true);
-    }}>Add server</Button>
-  );
+  const dialogOpen = () => (addOpen() || Boolean(editing())) && mcpOn() && !settings.visibility();
+  const openAdd = () => { setError(undefined); setAddOpen(true); };
+  const closeDialog = () => { setAddOpen(false); setEditing(undefined); setError(undefined); };
+  const removeTarget = () => !listUnknown() && servers()?.find((server) => server.name === confirming());
+  const serverLabel = (server: McpCatalogServer) => mcpDisplayName(server.name, server.displayName);
 
   return (
-    <ExtensionSettings kind="mcp" settings={settings}>
+    <ExtensionSettings kind="mcp" settings={settings} actions={<Show when={mcpOn()}>
+      <Button variant="primary" size="md" icon="plus" disabled={writeOff()} onClick={openAdd}>Add server</Button>
+    </Show>}>
       <Show when={!settings.visibility()}>
         <Show when={mcpOff()}>
-          <p class="mcps-empty" role="status">The MCP extension is not installed on this gateway.</p>
+          <EmptyState title="Install the MCP extension first" icon="blocks" action={{
+            label: "Open Extensions", icon: "blocks",
+            href: gateway() !== undefined || requester().multiUser ? adminHref("extensions", gateway()) : "/settings/extensions",
+          }}>
+            Shared MCP servers need the MCP extension on {settings.where()}.
+          </EmptyState>
         </Show>
-        <Show when={mcpOn() && servers()?.length !== 0}>
-          <div class="mcps-toolbar">
-            <Show when={servers()}>{(list) => <span>{list().length} shared {list().length === 1 ? "server" : "servers"}</span>}</Show>
-            {addButton()}
-          </div>
+        <Show when={!dialogOpen()}>
+          <Show when={!removeTarget() && error()}>{(errorText) => <Notice>{errorText()}</Notice>}</Show>
+          <Show when={listUnknown()} fallback={<Show when={choice.ready() && result.error}>
+            <Notice onAction={() => void retryRead()} busy={busy()}>{message(result.error, "Failed to load MCP servers.")}</Notice>
+          </Show>}>
+            <Notice actionLabel="Read list" busy={busy()} onAction={() => void retryRead()}>{unknownServerList}</Notice>
+          </Show>
         </Show>
-        <Show when={!dialogOpen() && error()}>{(text) => <p class="mcps-error" role="alert">{text()}</p>}</Show>
-        <Show when={!dialogOpen() && listUnknown()}>
-          <p class="mcps-error" role="alert">The server list could not be read after the error, and the change may have happened. Read the list before you change it again. <button type="button" disabled={busy()} onClick={() => void retryRead()}>Read list</button></p>
-        </Show>
-        <Show when={choice.ready() && result.error}><p class="mcps-error" role="alert">{message(result.error, "Failed to load MCP servers.")}</p></Show>
-        <Show when={servers()} fallback={<Show when={choice.selection().state === "loading" || (choice.ready() && result.loading)}><div class="mcps-empty">Loading…</div></Show>}>
+        <Show when={!listUnknown() && servers()} fallback={
+          <Show when={!listUnknown() && (choice.selection().state === "loading" || choice.ready() && result.loading)}>
+            <Skeleton rows={2} label="Loading MCP servers" />
+          </Show>
+        }>
           {(list) => (
-            <Show when={list().length > 0} fallback={<div class="mcps-empty mcps-empty-list"><p>No shared MCP servers yet.</p>{addButton()}</div>}>
-              <For each={list()}>
-                {(server) => (
-                  <div class="mcps-row" data-server={server.name}>
-                    <McpIcon src={server.iconUrl} plug />
-                    <div class="mcps-info">
-                      <Show when={editing() === server.name} fallback={
-                        <>
-                          <span class="mcps-name">{mcpDisplayName(server.name, server.displayName)}</span>
-                          <span class="mcps-sub">{server.url}</span>
-                          <Show when={server.description}>{(text) => <span class="mcps-sub">{text()}</span>}</Show>
-                        </>
-                      }>
-                        <input type="text" maxLength={100} aria-label={`Name for ${server.name}`} placeholder="Display name, e.g. Atlassian" value={editName()} onInput={(event) => setEditName(event.currentTarget.value)} />
-                        <input type="text" maxLength={500} aria-label={`Description for ${server.name}`} placeholder="What this server gives agents access to" value={editDescription()} onInput={(event) => setEditDescription(event.currentTarget.value)} />
-                      </Show>
-                    </div>
-                    <div class="mcps-actions">
-                      <Show when={confirming() === server.name} fallback={
-                        <Show when={editing() === server.name} fallback={
-                          <>
-                            <button type="button" disabled={writeOff() || iconResults()[server.name]?.busy} onClick={() => void refreshIcon(server)}>{iconResults()[server.name]?.busy ? "Refreshing…" : "Refresh icon"}</button>
-                            <button type="button" disabled={writeOff()} onClick={() => startEdit(server)}>Edit</button>
-                            <button type="button" disabled={writeOff()} onClick={() => setConfirming(server.name)}>Remove</button>
-                          </>
-                        }>
-                          <button type="button" disabled={writeOff()} onClick={() => void saveEdit(server)}>Save</button>
-                          <button type="button" disabled={busy()} onClick={() => setEditing(undefined)}>Cancel</button>
-                        </Show>
-                      }>
-                        <span role="alert" class="mcps-sub">Remove for every agent{gateway() !== undefined ? ` on ${gateway()}` : ""}?</span>
-                        <button type="button" disabled={writeOff()} onClick={() => void remove(server)}>Confirm remove</button>
-                        <button type="button" disabled={busy()} onClick={() => setConfirming(undefined)}>Cancel</button>
-                      </Show>
-                    </div>
-                    <Show when={iconResults()[server.name]?.message}>{(text) => <span class="mcps-sub" role="status">{text()}</span>}</Show>
-                    <Show when={iconResults()[server.name]?.error}>{(text) => <span class="mcps-error" role="alert">{text()}</span>}</Show>
-                  </div>
-                )}
-              </For>
+            <Show when={list().length} fallback={
+              <EmptyState title="No MCP servers yet" icon="plug" action={{ label: "Add server", icon: "plus", onClick: openAdd, disabled: writeOff() }}>
+                Add a server by its URL, like Linear or Notion. Every agent can then turn it on and connect its own account.
+              </EmptyState>
+            }>
+              <ListGroupLabel count={list().length}>Shared servers</ListGroupLabel>
+              <ListRows label="Shared servers" busy={result.loading}>
+                <For each={list()}>{(server) => {
+                  const feedback = () => iconResults()[server.name];
+                  return <ListRow label={serverLabel(server)} name={serverLabel(server)} tile={<McpIcon src={server.iconUrl} plug />}
+                    description={server.description} meta={<code class="mcps-url" title={server.url}>{server.url}</code>}
+                    actions={<ActionMenu label={`Actions for ${serverLabel(server)}`} class="settings-row-menu-trigger"
+                      trigger={<Icon name="ellipsis" aria-hidden="true" />} disabled={writeOff()} fitViewport separateDanger
+                      items={[
+                        { label: "Edit", icon: "pencil", onSelect: () => { setError(undefined); setEditing(server); } },
+                        { label: feedback()?.busy ? "Refreshing…" : "Refresh icon", icon: "image", detail: "Fetch the server’s icon again",
+                          disabled: feedback()?.busy, onSelect: () => void refreshIcon(server) },
+                        { label: "Remove", icon: "trash-2", danger: true, onSelect: () => { setError(undefined); setConfirming(server.name); } },
+                      ]} />}
+                    extra={feedback()?.message ? <span class="mcps-sub" role="status">{feedback()?.message}</span>
+                      : feedback()?.error ? <span class="top-error" role="alert">{feedback()?.error}</span> : undefined} />;
+                }}</For>
+              </ListRows>
             </Show>
           )}
         </Show>
         <Show when={dialogOpen()}>
-          <AddMcpServerDialog singleUser={settings.singleUser()} where={settings.where()} busy={busy()} disabled={writeOff()} error={error()}
-            listUnknown={listUnknown()} recovery={() => void retryRead()} onClose={closeAdd} onAdd={add} />
+          <McpServerDialog server={editing()} singleUser={settings.singleUser()} where={settings.where()} busy={busy()}
+            disabled={writeOff()} error={error()} listUnknown={listUnknown()} recovery={() => void retryRead()}
+            onClose={closeDialog} onSave={(draft) => {
+              const server = editing();
+              if (server) void saveEdit(server, draft);
+              else add(draft);
+            }} />
         </Show>
-        <style>{MCP_EXTENSION_STYLES}</style>
+        <Show when={removeTarget()} keyed>
+          {(server) => <ConfirmDialog sheet danger title={`Remove ${serverLabel(server)} for every agent?`}
+            description={`It stops on every agent on ${settings.where()}, and their connections to it end.`}
+            confirmLabel="Remove" error={error()} disabled={writeOff()} onCancel={() => { setConfirming(undefined); setError(undefined); }}
+            onConfirm={() => remove(server)} />}
+        </Show>
       </Show>
     </ExtensionSettings>
   );

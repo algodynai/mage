@@ -114,13 +114,8 @@ it("shows CLI states, limits version and path to present tools, and copies a log
     const signedIn = within(rows.getByRole("listitem", { name: "Coding CLI: Signed in" }));
     expect(signedIn.getByText("2.3.4")).toBeTruthy();
     expect(signedIn.getByTitle("/opt/example/bin/coding").textContent).toBe("/opt/example/bin/coding");
-    // A runtime shows its extension's icon; one without an icon keeps the terminal glyph.
-    expect(rows.getByRole("listitem", { name: "Coding CLI: Signed in" }).querySelector(".local-clis-tile img")?.getAttribute("src"))
+    expect(rows.getByRole("listitem", { name: "Coding CLI: Signed in" }).querySelector("img")?.getAttribute("src"))
       .toBe("data:image/svg+xml;base64,PHN2Zy8+");
-    expect(rows.getByRole("listitem", { name: "Coding CLI: Signed in" }).querySelector(".lucide-terminal")).toBeNull();
-    const plain = rows.getByRole("listitem", { name: "Provider CLI: Installed" });
-    expect(plain.querySelector(".local-clis-tile img")).toBeNull();
-    expect(plain.querySelector(".local-clis-tile .lucide-terminal")).toBeTruthy();
     const signedOut = within(rows.getByRole("listitem", { name: "Login CLI: Signed out" }));
     expect(signedOut.getByText("5.6.7")).toBeTruthy();
     expect(signedOut.getByText("/opt/example/bin/login")).toBeTruthy();
@@ -132,10 +127,10 @@ it("shows CLI states, limits version and path to present tools, and copies a log
     const installed = within(rows.getByRole("listitem", { name: "Provider CLI: Installed" }));
     expect(installed.getByText("1.2.3")).toBeTruthy();
     expect(installed.getByText("/opt/example/bin/provider")).toBeTruthy();
-    expect(installed.getByText("Signs in per model provider, so Mage can't check it.")).toBeTruthy();
-    expect(rows.getAllByText(/Mage can't check it/)).toHaveLength(1);
-    expect(rows.getByRole("listitem", { name: "Missing CLI: Not installed" }).textContent).toContain("Not found on this computer. Install Missing CLI, then Refresh.");
-    expect(rows.getByRole("listitem", { name: "Unknown CLI: Status unavailable" }).textContent).toContain("Mage could not check Unknown CLI. Refresh to try again.");
+    expect(installed.getByText("Signs in per model provider, so Mage can’t check it.")).toBeTruthy();
+    expect(rows.getAllByText(/Mage can’t check it/)).toHaveLength(1);
+    expect(rows.getByRole("listitem", { name: "Missing CLI: Not installed" }).textContent).toContain("Not found on this computer. Install Missing CLI, then check again.");
+    expect(rows.getByRole("listitem", { name: "Unknown CLI: Status unavailable" }).textContent).toContain("Mage couldn’t check Unknown CLI. Check again to retry.");
     expect(rows.queryByText(/0\.[56]\.0|\/opt\/example\/bin\/(missing|unknown)/)).toBeNull();
   } finally {
     if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
@@ -153,11 +148,11 @@ it("keeps rows while refreshing, then offers Retry on failure and the catalog wh
   runtimeStatuses = read;
   mount("/settings/local-clis");
   const page = within(await findByRole(root, "main", { name: "Local CLIs" }));
-  expect(page.getByRole("status").textContent).toBe("Checking Local CLIs…");
+  expect(page.getByRole("status", { name: "Checking Local CLIs" })).toBeTruthy();
   expect(page.getByRole<HTMLButtonElement>("button", { name: "Checking…" }).disabled).toBe(true);
 
   first.resolve(Response.json([{ id: "coding", displayName: "Coding CLI", state: "signed-in" }]));
-  (await page.findByRole("button", { name: "Refresh" })).click();
+  (await page.findByRole("button", { name: "Check again" })).click();
   expect(read.mock.calls.map(([url]) => url.search)).toEqual(["", "?refresh=1"]);
   expect(page.getByRole<HTMLButtonElement>("button", { name: "Checking…" }).disabled).toBe(true);
   expect(page.getByRole("list").getAttribute("aria-busy")).toBe("true");
@@ -165,15 +160,15 @@ it("keeps rows while refreshing, then offers Retry on failure and the catalog wh
 
   refreshing.resolve(new Response(null, { status: 404 }));
   const error = await page.findByRole("alert");
-  expect(error.textContent).toContain("Could not check Local CLIs.");
-  expect(page.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(error.textContent).toContain("Couldn’t check the CLIs on this computer.");
+  expect(page.queryByRole("button", { name: "Check again" })).toBeNull();
   within(error).getByRole("button", { name: "Retry" }).click();
 
-  const catalog = await page.findByRole("link", { name: "extension catalog" });
+  const catalog = await page.findByRole("link", { name: "Open Extensions" });
   expect(catalog.getAttribute("href")).toBe("/settings/extensions");
-  expect(catalog.parentElement?.textContent).toBe("No CLI runtimes. Install one from the extension catalog.");
+  expect(page.getByRole("heading", { name: "No CLI runtimes" })).toBeTruthy();
   expect(read).toHaveBeenCalledTimes(3);
-  expect(page.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(page.queryByRole("button", { name: "Check again" })).toBeNull();
 });
 
 it.each([false, true])("sends the old Local CLIs link to its Settings page for multi-user %s", async (mode) => {
@@ -222,7 +217,7 @@ it("keeps direct Server CLIs on this server even when the URL names a gateway", 
   localClisFlag = true;
   mount("/settings/admin/server-clis?gateway=Harbor");
   const page = within(await findByRole(root, "main", { name: "Server CLIs" }));
-  expect((await page.findByRole("link", { name: "extension catalog" })).getAttribute("href")).toBe("/settings/admin/extensions");
+  expect((await page.findByRole("link", { name: "Open Extensions" })).getAttribute("href")).toBe("/settings/admin/extensions");
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain("/api/runtimes/status");
 });
 
@@ -385,7 +380,7 @@ it("reads the Server CLIs of a linked superadmin gateway through the relay, apar
   mount("/settings/admin/server-clis?gateway=Harbor");
   const page = within(await findByRole(root, "main", { name: "Server CLIs" }));
   const row = await page.findByRole("listitem", { name: "Codex: Not installed" });
-  expect(row.textContent).toContain("Not found on the gateway's server. Install Codex, then Refresh.");
+  expect(row.textContent).toContain("Not found on the gateway's server. Install Codex, then check again.");
   expect(calls).toContain("/api/relay/gateways/Harbor/api/runtimes/status");
   expect(calls).not.toContain("/api/runtimes/status");
   const sidebar = within(await findByRole(root, "navigation", { name: "Settings" }));

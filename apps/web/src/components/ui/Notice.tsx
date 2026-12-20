@@ -21,7 +21,7 @@ export function Notice(props: {
     <Icon name={props.icon ?? "triangle-alert"} aria-hidden="true" />
     <span class="ui-notice-text">{props.children}</span>
     <Show when={props.onAction}>{(action) =>
-      <Button icon={props.actionIcon === false ? undefined : props.actionIcon ?? "rotate-cw"} disabled={props.busy} loading={props.busy} loadingLabel="Retrying…" onClick={() => action()()}>{props.actionLabel ?? "Retry"}</Button>
+      <Button icon={props.actionIcon === false ? undefined : props.actionIcon ?? "rotate-cw"} disabled={props.busy} loading={props.busy} loadingLabel={props.actionLabel ?? "Retrying…"} onClick={() => action()()}>{props.actionLabel ?? "Retry"}</Button>
     }</Show>
   </div>;
 }

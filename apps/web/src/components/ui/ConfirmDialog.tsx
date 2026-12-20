@@ -13,6 +13,7 @@ type ConfirmDialogProps = {
   onCancel: () => void;
   error?: string;
   dismissible?: boolean;
+  disabled?: boolean;
   children?: JSX.Element;
   class?: string;
   /** The overhaul look: raised panel, 17 px title, 32 px buttons, and a bottom sheet on a phone. */
@@ -83,7 +84,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   });
 
   const handleConfirm = async () => {
-    if (confirming()) return;
+    if (confirming() || props.disabled) return;
     setConfirming(true);
     dialogRef?.focus();
     try {
@@ -131,7 +132,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <Button
             variant={props.danger ? "danger" : "primary"}
             size={props.sheet ? "md" : undefined}
-            disabled={confirming()}
+            disabled={confirming() || props.disabled}
             onClick={() => void handleConfirm()}
           >
             {confirming() ? "…" : props.confirmLabel}

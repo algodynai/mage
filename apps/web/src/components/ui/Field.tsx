@@ -2,14 +2,14 @@ import { createUniqueId, JSX, Show, splitProps } from "solid-js";
 import "./Field.css";
 
 type TextFieldProps = {
-  label: string;
+  label: JSX.Element;
   error?: string;
   help?: JSX.Element;
   id?: string;
 } & JSX.InputHTMLAttributes<HTMLInputElement>;
 
 export function TextField(props: TextFieldProps) {
-  const [local, rest] = splitProps(props, ["label", "error", "id", "help"]);
+  const [local, rest] = splitProps(props, ["label", "error", "id", "help", "ref"]);
   const id = createUniqueId();
 
   return (
@@ -20,6 +20,7 @@ export function TextField(props: TextFieldProps) {
           class="ui-field__input"
           classList={{ "ui-field__input--error": Boolean(local.error) }}
           type="text"
+          ref={local.ref}
           id={local.id ?? id}
           aria-describedby={local.help ? `${id}-help` : undefined}
           {...rest}
@@ -36,7 +37,7 @@ export function TextField(props: TextFieldProps) {
 }
 
 type TextAreaFieldProps = {
-  label: string;
+  label: JSX.Element;
   error?: string;
   id?: string;
 } & JSX.TextareaHTMLAttributes<HTMLTextAreaElement>;

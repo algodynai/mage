@@ -115,9 +115,9 @@ export function DashboardsPanel(props: { agentName: string; state: AgentDashboar
           <button type="button" onClick={() => void state.retry()}>Retry</button></div>
       </Match>
       <Match when={state.loading()}>
-        <div role="status" aria-label="Loading dashboards">
-          <For each={[1, 2, 3]}>{() => <div class="artifact-row artifact-skeleton" aria-hidden="true">
-            <div class="artifact-tile" /><div class="artifact-row-copy"><span /><span /></div>
+        <div class="dashboards-skeleton" role="status" aria-label="Loading dashboards">
+          <For each={[46, 62, 38]}>{(width) => <div class="artifact-row artifact-skeleton" aria-hidden="true">
+            <div class="artifact-tile" /><div class="artifact-row-copy"><span style={{ width: `${width}%` }} /><span style={{ width: `${width - 14}%` }} /></div>
           </div>}</For>
         </div>
       </Match>

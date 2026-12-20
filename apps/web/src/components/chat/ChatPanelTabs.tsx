@@ -7,7 +7,7 @@ import { CapturedArtifactTab } from "./CapturedArtifactTab";
 import { getFileIcon } from "../../lib/attachments";
 import type { AppViews } from "./appViews";
 import { McpAppView } from "./McpAppView";
-import { CapturedFrameView, FrameView, type FrameViewProps } from "./FrameView";
+import { CapturedFrameView, FrameView, hasDashboardControls, type FrameViewProps } from "./FrameView";
 import { isExtensionFrameView } from "./chat-history";
 import type { AgentDashboards } from "./agent-dashboards";
 import { DashboardTabHeader } from "./DashboardTabHeader";
@@ -72,7 +72,7 @@ export function ChatPanelTabs(props: {
   const dashboardHeader = (key: string, gateway: string | undefined): FrameViewProps["renderHeader"] => {
     const dashboards = props.dashboards;
     if (!dashboards) return undefined;
-    return (_chat, controls) => controls && <DashboardTabHeader controls={controls} dashboards={dashboards} gateway={gateway}
+    return (controls) => hasDashboardControls(controls) && <DashboardTabHeader controls={controls} dashboards={dashboards} gateway={gateway}
       onCollapse={strip() ? undefined : () => close(key)} />;
   };
   const closeHome = () => <button type="button" class="chat-toolbar-button artifact-close-panel" aria-label="Close panel" onClick={props.onCloseHome}>

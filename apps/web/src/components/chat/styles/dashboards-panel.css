@@ -31,7 +31,16 @@
 .dashboard-row .artifact-row-time:empty { display: none; }
 .dashboard-row.dashboard-row-copied .artifact-row-actions { display: none; }
 .dashboard-row.dashboard-row-copied .artifact-row-time { display: inline-flex; }
-.artifact-empty b { display: block; margin-bottom: 4px; color: var(--ink); font-weight: 500; }
+.agent-dashboards-list .artifact-empty { padding-top: 52px; }
+.agent-dashboards-list .artifacts-search + .artifact-empty { padding-top: 44px; }
+.agent-dashboards-list .artifact-empty b { display: block; margin-bottom: 4px; color: var(--ink); font-weight: 500; }
+.agent-dashboards-list .artifact-empty button { text-decoration-color: var(--line-control); text-underline-offset: 3px; }
+.dashboards-skeleton { display: grid; gap: 14px; padding: 16px 0 0; }
+.dashboards-skeleton .artifact-skeleton { grid-template-columns: 36px minmax(0, 1fr); margin: 0; padding: 0; }
+.dashboards-skeleton .artifact-row-copy { gap: 6px; }
+.dashboards-skeleton .artifact-tile,
+.dashboards-skeleton .artifact-row-copy span { background: var(--field); }
+.dashboards-skeleton .artifact-row-copy span { height: 11px; }
 @media (hover: none) {
   .dashboard-row .artifact-row-actions { display: flex; }
   .dashboard-row .artifact-row-actions a.artifact-action { display: none; }
@@ -54,9 +63,11 @@
 .ui-confirm-dialog.dashboard-claim-dialog {
   width: min(480px, 100%);
   padding: 18px 24px 20px;
+  border: 0;
   border-radius: 14px;
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--line), var(--elev-3);
 }
-.ui-confirm-dialog.dashboard-claim-dialog h3 { margin: 0 0 6px; font: 600 17px/24px var(--font); }
-.ui-confirm-dialog.dashboard-claim-dialog p { margin: 0 0 14px; color: var(--ink-muted); font: 400 14px/21px var(--font); }
+.ui-confirm-dialog.dashboard-claim-dialog h3 { margin: 0 0 15px; font: 600 17px/24px var(--font); }
+.ui-confirm-dialog.dashboard-claim-dialog p { margin: 0; color: var(--ink-muted); font: 400 14px/21px var(--font); }
+.ui-confirm-dialog.dashboard-claim-dialog .ui-confirm-actions { margin-top: 36px; }

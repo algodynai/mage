@@ -3,12 +3,12 @@ import { accessOf, dashboardDateFormat, ownershipLabel } from "../DashboardListR
 import { Icon } from "../ui/Icon";
 import { Tooltip } from "../ui/Tooltip";
 import type { AgentDashboards } from "./agent-dashboards";
-import type { FrameControls } from "./FrameView";
+import type { DashboardControls } from "./FrameView";
 import "./styles/artifacts-panel.css";
 
 /** The toolbar above a dashboard tab: what the dashboard is (from the agent's list) and what you can do with it. */
 export function DashboardTabHeader(props: {
-  controls: FrameControls;
+  controls: DashboardControls;
   dashboards: AgentDashboards;
   gateway?: string;
   onCollapse?: () => void;

@@ -6,10 +6,18 @@ import type { DashboardFrame } from "./appViews";
 import { DashboardAnnotationsContext } from "./dashboardAnnotations";
 import { ExtensionFrameViewSchema, isExtensionPageUrl, type ExtensionFrameView } from "@mage/shared/types";
 import frameViewStyles from "./FrameView.css?inline";
+import type { HostError } from "./remoteDashboardHost";
 import { RemoteFrameView } from "./RemoteFrameView";
 import { RemoteExtensionFrameView } from "./RemoteExtensionFrameView";
 
 type FrameTarget = DashboardFrame | (ExtensionFrameView & { kind: "extension"; extensionId: string; gateway?: string });
+
+export type FrameControls = {
+  checkedChatHref?: Accessor<string | undefined>;
+  loading: Accessor<boolean>;
+  error?: Accessor<HostError | undefined>;
+  reload: () => void;
+};
 
 export type FrameViewProps = {
   target: FrameTarget;
@@ -17,7 +25,9 @@ export type FrameViewProps = {
   onExpand?: () => void;
   onCollapse?: () => void;
   /** Replaces the built-in toolbar with a header above the frame. */
-  renderHeader?: (chatHref?: Accessor<string | undefined>) => JSX.Element;
+  renderHeader?: (controls: FrameControls) => JSX.Element;
+  /** Fills the standalone dashboard stage and delegates its loading and error UI. */
+  stage?: boolean;
   /** A remote dashboard link of the same gateway. Without it, the frame shows the new dashboard itself. */
   onNavigate?: (next: { id: string; query: string }) => void;
 };
@@ -47,23 +57,42 @@ export function FrameView(props: FrameViewProps) {
 function LocalFrameView(props: FrameViewProps) {
   let frame: HTMLIFrameElement | undefined;
   const annotation = useContext(DashboardAnnotationsContext)?.frame(() => props.target.kind === "dashboard" ? frame : undefined);
-  const url = () => props.target.kind === "dashboard" ? `/d/${encodeURIComponent(props.target.id)}` : props.target.url;
+  const url = createMemo(() => {
+    const target = props.target;
+    if (target.kind !== "dashboard") return target.url;
+    return `/d/${encodeURIComponent(target.id)}${target.query ? `?${target.query}` : ""}`;
+  });
   const title = () => props.target.title || "Dashboard";
+  const [revision, setRevision] = createSignal(0);
+  const instance = createMemo(() => ({ url: url(), revision: revision() }));
+  const [loaded, setLoaded] = createSignal<ReturnType<typeof instance>>();
+  const controls: FrameControls = {
+    loading: () => loaded() !== instance(),
+    reload: () => setRevision((value) => value + 1),
+  };
+  const renderFrame = (src: Accessor<string>, onLoad?: () => void) => <iframe
+    ref={frame}
+    title={`${title()} ${props.target.kind === "dashboard" ? "dashboard" : "view"}`}
+    src={src()}
+    onLoad={onLoad}
+    sandbox="allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
+    referrerpolicy="no-referrer"
+  />;
   createEffect(
     on(
       () => props.target,
       () => {
-        if (frame && !props.renderHeader) frame.src = url();
+        if (frame && !props.stage && !props.renderHeader) frame.src = url();
       },
       { defer: true }
     )
   );
   return (
     <>
-      {props.renderHeader?.()}
+      {props.renderHeader?.(controls)}
       <section
         class="frame-view"
-        classList={{ "frame-view-panel": props.mode === "panel" }}
+        classList={{ "frame-view-panel": props.mode === "panel", "frame-view-stage": props.stage }}
       >
         <Show when={!props.renderHeader}>
           <header class="frame-view-header">
@@ -110,13 +139,11 @@ function LocalFrameView(props: FrameViewProps) {
             </Show>
           </header>
         </Show>
-        <iframe
-          ref={frame}
-          title={`${title()} ${props.target.kind === "dashboard" ? "dashboard" : "view"}`}
-          src={url()}
-          sandbox="allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
-          referrerpolicy="no-referrer"
-        />
+        <Show when={props.stage} fallback={renderFrame(url)}>
+          <Show when={instance()} keyed>
+            {(current) => renderFrame(() => current.url, () => setLoaded(current))}
+          </Show>
+        </Show>
         <style>{frameViewStyles}</style>
       </section>
     </>

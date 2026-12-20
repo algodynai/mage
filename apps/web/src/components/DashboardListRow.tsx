@@ -30,6 +30,8 @@ export function ownershipLabel(dashboard: Pick<RowDashboard, "legacy" | "isOwner
   return dashboard.shared ? `Shared by ${owner}` : `Owned by ${owner}`;
 }
 
+export const DASHBOARD_DELETE_DESCRIPTION = "Its published page and history go too. Shared databases are kept. This can’t be undone.";
+
 export const dashboardDateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Access = { label: string; title?: string; icon: IconName; shared: boolean };

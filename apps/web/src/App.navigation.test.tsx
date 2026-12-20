@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { findByRole, findByText, getByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
-import { resetCapabilitiesForTests } from "./lib/capabilities";
+import { capabilities, resetCapabilitiesForTests } from "./lib/capabilities";
 import { setSidebarCollapsedPersistent } from "./lib/layout";
 
 const { user, auth } = vi.hoisted(() => ({
@@ -114,6 +114,12 @@ it("keeps the loaded Recent and Projects lists when opening a chat from the Chat
   expect(current.getByRole("button", { name: "Demo project" })).toBe(projectRow);
 });
 
+/** The shell first renders on stale capabilities and is rebuilt when the real answer flips multi-user. Wait for that so no element is taken from the first pass. */
+async function shellSettled() {
+  await waitFor(() => expect(capabilities.multiUser).toBe(multiUser));
+  await waitFor(() => expect(root.querySelector(".app:empty")).toBeNull());
+}
+
 function holdResponse(path: string) {
   const requested = Promise.withResolvers<void>();
   const response = Promise.withResolvers<Response>();
@@ -125,6 +131,7 @@ it("keeps the Agents page visible until Skills loads without showing the boot sp
   multiUser = true;
   const skillsRequest = holdResponse("/api/skills");
   dispose = render(() => <App />, root);
+  await shellSettled();
   const source = await findByText(root, agent.name, { exact: true });
   expect(queryByRole(root, "complementary"), "Agents is a full-width page").toBeNull();
   const splashes: Element[] = [];
@@ -162,7 +169,7 @@ it("holds the Agents page while the lazy Administration page loads users", async
   multiUser = true;
   const users = holdResponse("/api/admin/users");
   dispose = render(() => <App />, root);
-  const source = await findByRole(root, "link", { name: "Edit Demo agent" });
+  const source = await findByRole(root, "link", { name: "Chat with Demo agent" });
 
   try {
     history.pushState(null, "", "/settings/admin/users");
@@ -189,7 +196,8 @@ it("holds Agents while an agent card opens the chat and then swaps the header to
     card.click();
     await chat.requested;
     expect(card.isConnected).toBe(true);
-    expect(within(header).getByRole("heading", { name: "Agents" })).toBeTruthy();
+    expect(within(header).queryByRole("heading", { name: "Agents" }), "the page, not the top bar, names Agents").toBeNull();
+    expect(getByRole(root, "heading", { name: "Agents", level: 1 })).toBeTruthy();
 
     chat.release(agent);
     await findByRole(root, "region", { name: "Chat transcript" });
@@ -268,7 +276,7 @@ it("keeps the chat transcript and Settings panel visible while models load", asy
 it("keeps Agents visible while archived conversations load", async () => {
   const archive = holdResponse("/api/agents/sessions?includeArchived=1");
   dispose = render(() => <App />, root);
-  const source = await findByRole(root, "link", { name: "Edit Demo agent" });
+  const source = await findByRole(root, "link", { name: "Chat with Demo agent" });
   const loaded = { items: [{ ...session, title: "Archived demo conversation", archived: Date.now() }] };
   try {
     getByRole(root, "button", { name: "Settings" }).click();
@@ -286,7 +294,7 @@ it("keeps Agents visible while archived conversations load", async () => {
 
 it("highlights the clicked route immediately and shows progress only for a slow navigation", async () => {
   dispose = render(() => <App />, root);
-  await findByRole(root, "link", { name: "Edit Demo agent" });
+  await findByRole(root, "link", { name: "Chat with Demo agent" });
   const agentsLink = getByRole(root, "link", { name: "Agents" });
   const skillsLink = getByRole(root, "link", { name: "Skills" });
   const skillsRequest = holdResponse("/api/skills");
@@ -304,14 +312,14 @@ it("highlights the clicked route immediately and shows progress only for a slow 
     expect(progress()).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
     expect(progress()).toBeTruthy();
-    expect(getByRole(root, "link", { name: "Edit Demo agent" })).toBeTruthy();
+    expect(getByRole(root, "link", { name: "Chat with Demo agent" })).toBeTruthy();
 
     skillsRequest.release({ error: "unavailable" }, 503);
     await findByText(root, "Unable to load skills.", { exact: false });
     await waitFor(() => expect(progress()).toBeNull());
 
     agentsLink.click();
-    await findByRole(root, "link", { name: "Edit Demo agent" });
+    await findByRole(root, "link", { name: "Chat with Demo agent" });
     await vi.advanceTimersByTimeAsync(200);
     expect(progress()).toBeNull();
   } finally {
@@ -362,7 +370,7 @@ it("keeps the current page and sidebar contents visible during a pending sidebar
 it("opens a second destination while the first destination request is hung", async () => {
   const hung = holdResponse("/api/skills");
   dispose = render(() => <App />, root);
-  const source = await findByRole(root, "link", { name: "Edit Demo agent" });
+  const source = await findByRole(root, "link", { name: "Chat with Demo agent" });
   try {
     getByRole(root, "link", { name: "Skills" }).click();
     await hung.requested;
@@ -399,17 +407,18 @@ it("keeps navigation available when opening a chat fails", async () => {
 it("opens agent settings during an unrelated session refresh on a single-user gateway", async () => {
   const extensions = holdResponse("/api/agents/demo/extensions");
   dispose = render(() => <App />, root);
-  const edit = await findByRole(root, "link", { name: "Edit Demo agent" });
+  const edit = await findByRole(root, "link", { name: "Chat with Demo agent" });
 
   try {
-    edit.click();
+    history.pushState(null, "", "/agents/demo/edit");
+    dispatchEvent(new PopStateEvent("popstate"));
     await extensions.requested;
     expect(edit.isConnected).toBe(true);
     auth.setPending(true);
 
     extensions.release({ extensions: [] });
     await waitFor(() => expect(location.pathname).toBe("/agents/demo/edit"));
-    expect(getByRole(root, "tab", { name: "Extensions" })).toBeTruthy();
+    expect(await findByRole(root, "tab", { name: "Extensions" })).toBeTruthy();
     expect(edit.isConnected).toBe(false);
   } finally {
     auth.setPending(false);
@@ -430,7 +439,7 @@ it("toggles the sidebar with ⌘B on a Chats screen and does nothing on a screen
   expect(stored()).toBe("false");
 
   getByRole(root, "link", { name: "Agents" }).click();
-  await findByRole(root, "link", { name: "Edit Demo agent" });
+  await findByRole(root, "link", { name: "Chat with Demo agent" });
   expect(queryByRole(root, "complementary")).toBeNull();
   pressCmdB();
   expect(stored()).toBe("false");

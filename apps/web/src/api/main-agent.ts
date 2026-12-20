@@ -42,6 +42,7 @@ export function fetchMainAgentOptions() {
       request<MainAgentState>("/me/main-agent", signal),
       request<Agent[]>("/agents", signal),
     ]);
-    return { preference, agents: eligibleMainAgents(agents) };
+    // A linked gateway's agent can't be main: the server refuses it with 403.
+    return { preference, agents: eligibleMainAgents(agents.filter((agent) => !agent.gateway)) };
   });
 }

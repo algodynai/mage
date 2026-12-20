@@ -592,6 +592,33 @@ describe("AgentSidebar", () => {
     }
   });
 
+  it("offers New agent in the Agents menu only to people who may create agents", async () => {
+    const permissions = (canCreate: boolean) => (url: string) =>
+      url.endsWith("/api/agent-management/permissions") ? Response.json({ canCreate }) : undefined;
+    const menuItems = async (sidebar: () => ReturnType<typeof within>) => {
+      sidebar().getByLabelText("New agent or group").click();
+      const open = await within(document.body).findByRole("group", { name: "New agent or group actions" });
+      const labels = Array.from(open.querySelectorAll("a, button")).map((item) => item.textContent);
+      sidebar().getByLabelText("New agent or group").click();
+      return labels;
+    };
+
+    const allowed = await mountDurableOrder(undefined, undefined, undefined, permissions(true));
+    try {
+      await vi.waitFor(async () => expect(await menuItems(allowed.sidebar)).toEqual(["New agent", "New group"]));
+    } finally {
+      allowed.close();
+    }
+
+    const refused = await mountDurableOrder(undefined, undefined, undefined, permissions(false));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await menuItems(refused.sidebar)).toEqual(["New group"]);
+    } finally {
+      refused.close();
+    }
+  });
+
   it("creates, renames, reorders, and ungroups sidebar groups through their menus", async () => {
     const { close, link, sidebar, layoutWrites } = await mountDurableOrder();
     const cryptoUuid = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {

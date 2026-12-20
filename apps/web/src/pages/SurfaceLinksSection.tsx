@@ -1,8 +1,18 @@
-import { Icon } from "../components/ui/Icon";
 import { createEffect, For, Show, type Accessor } from "solid-js";
 import { fetchSurfaceLinks, isSurfaceLinkUnavailable, unlinkSurfaceAccount, type SurfaceLink } from "../api/connections";
 import type { GatewayName } from "../api/gateway";
-import { createOwnerRows } from "./owner-rows";
+import mattermostLogo from "../assets/surfaces/mattermost.svg";
+import threaditLogo from "../assets/surfaces/threadit.svg";
+import { ListRow, ListRows } from "../components/settings";
+import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
+import { shortDate } from "../lib/short-date";
+import { createOwnerRows, type PairingGroup } from "./owner-rows";
+
+const surfaces = {
+  threadit: { name: "Threadit", logo: threaditLogo },
+  mattermost: { name: "Mattermost", logo: mattermostLogo },
+} satisfies Record<SurfaceLink["surface"], { name: string; logo: string }>;
 
 /**
  * The Threadit and Mattermost section of the Pairings page. It lists the accounts that the owner linked with `!pair`.
@@ -14,9 +24,10 @@ export function SurfaceLinksSection(props: {
   ownerId: Accessor<string | undefined>;
   onAvailable: (available: boolean) => void;
   onRows?: (count: number | undefined) => void;
+  group?: PairingGroup;
 }) {
   const gateway = props.gateway;
-  const { rows: links, loading, error, pending, unavailable, unknown, retry, remove } = createOwnerRows<SurfaceLink>({
+  const { rows: links, removeError, pending, locked, unavailable, unknown, loading, retry, remove } = createOwnerRows<SurfaceLink>({
     ownerId: props.ownerId,
     uncertainRemove: gateway !== undefined,
     list: () => fetchSurfaceLinks(gateway),
@@ -27,6 +38,9 @@ export function SurfaceLinksSection(props: {
     onRows: props.onRows,
     loadFailure: "Failed to load linked accounts",
     removeFailure: "Failed to unlink account",
+    group: props.group,
+    // The local section shows only once it has links, so a failed read there says nothing.
+    reportLoadFailure: gateway !== undefined,
   });
 
   const visible = () => gateway === undefined ? links().length > 0 : !unavailable();
@@ -34,22 +48,16 @@ export function SurfaceLinksSection(props: {
 
   return (
     <Show when={visible()}>
-      <section class="pairing-section" aria-label="Threadit and Mattermost accounts">
-        <Show when={loading()}><p role="status">Loading linked accounts…</p></Show>
-        <Show when={error()}>{(message) => <p role="alert" class="account-connections-error">{message()}</p>}</Show>
-        <Show when={unknown() && !loading()}><p role="alert" class="account-connections-error">The list could not be read after the error. <button type="button" onClick={() => void retry()}>Retry</button></p></Show>
-        <ul class="account-pairing-list surface-account-links">
-          <For each={links()}>{(link) => <li class="account-pairing">
-            <span class="account-pairing-channel" aria-hidden="true"><Icon name="messages-square" /></span>
-            <div>
-              <strong>{link.surface === "threadit" ? "Threadit" : "Mattermost"} @{link.username}</strong>
-              <span>{link.scope} · Linked {new Date(link.linkedAt).toLocaleDateString()}</span>
-            </div>
-            <button type="button" disabled={pending() !== undefined || unknown()} onClick={() => void remove(link, link.id)}>
+      <section aria-label="Threadit and Mattermost accounts">
+        <Show when={removeError()}>{(message) => <Notice>{message()}</Notice>}</Show>
+        <Show when={unknown() && !loading()}><Notice onAction={() => void retry()}>The list could not be read after the error.</Notice></Show>
+        <ListRows>
+          <For each={links()}>{(link) => <ListRow logo={surfaces[link.surface].logo} name={surfaces[link.surface].name} version={`@${link.username}`}
+            meta={`${link.scope} · Linked ${shortDate(link.linkedAt)}`}
+            actions={<Button size="sm" disabled={locked()} onClick={() => void remove(link, link.id)}>
               {pending() === link.id ? "Removing…" : gateway === undefined ? "Unlink" : "Unpair"}
-            </button>
-          </li>}</For>
-        </ul>
+            </Button>} />}</For>
+        </ListRows>
       </section>
     </Show>
   );

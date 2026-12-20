@@ -38,7 +38,9 @@ function mountPage(history = createMemoryHistory()) {
 let root: HTMLDivElement;
 let dispose: () => void;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-const pairing = { workspaceId: "T1", slackUserId: "U1", pairedAt: 1000 };
+const noon = (year: number, month: number, day: number) => new Date(year, month - 1, day, 12).getTime();
+const linkedAt = noon(2024, 1, 1);
+const pairing = { workspaceId: "T1", slackUserId: "U1", pairedAt: noon(2024, 11, 12) };
 
 beforeEach(() => {
   fetchPairingsMock.mockReset();
@@ -62,16 +64,20 @@ describe("AccountConnections", () => {
     useSessionMock.mockReturnValue(session);
     fetchPairingsMock.mockResolvedValue([]);
     fetchMock.mockResolvedValueOnce(Response.json({ links: [
-      { id: "link-threadit", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt: 1704067200000 },
-      { id: "link-mattermost", surface: "mattermost", scope: "https://chat.example.test", externalId: "user-ember", username: "ember", linkedAt: 1704067200000 },
+      { id: "link-threadit", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt },
+      { id: "link-mattermost", surface: "mattermost", scope: "https://chat.example.test", externalId: "user-ember", username: "ember", linkedAt },
     ] }));
     dispose = mountPage();
     await tick();
     expect(fetchMock).toHaveBeenCalledWith("/api/surface-links", expect.objectContaining({ credentials: "include" }));
-    expect(root.textContent).toContain("Threadit @river");
-    expect(root.textContent).toContain("Mattermost @ember");
-    expect(root.textContent).toContain("https://board.example.test");
-    expect(root.textContent).toContain("Linked");
+    const screen = within(root);
+    const river = within(screen.getByText("@river").closest("li") as HTMLElement);
+    expect(river.getByText("Threadit")).toBeTruthy();
+    expect(river.getByText("https://board.example.test · Linked Jan 1, 2024")).toBeTruthy();
+    expect(river.getByRole("button", { name: "Unlink" })).toBeTruthy();
+    const ember = within(screen.getByText("@ember").closest("li") as HTMLElement);
+    expect(ember.getByText("Mattermost")).toBeTruthy();
+    expect(ember.getByText("https://chat.example.test · Linked Jan 1, 2024")).toBeTruthy();
   });
 
   it("unlinks an account and refreshes the displayed links", async () => {
@@ -79,17 +85,17 @@ describe("AccountConnections", () => {
     useSessionMock.mockReturnValue(session);
     fetchPairingsMock.mockResolvedValue([]);
     fetchMock
-      .mockResolvedValueOnce(Response.json({ links: [{ id: "link-threadit", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt: 1704067200000 }] }))
+      .mockResolvedValueOnce(Response.json({ links: [{ id: "link-threadit", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt }] }))
       .mockResolvedValueOnce(Response.json({ ok: true }))
       .mockResolvedValueOnce(Response.json({ links: [] }));
     dispose = mountPage();
     await tick();
-    expect(root.textContent).toContain("Threadit @river");
+    expect(root.textContent).toContain("@river");
     root.querySelector<HTMLButtonElement>("button")!.click();
     await tick();
     expect(fetchMock).toHaveBeenCalledWith("/api/surface-links/link-threadit", expect.objectContaining({ method: "DELETE", credentials: "include" }));
-    expect(root.textContent).not.toContain("Threadit @river");
-    expect(root.textContent).not.toMatch(/Threadit|Mattermost|!pair/);
+    expect(root.textContent).not.toContain("@river");
+    expect(within(root).queryByRole("region", { name: "Threadit and Mattermost accounts" })).toBeNull();
   });
 
   it("says nothing about Threadit or Mattermost when no account is linked", async () => {
@@ -98,8 +104,9 @@ describe("AccountConnections", () => {
     fetchPairingsMock.mockResolvedValue([]);
     dispose = mountPage();
     await tick();
-    expect(root.textContent).toContain("No pairings on this gateway.");
-    expect(root.textContent).not.toMatch(/Threadit|Mattermost|!pair/);
+    expect(within(root).getByRole("heading", { name: "No paired accounts" })).toBeTruthy();
+    expect(root.textContent).toContain("Send !pair to any agent in Slack or Mattermost, then follow its link to sign in here.");
+    expect(root.textContent).not.toContain("Threadit");
   });
 
   it("keeps pending unlink state scoped to the account that started it", async () => {
@@ -109,9 +116,9 @@ describe("AccountConnections", () => {
     let finishAlice!: (response: Response) => void;
     let finishBob!: (response: Response) => void;
     fetchMock
-      .mockResolvedValueOnce(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt: 1704067200000 }] }))
+      .mockResolvedValueOnce(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt }] }))
       .mockReturnValueOnce(new Promise<Response>((resolve) => { finishAlice = resolve; }))
-      .mockResolvedValueOnce(Response.json({ links: [{ id: "bob-link", surface: "mattermost", scope: "https://chat.example.test", externalId: "user-ember", username: "ember", linkedAt: 1704067200000 }] }))
+      .mockResolvedValueOnce(Response.json({ links: [{ id: "bob-link", surface: "mattermost", scope: "https://chat.example.test", externalId: "user-ember", username: "ember", linkedAt }] }))
       .mockReturnValueOnce(new Promise<Response>((resolve) => { finishBob = resolve; }))
       .mockResolvedValueOnce(Response.json({ links: [] }));
     dispose = mountPage();
@@ -126,7 +133,7 @@ describe("AccountConnections", () => {
     bobButton.click();
     finishAlice(Response.json({ ok: true }));
     await tick();
-    expect(root.textContent).toContain("Mattermost @ember");
+    expect(root.textContent).toContain("@ember");
     expect(bobButton.disabled).toBe(true);
     expect(bobButton.textContent).toBe("Removing…");
     finishBob(Response.json({ ok: true }));
@@ -134,7 +141,7 @@ describe("AccountConnections", () => {
     expect(fetchMock.mock.calls.filter((call) => call[1]?.method === "DELETE").map((call) => call[0])).toEqual([
       "/api/surface-links/alice-link", "/api/surface-links/bob-link",
     ]);
-    expect(root.textContent).not.toMatch(/Threadit|Mattermost|!pair/);
+    expect(within(root).queryByRole("region", { name: "Threadit and Mattermost accounts" })).toBeNull();
   });
 
   it("ignores a late linked-account response after the signed-in account changes", async () => {
@@ -144,15 +151,15 @@ describe("AccountConnections", () => {
     let finishAlice!: (response: Response) => void;
     fetchMock
       .mockReturnValueOnce(new Promise<Response>((resolve) => { finishAlice = resolve; }))
-      .mockResolvedValueOnce(Response.json({ links: [{ id: "bob-link", surface: "mattermost", scope: "https://chat.example.test", externalId: "user-ember", username: "ember", linkedAt: 1704067200000 }] }));
+      .mockResolvedValueOnce(Response.json({ links: [{ id: "bob-link", surface: "mattermost", scope: "https://chat.example.test", externalId: "user-ember", username: "ember", linkedAt }] }));
     dispose = mountPage();
     await tick();
     setSession({ data: { user: { id: "bob" } } });
     await tick();
-    expect(root.textContent).toContain("Mattermost @ember");
-    finishAlice(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt: 1704067200000 }] }));
+    expect(root.textContent).toContain("@ember");
+    finishAlice(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt }] }));
     await tick();
-    expect(root.textContent).toContain("Mattermost @ember");
+    expect(root.textContent).toContain("@ember");
     expect(root.textContent).not.toContain("@river");
   });
 
@@ -168,16 +175,16 @@ describe("AccountConnections", () => {
     }));
     dispose = mountPage();
     await tick();
-    expect(root.textContent).toContain("Slack user U1");
+    expect(within(root).getByText("U1")).toBeTruthy();
     root.querySelector<HTMLButtonElement>("button")!.click();
     await tick();
     expect(unpairMock).toHaveBeenCalledWith(pairing, undefined);
-    expect(root.textContent).toContain("No pairings on this gateway.");
+    expect(within(root).getByRole("heading", { name: "No paired accounts" })).toBeTruthy();
     expect(root.textContent).not.toContain("Loading linked accounts…");
     await vi.waitFor(() => expect(signal?.aborted).toBe(true), { timeout: 10_000 });
     await tick();
-    expect(root.textContent).toContain("No pairings on this gateway.");
-    expect(root.textContent).not.toMatch(/Threadit|Mattermost|!pair/);
+    expect(within(root).getByRole("heading", { name: "No paired accounts" })).toBeTruthy();
+    expect(within(root).queryByRole("region", { name: "Threadit and Mattermost accounts" })).toBeNull();
   }, 15_000);
 
   it("shows nothing about Threadit or Mattermost when linked accounts fail to load", async () => {
@@ -188,8 +195,9 @@ describe("AccountConnections", () => {
     dispose = mountPage();
     await tick();
     expect(root.querySelector('[role="alert"]')).toBeNull();
-    expect(root.textContent).not.toMatch(/Threadit|Mattermost|!pair|Failed to load linked accounts/);
-    expect(root.textContent).toContain("Slack user U1");
+    expect(within(root).queryByRole("region", { name: "Threadit and Mattermost accounts" })).toBeNull();
+    expect(root.textContent).not.toContain("Failed to load linked accounts");
+    expect(within(root).getByText("U1")).toBeTruthy();
   });
 
   it("keeps a linked account visible and usable when unlinking fails", async () => {
@@ -197,14 +205,14 @@ describe("AccountConnections", () => {
     useSessionMock.mockReturnValue(session);
     fetchPairingsMock.mockResolvedValue([]);
     fetchMock
-      .mockResolvedValueOnce(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt: 1704067200000 }] }))
+      .mockResolvedValueOnce(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt }] }))
       .mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }));
     dispose = mountPage();
     await tick();
     root.querySelector<HTMLButtonElement>("button")!.click();
     await tick();
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("Failed to unlink account");
-    expect(root.textContent).toContain("Threadit @river");
+    expect(root.textContent).toContain("@river");
     expect(root.querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -217,6 +225,7 @@ describe("AccountConnections", () => {
     dispose = mountPage();
     await tick();
     expect(root.textContent).toContain("U1");
+    expect(within(root).getByText("Workspace T1 · Paired Nov 12, 2024")).toBeTruthy();
     root.querySelector("button")!.click();
     await tick();
     expect(unpairMock).toHaveBeenCalledWith(pairing, undefined);
@@ -232,7 +241,45 @@ describe("AccountConnections", () => {
     expect(root.textContent).toContain("Loading");
     reject(new Error("service unavailable"));
     await tick();
-    expect(within(root).getByRole("alert").textContent).toBe("service unavailable");
+    const alert = within(within(root).getByRole("alert"));
+    expect(alert.getByText("Couldn’t load your pairings from this gateway.")).toBeTruthy();
+    expect(alert.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("reads the list again when Retry is chosen after a failed read", async () => {
+    const [session] = createSignal({ data: { user: { id: "alice" } } });
+    useSessionMock.mockReturnValue(session);
+    fetchPairingsMock.mockRejectedValueOnce(new Error("service unavailable")).mockResolvedValue([pairing]);
+    dispose = mountPage();
+    await tick();
+    within(within(root).getByRole("alert")).getByRole("button", { name: "Retry" }).click();
+    await tick();
+    expect(fetchPairingsMock).toHaveBeenCalledTimes(2);
+    expect(within(root).getByText("U1")).toBeTruthy();
+    expect(within(root).queryByRole("alert")).toBeNull();
+  });
+
+  it("locks every button of the group while one removal runs", async () => {
+    const [session] = createSignal({ data: { user: { id: "alice" } } });
+    useSessionMock.mockReturnValue(session);
+    fetchPairingsMock.mockResolvedValue([pairing]);
+    let finish!: () => void;
+    unpairMock.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    fetchMock.mockResolvedValueOnce(Response.json({ links: [
+      { id: "link-threadit", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt },
+    ] }));
+    dispose = mountPage();
+    await tick();
+    const screen = within(root);
+    const slackRow = within(screen.getByText("U1").closest("li") as HTMLElement);
+    const threaditRow = within(screen.getByText("@river").closest("li") as HTMLElement);
+    slackRow.getByRole("button", { name: "Unpair" }).click();
+    await tick();
+    expect(slackRow.getByRole("button", { name: "Removing…" })).toHaveProperty("disabled", true);
+    expect(threaditRow.getByRole("button", { name: "Unlink" })).toHaveProperty("disabled", true);
+    finish();
+    await tick();
+    expect(threaditRow.getByRole("button", { name: "Unlink" })).toHaveProperty("disabled", false);
   });
 
   it("clears prior identity data and ignores a late response after account changes", async () => {
@@ -261,8 +308,8 @@ describe("AccountConnections", () => {
     dispose = mountPage();
     await tick();
     expect(within(root).getByRole("heading", { level: 1, name: "Pairings" })).toBeTruthy();
-    expect(within(root).queryByRole("heading", { level: 2 })).toBeNull();
-    expect(root.textContent).toContain("No pairings on this gateway.");
+    expect(within(root).queryByRole("heading", { level: 3 })).toBeNull();
+    expect(within(root).getByRole("heading", { name: "No paired accounts" })).toBeTruthy();
   });
 
   it("explains why this computer has no pairings when there are no linked gateways", async () => {
@@ -296,10 +343,10 @@ describe("AccountConnections", () => {
     const screen = within(root);
     const east = await screen.findByRole("region", { name: "east" });
     const lab = screen.getByRole("region", { name: "lab" });
-    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["east", "lab"]);
-    await vi.waitFor(() => expect(within(east).getByText("Slack user U1")).toBeTruthy());
-    await vi.waitFor(() => expect(within(lab).getByText("No pairings on lab.")).toBeTruthy());
-    expect(within(east).queryByText(/No pairings on/)).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["east", "lab"]);
+    await vi.waitFor(() => expect(within(east).getByText("U1")).toBeTruthy());
+    await vi.waitFor(() => expect(within(lab).getByRole("heading", { name: "No paired accounts" })).toBeTruthy());
+    expect(within(east).queryByText("No paired accounts")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByText("This computer has no multi-user sign-in.")).toBeNull();
     expect(fetchPairingsMock).not.toHaveBeenCalledWith(undefined);
@@ -320,8 +367,34 @@ describe("AccountConnections", () => {
     expect(error.getByText("Could not read the linked gateways.")).toBeTruthy();
     expect(screen.queryByText("This computer has no multi-user sign-in.")).toBeNull();
     error.getByRole("button", { name: "Retry" }).click();
-    expect(await screen.findByText("No pairings on lab.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "No paired accounts" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows one notice for a linked gateway whose lists both fail, and Retry reads both again", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    useSessionMock.mockReturnValue(() => ({ data: null, isPending: false }));
+    fetchGatewayListMock.mockResolvedValue({ state: "ready", names: ["lab"] });
+    let surfaceReads = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.endsWith("/api/capabilities")) return Response.json({ multiUser: true, extensions: {}, user: { id: "owner-lab" } });
+      surfaceReads += 1;
+      return surfaceReads === 1 ? Response.json({ error: "gateway_offline" }, { status: 502 }) : Response.json({ links: [] });
+    });
+    fetchPairingsMock.mockRejectedValueOnce(new Error("offline")).mockResolvedValue([pairing]);
+    dispose = mountPage();
+    const lab = within(await within(root).findByRole("region", { name: "lab" }));
+    const notice = within(await lab.findByRole("alert"));
+    expect(notice.getByText("Couldn’t load your pairings from lab.")).toBeTruthy();
+    await vi.waitFor(() => expect(surfaceReads).toBe(1));
+    await tick();
+    expect(lab.getAllByRole("alert")).toHaveLength(1);
+    notice.getByRole("button", { name: "Retry" }).click();
+    expect(await lab.findByText("U1")).toBeTruthy();
+    expect(fetchPairingsMock).toHaveBeenCalledTimes(2);
+    expect(surfaceReads).toBe(2);
+    expect(lab.queryByRole("alert")).toBeNull();
   });
 
   it("keeps the other gateways when one linked gateway fails", async () => {
@@ -339,7 +412,7 @@ describe("AccountConnections", () => {
     dispose = mountPage();
     const screen = within(root);
     const lab = await screen.findByRole("region", { name: "lab" });
-    await vi.waitFor(() => expect(within(lab).getByText("Slack user U1")).toBeTruthy());
+    await vi.waitFor(() => expect(within(lab).getByText("U1")).toBeTruthy());
     const east = screen.getByRole("region", { name: "east" });
     expect(within(east).getByRole("alert").textContent).toContain("Could not read the account of the remote gateway.");
     expect(within(east).getByRole("button", { name: "Retry" })).toBeTruthy();
@@ -354,13 +427,13 @@ describe("AccountConnections", () => {
     const [session] = createSignal({ data: { user: { id: "alice" } } });
     useSessionMock.mockReturnValue(session);
     fetchPairingsMock.mockRejectedValue(new PairingApiError("fixed text", status, code));
-    fetchMock.mockResolvedValueOnce(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt: 1704067200000 }] }));
+    fetchMock.mockResolvedValueOnce(Response.json({ links: [{ id: "alice-link", surface: "threadit", scope: "https://board.example.test", externalId: "31", username: "river", linkedAt }] }));
     dispose = mountPage();
     await tick();
     expect(within(root).queryByRole("region", { name: "Slack pairings" })).toBeNull();
     expect(within(root).queryByRole("alert")).toBeNull();
     expect(within(root).getByRole("region", { name: "Threadit and Mattermost accounts" })).toBeTruthy();
-    expect(within(root).queryByText("No pairings on this gateway.")).toBeNull();
+    expect(within(root).queryByText("No paired accounts")).toBeNull();
   });
 
   it("keeps another 404 as an error", async () => {
@@ -370,7 +443,7 @@ describe("AccountConnections", () => {
     fetchPairingsMock.mockRejectedValue(new PairingApiError("Failed to load Slack pairings", 404, "unknown_gateway"));
     dispose = mountPage();
     await tick();
-    expect(within(root).getByRole("alert").textContent).toBe("Failed to load Slack pairings");
+    expect(within(root).getByRole("alert").textContent).toContain("Couldn’t load your pairings from this gateway.");
     expect(within(root).getByRole("region", { name: "Slack pairings" })).toBeTruthy();
   });
 });

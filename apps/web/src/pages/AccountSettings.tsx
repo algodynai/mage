@@ -1,25 +1,29 @@
-import "./AccountSettingsSwitch.css";
-import "./AccountSettingsRows.css";
-import { For, Match, Show, Switch, createResource, createSignal, onMount } from "solid-js";
+import { A } from "@solidjs/router";
+import { Match, Show, Switch as Choose, createResource, createSignal, onMount } from "solid-js";
 import { getDurableMode, saveDurableMode } from "../api/durable-mode";
 import { fetchModelQuota, saveModelQuotaSettings, type ModelQuotaSettings, type QuotaDisplay } from "../api/model-quota";
+import { gatewayLinksRevision } from "../api/relay-link";
 import { canUseFullView, detailLevel, setDetailLevel } from "../lib/detail-level";
 import { showToast } from "../lib/toast";
-import { Button } from "../components/ui/Button";
 import { ArchivedRooms } from "../components/ArchivedRooms";
-import { capabilities, capabilitiesReady } from "../lib/capabilities";
+import { SettingRow, SettingsPage, SettingsSection } from "../components/settings";
+import { Notice } from "../components/ui/Notice";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Skeleton } from "../components/ui/Skeleton";
+import { Switch } from "../components/ui/Switch";
+import { capabilities, capabilitiesReady, configuredPlatformName } from "../lib/capabilities";
+import { useGatewayDirectory } from "../lib/gateway-choice";
+import { adminHref, settingsHome } from "../lib/settings-nav";
 import { LocalProfileSettings } from "./LocalProfileSettings";
-import "./AccountPage.css";
 
-const detailOptions = [{ level: "simple", label: "Simple" }, { level: "full", label: "Full" }] as const;
-const displayOptions = [{ display: "used", label: "Used" }, { display: "left", label: "Left" }] as const;
+const detailOptions = [{ value: "simple", label: "Simple" }, { value: "full", label: "Full" }] as const;
+const displayOptions = [{ value: "used", label: "Used" }, { value: "left", label: "Left" }] as const;
 
 /** Gateway-wide usage rings: on/off, and whether rings and bars show the share used or left. */
 function UsageLimitsSetting() {
   const [setting, setSetting] = createSignal<ModelQuotaSettings>();
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal(false);
-  const displayButtons: HTMLButtonElement[] = [];
   // A change made while a save is in flight is sent once it finishes, not dropped.
   let queued: { enabled?: boolean; display?: QuotaDisplay } | undefined;
   // What the gateway last confirmed; a failed save rolls back to this, not to the optimistic state.
@@ -57,60 +61,26 @@ function UsageLimitsSetting() {
     if (next) await save(next);
   }
 
-  function moveDisplaySelection(event: KeyboardEvent, index: number) {
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-    event.preventDefault();
-    const next = 1 - index;
-    void save({ display: displayOptions[next].display });
-    displayButtons[next]?.focus();
-  }
+  const quotaHref = () => capabilities.multiUser ? adminHref("quota") : `${settingsHome}/quota`;
 
   return (
     <Show when={setting()}>
       {(current) => (
-        <>
-          <div class="account-settings-row">
-            <div>
-              <strong id="usage-limits-label">Usage limits</strong>
-              <p id="usage-limits-description">Show subscription usage rings in the sidebar for signed-in providers and CLIs.</p>
-              <Show when={error()}><p class="account-settings-error" role="alert">Could not save. Try again.</p></Show>
-            </div>
-            <button
-              class="account-settings-switch"
-              type="button"
-              role="switch"
-              aria-labelledby="usage-limits-label"
-              aria-describedby="usage-limits-description"
-              aria-checked={current().pollingEnabled}
-              aria-busy={saving()}
-              disabled={saving()}
-              onClick={() => void save({ enabled: !current().pollingEnabled })}
-            >
-              <span aria-hidden="true" />
-            </button>
-          </div>
+        <SettingsSection title="Usage limits">
+          <Show when={error()}><Notice>Could not save. Try again.</Notice></Show>
+          <SettingRow inline label="Show usage rings"
+            help={<>Rings in the nav rail for each signed-in provider and CLI. Details on the <A href={quotaHref()}>Quota</A> page.</>}>
+            {(field) => <Switch label="Show usage rings" aria-describedby={field.describedBy} checked={current().pollingEnabled}
+              busy={saving()} onChange={(enabled) => void save({ enabled })} />}
+          </SettingRow>
           <Show when={current().pollingEnabled}>
-            <div class="account-settings-row account-settings-row--nested">
-              <div>
-                <strong id="usage-display-label">Show usage as</strong>
-                <p id="usage-display-description">Whether rings and bars fill with the share of each limit used, or the share left.</p>
-              </div>
-              <div class="account-detail-options" role="radiogroup" aria-labelledby="usage-display-label" aria-describedby="usage-display-description">
-                <For each={displayOptions}>{({ display, label }, index) => (
-                  <button
-                    ref={(button) => { displayButtons[index()] = button; }}
-                    type="button"
-                    role="radio"
-                    aria-checked={current().display === display}
-                    tabIndex={current().display === display ? 0 : -1}
-                    onClick={() => { if (current().display !== display) void save({ display }); }}
-                    onKeyDown={(event) => moveDisplaySelection(event, index())}
-                  >{label}</button>
-                )}</For>
-              </div>
-            </div>
+            <SettingRow nested label="Show usage as"
+              help="The share of each limit you used, or the share you have left. Applies to the rings and the Quota page.">
+              {(field) => <SegmentedControl label="Show usage as" aria-describedby={field.describedBy} options={displayOptions}
+                value={current().display} onChange={(display) => void save({ display })} />}
+            </SettingRow>
           </Show>
-        </>
+        </SettingsSection>
       )}
     </Show>
   );
@@ -119,15 +89,10 @@ function UsageLimitsSetting() {
 export function AccountSettings() {
   const [mode, { mutate, refetch }] = createResource(getDurableMode);
   const [saving, setSaving] = createSignal(false);
-  const detailButtons: HTMLButtonElement[] = [];
-
-  function moveDetailSelection(event: KeyboardEvent, index: number) {
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-    event.preventDefault();
-    const next = 1 - index;
-    setDetailLevel(detailOptions[next].level);
-    detailButtons[next]?.focus();
-  }
+  const directory = useGatewayDirectory(() => !capabilities.multiUser, gatewayLinksRevision);
+  const hasLinkedGateways = () => { const list = directory(); return list?.state === "ready" && list.names.length > 0; };
+  // The sections stay mounted under the skeleton, so the profile and quota reads start with the first read.
+  const firstRead = () => mode.state === "pending";
 
   async function toggle() {
     const previous = mode();
@@ -146,72 +111,41 @@ export function AccountSettings() {
   }
 
   return (
-    <main class="account-page account-settings">
-      <style>{`#durable-mode-sync-status { overflow-wrap: anywhere; }`}</style>
-      <header class="account-page-header">
-        <h1>General</h1>
-      </header>
-      <div class="account-settings-list">
+    <SettingsPage title="General">
+      <Show when={firstRead()}><Skeleton rows={4} /></Show>
+      <div hidden={firstRead()}>
         <Show when={capabilitiesReady() && !capabilities.multiUser}><LocalProfileSettings /></Show>
-        <Switch>
-          <Match when={mode.loading}><p role="status">Loading settings…</p></Match>
-          <Match when={mode.error}>
-            <p role="alert">Could not load account settings.</p>
-            <Button onClick={() => void refetch()}>Retry</Button>
-          </Match>
-          <Match when={mode()}>
-            {(setting) => (
-              <div class="account-settings-row">
-                <div>
-                  <strong id="durable-mode-label">Natural conversations</strong>
-                  <p id="durable-mode-description">Use one ongoing conversation per agent on this gateway and linked gateways. Context and memory are managed automatically by the platform.</p>
-                  <Show when={setting().unsynced?.length}>
-                    <p id="durable-mode-sync-status" role="status">Not updated on {setting().unsynced?.join(", ")}. Syncs on reconnect.</p>
-                  </Show>
-                </div>
-                <button
-                  class="account-settings-switch"
-                  type="button"
-                  role="switch"
-                  aria-labelledby="durable-mode-label"
-                  aria-describedby={setting().unsynced?.length
-                    ? "durable-mode-description durable-mode-sync-status"
-                    : "durable-mode-description"}
-                  aria-checked={setting().enabled}
-                  aria-busy={saving()}
-                  disabled={saving()}
-                  onClick={() => void toggle()}
-                >
-                  <span aria-hidden="true" />
-                </button>
-              </div>
-            )}
-          </Match>
-        </Switch>
-        <Show when={canUseFullView()}>
-          <div class="account-settings-row">
-            <div>
-              <strong id="conversation-detail-label">Conversation detail</strong>
-              <p id="conversation-detail-description">How much of an agent's work shows in chat. Simple folds tool calls into one line under the reply. Full shows every tool call and its result.</p>
-            </div>
-            <div class="account-detail-options" role="radiogroup" aria-labelledby="conversation-detail-label" aria-describedby="conversation-detail-description">
-              <For each={detailOptions}>{({ level, label }, index) => (
-                <button
-                  ref={(button) => { detailButtons[index()] = button; }}
-                  type="button"
-                  role="radio"
-                  aria-checked={detailLevel() === level}
-                  tabIndex={detailLevel() === level ? 0 : -1}
-                  onClick={() => setDetailLevel(level)}
-                  onKeyDown={(event) => moveDetailSelection(event, index())}
-                >{label}</button>
-              )}</For>
-            </div>
-          </div>
-        </Show>
+        <SettingsSection title="Chat">
+          <Choose>
+            <Match when={mode.error}>
+              <Notice onAction={() => void refetch()}>Couldn’t load your account settings.</Notice>
+            </Match>
+            <Match when={!mode.loading && mode()}>
+              {(setting) => (
+                <SettingRow inline label="Natural conversations"
+                  help={<>
+                    One ongoing conversation per agent{hasLinkedGateways() ? ", here and on linked gateways" : ""}. {configuredPlatformName()} manages context and memory for you.
+                    <Show when={setting().unsynced?.length}>
+                      <span class="setting-row-note" id="durable-mode-sync-status" role="status">Not updated on {setting().unsynced?.join(", ")}. Syncs on reconnect.</span>
+                    </Show>
+                  </>}>
+                  {(field) => <Switch label="Natural conversations" checked={setting().enabled} busy={saving()}
+                    aria-describedby={field.describedBy} onChange={() => void toggle()} />}
+                </SettingRow>
+              )}
+            </Match>
+          </Choose>
+          <Show when={canUseFullView()}>
+            <SettingRow label="Conversation detail"
+              help="Simple folds an agent’s tool calls into one line under its reply. Full shows every call and its result.">
+              {(field) => <SegmentedControl label="Conversation detail" aria-describedby={field.describedBy} options={detailOptions}
+                value={detailLevel()} onChange={setDetailLevel} />}
+            </SettingRow>
+          </Show>
+        </SettingsSection>
         <UsageLimitsSetting />
+        <Show when={!mode.loading && !mode.error && mode()?.enabled}><ArchivedRooms /></Show>
       </div>
-      <Show when={!mode.loading && !mode.error && mode()?.enabled}><ArchivedRooms /></Show>
-    </main>
+    </SettingsPage>
   );
 }

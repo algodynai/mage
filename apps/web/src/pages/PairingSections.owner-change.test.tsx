@@ -13,11 +13,11 @@ const surface = (user: string): Row => ({ id: `link-${user}`, surface: "threadit
 
 const sections = [
   {
-    name: "Slack", button: "Unpair", listPath: "/slack/pairings", deletePath: "/slack/pairings/T1/", key: "pairings", row: slack, label: (user: string) => `Slack user ${user}`,
+    name: "Slack", button: "Unpair", listPath: "/slack/pairings", deletePath: "/slack/pairings/T1/", key: "pairings", row: slack, label: (user: string) => user,
     mount: (owner: () => string | undefined) => <SlackPairingsSection gateway="ams" ownerId={owner} onAvailable={() => undefined} />,
   },
   {
-    name: "Threadit and Mattermost", button: "Unpair", listPath: "/surface-links", deletePath: "/surface-links/link-", key: "links", row: surface, label: (user: string) => `Threadit @${user}`,
+    name: "Threadit and Mattermost", button: "Unpair", listPath: "/surface-links", deletePath: "/surface-links/link-", key: "links", row: surface, label: (user: string) => `@${user}`,
     mount: (owner: () => string | undefined) => <SurfaceLinksSection gateway="ams" ownerId={owner} onAvailable={() => undefined} />,
   },
 ];

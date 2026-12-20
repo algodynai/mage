@@ -1,4 +1,5 @@
 import { Icon } from "./ui/Icon";
+import "../pages/AccountSettingsSwitch.css";
 import { For, Index, Show, createResource, createSignal, createUniqueId } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import type { ManagementMode } from "../api/agent-management";

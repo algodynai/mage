@@ -1,8 +1,12 @@
-import { Icon } from "../components/ui/Icon";
 import { For, Show, type Accessor } from "solid-js";
 import { fetchSlackPairings, isSlackPairingUnavailable, unpairSlackAccount, type SlackPairing } from "../api/connections";
 import type { GatewayName } from "../api/gateway";
-import { createOwnerRows } from "./owner-rows";
+import slackLogo from "../assets/surfaces/slack.svg";
+import { ListRow, ListRows } from "../components/settings";
+import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
+import { shortDate } from "../lib/short-date";
+import { createOwnerRows, type PairingGroup } from "./owner-rows";
 
 /**
  * The Slack section of the Pairings page. It lists the Slack accounts that the owner linked, on one gateway.
@@ -14,9 +18,10 @@ export function SlackPairingsSection(props: {
   ownerId: Accessor<string | undefined>;
   onAvailable: (available: boolean) => void;
   onRows?: (count: number | undefined) => void;
+  group?: PairingGroup;
 }) {
   const gateway = props.gateway;
-  const { rows: pairings, loading, error, pending, unavailable, unknown, retry, remove } = createOwnerRows<SlackPairing>({
+  const { rows: pairings, removeError, pending, locked, unavailable, unknown, loading, retry, remove } = createOwnerRows<SlackPairing>({
     ownerId: props.ownerId,
     uncertainRemove: gateway !== undefined,
     list: () => fetchSlackPairings(gateway),
@@ -26,29 +31,24 @@ export function SlackPairingsSection(props: {
     onRows: props.onRows,
     loadFailure: "Failed to load Slack pairings",
     removeFailure: "Failed to remove Slack pairing",
+    group: props.group,
   });
 
   return (
     <Show when={!unavailable()}>
-      <section class="pairing-section" aria-label="Slack pairings">
-        <Show when={loading()}><p role="status">Loading…</p></Show>
-        <Show when={error()}>{(message) => <p role="alert" class="account-connections-error">{message()}</p>}</Show>
-        <Show when={unknown() && !loading()}><p role="alert" class="account-connections-error">The list could not be read after the error. <button type="button" onClick={() => void retry()}>Retry</button></p></Show>
-        <ul class="account-pairing-list">
+      <section aria-label="Slack pairings">
+        <Show when={removeError()}>{(message) => <Notice>{message()}</Notice>}</Show>
+        <Show when={unknown() && !loading()}><Notice onAction={() => void retry()}>The list could not be read after the error.</Notice></Show>
+        <ListRows>
           <For each={pairings()}>{(pairing) => {
             const key = `${pairing.workspaceId}:${pairing.slackUserId}`;
-            return <li class="account-pairing">
-              <span class="account-pairing-channel" aria-hidden="true"><Icon name="hash" /></span>
-              <div>
-                <strong>Slack user {pairing.slackUserId}</strong>
-                <span>Workspace {pairing.workspaceId} · Paired {new Date(pairing.pairedAt).toLocaleDateString()}</span>
-              </div>
-              <button type="button" disabled={pending() !== undefined || unknown()} onClick={() => void remove(pairing, key)}>
+            return <ListRow logo={slackLogo} name="Slack" version={pairing.slackUserId}
+              meta={`Workspace ${pairing.workspaceId} · Paired ${shortDate(pairing.pairedAt)}`}
+              actions={<Button size="sm" disabled={locked()} onClick={() => void remove(pairing, key)}>
                 {pending() === key ? "Removing…" : "Unpair"}
-              </button>
-            </li>;
+              </Button>} />;
           }}</For>
-        </ul>
+        </ListRows>
       </section>
     </Show>
   );

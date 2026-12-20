@@ -42,7 +42,7 @@ function createTeamGateway(name: GatewayName, active: Accessor<boolean>) {
   const failed = () => capabilityFailed() || Boolean(current() && !current()?.teams);
   return {
     name,
-    label: name ?? "This computer",
+    label: name ?? "This gateway",
     user: () => info()?.user,
     loading: () => remote.loading || result.loading,
     multiUser: () => info()?.multiUser === true,

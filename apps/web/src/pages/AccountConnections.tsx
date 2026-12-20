@@ -1,15 +1,17 @@
-import { Icon } from "../components/ui/Icon";
 import { createSignal, For, Show } from "solid-js";
 import { useSession } from "../auth/client";
 import { SlackPairingsSection } from "./SlackPairingsSection";
 import { SurfaceLinksSection } from "./SurfaceLinksSection";
+import { createPairingGroup } from "./owner-rows";
 import { gatewayLinksRevision } from "../api/relay-link";
+import { ListGroupLabel, SettingsPage } from "../components/settings";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Notice } from "../components/ui/Notice";
+import { Skeleton } from "../components/ui/Skeleton";
 import { capabilities, configuredPlatformName } from "../lib/capabilities";
 import { retryGatewayDiscovery, useGatewayDirectory } from "../lib/gateway-choice";
 import { useRequester } from "../lib/requester";
 import type { GatewayName } from "../api/gateway";
-import "./AccountPage.css";
-import "./PageEmpty.css";
 
 /**
  * Pairings of your account. Direct multi-user: one list on this gateway. On a single-user computer (this computer holds
@@ -20,31 +22,23 @@ export function AccountConnections() {
   const directory = useGatewayDirectory(() => !capabilities.multiUser, gatewayLinksRevision);
   const names = () => { const list = directory(); return list?.state === "ready" ? list.names : []; };
   return (
-    <>
-      <main class="account-page account-connections">
-        <style>{ACCOUNT_CONNECTIONS_STYLES}</style>
-        <header class="account-page-header">
-          <h1>Pairings</h1>
-          <p>Chat accounts linked to your {configuredPlatformName()} account, so agents know it's you.</p>
-        </header>
-        <Show when={!capabilities.multiUser} fallback={<PairingsView />}>
-          <Show when={directory()} fallback={<p role="status">Loading linked gateways…</p>}>
-            {(result) => <Show when={result().state !== "failed"} fallback={
-              <p role="alert" class="account-connections-error">
-                Could not read the linked gateways. <button type="button" onClick={retryGatewayDiscovery}>Retry</button>
-              </p>
-            }>
-              <For each={names()} fallback={<PairingsView />}>{(name) =>
-                <section class="pairing-gateway-group" aria-label={name}>
-                  <h2 class="pairing-gateway"><Icon name="server" aria-hidden="true" />{name}</h2>
-                  <PairingsView gateway={name} />
-                </section>
-              }</For>
-            </Show>}
-          </Show>
+    <SettingsPage title="Pairings"
+      lead={`Chat accounts linked to your ${configuredPlatformName()} account, so agents know it’s you when you write in Slack or Mattermost.`}>
+      <Show when={!capabilities.multiUser} fallback={<PairingsView />}>
+        <Show when={directory()} fallback={<p class="settings-note" role="status">Loading linked gateways…</p>}>
+          {(result) => <Show when={result().state !== "failed"} fallback={
+            <Notice onAction={retryGatewayDiscovery}>Could not read the linked gateways.</Notice>
+          }>
+            <For each={names()} fallback={<PairingsView />}>{(name) =>
+              <section class="settings-group" aria-label={name}>
+                <ListGroupLabel icon="server">{name}</ListGroupLabel>
+                <PairingsView gateway={name} />
+              </section>
+            }</For>
+          </Show>}
         </Show>
-      </main>
-    </>
+      </Show>
+    </SettingsPage>
   );
 }
 
@@ -58,6 +52,8 @@ function PairingsView(props: { gateway?: GatewayName }) {
   const session = useSession();
   const requester = useRequester(() => gateway, gatewayLinksRevision);
   const ownerId = () => (gateway === undefined ? session().data?.user?.id : requester().user?.id);
+  // The sections report into one group: a removal in any of them locks all, and one Retry reads the lists that failed.
+  const group = createPairingGroup();
   // Sections that said "not available". When all of them said it, the page has nothing to list.
   const [hidden, setHidden] = createSignal<number[]>([]);
   const markAvailable = (index: number, available: boolean) =>
@@ -79,54 +75,30 @@ function PairingsView(props: { gateway?: GatewayName }) {
 
   return (
     <>
-      <Show when={remoteFailure()}><p role="alert" class="account-connections-error">Could not read the account of the remote gateway. <button type="button" onClick={() => requester().retry()}>Retry</button></p></Show>
+      <Show when={remoteFailure()}><Notice onAction={() => requester().retry()}>Could not read the account of the remote gateway.</Notice></Show>
       <Show when={noSignIn()}>
-        <div class="page-empty" role="status">
-          <Icon name="users-round" aria-hidden="true" />
-          <strong>No pairings on this gateway</strong>
-          <span>
+        <div role="status">
+          <EmptyState icon="users-round" title="No pairings on this gateway">
             {gateway === undefined ? "This computer" : "This gateway"} has no multi-user sign-in.
-          </span>
+          </EmptyState>
         </div>
       </Show>
-      <Show when={gateway === undefined && !ownerId() && !noSignIn() && !session().isPending}><p role="status">Sign in to manage pairings.</p></Show>
-      <Show when={ownerId() && (allHidden() || allEmpty())}>
-        <p class="pairing-empty" role="status">No pairings on {gateway ?? "this gateway"}.</p>
-      </Show>
+      <Show when={gateway === undefined && !ownerId() && !noSignIn() && !session().isPending}><p class="settings-note" role="status">Sign in to manage pairings.</p></Show>
       <Show when={ownerId()}>
-        <div class="pairing-list">
-          <For each={PAIRING_SECTIONS}>{(Section, index) => (
-            <Section gateway={gateway} ownerId={ownerId} onAvailable={(available) => markAvailable(index(), available)}
-              onRows={(count) => markRows(index(), count)} />
-          )}</For>
-        </div>
+        <Show when={group.loadFailure()}>{(retry) =>
+          <Notice onAction={retry()}>Couldn’t load your pairings from {gateway ?? "this gateway"}.</Notice>
+        }</Show>
+        <Show when={group.reading()}><Skeleton rows={3} /></Show>
+        <Show when={allHidden() || allEmpty()}>
+          <EmptyState icon="handshake" title="No paired accounts">
+            Send <code>!pair</code> to any agent in Slack or Mattermost, then follow its link to sign in here.
+          </EmptyState>
+        </Show>
+        <For each={PAIRING_SECTIONS}>{(Section, index) => (
+          <Section gateway={gateway} ownerId={ownerId} group={group} onAvailable={(available) => markAvailable(index(), available)}
+            onRows={(count) => markRows(index(), count)} />
+        )}</For>
       </Show>
     </>
   );
 }
-
-const ACCOUNT_CONNECTIONS_STYLES = `
-  .account-connections p { margin: 0 0 22px; color: var(--ink-muted); font-size: 14px; }
-  .account-connections .account-page-header p { margin: 6px 0 0; }
-  .pairing-gateway { display: flex; align-items: center; gap: 8px; margin: 28px 0 8px; color: var(--ink); font-size: 15px; font-weight: 600; }
-  .pairing-gateway .lucide { color: var(--ink-faint); width: 12px; height: 12px; }
-  .pairing-gateway-group:first-of-type .pairing-gateway { margin-top: 0; }
-  .pairing-list:has(.account-pairing) { border-top: 1px solid var(--line-control); }
-  .account-pairing-list { margin: 0; padding: 0; list-style: none; }
-  .account-pairing { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line-control); }
-  .account-pairing > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .account-pairing strong, .account-pairing span { display: block; }
-  .account-pairing strong { color: var(--ink); font-size: 14.5px; font-weight: 600; }
-  .account-pairing > div span { margin-top: 2px; color: var(--ink-muted); font-size: 13px; }
-  .account-pairing .account-pairing-channel { display: grid; flex: none; place-items: center; width: 32px; height: 32px; margin: 0; border-radius: 8px; background: var(--hover); color: var(--ink-muted); font-size: 14px; }
-  .account-pairing button { flex: none; min-height: 32px; border: 1px solid var(--line-control); border-radius: 7px; padding: 0 12px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
-  .account-pairing button:hover:not(:disabled) { background: var(--hover); }
-  .account-pairing button:disabled { opacity: .55; cursor: default; }
-  .account-pairing button:focus-visible { outline: 2px solid var(--ink-muted); outline-offset: 1px; }
-  .account-connections .pairing-empty { margin: 0; padding: 14px 0; border-top: 1px solid var(--line-control); border-bottom: 1px solid var(--line-control); color: var(--ink-faint); font-size: 13.5px; }
-  .pairing-section p { margin: 0; padding: 14px 0; font-size: 13.5px; }
-  .account-connections-error { color: var(--danger) !important; }
-  @media (max-width: 768px) {
-    .account-pairing button { min-height: 44px; }
-  }
-`;

@@ -9,6 +9,16 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+## v0.31.2 — Silent Durable channel replies
+
+_Released 2026-12-20._
+
+Durable channel deliveries now stay silent when an agent replies with `NO_REPLY`.
+
+### Fixed
+
+- Durable channel outbox drops `NO_REPLY` before formatting a turn plan or attempting delivery, keeping acknowledgements silent on Slack, Mattermost, and Discord.
+
 ## v0.31.1 — Slack access and chat recovery
 
 _Released 2026-12-18._

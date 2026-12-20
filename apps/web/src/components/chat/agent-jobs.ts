@@ -18,9 +18,27 @@ export function formatNextRun(at: number) {
   return `${weekday.format(at)} ${rest}`;
 }
 
+const longWeekday = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+
+export function formatNextRunSentenceTime(at: number) {
+  const date = at - Date.now() <= 6 * 86_400_000 ? longWeekday.format(at) : `${day.format(at)} ${month.format(at)}`;
+  return `${date} at ${time.format(at)}`;
+}
+
 export function formatRunStart(start: string) {
   const at = Date.parse(start);
   return `${weekday.format(at)} ${day.format(at)} ${month.format(at)}, ${time.format(at)}`;
+}
+
+export const runStatuses = { ok: "Done", error: "Failed", interrupted: "Interrupted", running: "Running" };
+
+export function canRunJob(job: Pick<ScheduleJob, "ownerUserId">, requester: Pick<Requester, "ready" | "unknown" | "multiUser" | "user">) {
+  return isSingleUser(requester) || !job.ownerUserId || job.ownerUserId === requester.user?.id;
+}
+
+export function runNowError(jobName: string, error: unknown) {
+  if (error instanceof ScheduleAlreadyRunningError) return `${jobName} is already running.`;
+  return error instanceof Error ? error.message : "Failed to start the job.";
 }
 
 type JobRuns = { key: string; latest: ScheduleRun[]; lastFinished?: ScheduleRun };
@@ -203,8 +221,7 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
   });
   onCleanup(() => { actionGeneration++; });
   const canCreate = () => !!target();
-  const canRun = (job: ScheduleJob) => canCreate() &&
-    (isSingleUser(requester()) || !job.ownerUserId || job.ownerUserId === requester().user?.id);
+  const canRun = (job: ScheduleJob) => canCreate() && canRunJob(job, requester());
   const isRunning = (job: ScheduleJob) => job.state?.runningForMs !== undefined || runs(job.id)?.[0]?.status === "running";
   async function runNow(job: ScheduleJob) {
     const scope = target();
@@ -221,7 +238,7 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
     } catch (error) {
       if (!live()) return;
       const conflict = error instanceof ScheduleAlreadyRunningError;
-      actions.setError(conflict ? `${job.name} is already running.` : error instanceof Error ? error.message : "Failed to start the job.");
+      actions.setError(runNowError(job.name, error));
       if (conflict || (error instanceof Error && "status" in error && error.status === 403)) await refreshList();
     } finally {
       if (live()) setStarting(job.id, false);

@@ -18,7 +18,7 @@ import { DurableAgentList, type SidebarMenuProps } from "./DurableAgentList";
 import { capabilities } from "../lib/capabilities";
 import { openConnectPrompt } from "./connect-prompt-state";
 import { EMPTY_TOP_EXTENSIONS, fetchTopExtensions } from "../api/top-extensions";
-import { chatRouteSession, mainChatReadingAgentId, stripBase } from "../lib/path";
+import { chatRouteSession, mainChatReadingAgentId, runRouteAgentId, stripBase } from "../lib/path";
 import {
   deleteAgentSession,
   fetchAgentSessions,
@@ -549,7 +549,7 @@ export function AgentSidebar(props: AgentSidebarProps) {
             </div>
           </section>
           }>
-            <DurableAgentList selectedId={selectedChat().agentId} selectedPath={selectedPath()} visible={!props.collapsed()}
+            <DurableAgentList selectedId={selectedChat().agentId ?? runRouteAgentId(selectedLocation().pathname)} selectedPath={selectedPath()} visible={!props.collapsed()}
               readingId={readingId()}
               now={currentTime()} relativeTime={relativeTime} Menu={SidebarMenu} dismissMenu={closeMenu}
               onSelect={props.onSelect} announceFinish={(text) => setFinishedAnnouncement({ text })} />

@@ -1,17 +1,26 @@
 import { A, useParams } from "@solidjs/router";
-import { createMemo, createResource, For, onCleanup, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import type { ScheduleRun } from "@mage/shared/types";
-import { fetchScheduleRuns } from "../api/schedules";
+import { fetchScheduleRuns, fetchSchedules, runScheduleNow, type ScheduleJob } from "../api/schedules";
 import { decodeRouteParam } from "../lib/path";
 import { useAgentTarget } from "../lib/agent-target";
 import { PageVisit } from "../lib/page-visit";
+import { describeSchedule, elapsedTime } from "../lib/schedule-format";
 
-function duration(run: ScheduleRun): string {
-  const seconds = Math.max(0, Math.floor(((run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt)) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
+import { canRunJob, formatNextRunSentenceTime, formatRunStart, runNowError, runStatuses } from "../components/chat/agent-jobs";
+import { Icon } from "../components/ui/Icon";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Notice } from "../components/ui/Notice";
+import { Skeleton } from "../components/ui/Skeleton";
+import { PageToolbar } from "../components/PageToolbar";
+import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import { Tooltip } from "../components/ui/Tooltip";
+import { fetchAgents } from "../api/agents";
+import { Button } from "../components/ui/Button";
+import { useRequester, type Requester } from "../lib/requester";
+import "../components/chat/styles/chat-header.css";
+import "./ScheduleRuns.css";
 
-const STATUS_LABELS = { running: "Running", ok: "OK", error: "Error", interrupted: "Interrupted" };
 
 export function ScheduleRuns() {
   const routeParams = useParams<{ agentId: string; jobId: string }>();
@@ -22,107 +31,252 @@ export function ScheduleRuns() {
   };
   const { target, retry } = useAgentTarget(() => params.agentId);
   const gateway = () => { const current = target(); return current.state === "ready" ? current.gateway : undefined; };
+  const [jobs] = createResource(
+    () => target().state === "ready" && { agentId: params.agentId, jobId: params.jobId, gateway: gateway() },
+    ({ agentId, gateway }) => fetchSchedules(agentId, gateway).catch(() => []),
+  );
+  const job = () => jobs.state === "ready" ? jobs.latest?.find((job) => job.id === params.jobId) : undefined;
+  const title = () => job()?.name ?? (jobs.loading ? "" : params.jobId);
+  const schedule = () => {
+    const current = job();
+    if (!current) return;
+    const tz = current.schedule.tz;
+    return describeSchedule(current.schedule)
+      + (tz && tz !== Intl.DateTimeFormat().resolvedOptions().timeZone ? ` (${tz})` : "")
+      + (current.payload.script ? " · runs a check script first" : "");
+  };
+  const requester = useRequester(gateway);
+  const ready = () => target().state === "ready";
+  const [agents, { refetch: refetchAgents }] = createResource(() => fetchAgents().catch(() => []));
+  const agent = () => agents.state === "ready" ? agents.latest?.find((item) => item.id === params.agentId) : undefined;
+  const agentName = () => agent()?.name ?? params.agentId;
+  const chatHref = () => `/chat/${encodeURIComponent(params.agentId)}`;
+  const header = (actions?: JSX.Element) => <RunHistoryHeader
+    agentName={agentName()} agentHref={chatHref()} sectionLabel="Jobs" sectionHref={chatHref()}
+    title={title()} lead={schedule()} actions={actions}
+  />;
+
   return (
-    <main class="schedule-runs">
-      <style>{STYLES}</style>
-      <A href={`/agents/${encodeURIComponent(params.agentId)}/edit`}>Back to agent</A>
-      <h1>Run history</h1>
-      <p class="schedule-runs-job">Job: {params.jobId}</p>
-      <Show when={target().state === "missing"}>
-        <p role="alert">This agent is unavailable. Check that its gateway is online. <button type="button" onClick={retry}>Retry</button></p>
-      </Show>
-      <Show when={target().state === "loading"}><p role="status">Loading run history…</p></Show>
-      <PageVisit
-        gateway={gateway}
-        identity={() => [params.agentId, params.jobId]}
-        resolved={() => target().state === "ready"}
-        pending="Loading run history…"
-        failure="Could not read what the gateway of this agent offers."
-      >
-        {(visit) => (
-          <Show when={visit.requester().isExtensionEnabled("scheduler") && visit.requester().enableCronMonitoring} fallback={<p>Run history is unavailable.</p>}>
-            <RunHistory agentId={params.agentId} jobId={params.jobId} gateway={visit.gateway} />
-          </Show>
-        )}
-      </PageVisit>
+    <main class="schedule-runs-page">
+      <div class="schedule-runs">
+        <PageToolbar>
+          <div class="chat-toolbar">
+            <Tooltip label="Back">
+              <A href={chatHref()} class="chat-toolbar-button" aria-label="Back"><Icon name="arrow-left" /></A>
+            </Tooltip>
+            <div class="agent-info">
+              <Show when={agent()}>{(current) =>
+                <div class="agent-avatar-wrap"><div class="agent-avatar">
+                  <AgentAvatarFill avatar={current().avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji" />
+                </div></div>
+              }</Show>
+              <div class="agent-info-text">
+                <span class="agent-name">{agentName()}</span>
+                <Show when={agent()?.role?.trim() || agent()?.description}>{(role) =>
+                  <span class="agent-description-inline">{role()}</span>
+                }</Show>
+              </div>
+            </div>
+          </div>
+        </PageToolbar>
+        <Show when={!ready() || (gateway() !== undefined && !requester().ready) || requester().unknown}>{header()}</Show>
+        <Show when={target().state === "missing"}>
+          <Notice icon="circle-alert" actionIcon={false} onAction={() => { retry(); void refetchAgents(); }}>
+            This agent is unavailable. Check that its gateway is online.
+          </Notice>
+        </Show>
+        <Show when={target().state === "loading"}><Skeleton rows={4} barsPerRow={3} label="Loading run history" /></Show>
+        <PageVisit
+          gateway={gateway}
+          requester={requester}
+          identity={() => [params.agentId, params.jobId]}
+          resolved={ready}
+          pending="Loading run history…"
+          failure="Could not read what the gateway of this agent offers."
+        >
+          {(visit) => {
+            const scheduler = () => visit.requester().isExtensionEnabled("scheduler");
+            return <Show when={scheduler() && visit.requester().enableCronMonitoring} fallback={<>
+              {header()}
+              <Show when={scheduler()} fallback={<EmptyState icon="history" title="Run history is unavailable." />}>
+                <EmptyState icon="history" title="Run history is off">
+                  This gateway doesn’t keep job runs. {visit.requester().multiUser ? "The gateway admin" : "You"} can turn it on with <code>enableCronMonitoring</code> in the gateway config.
+                </EmptyState>
+              </Show>
+            </>}>
+              <RunHistory agentId={params.agentId} jobId={params.jobId} gateway={visit.gateway} jobTitle={title()} header={header} job={job()} requester={visit.requester()} />
+            </Show>;
+          }}
+        </PageVisit>
+      </div>
     </main>
   );
 }
 
-function RunHistory(props: { agentId: string; jobId: string; gateway?: string }) {
+function RunHistoryHeader(props: {
+  agentName: string;
+  agentHref: string;
+  sectionLabel: string;
+  sectionHref: string;
+  title: string;
+  lead?: string;
+  actions?: JSX.Element;
+}) {
+  return <header class="schedule-runs-header">
+    <nav aria-label="Breadcrumb">
+      <A href={props.agentHref}>{props.agentName}</A>
+      <Icon name="chevron-right" aria-hidden="true" />
+      <Tooltip label={`Opens the ${props.sectionLabel} panel`}>
+        <A href={props.sectionHref}>{props.sectionLabel}</A>
+      </Tooltip>
+    </nav>
+    <div class="schedule-runs-heading">
+      <div>
+        <h1>{props.title}</h1>
+        <Show when={props.lead}><p>{props.lead}</p></Show>
+      </div>
+      {props.actions}
+    </div>
+  </header>;
+}
+
+function RunHistory(props: {
+  agentId: string;
+  jobId: string;
+  gateway?: string;
+  jobTitle: string;
+  job?: ScheduleJob;
+  requester: Requester;
+  header: (actions?: JSX.Element) => JSX.Element;
+}) {
+  type RunResults = { runs: ScheduleRun[]; error?: string };
+  let inFlight: Promise<RunResults> | undefined;
+  let active = true;
   const [result, { refetch }] = createResource(
     () => ({ agentId: props.agentId, jobId: props.jobId, gateway: props.gateway }),
-    async ({ agentId, jobId, gateway }, { value }): Promise<{ runs: ScheduleRun[]; error?: string }> => {
-      try {
-        return { runs: await fetchScheduleRuns(agentId, jobId, gateway), error: undefined };
-      } catch (cause) {
-        // This view belongs to one gateway, agent, and job, so an earlier answer is still its own.
-        return { runs: value?.runs ?? [], error: cause instanceof Error ? cause.message : "Failed to load run history." };
-      }
+    ({ agentId, jobId, gateway }, { value }): Promise<RunResults> => {
+      // Keep runs from this visit visible if a background refresh fails.
+      inFlight = fetchScheduleRuns(agentId, jobId, gateway)
+        .then((runs): RunResults => ({ runs }))
+        .catch((cause): RunResults => ({
+          runs: value?.runs ?? [],
+          error: cause instanceof Error ? cause.message : "Failed to load run history.",
+        }));
+      return inFlight;
     }
   );
   const poll = setInterval(() => { if (!result.loading) void refetch(); }, 2_000);
-  onCleanup(() => clearInterval(poll));
+  onCleanup(() => { active = false; clearInterval(poll); });
   // A new visit starts empty. Reading `latest` before the first answer would suspend the page instead.
   const latest = () => (result.state === "ready" || result.state === "refreshing" ? result.latest : undefined);
+  const now = createMemo(() => { latest(); return Date.now(); });
   const runs = createMemo(() => [...(latest()?.runs ?? [])].sort((a, b) =>
     Number(b.status === "running") - Number(a.status === "running") || Date.parse(b.startedAt) - Date.parse(a.startedAt)
   ));
 
+  const [starting, setStarting] = createSignal(false);
+  const [startError, setStartError] = createSignal<string>();
+  const canRun = () => !!props.job && canRunJob(props.job, props.requester);
+  const running = () => starting() || runs()[0]?.status === "running";
+  const loading = () => result.loading && !latest();
+  const nextRun = () => props.job?.enabled ? props.job.state?.nextRunAtMs : undefined;
+  const emptyBody = () => {
+    const next = nextRun();
+    return [
+      next === undefined ? "" : `${props.jobTitle} runs next on ${formatNextRunSentenceTime(next)}.`,
+      canRun() ? "Use Run now to try it first." : "",
+    ].filter(Boolean).join(" ");
+  };
+
+  async function runNow() {
+    const job = props.job;
+    if (!job || !canRun() || loading() || running()) return;
+    setStarting(true);
+    setStartError(undefined);
+    try {
+      await runScheduleNow(props.agentId, job.id, props.gateway);
+    } catch (error) {
+      if (active) setStartError(runNowError(job.name, error));
+    } finally {
+      // A poll that started before the POST may still return the old list.
+      if (result.loading) await inFlight;
+      if (active) {
+        await refetch();
+        if (active) setStarting(false);
+      }
+    }
+  }
+
   return (
     <>
-      <button class="schedule-runs-refresh" type="button" disabled={result.loading} onClick={() => void refetch()}>
-        {latest()?.error ? "Retry" : "Refresh"}
-      </button>
-      <Show when={result.loading && !latest()}><p role="status">Loading run history…</p></Show>
-      <Show when={latest()?.error}>{(error) => <p class="schedule-runs-error" role="alert">{error()}</p>}</Show>
-      <Show when={!result.loading && !latest()?.error && runs().length === 0}><p>No runs yet.</p></Show>
-      <ul class="schedule-run-list">
-        <For each={runs()}>{(run) => (
-          <li class="schedule-run" data-status={run.status}>
-            <A class="schedule-run-link" href={`/agents/${encodeURIComponent(props.agentId)}/schedules/${encodeURIComponent(props.jobId)}/runs/${encodeURIComponent(run.id)}`}>
-            <header>
-              <time dateTime={run.startedAt}>{new Date(run.startedAt).toLocaleString()}</time>
-              <span class="schedule-run-status">{STATUS_LABELS[run.status]}</span>
-            </header>
-            <dl>
-              <div><dt>Duration</dt><dd>{duration(run)}{run.status === "running" ? " (ongoing)" : ""}</dd></div>
-              <div><dt>Run kind</dt><dd>{run.runKind}</dd></div>
-              <Show when={run.exitCode !== undefined}><div><dt>Exit code</dt><dd>{run.exitCode}</dd></div></Show>
-            </dl>
-            <Show when={run.gateOutput !== undefined}><div class="schedule-run-detail"><strong>Gate output</strong><pre>{run.gateOutput}</pre></div></Show>
-            <Show when={run.error}><div class="schedule-run-detail schedule-runs-error"><strong>Error</strong><pre>{run.error}</pre></div></Show>
-            </A>
-          </li>
-        )}</For>
-      </ul>
+      {props.header(<Show when={canRun()}>
+        <div class="schedule-runs-action">
+          <Tooltip label={running() ? `${props.jobTitle} is running` : "Run now"}>
+            <span class="schedule-runs-action-trigger" tabindex={loading() || running() ? 0 : undefined}>
+              <Button icon="play" aria-label="Run now" disabled={loading() || running()} onClick={() => void runNow()}>
+                <span>Run now</span>
+              </Button>
+            </span>
+          </Tooltip>
+        </div>
+      </Show>)}
+      <Show when={startError()}>{(error) => <Notice icon="circle-alert">{error()}</Notice>}</Show>
+      <Show when={result.loading && !latest()}><Skeleton rows={4} barsPerRow={3} label="Loading run history" /></Show>
+      <Show when={latest()?.error}>{(error) =>
+        <Notice icon="circle-alert" actionIcon={false} actionLabel="Try again" onAction={() => { if (!result.loading) void refetch(); }}>
+          {runs().length ? "Couldn’t refresh the runs. These may be out of date." : error()}
+        </Notice>
+      }</Show>
+      <Show when={latest() && !latest()?.error && runs().length === 0}><EmptyState icon="history" title="No runs yet">{emptyBody()}</EmptyState></Show>
+      <Show when={runs().length}>
+        <div class="schedule-run-list" role="list">
+          <div class="schedule-run-columns" aria-hidden="true"><span>Started</span><span>Result</span><span>Time</span></div>
+          <For each={runs()}>{(run) => (
+            <RunHistoryRow
+              started={formatRunStart(run.startedAt)}
+              dateTime={run.startedAt}
+              status={run.status}
+              jobTitle={props.jobTitle}
+              text={run.status === "error" ? run.error?.split(/\r?\n/).find((line) => line.trim())
+                : run.status === "ok" && run.runKind === "silent_tick" ? "Skipped: nothing new" : undefined}
+              duration={elapsedTime((run.finishedAt ? Date.parse(run.finishedAt) : now()) - Date.parse(run.startedAt))}
+              href={`/agents/${encodeURIComponent(props.agentId)}/schedules/${encodeURIComponent(props.jobId)}/runs/${encodeURIComponent(run.id)}`}
+            />
+          )}</For>
+        </div>
+        <p class="schedule-run-count">All {runs().length} {runs().length === 1 ? "run" : "runs"}.</p>
+      </Show>
     </>
   );
 }
 
-const STYLES = `
-.schedule-runs { max-width: 860px; width: 100%; margin: 0 auto; padding: 32px 24px; box-sizing: border-box; color: var(--text-primary); }
-.schedule-runs > a { color: var(--primary); font-size: 13px; }
-.schedule-runs h1 { margin: 20px 0 6px; font-size: 22px; }
-.schedule-runs-job { margin: 0 0 18px; color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
-.schedule-runs-refresh { padding: 7px 12px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
-.schedule-runs-refresh:disabled { opacity: .55; cursor: progress; }
-.schedule-run-list { display: grid; gap: 12px; margin: 18px 0 0; padding: 0; list-style: none; }
-.schedule-run { padding: 16px; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-surface); font-size: 13px; }
-.schedule-run-link { display: block; color: inherit; text-decoration: none; }
-.schedule-run:has(.schedule-run-link:hover), .schedule-run:has(.schedule-run-link:focus-visible) { border-color: var(--primary); }
-.schedule-run header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.schedule-run-status { border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 600; color: var(--text-secondary); background: color-mix(in srgb, var(--text-secondary) 12%, transparent); }
-.schedule-run[data-status="running"] .schedule-run-status { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
-.schedule-run[data-status="error"] { border-color: var(--tone-error, #dc2626); }
-.schedule-run[data-status="error"] .schedule-run-status { color: var(--tone-error, #dc2626); background: color-mix(in srgb, var(--tone-error, #dc2626) 12%, transparent); }
-.schedule-run[data-status="interrupted"] { border-color: var(--tone-warning, #b7791f); }
-.schedule-run[data-status="interrupted"] .schedule-run-status { color: var(--tone-warning, #b7791f); background: color-mix(in srgb, var(--tone-warning, #b7791f) 12%, transparent); }
-.schedule-run dl { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 14px 0 0; }
-.schedule-run dt { margin-bottom: 3px; color: var(--text-secondary); font-size: 12px; }
-.schedule-run dd { margin: 0; }
-.schedule-run-detail { margin-top: 14px; }
-.schedule-run-detail strong { font-size: 12px; }
-.schedule-run-detail pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-.schedule-runs-error { color: var(--tone-error, #dc2626); }
-`;
+function RunHistoryRow(props: {
+  started: string;
+  dateTime: string;
+  status: ScheduleRun["status"];
+  jobTitle: string;
+  text?: string;
+  duration: string;
+  href?: string;
+}) {
+  const label = () => `${runStatuses[props.status]} run of ${props.jobTitle}, ${props.started}`;
+  const content = (): JSX.Element => <>
+    <time datetime={props.dateTime}>{props.started}</time>
+    <span class="schedule-run-result">
+      <span class="schedule-run-status">
+        <Show when={props.status !== "running"} fallback={<i aria-hidden="true" />}>
+          <Icon name={props.status === "ok" ? "check" : "circle-alert"} aria-hidden="true" />
+        </Show>
+        {runStatuses[props.status]}
+      </span>
+      <Show when={props.text}><span class="schedule-run-text">{props.text}</span></Show>
+    </span>
+    <span class="schedule-run-duration">{props.duration}</span>
+    <Show when={props.href}><Icon name="chevron-right" aria-hidden="true" /></Show>
+  </>;
+  return <Show when={props.href} fallback={
+    <div class="schedule-run" role="listitem" aria-label={label()} data-status={props.status}>{content()}</div>
+  }>{(href) =>
+    <A class="schedule-run" href={href()} role="listitem" aria-label={label()} data-status={props.status}>{content()}</A>
+  }</Show>;
+}

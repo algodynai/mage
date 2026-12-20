@@ -317,23 +317,38 @@ describe("webhook page route", () => {
   });
 });
 
+const doneRun = () => container.querySelector<HTMLAnchorElement>('a[role="listitem"][aria-label^="Done run of "]') ?? undefined;
+
 describe("schedule history of a remote agent", () => {
   const run = (id: string) => ({ id, jobId: "job-1", agentId: "assistant", startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:05.000Z", status: "ok", runKind: "scheduled" });
 
   it("reads the history through the relay and links each run to the qualified agent", async () => {
     gateways.on("GET", `${east}/api/schedules/assistant%40east/job-1/runs`, { json: { runs: [run("run-east")] } });
     mount("/agents/assistant%40east/schedules/job-1/runs");
-    await vi.waitFor(() => expect(link("OK")).toBeDefined());
-    expect(link("OK")?.getAttribute("href")).toBe("/agents/assistant%40east/schedules/job-1/runs/run-east");
-    expect(link("Back to agent")?.getAttribute("href")).toBe("/agents/assistant%40east/edit");
+    await vi.waitFor(() => expect(doneRun()).toBeDefined());
+    expect(doneRun()?.getAttribute("href")).toBe("/agents/assistant%40east/schedules/job-1/runs/run-east");
+    expect(link("East Assistant")?.getAttribute("href")).toBe("/chat/assistant%40east");
+    expect(link("Jobs")?.getAttribute("href")).toBe("/chat/assistant%40east");
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 
-  it("uses the schedule monitoring flag of the remote gateway, not the local flag", async () => {
+  it("retries an unavailable linked agent and restores its name with the run history", async () => {
+    let agents: { id: string; name: string; gateway: string }[] = [];
+    gateways.on("GET", "/api/agents", () => ({ json: agents }));
+    gateways.on("GET", `${east}/api/schedules/assistant%40east/job-1/runs`, { json: { runs: [run("run-east")] } });
+    mount("/agents/assistant%40east/schedules/job-1/runs");
+    await vi.waitFor(() => expect(text()).toContain("This agent is unavailable."));
+    agents = [{ id: "assistant@east", name: "East Assistant", gateway: "east" }];
+    button("Retry")!.click();
+    await vi.waitFor(() => expect(doneRun()?.getAttribute("href")).toContain("run-east"));
+    await vi.waitFor(() => expect(link("East Assistant")?.getAttribute("href")).toBe("/chat/assistant%40east"));
+  });
+
+  it("uses the scheduler capability of the remote gateway", async () => {
     // The local gateway has monitoring off. The east gateway has it on, and the west gateway has it off.
     mount("/agents/assistant%40west/schedules/job-1/runs");
     await vi.waitFor(() => expect(text()).toContain("Run history is unavailable."));
-    expect(gateways.log().filter((line) => line.includes("/schedules"))).toEqual([]);
+    expect(gateways.log().filter((line) => line.includes("/runs"))).toEqual([]);
   });
 
   it("keeps runs of the same job ID on two gateways apart and drops old rows after a gateway change", async () => {
@@ -341,9 +356,9 @@ describe("schedule history of a remote agent", () => {
     gateways.on("GET", `${east}/api/schedules/assistant%40east/job-1/runs`, { json: { runs: [run("run-east")] } });
     gateways.on("GET", "/api/schedules/assistant/job-1/runs", { json: { runs: [run("run-local")] } });
     mount("/agents/assistant/schedules/job-1/runs");
-    await vi.waitFor(() => expect(link("OK")?.getAttribute("href")).toContain("run-local"));
+    await vi.waitFor(() => expect(doneRun()?.getAttribute("href")).toContain("run-local"));
     go("/agents/assistant%40east/schedules/job-1/runs");
-    await vi.waitFor(() => expect(link("OK")?.getAttribute("href")).toContain("run-east"));
+    await vi.waitFor(() => expect(doneRun()?.getAttribute("href")).toContain("run-east"));
     expect(container.querySelectorAll("a[href*='run-local']")).toHaveLength(0);
   });
 
@@ -352,7 +367,7 @@ describe("schedule history of a remote agent", () => {
     gateways.on("GET", "/api/schedules/assistant/job-1/runs", { json: { runs: [run("run-local")] } });
     gateways.on("GET", `${east}/api/schedules/assistant%40east/job-1/runs`, { status: 502, json: { error: "gateway_offline" } });
     mount("/agents/assistant/schedules/job-1/runs");
-    await vi.waitFor(() => expect(link("OK")).toBeDefined());
+    await vi.waitFor(() => expect(doneRun()).toBeDefined());
     go("/agents/assistant%40east/schedules/job-1/runs");
     await vi.waitFor(() => expect(text()).toContain("Failed to load run history."));
     expect(container.querySelectorAll("a[href*='run-local']")).toHaveLength(0);
@@ -370,14 +385,14 @@ describe("schedule pages while the next visit loads", () => {
     gateways.on("GET", "/api/schedules/assistant/job-1/runs", { json: { runs: [run("run-one", "job-1")] } });
     gateways.on("GET", "/api/schedules/assistant/job-2/runs", () => new Promise((resolve) => { answerNext = () => resolve({ json: { runs: [run("run-two", "job-2")] } }); }));
     mount("/agents/assistant/schedules/job-1/runs");
-    await vi.waitFor(() => expect(link("OK")?.getAttribute("href")).toContain("run-one"));
+    await vi.waitFor(() => expect(doneRun()?.getAttribute("href")).toContain("run-one"));
     go("/agents/assistant/schedules/job-2/runs");
     await vi.waitFor(() => expect(answerNext).toBeDefined());
-    expect(text()).toContain("Job: job-2");
+    expect(container.querySelector("h1")?.textContent).toBe("job-2");
     expect(container.querySelectorAll("a[href*='run-one']")).toHaveLength(0);
-    expect(link("OK")).toBeUndefined();
+    expect(doneRun()).toBeUndefined();
     answerNext();
-    await vi.waitFor(() => expect(link("OK")?.getAttribute("href")).toContain("run-two"));
+    await vi.waitFor(() => expect(doneRun()?.getAttribute("href")).toContain("run-two"));
   });
 
   it("shows no transcript of the previous run under the next run while its trace is pending", async () => {
@@ -401,10 +416,10 @@ describe("schedule pages while the next visit loads", () => {
     mount("/agents/assistant%40east/schedules/job-1/runs");
     await vi.waitFor(() => expect(text()).toContain("Could not read what the gateway of this agent offers."));
     expect(text()).not.toContain("Run history is unavailable.");
-    expect(gateways.log().filter((line) => line.includes("/schedules"))).toEqual([]);
+    expect(gateways.log().filter((line) => line.includes("/runs"))).toEqual([]);
     capabilities = { status: 200, json: remoteCapabilities };
     button("Retry")!.click();
-    await vi.waitFor(() => expect(link("OK")?.getAttribute("href")).toContain("run-east"));
+    await vi.waitFor(() => expect(doneRun()?.getAttribute("href")).toContain("run-east"));
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 

@@ -7,8 +7,9 @@ import { dashboardGatewayValue, dashboardHref, dashboardScope, dashboardView, sc
 import { decodeRouteParam, stripBase } from "../lib/path";
 import { useSectionGateways } from "../lib/section-gateway";
 import { AgentAvatarFill } from "./AgentAvatarFill";
-import { dashboardViewHref, rowTargets } from "./DashboardListRow";
+import { dashboardViewHref } from "./DashboardListRow";
 import type { SectionSidebarProps } from "./SectionSidebars";
+import "./DashboardsSidebar.css";
 import { SidebarGatewayPicker, SidebarGroup, SidebarHeader, SidebarItem, SidebarNav, SidebarPickerSlot } from "./SidebarLayout";
 
 export function DashboardsSidebar(props: SectionSidebarProps) {
@@ -32,26 +33,26 @@ export function DashboardsSidebar(props: SectionSidebarProps) {
     : scopeForGateway(preferences.chosen("dashboards"));
   const view = () => onList() ? dashboardView(activeLocation().search) : undefined;
   const list = createMemo(() => state.read(scope()));
-  const pinned = createMemo(() => new Map(list().pinned.map((row) => [state.rowKey(row), row])));
+  const pinned = createMemo(() => new Map(list().sidebar.pinned.map((row) => [state.rowKey(row), row])));
 
   onMount(() => state.readGatewayNames());
-  return <SidebarNav label="Dashboards">
+  return <SidebarNav label="Dashboards" class="dashboards-sidebar">
     <SidebarHeader title="Dashboards" />
     <SidebarPickerSlot>
       <Show when={state.knownNames().length}>
         <SidebarGatewayPicker names={state.knownNames()} value={dashboardGatewayValue(scope())}
-          allGateways={{ localValue: THIS_COMPUTER_GATEWAY }} onChange={(value) => {
+          allGateways={{ localValue: THIS_COMPUTER_GATEWAY, label: "All computers", icon: "monitor" }} onChange={(value) => {
             navigate(dashboardHref(view() ?? "owned", scopeForGateway(value)));
             props.onSelect?.();
           }} />
       </Show>
     </SidebarPickerSlot>
     <SidebarGroup>
-      <SidebarItem href={dashboardHref("owned", scope())} current={view() === "owned"} count={list().complete ? list().owned.length : undefined}>
+      <SidebarItem icon="layout-dashboard" href={dashboardHref("owned", scope())} current={view() === "owned"} count={list().sidebar.owned}>
         Your dashboards
       </SidebarItem>
       <Show when={anyMultiUser()}>
-        <SidebarItem href={dashboardHref("shared", scope())} current={view() === "shared"} count={list().complete ? list().shared.length : undefined}>
+        <SidebarItem icon="users" href={dashboardHref("shared", scope())} current={view() === "shared"} count={list().sidebar.shared}>
           Shared with me
         </SidebarItem>
       </Show>
@@ -63,9 +64,7 @@ export function DashboardsSidebar(props: SectionSidebarProps) {
             const dashboard = () => row().dashboard;
             const gateway = () => row().gateway;
             const href = () => dashboardViewHref(dashboard().id, gateway());
-            const open = () => dashboard().params.length === 0 ? href() : undefined;
-            const chat = () => rowTargets(dashboard(), gateway()).chat;
-            return <SidebarItem href={open() || chat() || undefined} current={href() === currentDashboard()} avatar={
+            return <SidebarItem href={href()} current={href() === currentDashboard()} avatar={
               <span class="sidebar-item-avatar" aria-hidden="true">
                 <AgentAvatarFill agentId={dashboard().agentId} avatar={state.avatar(dashboard().agentId)} />
               </span>

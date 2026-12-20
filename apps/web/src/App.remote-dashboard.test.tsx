@@ -172,11 +172,9 @@ it("marks only the open linked dashboard current on a cold visit with a same-ID 
 it("follows list and pinned links in the same tab, and returns to the remembered list", async () => {
   history.replaceState({}, "", "/dashboards?gateway=_local");
   dispose = render(() => <App />, root);
-  const open = await waitFor(() => getByRole(root, "link", { name: "Open" }));
+  const open = await waitFor(() => getByRole(getByRole(root, "main"), "link", { name: "Local report" }));
   expect(open.getAttribute("href")).toBe(`/dashboards/${ID}`);
   expect(open.getAttribute("target")).toBeNull();
-  const rowTitle = getByRole(getByRole(root, "main"), "link", { name: /^Local report/ });
-  expect(rowTitle.getAttribute("href")).toBe(`/dashboards/${ID}`);
   fireEvent.click(open);
   await waitFor(() => expect(location.pathname).toBe(`/dashboards/${ID}`));
   const sidebar = within(getByRole(root, "navigation", { name: "Dashboards" }));
@@ -204,10 +202,9 @@ it("removes the current pinned shortcut when an unpin finishes after opening its
   });
   history.replaceState({}, "", "/dashboards?gateway=_local");
   dispose = render(() => <App />, root);
-  const more = await waitFor(() => getByRole(root, "button", { name: "More actions for Local report" }));
-  fireEvent.click(more);
-  fireEvent.click(getByRole(root, "menuitem", { name: "Unpin" }));
-  fireEvent.click(getByRole(root, "link", { name: "Open" }));
+  const unpin = await waitFor(() => getByRole(getByRole(root, "main"), "button", { name: "Unpin" }));
+  fireEvent.click(unpin);
+  fireEvent.click(getByRole(getByRole(root, "main"), "link", { name: "Local report" }));
   const sidebar = within(getByRole(root, "navigation", { name: "Dashboards" }));
   await waitFor(() => expect(sidebar.getByRole("link", { name: "Local report", current: "page" })).toBeTruthy());
   finishUnpin(Response.json({ ok: true, pinned: false }));

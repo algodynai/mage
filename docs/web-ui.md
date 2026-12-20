@@ -168,8 +168,8 @@ the chat row has at least 726 px for a split. Updates of the same dashboard relo
 its view; different dashboards keep separate views. Reload and old sessions replay
 saved views without automatically opening the panel. No apps origin is needed.
 
-The dashboard page, the **Dashboards** page rows, and the agent's **Dashboards**
-tab offer **Chat** only when you have access to the dashboard's agent. Creators
+The dashboard page, the agent's **Dashboards** tab and the **Dashboards** page
+rows (**Ask <Agent>**) offer the chat only when you have access to the dashboard's agent. Creators
 return to the conversation recorded at creation if it still exists; everyone
 else starts a fresh chat with that agent. Missing original conversations and
 older dashboards also start fresh chats. The dashboard opens in the panel,

@@ -9,7 +9,6 @@ import { useSectionGateways } from "../lib/section-gateway";
 import { SidebarChild, SidebarGatewayPicker, SidebarGroup, SidebarHeader, SidebarItem, SidebarNav, SidebarPickerSlot } from "./SidebarLayout";
 import type { SectionSidebarProps } from "./SectionSidebars";
 import { SkillAgentAvatar } from "./SkillAgentAvatar";
-import { createSkillAddMenu } from "./SkillAddMenu";
 
 export function SkillsSidebar(props: SectionSidebarProps) {
   const location = useLocation();
@@ -56,29 +55,31 @@ export function SkillsSidebar(props: SectionSidebarProps) {
     const category = detailId() ? { view: "yours" as const } : skillsCategory(query());
     navigate(skillsCategoryPath({ view: category.view }, name));
   };
-  const addMenu = createSkillAddMenu(() => {
+  const addMenu = () => {
     const visit = state.visit();
-    return props.isCurrentSection && !detailId() && visit?.gateway === gateway() ? visit?.add : undefined;
-  }, props.collapsed);
+    return props.isCurrentSection && !props.collapsed() && !detailId() && visit?.gateway === gateway() ? visit?.add : undefined;
+  };
   return <SidebarNav label="Skills">
     <SidebarHeader title="Skills" action={{
-      label: "Add skill", icon: "plus", disabled: addMenu.disabled(), busy: addMenu.busy(),
-      expanded: !!addMenu.anchor(), onClick: addMenu.toggle,
-    }}>{addMenu.menu()}</SidebarHeader>
+      label: "Add skill", icon: "plus", disabled: addMenu()?.disabled() ?? true, busy: addMenu()?.busy(),
+      expanded: addMenu()?.expanded("sidebar") ?? false, onClick: (event) => addMenu()?.toggle(event, "sidebar"),
+    }} />
     <SidebarPickerSlot>
       <SidebarGatewayPicker names={state.gatewayNames()} value={gateway()} onChange={chooseGateway} />
     </SidebarPickerSlot>
     <SidebarGroup>
-      <SidebarItem href={skillsCategoryPath({ view: "yours" }, gateway())} current={current()?.view === "yours"} count={list()?.mine.length}>Your skills</SidebarItem>
+      <SidebarItem icon="user" href={skillsCategoryPath({ view: "yours" }, gateway())} current={current()?.view === "yours"} count={list()?.mine.length}>Your skills</SidebarItem>
       <Show when={anyMultiUser()}>
-        <SidebarItem href={skillsCategoryPath({ view: "shared" }, gateway())} current={current()?.view === "shared"} count={list()?.sharedWithMe.length}>Shared with me</SidebarItem>
+        <SidebarItem icon="users" href={skillsCategoryPath({ view: "shared" }, gateway())} current={current()?.view === "shared"} count={list()?.sharedWithMe.length}>Shared with me</SidebarItem>
       </Show>
-      <SidebarItem href={skillsCategoryPath({ view: "agents" }, gateway())} current={current()?.view === "agents" && !activeAgent()} count={list()?.agent.length}>Agent skills</SidebarItem>
+      <SidebarItem icon="bot" href={skillsCategoryPath({ view: "agents" }, gateway())} current={current()?.view === "agents" && !activeAgent()} count={list()?.agent.length}>All agents</SidebarItem>
+    </SidebarGroup>
+    <Show when={agents().size}><SidebarGroup label="Agents">
       <For each={Array.from(agents().keys())}>{(id) => <SidebarChild
         href={skillsCategoryPath({ view: "agents", agent: id }, gateway())}
         current={activeAgent() === id}
         avatar={<SkillAgentAvatar id={id} gateway={gateway()} />}
         count={agents().get(id)?.count}>{agents().get(id)?.name}</SidebarChild>}</For>
-    </SidebarGroup>
+    </SidebarGroup></Show>
   </SidebarNav>;
 }

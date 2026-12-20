@@ -16,47 +16,14 @@
   object-fit: cover;
 }
 
-.skills-add {
+.action-menu.skills-add {
   position: fixed;
   inset: auto;
-  z-index: 10;
-  width: min(260px, calc(100vw - 16px));
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(272px, calc(100vw - 16px));
   margin: 0;
-  padding: 4px;
-  border: 1px solid var(--line-control);
-  border-radius: 10px;
-  background: var(--raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--scrim) 50%, transparent);
-}
-
-.skills-add button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
   color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
 }
 
-.skills-add button .lucide {
-  width: 16px;
-  text-align: center;
-  color: var(--ink-faint);
-}
-
-.skills-add button:hover,
-.skills-add button:focus-visible {
-  background: var(--hover);
-  outline: none;
-}
-
-@media (max-width: 768px) {
-  .skills-add button { min-height: 44px; font-size: 16px; }
-}
+.skills-add button .lucide { width: 16px; height: 16px; flex: none; }

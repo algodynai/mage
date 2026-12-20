@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getByRole, queryByRole } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { Route, Router } from "@solidjs/router";
 import { Skills } from "./Skills";
@@ -11,7 +12,7 @@ let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
 let mainAgentId: string | null;
 const frames: Array<Record<string, unknown>> = [];
-const agent = { id: "sage", name: "Sage", model: { provider: "openai", model: "gpt-4o-mini" }, sdk: "pi" };
+const agent = { id: "sage", name: "Sage", role: "Researcher", model: { provider: "openai", model: "gpt-4o-mini" }, sdk: "pi" };
 
 class Socket {
   static OPEN = 1; static CONNECTING = 0;
@@ -25,13 +26,15 @@ beforeEach(() => {
   mainAgentId = "sage"; frames.length = 0;
   localStorage.clear(); setCapabilitiesForTests({ multiUser: false });
   history.replaceState({}, "", "/skills"); root = document.createElement("div"); document.body.appendChild(root);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("WebSocket", Socket); vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input);
     if (path === "/api/skills") return Response.json({ mine: [], sharedWithMe: [], agent: [] });
     if (path === "/api/me/main-agent") return Response.json({ mainAgentId, accessible: !!mainAgentId, pickerDismissedAt: null });
-    if (path === "/api/agents") return Response.json([agent]);
+    if (path === "/api/agents") return Response.json([agent, { ...agent, id: "sage@linked", name: "Linked Sage", gateway: "linked" }]);
     if (path === "/api/agents/sage") return Response.json(agent);
+    if (path === "/api/agents/sage/settings") return new Response(null, { status: 403 });
     if (path === "/api/agents/sage/suggestions") return Response.json([]);
     if (path === "/api/agents/sessions") return Response.json({ items: [] });
     if (path === "/api/agents/status") return Response.json({ statuses: { sage: "idle" } });
@@ -49,8 +52,8 @@ function click(label: string) {
 describe("Create skill", () => {
   it("opens a fresh chat with the main agent and fills in the prompt without sending it", async () => {
     dispose = render(() => <Router><Route path="/skills" component={Skills} /><Route path="/chat/:agentId" component={() => <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>} /></Router>, root);
-    await vi.waitFor(() => expect(root.textContent).toContain("No skills yet."));
-    click("Add skill"); click("Create skill");
+    await vi.waitFor(() => expect(root.textContent).toContain("No skills yet"));
+    click("Add skill"); getByRole(root, "menuitem", { name: "Create with an agent" }).click();
     await vi.waitFor(() => expect(input()?.value).toBe(PROMPT));
     expect(location.pathname).toBe("/chat/sage");
     expect(frames.filter((frame) => frame.type === "send")).toHaveLength(0);
@@ -58,12 +61,26 @@ describe("Create skill", () => {
   it("asks for an agent when no main agent is set, then fills in the prompt", async () => {
     mainAgentId = null;
     dispose = render(() => <Router><Route path="/skills" component={Skills} /><Route path="/chat/:agentId" component={() => <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>} /></Router>, root);
-    await vi.waitFor(() => expect(root.textContent).toContain("No skills yet."));
-    click("Add skill"); click("Create skill");
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Create skill: choose an agent"));
-    expect(frames.filter((frame) => frame.type === "send")).toHaveLength(0); click("Sage");
+    await vi.waitFor(() => expect(root.textContent).toContain("No skills yet"));
+    click("Create with an agent");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Create a skill with…"));
+    const dialog = getByRole(document.body, "dialog", { name: "Create a skill with…" });
+    expect(queryByRole(dialog, "button", { name: /Linked Sage/ })).toBeNull();
+    expect(frames.filter((frame) => frame.type === "send")).toHaveLength(0);
+    getByRole(dialog, "button", { name: "Sage" }).click();
     await vi.waitFor(() => expect(input()?.value).toBe(PROMPT));
     expect(location.pathname).toBe("/chat/sage");
     expect(frames.filter((frame) => frame.type === "send")).toHaveLength(0);
   });
+});
+
+it("opens settings from the Skills link and leaves it closed after dismissal", async () => {
+  history.replaceState({}, "", "/skills?view=agents&agent=sage");
+  dispose = render(() => <Router><Route path="/skills" component={Skills} />
+    <Route path="/chat/:agentId" component={() => <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>} />
+  </Router>, root);
+  getByRole(root, "link", { name: /settings/ }).click();
+  await vi.waitFor(() => expect(getByRole(root, "button", { name: "Close panel" })).toBeTruthy());
+  getByRole(root, "button", { name: "Close panel" }).click();
+  expect(queryByRole(root, "button", { name: "Close panel" })).toBeNull();
 });

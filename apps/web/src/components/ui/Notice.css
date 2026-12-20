@@ -15,6 +15,10 @@
 }
 
 .ui-notice > .lucide { color: var(--danger); }
+.ui-notice[data-tone="warning"] { background: var(--warning-wash); }
+.ui-notice[data-tone="warning"] > .lucide { color: var(--warning); }
+.ui-notice[data-tone="neutral"] { background: var(--field); }
+.ui-notice[data-tone="neutral"] > .lucide { color: var(--ink-muted); }
 .ui-notice-text { min-width: 0; }
 
 .ui-notice .ui-button {

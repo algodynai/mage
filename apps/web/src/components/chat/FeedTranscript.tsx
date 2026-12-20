@@ -182,10 +182,11 @@ function FeedActivity(props: TranscriptProps & ActivityContext & {
   detail?: FeedDetail;
   settled?: FeedDetail;
   live?: FeedLive;
+  running?: boolean;
   timestamp: number;
   waiting: boolean;
 }) {
-  const running = createMemo(() => !!props.live);
+  const running = createMemo(() => props.running ?? !!props.live);
   // The live projection contains only one round. Keep earlier entries in place until
   // detail catches up, and update the overlapping call without losing its result.
   const entries = createMemo<TraceEntry[]>((previous) => {
@@ -707,6 +708,8 @@ export function FeedTranscript(props: TranscriptProps & {
   flashing?: string;
   /** Skip a repeated first day label when a thread's source already shows that day. */
   precedingTimestamp?: number;
+  /** Treat the last answer as still running when no live frame says so, as in a run that is read by polling. */
+  runningTail?: boolean;
   showUserActions?: boolean;
   onStartThread?: (messageId: string) => void;
   /** Label and tooltip of the thread button. Agent chat: "Start a thread from here". */
@@ -765,7 +768,8 @@ export function FeedTranscript(props: TranscriptProps & {
         }
       }
     }
-    const active = running() ? { key: turn, plan: livePlan(), previousSegment } : undefined;
+    const polled = props.runningTail && rows.get(turn)?.role === "assistant" ? { key: turn, plan: undefined, previousSegment } : undefined;
+    const active = running() ? { key: turn, plan: livePlan(), previousSegment } : polled;
     // Only feed_end preserves the last live turn; normal settlement uses storage.
     const interrupted = props.feed.lost() ? prior?.interrupted ?? prior?.active : undefined;
     // Keep the same answer slot even if it has no stored message yet.
@@ -1057,7 +1061,7 @@ export function FeedTranscript(props: TranscriptProps & {
             </div>
           }</Show>
           <Show when={orderedAnswer()?.parts} fallback={<>
-            <FeedActivity {...props} live={flatLive()} detail={detail()} settled={settledDetail()}
+            <FeedActivity {...props} live={flatLive()} running={isRunning()} detail={detail()} settled={settledDetail()}
               disclosures={disclosures} pendingLabel={activity()?.activity} stopped={assistant()?.stopped}
               failedWithoutReply={failedWithoutReply()} timestamp={assistant()?.timestamp ?? timestamp} waiting={!!activity() && !text() && !assistant()?.toolCallCount} />
             <Show when={!orderedAnswer() && joined().head}>

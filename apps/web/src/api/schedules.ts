@@ -24,7 +24,7 @@ export async function fetchScheduleRunTrace(agentId: string, jobId: string, runI
       gatewayApiPath(gateway, `${API_BASE}/schedules/${encodeURIComponent(agentId)}/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}/trace`),
       { signal: controller.signal }
     );
-    if (!res.ok) throw new Error("Failed to load run trace.");
+    if (!res.ok) throw Object.assign(new Error("Failed to load run trace."), { status: res.status });
     return await res.json();
   } catch (error) {
     if (controller.signal.aborted) throw new Error("Loading run trace timed out. Try again.");

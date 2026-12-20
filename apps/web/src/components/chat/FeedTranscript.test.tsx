@@ -3,8 +3,6 @@ import type { ComponentProps } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, getAllByText, getByRole, getByText, queryAllByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
-import { MemoryRouter, Route } from "@solidjs/router";
-import { RunViewer } from "./RunViewer";
 import type { FeedDetail, FeedItem, FeedLive, FeedPart, FeedToolCall } from "@mage/shared/types";
 import type { HistoryViewMode } from "../../api/types";
 import { createFeedDetails, FeedTranscript, feedAppViewCalls } from "./FeedTranscript";
@@ -123,6 +121,18 @@ it.each([
   expect(queryByText(root, "The second paragraph.")).toBeNull();
   expect(!!queryByText(root, "First harvest. There were three trees.")).toBe(status === "done");
   expect(queryByRole(root, "button", { name: "Stop subagent" })).toBeNull();
+});
+
+it.each([[true, "run"], [false, undefined]])("marks the last answer as running without a live frame when asked: %s", async (runningTail, state) => {
+  const call: FeedToolCall = { id: "scan", name: "scan_orchard", status: "running", isError: false, label: "Scanning the north rows" };
+  const detail: FeedDetail = { id: "m_2", timestamp: started, text: "", reasoning: [], toolCalls: [call],
+    parts: [{ type: "tool", call }] };
+  const { frame } = mount(async () => detail, "full", false, { runningTail });
+  frame([{ id: "m_1", role: "user", sender: "Local user", timestamp: started, text: "Survey the orchard" },
+    { id: "m_2", role: "assistant", timestamp: started, text: "", toolCallCount: 1 }]);
+  await waitFor(() => expect(root.querySelector(".yp-activity")).not.toBeNull());
+  expect(root.querySelector(".yp-activity")?.getAttribute("data-state") ?? undefined).toBe(state);
+  if (runningTail) expect(root.querySelector(".yp-activity")!.textContent).toContain("Scanning the north rows");
 });
 
 it("keeps a plain activity group when the extension is disabled", async () => {
@@ -331,25 +341,6 @@ it("uses the existing flat display for a Room answer with an empty parts list", 
   const trace = await waitFor(() => activityDisclosure(root, "Worked · 1 step"));
   expectOrder(getByText(root, "Surveyor"), trace, getByText(root, "The orchard is ready."));
   expect(root.querySelector("time")?.dateTime).toBe("2026-10-01T10:00:00.000Z");
-});
-
-it("shows a file-bearing call as an ordinary tool in a read-only run bookmark", async () => {
-  const detail: FeedDetail = {
-    id: "m_2", timestamp: started, text: "Here is the orchard map.", reasoning: [], toolCalls: [file],
-    parts: [{ type: "text", text: "Here is the orchard map.", timestamp: started }, { type: "tool", call: file }],
-  };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(String(url).includes("/messages/") ? detail : {
-    run: { name: "Orchard handoff", surface: "job", startedAt: started }, live: null, hasBefore: false, hasAfter: false,
-    items: [{ id: "m_2", role: "assistant", timestamp: started, text: detail.text, toolCallCount: 1 }],
-  })));
-  dispose = render(() => <MemoryRouter>
-    <Route path="/" component={() => <RunViewer agentId="orchard" run="job:orchard:1" />} />
-  </MemoryRouter>, root);
-  await waitFor(() => getByRole(root, "heading", { name: "Orchard handoff" }));
-  const group = await waitFor(() => activityDisclosure(root, "Worked · 1 tool call"));
-  group.click();
-  expectOrder(getByText(root, "Here is the orchard map."), getByText(root, "send_file"));
-  expect(queryByText(root, "Loading view…")).toBeNull();
 });
 
 it("continues a live answer and its checklist below a memory refresh", async () => {

@@ -1,0 +1,170 @@
+import { useNavigate } from "@solidjs/router";
+import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { fetchRunDetail, fetchRunWindow, type RunFeedWindow } from "../../api/feed";
+import { fetchScheduleRuns } from "../../api/schedules";
+import { FEED_PAGE_SIZE } from "../../components/chat/feed-window";
+import { Notice } from "../../components/ui/Notice";
+import { formatRunStart } from "../../components/chat/agent-jobs";
+import { useAgentTarget } from "../../lib/agent-target";
+import { useRequester } from "../../lib/requester";
+import { firstUserMessage, NaturalConversation } from "./RunConversation";
+import { createRunAgent, RunCrumbs, RunFacts, RunLoadError, RunLoading, RunNoticeView, RunShell, RunStatusWord, RunUnavailable, type Crumb, type RunScrollPhase } from "./RunParts";
+import { createRunConversation, pollWhile } from "./run-conversation";
+import { feedRunNotice, feedRunStatus, jobIdOfConversationKey, runDuration } from "./run-status";
+
+/**
+ * The page of a run that is read from the chat feed: `/chat/:agentId?run=<key>`.
+ * A webhook run has no run record, so the feed is its only source. The link of a job event only knows
+ * the key of the conversation: the page looks up the run record of that job, and moves to the page of
+ * that record. Without one, it draws what the feed knows.
+ */
+export function FeedRunPage(props: { agentId: string; run: string }) {
+  const agent = createRunAgent(() => props.agentId);
+  const [scrollPhase, setScrollPhase] = createSignal<RunScrollPhase | undefined>(undefined, { equals: false });
+  const jobId = () => jobIdOfConversationKey(props.run);
+  const [fallback, setFallback] = createSignal(jobId() === undefined);
+  return <RunShell agentId={props.agentId} agent={agent} scrollPhase={scrollPhase}>
+    <Show when={fallback()} fallback={
+      <JobEventLookup agentId={props.agentId} run={props.run} jobId={jobId()!} agentName={agent.name()} onFallback={() => setFallback(true)} />
+    }>
+      <FeedRun agentId={props.agentId} run={props.run} job={jobId() !== undefined} agentName={agent.name()}
+        onScrollUpdate={setScrollPhase} />
+    </Show>
+  </RunShell>;
+}
+
+function JobEventLookup(props: { agentId: string; run: string; jobId: string; agentName: string; onFallback: () => void }) {
+  const navigate = useNavigate();
+  const { target } = useAgentTarget(() => props.agentId);
+  const gateway = () => { const current = target(); return current.state === "ready" ? current.gateway : undefined; };
+  const requester = useRequester(gateway);
+  let started = false;
+  const lifetime = new AbortController();
+  onCleanup(() => lifetime.abort());
+  createEffect(() => {
+    const current = target();
+    // Whatever goes wrong, the page still draws what the feed knows.
+    if (current.state === "missing") return props.onFallback();
+    if (current.state !== "ready" || started) return;
+    const who = requester();
+    if (who.gateway !== undefined && !who.ready) return;
+    started = true;
+    if (who.unknown || !who.isExtensionEnabled("scheduler") || !who.enableCronMonitoring) return props.onFallback();
+    void fetchScheduleRuns(props.agentId, props.jobId, current.gateway).then((runs) => {
+      if (lifetime.signal.aborted) return;
+      const match = runs.find((candidate) => candidate.sessionId === props.run);
+      if (!match) return props.onFallback();
+      navigate(`/agents/${encodeURIComponent(props.agentId)}/schedules/${encodeURIComponent(props.jobId)}/runs/${encodeURIComponent(match.id)}`, { replace: true });
+    }, () => { if (!lifetime.signal.aborted) props.onFallback(); });
+  });
+  return <>
+    <header class="run-head">
+      <RunCrumbs items={crumbs(props.agentId, props.agentName, true)} />
+      <div class="run-title-row"><div class="run-title"><h1>Run</h1></div></div>
+    </header>
+    <RunLoading />
+  </>;
+}
+
+const crumbs = (agentId: string, agentName: string, job: boolean): Crumb[] => [
+  { label: agentName, href: `/chat/${encodeURIComponent(agentId)}` },
+  job ? { label: "Jobs", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Jobs panel" }
+    : { label: "Webhooks", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Webhooks panel" },
+];
+
+function FeedRun(props: { agentId: string; run: string; job: boolean; agentName: string; onScrollUpdate: (phase: RunScrollPhase) => void }) {
+  const [phase, setPhase] = createSignal<"loading" | "ready" | "missing" | "error">("loading");
+  const [meta, setMeta] = createSignal<RunFeedWindow["run"]>();
+  const [pollError, setPollError] = createSignal<string>();
+  const [now, setNow] = createSignal(Date.now());
+  const conversation = createRunConversation<RunFeedWindow>({
+    agentId: props.agentId,
+    read: async (selector, signal) => {
+      const window = await fetchRunWindow(props.agentId, props.run, selector, FEED_PAGE_SIZE, signal);
+      // An older gateway ignores `run` and answers with the Main chat.
+      if (!window.run) throw new Error("This gateway cannot open runs.");
+      return window;
+    },
+    readDetail: (id, signal) => fetchRunDetail(props.agentId, props.run, id, signal),
+    onWindow: (window) => setMeta(window.run),
+  });
+  let stopPolling: (() => void) | undefined;
+  let alive = true;
+  onCleanup(() => {
+    alive = false;
+    stopPolling?.();
+    conversation.dispose();
+  });
+  const running = () => meta() !== undefined && meta()!.status === undefined;
+
+  async function tick() {
+    props.onScrollUpdate("before");
+    try {
+      await conversation.poll();
+      if (alive) setPollError(undefined);
+    } catch (error) {
+      if (alive) setPollError(error instanceof Error ? error.message : "Could not load messages.");
+    } finally {
+      if (alive) props.onScrollUpdate("after");
+    }
+  }
+  async function load() {
+    stopPolling?.();
+    setPhase("loading");
+    const opened = await conversation.open();
+    if (!alive) return;
+    if (!opened.ok) return setPhase(opened.status === 403 || opened.status === 404 ? "missing" : "error");
+    setPhase("ready");
+    if (running()) stopPolling = pollWhile(tick, running);
+  }
+  onMount(() => void load());
+
+  createEffect(() => {
+    if (!running()) return;
+    setNow(Date.now());
+    const clock = setInterval(() => setNow(Date.now()), 1_000);
+    onCleanup(() => clearInterval(clock));
+  });
+
+  const head = () => <header class="run-head">
+    <RunCrumbs items={crumbs(props.agentId, props.agentName, props.job)} />
+    <div class="run-title-row"><div class="run-title"><h1>Run</h1></div></div>
+  </header>;
+  return <Switch>
+    <Match when={phase() === "loading"}>{head()}<RunLoading /></Match>
+    <Match when={phase() === "missing"}>
+      {head()}
+      <RunUnavailable>{props.job ? "It may belong to someone else’s job, or the job was deleted." : "It may belong to someone else’s webhook, or the webhook was deleted."}</RunUnavailable>
+    </Match>
+    <Match when={phase() === "error"}>{head()}<RunLoadError agentName={props.agentName} onRetry={() => void load()} /></Match>
+    <Match when={meta()}>{(run) => {
+      const status = () => feedRunStatus(run().status);
+      const notice = () => feedRunNotice(status());
+      const prompt = () => props.job ? undefined : firstUserMessage(conversation.feed);
+      return <>
+        <header class="run-head">
+          <RunCrumbs items={crumbs(props.agentId, props.agentName, props.job)} />
+          <div class="run-title-row">
+            <div class="run-title">
+              <h1>{run().name}</h1>
+              <p class="run-meta">
+                <RunStatusWord status={status()} />
+                <span>{formatRunStart(new Date(run().startedAt).toISOString())}</span>
+                <Show when={runDuration(run().startedAt, undefined, status() === "running", now())}>{(text) => <span>{text()}</span>}</Show>
+              </p>
+            </div>
+          </div>
+        </header>
+        <Show when={pollError()}>{(error) => <Notice>{error()}</Notice>}</Show>
+        <Show when={notice()}>{(current) => <RunNoticeView notice={current()} />}</Show>
+        <Show when={prompt()}>{(message) =>
+          <RunFacts facts={[{ id: "prompt", title: "Prompt", open: false, label: `sent to ${props.agentName}`, body: message().text }]} />
+        }</Show>
+        <section class="run-conversation-block">
+          <div class="run-conv-label">Conversation</div>
+          <NaturalConversation agentId={props.agentId} conversation={conversation} running={status() === "running"} startedAt={run().startedAt} dropPrompt={!props.job} />
+        </section>
+      </>;
+    }}</Match>
+  </Switch>;
+}

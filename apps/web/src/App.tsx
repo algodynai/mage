@@ -32,7 +32,7 @@ import { AgentCatalog } from "./pages/AgentCatalog";
 import { MainAgentHome } from "./pages/MainAgentHome";
 import { EditAgent } from "./pages/EditAgent";
 import { ScheduleRuns } from "./pages/ScheduleRuns";
-import { ScheduleRunTrace } from "./pages/ScheduleRunTrace";
+import { JobRunPage } from "./pages/RunPage";
 import { ExtensionDetails } from "./pages/ExtensionDetails";
 import { McpServerDetails } from "./pages/McpServerDetails";
 import { ChatProject } from "./pages/ChatProject";
@@ -337,7 +337,7 @@ export default function App() {
         <Route path="/agents/new" component={NewAgent} />
         <Route path="/agents/:agentId/edit" component={EditAgent} />
         <Route path="/agents/:agentId/schedules/:jobId/runs" component={ScheduleRuns} />
-        <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={ScheduleRunTrace} />
+        <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />
         <Route path="/agents/:agentId/mcp-servers/:serverName" component={McpServerDetails} />
         <Route
           path={["/agents/:agentId/extensions/:extensionId", "/agents/:agentId/extensions/:extensionId/config"]}

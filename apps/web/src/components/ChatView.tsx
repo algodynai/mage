@@ -39,7 +39,7 @@ import { FeedTranscript, createFeedDetails, feedAppViewCalls } from "./chat/Feed
 import { isExtensionFrameView } from "./chat/chat-history";
 import { captureFeedScroll, centerFeedElement, centerFeedMessage, clearFeedCentering, findFeedMessage } from "./chat/feed-scroll";
 import { LegacyChatViewer } from "./chat/LegacyChatViewer";
-import { RunViewer } from "./chat/RunViewer";
+import { FeedRunPage } from "../pages/RunPage";
 import { ChatTranscript } from "./chat/ChatTranscript";
 import { DeviceApprovalCards } from "./chat/DeviceApprovalCards";
 import { DeviceAccessPanel, DEVICE_ACCESS_LABEL, deviceLinkMessage, deviceLinkStatus } from "./chat/DeviceAccessPanel";
@@ -239,7 +239,7 @@ export function ChatView() {
         </Show>
       </Show>
     }>
-      {(current) => <RunViewer agentId={current.agentId} run={current.key} />}
+      {(current) => <FeedRunPage agentId={current.agentId} run={current.key} />}
     </Show>
   );
 }

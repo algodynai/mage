@@ -187,6 +187,8 @@ async function runWebhookAgent(params: {
   ownerUserId?: string;
   durableScope: BackgroundInputScope;
   settle: (outcome: NonNullable<WebhookLastCall["outcome"]>, reason?: WebhookLastCall["reason"]) => void;
+  /** Saves the Durable run key on the call's record as soon as its run is admitted. */
+  setRun: (run: string) => void;
 }): Promise<void> {
   let sessionKey = `webhook:${params.agent.id}:${params.webhookName}:${params.requestId}`;
   const sessionOwner: [string?] = params.ownerUserId ? [params.ownerUserId] : [];
@@ -302,7 +304,10 @@ async function runWebhookAgent(params: {
             params.ctx.logger.warn("[webhooks] model and reasoning overrides are ignored for Durable runs", { agentId: params.agent.id });
           }
           if (result.duplicate) params.settle("skipped", "duplicate");
-          else if (result.settled) params.settle(await result.settled);
+          else {
+            if (result.run) params.setRun(result.run);
+            if (result.settled) params.settle(await result.settled);
+          }
           return;
         }
       } catch (err) {
@@ -426,7 +431,7 @@ export function registerWebhookRoutes(app: Hono): void {
     }
 
     const calls = getWebhookCallStore(dataDir);
-    const record = (call: Omit<WebhookLastCall, "at"> & { requestId?: string }) => {
+    const record = (call: Omit<WebhookLastCall, "at"> & { id?: string }) => {
       if (!calls || calls !== getWebhookCallStore(dataDir)) return;
       // The upload can outlast the webhook that admitted it.
       try {
@@ -434,8 +439,10 @@ export function registerWebhookRoutes(app: Hono): void {
       } catch {
         return;
       }
-      calls.recordCall(agentId, webhookName, { at: timestamp, ...call });
+      calls.recordCall(agentId, webhookName, { id: crypto.randomUUID(), at: timestamp, ...call });
     };
+    // A run can outlast the gateway's store, so later writes only go to the store that recorded the call.
+    const liveCalls = () => (calls && calls === getWebhookCallStore(dataDir) ? calls : undefined);
     const refuse = (reason: NonNullable<WebhookLastCall["reason"]>) => record({ outcome: "refused", reason });
     const headers = getRequestHeaders(c.req.raw.headers);
     const rejectOversize = () => {
@@ -508,7 +515,7 @@ export function registerWebhookRoutes(app: Hono): void {
     const origin = new URL(c.req.url);
     origin.pathname = origin.pathname.replace(/[^/]+$/, "[redacted]");
     const originUrl = origin.href;
-    record({ requestId, outcome: "running" });
+    record({ id: requestId, outcome: "running" });
 
     void runWebhookAgent({
       ctx: current.ctx,
@@ -524,9 +531,8 @@ export function registerWebhookRoutes(app: Hono): void {
       timestamp,
       ownerUserId,
       durableScope,
-      settle: (outcome, reason) => {
-        if (calls && calls === getWebhookCallStore(dataDir)) calls.settleCall(agentId, webhookName, requestId, outcome, reason);
-      },
+      settle: (outcome, reason) => liveCalls()?.settleCall(agentId, webhookName, requestId, outcome, reason),
+      setRun: (run) => liveCalls()?.setCallRun(agentId, webhookName, requestId, run),
     });
 
     return c.json({ ok: true, requestId });

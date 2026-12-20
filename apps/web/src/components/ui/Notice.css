@@ -1,0 +1,35 @@
+.ui-notice,
+.ui-warning-box {
+  display: flex;
+  gap: 10px;
+  border-radius: var(--r-lg);
+  color: var(--ink);
+  font: 400 13px/18px var(--font);
+}
+
+.ui-notice {
+  align-items: center;
+  margin: 0 0 16px;
+  padding: 10px 10px 10px 14px;
+  background: var(--danger-wash);
+}
+
+.ui-notice > .lucide { color: var(--danger); }
+.ui-notice-text { min-width: 0; }
+
+.ui-notice .ui-button {
+  height: 28px;
+  margin-left: auto;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  font: 500 13px/18px var(--font);
+}
+
+.ui-warning-box {
+  align-items: flex-start;
+  margin: 8px 0 0;
+  padding: 10px 14px;
+  background: var(--warning-wash);
+}
+
+.ui-warning-box > .lucide { flex: none; margin-top: 1px; color: var(--warning); }

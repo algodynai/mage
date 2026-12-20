@@ -1,0 +1,14 @@
+.ui-status-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-muted);
+  font: 500 13px/18px var(--font);
+  white-space: nowrap;
+}
+
+.ui-status-word .lucide { width: 15px; height: 15px; }
+.ui-status-word[data-tone="ok"] { color: var(--success); }
+.ui-status-word[data-tone="bad"] { color: var(--danger); }
+.ui-status-word[data-tone="warn"] { color: var(--warning); }
+.ui-status-word[data-tone="mute"] { color: var(--ink-faint); font-weight: 400; }

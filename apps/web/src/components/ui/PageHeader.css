@@ -1,0 +1,26 @@
+.ui-page-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin: 0 0 20px;
+}
+
+.ui-page-header-text { flex: 1; min-width: 0; }
+
+.ui-page-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font: 600 24px/30px var(--font);
+  letter-spacing: -0.01em;
+}
+
+.ui-page-header-lead {
+  max-width: 58ch;
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+  font: 400 14px/20px var(--font);
+}
+
+.ui-page-header-actions { display: flex; flex: none; align-items: center; gap: 8px; }

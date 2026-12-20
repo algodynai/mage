@@ -190,7 +190,7 @@ it.each([false, true])("sends the old Local CLIs link to its Settings page for m
     expect(read).not.toHaveBeenCalled();
   } else {
     const headings = sidebar.getAllByRole("heading", { level: 3 }).map((item) => item.textContent);
-    expect(headings).toEqual(["Account", "Configuration"]);
+    expect(headings).toEqual(["Account", "This computer"]);
     expect(sidebar.getByRole("link", { name: "Local CLIs", current: "page" })).toBeTruthy();
     expect(sidebar.queryByRole("link", { name: "Server CLIs" })).toBeNull();
   }
@@ -391,7 +391,8 @@ it("reads the Server CLIs of a linked superadmin gateway through the relay, apar
   const sidebar = within(await findByRole(root, "navigation", { name: "Settings" }));
   expect(sidebar.getByRole("link", { name: "Server CLIs", current: "page" }).getAttribute("href")).toBe("/settings/admin/server-clis?gateway=Harbor");
   expect(sidebar.getByRole("link", { name: "Local CLIs" }).getAttribute("href")).toBe("/settings/local-clis");
-  expect(await findByText(root, "Harbor · Superadmin", { selector: ".settings-scope" })).toBeTruthy();
+  await findByRole(root, "heading", { name: "AdministrationHarbor", level: 3 });
+  expect(queryByText(root, "Harbor · Superadmin")).toBeNull();
 });
 
 it.each([false, undefined])("sends Server CLIs of a gateway whose capability is %s to General and makes no status request", async (flag) => {

@@ -10,12 +10,12 @@ export type SettingsItem = { page: string; label: string; icon: IconName };
 export type SettingsScope = "account" | "config" | "admin";
 
 export const settingsHome = "/settings";
-const users: SettingsItem = { page: "users", label: "Users", icon: "user" };
+const users: SettingsItem = { page: "users", label: "Users", icon: "user-round" };
 const teams: SettingsItem = { page: "teams", label: "Teams", icon: "users" };
-const agentManagement: SettingsItem = { page: "agent-management", label: "Agent management", icon: "user-cog" };
+const agentManagement: SettingsItem = { page: "agent-management", label: "Agent management", icon: "bot" };
 const serverClis: SettingsItem = { page: "server-clis", label: "Server CLIs", icon: "terminal" };
 const linkedItems: SettingsItem[] = [
-  { page: "extensions", label: "Extensions", icon: "puzzle" },
+  { page: "extensions", label: "Extensions", icon: "blocks" },
   { page: "mcp-servers", label: "MCP servers", icon: "plug" },
   { page: "skills", label: "Skills", icon: "book-open" },
 ];
@@ -25,7 +25,7 @@ const quota: SettingsItem = { page: "quota", label: "Quota", icon: "gauge" };
 export const configurationItems: SettingsItem[] = [
   { page: "local-clis", label: "Local CLIs", icon: "terminal" },
   ...linkedItems,
-  { page: "subagents", label: "Subagents", icon: "workflow" },
+  { page: "subagents", label: "Subagents", icon: "git-fork" },
   quota,
 ];
 const configurationPages = new Set(configurationItems.map((item) => item.page));

@@ -1,0 +1,23 @@
+.ui-empty-state { max-width: 440px; padding: 40px 0 0; }
+
+.ui-empty-state-tile {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 14px;
+  border-radius: var(--r-lg);
+  background: var(--field);
+  color: var(--ink-muted);
+}
+
+.ui-empty-state-tile .lucide { width: 19px; height: 19px; }
+.ui-empty-state h2 { margin: 0 0 4px; font: 600 16px/22px var(--font); }
+.ui-empty-state p { margin: 0 0 16px; color: var(--ink-muted); font: 400 14px/21px var(--font); }
+
+.ui-empty-state .ui-button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  font: 500 13px/18px var(--font);
+}

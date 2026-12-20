@@ -35,6 +35,8 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- Redrew the Settings sidebar, the phone Settings list and the "← Settings" link, and renamed the "Configuration" group to "This computer". The line above each page that named the computer or gateway is gone. Added shared page pieces (page header, section, setting row, list row, notice, empty state, skeleton, status word, segmented control, team tile) for the Settings page redraws. ([ALG-1071](https://linear.app/algodyn/issue/ALG-1071))
+
 - Rooms use the shared Activity trace in conversations and run panels, with live step labels, Simple mode, and reply times. ([ALG-1055](https://linear.app/algodyn/issue/ALG-1055))
 
 - Redesigned chat Activity with live step labels, expandable tool and thought history, and refreshed plans and feed events. ([ALG-1026](https://linear.app/algodyn/issue/ALG-1026))

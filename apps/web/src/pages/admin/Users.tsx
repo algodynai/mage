@@ -54,6 +54,13 @@ function firstName(user: AdminUser): string {
   return user.name?.trim().split(/\s+/)[0] || "this user";
 }
 
+/** Stable avatar hue per user, matching the Settings mockup's tinted person avatars. */
+function avatarHue(seed: string): number {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index++) hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  return hash % 360;
+}
+
 export default function AdminUsersPage() {
   const gateway = useAdminGateway();
   return <SettingsPage surface
@@ -146,7 +153,9 @@ function UsersDirectory(props: { gateway: GatewayName; requester: Accessor<Reque
     };
 
     return <ListRow
-      tile={<UserAvatar class="users-avatar" name={user.name} email={user.email} image={user.image} />}
+      tile={<span class="users-avatar" style={{ "--avatar-hue": avatarHue(user.id) }}>
+        <UserAvatar name={user.name} email={user.email} image={user.image} />
+      </span>}
       name={<Show when={user.name} fallback={<span class="users-unnamed">Unnamed user</span>}>{user.name}</Show>}
       nameAside={<Show when={ownRow()}><span class="users-you">You</span></Show>}
       description={<>
@@ -167,7 +176,7 @@ function UsersDirectory(props: { gateway: GatewayName; requester: Accessor<Reque
         <Show when={showViewAs() || showRevoke()}>
           <ActionMenu label={`Actions for ${menuName}`} class="settings-row-menu-trigger"
             trigger={<Icon name="ellipsis" aria-hidden="true" />}
-            disabled={busy()} separateDanger fitViewport items={menuItems()} />
+            disabled={busy()} separateDanger items={menuItems()} />
         </Show>
       </>}
     />;
@@ -175,7 +184,14 @@ function UsersDirectory(props: { gateway: GatewayName; requester: Accessor<Reque
 
   return <>
     <Show when={error()}>
-      {(message) => <Notice actionLabel="Dismiss" actionIcon={false} onAction={() => setError(null)}>{message()}</Notice>}
+      {(message) => <div ref={(element) => queueMicrotask(() => {
+        let scroller = element.parentElement;
+        while (scroller && scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement;
+        if (scroller) scroller.scrollTop = 0;
+        element.scrollIntoView?.({ block: "nearest" });
+      })}>
+        <Notice actionLabel="Dismiss" actionIcon={false} onAction={() => setError(null)}>{message()}</Notice>
+      </div>}
     </Show>
     <Show when={users.error}>
       <Notice busy={users.loading} onAction={() => void refetch()}>Couldn’t load the users.</Notice>

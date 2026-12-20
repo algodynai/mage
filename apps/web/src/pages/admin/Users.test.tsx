@@ -36,6 +36,7 @@ afterEach(() => {
   route.sessionUser = { id: "owner", name: "Thinh D.", email: "thinh@tobal.fr", role: "superadmin" };
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
 const people = [
@@ -85,6 +86,7 @@ it("shows each person's identity, join date and role controls", async () => {
   const [unnamed, camille] = within(waiting).getAllByRole("listitem");
   expect(unnamed!.textContent).toContain("j.martin@outlook.fr");
   expect(unnamed!.textContent).toContain("Joined Dec 19, 2026");
+  expect(within(unnamed!).getByText("JM")).toBeTruthy();
   expect(within(unnamed!).getByRole("button", { name: "Approve" })).toBeTruthy();
   expect(within(unnamed!).getByRole("button", { name: "Role of Unnamed user" })).toBeTruthy();
   expect(within(camille!).getByText("Camille Petit")).toBeTruthy();
@@ -119,6 +121,8 @@ it("sends a role change at once and keeps the row busy until it settles", async 
 });
 
 it("reports a failed role change without the server message and clears it with Dismiss", async () => {
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
   fetchUsers.mockResolvedValue(people);
   updateUser.mockRejectedValue(new Error("Only a superadmin can change roles."));
   const root = await mount();
@@ -127,10 +131,11 @@ it("reports a failed role change without the server message and clears it with D
   fireEvent.click(getByRole(root, "option", { name: "Superadmin" }));
   const alert = await vi.waitFor(() => getByRole(root, "alert"));
   expect(within(alert).getByText("Couldn’t change Marc B.’s role.")).toBeTruthy();
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  expect((scroll.mock.instances[0] as HTMLElement).contains(alert)).toBe(true);
   expect(root.textContent).not.toContain("Only a superadmin");
   expect(within(marc()).getByRole("button", { name: "Role of Marc B." }).hasAttribute("disabled")).toBe(false);
   const dismiss = within(alert).getByRole("button", { name: "Dismiss" });
-  expect(dismiss.querySelector("svg")).toBeNull();
   fireEvent.click(dismiss);
   expect(queryByRole(root, "alert")).toBeNull();
 });

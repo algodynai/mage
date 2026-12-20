@@ -14,8 +14,14 @@ export function UserAvatar(props: {
   const [failedImage, setFailedImage] = createSignal<string>();
   const [failedFallback, setFailedFallback] = createSignal<string>();
   const [loadedImage, setLoadedImage] = createSignal<string>();
-  const initials = () => (props.name?.trim() || props.email?.trim() || "?")
-    .split(/\s+/).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("");
+  const initials = () => {
+    const name = props.name?.trim();
+    if (name) return name.split(/\s+/).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("");
+    const local = props.email?.trim().split("@")[0];
+    const parts = local?.split(/[._-]+/).filter(Boolean) ?? [];
+    if (parts.length > 1) return parts.slice(0, 2).map((part) => part[0]!.toUpperCase()).join("");
+    return parts[0]?.[0]?.toUpperCase() ?? "?";
+  };
   const image = () => props.image && props.image !== failedImage() ? props.image
     : props.fallbackImage && props.fallbackImage !== failedFallback() ? props.fallbackImage : undefined;
   const fallback = () => props.iconFallback ? <Icon name="user" /> : initials();

@@ -140,6 +140,8 @@
 .ui-confirm-dialog.agent-settings-confirm h3 { margin: 0; padding: 18px 24px 4px; font: 600 17px/24px var(--font); }
 .ui-confirm-dialog.agent-settings-confirm p { margin: 0; padding: 10px 24px 22px; font: 400 14px/21px var(--font); }
 .ui-confirm-dialog.agent-settings-confirm .ui-confirm-actions { margin: 0; padding: 14px 24px 20px; }
+/* Sharing uses a white label on the solid Remove button in both themes. */
+.ui-confirm-dialog.agent-settings-confirm .ui-button--danger { --on-danger: #fff; }
 .agent-sharing { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 20px; }
 .agent-settings-content .agent-sharing h3 { margin: 0 0 4px; color: var(--ink); font: 600 14px/20px var(--font); }
 .agent-settings-content .agent-sharing-lead { margin: 0 0 12px; }
@@ -152,7 +154,7 @@
 }
 .agent-team-chip:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .agent-team-chip[aria-pressed="true"] { background: var(--ink); box-shadow: none; color: var(--surface); }
-.agent-team-chip svg { width: 14px; height: 14px; margin-left: -2px; flex: none; }
+.agent-team-chip > svg { width: 14px; height: 14px; margin-left: -2px; flex: none; }
 .agent-team-chip:disabled { cursor: default; opacity: 0.6; }
 .agent-sharing-switch { display: flex; align-items: flex-start; gap: 12px; }
 .agent-sharing-switch .ui-switch { flex: none; margin-top: 1px; }

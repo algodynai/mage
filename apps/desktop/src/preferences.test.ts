@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { readSplashPreference, readThemePreference, writeSplashPreference, writeThemePreference } from "./preferences.js";
+import { readSplashPreference, readThemePreference, readWindowBounds, writeSplashPreference, writeThemePreference, writeWindowBounds } from "./preferences.js";
 
 it.each([[null, true], ["{", true], ['{"splash":0}', true], ['{"splash":true}', true], ['{"splash":false}', false]])(
   "reads splash preference %s as %s", async (content, enabled) => {
@@ -31,3 +31,40 @@ it("imports a theme without changing the splash choice", async () => {
     await fs.rm(userData, { recursive: true, force: true });
   }
 });
+
+async function withUserData(run: (userData: string) => void | Promise<void>): Promise<void> {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(), "desktop-preferences-"));
+  try {
+    await run(userData);
+  } finally {
+    await fs.rm(userData, { recursive: true, force: true });
+  }
+}
+
+it("round trips window bounds and keeps splash and theme", () =>
+  withUserData(async (userData) => {
+    expect(readWindowBounds(userData)).toBeUndefined();
+    await fs.writeFile(path.join(userData, "desktop-preferences.json"), '{"splash":false,"theme":"dark"}');
+    writeWindowBounds(userData, { x: -1400, y: 30, width: 900, height: 700 });
+    expect(readWindowBounds(userData)).toEqual({ x: -1400, y: 30, width: 900, height: 700 });
+    expect(readSplashPreference(userData)).toBe(false);
+    expect(readThemePreference(userData)).toBe("dark");
+    writeSplashPreference(userData, true);
+    writeThemePreference(userData, "light");
+    expect(readWindowBounds(userData)).toEqual({ x: -1400, y: 30, width: 900, height: 700 });
+  }));
+
+it.each([
+  ["broken JSON", "{"],
+  ["a missing field", '{"windowBounds":{"x":1,"y":2,"width":3}}'],
+  ["a string value", '{"windowBounds":{"x":"1","y":2,"width":300,"height":400}}'],
+  ["a null value", '{"windowBounds":{"x":null,"y":2,"width":300,"height":400}}'],
+  ["a zero width", '{"windowBounds":{"x":1,"y":2,"width":0,"height":400}}'],
+  ["a negative height", '{"windowBounds":{"x":1,"y":2,"width":300,"height":-5}}'],
+  ["an array", '{"windowBounds":[1,2,300,400]}'],
+  ["a non-object", '{"windowBounds":"big"}'],
+])("reads window bounds with %s as undefined", (_name, content) =>
+  withUserData(async (userData) => {
+    await fs.writeFile(path.join(userData, "desktop-preferences.json"), content);
+    expect(readWindowBounds(userData)).toBeUndefined();
+  }));

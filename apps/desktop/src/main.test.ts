@@ -27,6 +27,7 @@ const desktop = vi.hoisted(() => ({
   onAppEvent: vi.fn<(name: string, listener: (event: { preventDefault(): void }, contents?: PopupOpener) => void) => void>(),
   onBeforeSendHeaders: vi.fn<(filter: WebRequestFilter, listener: RequestListener) => void>(),
   exit: vi.fn(),
+  normalBounds: vi.fn(() => ({ x: 120, y: 80, width: 1000, height: 700 })),
   probe: vi.fn(async () => "/usr/bin"),
   start: vi.fn<(hooks: StackHooks) => { ready: Promise<Stack>; stop: Stack["stop"] }>(),
 }));
@@ -46,6 +47,8 @@ vi.mock("electron", () => ({
     constructor(options: BrowserWindowConstructorOptions) { desktop.options(options); }
     on = desktop.onWindowEvent;
     once = vi.fn();
+    isDestroyed = () => false;
+    getNormalBounds = desktop.normalBounds;
     loadFile = desktop.loadFile;
     loadURL = desktop.loadURL;
     webContents = {
@@ -61,10 +64,12 @@ vi.mock("electron", () => ({
     webRequest: { onBeforeSendHeaders: desktop.onBeforeSendHeaders },
   } },
   shell: { openExternal: vi.fn() },
+  screen: { getAllDisplays: () => [display], getPrimaryDisplay: () => display },
 }));
 vi.mock("./shell-path.js", () => ({ probeShellPath: desktop.probe }));
 vi.mock("./stack.js", () => ({ startStack: desktop.start }));
 
+const display = { workArea: { x: 0, y: 25, width: 1440, height: 875 } };
 const uiUrl = "http://127.0.0.1:3000";
 const uiFrame = { url: uiUrl, origin: uiUrl, detached: false };
 
@@ -328,4 +333,45 @@ it.each(["persistent", "fresh"])("sets separate storage paths before Electron is
   const plan = desktop.start.mock.calls[0][0].createPlan({ gatewayPort: 4001, uiPort: 3001, appsPort: 4002 });
   const home = plan.children[0].env.MAGE_HOME!;
   expect(JSON.parse(await fs.readFile(path.join(home, "mage.json"), "utf8")).version).toBe(3);
+});
+
+const preferencesFile = () => path.join(storage.root, "userData", "desktop-preferences.json");
+const savedBounds = async () => (JSON.parse(await fs.readFile(preferencesFile(), "utf8")) as { windowBounds?: unknown }).windowBounds;
+
+it("opens the window with the saved bounds and falls back to 1280 x 860", async () => {
+  await fs.mkdir(path.dirname(preferencesFile()), { recursive: true });
+  await fs.writeFile(preferencesFile(), JSON.stringify({ windowBounds: { x: 300, y: 200, width: 900, height: 600 } }));
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.options).toHaveBeenCalled());
+  expect(desktop.options).toHaveBeenCalledWith(expect.objectContaining({ x: 300, y: 200, width: 900, height: 600 }));
+
+  vi.resetModules();
+  desktop.options.mockClear();
+  await fs.rm(preferencesFile());
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.options).toHaveBeenCalled());
+  const options = desktop.options.mock.calls[0][0] as BrowserWindowConstructorOptions;
+  expect(options).toMatchObject({ width: 1280, height: 860 });
+  expect(options.x).toBeUndefined();
+});
+
+it("saves the window bounds before the stack stops when quitting", async () => {
+  const shutdown = Promise.withResolvers<void>();
+  desktop.start.mockReturnValue({ ready: Promise.resolve({ ...stack, stop: () => shutdown.promise }), stop });
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
+  const quit = desktop.onAppEvent.mock.calls.find(([name]) => name === "before-quit")![1];
+  quit({ preventDefault: vi.fn() });
+  expect(await savedBounds()).toEqual({ x: 120, y: 80, width: 1000, height: 700 });
+  expect(desktop.exit).not.toHaveBeenCalled();
+  shutdown.resolve();
+  await vi.waitFor(() => expect(desktop.exit).toHaveBeenCalledWith(0));
+});
+
+it("saves the window bounds when the main window closes", async () => {
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
+  desktop.normalBounds.mockReturnValue({ x: 5, y: 6, width: 700, height: 500 });
+  desktop.onWindowEvent.mock.calls.find(([name]) => name === "close")![1]();
+  expect(await savedBounds()).toEqual({ x: 5, y: 6, width: 700, height: 500 });
 });

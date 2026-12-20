@@ -72,6 +72,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Desktop remembers the main window's size and position when you quit or close Mage, and reopens it there. A window whose display is gone opens fully visible on a connected display. ([ALG-1086](https://linear.app/algodyn/issue/ALG-1086))
+
 - Stopped room and thread runs retain public CLI tool activity while the reply is held for review. ([ALG-1103](https://linear.app/algodyn/issue/ALG-1103))
 
 - Durable channel replies honor `NO_REPLY`, and feed delivery and room origin labels show channel logos and names. ([ALG-1093](https://linear.app/algodyn/issue/ALG-1093))

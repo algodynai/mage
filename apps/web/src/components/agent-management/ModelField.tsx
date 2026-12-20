@@ -20,19 +20,22 @@ export function ModelField(props: {
   value?: Omit<ModelChoice, "provider"> & { provider?: string };
   fallback?: boolean;
   fieldTrigger?: boolean;
+  inlineSummary?: boolean;
   /** Tag the gateway's default row "Default", in the trigger and the list. */
   defaultModel?: Model;
   authMode?: Agent["authMode"];
   disabled?: boolean;
   loading?: boolean;
+  loadError?: boolean;
   local?: boolean;
   onAccessChanged?: () => unknown;
   onChange: (choice: ModelChoice) => void;
 }) {
   const index = createMemo(() => new Map(props.models.map((model) => [modelKey(model), model])));
   const selected = createMemo(() => props.value && resolveModelChoice(props.models, props.value, props.authMode));
-  return <ManagedModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={selected()} unavailable={props.value} disabled={props.disabled === true} loading={props.loading}
-    fallback={props.fallback} fieldTrigger={props.fieldTrigger} defaultKey={props.defaultModel && modelKey(props.defaultModel)} local={props.local} onAccessChanged={props.onAccessChanged}
+  return <ManagedModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={selected()} unavailable={props.value} disabled={props.disabled === true}
+    loading={props.loading} loadError={props.loadError} fallback={props.fallback} fieldTrigger={props.fieldTrigger} inlineSummary={props.inlineSummary}
+    defaultKey={props.defaultModel && modelKey(props.defaultModel)} local={props.local} onAccessChanged={props.onAccessChanged}
     onSelect={(key) => { const model = index().get(key); if (model) props.onChange(modelChoiceOf(model)); }} />;
 }
 

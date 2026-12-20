@@ -1,6 +1,5 @@
 import { Icon } from "./ui/Icon";
 import { For, Index, Show, createResource, createSignal, createUniqueId } from "solid-js";
-import { Dynamic } from "solid-js/web";
 import type { ManagementMode } from "../api/agent-management";
 import type { GatewayName } from "../api/gateway";
 import { fetchSubagentModels, fetchSubagentsSettings, removeSubagentProfile, saveBuiltinModels, type SubagentsSettingsData } from "../api/subagents-settings";
@@ -12,7 +11,11 @@ import { providerBrand } from "../desktop-setup/ModelPicker";
 import { ActionMenu } from "./ui/ActionMenu";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Button } from "./ui/Button";
-import "../pages/AccountSettingsSwitch.css";
+import { ListRow, ListRows, SettingsSection } from "./settings";
+import { EmptyState } from "./ui/EmptyState";
+import { Notice, WarningBox } from "./ui/Notice";
+import { Skeleton } from "./ui/Skeleton";
+import { Switch } from "./ui/Switch";
 import "./SubagentsSettings.css";
 
 export function SubagentsSettings(props: { gateway?: GatewayName; place: string; embedded?: boolean; cliMode?: ManagementMode }) {
@@ -24,7 +27,7 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
     if (revision !== switchRevision && settings.latest) return { ...data, builtinModels: settings.latest.builtinModels };
     return data;
   });
-  const loaded = () => settings.error ? undefined : settings.latest;
+  const loaded = () => settings.state === "pending" || settings.error ? undefined : settings.latest;
   const [models, { refetch: refetchModels }] = createResource(
     () => loaded()?.available ? props.cliMode ?? "default" : false,
     () => fetchSubagentModels(props.gateway),
@@ -73,124 +76,90 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
     }
   }
 
-  return <div class="subagents-settings" classList={{ "subagents-settings--embedded": props.embedded }}>
-    <Show when={settings.state === "pending"}><p role="status">Loading subagent settings…</p></Show>
+  return <div class="subagents-settings">
+    <Show when={settings.state === "pending"}><Skeleton rows={3} label="Loading subagent settings" /></Show>
     <Show when={settings.error}>
-      <p role="alert">Could not load subagent settings. <Button onClick={() => void refetch()}>Retry</Button></p>
+      <Notice onAction={() => void refetch()} busy={settings.loading}>Couldn’t load the subagent settings.</Notice>
     </Show>
     <Show when={loaded()?.available === false}>
-      <p class="subagents-off">Subagents are off on {props.place}. Turn them on under <code>extensions.subagents</code> in <code>mage.json</code>.</p>
+      <EmptyState icon="git-fork" title={`Subagents are off on ${props.place}`}>
+        Turn them on under <code>extensions.subagents</code> in <code>mage.json</code>.
+      </EmptyState>
     </Show>
     <Show when={loaded()?.available && loaded()}>{(data) => <>
-      <section class="subagents-section" aria-labelledby={`${id}-profiles`}>
-        <div class="subagents-section-head">
-          <div>
-            <Dynamic component={heading()} id={`${id}-profiles`}>Profiles</Dynamic>
-            <p>Models you name and describe. Agents see them first.</p>
-          </div>
-          <Button ref={addButton} icon="plus" onClick={() => setEditing(null)}>Add profile</Button>
-        </div>
-        <Show when={data().profiles.length} fallback={
-          <div class="subagents-empty"><strong>No profiles yet</strong>
-            A profile is a model you name and describe, like a careful reviewer on Codex. Agents pick it by name.
-          </div>
-        }>
-          <ul class="subagents-list" role="list">
+      <SettingsSection title="Profiles" heading={heading()} help="Models you name and describe, so agents know when to pick each one."
+        right={<Button size="sm" ref={addButton} icon="plus" onClick={() => setEditing(null)}>Add profile</Button>}>
+        <Show when={profiles().length} fallback={<p class="subagents-empty">No profiles yet. Add one, like a careful reviewer on Codex.</p>}>
+          <ListRows>
             <Index each={profiles()}>{(profile) => {
               const name = () => profile().name;
               const cli = () => profile().cli;
               const target = () => { const runner = cli(); return runner ? cliTargets[runner] : undefined; };
               const broken = () => { const runner = cli(); return runner && data().clis[runner] === "not-installed"; };
-              const modelName = () => (models.error ? undefined : resolveModelChoice(models.latest ?? [], profileModel(profile()))?.name)
-                ?? profile().model ?? "CLI default";
+              const modelName = () => (models.state === "pending" || models.error ? undefined : resolveModelChoice(models.latest ?? [], profileModel(profile()))?.name)
+                ?? profile().model;
               const provider = () => target()?.label ?? providerBrand(profile().provider ?? "");
-              return <li class="subagents-profile">
-                <Show when={target()} fallback={<KeyTile />}>{(item) =>
-                  <span data-cli={cli()} class="subagents-tile subagents-cli-tile" classList={{ "subagents-cli-tile--unavailable": !!broken() }}>
-                    <ModelSourceIcon source={item().icon} />
-                  </span>
-                }</Show>
-                <div class="subagents-profile-details">
-                  <button type="button" class="subagents-profile-name" onClick={() => setEditing(name())}>{name() || "Unnamed profile"}</button>
-                  <Show when={profile().description}>{(description) => <p class="subagents-profile-description">{description()}</p>}</Show>
-                  <div class="subagents-profile-model">
-                    <strong>{modelName()}</strong><span aria-hidden="true">·</span><span>{provider()}</span>
-                    <Show when={profileReasoning(profile())}>{(level) => <><span aria-hidden="true">·</span><span>{reasoningLabel(level())} reasoning</span></>}</Show>
-                  </div>
-                </div>
-                <div class="subagents-profile-actions">
-                  <ActionMenu label={`Actions for ${name() || "unnamed profile"}`} class="subagents-profile-menu-trigger"
-                    trigger={<Icon name="ellipsis" aria-hidden="true" />} items={[
-                      { label: "Edit", icon: "pen", onSelect: () => setEditing(name()) },
-                      { label: "Remove", icon: "trash", danger: true, onSelect: () => { setRemoveError(""); setRemoving(name()); } },
-                    ]} />
-                </div>
-                <Show when={broken()}><p class="subagents-profile-problem">
-                  <Icon name="circle-exclamation-point" aria-hidden="true" />
-                  <span>{target()?.label} isn't installed on {props.place}. Runs with this profile fail.</span>
-                </p></Show>
-              </li>;
+              return <ListRow
+                name={<button type="button" class="subagents-profile-name" onClick={() => setEditing(name())}>{name() || "Unnamed profile"}</button>}
+                description={profile().description ? <span title={profile().description}>{profile().description}</span> : undefined}
+                icon={target() ? undefined : "key-round"}
+                tile={target() ? <span class="subagents-cli-tile" classList={{ "subagents-cli-tile--unavailable": !!broken() }}>
+                  <ModelSourceIcon source={target()!.icon} />
+                </span> : undefined}
+                meta={<>
+                  <Show when={cli()} fallback={<span>{modelName()}</span>}>
+                    <Show when={profile().model} fallback={<span>CLI default</span>}>{(model) => <code>{model()}</code>}</Show>
+                  </Show>
+                  <span aria-hidden="true">·</span><span>{provider()}</span>
+                  <Show when={profileReasoning(profile())}>{(level) => <><span aria-hidden="true">·</span><span>{reasoningLabel(level())} reasoning</span></>}</Show>
+                </>}
+                actions={<ActionMenu label={`Actions for ${name() || "unnamed profile"}`} class="settings-row-menu-trigger" separateDanger fitViewport
+                  trigger={<Icon name="ellipsis" aria-hidden="true" />} items={[
+                    { label: "Edit", icon: "pencil", onSelect: () => setEditing(name()) },
+                    { label: "Remove", icon: "trash-2", danger: true, onSelect: () => { setRemoveError(""); setRemoving(name()); } },
+                  ]} />}
+                extra={broken() ? <p class="subagents-profile-problem">
+                  <Icon name="triangle-alert" aria-hidden="true" />
+                  <span>{target()?.label} isn’t installed on {props.place}. Runs with this profile fail.</span>
+                </p> : undefined} />;
             }}</Index>
-          </ul>
+          </ListRows>
         </Show>
-      </section>
-      <section class="subagents-section" aria-labelledby={`${id}-builtins`}>
-        <div class="subagents-section-head">
-          <div>
-            <Dynamic component={heading()} id={`${id}-builtins`}>Built-in models</Dynamic>
-            <p>A fast and a strong model for each provider you have a key for, listed after your profiles. Agents can also search all your models.</p>
-          </div>
-          <div class="subagents-switch">
-            <Show when={switchError()}>
-              <span id={`${id}-switch-error`} class="subagents-switch-error" role="alert">
-                <Icon name="circle-exclamation-point" aria-hidden="true" />Couldn't save. Try again.
-              </span>
-            </Show>
-            <button type="button" class="account-settings-switch" role="switch" aria-checked={builtinEnabled()}
-              aria-labelledby={`${id}-builtins`} aria-describedby={switchError() ? `${id}-switch-error` : undefined}
-              aria-disabled={switchPending() !== undefined} onClick={() => void toggleBuiltin()}>
-              <span aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-        <Show when={builtinEnabled()} fallback={
-          <Show when={data().profiles.length} fallback={
-            <p class="subagents-warning" role="status">
-              <Icon name="triangle-exclamation-point" aria-hidden="true" />
-              Agents have no target to pick. Add a profile or turn built-in models on.
-            </p>
-          }><p class="subagents-off-note">Off. Agents see only your profiles.</p></Show>
-        }>
-          <Show when={data().builtin.length}>
-            <ul class="subagents-list" role="list">
-              <For each={data().builtin}>{(entry) => <li class="subagents-provider">
-                <KeyTile />
-                <div>
-                  <strong>{providerBrand(entry.provider)}</strong>
-                  <dl class="subagents-tiers">
-                    <Show when={entry.fast}>{(fast) => <><dt>Fast</dt><dd>{fast().name}</dd></>}</Show>
-                    <Show when={entry.strong}>{(strong) => <><dt>Strong</dt><dd>{strong().name}</dd></>}</Show>
-                  </dl>
-                </div>
-              </li>}</For>
-            </ul>
-          </Show>
+      </SettingsSection>
+      <SettingsSection title="Built-in models" heading={heading()} help={
+        builtinEnabled() ? "A fast and a strong model for each provider you have a key for. Agents can also search all your models."
+          : profiles().length ? "Off. Agents see only your profiles." : undefined
+      } right={<>
+        <Show when={switchError()}>
+          <span id={`${id}-switch-error`} class="subagents-switch-error" role="alert">Couldn't save. Try again.</span>
         </Show>
-      </section>
+        <Switch label="Built-in models" checked={builtinEnabled()} busy={switchPending() !== undefined}
+          aria-describedby={switchError() ? `${id}-switch-error` : undefined} onChange={() => void toggleBuiltin()} />
+      </>}>
+        <Show when={!builtinEnabled() && !profiles().length}>
+          <WarningBox>Agents have nothing to hand work to. Add a profile or turn built-in models on.</WarningBox>
+        </Show>
+        <Show when={data().builtin.length}>
+          <table class="subagents-builtins" classList={{ "subagents-builtins--off": !builtinEnabled() }} aria-label="Built-in models">
+            <thead><tr><th scope="col">Provider</th><th scope="col">Fast</th><th scope="col">Strong</th></tr></thead>
+            <tbody><For each={data().builtin}>{(entry) => <tr>
+              <th scope="row">{providerBrand(entry.provider)}</th>
+              <td>{entry.fast?.name}</td>
+              <td>{entry.strong?.name}</td>
+            </tr>}</For></tbody>
+          </table>
+        </Show>
+      </SettingsSection>
       <p class="subagents-footer">Saved to <code>mage.json</code>. Changes apply to the next subagent run.</p>
       <Show when={removing() !== undefined}>
-        <ConfirmDialog class="subagent-remove-dialog" title={`Remove ${removing() || "unnamed profile"}?`} description="Agents that call it get an error listing your other targets."
+        <ConfirmDialog sheet title={`Remove ${removing() || "unnamed profile"}?`} description="Agents that call it get an error until you add it again."
           confirmLabel="Remove" danger error={removeError()} onCancel={() => setRemoving(undefined)} onConfirm={() => remove(removing()!)} />
       </Show>
       <Show when={editing() !== undefined}>
         <SubagentProfileDialog profile={profiles().find((profile) => profile.name === editing())} names={profiles().map((profile) => profile.name)} place={props.place}
-          gateway={props.gateway} models={models.error ? [] : models.latest ?? []} modelsLoading={models.loading} modelsError={!!models.error}
+          gateway={props.gateway} models={models.state === "pending" || models.error ? [] : models.latest ?? []} modelsLoading={models.loading} modelsError={!!models.error}
           retryModels={() => void refetchModels()} onClose={() => setEditing(undefined)} onSaved={profileSaved} />
       </Show>
     </>}</Show>
   </div>;
-}
-
-function KeyTile() {
-  return <span class="subagents-tile" aria-hidden="true"><Icon name="key-round" /></span>;
 }

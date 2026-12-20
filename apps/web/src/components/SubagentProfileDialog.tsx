@@ -53,6 +53,7 @@ export function SubagentProfileDialog(props: {
   const [error, setError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
   const id = createUniqueId();
+  const [nameInput, setNameInput] = createSignal<HTMLInputElement>();
   const editing = () => props.profile !== undefined;
   const cli = () => cliFor(model()?.runtime);
   const hint = () => {
@@ -91,11 +92,11 @@ export function SubagentProfileDialog(props: {
     }
   }
 
-  return <Modal title={editing() ? "Edit profile" : "Add profile"} class="subagent-profile-dialog"
+  return <Modal sheet closeButton initialFocus={nameInput()} title={editing() ? "Edit profile" : "Add profile"} class="subagent-profile-dialog"
     onClose={props.onClose} dismissible={!saving()} error={error()}
     footer={<>
-      <Button disabled={saving()} onClick={props.onClose}>Cancel</Button>
-      <Button variant="primary" type="submit" form={id} disabled={saving()} loading={saving()}>
+      <Button size="md" disabled={saving()} onClick={props.onClose}>Cancel</Button>
+      <Button size="md" variant="primary" type="submit" form={id} disabled={saving()} loading={saving()}>
         {editing() ? "Save" : "Add profile"}
       </Button>
     </>}>
@@ -103,7 +104,7 @@ export function SubagentProfileDialog(props: {
     <form id={id} class="subagent-profile-form" onSubmit={(event) => void submit(event)}>
       <div class="subagent-profile-field">
         <label for={`${id}-name`}>Name</label>
-        <input id={`${id}-name`} value={name()} disabled={saving()} placeholder="reviewer"
+        <input ref={setNameInput} id={`${id}-name`} value={name()} disabled={saving()} placeholder="reviewer"
           onInput={(event) => setName(event.currentTarget.value)}
           aria-invalid={!!fields().name || undefined} aria-describedby={`${id}-name-help`} />
         <p id={`${id}-name-help`} classList={{ "subagent-field-error": !!fields().name }} aria-live="polite">
@@ -111,23 +112,23 @@ export function SubagentProfileDialog(props: {
         </p>
       </div>
       <div class="subagent-profile-field">
-        <div class="subagent-description-label"><label for={`${id}-description`}>Description</label><span>Optional</span></div>
+        <div class="subagent-description-label"><label for={`${id}-description`}>Description</label><span aria-hidden="true">· optional</span></div>
         <input id={`${id}-description`} value={description()} disabled={saving()}
           onInput={(event) => setDescription(event.currentTarget.value)} placeholder="Careful review of a diff. Slow and thorough."
           aria-describedby={`${id}-description-help`} />
         <p id={`${id}-description-help`}>Tells agents when to pick this profile.</p>
       </div>
       <div class="subagent-profile-field">
-        <ModelField preferBelow models={props.models} value={model()} onChange={setModel} loading={props.modelsLoading}
-          disabled={saving()} invalid={!!fields().model} describedBy={fields().model || hint() ? `${id}-model-help` : undefined} />
+        <ModelField inlineSummary preferBelow models={props.models} value={model()} onChange={setModel} loading={props.modelsLoading} loadError={props.modelsError}
+          disabled={saving()} invalid={!!fields().model} describedBy={props.modelsError ? `${id}-model-error` : fields().model || hint() ? `${id}-model-help` : undefined} />
         <p id={`${id}-model-help`} classList={{ "subagent-field-error": !!fields().model }} aria-live="polite">
-          {fields().model ?? hint()}
+          {fields().model ?? (props.modelsError ? undefined : hint())}
         </p>
         <Show when={props.modelsError}>
-          <p role="alert">Could not load models. <Button disabled={saving()} onClick={props.retryModels}>Retry</Button></p>
+          <p id={`${id}-model-error`} class="subagent-model-retry" role="alert">Couldn’t load models. <Button variant="ghost" disabled={saving()} onClick={props.retryModels}>Retry</Button></p>
         </Show>
       </div>
-      <div class="subagent-profile-field">
+      <div class="subagent-profile-field subagent-profile-reasoning">
         <ReasoningField value={reasoning()} excludeMax disabled={saving()} onChange={setReasoning} />
       </div>
     </form>

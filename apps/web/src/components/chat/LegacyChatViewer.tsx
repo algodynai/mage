@@ -21,6 +21,8 @@ export function LegacyChatViewer(props: { agent: Pick<Agent, "id" | "name" | "av
   }));
   const [continuing, setContinuing] = createSignal(false);
   const [continueFailed, setContinueFailed] = createSignal(false);
+  // Read the resource only once it has settled: reading it while loading would hand the page to the route's Suspense fallback.
+  const data = () => chat.loading ? undefined : chat();
   const status = () => chat.loading ? "loading" : chat() ? "ready" : loadFailed() ? "error" : "missing";
 
   const anchor = () => {
@@ -50,7 +52,7 @@ export function LegacyChatViewer(props: { agent: Pick<Agent, "id" | "name" | "av
     <style>{chatViewStyles}</style>
     <ReadOnlyChatFrame
       label={props.durable ? "Natural conversation · read-only" : "Older chat · read-only"}
-      title={props.durable ? undefined : chat()?.title}
+      title={props.durable ? undefined : data()?.title}
       status={status()}
       loadingText="Loading chat…"
       missing={{ title: "This chat isn’t available", text: "It may have been deleted, or it belongs to someone else." }}
@@ -71,7 +73,7 @@ export function LegacyChatViewer(props: { agent: Pick<Agent, "id" | "name" | "av
       )}
       barError={continueFailed() ? "Couldn’t continue this chat. Try again." : undefined}
     >
-      <ReadOnlyTranscript agentId={props.agent.id} messages={chat()?.messages ?? []} highlightHistoryIndex={anchor()} />
+      <ReadOnlyTranscript agentId={props.agent.id} messages={data()?.messages ?? []} highlightHistoryIndex={anchor()} />
     </ReadOnlyChatFrame>
     <style>{`
       .legacy-chat .legacy-message-highlight { border-radius: var(--radius-md); outline: 2px solid var(--accent-ink); outline-offset: 4px; }

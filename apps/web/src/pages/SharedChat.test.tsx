@@ -4,6 +4,7 @@ import { queryByRole, queryByText } from "@testing-library/dom";
 import { ToolbarOnlyShell } from "../components/ChatView.test-shell";
 import { activityDisclosure } from "../components/chat/activity-test-utils";
 import { delegateEvents, render } from "solid-js/web";
+import { Suspense } from "solid-js";
 import { SharedChat } from "./SharedChat";
 import type { FullHistoryMessage } from "../api/types";
 const navigate = vi.fn();
@@ -30,7 +31,7 @@ let dispose: (() => void) | undefined;
 function mount() {
   const container = document.createElement("div");
   document.body.appendChild(container);
-  dispose = render(() => <ToolbarOnlyShell><SharedChat /></ToolbarOnlyShell>, container);
+  dispose = render(() => <Suspense fallback={<p>Route fallback</p>}><ToolbarOnlyShell><SharedChat /></ToolbarOnlyShell></Suspense>, container);
   return container;
 }
 
@@ -97,6 +98,8 @@ describe("SharedChat", () => {
     const status = queryByRole(container, "status")!;
     expect(status.textContent).toBe("Loading shared chat…");
     expect(status.querySelector("svg")).not.toBeNull();
+    expect(queryByText(container, "Route fallback")).toBeNull();
+    expect(queryByText(container, "Older chat shared by link · read-only")).not.toBeNull();
   });
 
   it("shows a calm error with Try again instead of the raw failure, and loads the chat on retry", async () => {

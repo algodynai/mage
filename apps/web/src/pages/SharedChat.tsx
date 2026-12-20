@@ -15,22 +15,24 @@ export function SharedChat() {
       return null;
     });
   });
+  // Read the resource only once it has settled: reading it while loading would hand the page to the route's Suspense fallback.
+  const data = () => chat.loading ? undefined : chat();
   const status = () => chat.loading ? "loading" : chat() ? "ready" : failed() ? "error" : "missing";
   return <div class="chat-view hero-sent shared-chat">
     <style>{chatViewStyles}</style>
     <ReadOnlyChatFrame
       label="Older chat shared by link · read-only"
-      title={chat()?.title}
+      title={data()?.title}
       status={status()}
       loadingText="Loading shared chat…"
       missing={{ title: "This link doesn’t work anymore", text: "The owner may have revoked it, or the chat was deleted." }}
       backHref="/"
       onRetry={() => void refetch()}
-      toolbar={{ name: chat()?.agentName }}
+      toolbar={{ name: data()?.agentName }}
       barIcon="link"
       barText="Shared with you by link. You can read it, not reply."
     >
-      <ReadOnlyTranscript agentId={chat()?.agentId ?? ""} messages={chat()?.messages ?? []} />
+      <ReadOnlyTranscript agentId={data()?.agentId ?? ""} messages={data()?.messages ?? []} />
     </ReadOnlyChatFrame>
   </div>;
 }

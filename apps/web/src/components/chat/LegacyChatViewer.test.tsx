@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
+import { Suspense } from "solid-js";
 import { Route, Router } from "@solidjs/router";
 import { ToolbarOnlyShell } from "../ChatView.test-shell";
 
@@ -35,7 +36,7 @@ afterEach(() => {
 function mount(props: { durable?: boolean; agent?: typeof pilot } = {}) {
   dispose = render(() => (
     <Router root={(page) => <ToolbarOnlyShell>{page.children}</ToolbarOnlyShell>}>
-      <Route path="*" component={() => <LegacyChatViewer agent={props.agent ?? pilot} sessionId="old" durable={props.durable} />} />
+      <Route path="*" component={() => <Suspense fallback={<p>Route fallback</p>}><LegacyChatViewer agent={props.agent ?? pilot} sessionId="old" durable={props.durable} /></Suspense>} />
     </Router>
   ), container);
 }
@@ -117,6 +118,7 @@ it("shows a spinner and the label while the chat loads", () => {
   const status = container.querySelector('[role="status"]')!;
   expect(status.textContent).toBe("Loading chat…");
   expect(status.querySelector("svg")).not.toBeNull();
+  expect(container.textContent).not.toContain("Route fallback");
   expect(label()).toBe("Older chat · read-only");
   expect(button("Continue")).toBeUndefined();
 });

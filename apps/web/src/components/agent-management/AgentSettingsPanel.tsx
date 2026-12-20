@@ -375,7 +375,7 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
     <Show when={confirmingRemoval()}>
       <ConfirmDialog title={`Remove ${agentName()} from ${removedNames()}?`}
         description={teamRemovalWarning(agentName(), removedNames(), selectedTeams().length === 0, fields().public === true)}
-        confirmLabel="Remove" danger
+        confirmLabel="Remove" danger class="agent-settings-confirm"
         onConfirm={async () => { await save(); setConfirmingRemoval(false); }}
         onCancel={() => setConfirmingRemoval(false)} />
     </Show>

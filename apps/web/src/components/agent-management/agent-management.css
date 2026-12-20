@@ -135,6 +135,11 @@
 .agent-settings-footer .agent-form-error, .agent-settings-footer .agent-settings-note { min-width: 0; margin: 0; font: 400 13px/18px var(--font); }
 .agent-settings-footer .agent-settings-note { color: var(--ink-muted); }
 .agent-settings-footer .ui-button { height: 32px; }
+/* Remove-team confirm: the mockup's .dlg spacing (480 wide, 24 px gutters, 17/24 title, 14/21 body). */
+.ui-confirm-dialog.agent-settings-confirm { width: min(480px, 100%); padding: 0; border: 0; border-radius: 14px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line), var(--elev-3); }
+.ui-confirm-dialog.agent-settings-confirm h3 { margin: 0; padding: 18px 24px 4px; font: 600 17px/24px var(--font); }
+.ui-confirm-dialog.agent-settings-confirm p { margin: 0; padding: 10px 24px 22px; font: 400 14px/21px var(--font); }
+.ui-confirm-dialog.agent-settings-confirm .ui-confirm-actions { margin: 0; padding: 14px 24px 20px; }
 .agent-sharing { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 20px; }
 .agent-settings-content .agent-sharing h3 { margin: 0 0 4px; color: var(--ink); font: 600 14px/20px var(--font); }
 .agent-settings-content .agent-sharing-lead { margin: 0 0 12px; }

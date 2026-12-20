@@ -16,11 +16,11 @@ export function SettingsBackLink() {
  * The column every Settings page sits in: 760 px wide, centred, with the "← Settings" link above the header on a
  * phone. Without a `title` the page draws no header.
  */
-export function SettingsPage(props: { title?: string; lead?: JSX.Element; actions?: JSX.Element; children?: JSX.Element }) {
+export function SettingsPage(props: { title?: string; account?: boolean; lead?: JSX.Element; actions?: JSX.Element; children?: JSX.Element }) {
   const phone = useIsPhone();
   const release = useContext(SettingsFrameContext)?.claimBackLink();
   onCleanup(() => release?.());
-  return <main class="settings-page" aria-label={props.title}>
+  return <main class="settings-page" classList={{ "settings-page--account": props.account }} aria-label={props.title}>
     <Show when={phone()}><SettingsBackLink /></Show>
     <Show when={props.title}>{(title) => <PageHeader title={title()} lead={props.lead} actions={props.actions} />}</Show>
     {props.children}

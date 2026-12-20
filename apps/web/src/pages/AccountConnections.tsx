@@ -22,7 +22,7 @@ export function AccountConnections() {
   const directory = useGatewayDirectory(() => !capabilities.multiUser, gatewayLinksRevision);
   const names = () => { const list = directory(); return list?.state === "ready" ? list.names : []; };
   return (
-    <SettingsPage title="Pairings"
+    <SettingsPage account title="Pairings"
       lead={`Chat accounts linked to your ${configuredPlatformName()} account, so agents know it’s you when you write in Slack or Mattermost.`}>
       <Show when={!capabilities.multiUser} fallback={<PairingsView />}>
         <Show when={directory()} fallback={<p class="settings-note" role="status">Loading linked gateways…</p>}>
@@ -90,9 +90,11 @@ function PairingsView(props: { gateway?: GatewayName }) {
         }</Show>
         <Show when={group.reading()}><Skeleton rows={3} /></Show>
         <Show when={allHidden() || allEmpty()}>
-          <EmptyState icon="handshake" title="No paired accounts">
-            Send <code>!pair</code> to any agent in Slack or Mattermost, then follow its link to sign in here.
-          </EmptyState>
+          <div role="status">
+            <EmptyState icon="handshake" title="No paired accounts">
+              Send <code>!pair</code> to any agent in Slack or Mattermost, then follow its link to sign in here.
+            </EmptyState>
+          </div>
         </Show>
         <For each={PAIRING_SECTIONS}>{(Section, index) => (
           <Section gateway={gateway} ownerId={ownerId} group={group} onAvailable={(available) => markAvailable(index(), available)}

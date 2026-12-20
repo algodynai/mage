@@ -29,7 +29,7 @@ export function AccountTeams() {
   });
 
   return (
-    <SettingsPage title="Your teams" lead="Teams decide which agents you can chat with. Ask an admin to add you to a team or take you off one.">
+    <SettingsPage account title="Your teams" lead="Teams decide which agents you can chat with. Ask an admin to add you to a team or take you off one.">
       <Show when={state.linkListFailed()}>
         <Notice onAction={state.retryLinks}>Could not list linked gateways.</Notice>
       </Show>

@@ -172,10 +172,13 @@ describe("General page states", () => {
     email.focus();
     fireEvent.input(email, { target: { value: "thinh@tobal" } });
     email.blur();
-    expect(page.getByText("Enter an email like name@example.com.")).toBeTruthy();
+    const error = page.getByRole("alert");
+    const example = within(error).getByRole("link", { name: "name@example.com" });
+    expect(example.getAttribute("href")).toBe("mailto:name@example.com");
     expect(page.queryByText("Used to find your Gravatar photo. Never shown to others.")).toBeNull();
     expect(email.getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById(email.getAttribute("aria-describedby")!)!.textContent).toBe("Enter an email like name@example.com.");
+    expect(email.getAttribute("aria-describedby")).toBe(error.id);
+    expect(error.textContent).toBe("Enter an email like name@example.com.");
   });
 });
 

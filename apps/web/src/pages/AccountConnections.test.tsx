@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { batch, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Suspense, type JSX } from "solid-js";
 import { setCapabilitiesForTests, resetCapabilitiesForTests } from "../lib/capabilities";
@@ -104,7 +104,8 @@ describe("AccountConnections", () => {
     fetchPairingsMock.mockResolvedValue([]);
     dispose = mountPage();
     await tick();
-    expect(within(root).getByRole("heading", { name: "No paired accounts" })).toBeTruthy();
+    const empty = within(within(root).getByRole("status"));
+    expect(empty.getByRole("heading", { name: "No paired accounts" })).toBeTruthy();
     expect(root.textContent).toContain("Send !pair to any agent in Slack or Mattermost, then follow its link to sign in here.");
     expect(root.textContent).not.toContain("Threadit");
   });
@@ -273,8 +274,14 @@ describe("AccountConnections", () => {
     const screen = within(root);
     const slackRow = within(screen.getByText("U1").closest("li") as HTMLElement);
     const threaditRow = within(screen.getByText("@river").closest("li") as HTMLElement);
-    slackRow.getByRole("button", { name: "Unpair" }).click();
+    const unpair = slackRow.getByRole("button", { name: "Unpair" });
+    const unlink = threaditRow.getByRole("button", { name: "Unlink" });
+    batch(() => {
+      unpair.click();
+      unlink.click();
+    });
     await tick();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/surface-links/link-threadit", expect.objectContaining({ method: "DELETE" }));
     expect(slackRow.getByRole("button", { name: "Removing…" })).toHaveProperty("disabled", true);
     expect(threaditRow.getByRole("button", { name: "Unlink" })).toHaveProperty("disabled", true);
     finish();

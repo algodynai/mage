@@ -48,7 +48,7 @@ export function SurfaceLinksSection(props: {
 
   return (
     <Show when={visible()}>
-      <section aria-label="Threadit and Mattermost accounts">
+      <section class="pairing-section" aria-label="Threadit and Mattermost accounts">
         <Show when={removeError()}>{(message) => <Notice>{message()}</Notice>}</Show>
         <Show when={unknown() && !loading()}><Notice onAction={() => void retry()}>The list could not be read after the error.</Notice></Show>
         <ListRows>

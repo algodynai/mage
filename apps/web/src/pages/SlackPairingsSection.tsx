@@ -36,7 +36,7 @@ export function SlackPairingsSection(props: {
 
   return (
     <Show when={!unavailable()}>
-      <section aria-label="Slack pairings">
+      <section class="pairing-section" aria-label="Slack pairings">
         <Show when={removeError()}>{(message) => <Notice>{message()}</Notice>}</Show>
         <Show when={unknown() && !loading()}><Notice onAction={() => void retry()}>The list could not be read after the error.</Notice></Show>
         <ListRows>

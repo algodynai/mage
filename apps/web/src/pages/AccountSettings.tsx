@@ -111,7 +111,7 @@ export function AccountSettings() {
   }
 
   return (
-    <SettingsPage title="General">
+    <SettingsPage account title="General">
       <Show when={firstRead()}><Skeleton rows={4} /></Show>
       <div hidden={firstRead()}>
         <Show when={capabilitiesReady() && !capabilities.multiUser}><LocalProfileSettings /></Show>

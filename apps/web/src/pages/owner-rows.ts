@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { batch, createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 
 /**
  * What the sections of one Pairings list (one gateway) share. Each section reports into it, and the page reads one
@@ -66,6 +66,12 @@ export function createOwnerRows<Row>(options: {
   const [pending, setPending] = createSignal<string>();
   const [unavailable, setUnavailable] = createSignal(false);
   const [unknown, setUnknown] = createSignal(false);
+  const report = options.group?.join();
+  const locked = () => unknown() || pending() !== undefined || (options.group?.removing() ?? false);
+  const setRemoval = (key?: string) => batch(() => {
+    setPending(key);
+    report?.setRemoving(key !== undefined);
+  });
   let requestId = 0;
   // Each owner change starts a new visit object. An answer compares it by reference, so a held request of an
   // earlier visit changes nothing, also when the same owner comes back.
@@ -116,7 +122,7 @@ export function createOwnerRows<Row>(options: {
     options.onRows?.(undefined);
     setLoadError(undefined);
     setRemoveError(undefined);
-    setPending(undefined);
+    setRemoval();
     setUnknown(false);
     setUnavailable(false);
     if (visit) void refresh(visit);
@@ -137,8 +143,8 @@ export function createOwnerRows<Row>(options: {
   /** `key` names the row in `pending`. */
   const remove = async (row: Row, key: string) => {
     const visit = activeVisit;
-    if (!visit || unknown()) return;
-    setPending(key);
+    if (!visit || locked()) return;
+    setRemoval(key);
     setRemoveError(undefined);
     let failed = false;
     try {
@@ -152,7 +158,7 @@ export function createOwnerRows<Row>(options: {
         if (options.uncertainRemove) setUnknown(true);
       }
     } finally {
-      if (current(visit)) setPending(undefined);
+      if (current(visit)) setRemoval();
     }
     if (failed && options.uncertainRemove && current(visit)) {
       const ok = await refresh(visit);
@@ -163,9 +169,6 @@ export function createOwnerRows<Row>(options: {
 
   // After an uncertain remove the section says so itself, so the group hears only of a read that failed on its own.
   const loadFailed = () => loadError() !== undefined && !unknown();
-  const locked = () => unknown() || pending() !== undefined || (options.group?.removing() ?? false);
-  const report = options.group?.join();
-  createEffect(() => report?.setRemoving(pending() !== undefined));
   createEffect(() => report?.setReading(loading() && rows().length === 0));
   createEffect(() => report?.setLoadFailure(options.reportLoadFailure !== false && loadFailed() ? () => void retry() : undefined));
 

@@ -23,6 +23,7 @@ function ProfileField(props: {
   let timer: ReturnType<typeof setTimeout>;
   onCleanup(() => clearTimeout(timer));
   const value = () => draft() ?? props.saved ?? "";
+  const invalid = () => error() === profileFieldErrors[props.field];
 
   function clearStatus() {
     clearTimeout(timer);
@@ -56,13 +57,15 @@ function ProfileField(props: {
     }
   }
 
-  return <SettingRow label={props.label} help={props.description} error={error() || undefined}>
+  return <SettingRow label={props.label} help={props.description} error={props.field === "email" && invalid()
+    ? <>Enter an email like <a href="mailto:name@example.com">name@example.com</a>.</>
+    : error() || undefined}>
     {(field) => <>
       <span role="status" class="setting-saved"><Show when={savedNotice()}><Icon name="check" aria-hidden="true" />Saved</Show></span>
       <input id={field.id} type={props.field === "email" ? "email" : "text"} autocomplete={props.field}
         class="setting-input" placeholder={props.placeholder} value={value()}
         aria-describedby={field.describedBy}
-        aria-invalid={error() === profileFieldErrors[props.field]} disabled={!props.ready} readOnly={saving()}
+        aria-invalid={invalid()} disabled={!props.ready} readOnly={saving()}
         onInput={(event) => { setDraft(event.currentTarget.value); clearStatus(); }}
         onBlur={() => void commit()}
         onKeyDown={(event) => {

@@ -1,15 +1,16 @@
 import { Icon } from "../../components/ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
-import "../AccountSettingsRows.css";
 import "./AgentManagement.css";
-import { For, Show, createResource, createSignal, createUniqueId } from "solid-js";
+import { Show, createResource, createSignal, createUniqueId } from "solid-js";
 import { fetchCliRuntimes, fetchManagementMode, saveCliRuntimes, saveManagementMode, WarningRequired, type ManagementMode, type ManagementModeSetting } from "../../api/agent-management";
 import { SubagentsSettings } from "../../components/SubagentsSettings";
-import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { Notice } from "../../components/ui/Notice";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { Skeleton } from "../../components/ui/Skeleton";
+import { SettingRow, SettingsPage, SettingsSection } from "../../components/settings";
 import type { GatewayName } from "../../api/gateway";
 import { AdminGatewayVisit, useAdminGateway } from "./AdminGatewayVisit";
-import AdminLayout from "./AdminLayout";
 
 const choices = [
   { value: "off", label: "Off" },
@@ -26,10 +27,10 @@ const agentLevelLines: Record<ManagementMode, string> = {
 };
 
 const cliLevelLines: Record<ManagementMode, string> = {
-  off: "Agents on a local CLI stay listed, but nobody can chat with them.",
-  superadmin: "Only superadmins pick local CLIs and chat with agents on them.",
-  admin: "Admins and superadmins pick local CLIs and chat with agents on them.",
-  anyone: "Every approved user picks local CLIs and chats with agents on them.",
+  off: "Agents on these CLIs stay listed, but nobody can chat with them.",
+  superadmin: "Only superadmins pick these CLIs and chat with agents on them.",
+  admin: "Admins and superadmins pick these CLIs and chat with agents on them.",
+  anyone: "Every approved user picks these CLIs and chats with agents on them.",
 };
 
 const cliAudiences = {
@@ -47,12 +48,12 @@ function CliAccessDialog(props: {
 }) {
   const audience = () => cliAudiences[props.level];
   const risksId = createUniqueId();
-  return <ConfirmDialog class="cli-access-dialog" title={`Let ${audience().who} use the CLIs on ${props.place}?`}
+  return <ConfirmDialog sheet class="cli-access-dialog" title={`Let ${audience().who} use the CLIs on ${props.place}?`}
     descriptionId={risksId} confirmLabel={audience().allow} onConfirm={props.onConfirm} onCancel={props.onCancel}>
     <ul class="cli-access-risks" id={risksId}>
       <li><Icon name="key-round" aria-hidden="true" /><span>They use the CLI logins on {props.place} in place of their own.</span></li>
       <li><Icon name="terminal" aria-hidden="true" /><span>The CLIs run with full access and no sandbox. Anyone you allow can run commands there as the user that runs {configuredPlatformName()}.</span></li>
-      <li><Icon name="file-badge" aria-hidden="true" /><span>Personal plans such as Claude Pro or Max don't allow shared use. Check each CLI provider's terms first.</span></li>
+      <li><Icon name="file-text" aria-hidden="true" /><span>Personal plans such as Claude Pro or Max don't allow shared use. Check each CLI provider's terms first.</span></li>
     </ul>
   </ConfirmDialog>;
 }
@@ -71,12 +72,10 @@ function PermissionRow(props: {
   const [confirming, setConfirming] = createSignal<Exclude<ManagementMode, "off">>();
   const [failed, setFailed] = createSignal(false);
   const selected = () => saving() ?? props.setting.mode;
-  const buttons: HTMLButtonElement[] = [];
 
-  function pick(level: ManagementMode, button: HTMLButtonElement) {
+  function pick(level: ManagementMode) {
     if (saving() || confirming() || props.setting.locked) return;
     setFailed(false);
-    button.focus();
     if (level === props.setting.mode) return;
     if (props.cliGatewayLabel && level !== "off" && rank[level] > rank[props.setting.mode]) {
       setConfirming(level);
@@ -85,22 +84,12 @@ function PermissionRow(props: {
     }
   }
 
-  function moveSelection(event: KeyboardEvent, index: number) {
-    const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-    const backward = event.key === "ArrowLeft" || event.key === "ArrowUp";
-    if (!forward && !backward) return;
-    event.preventDefault();
-    const next = (index + (forward ? 1 : -1) + choices.length) % choices.length;
-    pick(choices[next].value, buttons[next]);
-  }
-
   async function save(level: ManagementMode, warningAccepted?: boolean) {
     setSaving(level);
     try {
       await props.save(level, warningAccepted);
     } catch (error) {
       if (props.cliGatewayLabel && level !== "off" && error instanceof WarningRequired) {
-        buttons[rank[level]].focus();
         setConfirming(level);
       } else {
         setFailed(true);
@@ -110,49 +99,43 @@ function PermissionRow(props: {
     }
   }
 
-  return <div class="account-settings-row permission-row">
-    <div>
-      <strong id={`${id}-title`}>{props.title}</strong>
-      <p id={`${id}-description`}>{props.description}</p>
-      <p class="permission-level" id={`${id}-level`} aria-live="polite">{props.levelLines[selected()]}</p>
-      <Show when={props.setting.locked}>
-        <p class="permission-lock" id={`${id}-lock`}>
-          <Icon name="lock" aria-hidden="true" />
-          <span>Set in <code>mage.json</code>. Remove <code>{props.configKey}</code> there to change it here.</span>
-        </p>
-      </Show>
-    </div>
-    <div class="account-detail-options permission-options" role="radiogroup" aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-description ${id}-level${props.setting.locked ? ` ${id}-lock` : ""}`}
-      aria-disabled={props.setting.locked || undefined} aria-busy={saving() ? true : undefined}
-      onMouseDown={(event) => { if (saving()) event.preventDefault(); }}>
-      <For each={choices}>{({ value, label }, index) => <button type="button" role="radio"
-        ref={(button) => { buttons[index()] = button; }} onKeyDown={(event) => moveSelection(event, index())}
-        aria-checked={selected() === value} tabIndex={selected() === value ? 0 : -1}
-        disabled={props.setting.locked} onClick={(event) => pick(value, event.currentTarget)}>
-        <Show when={saving() === value}><Icon name="loader-circle" aria-hidden="true" /></Show>
-        <span>{label}</span>
-      </button>}</For>
-    </div>
-    <Show when={failed()}>
-      <p class="permission-error" role="alert"><Icon name="circle-exclamation-point" aria-hidden="true" />Couldn't save. Try again.</p>
-    </Show>
+  return <>
+    <SettingRow top
+      label={<span id={`${id}-title`}>{props.title}</span>}
+      help={<span id={`${id}-description`}>{props.description}</span>}
+      below={<>
+        <p class="permission-level" id={`${id}-level`} aria-live="polite">{props.levelLines[selected()]}</p>
+        <Show when={props.setting.locked}>
+          <p class="permission-lock" id={`${id}-lock`}>
+            <Icon name="lock" aria-hidden="true" />
+            <span>Set in <code>mage.json</code>. Remove <code>{props.configKey}</code> there to change it here.</span>
+          </p>
+        </Show>
+        <Show when={failed()}>
+          <p class="permission-error" role="alert"><Icon name="circle-alert" aria-hidden="true" />Couldn't save. Try again.</p>
+        </Show>
+      </>}>
+      <SegmentedControl aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-description ${id}-level${props.setting.locked ? ` ${id}-lock` : ""}`}
+        options={choices} value={selected()} onChange={pick} locked={props.setting.locked} busy={saving()} />
+    </SettingRow>
     <Show when={props.cliGatewayLabel}>{(place) =>
       <Show when={confirming()} keyed>{(level) =>
         <CliAccessDialog level={level} place={place()} onCancel={() => setConfirming(undefined)}
           onConfirm={() => { setConfirming(undefined); void save(level, true); }} />
       }</Show>
     }</Show>
-  </div>;
+  </>;
 }
 
 export default function AgentManagement() {
   const gateway = useAdminGateway();
-  return <AdminLayout title="Agent management">
+  return <SettingsPage account title="Agent management"
+    lead="Who builds agents, who runs them on the server's CLIs, and the models agents hand work to.">
     <AdminGatewayVisit gateway={gateway} superadmin>
       {(visit) => <ManagementSettings gateway={visit.gateway} />}
     </AdminGatewayVisit>
-  </AdminLayout>;
+  </SettingsPage>;
 }
 
 function ManagementSettings(props: { gateway: GatewayName }) {
@@ -160,33 +143,30 @@ function ManagementSettings(props: { gateway: GatewayName }) {
   const [cli, { mutate: mutateCli, refetch: refetchCli }] = createResource(() => fetchCliRuntimes(props.gateway));
   const place = () => props.gateway ?? "the gateway's server";
   return <>
-    <section class="agent-management-permissions" aria-labelledby="admin-permissions-heading">
-      <h2 class="agent-management-section-heading" id="admin-permissions-heading">Permissions</h2>
-      <div class="account-settings-list">
-        <Show when={setting.loading}><p role="status">Loading agent management…</p></Show>
-        <Show when={setting.error}><p role="alert">Could not load agent management. <Button onClick={() => void refetch()}>Retry</Button></p></Show>
-        <Show when={setting.state === "ready" ? setting() : undefined}>
-          {(current) => <PermissionRow title="Who can create and edit agents" description={`Applies to the Agents page and agent settings on ${place()}.`}
-            levelLines={agentLevelLines} configKey="agentManagement" setting={current()} save={async (level) => { mutate(await saveManagementMode(level, props.gateway)); }} />}
-        </Show>
-        <Show when={cli.error}><p role="alert">Could not load who can use local CLIs. <Button onClick={() => void refetchCli()}>Retry</Button></p></Show>
-        <Show when={cli.state === "ready" ? cli() : undefined}>
-          {(current) => <PermissionRow title="Who can use local CLIs"
-            description={`Agents can run on coding CLIs installed on ${place()}, such as Claude Code or Codex, with full access and no sandbox.`}
-            levelLines={cliLevelLines} configKey="cliRuntimes.multiUser" setting={current()} cliGatewayLabel={place()}
-            save={async (level, warningAccepted) => { mutateCli(await saveCliRuntimes(level, props.gateway, warningAccepted)); }} />}
-        </Show>
+    <SettingsSection title="Permissions">
+      <Show when={setting.loading}><Skeleton rows={3} label="Loading" /></Show>
+      <Show when={setting.error}>
+        <Notice onAction={() => void refetch()}>Couldn't load agent management.</Notice>
+      </Show>
+      <Show when={setting.state === "ready" ? setting() : undefined}>
+        {(current) => <PermissionRow title="Who can create and edit agents" description={`Applies to the Agents page and agent settings on ${place()}.`}
+          levelLines={agentLevelLines} configKey="agentManagement" setting={current()}
+          save={async (level) => { mutate(await saveManagementMode(level, props.gateway)); }} />}
+      </Show>
+      <Show when={cli.error}>
+        <Notice onAction={() => void refetchCli()}>Couldn't load who can use the server's CLIs.</Notice>
+      </Show>
+      <Show when={cli.state === "ready" ? cli() : undefined}>
+        {(current) => <PermissionRow title="Who can use the server's CLIs"
+          description={`Agents can run on coding CLIs installed on ${place()}, such as Claude Code or Codex, with full access and no sandbox.`}
+          levelLines={cliLevelLines} configKey="cliRuntimes.multiUser" setting={current()} cliGatewayLabel={place()}
+          save={async (level, warningAccepted) => { mutateCli(await saveCliRuntimes(level, props.gateway, warningAccepted)); }} />}
+      </Show>
+    </SettingsSection>
+    <SettingsSection title="Subagents" help={`Models agents on ${place()} can hand work to.`}>
+      <div class="agent-management-subagents-body">
+        <SubagentsSettings gateway={props.gateway} place={place()} embedded cliMode={cli.error ? undefined : cli.latest?.mode} />
       </div>
-    </section>
-    <section class="agent-management-subagents" aria-labelledby="admin-subagents-heading">
-      <h2 class="agent-management-section-heading" id="admin-subagents-heading">Subagents</h2>
-      <p>Models agents on {place()} can hand work to.</p>
-      <SubagentsSettings gateway={props.gateway} place={place()} embedded cliMode={cli.error ? undefined : cli.latest?.mode} />
-    </section>
-    <style>{`
-      .agent-management-subagents { max-width: 680px; margin-top: 44px; }
-      .agent-management-section-heading { margin: 0 0 12px; color: var(--ink); font-size: 18px; font-weight: 700; line-height: 1.5; }
-      .agent-management-subagents > p { margin: -8px 0 22px; color: var(--ink-muted); font-size: 14px; }
-    `}</style>
+    </SettingsSection>
   </>;
 }

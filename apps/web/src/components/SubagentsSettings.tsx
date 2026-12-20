@@ -87,7 +87,7 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
       </EmptyState>
     </Show>
     <Show when={loaded()?.available && loaded()}>{(data) => <>
-      <SettingsSection title="Profiles" heading={heading()} help="Models you name and describe, so agents know when to pick each one."
+      <SettingsSection title="Profiles" heading={heading()} help={props.embedded ? "Models you name and describe. Agents see them first." : "Models you name and describe, so agents know when to pick each one."}
         right={<Button size="sm" ref={addButton} icon="plus" onClick={() => setEditing(null)}>Add profile</Button>}>
         <Show when={profiles().length} fallback={<p class="subagents-empty">No profiles yet. Add one, like a careful reviewer on Codex.</p>}>
           <ListRows>

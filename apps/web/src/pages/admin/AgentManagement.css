@@ -1,184 +1,98 @@
-.agent-management-permissions {
-  max-width: 680px;
-  line-height: 1.5;
-}
+/* Agent management rows: the level line under the help, a lock note and a save error in the label column. */
+.setting-row-label p.permission-level { color: var(--ink); }
 
-.account-settings-row.permission-row {
-  align-items: flex-start;
-}
-
-.permission-row p {
-  margin: 3px 0 0;
-  color: var(--ink-muted);
-}
-
-.permission-row p.permission-level {
-  margin-top: 8px;
-  color: var(--ink);
-}
-
-.permission-row p.permission-lock,
-.permission-row p.permission-error {
+.setting-row-label p.permission-lock {
   display: flex;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.permission-row p.permission-lock {
-  margin-top: 8px;
-}
-
-.permission-lock .lucide,
-.permission-error .lucide {
-  margin-top: 3px;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--ink-faint);
 }
 
 .permission-lock .lucide {
-  width: 11px; height: 11px;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 3px;
 }
 
 .permission-lock code {
-  font-size: 12px;
-  color: var(--ink);
+  font: 400 12px/16px var(--mono);
+  font-variant-ligatures: none;
 }
 
-.permission-row:has(> .permission-error) {
-  row-gap: 10px;
-}
-
-.permission-row p.permission-error {
-  flex: 1 0 100%;
-  max-width: none;
-  margin: 8px 0 0;
+.setting-row-label p.permission-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
   color: var(--danger);
 }
 
-.permission-row > .permission-options {
-  margin-top: 2px;
+.permission-error .lucide {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
-.permission-options button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+/* The CLI risk dialog keeps the shared sheet surface, at 500 px with a wrapping title and warning icons. */
+.ui-confirm-backdrop > .ui-confirm-dialog--sheet.cli-access-dialog {
+  width: min(500px, 100%);
 }
 
-.permission-options[aria-disabled="true"] {
-  opacity: .55;
-  cursor: not-allowed;
-}
-
-.permission-options button:disabled {
-  cursor: inherit;
-}
-
-.permission-options button:disabled:not([aria-checked="true"]):hover {
-  color: var(--ink-muted);
-}
-
-.permission-options[aria-busy="true"],
-.permission-options[aria-busy="true"] button {
-  cursor: progress;
-}
-
-.permission-options button:has(.icon-spinning) {
-  /* Use the existing horizontal padding for the icon and gap. */
-  padding-inline: 5.5px;
-}
-
-.permission-options .icon-spinning {
-  width: 11px;
-  font-size: 11px;
-  color: var(--ink-muted);
-}
-
-.ui-confirm-backdrop:has(> .cli-access-dialog) {
-  padding: 20px;
-  background: var(--scrim);
-}
-
-.ui-confirm-dialog.cli-access-dialog {
-  box-sizing: border-box;
-  width: min(480px, 100%);
-  max-height: 100%;
-  overflow: auto;
-  padding: 22px 24px 18px;
-  border-radius: 14px;
-  box-shadow: var(--elev-2);
-}
-
-.cli-access-dialog.ui-confirm-dialog h3 {
-  margin: 0 0 4px;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: normal;
+.cli-access-dialog h3 {
+  white-space: normal;
+  overflow: visible;
 }
 
 .cli-access-risks {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  margin: 14px 0 0;
-  padding: 0;
+  margin: 0;
+  padding: 10px 24px 8px;
   list-style: none;
 }
 
 .cli-access-risks li {
-  display: grid;
-  grid-template-columns: 18px 1fr;
+  display: flex;
   gap: 10px;
-  color: var(--ink-muted);
-  font-size: 14px;
-  line-height: 1.5;
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
 }
 
-.cli-access-risks .lucide {
-  margin-top: 4px;
-  color: var(--ink-faint);
-  width: 13px; height: 13px;
-  text-align: center;
-}
-
-.cli-access-dialog .ui-confirm-actions {
-  padding-top: 14px;
-  border-top: 1px solid var(--line-control);
-}
-
-.cli-access-dialog .ui-confirm-actions .ui-button {
-  min-height: 36px;
-  padding: 0 14px;
-  font-size: 14px;
+.cli-access-risks li .lucide {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--warning);
 }
 
 @media (max-width: 768px) {
-  .permission-row p.permission-level,
-  .permission-row p.permission-lock {
-    font-size: 15px;
-  }
-
-  .permission-options {
-    width: 100%;
+  .setting-row--top .ui-segmented {
+    display: flex;
     box-sizing: border-box;
+    width: 100%;
   }
 
-  .permission-options button {
+  .setting-row--top .ui-segmented button {
     flex: 1 1 0;
     min-width: 0;
     padding-inline: 0;
     overflow-wrap: anywhere;
   }
 
-  .permission-options button:has(.icon-spinning) {
-    padding-inline: 0;
-    gap: 3px;
-  }
-
   .ui-confirm-backdrop:has(> .cli-access-dialog) {
     align-items: flex-end;
-    padding: 10px;
+    padding: 0;
   }
 
-  .ui-confirm-dialog.cli-access-dialog {
-    padding: 18px 16px 14px;
+  .ui-confirm-backdrop > .ui-confirm-dialog--sheet.cli-access-dialog {
+    width: 100%;
+    max-height: 100dvh;
+    border-radius: 14px 14px 0 0;
   }
 }
+
+/* The embedded editor keeps its own 20 px gap under the Subagents help line (mockup .sub2). */
+.agent-management-subagents-body { margin: 20px 0 28px; }

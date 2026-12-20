@@ -24,7 +24,17 @@
 .ui-segmented button[aria-checked="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--elev-1); }
 .ui-segmented button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .ui-segmented button:disabled { opacity: 0.5; cursor: default; }
+.ui-segmented[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.ui-segmented[aria-disabled="true"] button:disabled { opacity: 1; cursor: inherit; }
+.ui-segmented[aria-busy="true"],
+.ui-segmented[aria-busy="true"] button { cursor: progress; }
+.ui-segmented button:has(> .icon-spinning) { padding-inline: 5.5px; }
+.ui-segmented .icon-spinning { width: 11px; height: 11px; color: var(--ink-muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .ui-segmented button { transition: none; }
+}
+
+@media (max-width: 768px) {
+  .ui-segmented button:has(> .icon-spinning) { padding-inline: 0; gap: 3px; }
 }

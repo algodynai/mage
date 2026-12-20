@@ -9,13 +9,20 @@ export type SegmentedOption<T extends string> = { value: T; label: string; icon?
  * (wrapping), Home and End jump to the ends.
  */
 export function SegmentedControl<T extends string>(props: {
-  label: string;
+  label?: string;
   options: readonly SegmentedOption<T>[];
   value: T;
   onChange(next: T): void;
   disabled?: boolean;
+  /** A fixed setting (locked in config): dimmed, not-allowed and `aria-disabled`. */
+  locked?: boolean;
+  /** The option being saved: shows a spinner there, sets `aria-busy` and ignores picks. */
+  busy?: T;
+  "aria-labelledby"?: string;
   "aria-describedby"?: string;
 }) {
+  const off = () => !!(props.disabled || props.locked || props.busy !== undefined);
+
   function onKeyDown(event: KeyboardEvent, index: number) {
     const last = props.options.length - 1;
     const target = event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % props.options.length
@@ -23,19 +30,30 @@ export function SegmentedControl<T extends string>(props: {
       : event.key === "Home" ? 0
       : event.key === "End" ? last
       : undefined;
-    if (target === undefined || props.disabled) return;
+    if (target === undefined || off()) return;
     event.preventDefault();
+    const radios = () => (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
+    // Focus before onChange so a dialog opened by the pick remembers the target as its return focus.
+    radios()?.[target]?.focus();
     props.onChange(props.options[target]!.value);
-    // Read the buttons from the DOM: after a reorder they no longer match a list kept by index.
-    (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')[target]?.focus();
+    // Read again after a reorder: the new option may no longer sit at the same index.
+    radios()?.[target]?.focus();
   }
 
-  return <div class="ui-segmented" role="radiogroup" aria-label={props.label} aria-describedby={props["aria-describedby"]}>
+  return <div class="ui-segmented" role="radiogroup" aria-label={props.label} aria-labelledby={props["aria-labelledby"]}
+    aria-describedby={props["aria-describedby"]} aria-disabled={props.locked ? true : undefined}
+    aria-busy={props.busy !== undefined ? true : undefined}
+    onMouseDown={(event) => { if (props.busy !== undefined) event.preventDefault(); }}>
     <For each={props.options}>{(option, index) =>
-      <button type="button" role="radio" disabled={props.disabled}
+      <button type="button" role="radio" disabled={props.disabled || props.locked}
         aria-checked={props.value === option.value} tabIndex={props.value === option.value ? 0 : -1}
-        onClick={() => { if (props.value !== option.value) props.onChange(option.value); }}
+        onClick={(event) => {
+          if (props.disabled || props.locked || props.busy !== undefined) return;
+          event.currentTarget.focus();
+          if (props.value !== option.value) props.onChange(option.value);
+        }}
         onKeyDown={(event) => onKeyDown(event, index())}>
+        <Show when={props.busy === option.value}><Icon name="loader-circle" aria-hidden="true" /></Show>
         <Show when={option.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>{option.label}
       </button>
     }</For>

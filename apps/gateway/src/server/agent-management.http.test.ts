@@ -945,6 +945,64 @@ describe("agent management over HTTP", () => {
     expect(otherAgent.skills.map((skill) => skill.id)).toEqual(["default:harbor-notes"]);
   });
 
+  it("shows a per-skill agent toggle in the agent settings and the other way round, refuses agents the caller cannot chat with, and reaches a linked gateway through the relay", async () => {
+    expect((await putMode(superadmin, "anyone")).status).toBe(200);
+    const { getSkillContext } = await import("../skills/context.js");
+    const { encodeSkillId } = await import("@mage/shared/skill-id-wire");
+    const { store } = await getSkillContext();
+    const input = (name: string) => ({ files: [{ path: "SKILL.md", content: `---\nname: ${name}\ndescription: Fixture skill.\n---\nBody.\n` }] });
+    const skill = (await store.create(member.id, input("toggle-notes"))).skill;
+    const settings = async () => (await (await get("/api/agents/shared/settings", member)).json()).skills.user as Array<{ id: string; enabled: boolean }>;
+    const skillAgents = async () => (await (await get(`/api/skills/${skill.id}/agents`, member)).json()).agents as Array<{ agentId: string; enabled: boolean; canToggle: boolean }>;
+    const listed = async () => (await (await get("/api/skills", member)).json()).mine.find((row: { id: string }) => row.id === skill.id).enabledAgents as string[];
+
+    const on = await write("PUT", `/api/skills/${skill.id}/agents/shared`, member, { enabled: true });
+    expect(on.status).toBe(200);
+    expect(await on.json()).toMatchObject({ agentId: "shared", enabled: true, canToggle: true });
+    expect(await settings()).toContainEqual({ id: skill.id, name: "toggle-notes", description: "Fixture skill.", enabled: true });
+    expect(await listed()).toEqual(["shared"]);
+
+    expect((await write("PUT", "/api/agents/shared/settings/user-skills", member, { ids: [] })).status).toBe(200);
+    expect(await skillAgents()).toContainEqual(expect.objectContaining({ agentId: "shared", enabled: false, canToggle: true }));
+    expect(await listed()).toEqual([]);
+    expect((await write("PUT", "/api/agents/shared/settings/user-skills", member, { ids: [skill.id] })).status).toBe(200);
+    expect(await skillAgents()).toContainEqual(expect.objectContaining({ agentId: "shared", enabled: true }));
+    expect(await listed()).toEqual(["shared"]);
+
+    // Noel cannot chat with Mira's private agent, so he cannot switch his own skill on for it.
+    expect((await create({ name: "Private Fox", requestId: randomUUID() })).status).toBe(201);
+    expect((await get("/api/agents/private-fox/history", other)).status).toBe(403);
+    const noels = (await store.create(other.id, input("noel-notes"))).skill;
+    const refused = await write("PUT", `/api/skills/${noels.id}/agents/private-fox`, other, { enabled: true });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "forbidden" });
+    expect((await write("PUT", `/api/skills/${noels.id}/agents/shared`, other, { enabled: true })).status).toBe(200);
+    expect((await store.getState(other.id)).agents).toEqual({ shared: [noels.id] });
+
+    // The same two routes pass the relay. Only the linked gateway's state changes.
+    const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+    const { key } = await getMultiUserRuntime()!.auth.api.createApiKey({ body: { userId: member.id, name: "relay-skill-agents-key" } });
+    if (typeof key !== "string") throw new Error("Fixture key creation failed");
+    const { relayConfiguration, isResponse } = await import("../relay/configuration.js");
+    const { fetchRemote } = await import("../relay/remote.js");
+    const relay = async (method: string, suffix: string, body?: unknown) => {
+      const answer = await relayConfiguration(new Request(`http://localhost:3000/api/relay/gateways/east/api/skill-ids/${encodeSkillId(skill.id)}/agents${suffix}`, {
+        method, headers: { Origin: "http://localhost:3000", "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }), [{ name: "east", url: origin, token: key }], async (req, gateway, path) =>
+        fetchRemote(gateway, path, { method: req.method, headers: req.headers, body: method === "GET" ? undefined : await req.text() }));
+      expect(isResponse(answer)).toBe(true);
+      return answer as Response;
+    };
+    const read = await relay("GET", "");
+    expect(read.status).toBe(200);
+    expect((await read.json()).agents).toContainEqual({ agentId: "shared", agentName: expect.any(String), enabled: true, canToggle: true });
+    const off = await relay("PUT", "/shared", { enabled: false });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toMatchObject({ agentId: "shared", enabled: false });
+    expect(await listed()).toEqual([]);
+    expect(await settings()).toContainEqual(expect.objectContaining({ id: skill.id, enabled: false }));
+  });
+
   it("locks the admin mode when the root config supplies a value", async () => {
     const configFile = path.join(home, "mage.json");
     const before = await fs.readFile(configFile, "utf8");

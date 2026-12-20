@@ -10,7 +10,11 @@ export type SkillRow = {
   shares: SkillShare[]; mode: "read" | "write"; updatedAt: string | null;
   canRead: boolean; canWrite: boolean; canManage: boolean; disabledByAdmin?: boolean;
   agentId?: string; agentName?: string; system?: boolean;
+  /** Ids of my agents on this gateway that have the skill on. Agent rows and older gateways have none. */
+  enabledAgents?: string[];
 };
+/** One of my agents for one skill. `avatar` is the value `GET /api/agents` gives, or absent for the default avatar. */
+export type SkillAgent = { agentId: string; agentName: string; avatar?: string; enabled: boolean; canToggle: boolean };
 export type SkillGroups = { mine: SkillRow[]; sharedWithMe: SkillRow[]; agent: SkillRow[] };
 export type SkillDetail = SkillRow & { skillMd: string; files: Array<{ path: string; size: number }> };
 
@@ -38,6 +42,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   unknown_gateway: "The gateway is not linked.",
   relay_route_not_allowed: "The relay does not allow this action.",
   invalid_skill_id: "The skill ID is not valid.",
+  forbidden: "You don't have permission to do this.",
   remote_skill_route_unsupported: "This gateway or the remote gateway is too old for this skill action. Upgrade both gateways together, then try again.",
 };
 
@@ -93,6 +98,10 @@ export const fetchImportTokens = (gateway?: GatewayName) => request<{ tokens: Im
 export const createImportToken = (gateway?: GatewayName) => request<CreatedImportToken>("/skills/import-token", { method: "POST" }, gateway);
 export const revokeImportToken = (id: string, gateway?: GatewayName) => request(`/skills/import-token/${encodeURIComponent(id)}`, { method: "DELETE" }, gateway);
 export const deleteSkill = (id: string, gateway?: GatewayName) => request(objectPath(id, gateway), { method: "DELETE" }, gateway);
+export const fetchSkillAgents = (id: string, gateway?: GatewayName) => request<{ agents: SkillAgent[] }>(objectPath(id, gateway, "/agents"), undefined, gateway);
+export const setSkillAgent = (id: string, agentId: string, enabled: boolean, gateway?: GatewayName) => request<SkillAgent>(objectPath(id, gateway, `/agents/${encodeURIComponent(agentId)}`), {
+  method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+}, gateway);
 export const fetchSkillVersions = (id: string, gateway?: GatewayName) => request<{ versions: Array<{ id: string; createdAt: string }> }>(objectPath(id, gateway, "/versions"), undefined, gateway);
 export const restoreSkillVersion = (id: string, versionId: string, gateway?: GatewayName) => request(objectPath(id, gateway, `/versions/${encodeURIComponent(versionId)}/restore`), { method: "POST" }, gateway);
 export const fetchAdminSkills = (gateway?: GatewayName) => request<{ skills: Array<SkillRow & { enabledCount: number; collisions: string[]; ownerActive: boolean; ownerId: string }>; agent: SkillRow[]; system: Array<SkillRow & { agents?: string[] }> }>("/admin/skills", undefined, gateway);

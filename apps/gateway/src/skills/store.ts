@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { writeJsonAtomic } from "../util/atomic-write.js";
 import { serializeByKey } from "../util/serialize.js";
 import { ingestSkill, readSkillMetadata } from "./ingest.js";
-import { SkillError, type SkillDirectory, type SkillInput, type SkillRow, type SkillShare, type SkillState } from "./types.js";
+import { enabledAgentSkills, SkillError, type SkillDirectory, type SkillInput, type SkillRow, type SkillShare, type SkillState } from "./types.js";
 
 const mutations = new Map<string, Promise<void>>();
 async function readJson<T>(file: string, fallback: T): Promise<T> {
@@ -219,6 +219,18 @@ export class SkillStore {
       }
       const agents = { ...state.agents, [agentId]: enabled };
       if (enabled.length === 0) delete agents[agentId];
+      await writeJsonAtomic(this.stateFile(userId), { ...state, agents });
+    });
+  }
+  /** Add or remove one skill for one agent, leaving the agent's other skills as they are. */
+  async setAgentSkill(userId: string, agentId: string, skillId: string, enabled: boolean): Promise<void> {
+    return this.mutate(async () => {
+      await this.require(skillId);
+      const state = await this.getState(userId);
+      const others = enabledAgentSkills(state, agentId).filter((id) => id !== skillId);
+      const next = enabled ? [...others, skillId] : others;
+      const agents = { ...state.agents, [agentId]: next };
+      if (next.length === 0) delete agents[agentId];
       await writeJsonAtomic(this.stateFile(userId), { ...state, agents });
     });
   }

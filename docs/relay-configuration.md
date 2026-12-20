@@ -65,7 +65,7 @@ Existing chat and media routes keep their contracts.
 | GET, PUT | `/admin/top-extensions` | Gateway prefix. The PUT body is JSON inside the 1 MiB bound. |
 | POST | `/mcp/catalog`, `/mcp/catalog/update?server=...` | Gateway prefix. JSON body inside the 1 MiB bound. |
 | POST | `/mcp/catalog/remove?server=...`, `/mcp/catalog/icon/refresh?server=...` | Gateway prefix. No body. |
-| GET | `/skills`, `/skills/recipients`, `/skills/import-token`, `/skills/:id`, `/skills/:id/default`, `/skills/:id/versions`, `/admin/skills` | Gateway prefix. The ID is opaque. |
+| GET | `/skills`, `/skills/recipients`, `/skills/import-token`, `/skills/:id`, `/skills/:id/default`, `/skills/:id/versions`, `/skills/:id/agents`, `/admin/skills` | Gateway prefix. The ID is opaque. |
 | POST | `/skills`, `PUT /skills/:id/content` | Gateway prefix. Multipart, with the whole envelope inside 25 MiB. |
 | GET | `/agent-management/{permissions,models}` | Gateway prefix. Uses the selected gateway's policy and credentials. |
 | POST | `/agent-management/agents` | Gateway prefix. JSON or multipart with an image. |
@@ -73,6 +73,7 @@ Existing chat and media routes keep their contracts.
 | PUT | `/agents/:id/settings/{agent-skills,user-skills}` | Agent path. Turns skills on or off for that agent. |
 | PUT, DELETE | `/agents/:id/settings/avatar` | Agent path. Saves an image or restores a default face. |
 | PUT | `/skills/:id/{shares,system,owner,admin}` | Gateway prefix. JSON inside the 1 MiB bound. |
+| PUT | `/skills/:id/agents/:agentId` | Gateway prefix. JSON inside the 1 MiB bound. The agent ID is the remote gateway's own ID, from its `/skills/:id/agents` answer, and passes as an opaque segment (no agent rewrite). |
 | GET, PUT, POST, DELETE | `/skill-ids/:wireId` and its actions (see "Skill ID alias") | Gateway prefix. The same body rules as the legacy route. |
 | POST, DELETE | `/skills/import-token`, `/skills/import-token/:tokenId`, `/skills/:id/default`, `/skills/:id/versions/:versionId/restore`, `DELETE /skills/:id` | Gateway prefix. No body. |
 
@@ -372,7 +373,7 @@ Local agents keep the redirect flow, except the OAuth app step of **Add custom e
 
 - Every remote object helper of the web app uses `/api/skill-ids/:wireId` on a linked gateway. The local gateway and the legacy `/api/skills/:id` routes stay as they were. Browser links, stored IDs, and returned IDs stay canonical. A page link is `/skills/<encodeURIComponent(id)>?gateway=<name>`.
 - `wireId` is `v1_` and the canonical unpadded base64url of the complete UTF-8 skill ID. The codec is `packages/shared/src/skill-id-wire.ts` (`@mage/shared/skill-id-wire`). It rejects padding, percent escapes, other versions, malformed UTF-8, an empty ID, and any form that is not the canonical encoding. It keeps case, Unicode (also a leading or embedded U+FEFF), slash, percent, colon, and `@` exactly. It never decodes an ID again, and it never reads a gateway from an ID.
-- The alias routes are `GET` and `DELETE /skill-ids/:wireId`, `PUT /skill-ids/:wireId/content` (multipart), `PUT /skill-ids/:wireId/{shares,system,owner,admin}` (JSON), `GET` and `POST /skill-ids/:wireId/default`, `GET /skill-ids/:wireId/versions`, and `POST /skill-ids/:wireId/versions/:versionId/restore`. Version IDs are not skill IDs and keep their wire form. The alias has no collection route, no import route, no import-token route, and no other action.
+- The alias routes are `GET` and `DELETE /skill-ids/:wireId`, `PUT /skill-ids/:wireId/content` (multipart), `PUT /skill-ids/:wireId/{shares,system,owner,admin}` (JSON), `GET` and `POST /skill-ids/:wireId/default`, `GET /skill-ids/:wireId/versions`, `GET /skill-ids/:wireId/agents`, `PUT /skill-ids/:wireId/agents/:agentId` (JSON), and `POST /skill-ids/:wireId/versions/:versionId/restore`. Version IDs are not skill IDs and keep their wire form. The alias has no collection route, no import route, no import-token route, and no other action.
 - The relay checks the wire ID before it reads a body or forwards. A bad ID gives 400 `invalid_skill_id`. The relay body rules of the legacy routes (Origin, 1 MiB JSON, 25 MiB multipart envelope, bodyless writes) apply to the alias. The generic separator guard and the upstream origin checks do not change.
 - The remote checks the raw wire segment of the request path before any URL decoding, so a percent escape in the prefix or the payload gives 400 `invalid_skill_id`. The legacy `:id` route keeps its own decoding.
 - On the remote, the same handlers and owner policies serve both route families. One accessor reads the ID, and the decoded ID is only a store key and a policy input. It never becomes a path, a URL, or a gateway name. A skill ID `import` names an object and never the import handler. An import token is refused on the alias like on every other route.

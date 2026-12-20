@@ -74,7 +74,7 @@ async function startRemote(label: string, nestedName: string): Promise<Remote> {
       const account = id ? getEligibleAccount(db, id) : undefined;
       return account ? { userId: account.id, role: account.role } : undefined;
     },
-    getAgents: async () => [{ id: "hr", name: "HR", directory: agentDir }], getOwnerName: async (id) => id,
+    getAgents: async () => [{ id: "hr", name: "HR", directory: agentDir }], getChatAgents: async () => [], getOwnerName: async (id) => id,
     getRecipients: async () => ["root", "alice"].map((id) => ({ id, name: id, email: `${id}@test.invalid` })),
     publicBaseUrl: () => "https://skills.example.test",
   }));

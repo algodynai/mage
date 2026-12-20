@@ -106,14 +106,14 @@ it("opens linked Users from the URL and reloads the directory and permissions on
   const main = within(document.body);
   await main.findByText("Harbor member");
   expect(main.getByRole("heading", { name: "Users", level: 1 })).toBeTruthy();
-  expect(main.getByRole("combobox", { name: "Role" })).toBeTruthy();
-  expect(main.queryByRole("button", { name: "View as" })).toBeNull();
+  expect(main.getByRole("button", { name: "Role of Harbor member" })).toBeTruthy();
+  expect(main.queryByRole("button", { name: "Actions for Harbor member" })).toBeNull();
 
   history.pushState(null, "", "/settings/admin/users?gateway=Lookout");
   dispatchEvent(new PopStateEvent("popstate"));
   await main.findByText("Lookout member");
   expect(main.queryByText("Harbor member")).toBeNull();
-  expect(main.queryByRole("combobox", { name: "Role" })).toBeNull();
+  expect(main.queryByRole("button", { name: "Role of Lookout member" })).toBeNull();
   expect(main.getByRole("button", { name: "Approve" })).toBeTruthy();
   expect(requests).not.toContain("/api/admin/users");
 });
@@ -376,8 +376,8 @@ it.each([
   ["/admin/mcp-servers", undefined, "/settings/mcp-servers", "MCP servers"],
   ["/admin/skills", undefined, "/settings/skills", "Skills on this computer"],
   ["/admin/quota", undefined, "/settings/quota", "Quota"],
-  ["/admin/users", "admin", "/settings/admin/users", "User access"],
-  ["/admin/users", "superadmin", "/settings/admin/users", "User access"],
+  ["/admin/users", "admin", "/settings/admin/users", "Users"],
+  ["/admin/users", "superadmin", "/settings/admin/users", "Users"],
   ["/admin/teams", "admin", "/settings/admin/teams", "Teams"],
   ["/admin/agent-management", "superadmin", "/settings/admin/agent-management", "Agent management"],
   ["/admin/extensions", "superadmin", "/settings/admin/extensions", "Extensions"],
@@ -752,7 +752,7 @@ it("shows the whole settings list as the page on a phone, and a back link on eac
   expect(list.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "Administration"]);
   expect(location.pathname).toBe("/settings");
   list.getByRole("link", { name: "Users" }).click();
-  await findByRole(document.body, "heading", { name: "User access", level: 1 });
+  await findByRole(document.body, "heading", { name: "Users", level: 1 });
   const back = getByRole(document.body, "link", { name: "Settings" });
   expect(back.getAttribute("href")).toBe("/settings");
 });

@@ -196,7 +196,7 @@ it("keeps the Agents page visible until Skills loads without showing the boot sp
   }
 });
 
-it("holds the Agents page while the lazy Administration page loads users", async () => {
+it("shows the Users skeleton while the lazy Administration page loads users", async () => {
   multiUser = true;
   const users = holdResponse("/api/admin/users");
   dispose = render(() => <App />, root);
@@ -206,11 +206,12 @@ it("holds the Agents page while the lazy Administration page loads users", async
     history.pushState(null, "", "/settings/admin/users");
     dispatchEvent(new PopStateEvent("popstate"));
     await users.requested;
-    expect(source.isConnected).toBe(true);
+    expect(source.isConnected).toBe(false);
+    expect(getByRole(root, "status", { name: "Loading" })).toBeTruthy();
 
     users.release({ users: [{ ...user, name: "Admin navigation fixture" }] });
     await findByText(root, "Admin navigation fixture", { exact: true });
-    expect(source.isConnected).toBe(false);
+    expect(queryByRole(root, "status", { name: "Loading" })).toBeNull();
   } finally {
     users.release({ users: [] });
   }

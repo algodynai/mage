@@ -23,6 +23,7 @@ export function Select(props: {
   "aria-label"?: string;
   disabled?: boolean;
   placeholder?: string;
+  compact?: boolean;
 }) {
   const id = createUniqueId();
   const [open, setOpen] = createSignal(false);
@@ -62,8 +63,8 @@ export function Select(props: {
     props.onChange(value);
   }
 
-  return <div class="ui-select" ref={root}>
-    <button ref={trigger} type="button" class="ui-select-trigger" classList={{ "ui-select-with-detail": !!selected()?.detail }}
+  return <div class="ui-select" classList={{ "ui-select--compact": props.compact }} ref={root}>
+    <button ref={trigger} type="button" class="ui-select-trigger" classList={{ "ui-select-with-detail": !props.compact && !!selected()?.detail }}
       id={id + "-trigger"} aria-label={label()} aria-haspopup="listbox" aria-expanded={open()}
       aria-controls={open() ? id : undefined} aria-description={selected()?.label} disabled={props.disabled}
       onClick={() => open() ? close(true) : show()} onKeyDown={(event) => {
@@ -72,7 +73,9 @@ export function Select(props: {
         if (!open()) show();
       }}>
       <Show when={selected()} fallback={<span class="ui-select-placeholder">{props.placeholder ?? "Select an option"}</span>}>
-        {(option) => <OptionText option={option()} />}
+        {(option) => props.compact
+          ? <span class="ui-select-copy"><span>{option().label}</span></span>
+          : <OptionText option={option()} />}
       </Show>
       <Icon name="chevron-down" class="ui-select-chevron" aria-hidden="true" />
     </button>
@@ -87,6 +90,7 @@ export function Select(props: {
               event.preventDefault();
               choose(item.value);
             }}>
+            <Show when={props.compact}><span class="ui-select-check" aria-hidden="true"><Show when={props.value === item.value}><Icon name="check" aria-hidden="true" /></Show></span></Show>
             <OptionText option={item} />
           </button>
         }</For>

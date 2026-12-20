@@ -36,7 +36,9 @@ it("opens from the trigger with the arrow keys and moves with Home, End and the 
     expect(document.activeElement).toBe(items()[2]);
     fireEvent.keyDown(items()[2]!, { key: "Home" });
     expect(document.activeElement).toBe(items()[0]);
-    expect(items()[0]?.textContent).toContain("More context");
+    const first = getByRole(container, "menuitem", { name: "One" });
+    expect(first.textContent).toBe("OneMore context");
+    expect(first.getAttribute("aria-description")).toBe("More context");
     fireEvent.keyDown(items()[0]!, { key: "ArrowUp" });
     expect(document.activeElement).toBe(items()[2]);
     fireEvent.keyDown(items()[2]!, { key: "Escape" });

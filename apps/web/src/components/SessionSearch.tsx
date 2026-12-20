@@ -1,4 +1,5 @@
 import { Icon } from "./ui/Icon";
+import { Button } from "./ui/Button";
 import {
   batch,
   createEffect,
@@ -294,25 +295,25 @@ function SearchPalette(props: { onClose: () => void }) {
             }}
           />
           <Show when={query()} fallback={<kbd class="session-search-key session-search-esc">esc</kbd>}>
-            <button
-              type="button"
-              class="session-search-clear"
-              aria-label="Clear search"
+            <Button
+              variant="ghost"
+              icon="x"
+                            aria-label="Clear search"
               tabIndex={-1}
               onClick={() => {
                 setQuery("");
                 inputRef.focus();
               }}
             >
-              <Icon name="x" size={15} aria-hidden="true" />
-            </button>
+              {null}
+            </Button>
           </Show>
         </div>
         <Show when={error()}>
           <div class="session-search-state session-search-error" role="alert">
             <Icon name="circle-alert" size={16} aria-hidden="true" />
             <span>Couldn’t search your chats.</span>
-            <button type="button" class="session-search-retry" onClick={() => setRetry((count) => count + 1)}>Try again</button>
+            <Button variant="ghost" size="sm" onClick={() => setRetry((count) => count + 1)}>Try again</Button>
           </div>
         </Show>
         <Show
@@ -387,22 +388,21 @@ function SearchPalette(props: { onClose: () => void }) {
         font: 500 11px/1 var(--font);
       }
       .session-search-esc { margin-right: 6px; }
-      .session-search-clear {
-        display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0;
-        border: none; border-radius: var(--r-md); background: transparent; color: var(--ink-muted); cursor: pointer;
+      .session-search .session-search-field > .ui-button {
+        justify-content: center; flex: none; width: 30px; height: 30px; padding: 0; border-radius: var(--r-md);
       }
-      .session-search-clear:hover { background: var(--hover); color: var(--ink); }
+      .session-search .session-search-field > .ui-button:hover:not(:disabled) { color: var(--ink); }
       .session-search-state {
         display: flex; align-items: center; gap: 8px; flex: none; margin: 0; padding: 14px 18px;
         box-shadow: inset 0 1px 0 var(--line); color: var(--ink-muted); font-size: 14px; line-height: 20px;
       }
       .session-search-state > svg { flex: none; }
       .session-search-error > svg { color: var(--danger); }
-      .session-search-retry {
-        padding: 0; border: none; background: none; color: var(--ink); font: inherit; cursor: pointer;
+      .session-search .session-search-error .ui-button {
+        height: auto; padding: 0 2px; color: var(--ink); font-size: inherit; line-height: inherit;
         text-decoration: underline; text-decoration-color: var(--line-control); text-underline-offset: 3px;
       }
-      .session-search-retry:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; border-radius: var(--r-xs); }
+      .session-search .session-search-error .ui-button:hover:not(:disabled) { background: transparent; text-decoration-color: var(--ink-muted); }
       .session-search-results {
         flex: 0 1 auto; min-height: 0; max-height: min(56vh, 480px); overflow-y: auto; padding: 6px;
         box-shadow: inset 0 1px 0 var(--line); scrollbar-width: thin;

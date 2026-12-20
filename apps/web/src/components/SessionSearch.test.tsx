@@ -388,9 +388,9 @@ describe("session search", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
     typeQuery("unavailable");
     await vi.advanceTimersByTimeAsync(200);
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn’t search your chats.Try again"
-    );
+    const alert = container.querySelector('[role="alert"]')!;
+    expect(alert.querySelector("span")?.textContent).toBe("Couldn’t search your chats.");
+    expect(alert.querySelector("button")?.textContent).toBe("Try again");
     typeQuery("retry");
     await vi.advanceTimersByTimeAsync(200);
     expect(container.querySelector('[role="alert"]')).toBeNull();

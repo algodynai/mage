@@ -123,12 +123,13 @@ it("shows a spinner and the label while the chat loads", () => {
 
 it("offers a way out when the chat is missing", async () => {
   fetchLegacyChat.mockResolvedValue(null);
+  history.replaceState({}, "", "/chat/pilot?session=old");
   mount();
   await vi.waitFor(() => expect(container.textContent).toContain("This chat isn’t available"));
   expect(container.textContent).toContain("It may have been deleted, or it belongs to someone else.");
   expect(label()).toBe("Older chat · read-only");
-  const back = Array.from(container.querySelectorAll("a")).find((link) => link.textContent === "Back to chats")!;
-  expect(back.getAttribute("href")).toBe("/chat/pilot");
+  button("Back to chats")!.click();
+  await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/pilot"));
 });
 
 it("treats an empty Natural conversation as missing and a failed read as an error", async () => {

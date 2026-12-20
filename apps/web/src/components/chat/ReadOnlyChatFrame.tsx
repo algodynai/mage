@@ -1,7 +1,8 @@
-import { A } from "@solidjs/router";
+import { A, useNavigate } from "@solidjs/router";
 import { onCleanup, Show, type JSX } from "solid-js";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { PageToolbar } from "../PageToolbar";
+import { Button } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Tooltip } from "../ui/Tooltip";
 import chatViewStyles from "./ChatView.css?inline";
@@ -30,6 +31,7 @@ export function ReadOnlyChatFrame(props: {
   /** The transcript. */
   children: JSX.Element;
 }) {
+  const navigate = useNavigate();
   // The transcript keeps clear of the floating bar, whatever height it wraps to.
   let stage: HTMLDivElement | undefined;
   const trackDock = (dock: HTMLDivElement) => {
@@ -82,13 +84,11 @@ export function ReadOnlyChatFrame(props: {
         <Show when={props.status === "loading"} fallback={
           <Show when={props.status === "missing"} fallback={block(
             "cloud-off", "Couldn’t load this chat", "Check your connection, then try again.",
-            <button type="button" class="ro-chat-line-button" onClick={() => props.onRetry()}>
-              <Icon name="rotate-cw" size={15} aria-hidden="true" />Try again
-            </button>, "alert",
+            <Button icon="rotate-cw" onClick={() => props.onRetry()}>Try again</Button>, "alert",
           )}>
             {block(
               "message-square-off", props.missing.title, props.missing.text,
-              <A href={props.backHref} class="ro-chat-line-button"><Icon name="arrow-left" size={15} aria-hidden="true" />Back to chats</A>,
+              <Button icon="arrow-left" onClick={() => navigate(props.backHref)}>Back to chats</Button>,
             )}
           </Show>
         }>
@@ -138,13 +138,7 @@ export function ReadOnlyChatFrame(props: {
         }
         .ro-chat-blank h2 { margin: 0 0 4px; color: var(--ink); font: 600 16px/22px var(--font); }
         .ro-chat-blank p { margin: 0 0 16px; color: var(--ink-muted); font: 400 14px/21px var(--font); }
-        .ro-chat-line-button {
-          display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
-          border: none; border-radius: var(--r-md); background: var(--raised); color: var(--ink);
-          box-shadow: inset 0 0 0 1px var(--line-control); font: 500 13px/18px var(--font); text-decoration: none; cursor: pointer;
-        }
-        .ro-chat-line-button:hover { background: var(--hover); }
-        .ro-chat-line-button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+        .ro-chat-blank .ui-button { height: 32px; padding: 0 12px; border-radius: var(--r-md); font: 500 13px/18px var(--font); }
         .ro-chat-stage { --composer-height: 108px; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
         .ro-chat-dock { position: absolute; inset: auto 0 0; padding: 0 16px 16px; pointer-events: none; }
         .ro-chat-bar {

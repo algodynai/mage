@@ -31,3 +31,29 @@ it("opens from the keyboard or click and requests the focused option", () => {
     expect(document.activeElement).toBe(trigger);
   } finally { dispose(); root.remove(); }
 });
+
+
+it("shows only the label in a compact trigger and marks the chosen option with a check slot", () => {
+  const change = vi.fn();
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Select compact aria-label="Role of Marc B." value="user" onChange={change}
+    options={[
+      { value: "user", label: "User", detail: "Chats with public agents and the agents of their teams." },
+      { value: "admin", label: "Admin", detail: "Also approves people and manages the teams they’re in." },
+      { value: "superadmin", label: "Superadmin", detail: "Full control of this gateway, its agents and extensions." },
+    ]} />, root);
+  try {
+    const trigger = getByRole(root, "button", { name: "Role of Marc B." });
+    expect(trigger.textContent).toBe("User");
+    expect(trigger.textContent).not.toContain("Chats with public agents");
+    fireEvent.click(trigger);
+    const options = Array.from(root.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["User", "Admin", "Superadmin"]);
+    expect(options.map((option) => option.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(options[1]!.textContent).toContain("Also approves people and manages the teams they’re in.");
+    expect(options[1]!.getAttribute("aria-description")).toBe("Also approves people and manages the teams they’re in.");
+    fireEvent.click(options[1]!);
+    expect(change).toHaveBeenCalledWith("admin");
+  } finally { dispose(); root.remove(); }
+});

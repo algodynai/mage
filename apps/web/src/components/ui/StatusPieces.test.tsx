@@ -78,3 +78,17 @@ it.each(["ok", "bad", "warn", "mute"] as const)("says the state in words for the
   expect(body.textContent).toBe("Signed in");
   expect(body.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
 });
+
+
+it("offers a named action without an icon setting, and defaults the fallback action to Retry", () => {
+  const dismiss = vi.fn();
+  const retry = vi.fn();
+  const body = mount(() => <>
+    <Notice actionLabel="Dismiss" actionIcon={false} onAction={dismiss}>Couldn’t change Marc B.’s role.</Notice>
+    <Notice onAction={retry}>Couldn’t load the users.</Notice>
+  </>);
+  fireEvent.click(getByRole(body, "button", { name: "Dismiss" }));
+  fireEvent.click(getByRole(body, "button", { name: "Retry" }));
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledTimes(1);
+});

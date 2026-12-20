@@ -1589,7 +1589,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     else open();
   }
   function openDashboard(row: AgentDashboard) {
-    const gateway = chatGateway();
+    const gateway = dashboards.gateway();
     const open = () => {
       appViews.openFrame({ kind: "dashboard", id: row.id, title: row.title, ...(gateway ? { gateway } : {}) });
       setArtifactsHomeSelected(false);
@@ -1939,7 +1939,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <div class="chat-artifact-layer" hidden={viewsCovered()}>
             <ChatPanelTabs appViews={appViews} agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading}
               sessionId={session.appSessionId()} onUserMessage={handleViewMessage}
-              agentName={agentName()} onShowInChat={showArtifactInChat} home={homePanel()} dashboards={shell() ? dashboards : undefined}
+              agentName={agentName()} onShowInChat={showArtifactInChat} home={homePanel()} phone={isPhone()} dashboards={shell() ? dashboards : undefined}
               homeSelected={artifactsHomeSelected()} onSelectHome={setArtifactsHomeSelected} onCloseHome={panels.closeFromSurface} />
           </div>
           <Show when={log()} keyed fallback={<Show when={!homePanel()}><PanelSurface host={panels} phone={isPhone()} /></Show>}>

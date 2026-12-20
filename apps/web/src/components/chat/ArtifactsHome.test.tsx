@@ -313,3 +313,31 @@ test("a new agent drops the list, the search and the dialogs, and a late answer 
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
   expect(fetches).toEqual(["/api/agents/old/dashboards", "/api/agents/new/dashboards"]);
 });
+
+test("switching agent clears a typed search and closes an open dialog", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+    Response.json(String(input).includes("/agents/old/") ? fixtureDashboards : [dashboardRow("fresh", { title: "Fresh one", updatedAt: localAt(11, 17, 9) })])));
+  const root = document.createElement("div");
+  document.body.append(root);
+  let switchAgent!: (id: string) => void;
+  dispose = render(() => {
+    const [agent, setAgent] = createSignal("old");
+    switchAgent = setAgent;
+    const dashboards = createAgentDashboards({ agent: () => ({ id: agent() }), requester: () => requesterOf(), shown: () => true });
+    return <>
+      <DashboardsPanel agentName="Agent" state={dashboards} onOpen={() => {}} />
+      <DashboardDialogs state={dashboards} />
+    </>;
+  }, root);
+  const screen = within(root);
+  await screen.findByRole("button", { name: "Open Spending by month" });
+  fireEvent.input(screen.getByRole("searchbox"), { target: { value: "spending" } });
+  menuOf(screen, "Spending by month");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Manage access…" }));
+  expect(within(document.body).getByRole("dialog", { name: "Share “Spending by month”" })).toBeTruthy();
+
+  switchAgent("new");
+  await screen.findByRole("button", { name: "Open Fresh one" });
+  expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+  expect(within(document.body).queryByRole("dialog")).toBeNull();
+});

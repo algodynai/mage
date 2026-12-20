@@ -51,7 +51,6 @@
 }
 .action-menu.dashboard-menu button { height: 34px; gap: 10px; border-radius: var(--r-md); font: 400 14px/20px var(--font); }
 .action-menu.dashboard-menu button .lucide { width: 16px; height: 16px; color: var(--ink-muted); }
-@media (max-width: 768px) { .action-menu.dashboard-menu button { height: 44px; } }
 .ui-confirm-dialog.dashboard-claim-dialog {
   width: min(480px, 100%);
   padding: 18px 24px 20px;

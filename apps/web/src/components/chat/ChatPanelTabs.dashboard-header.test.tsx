@@ -28,7 +28,7 @@ const home: PanelDefinition = {
 };
 
 function mount(options: {
-  rows?: unknown[]; requester?: Parameters<typeof requesterOf>[0]; withHome?: boolean; calls?: AppViewCall[]; open?: boolean;
+  rows?: unknown[]; requester?: Parameters<typeof requesterOf>[0]; withHome?: boolean; phone?: boolean; calls?: AppViewCall[]; open?: boolean;
 } = {}) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input);
@@ -46,7 +46,7 @@ function mount(options: {
     const annotations = createDashboardAnnotations(() => "pif");
     return <DashboardAnnotationsContext.Provider value={annotations}>
       <ChatPanelTabs appViews={views} agentId="pif" sessionId="session" agentName="Pif" dashboards={dashboards}
-        home={options.withHome === false ? undefined : home} homeSelected={false} onUserMessage={async () => {}} />
+        home={options.withHome === false ? undefined : home} phone={options.phone} homeSelected={false} onUserMessage={async () => {}} />
       <DashboardDialogs state={dashboards} />
     </DashboardAnnotationsContext.Provider>;
   }, root);
@@ -65,12 +65,20 @@ test("a dashboard tab shows who owns it, its access and update time, with the to
   expect(within(header).getByRole("link", { name: "Open in browser" }).getAttribute("target")).toBe("_blank");
 });
 
-test("a dashboard tab alone, with no home tab, still gets a strip with its own close button and no Collapse", async () => {
+test("a lone desktop dashboard keeps Collapse when the Artifacts panel is closed", async () => {
   mount({ withHome: false });
   await vi.waitFor(() => expect(document.querySelector(".artifact-toolbar-meta")?.textContent).toContain("Owned by you"));
-  expect(screenTabs()).toEqual(["Spending by month"]);
-  expect(document.querySelector('[aria-label="Close Spending by month"]')).not.toBeNull();
-  expect(controls(document.querySelector<HTMLElement>(".artifact-toolbar")!)).toEqual(["Manage access", "Copy link", "Open in browser"]);
+  expect(screenTabs()).toEqual([]);
+  expect(getByRole(document.body, "button", { name: "Collapse" })).toBeTruthy();
+});
+
+test("a lone phone dashboard has a tab strip and a separate Close panel button", async () => {
+  mount({ withHome: false, phone: true });
+  await vi.waitFor(() => expect(document.querySelector(".artifact-toolbar-meta")?.textContent).toContain("Owned by you"));
+  const bar = document.querySelector<HTMLElement>(".chat-panel-tab-bar")!;
+  expect(within(bar).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Close Spending by month", "Close panel"]);
+  fireEvent.click(within(bar).getByRole("button", { name: "Close panel" }));
+  expect(screenTabs()).toEqual([]);
 });
 
 test("a dashboard missing from the list has an empty meta and no Manage access", async () => {

@@ -8,7 +8,7 @@ import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./lib/capabi
 import { renderExtensionRoutes } from "./lib/web-route-registry";
 import { ExtensionDetails } from "./pages/ExtensionDetails";
 import { ScheduleRuns } from "./pages/ScheduleRuns";
-import { ScheduleRunTrace } from "./pages/ScheduleRunTrace";
+import { JobRunPage } from "./pages/RunPage";
 import { selectScope } from "./components/CredentialScopeTabs.testing";
 import type { ExtensionCatalogEntry } from "./api/extensions";
 
@@ -51,7 +51,7 @@ function mount(path: string) {
     <MemoryRouter history={history} root={(props) => <Suspense>{props.children}</Suspense>}>
       <Route path="/agents/:agentId/extensions/:extensionId" component={() => <ExtensionDetails />} />
       <Route path="/agents/:agentId/schedules/:jobId/runs" component={ScheduleRuns} />
-      <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={ScheduleRunTrace} />
+      <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />
       <Route path="/review-away" component={() => <h1>Other page</h1>} />
       {renderExtensionRoutes()}
     </MemoryRouter>
@@ -423,15 +423,14 @@ describe("schedule pages while the next visit loads", () => {
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 
-  it("shows a failed capabilities read with a Retry on the trace page too", async () => {
+  it("shows a failed capabilities read and retries the job run page", async () => {
     let capabilities: { status: number; json: unknown } = { status: 500, json: {} };
     gateways.on("GET", `${east}/api/capabilities`, () => capabilities);
     gateways.on("GET", `${east}/api/schedules/assistant%40east/job-1/runs/run-east/trace`, { json: trace("run-east", "job-1", "Prompt of the east run") });
     mount("/agents/assistant%40east/schedules/job-1/runs/run-east");
-    await vi.waitFor(() => expect(text()).toContain("Could not read what the gateway of this agent offers."));
-    expect(text()).not.toContain("Run trace is unavailable.");
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t load this run"));
     capabilities = { status: 200, json: remoteCapabilities };
-    button("Retry")!.click();
+    button("Try again")!.click();
     await vi.waitFor(() => expect(text()).toContain("Prompt of the east run"));
   });
 });

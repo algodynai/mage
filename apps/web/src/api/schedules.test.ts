@@ -79,6 +79,11 @@ describe("fetchScheduleRuns", () => {
     await expect(fetchScheduleRunTrace("scribe", "job", "missing")).rejects.toThrow("Failed to load run trace.");
   });
 
+  it.each([403, 404, 503])("tells the page which status a failed trace read had: %i", async (status) => {
+    fetchMock.mockResolvedValue(new Response("{}", { status }));
+    await expect(fetchScheduleRunTrace("scribe", "job", "missing")).rejects.toMatchObject({ status });
+  });
+
   it("times out a hung trace and permits retry", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {

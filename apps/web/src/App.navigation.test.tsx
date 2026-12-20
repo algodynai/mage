@@ -6,15 +6,16 @@ import App from "./App";
 import { capabilities, resetCapabilitiesForTests } from "./lib/capabilities";
 import { setSidebarCollapsedPersistent } from "./lib/layout";
 
-const { user, auth } = vi.hoisted(() => ({
+const { user, runUser, auth } = vi.hoisted(() => ({
   auth: { setPending: (_pending: boolean) => {} },
+  runUser: { id: "demo-run-admin", name: "Run admin", email: "run-admin@example.test", approved: true, role: "superadmin" },
   user: { id: "demo-admin", name: "Demo admin", email: "admin@example.test", approved: true, role: "superadmin" },
 }));
 vi.mock("./auth/client", async () => {
   const { createSignal } = await import("solid-js");
   const [pending, setPending] = createSignal(false);
   auth.setPending = setPending;
-  return { useSession: () => () => ({ data: { user }, isPending: pending() }) };
+  return { useSession: () => () => ({ data: { user: durableMode ? runUser : user }, isPending: pending() }) };
 });
 
 const agent = { id: "demo", name: "Demo agent", description: "Navigation fixture" };
@@ -22,6 +23,7 @@ const session = { agentId: "demo", sessionId: "demo-chat", title: "Demo conversa
 const project = { id: "demo-project", name: "Demo project", createdAt: Date.now(), updatedAt: Date.now() };
 const skills = { mine: [], sharedWithMe: [], agent: [] };
 let multiUser: boolean;
+let durableMode: boolean;
 let sessions: (typeof session)[];
 let delayed: { path: string; requested: () => void; response: Promise<Response> } | undefined;
 let root: HTMLDivElement;
@@ -29,6 +31,7 @@ let dispose: (() => void) | undefined;
 
 beforeEach(() => {
   multiUser = false;
+  durableMode = false;
   sessions = [session];
   auth.setPending(false);
   delayed = undefined;
@@ -61,7 +64,7 @@ beforeEach(() => {
       });
     }
     switch (pathname) {
-      case "/api/capabilities": return Response.json({ multiUser, user: multiUser ? user : undefined, extensions: {}, agents: [agent.id] });
+      case "/api/capabilities": return Response.json({ multiUser, user: multiUser ? (durableMode ? runUser : user) : undefined, extensions: durableMode ? { scheduler: true } : {}, agents: [agent.id], enableCronMonitoring: durableMode || undefined });
       case "/api/top-extensions": return Response.json({ extensions: [], mcp: [] });
       case "/api/agents/demo/extensions": return Response.json({ extensions: [] });
       case "/api/agents/demo": return Response.json(agent);
@@ -72,6 +75,17 @@ beforeEach(() => {
       case "/api/teams": return Response.json({ teams: [] });
       case "/api/admin/forks": return Response.json({ forks: [] });
       case "/api/skills": return Response.json(skills);
+      case "/api/schedules/demo/job-1/runs/run-1/trace": return Response.json({
+        run: { id: "run-1", jobId: "job-1", agentId: "demo", firedAt: "2026-12-11T07:00:00Z", startedAt: "2026-12-11T07:00:00Z", finishedAt: "2026-12-11T07:00:38Z",
+          status: "ok", runKind: "woke_agent", prompt: "Sync the banks", storageOwnerId: null },
+        messages: [],
+      });
+      case "/api/me/durable-mode": return Response.json({ enabled: durableMode });
+      case "/api/schedules": return Response.json(durableMode ? [] : {});
+      case "/api/agents/demo/feed": return Response.json(durableMode ? {
+        items: [], hasBefore: false, hasAfter: false, live: null,
+        run: { name: "revolut-statement", surface: "webhook", startedAt: Date.parse("2026-11-30T22:14:00Z"), status: "done" },
+      } : {});
       default: return Response.json({});
     }
   }));
@@ -121,6 +135,21 @@ async function shellSettled() {
   await waitFor(() => expect(capabilities.multiUser).toBe(multiUser));
   await waitFor(() => expect(root.querySelector(".app:empty")).toBeNull());
 }
+
+it.each([
+  ["a job run page", "/agents/demo/schedules/job-1/runs/run-1", "job-1"],
+  ["a webhook run page", "/chat/demo?run=webhook%3Aw%3A1", "revolut-statement"],
+])("keeps %s in Chats with the agent selected in the sidebar", async (_name, url, heading) => {
+  multiUser = true;
+  durableMode = true;
+  history.replaceState({}, "", url);
+  dispose = render(() => <App />, root);
+  await shellSettled();
+  await findByRole(root, "heading", { name: heading });
+  expect(getByRole(root, "link", { name: "Chats" }).getAttribute("aria-current")).toBe("page");
+  expect(getByRole(root, "link", { name: "Agents" }).getAttribute("aria-current")).toBeNull();
+  await waitFor(() => expect(getByRole(root, "complementary").querySelector('[data-agent-id="demo"] a[aria-current="page"]')).not.toBeNull());
+});
 
 function holdResponse(path: string) {
   const requested = Promise.withResolvers<void>();

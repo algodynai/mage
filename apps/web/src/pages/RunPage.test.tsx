@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { Suspense } from "solid-js";
+import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
+import { fireEvent, getByRole, getByText, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
+import type { FeedDetail, FeedItem, FullHistoryMessage, ScheduleRun, ScheduleRunTrace as RunTrace } from "@mage/shared/types";
+import { activityDisclosure } from "../components/chat/activity-test-utils";
+import { ToolbarOnlyShell } from "../components/ChatView.test-shell";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+
+const staff = vi.hoisted(() => ({ loggedIn: false, user: { id: "staff", role: "admin" } }));
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: staff.loggedIn ? { user: staff.user } : null }) }));
+const mocks = vi.hoisted(() => ({
+  trace: vi.fn(), runs: vi.fn(), schedules: vi.fn(), runNow: vi.fn(),
+  window: vi.fn(), detail: vi.fn(), teamWindow: vi.fn(), teamDetail: vi.fn(), agent: vi.fn(),
+}));
+vi.mock("../api/schedules", async (original) => ({
+  ...(await original<typeof import("../api/schedules")>()),
+  fetchScheduleRunTrace: mocks.trace, fetchScheduleRuns: mocks.runs, fetchSchedules: mocks.schedules, runScheduleNow: mocks.runNow,
+}));
+vi.mock("../api/feed", async (original) => ({
+  ...(await original<typeof import("../api/feed")>()),
+  fetchRunWindow: mocks.window, fetchRunDetail: mocks.detail, fetchTeamRunWindow: mocks.teamWindow, fetchTeamRunDetail: mocks.teamDetail,
+}));
+vi.mock("../api/agents", async (original) => ({ ...(await original<typeof import("../api/agents")>()), fetchAgent: mocks.agent }));
+
+import { FeedRunPage, JobRunPage } from "./RunPage";
+
+const JOB_URL = "/agents/agent%2Fa/schedules/job%2Fb/runs/run%2Fc";
+const messages: FullHistoryMessage[] = [
+  { role: "system", timestamp: 0, content: [{ type: "text", text: "System instructions" }] },
+  { role: "user", timestamp: 1, content: [{ type: "text", text: "Send digest" }] },
+  { role: "assistant", timestamp: 2, content: [
+    { type: "thinking", thinking: "Check the source first" },
+    { type: "text", text: "Checking sources" },
+    { type: "toolCall", id: "tool-1", name: "bash", arguments: { command: "echo digest", timeout: 12, cwd: "/workspace" } },
+  ] },
+  { role: "toolResult", timestamp: 3, toolCallId: "tool-1", toolName: "bash", isError: false, content: [{ type: "text", text: "digest result" }] },
+  { role: "assistant", timestamp: 4, content: [{ type: "thinking", thinking: "Now summarize" }, { type: "text", text: "Final **digest**" }, { type: "text", text: "Second paragraph" }] },
+];
+const record = (patch: Partial<ScheduleRun> = {}): ScheduleRun => ({
+  id: "run/c", jobId: "job/b", agentId: "agent/a", firedAt: "2026-10-05T08:00:00Z", startedAt: "2026-10-05T08:00:00Z",
+  finishedAt: "2026-10-05T08:01:04Z", status: "ok", runKind: "woke_agent", prompt: "Send digest", storageOwnerId: null, ...patch,
+});
+const trace = (patch: Partial<ScheduleRun> = {}, list: FullHistoryMessage[] = messages): RunTrace => ({ run: record(patch), messages: list });
+const running = (patch: Partial<ScheduleRun> = {}) => ({ status: "running" as const, finishedAt: undefined, ...patch });
+
+let root: HTMLElement;
+let dispose: (() => void) | undefined;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function show(url: string, history = createMemoryHistory()) {
+  history.set({ value: url });
+  dispose = render(() => <Suspense><MemoryRouter history={history} root={ToolbarOnlyShell}>
+    <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />
+    <Route path="/agents/:agentId/schedules/:jobId/runs" component={() => <h1>Run history page</h1>} />
+    <Route path="/chat/:agentId" component={() => {
+      const run = new URLSearchParams(history.get().split("?")[1]).get("run")!;
+      return <FeedRunPage agentId="agent/a" run={run} />;
+    }} />
+  </MemoryRouter></Suspense>, root);
+  return history;
+}
+const heading = () => getByRole(root, "heading", { level: 1 });
+const page = () => root.querySelector<HTMLElement>("main.run-page")!;
+
+beforeEach(() => {
+  staff.loggedIn = false;
+  root = document.createElement("div");
+  document.body.appendChild(root);
+  setCapabilitiesForTests({ extensions: { scheduler: true }, enableCronMonitoring: true });
+  for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.trace.mockResolvedValue(trace());
+  mocks.schedules.mockResolvedValue([{ id: "job/b", name: "Bank sync", enabled: true, schedule: { cron: "0 7 * * *", tz: "UTC" }, payload: { message: "Send digest" }, createdAt: 0 }]);
+  mocks.runs.mockResolvedValue([]);
+  mocks.agent.mockResolvedValue({ id: "agent/a", name: "Pif", role: "Bookkeeper" });
+  mocks.window.mockResolvedValue({ items: [], hasBefore: false, hasAfter: false, live: null, run: { name: "x", surface: "job", startedAt: 0 } });
+  mocks.detail.mockRejectedValue(new Error("no detail"));
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      queueMicrotask(() => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+});
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  root.remove();
+  resetCapabilitiesForTests();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("job run page", () => {
+  it("draws the job name, plain-words status, start time and duration, with the prompt once in a closed row", async () => {
+    show(JOB_URL);
+    await waitFor(() => expect(heading().textContent).toBe("Bank sync"));
+    const meta = root.querySelector(".run-meta")!;
+    expect(meta.textContent).toMatch(/^Done.*Mon 5 Oct, \d\d:\d\d.*1m 4s$/);
+    expect(getByRole(root, "navigation", { name: "Breadcrumb" }).textContent).toBe("PifJobsRun history");
+    const prompt = getByText(root, "Prompt").closest("details")!;
+    expect(prompt.open).toBe(false);
+    expect(within(prompt).getByText("sent to Pif")).toBeTruthy();
+    expect(prompt.querySelector("pre")!.textContent).toBe("Send digest");
+    // The prompt is the first user message of the saved chat. It is not drawn again below.
+    expect(root.querySelectorAll(".message.user")).toHaveLength(0);
+    expect(root.textContent).not.toContain("Error · woke_agent");
+    expect(root.textContent).not.toContain("Run trace");
+  });
+});
+
+it("opens at the top and follows updates only within 64 pixels of the bottom", async () => {
+  vi.useFakeTimers();
+  mocks.trace.mockResolvedValue(trace(running(), messages.slice(0, 4)));
+  show(JOB_URL);
+  await vi.advanceTimersByTimeAsync(0);
+  let height = 1_000;
+  Object.defineProperties(page(), {
+    scrollHeight: { get: () => height }, clientHeight: { value: 200 }, scrollTop: { writable: true, value: 0 },
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(page().scrollTop).toBe(0);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(page().scrollTop).toBe(0);
+  page().scrollTop = 500;
+  fireEvent.scroll(page());
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(page().scrollTop).toBe(500);
+  page().scrollTop = 736;
+  fireEvent.scroll(page());
+  mocks.trace.mockImplementationOnce(async () => {
+    height = 1_400;
+    return trace();
+  });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(page().scrollTop).toBe(1_400);
+  expect(getByText(root, "digest", { selector: "strong" })).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(mocks.trace).toHaveBeenCalledTimes(4);
+});
+
+it("keeps the previous answer through a failed poll and retries without overlapping reads", async () => {
+  vi.useFakeTimers();
+  let reject!: (error: Error) => void;
+  mocks.trace.mockResolvedValueOnce(trace(running()))
+    .mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }))
+    .mockResolvedValueOnce(trace());
+  show(JOB_URL);
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(mocks.trace).toHaveBeenCalledTimes(2);
+  reject(new Error("Gateway timed out"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getByRole(root, "alert").textContent).toBe("Gateway timed out");
+  expect(getByText(root, "digest", { selector: "strong" })).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(queryByRole(root, "alert")).toBeNull();
+  expect(getByText(root, "Done")).toBeTruthy();
+});
+
+it.each([403, 404])("shows the unavailable state when the job trace returns %s", async (status) => {
+  mocks.trace.mockRejectedValue(Object.assign(new Error("unavailable"), { status }));
+  show(JOB_URL);
+  await waitFor(() => getByRole(root, "heading", { name: "This run isn’t available" }));
+  expect(queryByRole(root, "button", { name: "Try again" })).toBeNull();
+});
+
+it("retries a failed first read from the error state", async () => {
+  mocks.trace.mockRejectedValueOnce(Object.assign(new Error("Full history unavailable"), { status: 503 }));
+  show(JOB_URL);
+  await waitFor(() => getByRole(root, "heading", { name: "Couldn’t load this run" }));
+  fireEvent.click(getByRole(root, "button", { name: "Try again" }));
+  await waitFor(() => getByRole(root, "heading", { name: "Bank sync" }));
+  expect(mocks.trace).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  { extensions: { scheduler: true }, enableCronMonitoring: false },
+  { extensions: { scheduler: false }, enableCronMonitoring: true },
+])("does not read a job trace when scheduler monitoring is unavailable", async (capabilities) => {
+  setCapabilitiesForTests(capabilities);
+  show(JOB_URL);
+  await waitFor(() => getByRole(root, "heading", { name: "This run isn’t available" }));
+  await settle();
+  expect(getByText(root, "enableCronMonitoring")).toBeTruthy();
+  expect(mocks.trace).not.toHaveBeenCalled();
+});
+
+it.each([
+  { runKind: "silent_tick", status: "ok", notice: "The check script ran and found nothing new" },
+  { runKind: "script_only", status: "ok", notice: "This run did not invoke the agent." },
+  { runKind: "script_only", status: "error", notice: "The check script failed" },
+] as const)("shows check output and skips the conversation on $runKind ($status)", async ({ runKind, status, notice }) => {
+  mocks.trace.mockResolvedValue(trace({ runKind, status, gateOutput: "Check result", error: "Exit failure", exitCode: 2 }));
+  show(JOB_URL);
+  await waitFor(() => getByText(root, new RegExp(notice.replaceAll(".", "\\."))));
+  expect(getByText(root, "exit code 2")).toBeTruthy();
+  const output = getByText(root, "Check script output").closest("details")!;
+  expect(output.open).toBe(true);
+  expect(within(output).getByText(status === "error" ? "Exit failure" : "Check result")).toBeTruthy();
+  expect(queryByText(root, "Conversation")).toBeNull();
+});
+
+it("replaces a job event URL with its record URL", async () => {
+  vi.stubGlobal("navigation", { currentEntry: { index: 1 }, entries: () => [{ sameDocument: true }, { sameDocument: true }] });
+  const key = "job:job/b:1";
+  mocks.runs.mockResolvedValue([record({ sessionId: key })]);
+  const history = createMemoryHistory();
+  history.set({ value: "/agents/agent%2Fa/schedules/job%2Fb/runs", replace: true });
+  show(`/chat/agent%2Fa?run=${encodeURIComponent(key)}`, history);
+  await waitFor(() => expect(history.get()).toBe(JOB_URL));
+  expect(mocks.window).not.toHaveBeenCalled();
+  fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Back" })));
+  await waitFor(() => getByRole(root, "heading", { name: "Run history page" }));
+});
+
+const input = { id: "m_1", role: "user", sender: "Bank notification", timestamp: 1, text: "Run input\n\nAttachments: receipt.png" } satisfies FeedItem;
+const answer = { id: "m_2", role: "assistant", timestamp: 2, text: "Run answer", toolCallCount: 0 } satisfies FeedItem;
+const windowFor = (status?: "done" | "aborted", surface: "job" | "webhook" = "webhook") => ({
+  items: [input, answer], hasBefore: false, hasAfter: false, live: null, run: { name: "Bank notification", surface, startedAt: 1, status },
+});
+
+it("shows the feed-only job bookmark and keeps its input inline when the record is missing", async () => {
+  mocks.window.mockResolvedValue(windowFor("done", "job"));
+  show("/chat/agent%2Fa?run=job%3Ajob%2Fb%3A1");
+  await waitFor(() => getByRole(root, "heading", { name: "Bank notification" }));
+  expect(getByText(root, /Run input/)).toBeTruthy();
+  expect(queryByText(root, "Prompt")).toBeNull();
+  expect(queryByRole(root, "button", { name: /Run .* now/ })).toBeNull();
+});
+
+it("keeps webhook input only in Prompt and stops polling after the window reports a stop", async () => {
+  vi.useFakeTimers();
+  mocks.window.mockResolvedValueOnce(windowFor()).mockResolvedValue(windowFor("aborted"));
+  show("/chat/agent%2Fa?run=webhook%3Abank%3A1");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getByText(root, "Running")).toBeTruthy();
+  const prompt = getByText(root, "Prompt").closest("details")!;
+  expect(prompt.querySelector("pre")?.textContent).toBe(input.text);
+  expect(root.querySelector(".message.user")).toBeNull();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, /This run was stopped before it finished/)).toBeTruthy();
+  expect(getByText(root, "Run answer")).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(mocks.window).toHaveBeenCalledTimes(2);
+});
+
+it("renders a file-bearing call as an ordinary tool without an embedded app view", async () => {
+  const call = {
+    id: "map", name: "send_file", status: "done", isError: false,
+    result: { text: "File sent", view: { server: "yoplai", tool: "send_file", resourceUri: "ui://yoplai/file-viewer", recordId: "orchard-file", file: { fileId: "orchard-map", filename: "orchard.png", mimeType: "image/png", size: 125 } } },
+  } as const;
+  const detail: FeedDetail = { id: "m_2", timestamp: 2, text: "Run answer", reasoning: [], toolCalls: [call], parts: [{ type: "tool", call }] };
+  mocks.window.mockResolvedValue({ ...windowFor("done"), items: [input, { ...answer, toolCallCount: 1 }] });
+  mocks.detail.mockResolvedValue(detail);
+  show("/chat/agent%2Fa?run=webhook%3Abank%3A1");
+  const activity = await waitFor(() => activityDisclosure(root, /Worked.*1 tool call/));
+  fireEvent.click(activity);
+  expect(getByText(root, "send_file")).toBeTruthy();
+  expect(queryByText(root, "Loading view…")).toBeNull();
+});
+
+it("uses the Jobs action for Run now, disables it while pending and shows its error", async () => {
+  const { ScheduleAlreadyRunningError } = await import("../api/schedules");
+  let reject!: (error: Error) => void;
+  mocks.runNow.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
+  show(JOB_URL);
+  const button = await waitFor(() => getByRole<HTMLButtonElement>(root, "button", { name: "Run Bank sync now" }));
+  fireEvent.click(button);
+  expect(button.disabled).toBe(true);
+  expect(mocks.runNow).toHaveBeenCalledWith("agent/a", "job/b", undefined);
+  reject(new ScheduleAlreadyRunningError());
+  await waitFor(() => expect(getByRole(root, "alert").textContent).toBe("Bank sync is already running."));
+  await waitFor(() => expect(button.disabled).toBe(false));
+});
+
+it("keeps expanded Older chat activity and tool output open while live steps arrive", async () => {
+  vi.useFakeTimers();
+  mocks.trace.mockResolvedValueOnce(trace(running(), messages.slice(0, 4)))
+    .mockResolvedValueOnce(trace(running(), structuredClone(messages)))
+    .mockResolvedValueOnce(trace());
+  show(JOB_URL);
+  await vi.advanceTimersByTimeAsync(0);
+  fireEvent.click(activityDisclosure(root, /Worked.*(?:step|tool call)/));
+  fireEvent.click(activityDisclosure(root, /^bash$/));
+  expect(getByText(root, "digest result", { selector: "pre" })).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, "digest result", { selector: "pre" })).toBeTruthy();
+  expect(getByText(root, "digest", { selector: "strong" })).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, "Done")).toBeTruthy();
+  expect(getByText(root, "digest result", { selector: "pre" })).toBeTruthy();
+});
+
+it("shows live activity before an assistant message is saved and updates it on each poll", async () => {
+  vi.useFakeTimers();
+  const active = (activity: string) => ({
+    ...windowFor(), items: [input], live: { text: "", reasoning: [], toolCalls: [], activity },
+  });
+  mocks.window.mockResolvedValueOnce(active("Reading the statement"))
+    .mockResolvedValueOnce(active("Reconciling payments"))
+    .mockResolvedValueOnce(windowFor("done"));
+  show("/chat/agent%2Fa?run=webhook%3Abank%3A1");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getByText(root, /Reading the statement/)).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, /Reconciling payments/)).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, "Run answer")).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(mocks.window).toHaveBeenCalledTimes(3);
+});
+
+it("shows the failure and error output of an Older chat tool call", async () => {
+  mocks.trace.mockResolvedValue(trace({}, [
+    messages[1]!,
+    { role: "assistant", timestamp: 2, content: [{ type: "toolCall", id: "read", name: "read", arguments: { path: "/missing" } }] },
+    { role: "toolResult", timestamp: 3, toolCallId: "read", toolName: "read", isError: true, content: [{ type: "text", text: "File missing" }] },
+  ]));
+  show(JOB_URL);
+  fireEvent.click(await waitFor(() => activityDisclosure(root, /Worked.*1 tool call/)));
+  const tool = activityDisclosure(root, "read");
+  fireEvent.click(tool);
+  expect(getByText(root, "File missing", { selector: "pre" })).toBeTruthy();
+});
+
+it("opens a Team job and loads its tool details through the Team feed", async () => {
+  staff.loggedIn = true;
+  setCapabilitiesForTests({ extensions: { scheduler: true }, enableCronMonitoring: true, multiUser: true });
+  const key = "job:job/b:1";
+  const call = { id: "total", name: "read", label: "Reading the ledger", status: "done", isError: false, result: { text: "Ledger total 42" } } as const;
+  mocks.trace.mockResolvedValue(trace({ sessionId: key }, []));
+  mocks.teamWindow.mockResolvedValueOnce({ items: [{ ...answer, toolCallCount: 1 }], hasBefore: true, hasAfter: false, live: null });
+  mocks.teamWindow.mockResolvedValue({ items: [input], hasBefore: false, hasAfter: true, live: null });
+  mocks.teamDetail.mockResolvedValue({ ...answer, toolCalls: [call], reasoning: [] });
+  show(JOB_URL);
+  fireEvent.click(await waitFor(() => activityDisclosure(root, /Worked.*1 (?:tool call|step)/)));
+  fireEvent.click(activityDisclosure(root, "Reading the ledger"));
+  expect(getByText(root, "Ledger total 42", { selector: "pre" })).toBeTruthy();
+  fireEvent.click(getByRole(root, "button", { name: "Load earlier messages" }));
+  await waitFor(() => expect(queryByRole(root, "button", { name: "Load earlier messages" })).toBeNull());
+  expect(mocks.teamWindow).toHaveBeenLastCalledWith("agent/a", key, expect.any(Number), expect.any(AbortSignal), { before: "m_2" });
+  expect(mocks.window).not.toHaveBeenCalled();
+});

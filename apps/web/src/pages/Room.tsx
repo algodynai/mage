@@ -23,7 +23,7 @@ import { roomThreadApi } from "../components/rooms/room-threads";
 import { createDurableThreads, DurableThreadTabs } from "../components/chat/DurableThreadTabs";
 import { impersonationStatus } from "../components/ImpersonationBanner";
 import { namesSentence } from "../lib/names-sentence";
-import { copyTranscriptCode } from "../components/chat/RunTranscript";
+import { copyTranscriptCode } from "./run-page/copy-code";
 import { RoomDocsPanel, RoomPanel } from "../components/rooms/RoomPanel";
 import { replyRoomFileIds, RoomFileCard } from "../components/rooms/RoomFileCard";
 import { createRoomDraft, RoomComposer } from "../components/rooms/RoomComposer";

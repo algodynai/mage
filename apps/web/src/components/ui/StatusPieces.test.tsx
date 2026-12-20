@@ -29,6 +29,22 @@ it("names a notice's own action, and shows no button without one", () => {
   expect(body.querySelectorAll("button")).toHaveLength(1);
 });
 
+it("announces a warning or neutral notice as a status with its own icon, and leaves the default as a danger alert", () => {
+  const body = mount(() => <>
+    <Notice tone="warning" role="status" icon="info">The gateway restarted.</Notice>
+    <Notice tone="neutral" role="status" icon="square">Stopped.</Notice>
+    <Notice>Plain failure.</Notice>
+  </>);
+  const notices = Array.from(body.querySelectorAll<HTMLElement>(".ui-notice"));
+  expect(notices.map((notice) => [notice.getAttribute("role"), notice.dataset.tone, notice.textContent])).toEqual([
+    ["status", "warning", "The gateway restarted."],
+    ["status", "neutral", "Stopped."],
+    ["alert", undefined, "Plain failure."],
+  ]);
+  expect(notices[0]!.querySelector("svg")!.getAttribute("class")).toContain("lucide-info");
+  expect(notices[2]!.querySelector("svg")!.getAttribute("class")).toContain("lucide-triangle-alert");
+});
+
 it("shows a warning box as a note, apart from alerts", () => {
   const body = mount(() => <WarningBox>A system skill with the same name takes precedence.</WarningBox>);
   expect(getByRole(body, "note").textContent).toContain("takes precedence");

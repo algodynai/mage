@@ -4641,8 +4641,9 @@ describe("ChatView abort handling", () => {
     observeFeedRows();
     const { container } = renderView();
     await waitFor(() => expect(queryByText(container, "Three pears.")).not.toBeNull());
-    expect(queryByText(container, /Scheduled run.*read-only/)).not.toBeNull();
-    expect(getByRole(container, "link", { name: "Back to Main" }).getAttribute("href")).toBe("/chat/agent-1");
+    expect(getByRole(container, "heading", { name: "Orchard inventory" })).toBeTruthy();
+    fireEvent.click(getByRole(container, "button", { name: "Back" }));
+    expect(navigateMock).toHaveBeenCalledWith("/chat/agent-1");
     expect(queryByRole(container, "textbox")).toBeNull();
     expect(queryByRole(container, "button", { name: "Send" })).toBeNull();
     expect(queryByRole(container, "button", { name: "Start a thread from here" })).toBeNull();
@@ -4682,7 +4683,7 @@ describe("ChatView abort handling", () => {
       routeState.session = undefined;
       history.replaceState(null, "", "/chat/agent-1?run=job%3Aorchard%3A1");
       setRouteVersion((value) => value + 1);
-      await waitFor(() => expect(queryByRole(container, "link", { name: "Back to Main" })).not.toBeNull());
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull());
       expect(URL.revokeObjectURL).not.toHaveBeenCalled();
 
       history.replaceState(null, "", "/chat/agent-1");
@@ -4699,7 +4700,7 @@ describe("ChatView abort handling", () => {
 
   it("releases an unsent Draft tab composer when the Draft is gone after a run visit", async () => {
     fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
-    const run = { name: "Orchard inventory", surface: "job", startedAt: 1, status: "done" };
+    const run = { name: "Orchard inventory", surface: "webhook", startedAt: 1, status: "done" };
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
       if (String(url).endsWith("/threads")) return Response.json([]);
       if (String(url).includes("/feed?")) {
@@ -4723,9 +4724,9 @@ describe("ChatView abort handling", () => {
       expect(queryByRole(container, "tab", { name: "Draft", selected: false })).not.toBeNull();
       expect(URL.revokeObjectURL).not.toHaveBeenCalled();
 
-      history.replaceState(null, "", "/chat/agent-1?run=job%3Aorchard%3A1");
+      history.replaceState(null, "", "/chat/agent-1?run=webhook%3Aorchard%3A1");
       setRouteVersion((value) => value + 1);
-      await waitFor(() => expect(queryByRole(container, "link", { name: "Back to Main" })).not.toBeNull());
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull());
       expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
       history.replaceState(null, "", "/chat/agent-1");
       setRouteVersion((value) => value + 1);
@@ -4740,7 +4741,7 @@ describe("ChatView abort handling", () => {
 
   it("keeps a second Draft composer when the first Draft's thread creation finishes after a run visit", async () => {
     fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
-    const run = { name: "Orchard inventory", surface: "job", startedAt: 1, status: "done" };
+    const run = { name: "Orchard inventory", surface: "webhook", startedAt: 1, status: "done" };
     const newThread = { id: "glaze", title: "Glaze", closed: false, generation: 1, createdAt: 1, order: 1, lastActivityAt: 1 };
     let finishCreate!: (response: Response) => void;
     const posts: string[] = [];
@@ -4778,8 +4779,8 @@ describe("ChatView abort handling", () => {
       button("Send message").click();
       await waitFor(() => expect(finishCreate).toBeTypeOf("function"));
       fireEvent.click(tab("Main"));
-      await visit("?run=job%3Aorchard%3A1");
-      await waitFor(() => expect(queryByRole(container, "link", { name: "Back to Main" })).not.toBeNull());
+      await visit("?run=webhook%3Aorchard%3A1");
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull());
       await visit("");
       await waitFor(() => expect(queryByRole(container, "textbox")).not.toBeNull());
       button("New thread").click();
@@ -4801,7 +4802,7 @@ describe("ChatView abort handling", () => {
 
   it("does not carry a non-Durable draft and attachment into another agent after a run visit", async () => {
     fetchAgentMock.mockImplementation(async (id: string) => ({ id, name: id, durable: id === "agent-b" }));
-    const run = { name: "Orchard inventory", surface: "job", startedAt: 1, status: "done" };
+    const run = { name: "Orchard inventory", surface: "webhook", startedAt: 1, status: "done" };
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
       if (String(url).includes("/feed?")) {
         return Response.json(window.location.search.includes("run=") ? { ...feedWindow([]), run } : feedWindow([]));
@@ -4823,8 +4824,8 @@ describe("ChatView abort handling", () => {
     pasteFiles(textbox(), [new File(["x"], "a.png", { type: "image/png" })]);
     await waitFor(() => expect(queryByRole(container, "button", { name: "Remove a.png" })).not.toBeNull());
 
-    await go("agent-b", "?run=job%3Aorchard%3A1");
-    await waitFor(() => expect(queryByRole(container, "link", { name: "Back to Main" })).not.toBeNull());
+    await go("agent-b", "?run=webhook%3Aorchard%3A1");
+    await waitFor(() => expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull());
     await go("agent-c");
     await waitFor(() => expect(queryByRole(container, "textbox")).not.toBeNull());
     expect(textbox().value).toBe("");
@@ -4842,14 +4843,13 @@ describe("ChatView abort handling", () => {
     vi.stubGlobal("fetch", fetchMock);
     observeFeedRows();
     const { container } = renderView();
-    await waitFor(() => expect(queryByRole(container, "alert")).not.toBeNull());
+    await waitFor(() => expect(queryByText(container, "Couldn’t load this run")).not.toBeNull());
     expect(queryByText(container, "Main answer.")).toBeNull();
-    expect(queryByText(container, "Run, read-only")).not.toBeNull();
-    expect(queryByRole(container, "link", { name: "Back to Main" })).not.toBeNull();
+    expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/feed/messages/"))).toBe(false);
   });
 
-  it.each(["missing", "timeout"])("keeps Back to Main available when the run read fails: %s", async (failure) => {
+  it.each(["missing", "timeout"])("keeps Back available when the run read fails: %s", async (failure) => {
     history.replaceState(null, "", "/chat/agent-1?run=unknown");
     const deadline = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
@@ -4861,14 +4861,14 @@ describe("ChatView abort handling", () => {
         });
       }));
       const { container } = renderView();
-      expect(queryByRole(container, "link", { name: "Back to Main" })).not.toBeNull();
+      expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull();
       if (failure === "timeout") {
         await waitFor(() => expect(timeout).toHaveBeenCalledWith(15_000));
         deadline.abort(new DOMException("Timeout", "TimeoutError"));
       }
-      await waitFor(() => expect(queryByRole(container, "alert")).not.toBeNull());
+      await waitFor(() => expect(queryByText(container, failure === "missing" ? "This run isn’t available" : "Couldn’t load this run")).not.toBeNull());
       expect(queryByRole(container, "textbox")).toBeNull();
-      expect(queryByRole(container, "link", { name: "Back to Main" })).not.toBeNull();
+      expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull();
     } finally {
       timeout.mockRestore();
     }

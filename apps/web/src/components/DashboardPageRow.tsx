@@ -1,188 +1,94 @@
-import { Icon } from "./ui/Icon";
 import { A } from "@solidjs/router";
-import { Show, createSignal, onCleanup, onMount } from "solid-js";
+import { Show } from "solid-js";
 import { dashboardGatewayLabel, type LocatedDashboard } from "../lib/dashboard-list";
+import { showToast } from "../lib/toast";
 import { AgentAvatarFill } from "./AgentAvatarFill";
-import { accessOf, dashboardDateFormat, dashboardViewHref, ownershipLabel, rowTargets } from "./DashboardListRow";
+import { dashboardViewHref, ownershipLabel, rowTargets } from "./DashboardListRow";
+import { ActionMenu } from "./ui/ActionMenu";
+import { Icon, type IconName } from "./ui/Icon";
+import { Tooltip } from "./ui/Tooltip";
 
+/**
+ * One dashboard of the list: the whole row opens the dashboard view. The hover actions (pin, ask the agent)
+ * and the row menu sit above that link.
+ */
 export function DashboardPageRow(props: {
   row: LocatedDashboard;
+  /** The date of the row as text. Absent when the dashboard has none. */
+  date?: string;
   showGateway: boolean;
   singleUser: boolean;
+  access?: { icon: IconName; label: string };
   avatar?: string | null;
   pinPending?: boolean;
   onPin: () => void;
   onManage: () => void;
   onDelete: () => void;
 }) {
-  const [menu, setMenu] = createSignal<"first" | "last">();
-  let trigger!: HTMLButtonElement;
-  const closeMenu = () => { setMenu(undefined); trigger.focus({ preventScroll: true }); };
   const dashboard = () => props.row.dashboard;
   const gateway = () => props.row.gateway;
   const targets = () => rowTargets(dashboard(), gateway());
-  const open = () => dashboard().params.length === 0 ? dashboardViewHref(dashboard().id, gateway()) : undefined;
   const meta = () => {
     const row = dashboard();
-    const parts = [];
+    const parts: string[] = [row.agentName];
     if (!props.singleUser && !row.isOwner && (row.shared || row.legacy)) parts.push(ownershipLabel(row));
-    parts.push(`Built by ${row.agentName}`);
-    const date = row.updatedAt ?? row.publishedAt;
-    if (date) parts.push(dashboardDateFormat.format(new Date(date)));
+    if (props.date) parts.push(props.date);
+    if (props.showGateway) parts.push(dashboardGatewayLabel(gateway()));
     return parts.join(" · ");
   };
-  const title = () => (
-    <>
-      <strong>{dashboard().title}</strong>
-      <Show when={dashboard().pinned}><Icon name="pin" class="dashboard-page-pin" aria-label="Pinned" role="img" /></Show>
-      <span class="dashboard-page-meta">
-        {meta()}
-        <Show when={props.showGateway}>
-          {" · "}<span class="dashboard-page-gateway"><Icon name={gateway() ? "server" : "monitor"} aria-hidden="true" />{dashboardGatewayLabel(gateway())}</span>
-        </Show>
-        <Show when={dashboard().params.length}>{` · Needs ${dashboard().params.join(", ")}`}</Show>
-      </span>
-    </>
-  );
-  return <li class="dashboard-page-row" classList={{ "dashboard-page-row-single": props.singleUser }}>
-    <span class="dashboard-page-avatar" aria-hidden="true">
-      <AgentAvatarFill agentId={dashboard().agentId} avatar={props.avatar} />
-    </span>
-    <Show when={open()} fallback={<div class="dashboard-page-title">{title()}</div>}>{(href) =>
-      <A class="dashboard-page-title" href={href()}>{title()}</A>
-    }</Show>
-    <Show when={!props.singleUser}>
-      <div class="dashboard-page-access">
-        <Show when={accessOf(dashboard())}>{(access) =>
-          <span class="dashboard-page-badge" classList={{ "dashboard-page-badge-shared": access().shared }} title={access().title}>
-            <Icon name={access().icon} aria-hidden="true" />{access().label}
-          </span>
-        }</Show>
-      </div>
-    </Show>
-    <div class="dashboard-page-actions">
-      <Show when={open()}>{(href) =>
-        <A class="dashboard-page-action" href={href()}>
-          <Icon name="arrow-right" aria-hidden="true" />Open
-        </A>
-      }</Show>
-      <Show when={targets().chat}>{(href) =>
-        <a class="dashboard-page-action" href={href()}>
-          <Icon name="message-circle" aria-hidden="true" />Chat
-        </a>
-      }</Show>
-      <button ref={trigger} type="button" class="dashboard-page-action dashboard-page-more"
-        aria-label={`More actions for ${dashboard().title}`} aria-haspopup="menu" aria-expanded={!!menu()}
-        onClick={() => menu() ? closeMenu() : setMenu("first")} onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            setMenu(event.key === "ArrowUp" ? "last" : "first");
-          }
-        }}>
-        <Icon name="ellipsis" aria-hidden="true" />
-      </button>
-      <Show when={menu()}>{(initial) => <DashboardRowMenu trigger={trigger} initial={initial()} close={closeMenu}
-        title={dashboard().title} pinned={!!dashboard().pinned} pinPending={props.pinPending} openHref={targets().open}
-        owner={dashboard().isOwner} singleUser={props.singleUser} onPin={props.onPin} onManage={props.onManage} onDelete={props.onDelete} />}</Show>
-    </div>
-  </li>;
-}
-
-function DashboardRowMenu(props: {
-  trigger: HTMLButtonElement;
-  initial: "first" | "last";
-  close: () => void;
-  title: string;
-  pinned: boolean;
-  pinPending?: boolean;
-  openHref?: string;
-  owner: boolean;
-  singleUser: boolean;
-  onPin: () => void;
-  onManage: () => void;
-  onDelete: () => void;
-}) {
-  let menu!: HTMLDivElement;
-  const [copied, setCopied] = createSignal(false);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  const buttons = () => Array.from(menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
-
-  onMount(() => {
-    menu.showPopover?.();
-    const anchor = props.trigger.getBoundingClientRect();
-    const below = window.innerHeight - anchor.bottom;
-    const top = below < menu.offsetHeight + 14 && anchor.top > below
-      ? anchor.top - menu.offsetHeight - 6 : anchor.bottom + 6;
-    menu.style.top = `${Math.max(8, top)}px`;
-    menu.style.left = `${Math.max(8, anchor.right - menu.offsetWidth)}px`;
-    buttons().at(props.initial === "last" ? -1 : 0)?.focus({ preventScroll: true });
-
-    const outside = (event: MouseEvent) => {
-      const target = event.target;
-      if (target instanceof Node && !menu.contains(target) && !props.trigger.contains(target)) props.close();
-    };
-    const scroll = (event: Event) => { if (event.target !== menu) props.close(); };
-    document.addEventListener("click", outside, true);
-    document.addEventListener("scroll", scroll, true);
-    window.addEventListener("resize", props.close);
-    onCleanup(() => {
-      document.removeEventListener("click", outside, true);
-      document.removeEventListener("scroll", scroll, true);
-      window.removeEventListener("resize", props.close);
-    });
-  });
-  onCleanup(() => clearTimeout(copiedTimer));
-
-  const copy = async () => {
-    if (!props.openHref) return;
+  const copyLink = async () => {
+    const open = targets().open;
+    if (!open) return;
     try {
-      await navigator.clipboard.writeText(new URL(props.openHref, window.location.origin).href);
-      if (!menu.isConnected) return;
-      setCopied(true);
-      clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(new URL(open, window.location.origin).href);
+      showToast("Link copied");
     } catch {
-      setCopied(false);
+      showToast("Could not copy the link", "error");
     }
   };
-
-  const run = (action: () => void) => {
-    props.close();
-    action();
+  const menuItems = () => {
+    const open = targets().open;
+    const missing = open ? undefined : "This dashboard has no page of its own.";
+    return [
+      { label: "Open in new tab", icon: "external-link" as const, disabled: !open, reason: missing,
+        onSelect: () => { if (open) window.open(open, "_blank", "noopener,noreferrer"); } },
+      { label: "Copy link", icon: "link" as const, disabled: !open, reason: missing, onSelect: () => void copyLink() },
+      ...(dashboard().isOwner && !props.singleUser ? [{ label: "Manage access…", icon: "users" as const, onSelect: props.onManage }] : []),
+      ...(dashboard().isOwner ? [{ label: "Delete", icon: "trash-2" as const, danger: true, onSelect: props.onDelete }] : []),
+    ];
   };
+  const pinned = () => !!dashboard().pinned;
 
-  return <div ref={menu} class="dashboard-row-menu" popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined} role="menu" aria-label={`Actions for ${props.title}`}
-    onKeyDown={(event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        props.close();
-      } else if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
-        event.preventDefault();
-        const items = buttons();
-        const current = items.findIndex((item) => item === document.activeElement);
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        const index = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-          : (current + step + items.length) % items.length;
-        items[index]?.focus();
-      } else if (event.key === "Tab") props.close();
-    }}>
-    <button type="button" role="menuitem" tabIndex={-1} disabled={props.pinPending} onClick={() => run(props.onPin)}>
-      <Icon name="pin" aria-hidden="true" />{props.pinned ? "Unpin" : "Pin"}
-    </button>
-    <button type="button" role="menuitem" tabIndex={-1} disabled={!props.openHref} onClick={() => void copy()}>
-      <Icon name={copied() ? "check" : "link"} aria-hidden="true" />{copied() ? "Copied" : "Copy link"}
-    </button>
-    <Show when={props.owner}>
-      <hr role="separator" />
-      <Show when={!props.singleUser}>
-        <button type="button" role="menuitem" tabIndex={-1} onClick={() => run(props.onManage)}>
-          <Icon name="user-lock" aria-hidden="true" />Manage access
-        </button>
+  return <li class="dashboard-row">
+    <span class="dashboard-row-avatar" aria-hidden="true">
+      <AgentAvatarFill agentId={dashboard().agentId} avatar={props.avatar} />
+    </span>
+    <A class="dashboard-row-title" href={dashboardViewHref(dashboard().id, gateway())}>{dashboard().title}</A>
+    <span class="dashboard-row-meta">
+      {meta()}
+      <Show when={dashboard().params.length}>
+        {" · "}<span class="dashboard-row-need">Needs {dashboard().params.join(", ")}</span>
       </Show>
-      <button type="button" role="menuitem" tabIndex={-1} class="dashboard-row-menu-delete" onClick={() => run(props.onDelete)}>
-        <Icon name="trash" aria-hidden="true" />Delete
-      </button>
-    </Show>
-  </div>;
+    </span>
+    <Show when={props.access}>{(access) =>
+      <span class="dashboard-row-access"><Icon name={access().icon} aria-hidden="true" />{access().label}</span>
+    }</Show>
+    <div class="dashboard-row-actions">
+      <Tooltip label={pinned() ? "Unpin" : "Pin to sidebar"}>
+        <button type="button" class="dashboard-row-action dashboard-row-hover" aria-label={pinned() ? "Unpin" : "Pin"}
+          aria-pressed={pinned()} disabled={props.pinPending} onClick={() => props.onPin()}>
+          <Icon name="pin" aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <Show when={targets().chat}>{(href) =>
+        <Tooltip label={`Ask ${dashboard().agentName}`} detail="Open the chat that built it">
+          <A class="dashboard-row-action dashboard-row-hover" href={href()} aria-label={`Ask ${dashboard().agentName}`}>
+            <Icon name="message-circle" aria-hidden="true" />
+          </A>
+        </Tooltip>
+      }</Show>
+      <ActionMenu label={`More actions for ${dashboard().title}`} class="dashboard-row-action" trigger={<Icon name="ellipsis" aria-hidden="true" />}
+        items={menuItems()} fitViewport separateDanger />
+    </div>
+  </li>;
 }

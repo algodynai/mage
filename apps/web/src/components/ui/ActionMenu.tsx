@@ -62,13 +62,20 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
     const items = entries();
     const at = items.indexOf(document.activeElement as HTMLElement);
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    if (step) { event.preventDefault(); items[(at + step + items.length) % items.length]?.focus(); }
+    if (event.key === "Home" || event.key === "End") { event.preventDefault(); items.at(event.key === "Home" ? 0 : -1)?.focus(); }
+    else if (step) { event.preventDefault(); items[(at + step + items.length) % items.length]?.focus(); }
     else if (event.key === "Tab") close(true);
   }
   return <span class="action-menu-wrap" ref={root}>
     <button ref={trigger} type="button" class={props.class} aria-label={props.label} aria-haspopup="menu" aria-expanded={open()}
       aria-description={props.selection ? props.items.find((item) => item.checked)?.label : undefined}
       disabled={props.disabled}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        setOpen(true);
+        entries().at(event.key === "ArrowUp" ? -1 : 0)?.focus();
+      }}
       onClick={() => { setOpen(!open()); if (open()) queueMicrotask(() => entries()[0]?.focus()); }}>{props.trigger}</button>
     <Show when={open()}>
       <div class="action-menu" classList={{ "action-menu--viewport": props.fitViewport, "action-menu--room-panel": props.separateDanger }} role="menu" aria-label={props.label} ref={list} onKeyDown={navigate}>

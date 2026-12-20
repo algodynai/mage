@@ -33,6 +33,8 @@ errors and success.
 | `--success` | `#1f6b45` | `#7fcf9f` |
 | `--success-wash` | `#e3f1e8` | `#12251a` |
 | `--field` | `rgba(11,11,11,.045)` | `rgba(255,255,255,.06)` |
+| `--person-avatar-bg` | `oklch(0.91 0.035 260)` | `oklch(0.34 0.05 260)` |
+| `--person-avatar-ink` | `oklch(0.32 0.06 260)` | `oklch(0.9 0.04 260)` |
 | `--scrim` | `rgba(11,11,11,.4)` | `rgba(0,0,0,.7)` |
 | `--glass` | `rgba(255,255,255,.72)` | `rgba(30,30,30,.72)` |
 | `--glass-edge` | `rgba(255,255,255,.85)` | `rgba(255,255,255,.10)` |

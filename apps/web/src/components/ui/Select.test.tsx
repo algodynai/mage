@@ -51,6 +51,9 @@ it("shows only the label in a compact trigger and marks the chosen option with a
     const options = Array.from(root.querySelectorAll<HTMLElement>('[role="option"]'));
     expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["User", "Admin", "Superadmin"]);
     expect(options.map((option) => option.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(options[0]!.querySelector("svg.lucide-check")).toBeTruthy();
+    expect(options[1]!.querySelector("svg")).toBeNull();
+    expect(options[2]!.querySelector("svg")).toBeNull();
     expect(options[1]!.textContent).toContain("Also approves people and manages the teams they’re in.");
     expect(options[1]!.getAttribute("aria-description")).toBe("Also approves people and manages the teams they’re in.");
     fireEvent.click(options[1]!);

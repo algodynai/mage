@@ -5,14 +5,9 @@
   height: 32px;
   overflow: hidden;
   border-radius: var(--r-full);
-  background: oklch(0.91 0.035 var(--avatar-hue, 260));
-  color: oklch(0.32 0.06 var(--avatar-hue, 260));
+  background: oklch(from var(--person-avatar-bg) l c var(--avatar-hue, 260));
+  color: oklch(from var(--person-avatar-ink) l c var(--avatar-hue, 260));
   font: 600 13px/1 var(--font);
-}
-
-[data-theme="dark"] .users-avatar {
-  background: oklch(0.34 0.05 var(--avatar-hue, 260));
-  color: oklch(0.9 0.04 var(--avatar-hue, 260));
 }
 
 .users-avatar > span {
@@ -49,6 +44,10 @@
     margin-top: 8px;
   }
   .users-directory .action-menu-wrap { position: static; }
+  .users-directory .list-row .action-menu--room-panel {
+    width: max-content;
+    max-width: calc(100vw - 16px);
+  }
   .users-directory .list-row-actions .ui-select { flex: 1; min-width: 0; }
   .users-directory .list-row-actions .ui-select-trigger { width: 100%; }
   .users-joined { display: block; }

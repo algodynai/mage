@@ -87,8 +87,12 @@ it("offers a named action without an icon setting, and defaults the fallback act
     <Notice actionLabel="Dismiss" actionIcon={false} onAction={dismiss}>Couldn’t change Marc B.’s role.</Notice>
     <Notice onAction={retry}>Couldn’t load the users.</Notice>
   </>);
-  fireEvent.click(getByRole(body, "button", { name: "Dismiss" }));
-  fireEvent.click(getByRole(body, "button", { name: "Retry" }));
+  const dismissButton = getByRole(body, "button", { name: "Dismiss" });
+  const retryButton = getByRole(body, "button", { name: "Retry" });
+  expect(dismissButton.querySelector("svg")).toBeNull();
+  expect(retryButton.querySelector("svg")?.getAttribute("class")).toContain("lucide-rotate-cw");
+  fireEvent.click(dismissButton);
+  fireEvent.click(retryButton);
   expect(dismiss).toHaveBeenCalledTimes(1);
   expect(retry).toHaveBeenCalledTimes(1);
 });

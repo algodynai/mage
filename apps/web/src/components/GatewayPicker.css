@@ -82,11 +82,12 @@
   outline: none;
 }
 
+.gateway-picker-option .gateway-picker-icon { width: 16px; height: 16px; }
 .gateway-picker-option .gateway-picker-role { font-size: 12px; line-height: 16px; }
 
 .gateway-picker-check {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   color: var(--ink);
 }
 

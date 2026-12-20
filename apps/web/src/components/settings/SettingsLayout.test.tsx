@@ -27,6 +27,29 @@ it("shows a setting's label and help on the left and its control on the right", 
   expect(getByRole(body, "switch", { name: "Natural conversations" })).toBeTruthy();
 });
 
+it("renders extra lines under a setting's help and keeps the ids its control points at", () => {
+  const body = mount(() => <SettingRow top
+    label={<span id="perm-title">Who can create and edit agents</span>}
+    help={<span id="perm-help">Applies to the Agents page.</span>}
+    below={<>
+      <p id="perm-level" aria-live="polite">Nobody can create or edit agents in the app.</p>
+      <p id="perm-lock">Set in mage.json.</p>
+    </>}>
+    <div role="radiogroup" aria-labelledby="perm-title" aria-describedby="perm-help perm-level perm-lock">
+      <button type="button" role="radio" aria-checked="true">Off</button>
+    </div>
+  </SettingRow>);
+  const group = getByRole(body, "radiogroup", { name: "Who can create and edit agents" });
+  expect(group.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toEqual([
+    "Applies to the Agents page.",
+    "Nobody can create or edit agents in the app.",
+    "Set in mage.json.",
+  ]);
+  const help = document.getElementById("perm-help")!;
+  const level = document.getElementById("perm-level")!;
+  expect(help.compareDocumentPosition(level) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it("lists rows with a name, version, description, meta line, actions and an extra block", () => {
   const configure = vi.fn();
   const body = mount(() => <ListRows>

@@ -28,6 +28,10 @@ export function SettingRow(props: {
   label: JSX.Element;
   help?: JSX.Element;
   error?: JSX.Element;
+  /** Lines under the help: a setting's current level, a lock note or a save error. */
+  below?: JSX.Element;
+  /** Align the control with the top of the label text instead of centring it. */
+  top?: boolean;
   nested?: boolean;
   inline?: boolean;
   children?: JSX.Element | ((field: SettingField) => JSX.Element);
@@ -38,12 +42,13 @@ export function SettingRow(props: {
     const children = props.children;
     return typeof children === "function" ? children({ id, describedBy: helpId }) : children;
   };
-  return <div class="setting-row" classList={{ "setting-row--nested": props.nested, "setting-row--inline": props.inline }}>
+  return <div class="setting-row" classList={{ "setting-row--nested": props.nested, "setting-row--inline": props.inline, "setting-row--top": props.top }}>
     <div class="setting-row-label">
       {typeof props.children === "function" ? <label for={id}>{props.label}</label> : <strong>{props.label}</strong>}
       <Show when={props.error} fallback={<Show when={props.help}><p id={helpId}>{props.help}</p></Show>}>
         <p id={helpId} class="setting-row-error" role="alert">{props.error}</p>
       </Show>
+      {props.below}
     </div>
     <div class="setting-row-control">{control()}</div>
   </div>;

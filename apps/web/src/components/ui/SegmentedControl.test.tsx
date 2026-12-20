@@ -11,10 +11,14 @@ afterEach(() => { dispose?.(); document.body.replaceChildren(); });
 const detail = [{ value: "simple", label: "Simple" }, { value: "full", label: "Full" }] as const;
 const size = [{ value: "s", label: "Small" }, { value: "m", label: "Medium" }, { value: "l", label: "Large" }] as const;
 
-function mount<T extends string>(options: readonly { value: T; label: string }[], initial: T, extra: { disabled?: boolean; onChange?: (value: T) => void } = {}) {
+function mount<T extends string>(options: readonly { value: T; label: string }[], initial: T, extra: { disabled?: boolean; locked?: boolean; busy?: T; describedBy?: string; onChange?: (value: T) => void } = {}) {
   const [value, setValue] = createSignal(initial);
-  dispose = render(() => <SegmentedControl label="Conversation detail" options={options} value={value()} disabled={extra.disabled}
-    onChange={(next) => { extra.onChange?.(next); setValue(() => next); }} />, document.body);
+  dispose = render(() => <>
+    <span id="seg-help">The help line.</span>
+    <SegmentedControl label="Conversation detail" options={options} value={value()} disabled={extra.disabled} locked={extra.locked}
+      busy={extra.busy} aria-describedby={extra.describedBy}
+      onChange={(next) => { extra.onChange?.(next); setValue(() => next); }} />
+  </>, document.body);
   return within(getByRole(document.body, "radiogroup", { name: "Conversation detail" }));
 }
 
@@ -26,12 +30,46 @@ it("is a named radio group whose checked option is the only tab stop", () => {
   expect(full.tabIndex).toBe(-1);
 });
 
-it("selects the clicked option and reports it", () => {
+it("selects the clicked option, focuses it and reports it", () => {
   const onChange = vi.fn();
   const group = mount(detail, "simple", { onChange });
-  fireEvent.click(group.getByRole("radio", { name: "Full" }));
+  const full = group.getByRole("radio", { name: "Full" });
+  fireEvent.click(full);
   expect(onChange).toHaveBeenCalledWith("full");
   expect(group.getByRole("radio", { name: "Full", checked: true }).tabIndex).toBe(0);
+  expect(document.activeElement).toBe(full);
+});
+
+it("is described by the help element passed through aria-describedby", () => {
+  mount(detail, "simple", { describedBy: "seg-help" });
+  expect(getByRole(document.body, "radiogroup", { name: "Conversation detail", description: "The help line." })).toBeTruthy();
+});
+
+it("shows a busy option as busy and ignores picks while a save runs", () => {
+  const onChange = vi.fn();
+  const group = mount(size, "m", { busy: "m", onChange });
+  expect(getByRole(document.body, "radiogroup").getAttribute("aria-busy")).toBe("true");
+  const medium = group.getByRole<HTMLButtonElement>("radio", { name: "Medium" });
+  expect(medium.disabled).toBe(false);
+  expect(medium.getAttribute("aria-checked")).toBe("true");
+  medium.focus();
+  fireEvent.click(group.getByRole("radio", { name: "Large" }));
+  fireEvent.keyDown(medium, { key: "ArrowRight" });
+  expect(onChange).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(medium);
+});
+
+it("locks the whole group with not-allowed semantics and ignores picks", () => {
+  const onChange = vi.fn();
+  const group = mount(detail, "simple", { locked: true, onChange });
+  const control = getByRole(document.body, "radiogroup");
+  expect(control.getAttribute("aria-disabled")).toBe("true");
+  expect(control.getAttribute("aria-busy")).toBeNull();
+  const full = group.getByRole<HTMLButtonElement>("radio", { name: "Full" });
+  expect(full.disabled).toBe(true);
+  fireEvent.click(full);
+  fireEvent.keyDown(group.getByRole("radio", { name: "Simple" }), { key: "ArrowRight" });
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 it("moves the selection and focus with the arrow keys, wrapping at the ends", () => {

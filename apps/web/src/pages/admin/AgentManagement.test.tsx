@@ -31,6 +31,8 @@ it("saves an agent permission on click and describes the saved level", async () 
   });
   dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
   const scope = within(document.body);
+  expect(scope.getByRole("heading", { name: "Agent management", level: 1 })).toBeTruthy();
+  expect(scope.getByText("Who builds agents, who runs them on the server's CLIs, and the models agents hand work to.")).toBeTruthy();
   expect(scope.getByRole("heading", { name: "Permissions", level: 2 })).toBeTruthy();
   const group = await scope.findByRole("radiogroup", { name: "Who can create and edit agents" });
   expect(group.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toEqual([
@@ -42,6 +44,11 @@ it("saves an agent permission on click and describes the saved level", async () 
   expect(levelLine.getAttribute("aria-live")).toBe("polite");
   expect(within(group).getByRole("radio", { name: "Anyone", checked: true })).toBeTruthy();
   expect(writes).toEqual([{ mode: "anyone" }]);
+  const cli = await scope.findByRole("radiogroup", { name: "Who can use the server's CLIs" });
+  expect(cli.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toEqual([
+    "Agents can run on coding CLIs installed on the gateway's server, such as Claude Code or Codex, with full access and no sandbox.",
+    "Agents on these CLIs stay listed, but nobody can chat with them.",
+  ]);
 });
 
 it("saves on the linked gateway, resets the controls when navigating and denies admins", async () => {
@@ -62,7 +69,7 @@ it("saves on the linked gateway, resets the controls when navigating and denies 
   dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
   const scope = within(document.body);
   const agents = within(await scope.findByRole("radiogroup", { name: "Who can create and edit agents", description: /on Harbor/ }));
-  const cli = within(await scope.findByRole("radiogroup", { name: "Who can use local CLIs", description: /on Harbor/ }));
+  const cli = within(await scope.findByRole("radiogroup", { name: "Who can use the server's CLIs", description: /on Harbor/ }));
   fireEvent.click(agents.getByRole("radio", { name: "Admins" }));
   fireEvent.click(cli.getByRole("radio", { name: "Off" }));
   await agents.findByRole("radio", { name: "Admins", checked: true });
@@ -78,12 +85,12 @@ it("saves on the linked gateway, resets the controls when navigating and denies 
   };
   visit("Quay");
   const newAgents = within(await scope.findByRole("radiogroup", { name: "Who can create and edit agents", description: /on Quay/ }));
-  const newCli = within(await scope.findByRole("radiogroup", { name: "Who can use local CLIs", description: /on Quay/ }));
+  const newCli = within(await scope.findByRole("radiogroup", { name: "Who can use the server's CLIs", description: /on Quay/ }));
   expect(newAgents.getByRole("radio", { name: "Superadmins", checked: true })).toBeTruthy();
   expect(newCli.getByRole("radio", { name: "Superadmins", checked: true })).toBeTruthy();
   visit("Lookout");
   await waitFor(() => expect(scope.getByRole("alert").textContent).toContain("You do not have access"));
-  expect(scope.queryByRole("radiogroup", { name: "Who can use local CLIs" })).toBeNull();
+  expect(scope.queryByRole("radiogroup", { name: "Who can use the server's CLIs" })).toBeNull();
   expect(calls).not.toContain("GET /api/relay/gateways/Lookout/api/admin/agent-management");
   expect(calls).not.toContain("GET /api/relay/gateways/Lookout/api/admin/cli-runtimes");
 });
@@ -106,18 +113,18 @@ function renderPermissions(setting: { mode: string; source?: string; locked?: bo
   dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
   return writes;
 }
-const cliControls = async () => within(await within(document.body).findByRole("radiogroup", { name: "Who can use local CLIs" }));
+const cliControls = async () => within(await within(document.body).findByRole("radiogroup", { name: "Who can use the server's CLIs" }));
 const warning = () => queryByRole(document.body, "alertdialog");
 
 it.each([
-  ["off", "Off", "Superadmins", "superadmins", "Allow superadmins", "superadmin", "Only superadmins pick local CLIs and chat with agents on them."],
-  ["superadmin", "Superadmins", "Admins", "admins and superadmins", "Allow admins and superadmins", "admin", "Admins and superadmins pick local CLIs and chat with agents on them."],
-  ["admin", "Admins", "Anyone", "every approved user", "Allow everyone", "anyone", "Every approved user picks local CLIs and chats with agents on them."],
+  ["off", "Off", "Superadmins", "superadmins", "Allow superadmins", "superadmin", "Only superadmins pick these CLIs and chat with agents on them."],
+  ["superadmin", "Superadmins", "Admins", "admins and superadmins", "Allow admins and superadmins", "admin", "Admins and superadmins pick these CLIs and chat with agents on them."],
+  ["admin", "Admins", "Anyone", "every approved user", "Allow everyone", "anyone", "Every approved user picks these CLIs and chats with agents on them."],
 ])("asks before widening CLI access from %s and saves only after confirmation", async (mode, saved, pick, who, allow, returned, line) => {
   const writes = renderPermissions({ mode }, () => Response.json({ mode: returned, source: "ui", locked: false }));
   const scope = within(document.body);
   const permissions = within(scope.getByRole("region", { name: "Permissions" }));
-  const group = await permissions.findByRole("radiogroup", { name: "Who can use local CLIs" });
+  const group = await permissions.findByRole("radiogroup", { name: "Who can use the server's CLIs" });
   expect(permissions.getAllByRole("radiogroup")).toEqual([
     permissions.getByRole("radiogroup", { name: "Who can create and edit agents" }),
     group,
@@ -139,6 +146,23 @@ it.each([
   expect(warning()).toBeNull();
   await scope.findByText(line);
   expect(writes).toEqual([{ level: returned, warningAccepted: true }]);
+});
+
+it("opens the warning from the keyboard and restores focus to the picked segment, not the old one", async () => {
+  const writes = renderPermissions({ mode: "off" }, () => Response.json({}));
+  const cli = await cliControls();
+  const off = cli.getByRole("radio", { name: "Off" });
+  const superadmins = cli.getByRole("radio", { name: "Superadmins" });
+  off.focus();
+  fireEvent.keyDown(off, { key: "ArrowRight" });
+  const dialog = await waitFor(() => { const found = warning(); expect(found).toBeTruthy(); return found!; });
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  expect(warning()).toBeNull();
+  expect(document.activeElement).toBe(superadmins);
+  expect(cli.getByRole("radio", { name: "Off", checked: true })).toBeTruthy();
+  expect(writes).toEqual([]);
 });
 
 it.each(["Cancel", "Escape", "backdrop"])("dismisses the warning with %s and restores focus without saving", async (action) => {
@@ -189,7 +213,7 @@ it("locks both controls and describes where each permission is configured", asyn
   const permissions = within(getByRole(document.body, "region", { name: "Permissions" }));
   for (const [title, key] of [
     ["Who can create and edit agents", "agentManagement"],
-    ["Who can use local CLIs", "cliRuntimes.multiUser"],
+    ["Who can use the server's CLIs", "cliRuntimes.multiUser"],
   ]) {
     const group = await permissions.findByRole("radiogroup", { name: title });
     expect(group.getAttribute("aria-disabled")).toBe("true");
@@ -211,7 +235,7 @@ it("ignores picks during a save, rolls back a failed save and clears the error o
     return attempts === 1 ? firstSave : Response.json({ mode: "off", source: "ui", locked: false });
   });
   const scope = within(document.body);
-  const group = await scope.findByRole("radiogroup", { name: "Who can use local CLIs" });
+  const group = await scope.findByRole("radiogroup", { name: "Who can use the server's CLIs" });
   const radios = within(group);
   const pick = radios.getByRole<HTMLButtonElement>("radio", { name: "Superadmins" });
   fireEvent.click(pick);
@@ -259,14 +283,85 @@ it("says so and offers Retry when the CLI setting cannot be loaded", async () =>
   vi.stubGlobal("fetch", async (input: string) => {
     const path = new URL(input, location.origin).pathname;
     if (path === cliPath) return failing ? Response.json({ error: "x" }, { status: 500 }) : Response.json({ mode: "off", source: "default", locked: false });
+    if (path === "/api/admin/subagents" || path === "/api/admin/subagents/models") return Response.json({ available: false });
     return Response.json({ mode: "off", locked: false, source: "default" });
   });
   dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
   const alert = await waitFor(() => getByRole(document.body, "alert"));
-  expect(alert.textContent).toContain("Could not load who can use local CLIs.");
+  expect(alert.textContent).toContain("Couldn't load who can use the server's CLIs.");
+  const scope = within(document.body);
+  expect(scope.getByRole("heading", { name: "Permissions", level: 2 })).toBeTruthy();
+  expect(await scope.findByRole("radiogroup", { name: "Who can create and edit agents" })).toBeTruthy();
+  expect(scope.getByRole("region", { name: "Subagents" })).toBeTruthy();
   failing = false;
   fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   await cliControls();
+});
+
+it("shows a Loading status for the Permissions skeleton while the other settings render", async () => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  history.replaceState(null, "", "/admin/agent-management");
+  vi.stubGlobal("fetch", (input: string) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === "/api/admin/agent-management") return new Promise<Response>(() => {});
+    if (path === cliPath) return Promise.resolve(Response.json({ mode: "off", source: "default", locked: false }));
+    if (path === "/api/admin/subagents" || path === "/api/admin/subagents/models") return Promise.resolve(Response.json({ available: false }));
+    return Promise.resolve(Response.json({ mode: "off", locked: false, source: "default" }));
+  });
+  dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
+  const scope = within(document.body);
+  expect(await scope.findByRole("status", { name: "Loading" })).toBeTruthy();
+  expect(scope.getByRole("heading", { name: "Permissions", level: 2 })).toBeTruthy();
+  expect(await cliControls()).toBeTruthy();
+  expect(scope.getByRole("region", { name: "Subagents" })).toBeTruthy();
+});
+
+it("shows the page error with Retry while the CLI row and Subagents render, and reloads on Retry", async () => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  history.replaceState(null, "", "/admin/agent-management");
+  let agentReads = 0;
+  vi.stubGlobal("fetch", async (input: string) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === "/api/admin/agent-management") {
+      agentReads += 1;
+      return agentReads === 1 ? Response.json({ error: "x" }, { status: 500 }) : Response.json({ mode: "off", source: "default", locked: false });
+    }
+    if (path === cliPath) return Response.json({ mode: "superadmin", source: "ui", locked: false });
+    if (path === "/api/admin/subagents" || path === "/api/admin/subagents/models") return Response.json({ available: false });
+    return Response.json({ mode: "off", locked: false, source: "default" });
+  });
+  dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
+  const scope = within(document.body);
+  const alert = await scope.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't load agent management.");
+  const retry = within(alert).getByRole("button", { name: "Retry" });
+  expect(await cliControls()).toBeTruthy();
+  expect(scope.getByRole("region", { name: "Subagents" })).toBeTruthy();
+  fireEvent.click(retry);
+  expect(await scope.findByRole("radiogroup", { name: "Who can create and edit agents" })).toBeTruthy();
+  expect(scope.queryByRole("alert")).toBeNull();
+  expect(agentReads).toBe(2);
+});
+
+it("places the embedded Subagents editor under its section with the server's place name", async () => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  history.replaceState(null, "", "/admin/agent-management");
+  vi.stubGlobal("fetch", async (input: string) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === cliPath) return Response.json({ mode: "superadmin", source: "ui", locked: false });
+    if (path === "/api/admin/subagents") return Response.json({
+      available: true, builtinModels: true, profiles: [], builtin: [], clis: { codex: "installed" },
+    });
+    if (path === "/api/admin/subagents/models") return Response.json({ models: [] });
+    return Response.json({ mode: "off", locked: false, source: "default" });
+  });
+  dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
+  const scope = within(document.body);
+  const subagents = within(await scope.findByRole("region", { name: "Subagents" }));
+  expect(subagents.getByText("Models agents on the gateway's server can hand work to.")).toBeTruthy();
+  expect(await subagents.findByRole("heading", { name: "Profiles", level: 3 })).toBeTruthy();
+  expect(subagents.getByText("Models you name and describe. Agents see them first.")).toBeTruthy();
+  expect(await subagents.findByRole("heading", { name: "Built-in models", level: 3 })).toBeTruthy();
 });
 
 it("updates the Subagents Device choices when local CLI access changes on the page", async () => {
@@ -300,7 +395,7 @@ it("updates the Subagents Device choices when local CLI access changes on the pa
 
   const form = await cliControls();
   fireEvent.click(form.getByRole("radio", { name: "Off" }));
-  await waitFor(() => expect(scope.getByRole("radiogroup", { name: "Who can use local CLIs" }).getAttribute("aria-busy")).not.toBe("true"));
+  await waitFor(() => expect(scope.getByRole("radiogroup", { name: "Who can use the server's CLIs" }).getAttribute("aria-busy")).not.toBe("true"));
   dialog = await openPicker();
   expect(dialog.queryByRole("tab", { name: "Codex CLI" })).toBeNull();
 });

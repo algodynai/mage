@@ -41,6 +41,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- Redraw Agent management in Settings with the shared page header and sections, a segmented control on each permission row, a lock note and save error in the row, a 500 px CLI risk dialog with warning icons, and the embedded Subagents editor below. Rename the CLI row and its level lines from "local CLIs" to the server's CLIs. ([ALG-1080](https://linear.app/algodyn/issue/ALG-1080))
 - Open dashboards fill the stage beneath a compact toolbar, request required inputs before loading, and show clear loading and retry states. The toolbar and list use the same dashboard menu styling. ([ALG-1070](https://linear.app/algodyn/issue/ALG-1070))
 - Job and webhook runs share a page in Chats with run details, live steps and the saved conversation. ([ALG-1096](https://linear.app/algodyn/issue/ALG-1096))
 - Quota settings now show one tab per login, with usage alerts, monthly windows, and a weekly even-pace marker. The bars follow your Used or Left preference. ([ALG-1076](https://linear.app/algodyn/issue/ALG-1076))

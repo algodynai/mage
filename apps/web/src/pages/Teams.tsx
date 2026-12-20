@@ -801,14 +801,14 @@ function TeamlessUserRow(props: { gateway?: GatewayName; user: TeamlessUser; tea
           {busy() ? "Adding…" : "Add to team"}
         </Button>
       </>}
-      extra={<>
+      extra={props.teams.length === 0 || error() ? <>
         <Show when={props.teams.length === 0}>
           <p class="teamless-hint">You do not manage any teams.</p>
         </Show>
         <Show when={error()}>
           {(message) => <p role="alert" class="teamless-error">{message()}</p>}
         </Show>
-      </>}
+      </> : undefined}
     />
   );
 }

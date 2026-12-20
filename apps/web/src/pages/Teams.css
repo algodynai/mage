@@ -85,7 +85,6 @@
 }
 
 .team-field { margin: 0 0 16px; }
-.team-field:last-child { margin-bottom: 0; }
 .team-field__label {
   display: block;
   margin: 0 0 6px;
@@ -177,7 +176,6 @@
   color: var(--ink-muted);
   font: 400 14px/21px var(--font);
 }
-.ui-confirm-dialog.ui-confirm-dialog--sheet.team-delete-dialog .team-delete-body p:last-child { margin-bottom: 0; }
 .ui-confirm-dialog.ui-confirm-dialog--sheet.team-delete-dialog .ui-confirm-error {
   margin: 0;
   padding: 0 24px 8px;

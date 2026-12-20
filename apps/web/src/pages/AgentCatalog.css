@@ -1,0 +1,117 @@
+/* The page sits on the mockup's white panel: raised surface, rounded top-left corner, hairline on the top and left edges. */
+.agent-catalog {
+  box-sizing: border-box;
+  min-height: 100%;
+  background: var(--surface);
+  border-top-left-radius: var(--r-lg);
+  box-shadow: inset 1px 1px 0 var(--line);
+}
+.agent-catalog-page {
+  box-sizing: border-box;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 36px 40px 120px;
+}
+
+.catalog-rows, .catalog-skeleton {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Rows bleed 8 px past the column so their text lines up with the header. */
+.catalog-rows { margin: 0 -8px; }
+.ui-skeleton.catalog-skeleton { display: grid; }
+
+.catalog-row {
+  position: relative;
+  border-radius: var(--r-lg);
+}
+.catalog-row:hover { background: var(--hover); }
+
+.catalog-link {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  padding: 10px 20px 10px 8px;
+  border-radius: inherit;
+  color: var(--ink);
+  text-decoration: none;
+}
+.catalog-row:has(.catalog-end) .catalog-link { padding-right: 50px; }
+.catalog-link:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+
+.catalog-avatar {
+  display: grid;
+  place-items: center;
+  grid-row: span 2;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--sunken);
+}
+.catalog-avatar .avatar-img { width: 100%; height: 100%; object-fit: cover; }
+.catalog-avatar .avatar-img[src^="data:image/svg"] { box-sizing: border-box; padding: 3%; object-fit: contain; }
+.catalog-avatar .avatar-emoji { font-size: 26px; line-height: 1; }
+
+.catalog-name { display: flex; align-items: center; gap: 6px; min-width: 0; font: 600 15px/20px var(--font); }
+.catalog-name-text, .catalog-name .remote-agent-mark, .catalog-runtime, .catalog-role {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-name .remote-agent-mark, .catalog-runtime { max-width: 40%; }
+.catalog-name .remote-agent-mark { flex: none; margin: 0; font: 400 12px/16px var(--font); }
+.catalog-name .schedule-alert-dot { width: 7px; height: 7px; margin: 0; }
+
+.catalog-runtime {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--field);
+  color: var(--ink-muted);
+  font: 500 11px/16px var(--font);
+}
+
+.catalog-role {
+  grid-column: 2;
+  margin: 0;
+  color: var(--ink-muted);
+  font: 400 13px/18px var(--font);
+}
+
+.catalog-end { position: absolute; inset: 50% 8px auto auto; transform: translateY(-50%); display: flex; }
+.catalog-star {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: background .14s var(--ease), color .14s;
+}
+.catalog-star:hover { background: var(--hover); color: var(--ink); }
+.catalog-star:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 0; }
+.catalog-row:hover .catalog-star,
+.catalog-row:focus-within .catalog-star,
+.catalog-star.is-main { opacity: 1; }
+.catalog-star.is-main { color: var(--accent-ink); cursor: default; }
+.catalog-star.is-main:hover { background: none; }
+@media (hover: none) { .catalog-star { opacity: 1; } }
+
+@media (max-width: 760px) {
+  .agent-catalog { border-top-left-radius: 0; box-shadow: inset 0 1px 0 var(--line); }
+  .agent-catalog-page { padding: 20px 16px 96px; }
+  .catalog-rows, .catalog-skeleton { grid-template-columns: 1fr; }
+}

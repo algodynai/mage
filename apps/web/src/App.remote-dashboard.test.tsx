@@ -227,13 +227,15 @@ it("shows a visible failure with Reload on the public route when the gateway ref
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([path]) => String(path) === "/api/relay/dashboard-views")).toHaveLength(2));
 });
 
-it("shows the Agents heading in the toolbar with the sidebar toggle", async () => {
+it("shows the Agents heading in the page, not the top bar, which keeps the sidebar toggle", async () => {
   history.replaceState({}, "", "/agents");
   dispose = render(() => <App />, root);
   await waitFor(() => {
-    const toolbar = within(getByRole(root, "banner"));
-    expect(toolbar.getByRole("heading", { name: "Agents", level: 1 })).toBeTruthy();
-    expect(toolbar.getByRole("button", { name: "Toggle sidebar" })).toBeTruthy();
+    expect(within(root).getByRole("button", { name: "Toggle sidebar" })).toBeTruthy();
+    expect(within(root).getByRole("heading", { name: "Agents", level: 1 })).toBeTruthy();
   });
+  const topBar = root.querySelector<HTMLElement>(".shell-toolbar")!;
+  expect(within(topBar).getByRole("button", { name: "Toggle sidebar" })).toBeTruthy();
+  expect(within(topBar).queryByRole("heading", { name: "Agents" })).toBeNull();
   expect(within(root).getAllByRole("heading", { name: "Agents", level: 1 })).toHaveLength(1);
 });

@@ -1,6 +1,6 @@
 import { Icon } from "../ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
-import { For, Show, batch, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js";
 import {
   avatarForGateway, fetchAgentModels, fetchAgentSettings, saveAgentSettings, savePersonalSkills, saveWorkspaceSkills,
   type AgentSettings, type AgentSettingsPatch, type ModelChoice,
@@ -14,6 +14,12 @@ import { useOptionalSetup } from "../../desktop-setup/SetupGate";
 import { ModelField, reasoningOptions } from "./ModelField";
 import { Switch } from "../ui/Switch";
 import { Select } from "../ui/Select";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { teamRemovalWarning } from "../../lib/team-removal";
+import { SharingSection } from "./SharingSection";
+import { createTeamAccess } from "./team-access";
+import { rawAgentId } from "../../api/gateway";
+import { setForkTeams } from "../../api/teams";
 
 const reasoningChoices = reasoningOptions.map(([value, label]) => ({ value, label }));
 
@@ -22,6 +28,8 @@ type PanelProps = {
   onDirty: (dirty: boolean) => void;
   onSaving: (saving: boolean) => void;
   onAgentChanged: () => void;
+  /** The agent's team links changed, so what its team-only extensions offer may too. */
+  onTeamsChanged?: () => void;
 };
 
 export function AgentSettingsPanel(props: PanelProps) {
@@ -36,6 +44,11 @@ export function AgentSettingsPanel(props: PanelProps) {
       {(initial) => <SettingsForm {...props} initial={initial} />}
     </Show>
   </>;
+}
+
+/** A failed team request, kept apart from settings errors so the footer never shows the gateway's raw text for it. */
+class TeamSaveError extends Error {
+  constructor(cause: unknown) { super("Could not save the teams.", { cause }); }
 }
 
 type Fields = Pick<AgentSettingsPatch, "name" | "role" | "description" | "reasoning" | "instructions" | "public">;
@@ -98,8 +111,12 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
   const [savedAvatar, setSavedAvatar] = createSignal(initialAvatar);
   const [savedDisabled, setSavedDisabled] = createSignal(initialDisabled);
   const [savedSelected, setSavedSelected] = createSignal(initialUserSkills);
+  const access = createTeamAccess(agentId, gateway);
+  const [selectedTeams, setSelectedTeams] = createSignal<string[]>([]);
+  const [savedTeams, setSavedTeams] = createSignal<string[]>([]);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal("");
+  const [teamError, setTeamError] = createSignal(false);
   let disposed = false;
   onCleanup(() => { disposed = true; props.onDirty(false); props.onSaving(false); });
 
@@ -107,6 +124,17 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
     setFields((current) => ({ ...current, [key]: value }));
   const toggleSkill = (ids: string[], id: string) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id];
   const differentSkills = (a: string[], b: string[]) => a.length !== b.length || a.some((id) => !b.includes(id));
+  // The saved assignment arrives after the form opens. It replaces the selection only while the selection is untouched.
+  createEffect(() => {
+    const assigned = access.assigned();
+    if (!assigned) return;
+    untrack(() => batch(() => {
+      if (!differentSkills(selectedTeams(), savedTeams())) setSelectedTeams(assigned);
+      setSavedTeams(assigned);
+    }));
+  });
+  const agentName = () => savedFields().name ?? "";
+  const teamsChanged = () => differentSkills(selectedTeams(), savedTeams());
   const workspaceChanged = () => differentSkills(disabled(), savedDisabled());
   const personalChanged = () => differentSkills(selected(), savedSelected());
   const identityPatch = createMemo<AgentSettingsPatch>(() => {
@@ -136,7 +164,7 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
     }
     return patch;
   });
-  const dirty = () => fallbackOn() !== !!savedFallback() || !!(Object.keys(identityPatch()).length || workspaceChanged() || personalChanged());
+  const dirty = () => fallbackOn() !== !!savedFallback() || !!(Object.keys(identityPatch()).length || teamsChanged() || workspaceChanged() || personalChanged());
   const saveDisabled = () => !dirty() || saving() || !fields().name?.trim() || (fallbackOn() && !fallback());
   createEffect(() => props.onDirty(dirty()));
 
@@ -150,38 +178,82 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
       setAvatar(savedAvatar());
       setDisabled(savedDisabled());
       setSelected(savedSelected());
+      setSelectedTeams(savedTeams());
       setError("");
+      setTeamError(false);
     });
   }
 
-  const save = async (event: SubmitEvent) => {
+  // Saving without a saved team asks first: its members lose access.
+  const removedTeams = () => access.teams().filter((team) => savedTeams().includes(team.id) && !selectedTeams().includes(team.id));
+  const removedNames = () => removedTeams().map((team) => team.name).join(", ");
+  const [confirmingRemoval, setConfirmingRemoval] = createSignal(false);
+  const submit = (event: SubmitEvent) => {
     event.preventDefault();
     if (saveDisabled()) return;
+    if (removedTeams().length) setConfirmingRemoval(true);
+    else void save();
+  };
+
+  const save = async () => {
     setSaving(true);
     props.onSaving(true);
     setError("");
+    setTeamError(false);
     let identitySaved = false;
-    try {
+    let visibilitySaved = false;
+    const saveIdentity = async () => {
       const patch = identityPatch();
-      if (Object.keys(patch).length) {
-        const file = patch.avatar === undefined ? undefined : avatar().file;
-        const payload = patch.avatar === undefined ? patch : { ...patch, avatar: avatarForGateway(patch.avatar, initial.ribbonAvatars, file) };
-        await saveAgentSettings(agentId, payload, gateway, file);
-        if (disposed) return;
-        const saved = { ...fields() };
-        // The gateway trims these fields when it writes them.
-        for (const key of ["name", "role", "description"] as const) {
-          if (patch[key] !== undefined) saved[key] = patch[key].trim();
-        }
-        batch(() => {
-          setFields(saved);
-          setSavedFields(saved);
-          setSavedModel(model());
-          setSavedFallback(fallbackOn() ? fallback() : undefined);
-          setSavedAvatar(avatar());
-        });
-        identitySaved = true;
+      if (!Object.keys(patch).length) return;
+      const file = patch.avatar === undefined ? undefined : avatar().file;
+      const payload = patch.avatar === undefined ? patch : { ...patch, avatar: avatarForGateway(patch.avatar, initial.ribbonAvatars, file) };
+      await saveAgentSettings(agentId, payload, gateway, file);
+      if (disposed) return;
+      const saved = { ...fields() };
+      // The gateway trims these fields when it writes them.
+      for (const key of ["name", "role", "description"] as const) {
+        if (patch[key] !== undefined) saved[key] = patch[key].trim();
       }
+      batch(() => {
+        setFields(saved);
+        setSavedFields(saved);
+        setSavedModel(model());
+        setSavedFallback(fallbackOn() ? fallback() : undefined);
+        setSavedAvatar(avatar());
+      });
+      identitySaved = true;
+      visibilitySaved = patch.public !== undefined;
+    };
+    const saveTeams = async () => {
+      if (!teamsChanged()) return;
+      const own = new Set(access.teams().map((team) => team.id));
+      // Admins send only their own teams; the gateway keeps the links to the others.
+      const teamIds = access.superadmin() ? selectedTeams() : selectedTeams().filter((id) => own.has(id));
+      try {
+        await setForkTeams(rawAgentId(agentId, gateway), { mode: "list", teamIds }, gateway);
+      } catch (cause) {
+        throw new TeamSaveError(cause);
+      }
+      if (disposed) return;
+      setSavedTeams(selectedTeams());
+      void access.reload();
+      props.onTeamsChanged?.();
+    };
+    try {
+      // Adding the first manageable team must precede making the agent Private.
+      // Removing the last one must follow it, while the admin can still edit settings.
+      const removesLastManageableTeam = removedTeams().length > 0
+        && !access.teams().some((team) => selectedTeams().includes(team.id));
+      if (teamsChanged() && savedFields().public === true && fields().public !== true && !removesLastManageableTeam) {
+        await saveTeams();
+        if (disposed) return;
+        await saveIdentity();
+      } else {
+        await saveIdentity();
+        if (disposed) return;
+        await saveTeams();
+      }
+      if (disposed) return;
       if (workspaceChanged()) {
         await saveWorkspaceSkills(agentId, disabled(), gateway);
         if (disposed) return;
@@ -193,9 +265,13 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
         setSavedSelected(selected());
       }
     } catch (cause) {
-      if (!disposed) setError(cause instanceof Error ? cause.message : "Could not save settings.");
+      if (disposed) return;
+      if (cause instanceof TeamSaveError) setTeamError(true);
+      else setError(cause instanceof Error ? cause.message : "Could not save settings.");
     } finally {
       if (identitySaved) props.onAgentChanged();
+      // Public or Private changes who may assign teams, so the chips follow the gateway's answer.
+      if (visibilitySaved && !disposed) void access.reload();
       if (!disposed) {
         setSaving(false);
         props.onSaving(false);
@@ -203,7 +279,7 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
     }
   };
 
-  return <form class="agent-settings-form" onSubmit={save}>
+  return <form class="agent-settings-form" onSubmit={submit}>
     <div class="agent-settings-content">
       <section>
         <Show when={initial.canEditAgent} fallback={<div class="agent-identity-readonly">
@@ -254,17 +330,11 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
             value={fields().instructions} disabled={saving()} onInput={(event) => edit("instructions", event.currentTarget.value)} /></label>
         </section>
       </Show>
+      <SharingSection agentName={agentName()} teams={access.teams()} superadmin={access.superadmin()}
+        selected={selectedTeams()} disabled={saving()}
+        onToggle={(id) => setSelectedTeams((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])}
+        everyone={initial.canSetPublic ? { value: fields().public === true, onChange: (value) => edit("public", value) } : undefined} />
       <div class="agent-settings-extras">
-        <Show when={initial.canSetPublic}>
-          <section>
-            <h3>Sharing</h3>
-            <div class="agent-skill-row">
-              <Switch label="Everyone in the company can chat with this agent" checked={fields().public === true} disabled={saving()}
-                onChange={(value) => edit("public", value)} />
-              <span>Everyone in the company can chat with this agent</span>
-            </div>
-          </section>
-        </Show>
         <section class="agent-skill-groups">
           <h3>Skills</h3>
           <div>
@@ -293,12 +363,23 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
       </div>
     </div>
     <footer class="agent-settings-footer">
-      <Show when={error()}><p class="agent-form-error" role="alert">{error()}</p></Show>
+      <Show when={error()} fallback={<Show when={teamError()} fallback={<Show when={removedTeams().length}>
+        <p class="agent-settings-note">Removes {agentName()} from {removedNames()}.</p>
+      </Show>}><p class="agent-form-error" role="alert">Couldn’t save the teams.</p></Show>}>
+        <p class="agent-form-error" role="alert">{error()}</p>
+      </Show>
       <div class="agent-form-actions">
         <Button onClick={() => discard.request(reset)} disabled={!dirty() || saving()}>Discard</Button>
         <Button type="submit" variant="primary" disabled={saveDisabled()} loading={saving()} loadingLabel="Saving…">Save</Button>
       </div>
     </footer>
     <discard.Dialog />
+    <Show when={confirmingRemoval()}>
+      <ConfirmDialog title={`Remove ${agentName()} from ${removedNames()}?`}
+        description={teamRemovalWarning(agentName(), removedNames(), selectedTeams().length === 0, fields().public === true)}
+        confirmLabel="Remove" danger class="agent-settings-confirm"
+        onConfirm={async () => { await save(); setConfirmingRemoval(false); }}
+        onCancel={() => setConfirmingRemoval(false)} />
+    </Show>
   </form>;
 }

@@ -1,5 +1,6 @@
 import { Icon } from "./Icon";
 import { JSX, Show, createEffect, onCleanup, createUniqueId } from "solid-js";
+import "./DialogSheet.css";
 
 type ModalProps = {
   title: string;
@@ -13,6 +14,12 @@ type ModalProps = {
   error?: string;
   /** Shows a close icon button in the header. */
   closeButton?: boolean;
+  /** Accessible name of the close button. */
+  closeLabel?: string;
+  /** Whether the close button works. Defaults to `dismissible`, which only governs Escape and a click outside when set. */
+  closeEnabled?: boolean;
+  /** The overhaul look: raised panel, left aligned title, and a bottom sheet on a phone. */
+  sheet?: boolean;
   class?: string;
 };
 
@@ -103,7 +110,7 @@ export function Modal(props: ModalProps) {
       <section
         ref={panelRef}
         class={"ui-modal" + (props.class ? " " + props.class : "")}
-        classList={{ "ui-modal--sm": props.size === "sm", "ui-modal--lg": props.size === "lg" }}
+        classList={{ "ui-modal--sm": props.size === "sm", "ui-modal--lg": props.size === "lg", "ui-modal--sheet": props.sheet }}
         role="dialog"
         tabIndex={-1}
         aria-modal="true"
@@ -113,7 +120,7 @@ export function Modal(props: ModalProps) {
         <header class="ui-modal__header" classList={{ "ui-modal__header--hidden": props.titleHidden }}>
           <h2 id={titleId}>{props.title}</h2>
           <Show when={props.closeButton}>
-            <button type="button" class="ui-modal__close" aria-label="Close" onClick={props.onClose} disabled={!dismissible()}>
+            <button type="button" class="ui-modal__close" aria-label={props.closeLabel ?? "Close"} onClick={props.onClose} disabled={!(props.closeEnabled ?? dismissible())}>
               <Icon name="x" aria-hidden="true" />
             </button>
           </Show>

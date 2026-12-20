@@ -151,7 +151,7 @@ describe("main agent home", () => {
   it("records a deliberate dismissal and offers the picker again on the next home visit", async () => {
     agents = [{ id: "sage", name: "Sage" }, { id: "scout", name: "Scout" }];
     await mountHome();
-    button("I will decide later").click();
+    button("I’ll decide later").click();
     await vi.waitFor(() => expect(container.querySelector('[role="dialog"]')).toBeNull());
     expect(preference.pickerDismissedAt).toBe("2026-10-19T12:00:00.000Z");
     dispose?.();
@@ -276,7 +276,7 @@ describe("main agent home", () => {
     // jsdom does not traverse focus on Tab; model the uncanceled browser default.
     if (!shiftTab.defaultPrevented) container.querySelector<HTMLAnchorElement>('a[href="/chat/sage"]')!.focus();
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).toBe(button("I will decide later"));
+    expect(document.activeElement).toBe(button("I’ll decide later"));
   });
 
   it("stays in the catalog after a single-agent save fails, then retries", async () => {

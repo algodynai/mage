@@ -15,3 +15,8 @@
 @media (prefers-reduced-motion: reduce) {
   .ui-skeleton i { animation: none; }
 }
+
+/* Avatar form: a 48 px circle spanning two bars. The page sets the columns of the rows. */
+.ui-skeleton--avatar .ui-skeleton-row { grid-template-columns: 48px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 10px 0; }
+.ui-skeleton--avatar .ui-skeleton-row + .ui-skeleton-row { box-shadow: none; }
+.ui-skeleton--avatar i.ui-skeleton-circle { width: 48px; height: 48px; border-radius: 50%; grid-row: span 2; }

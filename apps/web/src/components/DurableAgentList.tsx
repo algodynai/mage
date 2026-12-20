@@ -15,6 +15,7 @@ import { refreshRooms, removeSidebarRoom, roomsLoaded, sidebarRooms, watchSideba
 import { completePins, emptyLayout, readOrder, saverForViewer, setSidebarRoomPin, type SidebarGroup, type SidebarLayout } from "../lib/sidebar-order";
 import { roomPinKey, roomPinPrefix } from "../lib/sidebar-room-key";
 import { showToast } from "../lib/toast";
+import { createCanCreateAgent } from "../lib/can-create-agent";
 import { NewRoomDialog } from "./NewRoomDialog";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import "./DurableAgentList.css";
@@ -96,6 +97,7 @@ export function DurableAgentList(props: {
 }) {
   const navigate = useNavigate();
   const { anyMultiUser } = useGatewayModes();
+  const canCreateAgent = createCanCreateAgent();
   const [creatingRoom, setCreatingRoom] = createSignal(false);
   const [deletingRoom, setDeletingRoom] = createSignal<SidebarRoom>();
   const [deleteRoomError, setDeleteRoomError] = createSignal("");
@@ -1217,7 +1219,9 @@ export function DurableAgentList(props: {
             </button>
           </h2>
           <props.Menu label="New agent or group" trigger={<Icon name="plus" aria-hidden="true" />}>
-            <A class="session-action" href="/agents/new"><Icon name="user-plus" aria-hidden="true" />New agent</A>
+            <Show when={canCreateAgent()}>
+              <A class="session-action" href="/agents/new"><Icon name="user-plus" aria-hidden="true" />New agent</A>
+            </Show>
             <button class="session-action" type="button" disabled={!ready()} onClick={() => addGroup()}>
               <Icon name="folder-plus" aria-hidden="true" />New group
             </button>

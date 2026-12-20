@@ -104,7 +104,7 @@ async function showReady(n = 1, meta: Record<string, unknown> = defaultMeta) {
 const chat = () => queryByRole(container, "link", { name: "Chat" });
 const dashboardPage: Partial<FrameViewProps> = {
   mode: "panel",
-  renderHeader: (href) => <Show when={href?.()}>{(path) => <a href={path()}>Chat</a>}</Show>,
+  renderHeader: (controls) => <Show when={controls.checkedChatHref?.()}>{(path) => <a href={path()}>Chat</a>}</Show>,
 };
 
 describe("remote dashboard host: preparation", () => {

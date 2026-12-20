@@ -1,5 +1,7 @@
+import { A, type AnchorProps } from "@solidjs/router";
 import { Icon, type IconName } from "./Icon";
 import { JSX, Show, splitProps } from "solid-js";
+import "./Button.css";
 
 type ButtonProps = {
   variant?: "primary" | "secondary" | "danger" | "ghost";
@@ -15,99 +17,39 @@ export function Button(props: ButtonProps) {
   const variant = () => local.variant ?? "secondary";
 
   return (
-    <>
-      <button
-        type="button"
-        class="ui-button"
-        classList={{
-          ...local.classList,
-          "ui-button--sm": local.size === "sm",
-          "ui-button--md": local.size === "md",
-          "ui-button--primary": variant() === "primary",
-          "ui-button--secondary": variant() === "secondary",
-          "ui-button--danger": variant() === "danger",
-          "ui-button--ghost": variant() === "ghost",
-        }}
-        {...rest}
-      >
-        <Show when={local.icon}>
-          {(name) => <Icon name={name()} aria-hidden="true" />}
-        </Show>
-        {local.loading ? (local.loadingLabel ?? "…") : local.children}
-      </button>
-      <style>{`
-        .ui-button {
-          border: 1px solid var(--line-control);
-          border-radius: 8px;
-          background: var(--raised);
-          color: var(--ink);
-          padding: 7px 12px;
-          font-size: 13px;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          font-family: inherit;
-        }
-
-        .ui-button--sm {
-          height: 28px;
-          padding: 0 10px;
-          font-size: var(--type-xs);
-          border-radius: var(--r-md);
-        }
-
-        .ui-button--md {
-          height: 32px;
-          padding: 0 12px;
-          font-weight: 500;
-          line-height: 18px;
-          border-radius: var(--r-md);
-        }
-
-        .ui-button--md.ui-button--primary { padding: 0 14px; }
-
-        .ui-button:focus-visible {
-          outline: 2px solid var(--focus-ring);
-          outline-offset: 2px;
-        }
-
-        .ui-button:disabled {
-          cursor: not-allowed;
-          opacity: 0.5;
-        }
-
-        .ui-button:disabled,
-        .ui-button--primary:disabled {
-          filter: grayscale(0.6);
-        }
-
-        .ui-button--primary {
-          border-color: transparent;
-          background: var(--ink);
-          color: var(--on-ink);
-        }
-
-        .ui-button--primary:hover:not(:disabled) {
-          background: color-mix(in srgb, var(--ink) 85%, var(--on-ink));
-        }
-
-        .ui-button--danger {
-          border-color: transparent;
-          background: var(--danger);
-          color: var(--on-danger);
-        }
-
-        .ui-button--ghost {
-          border: none;
-          background: transparent;
-          color: var(--ink-muted);
-        }
-
-        .ui-button--ghost:hover:not(:disabled) {
-          background: var(--hover);
-        }
-      `}</style>
-    </>
+    <button
+      type="button"
+      class="ui-button"
+      classList={{
+        ...local.classList,
+        "ui-button--sm": local.size === "sm",
+        "ui-button--md": local.size === "md",
+        "ui-button--primary": variant() === "primary",
+        "ui-button--secondary": variant() === "secondary",
+        "ui-button--danger": variant() === "danger",
+        "ui-button--ghost": variant() === "ghost",
+      }}
+      {...rest}
+    >
+      <Show when={local.icon}>
+        {(name) => <Icon name={name()} aria-hidden="true" />}
+      </Show>
+      {local.loading ? (local.loadingLabel ?? "…") : local.children}
+    </button>
   );
+}
+
+/** An outlined navigation action with button styling and standard link behavior. */
+export function ButtonLink(props: AnchorProps & { size: "sm" | "md"; icon?: IconName }) {
+  const [local, rest] = splitProps(props, ["size", "icon", "children", "classList"]);
+  return <A {...rest} classList={{
+    ...local.classList,
+    "ui-button": true,
+    "ui-button--secondary": true,
+    "ui-button--sm": local.size === "sm",
+    "ui-button--md": local.size === "md",
+  }}>
+    <Show when={local.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>
+    {local.children}
+  </A>;
 }

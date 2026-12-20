@@ -11,6 +11,8 @@
   color: var(--ink-muted);
 }
 
+.ui-empty-state-tile--danger { background: var(--danger-wash); color: var(--danger); }
+
 .ui-empty-state-tile .lucide { width: 19px; height: 19px; }
 .ui-empty-state h2 { margin: 0 0 4px; font: 600 16px/22px var(--font); }
 .ui-empty-state p { margin: 0 0 16px; color: var(--ink-muted); font: 400 14px/21px var(--font); }

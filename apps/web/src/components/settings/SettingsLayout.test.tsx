@@ -68,6 +68,14 @@ it("lists rows with a name, version, description, meta line, actions and an extr
   expect(queryByRole(rows[1]!, "button")).toBeNull();
 });
 
+it("replaces a logo that fails to load with the row's fallback icon", () => {
+  const body = mount(() => <ListRows><ListRow logo="/missing.svg" icon="plug" name="Broken" /></ListRows>);
+  const img = body.querySelector("img")!;
+  fireEvent.error(img);
+  expect(body.querySelector("img")).toBeNull();
+  expect(body.querySelector("svg")?.getAttribute("class")).toContain("lucide-plug");
+});
+
 it("draws a custom tile in a row in place of a logo or icon", () => {
   const body = mount(() => <ListRows><ListRow tile={<span data-testid="tile">T</span>} name="Field Notes" /></ListRows>);
   expect(within(body).getByTestId("tile")).toBeTruthy();

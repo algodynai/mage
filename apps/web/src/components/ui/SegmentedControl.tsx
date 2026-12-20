@@ -22,6 +22,8 @@ export function SegmentedControl<T extends string>(props: {
   iconOnly?: boolean;
   /** Only left and right change the value; up, down, Home and End bubble to an enclosing menu. */
   horizontalOnly?: boolean;
+  /** Fill the available width with equal-width buttons (for a phone row's own line). */
+  stretch?: boolean;
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
 }) {
@@ -45,7 +47,7 @@ export function SegmentedControl<T extends string>(props: {
     radios()?.[target]?.focus();
   }
 
-  return <div class="ui-segmented" classList={{ "ui-segmented-icon-only": !!props.iconOnly }} role="radiogroup" aria-label={props.label} aria-labelledby={props["aria-labelledby"]}
+  return <div class="ui-segmented" classList={{ "ui-segmented-icon-only": !!props.iconOnly, "ui-segmented--stretch": props.stretch }} role="radiogroup" aria-label={props.label} aria-labelledby={props["aria-labelledby"]}
     aria-describedby={props["aria-describedby"]} aria-disabled={props.locked ? true : undefined}
     aria-busy={props.busy !== undefined ? true : undefined}
     onMouseDown={(event) => { if (props.busy !== undefined) event.preventDefault(); }}>

@@ -22,11 +22,13 @@
 .ui-notice-text { min-width: 0; }
 
 .ui-notice .ui-button {
+  flex: none;
   height: 28px;
   margin-left: auto;
   padding: 0 12px;
   border-radius: var(--r-md);
   font: 500 13px/18px var(--font);
+  white-space: nowrap;
 }
 
 .ui-warning-box {

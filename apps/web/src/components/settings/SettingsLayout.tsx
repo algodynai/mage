@@ -1,4 +1,4 @@
-import { Show, createUniqueId, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, createUniqueId, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { Icon, type IconName } from "../ui/Icon";
 import "./settings.css";
@@ -81,14 +81,19 @@ export function ListRow(props: {
   dimmed?: boolean;
   /** Draw the meta line above the description (Local CLIs: the path, then what to know). */
   metaFirst?: boolean;
+  /** On a phone the actions move to their own full-width line under the text and tile. */
+  phoneActions?: boolean;
 }) {
   const description = () => <Show when={props.description}><div class="list-row-description">{props.description}</div></Show>;
   const meta = () => <Show when={props.meta}><div class="list-row-meta">{props.meta}</div></Show>;
-  return <li class="list-row" aria-label={props.label} classList={{ "list-row--dimmed": props.dimmed, "list-row--tileless": props.tileless }}>
+  const [brokenLogo, setBrokenLogo] = createSignal(false);
+  createEffect(() => { void props.logo; setBrokenLogo(false); });
+  return <li class="list-row" aria-label={props.label} classList={{ "list-row--dimmed": props.dimmed, "list-row--tileless": props.tileless, "list-row--phone-actions": props.phoneActions }}>
     <Show when={!props.tileless}><Show when={props.tile} fallback={
       <span class="list-row-tile">
-        <Show when={props.logo}>{(logo) => <img src={logo()} alt="" />}</Show>
-        <Show when={props.icon}>{(icon) => <Icon name={icon()} aria-hidden="true" />}</Show>
+        <Show when={brokenLogo() ? undefined : props.logo} fallback={
+          <Show when={props.icon}>{(icon) => <Icon name={icon()} aria-hidden="true" />}</Show>
+        }>{(logo) => <img src={logo()} alt="" onError={() => setBrokenLogo(true)} />}</Show>
       </span>
     }>{(tile) => <span class="list-row-custom-tile">{tile()}</span>}</Show></Show>
     <div class="list-row-name">

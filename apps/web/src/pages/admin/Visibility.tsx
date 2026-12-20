@@ -1,16 +1,22 @@
-import { Icon } from "../../components/ui/Icon";
 import { For, Show, batch, createComputed, createMemo, createResource, createSignal, onCleanup } from "solid-js";
 import { createStore } from "solid-js/store";
 import { releaseCatalogChanged } from "../../api/release-catalog";
 import { gatewayKey, type GatewayName } from "../../api/gateway";
 import { fetchAdminTopExtensions, saveTopExtensions, type AdminTopExtensions, type TopExtensions } from "../../api/top-extensions";
-import { McpIcon } from "../../components/McpExtensionCard";
+import { ListGroupLabel, ListRow, ListRows } from "../../components/settings";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { Notice } from "../../components/ui/Notice";
+import { SegmentedControl, type SegmentedOption } from "../../components/ui/SegmentedControl";
+import { Skeleton } from "../../components/ui/Skeleton";
 import { createResourceKey } from "../../lib/resource-key";
-import { ExtensionIcon } from "./ExtensionIcon";
 
 export type VisibilityKind = "extensions" | "mcp";
-const options = ["Standard", "Featured", "Hidden"] as const;
-type VisibilityOption = typeof options[number];
+type VisibilityOption = "Standard" | "Featured" | "Hidden";
+const visibilityOptions: readonly SegmentedOption<VisibilityOption>[] = [
+  { value: "Standard", label: "Standard" },
+  { value: "Featured", label: "Featured", icon: "star" },
+  { value: "Hidden", label: "Hidden", icon: "eye-off" },
+];
 type Scope = { kind: VisibilityKind; gateway: GatewayName; visitKey: GatewayName; allowed: boolean; enabled: boolean };
 
 // A PUT replaces both flag lists. A second page must read only after the first page's write settles.
@@ -36,7 +42,7 @@ function useVisibility(scope: Scope) {
     async ({ gateway }) => ({ key: gatewayKey(gateway), data: await fetchAdminTopExtensions(gateway) })
   );
   const data = createMemo(() => {
-    if (loaded.error || !scope.enabled) return undefined;
+    if (loaded.error || !scope.enabled || loaded.state === "unresolved" || loaded.state === "pending") return undefined;
     const value = loaded.latest;
     return value?.key === gatewayKey(scope.gateway) ? value.data : undefined;
   });
@@ -123,7 +129,7 @@ function mcpSource(server: AdminTopExtensions["candidates"]["mcp"][number]) {
   const source = server.source;
   if (!source) return;
   const origin = source.shared ? "Shared"
-    : source.agents.length === 1 ? `${source.agents[0]}'s mcp.json` : `${source.agents.length} agents' mcp.json`;
+    : source.agents.length === 1 ? `${source.agents[0]}’s mcp.json` : `${source.agents.length} agents’ mcp.json`;
   return `${origin} · used by ${server.agentCount} ${server.agentCount === 1 ? "agent" : "agents"}`;
 }
 
@@ -131,29 +137,23 @@ export function Visibility(props: Scope) {
   const view = useVisibility(props);
   const extensions = createMemo(() => view.data()?.candidates.extensions ?? []);
   const control = (key: string, name: string) => (
-    <div class="visibility-control" role="radiogroup" aria-label={`Visibility of ${name}`}>
-      <For each={options}>{(option) =>
-        <button type="button" role="radio" aria-checked={view.selected(key) === option}
-          disabled={view.disabled()} onClick={() => void view.save(key, option)}>
-          <Show when={option !== "Standard"}><Icon name={option === "Featured" ? "star" : "eye-off"} aria-hidden="true" /></Show>
-          {option}
-        </button>
-      }</For>
-    </div>
+    <SegmentedControl label={`Visibility of ${name}`} options={visibilityOptions}
+      value={view.selected(key)} onChange={(option) => void view.save(key, option)}
+      disabled={view.disabled()} stretch />
   );
   const extensionGroup = (title: string, builtIn: boolean) => {
     const rows = createMemo(() => extensions().filter((entry) => (entry.builtIn !== false) === builtIn));
     return (
       <Show when={rows().length}>
         <section aria-label={title}>
-          <h2 class="visibility-heading">{title}</h2>
-          <For each={rows()}>{(entry) => (
-            <div class="top-row visibility-row">
-              <ExtensionIcon src={entry.iconDataUri} />
-              <div class="top-info"><span class="top-name">{entry.displayName}</span><span class="top-sub">{entry.description}</span></div>
-              {control(entry.id, entry.displayName)}
-            </div>
-          )}</For>
+          <ListGroupLabel count={rows().length}>{title}</ListGroupLabel>
+          <ListRows>
+            <For each={rows()}>{(entry) => (
+              <ListRow label={entry.displayName} name={entry.displayName} description={entry.description}
+                logo={entry.iconDataUri} icon="puzzle"
+                actions={control(entry.id, entry.displayName)} phoneActions />
+            )}</For>
+          </ListRows>
         </section>
       </Show>
     );
@@ -161,29 +161,33 @@ export function Visibility(props: Scope) {
 
   return (
     <Show when={props.enabled}>
-      <Show when={view.error()}>{(error) => <p class="top-error" role="alert">{error()}</p>}</Show>
+      <Show when={view.error()}>{(error) => <Notice>{error()}</Notice>}</Show>
       <Show when={view.unknown()}>
-        <p class="top-error" role="alert">The flags could not be read after the error, and the change may have happened. Read the flags before you change them again. <button type="button" disabled={view.pending()} onClick={() => void view.retryRead()}>Read list</button></p>
+        <Notice actionLabel="Read again" actionIcon={false} actionDisabled={view.pending()} onAction={() => void view.retryRead()}>
+          Couldn’t read the flags after the error. The change may have gone through. Read them again before you change anything.
+        </Notice>
       </Show>
       <Show when={view.loaded.error}>
-        <p class="top-error" role="alert">{view.loaded.error instanceof Error ? view.loaded.error.message : "Failed to load."}</p>
+        {(error) => <Notice>{error() instanceof Error ? error().message : "Failed to load."}</Notice>}
       </Show>
-      <Show when={view.data()} fallback={<Show when={view.loading()}><p class="top-empty" role="status">Loading…</p></Show>}>
+      <Show when={view.data()} fallback={<Show when={view.loading()}><Skeleton rows={props.kind === "extensions" ? 4 : 3} /></Show>}>
         {(data) => (
           <Show when={props.kind === "extensions"} fallback={
-            <For each={data().candidates.mcp} fallback={<p class="top-empty">No HTTP MCP servers configured.</p>}>{(server) => (
-              <div class="top-row visibility-row">
-                <McpIcon src={server.iconUrl} plug />
-                <div class="top-info">
-                  <span class="top-name">{server.displayName}</span>
-                  <span class="top-sub">{server.url}</span>
-                  <Show when={mcpSource(server)}>{(source) => <span class="visibility-source">{source()}</span>}</Show>
-                </div>
-                {control(server.url, server.displayName)}
+            <Show when={data().candidates.mcp.length} fallback={<EmptyState title="No HTTP MCP servers configured." />}>
+              <div class="visibility-mcp-list">
+                <ListRows>
+                  <For each={data().candidates.mcp}>{(server) => (
+                    <ListRow label={server.displayName} name={server.displayName}
+                      logo={server.iconUrl} icon="plug"
+                      description={<code>{server.url}</code>}
+                      meta={mcpSource(server)}
+                      actions={control(server.url, server.displayName)} phoneActions />
+                  )}</For>
+                </ListRows>
               </div>
-            )}</For>
+            </Show>
           }>
-            <Show when={extensions().length} fallback={<p class="top-empty">No extensions.</p>}>
+            <Show when={extensions().length} fallback={<EmptyState title="No extensions." />}>
               {extensionGroup("Built in", true)}
               {extensionGroup("Installed from the catalog", false)}
             </Show>

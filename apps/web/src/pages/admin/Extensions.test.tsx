@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
+import { Suspense } from "solid-js";
 import { getByRole, queryByRole, queryByText } from "@testing-library/dom";
 
 const m = vi.hoisted(() => ({ fetchAdminTopExtensions: vi.fn(), saveTopExtensions: vi.fn(), tab: undefined as string | undefined, role: undefined as string | undefined }));
@@ -64,10 +65,66 @@ describe("AdminExtensionsPage", () => {
     expect(getByRole(container, "tab", { name: "Catalog", selected: false })).toBeTruthy();
     const builtIn = getByRole(container, "region", { name: "Built in" });
     const external = getByRole(container, "region", { name: "Installed from the catalog" });
+    expect(getByRole(builtIn, "heading").textContent).toMatch(/Built in\s*1/);
+    expect(getByRole(external, "heading").textContent).toMatch(/Installed from the catalog\s*1/);
     const row = getByRole(builtIn, "radiogroup", { name: "Visibility of Exa" });
     expect(getByRole(external, "radiogroup", { name: "Visibility of Plain" })).toBeTruthy();
     expect(getByRole(row, "radio", { name: "Standard", checked: true })).toBeTruthy();
     expect(queryByText(container, "linear", { exact: true })).toBeNull();
+  });
+
+  it("shows a loading skeleton with the tab bar and help link while the first read runs", async () => {
+    m.role = "superadmin";
+    m.tab = "visibility";
+    setCapabilitiesForTests({ multiUser: true });
+    const read = Promise.withResolvers<unknown>();
+    m.fetchAdminTopExtensions.mockReturnValueOnce(read.promise);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    dispose = render(() => <Suspense fallback={<p>Page loading</p>}><AdminExtensionsPage /></Suspense>, container);
+    await flush();
+    expect(queryByText(container, "Page loading")).toBeNull();
+    expect(getByRole(container, "status", { name: "Loading" })).toBeTruthy();
+    expect(getByRole(container, "tab", { name: "Visibility", selected: true })).toBeTruthy();
+    expect(getByRole(container, "button", { name: "What these mean" })).toBeTruthy();
+    read.resolve({ extensions: [], mcp: [], system: { extensions: [], mcp: [] }, candidates: { extensions: [], mcp: [] } });
+    await flush();
+  });
+
+  it("shows the unknown notice, disables Read again while the read runs, then unlocks the rows", async () => {
+    m.role = "superadmin";
+    m.tab = "visibility";
+    setCapabilitiesForTests({ multiUser: true });
+    const snapshot = {
+      extensions: ["exa"], mcp: [], system: { extensions: [], mcp: [] },
+      candidates: { extensions: [{ id: "exa", displayName: "Exa", description: "", iconDataUri: "" }], mcp: [] },
+    };
+    const read = Promise.withResolvers<unknown>();
+    m.fetchAdminTopExtensions.mockResolvedValueOnce(snapshot);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    dispose = render(() => <AdminExtensionsPage />, container);
+    await flush();
+    expect(getByRole(container, "radiogroup", { name: "Visibility of Exa" })).toBeTruthy();
+    m.saveTopExtensions.mockRejectedValueOnce(new Error("Failed to save top extensions"));
+    m.fetchAdminTopExtensions.mockRejectedValueOnce(new Error("Failed to read top extensions"));
+    getByRole(container, "radio", { name: "Standard" }).click();
+    await flush();
+    expect(container.textContent).toContain("Couldn’t read the flags after the error. The change may have gone through. Read them again before you change anything.");
+    expect(container.textContent).toContain("Failed to save top extensions");
+    expect(container.textContent).toContain("Failed to read top extensions");
+    expect(queryByRole(container, "radiogroup")).toBeNull();
+    const again = getByRole<HTMLButtonElement>(container, "button", { name: "Read again" });
+    expect(again.disabled).toBe(false);
+    m.fetchAdminTopExtensions.mockReturnValueOnce(read.promise);
+    again.click();
+    await flush();
+    expect(again.disabled).toBe(true);
+    read.resolve(snapshot);
+    await flush();
+    expect(getByRole(container, "radiogroup", { name: "Visibility of Exa" })).toBeTruthy();
+    expect(getByRole<HTMLButtonElement>(container, "radio", { name: "Featured" }).disabled).toBe(false);
+    expect(queryByRole(container, "button", { name: "Read again" })).toBeNull();
   });
 
   it("saves mutually exclusive flags and adopts the server's selection", async () => {

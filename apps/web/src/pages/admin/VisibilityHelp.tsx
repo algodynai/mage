@@ -27,10 +27,10 @@ export function VisibilityHelp(props: { mcp: boolean }) {
       <Show when={open()}>
         <dl id={id} role="tooltip" class="visibility-tooltip">
           <dt>Standard</dt><dd>Shown on agent pages as usual.</dd>
-          <dt>Featured</dt><dd>Listed first on agent pages. People are prompted to connect it.</dd>
-          <dt>Hidden</dt><dd>Only superadmins see it on agent pages.</dd>
+          <dt><Icon name="star" aria-hidden="true" />Featured</dt><dd>Listed first on agent pages. People are prompted to connect it.</dd>
+          <dt><Icon name="eye-off" aria-hidden="true" />Hidden</dt><dd>Only superadmins see it on agent pages.</dd>
           <Show when={props.mcp}>
-            <dt>What's listed</dt><dd>Shared servers, plus HTTP servers in each agent's mcp.json.</dd>
+            <dt>What’s listed</dt><dd>Shared servers, plus HTTP servers in each agent’s <code>mcp.json</code>.</dd>
           </Show>
         </dl>
       </Show>

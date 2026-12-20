@@ -229,6 +229,8 @@
   .setting-row--inline .setting-row-control { justify-self: end; width: auto; }
   .list-row-under { flex-direction: column; }
   .list-row-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+  .list-row--phone-actions { grid-template-columns: 32px minmax(0, 1fr); }
+  .list-row--phone-actions .list-row-actions { grid-column: 1 / -1; grid-row: auto; margin-top: 10px; }
 }
 
 .settings-row-menu-trigger {

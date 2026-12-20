@@ -217,21 +217,21 @@ describe("global extension administration", () => {
     expect(puts[1]).toMatchObject({ extensions: ["exa", "notion"] });
   });
 
-  it("keeps every switch off with a Read list button when the read after a failed write fails", async () => {
+  it("keeps every switch off with a Read again button when the read after a failed write fails", async () => {
     gateways.on("PUT", `${east}/api/admin/top-extensions`, { status: 502, json: { error: "gateway_offline" } });
     mount("/admin/extensions/visibility?gateway=east");
     await vi.waitFor(() => expect(featured("Ext exa")?.disabled).toBe(false));
     gateways.on("GET", `${east}/api/admin/top-extensions`, { status: 502, json: { error: "gateway_offline" } });
     setStandard("Ext exa");
-    await vi.waitFor(() => expect(text()).toContain("The flags could not be read after the error"));
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t read the flags after the error. The change may have gone through. Read them again before you change anything."));
     expect(container.querySelector('[role="radiogroup"]')).toBeNull();
     const puts = () => gateways.requests.filter((request) => request.method === "PUT").length;
     expect(puts()).toBe(1);
     gateways.on("GET", `${east}/api/admin/top-extensions`, { json: top(["exa"]) });
-    button("Read list")!.click();
+    button("Read again")!.click();
     await vi.waitFor(() => expect(featured("Ext exa")?.disabled).toBe(false));
     expect(featured("Ext exa")?.getAttribute("aria-checked")).toBe("true");
-    expect(text()).not.toContain("The flags could not be read");
+    expect(text()).not.toContain("Couldn’t read the flags");
   });
 
   it("ignores a late read after the visit changed", async () => {
@@ -247,7 +247,7 @@ describe("global extension administration", () => {
     finish!();
     await tick();
     await tick();
-    expect(text()).not.toContain("The flags could not be read");
+    expect(text()).not.toContain("Couldn’t read the flags");
     expect(queryByRole(container, "radiogroup")).toBeNull();
   });
 

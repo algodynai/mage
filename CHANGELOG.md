@@ -44,6 +44,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 - Redraw the gear menu on the nav rail: it opens to the right of the rail at 264 px, uses the shared icon-only Light / Dark / System segmented control, shows the profile with a `user-round` fallback icon and a General link, and uses tinted room-style initials in multi-user mode. ([ALG-1083](https://linear.app/algodyn/issue/ALG-1083))
+- Redraw the Visibility tab on admin Extensions and MCP servers with the shared Settings tab bar, list rows, group labels, notices, skeleton and segmented control, and the "What these mean" help card. ([ALG-1081](https://linear.app/algodyn/issue/ALG-1081))
 - Redraw Agent management in Settings with the shared page header and sections, a segmented control on each permission row, a lock note and save error in the row, a 500 px CLI risk dialog with warning icons, and the embedded Subagents editor below. Rename the CLI row and its level lines from "local CLIs" to the server's CLIs. ([ALG-1080](https://linear.app/algodyn/issue/ALG-1080))
 - Redrew Settings › Users: people split into Waiting for approval and Approved, role menus that explain each role, a row menu for View as and Revoke approval, and shared notice and skeleton states. ([ALG-1078](https://linear.app/algodyn/issue/ALG-1078))
 - Open dashboards fill the stage beneath a compact toolbar, request required inputs before loading, and show clear loading and retry states. The toolbar and list use the same dashboard menu styling. ([ALG-1070](https://linear.app/algodyn/issue/ALG-1070))

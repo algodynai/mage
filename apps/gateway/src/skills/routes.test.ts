@@ -27,7 +27,12 @@ function upload(text = skillText) {
   body.append("files", new File([text], "SKILL.md"));
   return body;
 }
-function setup(multiUser = false, agents: { id: string; name: string; directory: string }[] = []) {
+const chatAgents = [
+  { id: "pi-a", name: "Atlas", avatar: "🙂", canLoadSkills: true },
+  { id: "pi-b", name: "Beta", canLoadSkills: true },
+  { id: "cli", name: "Shell", avatar: "/api/agents/cli/avatar?v=1-2", canLoadSkills: false },
+];
+function setup(multiUser = false, agents: { id: string; name: string; directory: string }[] = [], chat: { id: string; name: string; avatar?: string; canLoadSkills: boolean }[] = chatAgents) {
   const store = new SkillStore(home);
   if (multiUser) {
     db = new Database(":memory:");
@@ -46,7 +51,7 @@ function setup(multiUser = false, agents: { id: string; name: string; directory:
       const account = db && getEligibleAccount(db, c.req.header("x-test-user") ?? "alice");
       return account ? { userId: account.id, role: account.role } : undefined;
     },
-    getAgents: async () => agents, getOwnerName: async () => "You",
+    getAgents: async () => agents, getChatAgents: async () => chat, getOwnerName: async () => "You",
     getRecipients: async () => multiUser ? ["alice", "bob", "carol", "dave", "root"].map((id) => ({ id, name: id, email: `${id}@test.invalid` })) : [], publicBaseUrl: () => "https://skills.example.test",
     audit: async (c, action, targetId, changes) => audit.record({ actorUserId: c.req.header("x-test-user") ?? (multiUser ? "alice" : "local"), action, targetType: "skill", targetId, changes }),
   });
@@ -54,6 +59,104 @@ function setup(multiUser = false, agents: { id: string; name: string; directory:
 }
 
 describe("Skills HTTP", () => {
+  it("lists my chat agents for one skill with the state the agent settings panel saved and the toggle rule", async () => {
+    const { routes, store } = setup();
+    const { id } = await (await routes.request("/skills", { method: "POST", body: upload() })).json();
+    await store.setAgentSkills("local", "pi-a", [id]);
+    await store.setAgentSkills("local", "cli", [id]);
+    await store.setAgentSkills("local", "deleted-agent", [id]);
+    const expected = { agents: [
+      { agentId: "pi-a", agentName: "Atlas", avatar: "🙂", enabled: true, canToggle: true },
+      { agentId: "pi-b", agentName: "Beta", enabled: false, canToggle: true },
+      { agentId: "cli", agentName: "Shell", avatar: "/api/agents/cli/avatar?v=1-2", enabled: true, canToggle: false },
+    ] };
+    for (const url of [`/skills/${id}/agents`, `/skill-ids/${encodeSkillId(id)}/agents`]) {
+      const response = await routes.request(url);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(expected);
+    }
+  });
+
+  it("turns one skill on and off for one agent, returns the new entry, repeats harmlessly and keeps the agent's other skills", async () => {
+    const { routes, store } = setup();
+    const { id } = await (await routes.request("/skills", { method: "POST", body: upload() })).json();
+    const other = await store.create("local", { files: [{ path: "SKILL.md", content: "---\nname: other-skill\ndescription: Other.\n---\nBody" }] });
+    await store.setAgentSkills("local", "pi-a", [other.skill.id]);
+    const put = (enabled: unknown, url = `/skills/${id}/agents/pi-a`) => routes.request(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+    for (const url of [undefined, `/skill-ids/${encodeSkillId(id)}/agents/pi-a`]) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const on = await put(true, url);
+        expect(on.status).toBe(200);
+        expect(await on.json()).toEqual({ agentId: "pi-a", agentName: "Atlas", avatar: "🙂", enabled: true, canToggle: true });
+        expect((await store.getState("local")).agents).toEqual({ "pi-a": [other.skill.id, id] });
+      }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(await (await put(false, url)).json()).toMatchObject({ agentId: "pi-a", enabled: false });
+        expect((await store.getState("local")).agents).toEqual({ "pi-a": [other.skill.id] });
+      }
+    }
+    await store.setAgentSkills("local", "pi-a", []);
+    await put(true);
+    await put(false);
+    expect((await store.getState("local")).agents).toEqual({});
+  });
+
+  it("keeps both of two toggles sent at the same time for different agents", async () => {
+    const { routes, store } = setup();
+    const { id } = await (await routes.request("/skills", { method: "POST", body: upload() })).json();
+    const put = (agent: string) => routes.request(`/skills/${id}/agents/${agent}`, { method: "PUT", headers: { "content-type": "application/json" }, body: '{"enabled":true}' });
+    expect((await Promise.all([put("pi-a"), put("pi-b")])).map((response) => response.status)).toEqual([200, 200]);
+    expect((await store.getState("local")).agents).toEqual({ "pi-a": [id], "pi-b": [id] });
+    expect((await (await routes.request(`/skills/${id}/agents`)).json()).agents.map((entry: { enabled: boolean }) => entry.enabled)).toEqual([true, true, false]);
+  });
+
+  it("refuses a toggle for an agent that is not mine or cannot load skills, a bad body, and hides a skill the caller cannot read", async () => {
+    const { routes, store } = setup(true, [], chatAgents);
+    const as = (user: string) => ({ "x-test-user": user, "content-type": "application/json" });
+    const { id } = await (await routes.request("/skills", { method: "POST", body: upload() })).json();
+    const put = (url: string, body: string, user = "alice") => routes.request(url, { method: "PUT", headers: as(user), body });
+    const refused = async (url: string, user = "alice") => { const response = await put(url, '{"enabled":true}', user); return [response.status, (await response.json()).error]; };
+    expect(await refused(`/skills/${id}/agents/unknown-agent`)).toEqual([403, "forbidden"]);
+    expect(await refused(`/skills/${id}/agents/cli`)).toEqual([403, "forbidden"]);
+    expect((await put(`/skills/${id}/agents/pi-a`, '{"enabled":"yes"}')).status).toBe(400);
+    expect((await put(`/skills/${id}/agents/pi-a`, '{"enabled":true,"extra":1}')).status).toBe(400);
+    expect(await (await put(`/skills/${id}/agents/pi-a`, "not json")).json()).toEqual({ error: "invalid_agent_skill" });
+    // Bob cannot read Alice's private skill. The answer does not say if it exists.
+    expect(await refused(`/skills/${id}/agents/pi-a`, "bob")).toEqual([404, "not_found"]);
+    expect((await routes.request(`/skills/${id}/agents`, { headers: as("bob") })).status).toBe(404);
+    expect((await routes.request(`/skills/${id}/agents`, { headers: as("nobody") })).status).toBe(401);
+    for (const builtin of ["builtin:skill-creator", "default:x", "agent:pi-a:x"]) expect((await routes.request(`/skills/${builtin}/agents`)).status).toBe(404);
+    // A superadmin reads Alice's unshared skill but never loads it, so the switch is off.
+    expect((await routes.request(`/skills/${id}/agents`, { headers: as("root") })).status).toBe(200);
+    expect((await (await routes.request(`/skills/${id}/agents`, { headers: as("root") })).json()).agents.map((entry: { canToggle: boolean }) => entry.canToggle)).toEqual([false, false, false]);
+    expect(await refused(`/skills/${id}/agents/pi-a`, "root")).toEqual([403, "forbidden"]);
+    expect((await store.getState("root")).agents).toBeUndefined();
+    // A skill shared with Bob can be turned on by Bob, and only for Bob.
+    await store.shares(id, [{ kind: "user", id: "bob", mode: "read" }]);
+    expect((await put(`/skills/${id}/agents/pi-a`, '{"enabled":true}', "bob")).status).toBe(200);
+    const enabledFor = async (user: string) => (await (await routes.request(`/skills/${id}/agents`, { headers: as(user) })).json()).agents.map((entry: { enabled: boolean }) => entry.enabled);
+    expect(await enabledFor("bob")).toEqual([true, false, false]);
+    expect(await enabledFor("alice")).toEqual([false, false, false]);
+  });
+
+  it("tells each listed skill which of my agents use it, for mine and for shared with me, and never mixes users", async () => {
+    const { routes, store } = setup(true);
+    const as = (user: string) => ({ "x-test-user": user });
+    const alice = await (await routes.request("/skills", { method: "POST", body: upload() })).json();
+    await store.create("bob", { files: [{ path: "SKILL.md", content: "---\nname: bobs-skill\ndescription: Bob's.\n---\nBody" }] });
+    await store.shares(alice.id, [{ kind: "user", id: "bob", mode: "read" }]);
+    await store.setAgentSkills("alice", "pi-b", [alice.id]);
+    await store.setAgentSkills("alice", "cli", [alice.id]);
+    await store.setAgentSkills("alice", "deleted-agent", [alice.id]);
+    await store.setAgentSkills("bob", "pi-a", [alice.id]);
+    const list = async (user: string) => (await (await routes.request("/skills", { headers: as(user) })).json());
+    expect((await list("alice")).mine.map((row: { enabledAgents: string[] }) => row.enabledAgents)).toEqual([["pi-b", "cli"]]);
+    const bob = await list("bob");
+    expect(bob.sharedWithMe.map((row: { enabledAgents: string[] }) => row.enabledAgents)).toEqual([["pi-a"]]);
+    expect(bob.mine.map((row: { name: string; enabledAgents: string[] }) => [row.name, row.enabledAgents])).toEqual([["bobs-skill", []]]);
+    expect(bob.agent.every((row: object) => !("enabledAgents" in row))).toBe(true);
+  });
+
   it("creates a private disabled skill, confirms an own-name conflict before replacing, and exposes its files", async () => {
     const { routes } = setup();
     const created = await routes.request("/skills", { method: "POST", body: upload() });

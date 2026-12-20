@@ -136,7 +136,7 @@ it("skill recipient responses carry pictures and preserve account eligibility", 
       const account = auth && getEligibleAccount(db, auth.user.id);
       return account ? { userId: account.id, role: account.role } : undefined;
     },
-    getAgents: async () => [], getOwnerName: skillOwnerName, getRecipients: listSkillRecipients,
+    getAgents: async () => [], getChatAgents: async () => [], getOwnerName: skillOwnerName, getRecipients: listSkillRecipients,
     publicBaseUrl: () => "http://127.0.0.1:4999",
   }));
   const response = await request("/skills/recipients");

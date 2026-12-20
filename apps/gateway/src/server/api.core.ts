@@ -747,6 +747,7 @@ api.route("/", createSkillRoutes({
   tokens: new ImportTokenStore(CONFIG_DIR),
   getActor: async (c) => resolveSkillActor((c.get("multiUserAuthContext") as import("@mage/extension-multi-user").RequestAuthContext | undefined)?.user.id),
   getAgents: async (c) => (await getVisibleAgents(c)).filter((agent) => isPiSdk(agent.sdk)).map((agent) => ({ id: agent.id, name: agent.name, directory: path.join(resolveWorkspaceDir(agent.workspace), "skills") })),
+  getChatAgents: async (c) => (await getVisibleAgents(c)).map((agent) => ({ id: agent.id, name: agent.name, avatar: resolveAvatarForApi(agent), canLoadSkills: isPiSdk(agent.sdk) })),
   getOwnerName: skillOwnerName,
   getRecipients: listSkillRecipients,
   publicBaseUrl: () => {

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { encodeSkillId } from "@mage/shared/skill-id-wire";
 import { writeTestV3Config } from "../test-utils/v3-config.js";
 
 /**
@@ -174,6 +175,7 @@ function sendChunked(pathname: string, parts: Buffer[], contentType = `multipart
 describe("real HTTP adapter: skill routes of the named gateway", () => {
   const opaque = "agent:pom@quiet:folder-skill";
   const encoded = encodeURIComponent(opaque);
+  const wire = encodeSkillId(opaque);
 
   it.each([
     ["GET", "/api/skills", undefined],
@@ -185,6 +187,10 @@ describe("real HTTP adapter: skill routes of the named gateway", () => {
     ["GET", "/api/admin/skills", undefined],
     ["GET", `/api/skills/${encoded}/default`, undefined],
     ["GET", `/api/skills/${encoded}/versions`, undefined],
+    ["GET", `/api/skills/${encoded}/agents`, undefined],
+    ["GET", `/api/skill-ids/${wire}/agents`, undefined],
+    ["PUT", `/api/skills/${encoded}/agents/pi%40quiet`, { enabled: true }],
+    ["PUT", `/api/skill-ids/${wire}/agents/pi%40quiet`, { enabled: false }],
     ["POST", "/api/skills/import-token", undefined],
     ["POST", `/api/skills/${encoded}/default`, undefined],
     ["POST", `/api/skills/${encoded}/versions/v-1/restore`, undefined],
@@ -234,6 +240,10 @@ describe("real HTTP adapter: skill routes of the named gateway", () => {
     await expectJsonError(await send("GET", `${prefix}/api/skills/abc/content`), 405, "relay_route_not_allowed");
     await expectJsonError(await send("POST", `${prefix}/api/skills/abc/other`, {}), 405, "relay_route_not_allowed");
     await expectJsonError(await send("PUT", `${prefix}/api/skills/abc/versions/v/restore`, {}), 405, "relay_route_not_allowed");
+    await expectJsonError(await send("PUT", `${prefix}/api/skills/abc/agents`, {}), 405, "relay_route_not_allowed");
+    await expectJsonError(await send("GET", `${prefix}/api/skills/abc/agents/pi`), 405, "relay_route_not_allowed");
+    await expectJsonError(await send("POST", `${prefix}/api/skill-ids/${wire}/agents/pi`, {}), 405, "relay_route_not_allowed");
+    await expectJsonError(await send("DELETE", `${prefix}/api/skill-ids/${wire}/agents/pi`), 405, "relay_route_not_allowed");
     expect(remoteCalls).toEqual([]);
   });
 

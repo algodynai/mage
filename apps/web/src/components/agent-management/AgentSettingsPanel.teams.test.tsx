@@ -285,3 +285,30 @@ it("shows chips once an admin owner makes their Private agent Public", async () 
   save();
   await waitFor(() => expect(chips().map((button) => button.textContent)).toEqual(["Design", "Finance"]));
 });
+
+it("turns Everyone off before removing a team admin's last managed link", async () => {
+  await mount({
+    role: "admin", teams: adminTeams, forks: [forkOf(["eng", "fin"], true)],
+    settings: { public: true, canSetPublic: true }, teamsFail: true,
+  });
+  await findByRole(root, "group", { name: "Teams" });
+  toggleEveryone();
+  click("Finance");
+  save();
+  await findByRole(document.body, "alertdialog", { name: "Remove Pif from Finance?" });
+  expect(sentInOrder()).toEqual([]);
+  fireButton("Remove");
+
+  expect((await findByRole(root, "alert")).textContent).toBe("Couldn’t save the teams.");
+  expect(sentInOrder()).toEqual(["PATCH /api/agents/fixture/settings", "PUT /api/admin/forks/fixture/teams"]);
+  expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ public: false });
+  expect(putsOf()[0].body).toEqual({ mode: "list", teamIds: [] });
+  expect(chip("Finance").getAttribute("aria-pressed")).toBe("false");
+
+  await waitFor(() => expect(dialog()).toBeNull());
+  save();
+  await findByRole(document.body, "alertdialog", { name: "Remove Pif from Finance?" });
+  fireButton("Remove");
+  await waitFor(() => expect(putsOf()).toHaveLength(2));
+  expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
+});

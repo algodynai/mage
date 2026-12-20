@@ -240,9 +240,11 @@ function SettingsForm(props: PanelProps & { initial: AgentSettings }) {
       props.onTeamsChanged?.();
     };
     try {
-      // An admin who turns Everyone off and joins a team in one Save needs the team first: the gateway refuses
-      // team changes on a Private agent that is not yet theirs.
-      if (teamsChanged() && savedFields().public === true && fields().public !== true) {
+      // Adding the first manageable team must precede making the agent Private.
+      // Removing the last one must follow it, while the admin can still edit settings.
+      const removesLastManageableTeam = removedTeams().length > 0
+        && !access.teams().some((team) => selectedTeams().includes(team.id));
+      if (teamsChanged() && savedFields().public === true && fields().public !== true && !removesLastManageableTeam) {
         await saveTeams();
         if (disposed) return;
         await saveIdentity();

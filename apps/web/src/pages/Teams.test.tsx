@@ -295,11 +295,52 @@ describe("team organization", () => {
     remove.click();
     const confirm = () => container.querySelector<HTMLElement>('[role="alertdialog"]');
     expect(confirm()?.textContent).toContain("If you remove Sales from this team, Sales has no team. Only a superadmin can assign Sales to a team again.");
-    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(within(container).queryByRole("dialog")).toBeNull();
     expect(removeForkFromTeam).not.toHaveBeenCalled();
     button(confirm()!, "Remove")!.click();
     await vi.waitFor(() => expect(removeForkFromTeam).toHaveBeenCalledWith("sales", team.id, undefined));
     await vi.waitFor(() => expect(confirm()).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog().querySelector('[aria-label="Close"]')));
+  });
+
+  it("keeps the staged picker choice and focus when cancelling a removal", async () => {
+    mocks.fetchTeamAgents.mockResolvedValue([{ sourcePoolId: "sales", forkAgentId: "sales", public: false, assignment: { mode: "list", teamIds: [team.id] } }]);
+    mocks.fetchAgents.mockResolvedValue([{ id: "sales", name: "Sales" }]);
+    mocks.fetchUsers.mockResolvedValue([{ id: "user-2", name: "Dana", email: "dana@example.test", role: "user", approved: true }]);
+    await openMembers("Research");
+    const search = await vi.waitFor(() => {
+      const input = dialog().querySelector<HTMLInputElement>('[role="combobox"]');
+      expect(input?.disabled).toBe(false);
+      return input!;
+    });
+    search.value = "dana";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const option = await vi.waitFor(() => {
+      const found = dialog().querySelector<HTMLElement>('[role="option"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    option.click();
+    expect(search.value).toContain("Dana");
+    expect(button(dialog(), "Add")!.disabled).toBe(false);
+    const remove = await vi.waitFor(() => {
+      const found = dialog().querySelector<HTMLButtonElement>('[aria-label="Remove Sales from team"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    remove.focus();
+    remove.click();
+    const confirm = await vi.waitFor(() => {
+      const found = container.querySelector<HTMLElement>('[role="alertdialog"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(within(container).queryByRole("dialog")).toBeNull();
+    button(confirm, "Cancel")!.click();
+    await vi.waitFor(() => expect(container.querySelector('[role="alertdialog"]')).toBeNull());
+    expect(dialog().querySelector<HTMLInputElement>('[role="combobox"]')!.value).toContain("Dana");
+    expect(button(dialog(), "Add")!.disabled).toBe(false);
+    expect(document.activeElement).toBe(remove);
   });
 
   it("adds a searched member with Enter, stages All users, and saves from the footer", async () => {
@@ -351,10 +392,12 @@ describe("team organization", () => {
     button(dialog(), "Cancel")!.click();
     const confirm = () => container.querySelector<HTMLElement>('[role="alertdialog"]');
     expect(confirm()?.textContent).toContain("unsaved changes");
-    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(within(container).queryByRole("dialog")).toBeNull();
     button(confirm()!, "Cancel")!.click();
     expect(confirm()).toBeNull();
     expect(dialog()).not.toBeNull();
+    expect(dialog().textContent).toContain("Member removed. Changes apply when you save.");
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(dialog(), "Cancel")));
     button(dialog(), "Cancel")!.click();
     button(confirm()!, "Discard")!.click();
     await vi.waitFor(() => expect(dialog()).toBeNull());

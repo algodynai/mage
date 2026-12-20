@@ -446,10 +446,22 @@ export function TeamDetail(props: {
 
   // Closing with staged member changes asks first, so a stray click does not drop them.
   const [confirmClose, setConfirmClose] = createSignal(false);
-  const requestClose = () => {
+  let closeButtonRef: HTMLButtonElement | undefined;
+  let returnFocus: HTMLElement | undefined;
+  const requestClose = (opener?: HTMLElement) => {
     if (busy()) return;
-    if (dirty()) setConfirmClose(true);
-    else props.onClose();
+    if (dirty()) {
+      returnFocus = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+      setConfirmClose(true);
+    } else props.onClose();
+  };
+  const restoreFocusAfterConfirm = (fallback?: HTMLElement) => {
+    const target = returnFocus;
+    returnFocus = undefined;
+    queueMicrotask(() => {
+      if (target?.isConnected) target.focus();
+      else fallback?.focus();
+    });
   };
 
   onMount(() => {
@@ -494,9 +506,10 @@ export function TeamDetail(props: {
 
   return (
     <>
-    <Show when={!confirming()}>
     <div
       class="team-modal-overlay"
+      style={{ display: confirming() ? "none" : undefined }}
+      aria-hidden={confirming() ? "true" : undefined}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) requestClose();
       }}
@@ -518,7 +531,7 @@ export function TeamDetail(props: {
               </Show>
             </span>
           </h2>
-          <button type="button" class="team-detail__close" aria-label="Close" onClick={requestClose}>
+          <button ref={closeButtonRef} type="button" class="team-detail__close" aria-label="Close" onClick={(event) => requestClose(event.currentTarget)}>
             <Icon name="x" aria-hidden="true" />
           </button>
         </header>
@@ -658,7 +671,10 @@ export function TeamDetail(props: {
                               aria-label={`Remove ${name()} from team`}
                               title="Remove from team"
                               disabled={agentBusy()}
-                              onClick={() => setRemoveTarget({ agentId: fork.forkAgentId, name: name(), lastTeam: fork.assignment.teamIds.length <= 1, public: fork.public })}
+                              onClick={(event) => {
+                                returnFocus = event.currentTarget;
+                                setRemoveTarget({ agentId: fork.forkAgentId, name: name(), lastTeam: fork.assignment.teamIds.length <= 1, public: fork.public });
+                              }}
                             >
                               <Icon name="x" aria-hidden="true" />
                             </button>
@@ -684,7 +700,7 @@ export function TeamDetail(props: {
           </Show>
         </div>
         <footer class="team-modal__footer">
-          <Button variant="secondary" size="md" disabled={busy()} onClick={requestClose}>
+          <Button variant="secondary" size="md" disabled={busy()} onClick={(event) => requestClose(event.currentTarget)}>
             {dirty() ? "Cancel" : "Close"}
           </Button>
           <Show when={props.isAdmin}>
@@ -695,7 +711,6 @@ export function TeamDetail(props: {
         </footer>
       </section>
     </div>
-    </Show>
       <Show when={removeTarget()}>
         {(target) => (
           <ConfirmDialog
@@ -707,8 +722,13 @@ export function TeamDetail(props: {
             onConfirm={async () => {
               await handleUnassign(target().agentId);
               setRemoveTarget(null);
+              returnFocus = undefined;
+              queueMicrotask(() => closeButtonRef?.focus());
             }}
-            onCancel={() => setRemoveTarget(null)}
+            onCancel={() => {
+              setRemoveTarget(null);
+              restoreFocusAfterConfirm(closeButtonRef);
+            }}
           />
         )}
       </Show>
@@ -719,8 +739,14 @@ export function TeamDetail(props: {
           description="You have unsaved changes to the members of this team. If you close the dialog, you lose them."
           confirmLabel="Discard"
           danger
-          onConfirm={props.onClose}
-          onCancel={() => setConfirmClose(false)}
+          onConfirm={() => {
+            returnFocus = undefined;
+            props.onClose();
+          }}
+          onCancel={() => {
+            setConfirmClose(false);
+            restoreFocusAfterConfirm(closeButtonRef);
+          }}
         />
       </Show>
     </>

@@ -1,0 +1,5 @@
+.admin-skills { min-width: 0; }
+
+.admin-skills-owner-field { display: grid; gap: 6px; margin: -8px 24px 8px; }
+.admin-skills-owner-label { font: 500 13px/18px var(--font); color: var(--ink); }
+.admin-skills-transfer-picker { width: 100%; }

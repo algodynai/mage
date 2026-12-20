@@ -24,3 +24,26 @@ it("shows search result photos and falls back to each person's initials", () => 
     expect(options[0]!.querySelector('[aria-hidden="true"]')?.textContent).toBe("AL");
   } finally { dispose(); root.remove(); }
 });
+
+it("shows the detail after the name and matches it in the search", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const users = [
+    { id: "marc", label: "Marc B.", detail: "marc@algodyn.ai", name: "Marc B." },
+    { id: "leo", label: "Léo R.", detail: "leo@algodyn.ai", name: "Léo R." },
+  ];
+  const dispose = render(() => <UserPicker users={users} value="" onChange={() => {}} />, root);
+  try {
+    const input = root.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    input.value = "algodyn";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    let options = root.querySelectorAll('[role="option"]');
+    expect(options).toHaveLength(2);
+    expect(options[0]!.textContent).toContain("Marc B. (marc@algodyn.ai)");
+    input.value = "leo@";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    options = root.querySelectorAll('[role="option"]');
+    expect(options).toHaveLength(1);
+    expect(options[0]!.textContent).toContain("Léo R. (leo@algodyn.ai)");
+  } finally { dispose(); root.remove(); }
+});

@@ -382,7 +382,7 @@ it.each([
   ["/admin/agent-management", "superadmin", "/settings/admin/agent-management", "Agent management"],
   ["/admin/extensions", "superadmin", "/settings/admin/extensions", "Extensions"],
   ["/admin/mcp-servers", "superadmin", "/settings/admin/mcp-servers", "MCP servers"],
-  ["/admin/skills", "superadmin", "/settings/admin/skills", "Skills"],
+  ["/admin/skills", "superadmin", "/settings/admin/skills", "Skills on this gateway"],
   ["/admin/quota", "superadmin", "/settings/admin/quota", "Quota"],
 ] as const)("opens %s for %s at %s", async (path, role, destination, title) => {
   const { loadCapabilities } = openAdmin(path, role);

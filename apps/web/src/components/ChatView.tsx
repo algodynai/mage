@@ -196,7 +196,7 @@ export function ChatView() {
     if (sessionId === undefined || agent.error) return;
     const current = agent.latest;
     if (current?.id === params.agentId && current.durable && !current.gateway) {
-      return { agentId: current.id, sessionId };
+      return { agent: current, sessionId };
     }
   });
   // After a rollback the old shell lists the Durable chats read-only. They open in the viewer, never in the live chat.
@@ -205,7 +205,7 @@ export function ChatView() {
     if (!isDurableChatId(sessionId) || agent.error) return;
     const current = agent.latest;
     if (current?.id === params.agentId && !current.durable && !current.gateway) {
-      return { agentId: current.id, sessionId };
+      return { agent: current, sessionId };
     }
   });
   // Capabilities lists local IDs, including ones that look like linked agents.
@@ -256,10 +256,10 @@ export function ChatView() {
               }}
             </Show>
           }>
-            {(chat) => <LegacyChatViewer agentId={chat.agentId} sessionId={chat.sessionId} durable />}
+            {(chat) => <LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} durable />}
           </Show>
         }>
-          {(chat) => <LegacyChatViewer agentId={chat.agentId} sessionId={chat.sessionId} />}
+          {(chat) => <LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} />}
         </Show>
       </Show>
     }>

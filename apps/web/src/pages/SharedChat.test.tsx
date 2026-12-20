@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryByRole, queryByText } from "@testing-library/dom";
+import { ToolbarOnlyShell } from "../components/ChatView.test-shell";
 import { activityDisclosure } from "../components/chat/activity-test-utils";
 import { delegateEvents, render } from "solid-js/web";
 import { SharedChat } from "./SharedChat";
 import type { FullHistoryMessage } from "../api/types";
-vi.mock("@solidjs/router", () => ({ useParams: () => ({ token: "colleague-token" }) }));
+vi.mock("@solidjs/router", () => ({
+  useParams: () => ({ token: "colleague-token" }),
+  A: (props: { href: string; class?: string; "aria-label"?: string; children?: unknown }) =>
+    <a href={props.href} class={props.class} aria-label={props["aria-label"]}>{props.children as never}</a>,
+}));
 const messages: FullHistoryMessage[] = [
   { role: "user", timestamp: 1, content: [
     { type: "text", text: "What happened?" },
@@ -23,7 +28,7 @@ let dispose: (() => void) | undefined;
 function mount() {
   const container = document.createElement("div");
   document.body.appendChild(container);
-  dispose = render(() => <SharedChat />, container);
+  dispose = render(() => <ToolbarOnlyShell><SharedChat /></ToolbarOnlyShell>, container);
   return container;
 }
 
@@ -42,17 +47,20 @@ describe("SharedChat", () => {
     const container = mount();
     await tick();
     await tick();
-    expect(queryByText(container, "Shared, read-only")).not.toBeNull();
-    expect(queryByText(container, "Deployment handoff")).not.toBeNull();
-    expect(queryByText(container, "Assistant")).not.toBeNull();
+    expect(queryByText(container, "Older chat shared by link · read-only")).not.toBeNull();
+    expect(container.querySelector("h1")?.textContent).toBe("Deployment handoff");
+    expect(container.querySelector(".chat-toolbar .agent-name")?.textContent).toBe("Assistant");
+    expect(container.querySelector(".chat-toolbar .agent-avatar")).toBeNull();
+    expect(container.querySelector(".chat-toolbar .agent-description-inline")).toBeNull();
+    expect(queryByText(container, "Shared with you by link. You can read it, not reply.")).not.toBeNull();
     expect(queryByText(container, "What happened?")).not.toBeNull();
     expect(queryByText(container, "The deployment succeeded.")).not.toBeNull();
     expect(queryByText(container, "notes.pdf")).not.toBeNull();
     expect(queryByText(container, "report.png")).not.toBeNull();
     expect(queryByText(container, "Interactive view not available in a shared chat")).not.toBeNull();
     expect(queryByText(container, "Diagram output text")).not.toBeNull();
-    expect(container.querySelector("a[href], img, iframe, textarea, input, form")).toBeNull();
-    expect(queryByRole(container, "button", { name: /Send|Stop|Compact|Archive|New chat|Copy reply|Download|Open report/ })).toBeNull();
+    expect(container.querySelector("main a[href], img, iframe, textarea, input, form")).toBeNull();
+    expect(queryByRole(container, "button", { name: /Send|Stop|Compact|Archive|New chat|Copy reply|Download|Open report|Continue/ })).toBeNull();
   });
 
   it("lets a colleague read persisted command output", async () => {
@@ -68,13 +76,53 @@ describe("SharedChat", () => {
     expect(queryByText(container, "All services healthy", { selector: "pre" })?.closest("details")?.open).toBe(true);
   });
 
-  it("shows the unavailable-link message for a revoked or unknown link", async () => {
+  it("shows the unavailable-link message with a way out for a revoked or unknown link", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
     const container = mount();
     await tick();
     await tick();
-    expect(queryByText(container, "This link is not available.")).not.toBeNull();
+    expect(queryByText(container, "This link doesn’t work anymore")).not.toBeNull();
+    expect(queryByText(container, "The owner may have revoked it, or the chat was deleted.")).not.toBeNull();
+    expect(queryByText(container, "Older chat shared by link · read-only")).not.toBeNull();
+    expect(queryByText(container, "Back to chats")?.getAttribute("href")).toBe("/");
     expect(container.querySelector("textarea, input, form, iframe")).toBeNull();
+  });
+
+  it("shows a spinner while the shared chat loads", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const container = mount();
+    const status = queryByRole(container, "status")!;
+    expect(status.textContent).toBe("Loading shared chat…");
+    expect(status.querySelector("svg")).not.toBeNull();
+  });
+
+  it("shows a calm error with Try again instead of the raw failure, and loads the chat on retry", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("", { status: 500 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ agentId: "agent-1", agentName: "Assistant", title: "Recovered", messages })));
+    vi.stubGlobal("fetch", fetchMock);
+    const container = mount();
+    await tick();
+    await tick();
+    const alert = queryByRole(container, "alert")!;
+    expect(alert.textContent).toContain("Couldn’t load this chat");
+    expect(alert.textContent).toContain("Check your connection, then try again.");
+    expect(container.textContent).not.toContain("Could not load sharing");
+    (queryByText(container, "Try again") as HTMLButtonElement).click();
+    await tick();
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("h1")?.textContent).toBe("Recovered");
+    expect(queryByRole(container, "alert")).toBeNull();
+  });
+
+  it("shows no heading for a shared chat without a title", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ agentId: "agent-1", agentName: "Assistant", title: "", messages }))));
+    const container = mount();
+    await tick();
+    await tick();
+    expect(queryByText(container, "The deployment succeeded.")).not.toBeNull();
+    expect(container.querySelector("h1")).toBeNull();
   });
 
   it("renders markdown file references by name without image or download access", async () => {

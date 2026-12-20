@@ -86,11 +86,13 @@ describe("AdminMcpServersPage", () => {
     });
     const container = await mount();
     expect(container.textContent).toContain("Shared · used by 6 agents");
-    expect(container.textContent).toContain("Pom's mcp.json · used by 1 agent");
+    expect(container.textContent).toContain("Pom’s mcp.json · used by 1 agent");
     expect(m.fetchMcpCatalog).not.toHaveBeenCalled();
     const help = getByRole(container, "button", { name: "What these mean" });
     fireEvent.mouseEnter(help.parentElement!);
-    expect(getByRole(container, "tooltip").textContent).toContain("Shared servers, plus HTTP servers in each agent's mcp.json.");
+    const tooltip = getByRole(container, "tooltip");
+    expect(tooltip.textContent).toContain("What’s listed");
+    expect(tooltip.textContent).toContain("Shared servers, plus HTTP servers in each agent’s mcp.json.");
     fireEvent.mouseLeave(help.parentElement!);
     expect(queryByRole(container, "tooltip")).toBeNull();
     help.focus();

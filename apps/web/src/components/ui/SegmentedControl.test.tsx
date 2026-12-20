@@ -4,6 +4,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { SegmentedControl } from "./SegmentedControl";
+import type { IconName } from "./Icon";
 
 let dispose: (() => void) | undefined;
 afterEach(() => { dispose?.(); document.body.replaceChildren(); });
@@ -11,7 +12,7 @@ afterEach(() => { dispose?.(); document.body.replaceChildren(); });
 const detail = [{ value: "simple", label: "Simple" }, { value: "full", label: "Full" }] as const;
 const size = [{ value: "s", label: "Small" }, { value: "m", label: "Medium" }, { value: "l", label: "Large" }] as const;
 
-function mount<T extends string>(options: readonly { value: T; label: string }[], initial: T, extra: { disabled?: boolean; locked?: boolean; busy?: T; describedBy?: string; onChange?: (value: T) => void } = {}) {
+function mount<T extends string>(options: readonly { value: T; label: string; icon?: IconName }[], initial: T, extra: { disabled?: boolean; locked?: boolean; busy?: T; describedBy?: string; onChange?: (value: T) => void } = {}) {
   const [value, setValue] = createSignal(initial);
   dispose = render(() => <>
     <span id="seg-help">The help line.</span>
@@ -21,6 +22,19 @@ function mount<T extends string>(options: readonly { value: T; label: string }[]
   </>, document.body);
   return within(getByRole(document.body, "radiogroup", { name: "Conversation detail" }));
 }
+
+it("renders an option's icon before its label and keeps the label as its name", () => {
+  const group = mount([
+    { value: "standard", label: "Standard" },
+    { value: "featured", label: "Featured", icon: "star" },
+    { value: "hidden", label: "Hidden", icon: "eye-off" },
+  ] as const, "standard");
+  const featured = group.getByRole("radio", { name: "Featured" });
+  const icon = featured.querySelector("svg");
+  expect(icon?.getAttribute("class")).toContain("lucide-star");
+  expect(icon?.nextSibling?.textContent).toBe("Featured");
+  expect(group.getByRole("radio", { name: "Standard" }).querySelector("svg")).toBeNull();
+});
 
 it("is a named radio group whose checked option is the only tab stop", () => {
   const group = mount(detail, "simple");

@@ -16,8 +16,19 @@ it("announces a notice as an alert and retries from its button", () => {
   const body = mount(() => <Notice onAction={retry}>Couldn’t load your account settings.</Notice>);
   const alert = getByRole(body, "alert");
   expect(alert.textContent).toContain("Couldn’t load your account settings.");
+  expect(getByRole(alert, "button", { name: "Retry" }).querySelector("svg")?.getAttribute("class")).toContain("lucide-rotate-cw");
   fireEvent.click(getByRole(alert, "button", { name: "Retry" }));
   expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it("allows an action with no icon and can disable it while a read runs", () => {
+  const retry = vi.fn();
+  const body = mount(() => <Notice actionLabel="Read again" actionIcon={false} actionDisabled onAction={retry}>Couldn’t read the flags.</Notice>);
+  const button = getByRole<HTMLButtonElement>(body, "button", { name: "Read again" });
+  expect(button.disabled).toBe(true);
+  expect(button.querySelector("svg")).toBeNull();
+  fireEvent.click(button);
+  expect(retry).not.toHaveBeenCalled();
 });
 
 it("names a notice's own action, and shows no button without one", () => {

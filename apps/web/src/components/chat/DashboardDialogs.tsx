@@ -8,7 +8,7 @@ export function DashboardDialogs(props: { state: AgentDashboards }) {
   const { state } = props;
   return <>
     <Show when={state.access.target()}>{(dashboard) =>
-      <DashboardAccessDialog dashboard={dashboard()} gateway={state.gateway()} onClose={state.access.close} onSaved={state.access.saved} />
+      <DashboardAccessDialog centered dashboard={dashboard()} gateway={state.gateway()} onClose={state.access.close} onSaved={state.access.saved} />
     }</Show>
     <Show when={state.claim.target()}>{(dashboard) =>
       <ConfirmDialog class="dashboard-claim-dialog" title={`Claim “${dashboard().title}”?`} confirmLabel="Claim dashboard" error={state.claim.error()}

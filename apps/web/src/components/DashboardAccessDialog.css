@@ -61,4 +61,5 @@
 .share-note .lucide { flex: none; width: 14px; height: 14px; margin-top: 1px; }
 @media (max-width: 760px) {
   .ui-modal.room-dialog.share-dialog { margin-block: auto 0; }
+  .ui-modal.room-dialog.share-dialog.share-dialog--centered { margin-block: auto; width: min(520px, calc(100% - 48px)); max-width: none; border-radius: 14px; }
 }

@@ -51,10 +51,14 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
         <Show when={props.state.jobs().length}>
           <h3>{props.state.jobs().length} {props.state.jobs().length === 1 ? "job" : "jobs"}</h3>
         </Show>
-        <Show when={props.state.isSuperadmin()}><PrivateItemsToggle /></Show>
-        <Show when={props.state.canCreate()}>
-          <Button size="sm" icon="plus"
-            classList={{ "jobs-panel-new": true }} onClick={() => setFormOpen(true)}>New job</Button>
+        <Show when={props.state.canCreate() || props.state.isSuperadmin()}>
+          <div class="jobs-panel-count-actions">
+            <Show when={props.state.isSuperadmin()}><PrivateItemsToggle /></Show>
+            <Show when={props.state.canCreate()}>
+              <Button size="sm" icon="plus"
+                classList={{ "jobs-panel-new": true }} onClick={() => setFormOpen(true)}>New job</Button>
+            </Show>
+          </div>
         </Show>
       </div>
     </Show>

@@ -11,8 +11,6 @@ export function DashboardTabHeader(props: {
   controls: FrameControls;
   dashboards: AgentDashboards;
   gateway?: string;
-  /** Given only when the tab shows without a tab strip, so it has no close button of its own. */
-  onCollapse?: () => void;
 }) {
   const { controls, dashboards } = props;
   const row = () => dashboards.rowFor(controls.id(), props.gateway);
@@ -55,10 +53,5 @@ export function DashboardTabHeader(props: {
     }</Show>
     <Tooltip label="Open in browser"><a class="artifact-action" href={controls.openHref()} target="_blank" rel="noopener noreferrer"
       aria-label="Open in browser"><Icon name="external-link" aria-hidden="true" /></a></Tooltip>
-    <Show when={props.onCollapse}>{(collapse) =>
-      <Tooltip label="Collapse"><button type="button" class="artifact-action" aria-label="Collapse" onClick={() => collapse()()}>
-        <Icon name="minimize-2" aria-hidden="true" />
-      </button></Tooltip>
-    }</Show>
   </div>;
 }

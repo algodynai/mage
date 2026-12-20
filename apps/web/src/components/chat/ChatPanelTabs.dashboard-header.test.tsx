@@ -52,6 +52,7 @@ function mount(options: {
   }, root);
   return within(root);
 }
+const screenTabs = () => [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute("aria-label"));
 const controls = (header: HTMLElement) => [...header.querySelectorAll<HTMLElement>("button, a")].map((control) => control.getAttribute("aria-label"));
 
 test("a dashboard tab shows who owns it, its access and update time, with the tools in order and no Collapse beside a tab strip", async () => {
@@ -64,10 +65,12 @@ test("a dashboard tab shows who owns it, its access and update time, with the to
   expect(within(header).getByRole("link", { name: "Open in browser" }).getAttribute("target")).toBe("_blank");
 });
 
-test("without a tab strip the tab keeps its Collapse button", async () => {
+test("a dashboard tab alone, with no home tab, still gets a strip with its own close button and no Collapse", async () => {
   mount({ withHome: false });
   await vi.waitFor(() => expect(document.querySelector(".artifact-toolbar-meta")?.textContent).toContain("Owned by you"));
-  expect(controls(document.querySelector<HTMLElement>(".artifact-toolbar")!)).toEqual(["Manage access", "Copy link", "Open in browser", "Collapse"]);
+  expect(screenTabs()).toEqual(["Spending by month"]);
+  expect(document.querySelector('[aria-label="Close Spending by month"]')).not.toBeNull();
+  expect(controls(document.querySelector<HTMLElement>(".artifact-toolbar")!)).toEqual(["Manage access", "Copy link", "Open in browser"]);
 });
 
 test("a dashboard missing from the list has an empty meta and no Manage access", async () => {

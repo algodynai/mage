@@ -24,10 +24,12 @@ export function dashboardGatewayLabel(gateway: GatewayName) {
 
 function createDashboardList() {
   const [names, setNames] = createSignal<GatewayNames>({ state: "loading" });
-  const [knownNames, setKnownNames] = createSignal<readonly string[]>([]);
+  const [knownNames, setKnownNames] = createSignal<readonly string[]>();
   const [agents, setAgents] = createSignal<Agent[]>([]);
   const [lists, setLists] = createSignal(new Map<GatewayName, ScopeData>());
   const [pendingPins, setPendingPins] = createSignal(new Set<string>());
+  // The last good response per gateway. Only the sidebar reads it, so counts and pins hold while a visit reloads or a gateway is down.
+  const lastGood = new Map<GatewayName, DashboardResponse>();
   let namesVersion = 0;
 
   function readGatewayNames(refresh = false) {
@@ -41,34 +43,46 @@ function createDashboardList() {
       .then((result) => {
         if (version !== namesVersion) return;
         batch(() => {
-          setKnownNames(result.state === "ready" ? result.names : []);
+          setKnownNames(result.state === "ready" ? result.names : result.state === "unavailable" ? [] : undefined);
           setNames(result);
         });
       });
   }
 
-  function gateways(scope: DashboardScope): GatewayName[] {
+  function gateways(scope: DashboardScope, linkedNames?: readonly string[]): GatewayName[] {
     const current = names();
+    const linked = linkedNames ?? (current.state === "ready" ? current.names : []);
     if (scope.kind === "local") return [undefined];
-    if (scope.kind === "all") return [undefined, ...(current.state === "ready" ? current.names : [])];
-    return current.state === "ready" && current.names.includes(scope.name) ? [scope.name] : [];
+    if (scope.kind === "all") return [undefined, ...linked];
+    return linked.includes(scope.name) ? [scope.name] : [];
   }
 
   function read(scope: DashboardScope) {
     const data = lists().get(dashboardGatewayValue(scope));
     const entries = data?.entries();
     const pins = data?.pins();
-    const hosts = gateways(scope).map((gateway) => ({ gateway, ...entries?.get(gateway) }));
+    const visibleGateways = new Set(gateways(scope));
+    const hosts = [...visibleGateways].map((gateway) => ({ gateway, ...entries?.get(gateway) }));
     const rows = { owned: [] as LocatedDashboard[], shared: [] as LocatedDashboard[] };
     const pinned: LocatedDashboard[] = [];
-    for (const { gateway, data } of hosts) {
-      if (!data) continue;
+    const known = { owned: 0, shared: 0, pinned: [] as LocatedDashboard[] };
+    const discovered = knownNames();
+    const sidebarGateways = gateways(scope, discovered ?? []);
+    let knownEveryHost = sidebarGateways.length > 0 && (scope.kind === "local" || discovered !== undefined);
+    for (const gateway of sidebarGateways) {
+      const data = visibleGateways.has(gateway) ? entries?.get(gateway)?.data : undefined;
+      const fallback = data ?? lastGood.get(gateway);
+      if (!fallback) knownEveryHost = false;
       for (const view of ["owned", "shared"] as const) {
-        for (const dashboard of data[view]) {
+        for (const dashboard of fallback?.[view] ?? []) {
           const pin = pins?.get(gatewayKey(gateway, dashboard.id));
           const row = { gateway, dashboard: pin === undefined ? dashboard : { ...dashboard, pinned: pin } };
-          rows[view].push(row);
-          if (row.dashboard.pinned) pinned.push(row);
+          if (data) {
+            rows[view].push(row);
+            if (row.dashboard.pinned) pinned.push(row);
+          }
+          known[view]++;
+          if (row.dashboard.pinned) known.pinned.push(row);
         }
       }
     }
@@ -77,6 +91,12 @@ function createDashboardList() {
       hosts,
       ...rows,
       pinned,
+      /** Last-known sidebar numbers. Counts are undefined while any gateway has never loaded. */
+      sidebar: {
+        owned: knownEveryHost ? known.owned : undefined,
+        shared: knownEveryHost ? known.shared : undefined,
+        pinned: known.pinned,
+      },
       complete: !waitingForNames && (scope.kind === "local" || names().state !== "failed") && hosts.length > 0 && hosts.every((host) => host.state === "ready"),
       loading: waitingForNames || hosts.some((host) => !host.state || host.state === "loading"),
     };
@@ -100,6 +120,11 @@ function createDashboardList() {
       setEntries((previous) => new Map(previous).set(gateway, entry));
 
     function confirmPin(row: LocatedDashboard, pinned: boolean) {
+      const good = lastGood.get(row.gateway);
+      if (good) {
+        const mark = (dashboard: DashboardRow) => dashboard.id === row.dashboard.id ? { ...dashboard, pinned } : dashboard;
+        lastGood.set(row.gateway, { owned: good.owned.map(mark), shared: good.shared.map(mark) });
+      }
       if (!entries().has(row.gateway)) return;
       const key = rowKey(row);
       confirmedPins.set(key, pinned);
@@ -116,6 +141,8 @@ function createDashboardList() {
       const entry = entries().get(row.gateway);
       if (!entry?.data) return;
       deleted.add(rowKey(row));
+      const good = lastGood.get(row.gateway);
+      if (good) lastGood.set(row.gateway, withoutDeleted(good, row.gateway));
       setEntry(row.gateway, { ...entry, data: withoutDeleted(entry.data, row.gateway) });
     }
 
@@ -129,7 +156,9 @@ function createDashboardList() {
       try {
         const result = await fetchDashboards(gateway);
         if (active && requests.get(gateway) === request) {
-          setEntry(gateway, { state: "ready", data: withoutDeleted(result, gateway) });
+          const fresh = withoutDeleted(result, gateway);
+          lastGood.set(gateway, fresh);
+          setEntry(gateway, { state: "ready", data: fresh });
         }
       } catch {
         if (active && requests.get(gateway) === request) setEntry(gateway, { state: "failed", data });
@@ -204,7 +233,7 @@ function createDashboardList() {
     read,
     load,
     names,
-    knownNames,
+    knownNames: () => knownNames() ?? [],
     readGatewayNames,
     loadAgents,
     avatar: (agentId: string) => agents().find((agent) => agent.id === agentId)?.avatar,

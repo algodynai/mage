@@ -33,7 +33,7 @@ export function DashboardsSidebar(props: SectionSidebarProps) {
     : scopeForGateway(preferences.chosen("dashboards"));
   const view = () => onList() ? dashboardView(activeLocation().search) : undefined;
   const list = createMemo(() => state.read(scope()));
-  const pinned = createMemo(() => new Map(list().pinned.map((row) => [state.rowKey(row), row])));
+  const pinned = createMemo(() => new Map(list().sidebar.pinned.map((row) => [state.rowKey(row), row])));
 
   onMount(() => state.readGatewayNames());
   return <SidebarNav label="Dashboards" class="dashboards-sidebar">
@@ -48,11 +48,11 @@ export function DashboardsSidebar(props: SectionSidebarProps) {
       </Show>
     </SidebarPickerSlot>
     <SidebarGroup>
-      <SidebarItem icon="layout-dashboard" href={dashboardHref("owned", scope())} current={view() === "owned"} count={list().complete ? list().owned.length : undefined}>
+      <SidebarItem icon="layout-dashboard" href={dashboardHref("owned", scope())} current={view() === "owned"} count={list().sidebar.owned}>
         Your dashboards
       </SidebarItem>
       <Show when={anyMultiUser()}>
-        <SidebarItem icon="users" href={dashboardHref("shared", scope())} current={view() === "shared"} count={list().complete ? list().shared.length : undefined}>
+        <SidebarItem icon="users" href={dashboardHref("shared", scope())} current={view() === "shared"} count={list().sidebar.shared}>
           Shared with me
         </SidebarItem>
       </Show>

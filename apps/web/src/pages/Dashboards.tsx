@@ -52,7 +52,15 @@ export function Dashboards() {
   }));
   createComputed(on([view, scopeKey], () => { setQuery(""); setPressed(new Set<string>()); }, { defer: true }));
   const list = createMemo(() => state.read(scope()));
-  const found = createMemo(() => viewDashboardList({ rows: list()[view()], search: query(), pressed: pressed(), now: new Date() }));
+  const rows = () => list()[view()];
+  createComputed(on(rows, (currentRows) => {
+    const selected = pressed();
+    if (!selected.size) return;
+    const present = new Set(currentRows.map(({ dashboard }) => dashboard.agentId));
+    const remaining = new Set([...selected].filter((agentId) => present.has(agentId)));
+    if (remaining.size !== selected.size) setPressed(remaining);
+  }));
+  const found = createMemo(() => viewDashboardList({ rows: rows(), search: query(), pressed: pressed(), now: new Date() }));
   const showGateway = () => scope().kind === "all" && state.knownNames().length > 0;
   const missing = createMemo<Extract<GatewaySelection, { state: "missing" }> | undefined>(() => {
     const current = scope();

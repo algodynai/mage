@@ -373,6 +373,59 @@ it.each(["500 response", "timeout"])("retries only the failed gateway after a %s
   expect(remoteAttempts).toBe(2);
 });
 
+it("keeps the sidebar counts and pins from the last good load while the list reloads or a gateway is down", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("scrollTo", () => {});
+  let remote: "ok" | "slow" | "down" = "ok";
+  let discovering = false;
+  let finishDiscovery: (() => void) | undefined;
+  let releaseRemote!: () => void;
+  const remoteData = { owned: [{ ...row("Team budget", true), agentId: "agent@Mac-Studio", pinned: true }], shared: [] };
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    if (input === "/api/relay/gateways") {
+      const gateways = { gateways: [{ name: "Mac-Studio" }] };
+      if (discovering) return new Promise<Response>((resolve) => { finishDiscovery = () => resolve(Response.json(gateways)); });
+      return Response.json(gateways);
+    }
+    if (input === "/api/relay/gateways/Mac-Studio/api/capabilities") return Response.json({ version: 2, multiUser: true, extensions: {}, agents: [] });
+    if (input === "/api/agents") return Response.json([]);
+    if (input === "/api/dashboards") return Response.json({ owned: [row("Local budget", true)], shared: [] });
+    if (input === "/api/relay/gateways/Mac-Studio/api/dashboards") {
+      if (remote === "down") return new Response(null, { status: 500 });
+      if (remote === "slow") return new Promise<Response>((resolve) => { releaseRemote = () => resolve(Response.json(remoteData)); });
+      return Response.json(remoteData);
+    }
+    throw new Error(`Unexpected request: ${input}`);
+  }));
+  const history = showPage();
+  const counts = () => Array.from(root.querySelectorAll('nav[aria-label="Dashboards"] [role="img"]'), (count) => count.getAttribute("aria-label"));
+  await vi.waitFor(() => expect(counts()).toEqual(["2 items", "0 items"]));
+  expect(pinnedLink("Team budget")).toBeTruthy();
+
+  remote = "slow";
+  history.set({ value: "/remote-gateways" });
+  await vi.waitFor(() => expect(root.textContent).toContain("Links"));
+  discovering = true;
+  history.set({ value: "/dashboards" });
+  await vi.waitFor(() => expect(finishDiscovery).toBeDefined());
+  expect(counts()).toEqual(["2 items", "0 items"]);
+  expect(pinnedLink("Team budget")).toBeTruthy();
+  discovering = false;
+  finishDiscovery?.();
+  await vi.waitFor(() => expect(releaseRemote).toBeDefined());
+  expect(counts()).toEqual(["2 items", "0 items"]);
+  expect(pinnedLink("Team budget")).toBeTruthy();
+  releaseRemote();
+
+  remote = "down";
+  history.set({ value: "/remote-gateways" });
+  await vi.waitFor(() => expect(root.textContent).toContain("Links"));
+  history.set({ value: "/dashboards" });
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t load dashboards from Mac-Studio"));
+  expect(counts()).toEqual(["2 items", "0 items"]);
+  expect(pinnedLink("Team budget")).toBeTruthy();
+});
+
 it("opens the row actions from the keyboard, restores focus, and reserves owner actions for owners", async () => {
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
@@ -623,6 +676,28 @@ it("narrows the list by search text and by pressed agent chips, and clears both 
   expect(titles()).toEqual(["Spending by month", "Portfolio drift", "Disk cleanup"]);
   expect(search.value).toBe("");
   expect(chip(/^Ray/).getAttribute("aria-pressed")).toBe("false");
+});
+
+it("clears a pressed agent when its last dashboard is removed, even if a new dashboard from that agent arrives", async () => {
+  const spending = { ...row("spending", true), agentId: "pif", agentName: "Pif" };
+  const portfolio = { ...row("portfolio", true), agentId: "ray", agentName: "Ray" };
+  const lists = { owned: [spending, portfolio] };
+  dashboardsFetch(lists, {
+    "/api/dashboards/portfolio": () => {
+      lists.owned = [spending, { ...portfolio, id: "forecast", title: "forecast" }];
+      return Response.json({ ok: true });
+    },
+  });
+  showPage();
+  await vi.waitFor(() => expect(dashboard("portfolio")).toBeTruthy());
+  const ray = () => getByRole(root, "button", { name: "Ray 1" });
+  ray().click();
+  expect(titles()).toEqual(["portfolio"]);
+  clickItem("portfolio", "Delete");
+  within(deleteDialog("portfolio")).getByRole("button", { name: "Delete" }).click();
+  await vi.waitFor(() => expect(dashboard("forecast")).toBeTruthy());
+  expect(ray().getAttribute("aria-pressed")).toBe("false");
+  expect(titles()).toEqual(["spending", "forecast"]);
 });
 
 it("keeps keyboard focus on a chip after pressing it", async () => {

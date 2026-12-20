@@ -31,6 +31,13 @@
   white-space: nowrap;
 }
 
+.ui-notice--action-wrap .ui-button {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+}
+
 .ui-warning-box {
   align-items: flex-start;
   margin: 8px 0 0;

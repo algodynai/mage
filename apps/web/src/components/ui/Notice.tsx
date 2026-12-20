@@ -14,11 +14,13 @@ export function Notice(props: {
   onAction?: () => void;
   busy?: boolean;
   actionDisabled?: boolean;
+  /** Let the action shrink and wrap its label (a narrow notice with a two-word action). */
+  actionWrap?: boolean;
   tone?: "danger" | "warning" | "neutral";
   icon?: IconName;
   role?: "alert" | "status";
 }) {
-  return <div class="ui-notice" role={props.role ?? "alert"} data-tone={props.tone === "danger" ? undefined : props.tone}>
+  return <div class="ui-notice" classList={{ "ui-notice--action-wrap": props.actionWrap }} role={props.role ?? "alert"} data-tone={props.tone === "danger" ? undefined : props.tone}>
     <Icon name={props.icon ?? "triangle-alert"} aria-hidden="true" />
     <span class="ui-notice-text">{props.children}</span>
     <Show when={props.onAction}>{(action) =>

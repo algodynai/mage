@@ -163,7 +163,7 @@ export function Visibility(props: Scope) {
     <Show when={props.enabled}>
       <Show when={view.error()}>{(error) => <Notice>{error()}</Notice>}</Show>
       <Show when={view.unknown()}>
-        <Notice actionLabel="Read again" actionIcon={false} actionDisabled={view.pending()} onAction={() => void view.retryRead()}>
+        <Notice actionLabel="Read again" actionIcon={false} actionDisabled={view.pending()} actionWrap onAction={() => void view.retryRead()}>
           Couldn’t read the flags after the error. The change may have gone through. Read them again before you change anything.
         </Notice>
       </Show>

@@ -64,8 +64,8 @@ export function RemoteFrameView(props: FrameViewProps & { target: DashboardFrame
 
   return (
     <>
-      {props.renderHeader?.(chatPath)}
-      <section class="frame-view" classList={{ "frame-view-panel": props.mode === "panel" }}>
+      {props.renderHeader?.({ checkedChatHref: chatPath, loading: host.busy, error: host.error, reload: host.reload })}
+      <section class="frame-view" hidden={props.stage && !!host.error()} classList={{ "frame-view-panel": props.mode === "panel", "frame-view-stage": props.stage }}>
         <Show when={!props.renderHeader}>
           <header class="frame-view-header">
             <Icon name="columns-2" aria-hidden="true" />
@@ -127,7 +127,7 @@ export function RemoteFrameView(props: FrameViewProps & { target: DashboardFrame
             </div>
           )}
         </Show>
-        <Show when={host.error()}>
+        <Show when={!props.stage && host.error()}>
           {(failure) => (
             <div class="frame-view-error" role="alert">
               <p>{hostErrorText(failure())}</p>
@@ -135,11 +135,11 @@ export function RemoteFrameView(props: FrameViewProps & { target: DashboardFrame
             </div>
           )}
         </Show>
-        <Show when={host.busy() && !host.error()}>
+        <Show when={!props.stage && host.busy() && !host.error()}>
           <p class="frame-view-notice" role="status">Loading dashboard…</p>
         </Show>
         {/* A keyed render makes a new iframe for each prepared view, so no shell or window is ever reused. */}
-        <Show when={host.shell()} keyed>
+        <Show when={(!props.stage || !host.error()) && host.shell()} keyed>
           {(shell) => (
             <iframe
               ref={(element) => host.bindShell(shell, element)}

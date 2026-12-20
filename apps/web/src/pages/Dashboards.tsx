@@ -5,6 +5,7 @@ import type { GatewayName } from "../api/gateway";
 import { fetchMainAgentPreference } from "../api/main-agent";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { DashboardAccessDialog } from "../components/DashboardAccessDialog";
+import { DASHBOARD_DELETE_DESCRIPTION } from "../components/DashboardListRow";
 import { DashboardPageRow } from "../components/DashboardPageRow";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -187,7 +188,7 @@ export function Dashboards() {
       <Show when={deleting()} keyed>{(row) => {
         const owner = visit();
         return <ConfirmDialog title={`Delete “${row.dashboard.title}”?`}
-          description="Its published page and history go too. Shared databases are kept. This can’t be undone."
+          description={DASHBOARD_DELETE_DESCRIPTION}
           confirmLabel="Delete" danger error={deleteError()} onCancel={() => setDeleting(undefined)} onConfirm={async () => {
             try {
               if (await owner?.remove(row)) setDeleting(undefined);

@@ -39,7 +39,8 @@ export function DashboardAccessDialog(props: {
   // The owner row shows the requester of the gateway that owns the dashboard.
   const owner = () => requester().user;
   const initial = props.dashboard.shares ?? [];
-  const [recipients] = createResource(() => (props.loadRecipients ? props.loadRecipients() : fetchDashboardRecipients(props.gateway)));
+  // Keep the dialog mounted while its recipient list loads, so closing it returns focus to its own trigger.
+  const [recipients] = createResource(() => (props.loadRecipients ? props.loadRecipients() : fetchDashboardRecipients(props.gateway)), { initialValue: { users: [] } });
   const [userShares, setUserShares] = createSignal<UserShare[]>(initial.filter((share): share is UserShare => share.kind === "user"));
   const [everyoneMode, setEveryoneMode] = createSignal<Mode | null>(initial.find((share) => share.kind === "all")?.mode ?? null);
   const [selected, setSelected] = createSignal("");
@@ -154,7 +155,7 @@ export function DashboardAccessDialog(props: {
               { label: restrictedAccess, checked: !everyoneMode(), onSelect: () => setEveryoneMode(null) },
               { label: platformAccess, checked: !!everyoneMode(), onSelect: () => setEveryoneMode((current) => current ?? "read") },
             ]} />
-          <span class="share-general__detail">{everyoneMode() ? "Or only people with access." : `Or ${platformAccess}, who can ${platformVerbs()}.`}</span>
+          <span class="share-general__detail">{everyoneMode() ? "Or only people with access." : props.platformReadOnly ? "Or everyone on the platform." : `Or ${platformAccess}, who can ${platformVerbs()}.`}</span>
         </div>
         <Show when={everyoneMode()}>{(mode) => (
           <Show when={!props.platformReadOnly} fallback={<span class="share-owner">{modeLabel("read")}</span>}>

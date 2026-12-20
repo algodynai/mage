@@ -1,5 +1,5 @@
 import { Icon } from "../components/ui/Icon";
-import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, useContext } from "solid-js";
+import { For, Show, Suspense, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, useContext } from "solid-js";
 import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
 import { isPiSdk } from "@mage/shared/types";
 import { fetchSkills, fetchSkill, fetchSkillVersions, uploadSkill, fetchSkillRecipients, saveSkillShares, deleteSkill, skillPath, skillsPath, skillsCategory, skillsCategoryPath, SkillRequestError, type SkillRow, type SkillShare } from "../api/skills";
@@ -388,7 +388,7 @@ function SkillsView(props: { gateway?: GatewayName; id?: string; gateways?: read
     <input ref={(element) => { folderInput = element; element.setAttribute("webkitdirectory", ""); }} aria-label="Skill folder files" type="file" multiple hidden onChange={(event) => selected(event, true)} />
     <Show when={replacement()}>{(item) => <ConfirmDialog title="Replace existing skill" description="Replace the content of your skill? Sharing and enable settings will be kept, and the current content saved in version history." confirmLabel="Replace" error={error()} onCancel={() => setReplacement(undefined)} onConfirm={() => upload(item().files, item().folder, item().id)} />}</Show>
     <Show when={choosingReplacement()}>{(row) => <Modal title={`Update ${row().name}`} onClose={() => setChoosingReplacement(undefined)}><p class="skill-dialog-intro">Upload a new version with the same skill name. Sharing and enable settings stay the same, and the current content goes to version history.</p><div class="skill-dialog-choices"><Button icon="file-archive" onClick={() => { setReplaceTarget(row().id); setChoosingReplacement(undefined); zipInput?.click(); }}>Update from zip</Button><Button icon="folder-open" onClick={() => { setReplaceTarget(row().id); setChoosingReplacement(undefined); folderInput?.click(); }}>Update from folder</Button></div></Modal>}</Show>
-    <Show when={managing()}>{(row) => <DashboardAccessDialog dashboard={{ id: row().id, title: row().name, shares: row().shares }} gateway={gateway} loadRecipients={() => fetchSkillRecipients(gateway)} saveShares={(id, shares) => saveSkillShares(id, shares, gateway)} reload={() => reloadShares(row().id)} platformReadOnly note="People with access can turn this skill on for their own agents. Editors can also change its content. Only you can share or delete it." onClose={() => setManaging(undefined)} onSaved={async () => { await refetch(); }} />}</Show>
+    <Show when={managing()}>{(row) => <Suspense fallback={null}><DashboardAccessDialog dashboard={{ id: row().id, title: row().name, shares: row().shares }} gateway={gateway} loadRecipients={() => fetchSkillRecipients(gateway)} saveShares={(id, shares) => saveSkillShares(id, shares, gateway)} reload={() => reloadShares(row().id)} platformReadOnly note="People with access can turn this skill on for their own agents. Editors can also change its content. Only you can share or delete it." onClose={() => setManaging(undefined)} onSaved={async () => { await refetch(); }} /></Suspense>}</Show>
     <Show when={importing()}><SkillImportDialog gateway={gateway} onClose={() => setImporting(false)} /></Show>
     <Show when={createAgents()}>{(eligible) => <Modal title="Create a skill with…" sheet class="skills-create-modal" closeButton
       onClose={() => setCreateAgents(undefined)} footer={<Button onClick={() => setCreateAgents(undefined)}>Cancel</Button>}>
@@ -401,7 +401,15 @@ function SkillsView(props: { gateway?: GatewayName; id?: string; gateways?: read
         </Button>
       }</For></div>
     </Modal>}</Show>
-    <Show when={versions()}>{(row) => <SkillVersionsDialog skill={row()} gateway={gateway} onClose={() => setVersions(undefined)} onRestored={async () => { await refetch(); setVersionsTick((tick) => tick + 1); }} />}</Show>
+    <Show when={versions()}>{(row) => {
+      // The dialog stays open across a restore or upload; take the refreshed row so its Current date follows the skill.
+      const current = () => {
+        if (detailData()?.id === row().id) return detailData()!;
+        const list = listData();
+        return [...(list?.mine ?? []), ...(list?.sharedWithMe ?? [])].find((item) => item.id === row().id) ?? row();
+      };
+      return <SkillVersionsDialog skill={current()} gateway={gateway} onClose={() => setVersions(undefined)} onRestored={async () => { await refetch(); setVersionsTick((tick) => tick + 1); }} />;
+    }}</Show>
     <Show when={deleting()}>{(row) => <ConfirmDialog class="skill-delete-dialog" title={`Delete ${row().name}?`} description={deleteBody()} confirmLabel="Delete" danger error={error()} onCancel={() => setDeleting(undefined)} onConfirm={async () => {
       // The open confirmation obeys the unknown state of the page. After a failed delete and a failed read, no click repeats the delete.
       if (unknown()) { setError("The skill list could not be read after the error. Use Retry before you delete again."); return; }

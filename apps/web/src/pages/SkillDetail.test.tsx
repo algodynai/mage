@@ -303,17 +303,20 @@ describe("Skill page", () => {
 
   it("opens the Versions dialog from the Details count with the current row first and working Restore", async () => {
     let versionReads = 0;
+    let updatedAt = new Date(2026, 11, 2, 16, 12).getTime();
     let saved = [
       { id: "v-2", createdAt: new Date(2026, 11, 1, 10, 5).getTime() },
       { id: "v-1", createdAt: new Date(2026, 10, 30, 18, 47).getTime() },
     ];
     respond = (path, init) => {
+      if (path === "/api/skills/s1" && (init?.method ?? "GET") === "GET") return Response.json(skill({ updatedAt }));
       if (path === "/api/skills/s1/versions" && (init?.method ?? "GET") === "GET") {
         versionReads++;
         return Response.json({ versions: saved });
       }
       if (path === "/api/skills/s1/versions/v-2/restore" && init?.method === "POST") {
         saved = [{ id: "v-3", createdAt: new Date(2026, 11, 1, 10, 5).getTime() }, ...saved];
+        updatedAt = new Date(2026, 11, 3, 9, 30).getTime();
         return Response.json({ id: "s1", name: "meeting-notes" });
       }
     };
@@ -339,6 +342,8 @@ describe("Skill page", () => {
     await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/s1/versions/v-2/restore", method: "POST", body: undefined }));
     await vi.waitFor(() => expect(dialog.querySelectorAll(".skill-version")).toHaveLength(4));
     expect(dialog.querySelector(".skill-version")?.textContent).toContain("Version 4");
+    await vi.waitFor(() => expect(dialog.querySelector(".skill-version")?.textContent).toContain("Dec 3, 9:30 AM"));
+    expect(dialog.querySelector(".skill-version")?.textContent).not.toContain("Dec 2, 4:12 PM");
     expect(getByRole(dialog, "button", { name: "Restore version 2" })).toBeTruthy();
     expect(getByRole(dialog, "button", { name: "Close" })).toBeTruthy();
     expect(getByRole(dialog, "button", { name: "Close versions" }).textContent).toBe("Close");
@@ -370,7 +375,7 @@ describe("Skill page", () => {
     getByRole(root, "button", { name: "Share" }).click();
     const dialog = await vi.waitFor(() => getByRole(document.body, "dialog", { name: "Share “meeting-notes”" }));
     expect(dialog.textContent).toContain("People with access can turn this skill on for their own agents. Editors can also change its content. Only you can share or delete it.");
-    expect(dialog.textContent).toContain("Or Everyone on the platform, who can view.");
+    expect(dialog.textContent).toContain("Or everyone on the platform.");
   });
 
   it("builds the Delete dialog from versions, shares and enabled agents and calls today’s delete route", async () => {

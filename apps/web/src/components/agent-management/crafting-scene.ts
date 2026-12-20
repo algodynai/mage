@@ -13,14 +13,19 @@ export function startCraftingScene(canvas: HTMLCanvasElement, started: number, d
   const ctx = canvas.getContext("2d");
   if (!ctx) return () => {};
   const streaks = seeds(64), sparks = seeds(14), shards = seeds(26);
-  let width = 0, height = 0, size = 0;
+  let width = 0, height = 0, size = 0, centerX = 0, centerY = 0;
   let ink = "white";
   let frame: number;
   const resize = () => {
     const ratio = Math.min(devicePixelRatio, 2);
     width = canvas.clientWidth;
     height = canvas.clientHeight;
-    size = Math.min(220, Math.max(96, Math.min(width * 0.15, height * 0.2)));
+    // Orbit the avatar wherever the page lays it out.
+    const avatar = canvas.parentElement?.querySelector(".agent-crafting-avatar")?.getBoundingClientRect();
+    const box = canvas.getBoundingClientRect();
+    centerX = avatar ? avatar.left - box.left + avatar.width / 2 : width / 2;
+    centerY = avatar ? avatar.top - box.top + avatar.height / 2 : height * 0.38;
+    size = avatar?.width || Math.min(220, Math.max(96, Math.min(width * 0.15, height * 0.2)));
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     ink = getComputedStyle(canvas).color;
@@ -48,7 +53,7 @@ export function startCraftingScene(canvas: HTMLCanvasElement, started: number, d
     const edge = Math.hypot(width, height) * 0.52;
     ctx.clearRect(0, 0, width, height);
     ctx.save();
-    ctx.translate(width / 2, height * 0.38);
+    ctx.translate(centerX, centerY);
     ctx.strokeStyle = ctx.fillStyle = ink;
     ctx.lineCap = "round";
     const rush = u < 0 ? 0 : u * 1.55;

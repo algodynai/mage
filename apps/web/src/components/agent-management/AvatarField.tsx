@@ -4,6 +4,8 @@ import { defaultRibbonAvatar, surpriseRibbonAvatar } from "../../lib/ribbon-avat
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { RibbonAvatarDialog } from "./RibbonAvatarDialog";
 import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { Tooltip } from "../ui/Tooltip";
 import "./agent-management.css";
 
 export type AvatarDraft = { ribbon?: RibbonAvatar; file?: File; existing?: string };
@@ -27,7 +29,7 @@ export function AvatarPreview(props: { image?: string; agentId: string; label?: 
     class="agent-avatar-preview" emojiClass="agent-avatar-emoji" draggable={false} />;
 }
 
-export function AvatarField(props: { value: AvatarDraft; agentId: string; upload?: boolean; inlineEditor?: boolean; disabled?: boolean; onChange: (draft: AvatarDraft) => void }) {
+export function AvatarField(props: { value: AvatarDraft; agentId: string; upload?: boolean; inlineEditor?: boolean; /** A pencil on the avatar button that says it can be clicked. */ badge?: boolean; disabled?: boolean; onChange: (draft: AvatarDraft) => void }) {
   let input: HTMLInputElement | undefined;
   const [dragOver, setDragOver] = createSignal(false);
   const [customizing, setCustomizing] = createSignal(false);
@@ -47,6 +49,11 @@ export function AvatarField(props: { value: AvatarDraft; agentId: string; upload
   };
   const renderPreview = () => <AvatarPreview agentId={props.agentId}
     image={preview() ?? props.value.existing ?? (props.value.ribbon && encodeRibbonAvatar(props.value.ribbon))} />;
+  const customizeButton = () => <button type="button" class="agent-avatar-customize" aria-label="Customize avatar"
+    disabled={props.disabled} onClick={() => setCustomizing(true)}>
+    {renderPreview()}
+    <Show when={props.badge}><span class="agent-avatar-badge" aria-hidden="true"><Icon name="pencil" /></span></Show>
+  </button>;
   return <div class="agent-avatar-field" classList={{ "is-drag-over": dragOver() }}
     onDragOver={(event) => {
       event.preventDefault();
@@ -61,8 +68,9 @@ export function AvatarField(props: { value: AvatarDraft; agentId: string; upload
       accept(event.dataTransfer?.files[0]);
     }}>
     <Show when={props.inlineEditor} fallback={renderPreview()}>
-      <button type="button" class="agent-avatar-customize" aria-label="Customize avatar" disabled={props.disabled}
-        onClick={() => setCustomizing(true)}>{renderPreview()}</button>
+      <Show when={props.badge} fallback={customizeButton()}>
+        <Tooltip label="Customize avatar" disabled={() => !!props.disabled}>{customizeButton()}</Tooltip>
+      </Show>
     </Show>
     <div class="agent-avatar-actions">
       <Show when={props.inlineEditor} fallback={<Button disabled={props.disabled} onClick={() => setCustomizing(true)}>Customize avatar</Button>}>

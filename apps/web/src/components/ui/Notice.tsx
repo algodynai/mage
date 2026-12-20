@@ -1,6 +1,6 @@
 import { Show, type JSX } from "solid-js";
 import { Button } from "./Button";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import "./Notice.css";
 
 /** A failure to load or save, announced as an alert, with an outlined action on the right ("Retry" by default). */
@@ -14,10 +14,13 @@ export function Notice(props: { children: JSX.Element; actionLabel?: string; onA
   </div>;
 }
 
-/** A heads-up that does not stop anything: a warm box with a warning icon. */
-export function WarningBox(props: { children: JSX.Element }) {
-  return <div class="ui-warning-box" role="note">
-    <Icon name="triangle-alert" aria-hidden="true" />
+/**
+ * A heads-up that does not stop anything: a warm box with a warning icon. A page's own reason for being blocked can
+ * name another icon and announce itself as an alert.
+ */
+export function WarningBox(props: { children: JSX.Element; icon?: IconName; role?: "note" | "alert" }) {
+  return <div class="ui-warning-box" role={props.role ?? "note"}>
+    <Icon name={props.icon ?? "triangle-alert"} aria-hidden="true" />
     <span>{props.children}</span>
   </div>;
 }

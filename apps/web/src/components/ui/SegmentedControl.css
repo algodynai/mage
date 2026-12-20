@@ -17,6 +17,9 @@
   transition: background-color 140ms var(--ease), color 140ms;
 }
 
+.ui-segmented button:has(> .lucide) { display: inline-flex; align-items: center; gap: 6px; }
+.ui-segmented button > .lucide { width: 14px; height: 14px; }
+
 .ui-segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: var(--hover); color: var(--ink); }
 .ui-segmented button[aria-checked="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--elev-1); }
 .ui-segmented button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }

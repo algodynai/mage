@@ -62,4 +62,10 @@ export function resolveModelChoice(models: Model[], choice: { provider?: string;
     if (match) return match;
   }
 }
+const defaultRank = (source: string) => source === "owned" ? 0 : source === "environment" ? 2 : 1;
+/** The row the gateway flags as default: owned before other sources before environment, then list order. */
+export function defaultModel(models: Model[]): Model | undefined {
+  return models.filter((model) => model.default)
+    .sort((a, b) => defaultRank(a.source) - defaultRank(b.source) || models.indexOf(a) - models.indexOf(b))[0];
+}
 export const errorText = (error: unknown) => error instanceof SetupError ? error.message : "The request failed. Try again.";

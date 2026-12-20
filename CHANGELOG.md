@@ -10,6 +10,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Added
+- The New agent page is redrawn: the gateway's default model is preselected and tagged "Default", errors show as notices with clearer copy, and the crafting overlay and discard dialog use the new look. ([ALG-1088](https://linear.app/algodyn/issue/ALG-1088))
+
 - Webhooks keep a history of their last 200 calls (start, outcome, finish time, run) and list it at `GET /api/agents/:id/webhooks/:name/calls`; `lastCall` gains the run key. ([ALG-1097](https://linear.app/algodyn/issue/ALG-1097))
 
 - Skills lists show which of your agents use each skill, and a skill's agents can be read and turned on or off one agent at a time, on this gateway or a linked one, without touching the agent's other skills. ([ALG-1066](https://linear.app/algodyn/issue/ALG-1066))

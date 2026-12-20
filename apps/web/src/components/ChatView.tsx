@@ -456,7 +456,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     dirty: settingsDirty,
     busy: settingsSaving,
     content: () => <AgentSettingsPanel agent={agent.latest!} onDirty={setSettingsDirty}
-      onSaving={setSettingsSaving} onAgentChanged={refreshAgentSettingsIdentity} />,
+      onSaving={setSettingsSaving} onAgentChanged={refreshAgentSettingsIdentity} onTeamsChanged={() => void extensions.refresh()} />,
   };
   const hasSettings = () => !agent.error && agent.latest?.id === params.agentId;
   const panels = createPanelHost(() => [

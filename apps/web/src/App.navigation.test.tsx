@@ -69,6 +69,8 @@ beforeEach(() => {
       case "/api/agents/sessions": return Response.json({ items: sessions });
       case "/api/chat-projects": return Response.json({ items: [project] });
       case "/api/dashboards": return Response.json({ owned: [], shared: [] });
+      case "/api/teams": return Response.json({ teams: [] });
+      case "/api/admin/forks": return Response.json({ forks: [] });
       case "/api/skills": return Response.json(skills);
       default: return Response.json({});
     }

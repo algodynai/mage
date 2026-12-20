@@ -39,6 +39,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- The agent's Settings panel now holds team sharing: team chips, the Everyone switch and the removal confirm sit in its Sharing section and save with the panel's own Save. A failed team save says "Couldn’t save the teams." and the remove confirm follows the Everyone value being saved. ([ALG-1091](https://linear.app/algodyn/issue/ALG-1091))
 - The Dashboards list is redrawn: one list, newest first, grouped by date, with a search field and one filter chip per agent, a hover Pin and Ask button on each row, and a row menu (Open in new tab, Copy link, Manage access, Delete). Owners see who a dashboard is shared with. Loading, empty, error, no-match and delete use the new states. A dashboard that takes inputs now opens its dashboard view. The page toolbar has a Back button. The sidebar keeps its last known counts and pins during reloads and linked gateway outages. ([ALG-1069](https://linear.app/algodyn/issue/ALG-1069))
 - Redrew the Settings sidebar, the phone Settings list and the "← Settings" link, and renamed the "Configuration" group to "This computer". The line above each page that named the computer or gateway is gone. Added shared page pieces (page header, section, setting row, list row, notice, empty state, skeleton, status word, segmented control, team tile) for the Settings page redraws. ([ALG-1071](https://linear.app/algodyn/issue/ALG-1071))
 

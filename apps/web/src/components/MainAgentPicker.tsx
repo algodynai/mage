@@ -157,8 +157,8 @@ export function MainAgentPicker(props: {
       <style>{`
         .main-agent-picker .ui-modal.main-agent-modal { overflow: hidden; }
         @media (min-width: 761px) { .main-agent-picker .ui-modal.main-agent-modal { width: min(440px, 100%); } }
-        .main-agent-picker .main-agent-intro { margin: 0; color: var(--ink-muted); font: 400 14px/21px var(--font); }
-        .main-agent-picker .main-agent-reassurance { margin-top: 4px; color: var(--ink-faint); font-size: 13px; }
+        .main-agent-picker .main-agent-intro { margin: 0 0 14px; color: var(--ink-muted); font: 400 14px/21px var(--font); }
+        .main-agent-picker .main-agent-reassurance { color: var(--ink-faint); font-size: 13px; }
         .main-agent-carousel { padding: 6px 0 4px; text-align: center; }
         .main-agent-stage { --avatar: 112px; --step-0: 0px; --step-1: 104px; --step-2: 170px; --step-3: 220px; --ease-slide: cubic-bezier(.22,1,.36,1); position: relative; height: var(--avatar); margin: 18px 0 14px; overflow: hidden; }
         .main-agent-slot { position: absolute; left: 50%; top: 0; width: var(--avatar); height: var(--avatar); margin-left: calc(var(--avatar) / -2); padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; transform: translateX(var(--x)); transition: transform 560ms var(--ease-slide), opacity 420ms var(--ease-slide); will-change: transform; }

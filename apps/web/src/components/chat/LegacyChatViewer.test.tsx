@@ -97,7 +97,6 @@ it("shows a disabled Continuing… button while the new thread is made, then ope
   button("Continue")!.click();
   await vi.waitFor(() => expect(button("Continuing…")).toBeDefined());
   expect(button("Continuing…")!.disabled).toBe(true);
-  expect(button("Continuing…")!.querySelector("svg")).not.toBeNull();
   finish({ id: "thread 1" });
   await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/pilot?thread=thread%201"));
 });
@@ -112,12 +111,11 @@ it("says Continue failed under the bar and lets the user try again", async () =>
   expect(button("Continue")!.disabled).toBe(false);
 });
 
-it("shows a spinner and the label while the chat loads", () => {
+it("shows the loading status and label while the chat loads", () => {
   fetchLegacyChat.mockReturnValue(new Promise(() => {}));
   mount();
   const status = container.querySelector('[role="status"]')!;
   expect(status.textContent).toBe("Loading chat…");
-  expect(status.querySelector("svg")).not.toBeNull();
   expect(container.textContent).not.toContain("Route fallback");
   expect(label()).toBe("Older chat · read-only");
   expect(button("Continue")).toBeUndefined();

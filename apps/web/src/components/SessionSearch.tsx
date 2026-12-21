@@ -127,6 +127,27 @@ function SearchPalette(props: { onClose: () => void }) {
   const [pending, setPending] = createSignal<string[]>([]);
   const [capped, setCapped] = createSignal<string[]>([]);
   let inputRef!: HTMLInputElement;
+  let touchStart: { x: number; y: number; scrolled: boolean } | undefined;
+  const touchStartAt = (event: TouchEvent & { target: Element }) => {
+    const touch = event.touches[0];
+    if (!touch) return;
+    const list = event.target.closest?.(".session-search-results");
+    touchStart = {
+      x: touch.clientX,
+      y: touch.clientY,
+      scrolled: (list?.scrollTop ?? 0) > 0,
+    };
+  };
+  const touchEnded = (event: TouchEvent & { target: Element }) => {
+    const start = touchStart;
+    touchStart = undefined;
+    const touch = event.changedTouches[0];
+    if (!start || !touch) return;
+    const down = touch.clientY - start.y;
+    const sideways = Math.abs(touch.clientX - start.x);
+    if (down < 72 || down <= sideways * 1.5 || start.scrolled) return;
+    props.onClose();
+  };
   const olderStart = createMemo(() => {
     const index = items().findIndex(isOlderChat);
     return index < 0 ? items().length : index;
@@ -257,7 +278,12 @@ function SearchPalette(props: { onClose: () => void }) {
     );
   };
   return (
-    <div class="session-search">
+    <div
+      class="session-search"
+      onTouchStart={touchStartAt}
+      onTouchEnd={touchEnded}
+      onTouchCancel={() => { touchStart = undefined; }}
+    >
       <Modal title="Search chats" titleHidden onClose={props.onClose} size="lg">
         <div class="session-search-field">
           <Icon name="search" size={18} aria-hidden="true" />
@@ -308,7 +334,6 @@ function SearchPalette(props: { onClose: () => void }) {
               {null}
             </Button>
           </Show>
-          <Button variant="ghost" size="sm" class="session-search-cancel" tabIndex={-1} onClick={props.onClose}>Cancel</Button>
         </div>
         <Show when={error()}>
           <div class="session-search-state session-search-error" role="alert">
@@ -393,7 +418,6 @@ function SearchPalette(props: { onClose: () => void }) {
         justify-content: center; flex: none; width: 30px; height: 30px; padding: 0; border-radius: var(--r-md);
       }
       .session-search .session-search-field > .ui-button:hover:not(:disabled) { color: var(--ink); }
-      .session-search .session-search-field > .session-search-cancel { display: none; width: auto; padding: 0 8px; color: var(--ink-muted); font-size: 14px; font-weight: 500; }
       .session-search-state {
         display: flex; align-items: center; gap: 8px; flex: none; margin: 0; padding: 14px 18px;
         box-shadow: inset 0 1px 0 var(--line); color: var(--ink-muted); font-size: 14px; line-height: 20px;
@@ -453,7 +477,6 @@ function SearchPalette(props: { onClose: () => void }) {
         .session-search .ui-modal { width: 100%; max-height: none; border-radius: 0; }
         .session-search-results { flex: 1; max-height: none; }
         .session-search-esc, .session-search-hint { display: none; }
-        .session-search .session-search-field > .session-search-cancel { display: inline-flex; }
         .session-search-footer:not(:has(.session-search-capped)) { display: none; }
         .session-search-capped { margin-left: 0; }
       }

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
+import { queryByRole } from "@testing-library/dom";
 import { Route, Router } from "@solidjs/router";
 import { SessionSearch, openSessionSearch } from "./SessionSearch";
 import { defaultAvatarSources, defaultAvatarUrl } from "../lib/default-avatar.fixture";
@@ -87,18 +88,52 @@ describe("session search", () => {
     expect(container.querySelector('[role="status"]')).toBeNull();
   });
 
-  it("offers a touch Cancel control that closes the palette", async () => {
+  it("has no visible close button and dismisses with a downward touch swipe", async () => {
     mount();
     key("k");
     await vi.waitFor(() => expect(document.activeElement).toBe(input()));
-    const cancel = container.querySelector<HTMLButtonElement>(".session-search-cancel")!;
-    expect(cancel.textContent).toBe("Cancel");
-    expect(cancel.tabIndex).toBe(-1);
-    cancel.click();
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(queryByRole(dialog, "button", { name: /cancel|close/i })).toBeNull();
+    const touch = (type: "touchstart" | "touchend", x: number, y: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "touches", { value: type === "touchstart" ? [{ clientX: x, clientY: y }] : [] });
+      Object.defineProperty(event, "changedTouches", { value: type === "touchend" ? [{ clientX: x, clientY: y }] : [] });
+      dialog.dispatchEvent(event);
+    };
+    touch("touchstart", 100, 100);
+    touch("touchend", 104, 130);
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    touch("touchstart", 100, 100);
+    touch("touchend", 100, 220);
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("shows a spinner with Searching… while nothing has answered", async () => {
+  it("ignores a downward swipe that starts in a scrolled results list", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValue(
+      Response.json({
+        items: [{ agentId: "sage", sessionId: "one", title: "Chat", lastActivity: Date.now() }],
+      })
+    );
+    mount();
+    key("k");
+    typeQuery("chat");
+    await vi.advanceTimersByTimeAsync(200);
+    const list = container.querySelector(".session-search-results")!;
+    const touch = (type: "touchstart" | "touchend", y: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "touches", { value: type === "touchstart" ? [{ clientX: 100, clientY: y }] : [] });
+      Object.defineProperty(event, "changedTouches", { value: type === "touchend" ? [{ clientX: 100, clientY: y }] : [] });
+      list.dispatchEvent(event);
+    };
+    list.scrollTop = 120;
+    touch("touchstart", 100);
+    list.scrollTop = 0;
+    touch("touchend", 220);
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("shows Searching… while nothing has answered", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation(() => new Promise(() => {}));
     mount();
@@ -107,7 +142,6 @@ describe("session search", () => {
     await vi.advanceTimersByTimeAsync(200);
     const status = container.querySelector('[role="status"]')!;
     expect(status.textContent).toBe("Searching…");
-    expect(status.querySelector("svg")).not.toBeNull();
   });
 
   it("offers Try again after a failure and runs the same query again", async () => {

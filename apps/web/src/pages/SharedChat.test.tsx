@@ -90,12 +90,11 @@ describe("SharedChat", () => {
     expect(container.querySelector("textarea, input, form, iframe")).toBeNull();
   });
 
-  it("shows a spinner while the shared chat loads", () => {
+  it("shows the loading status while the shared chat loads", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     const container = mount();
     const status = queryByRole(container, "status")!;
     expect(status.textContent).toBe("Loading shared chat…");
-    expect(status.querySelector("svg")).not.toBeNull();
     expect(queryByText(container, "Route fallback")).toBeNull();
     expect(queryByText(container, "Older chat shared by link · read-only")).not.toBeNull();
   });

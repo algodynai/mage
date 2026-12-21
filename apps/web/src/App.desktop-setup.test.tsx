@@ -1176,11 +1176,31 @@ it("lets setup progress after a failed profile save by skipping the step", async
     expect(rows).toHaveLength(1);
     return rows;
   });
-  expect(alerts[0].textContent).toBe("The request failed. Try again.");
+  expect(alerts[0].textContent).toContain("The request failed. Try again.");
   expect(alerts[0].closest("form")).toBeTruthy();
+  expect((within(alerts[0]).getByRole("button", { name: "Try again" }) as HTMLButtonElement).disabled).toBe(false);
+  expect((await button("Continue") as HTMLButtonElement).disabled).toBe(true);
   await click("Skip");
   await heading("Where do your agents run?");
   expect(setupWrites).toEqual([{ skipped: ["profile"] }]);
+});
+
+it("retries a failed profile save with Try again", async () => {
+  const submitted: unknown[] = [];
+  overrides = (path, method, body) => {
+    if (path !== "/api/me/profile" || method !== "PATCH") return;
+    submitted.push(body);
+    return submitted.length === 1 ? response({}, 503) : response({ ...body, photoUrl: null, gravatarUrl: null });
+  };
+  boot("/agents");
+  await click("Get started");
+  fireEvent.input(getByLabelText(root, "Name"), { target: { value: "Alex Moreau" } });
+  fireEvent.input(getByLabelText(root, "Email"), { target: { value: "alex@example.com" } });
+  await click("Continue");
+  const alert = await findByRole(root, "alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  await heading("Where do your agents run?");
+  expect(submitted).toEqual([{ name: "Alex Moreau", email: "alex@example.com" }, { name: "Alex Moreau", email: "alex@example.com" }]);
 });
 
 it("shows the refresh line and Retry when resetting setup fails", async () => {

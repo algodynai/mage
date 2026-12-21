@@ -35,8 +35,7 @@ export function ProfileStep(props: { busy: boolean; error?: string; onSave: (nam
     onCleanup(() => { active = false; clearTimeout(timer); });
   });
 
-  function submit(event: SubmitEvent) {
-    event.preventDefault();
+  function save() {
     if (props.busy) return;
     const validName = !!name().trim();
     const validEmail = isProfileEmail(email());
@@ -47,11 +46,19 @@ export function ProfileStep(props: { busy: boolean; error?: string; onSave: (nam
     else props.onSave(name().trim(), email().trim());
   }
 
+  const failed = () => !!props.error && !props.busy;
+  const locked = () => props.busy || failed();
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    save();
+  }
+
   return <>
     <UserAvatar iconFallback fallbackIcon="user-round" image={profile()?.photoUrl} fallbackImage={gravatar()} class="wizard-avatar" />
     <h1 class="ui-access__title">What should your agents call you?</h1>
     <form ref={form} class="wizard-form" noValidate onSubmit={submit}>
-      <TextField variant="access" label="Name" id="setup-profile-name" autocomplete="name" value={name()} disabled={props.busy}
+      <TextField variant="access" label="Name" id="setup-profile-name" autocomplete="name" value={name()} disabled={locked()}
         aria-invalid={nameError() ? "true" : undefined}
         aria-describedby={nameError() ? "setup-profile-name-error" : undefined}
         onInput={(event) => {
@@ -64,7 +71,7 @@ export function ProfileStep(props: { busy: boolean; error?: string; onSave: (nam
         </p>
       </Show>
       <TextField variant="access" label="Email" id="setup-profile-email" type="email" autocomplete="email" placeholder="name@example.com"
-        value={email()} disabled={props.busy}
+        value={email()} disabled={locked()}
         aria-invalid={emailError() ? "true" : undefined}
         aria-describedby={emailError() ? "setup-profile-email-error" : "setup-profile-email-help"}
         onInput={(event) => {
@@ -80,10 +87,10 @@ export function ProfileStep(props: { busy: boolean; error?: string; onSave: (nam
       </Show>
       <Show when={props.error}>
         {(message) => <p class="wizard-field-error" role="alert">
-          <Icon name="circle-alert" aria-hidden="true" />{message()}
+          <Icon name="circle-alert" aria-hidden="true" />{message()}{" "}<button type="button" class="wizard-retry" disabled={props.busy} onClick={save}>Try again</button>
         </p>}
       </Show>
-      <Button variant="primary" size="lg" class="wizard-cta" type="submit" disabled={props.busy}>{props.busy ? "Saving…" : "Continue"}</Button>
+      <Button variant="primary" size="lg" class="wizard-cta" type="submit" disabled={locked()}>{props.busy ? "Saving…" : "Continue"}</Button>
     </form>
   </>;
 }

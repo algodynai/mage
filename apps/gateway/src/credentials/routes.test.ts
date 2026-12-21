@@ -41,10 +41,31 @@ it("lists only caller presence and team presence without secret or owner metadat
   storePersonalExtensionTokens(store, "bob", "token", { apiToken: "bob-secret" });
   const response = await app().router.request("/agents/agent/connections?userId=bob");
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ connections: [
-    { kind: "oauth", id: "google", name: "google", personal: false, team: true },
+  const body = await response.json() as { connections: Array<Record<string, unknown>> };
+  expect(body).toEqual({ connections: [
+    { kind: "oauth", id: "google", name: "google", personal: false, team: true, needsReconnect: { personal: false, team: false } },
     { kind: "extension", id: "token", name: "Token", personal: false, team: true },
   ] });
+  expect(body.connections[1]).not.toHaveProperty("needsReconnect");
+});
+it("reports needsReconnect per scope for stored grants and still lists them", async () => {
+  oauthStore.save({ ...grant("alice"), status: "needs_reconnect" });
+  oauthStore.save({ ...grant(), status: "needs_reconnect" });
+  const response = await app().router.request("/agents/agent/connections");
+  expect(response.status).toBe(200);
+  expect((await response.json() as { connections: unknown[] }).connections).toEqual([
+    { kind: "oauth", id: "google", name: "google", personal: true, team: true, needsReconnect: { personal: true, team: true } },
+    { kind: "extension", id: "token", name: "Token", personal: false, team: true },
+  ]);
+});
+it("reports needsReconnect per scope independently", async () => {
+  oauthStore.save({ ...grant("alice"), status: "needs_reconnect" });
+  oauthStore.save(grant());
+  const response = await app().router.request("/agents/agent/connections");
+  expect((await response.json() as { connections: unknown[] }).connections).toEqual([
+    { kind: "oauth", id: "google", name: "google", personal: true, team: true, needsReconnect: { personal: true, team: false } },
+    { kind: "extension", id: "token", name: "Token", personal: false, team: true },
+  ]);
 });
 it("deletes caller tokens only and immediately falls back while OAuth revocation hangs", async () => {
   oauthStore.save(grant("alice"));
@@ -86,11 +107,11 @@ it("lists a personal token saved via another agent and reports disconnected afte
 it("lists team connections without a user in single-user mode", async () => {
   multiUser = false;
   userId = undefined;
-  oauthStore.save(grant());
+  oauthStore.save({ ...grant(), status: "needs_reconnect" });
   const response = await app().router.request("/agents/agent/connections");
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ connections: [
-    { kind: "oauth", id: "google", name: "google", personal: false, team: true },
+    { kind: "oauth", id: "google", name: "google", personal: false, team: true, needsReconnect: { personal: false, team: true } },
     { kind: "extension", id: "token", name: "Token", personal: false, team: true },
   ] });
 });

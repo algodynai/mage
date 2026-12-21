@@ -10,6 +10,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Added
+- See an agent’s connections (sign-ins, API credentials, MCP servers) in the Extensions panel behind an Extensions | Connections switch, with per-scope reconnect status, a warning dot, own-grant Disconnect and the System tag and MCP live status with Retry on extension rows. ([ALG-1090](https://linear.app/algodyn/issue/ALG-1090))
+
 - Webhooks have a run history page: the webhooks panel menu opens it, the last call time links to its run, and webhook run pages show the run’s history and duration. ([ALG-1098](https://linear.app/algodyn/issue/ALG-1098))
 
 - The New agent page is redrawn: the gateway's default model is preselected and tagged "Default", errors show as notices with clearer copy, and the crafting overlay and discard dialog use the new look. ([ALG-1088](https://linear.app/algodyn/issue/ALG-1088))

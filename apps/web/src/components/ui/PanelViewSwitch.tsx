@@ -1,7 +1,7 @@
 import { For, type JSX } from "solid-js";
 import "./PanelViewSwitch.css";
 
-type View<T extends string> = { id: T; label: string };
+type View<T extends string> = { id: T; label: string; extra?: JSX.Element };
 
 /** A segmented tablist that switches the views of one panel, with an optional slot at its far end. */
 export function PanelViewSwitch<T extends string>(props: {
@@ -28,7 +28,7 @@ export function PanelViewSwitch<T extends string>(props: {
     <div class="panel-view-switch-tabs" role="tablist" aria-label={props.label}>
       <For each={props.views}>{(view, index) => <button type="button" role="tab" id={tabId(view.id)}
         aria-selected={props.value === view.id} aria-controls={props.panelId} tabIndex={props.value === view.id ? 0 : -1}
-        onClick={() => props.onChange(view.id)} onKeyDown={(event) => keyDown(event, index())}>{view.label}</button>}</For>
+        onClick={() => props.onChange(view.id)} onKeyDown={(event) => keyDown(event, index())}>{view.label}{view.extra}</button>}</For>
     </div>
     {props.trailing ? <div class="panel-view-switch-trailing">{props.trailing}</div> : null}
   </div>;

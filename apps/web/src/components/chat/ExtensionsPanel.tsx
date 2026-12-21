@@ -1,32 +1,32 @@
 import { A, useLocation } from "@solidjs/router";
-import { createSignal, For, Match, onCleanup, Show, Switch as Choose } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch as Choose, untrack } from "solid-js";
 import { AddCustomExtension } from "../AddCustomExtension";
-import { McpIcon } from "../McpExtensionCard";
+import { fetchMcpServer, type McpServer } from "../../api/mcp-servers";
+import { onOAuthReturn } from "../../lib/oauth-popup";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { PanelViewSwitch } from "../ui/PanelViewSwitch";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";
 import { extensionRowKey, type createAgentExtensions, type AddableExtension, type ExtensionRow } from "./agent-extensions";
+import { createAgentConnections } from "./agent-connections";
+import { AgentConnectionsView } from "./AgentConnectionsView";
+import { ExtensionLogo } from "./ExtensionLogo";
 import { ExtensionDetails } from "../../pages/ExtensionDetails";
 import { isSingleUser } from "../../lib/requester";
 import "./ExtensionsPanel.css";
 
-function ExtensionLogo(props: { logo: ExtensionRow["logo"] }) {
-  const [broken, setBroken] = createSignal<string>();
-  const image = () => props.logo.src !== broken() && props.logo.src;
-  return <span class="extensions-logo" aria-hidden="true">
-    <Show when={image()} keyed fallback={props.logo.glyph === "mcp"
-      ? <McpIcon /> : <Icon name={props.logo.glyph} />}>
-      {(src) => <img src={src} alt="" onError={() => setBroken(src)} />}
-    </Show>
-  </span>;
-}
+export type ExtensionsTab = "extensions" | "connections";
+
+type LiveServer = { state?: McpServer["state"]; failed: boolean; checking: boolean };
 
 export function ExtensionsPanel(props: {
   agentName: string;
   extensions: ReturnType<typeof createAgentExtensions>;
   hasPanel?: (id: string) => boolean;
   openPanel: (id: string) => void;
+  tab?: ExtensionsTab;
+  setTab?: (tab: ExtensionsTab) => void;
 }) {
   onCleanup(props.extensions.cancelConnect);
   const location = useLocation();
@@ -36,6 +36,87 @@ export function ExtensionsPanel(props: {
   const target = props.extensions.target;
   const [customTarget, setCustomTarget] = createSignal<ReturnType<typeof target>>();
   const canAddCustom = () => requester().isExtensionEnabled("mcp") && props.extensions.mcp()?.canConfigureTeam !== false;
+
+  const [localTab, setLocalTab] = createSignal<ExtensionsTab>("extensions");
+  const currentTab = () => props.tab ?? localTab();
+  const changeTab = (next: ExtensionsTab) => {
+    if (props.setTab) props.setTab(next);
+    else setLocalTab(next);
+  };
+  const panelId = createUniqueId();
+
+  const connections = createAgentConnections(
+    () => target()?.id,
+    () => target()?.gateway,
+    requester,
+    () => true,
+    () => ({ extensions: props.extensions.catalog()[0]?.canConfigureTeam, mcp: props.extensions.mcp()?.canConfigureTeam }),
+    () => void props.extensions.refresh(),
+  );
+  const views = [
+    { id: "extensions" as const, label: "Extensions" },
+    {
+      id: "connections" as const, label: "Connections",
+      extra: <Show when={connections.dotCount() > 0}>
+        <span class="panel-connections-dot" aria-hidden="true" />{" "}
+        <span class="panel-connections-vh">({connections.dotCount()} needs reconnecting)</span>
+      </Show>,
+    },
+  ];
+
+  const [liveServers, setLiveServers] = createSignal<Record<string, LiveServer>>({});
+  let checkGeneration = 0;
+  const requests = new Map<string, number>();
+  createEffect(() => {
+    void target()?.id;
+    void target()?.gateway;
+    checkGeneration++;
+    requests.clear();
+    setLiveServers({});
+  });
+  onCleanup(() => { checkGeneration++; });
+  const checkServer = async (name: string, quiet = false) => {
+    const current = target();
+    if (!current) return;
+    const generation = checkGeneration;
+    const request = (requests.get(name) ?? 0) + 1;
+    requests.set(name, request);
+    const currentRequest = () => checkGeneration === generation && target() === current && requests.get(name) === request;
+    const previous = liveServers()[name];
+    if (!quiet || (previous?.state === undefined && !previous?.failed)) {
+      setLiveServers((servers) => ({ ...servers, [name]: { ...servers[name], checking: true, failed: false } }));
+    }
+    try {
+      const list = await fetchMcpServer(current.id, name, current.gateway);
+      if (!currentRequest()) return;
+      const state = list.servers.find((server) => server.name === name)?.state;
+      setLiveServers((servers) => ({ ...servers, [name]: { state: state ?? servers[name]?.state, checking: false, failed: false } }));
+    } catch {
+      if (!currentRequest()) return;
+      setLiveServers((servers) => ({ ...servers, [name]: { ...servers[name], checking: false, failed: true } }));
+    }
+  };
+  const refreshMcpStatus = () => {
+    if (props.extensions.state() !== "ready") return;
+    for (const server of props.extensions.mcp()?.servers ?? []) {
+      if (!server.shared || server.enabled) void checkServer(server.name, true);
+    }
+  };
+  onCleanup(onOAuthReturn(refreshMcpStatus, { extension: "mcp" }));
+  createEffect(() => {
+    const extensionState = props.extensions.state();
+    const mcp = props.extensions.mcp();
+    const current = target();
+    if (extensionState !== "ready" || !current || !mcp) return;
+    const active = mcp.servers.filter((server) => !server.shared || server.enabled).map((server) => server.name);
+    untrack(() => {
+      const existing = liveServers();
+      for (const name of active) {
+        if (existing[name]?.checking) continue;
+        void checkServer(name, true);
+      }
+    });
+  });
 
   const [picked, setPicked] = createSignal<{ target: ReturnType<typeof target>; item: AddableExtension }>();
   const setup = () => {
@@ -49,166 +130,205 @@ export function ExtensionsPanel(props: {
     if (!current || returning()) return;
     setLeaving(current);
     await props.extensions.refresh();
+    void connections.refresh();
     if (picked() === current) setPicked(undefined);
     if (leaving() === current) setLeaving(undefined);
   };
   const control = (row: ExtensionRow) => row.panel ? `Open ${row.name}` : `Configure ${row.name}`;
-  return <div class="extensions-panel">
-    <Show when={setup()} keyed fallback={<Choose>
-      <Match when={props.extensions.state() === "loading"}>
-        <p role="status">Loading extensions…</p>
-      </Match>
-      <Match when={props.extensions.state() === "error"}>
-        <p role="alert">Could not load extensions.</p>
-        <Button size="sm" onClick={() => void props.extensions.refresh()}>Try again</Button>
-      </Match>
-      <Match when={props.extensions.state() === "ready"}>
-        <Show when={props.extensions.notices().length}>
-          <div class="extensions-notices">
-            <For each={props.extensions.notices().map((notice) => notice.key)}>{(key) => {
-              const notice = () => props.extensions.notices().find((item) => item.key === key);
-              return <Show when={notice()}>{(entry) => {
-                const state = () => props.extensions.connectStatus(entry());
-                const waiting = () => state()?.phase === "preparing" || state()?.phase === "waiting";
-                const error = () => {
-                  const value = state();
-                  return value?.phase === "failed" ? value.message : undefined;
-                };
-                return <div class="extensions-notice">
-                  <ExtensionLogo logo={entry().logo} />
-                  <div class="extensions-notice-copy">
-                    <strong>{entry().message}</strong><br />{props.agentName} can use it once you connect.
-                    <Show when={error()}>{(message) => <div class="extensions-error" role="alert">{message()}</div>}</Show>
+
+  const mainContent = () => <Choose>
+    <Match when={props.extensions.state() === "loading"}>
+      <p role="status">Loading extensions…</p>
+    </Match>
+    <Match when={props.extensions.state() === "error"}>
+      <p role="alert">Could not load extensions.</p>
+      <Button size="sm" onClick={() => void props.extensions.refresh()}>Try again</Button>
+    </Match>
+    <Match when={props.extensions.state() === "ready"}>
+      <Show when={props.extensions.notices().length}>
+        <div class="extensions-notices">
+          <For each={props.extensions.notices().map((notice) => notice.key)}>{(key) => {
+            const notice = () => props.extensions.notices().find((item) => item.key === key);
+            return <Show when={notice()}>{(entry) => {
+              const state = () => props.extensions.connectStatus(entry());
+              const waiting = () => state()?.phase === "preparing" || state()?.phase === "waiting";
+              const error = () => {
+                const value = state();
+                return value?.phase === "failed" ? value.message : undefined;
+              };
+              return <div class="extensions-notice">
+                <ExtensionLogo logo={entry().logo} />
+                <div class="extensions-notice-copy">
+                  <strong>{entry().message}</strong><br />{props.agentName} can use it once you connect.
+                  <Show when={error()}>{(message) => <div class="extensions-error" role="alert">{message()}</div>}</Show>
+                </div>
+                <div class="extensions-notice-actions">
+                  <Button size="sm" variant="primary" classList={{ "extensions-connect": true }}
+                    aria-busy={waiting()} disabled={!props.extensions.canConnect() || props.extensions.connecting()}
+                    onClick={() => props.extensions.connect(entry())}>
+                    {waiting() ? "Waiting for sign-in…" : entry().label}
+                  </Button>
+                  <Show when={waiting()}>
+                    <Button size="sm" variant="ghost" onClick={props.extensions.cancelConnect}>Cancel</Button>
+                  </Show>
+                </div>
+              </div>;
+            }}</Show>;
+          }}</For>
+        </div>
+      </Show>
+      <h3>On for {props.agentName}</h3>
+      <Show when={props.extensions.rows().length} fallback={<p>No extensions are on for {props.agentName} yet.</p>}>
+        <ul class="extensions-rows">
+          <For each={props.extensions.rows().map(extensionRowKey)}>{(key) => {
+            const row = () => props.extensions.rows().find((item) => extensionRowKey(item) === key);
+            return <Show when={row()}>{(entry) => {
+              const tab = () => entry().panel;
+              const glyph = () => tab() ? "chevron-right" : "settings-2";
+              const label = () => control(entry());
+              const live = () => liveServers()[entry().id];
+              const mcpTrouble = () => entry().kind === "mcp" && entry().on
+                && (live()?.failed === true || live()?.state === "unreachable");
+              const status = () => mcpTrouble()
+                ? (live()?.failed ? "Failed to check status." : "Unreachable")
+                : entry().status;
+              return <li class="extensions-row">
+                <ExtensionLogo logo={entry().logo} />
+                <div class="extensions-row-copy">
+                  <div class="extensions-name">
+                    <span class="extensions-name-text">{entry().name}</span>
+                    <Show when={entry().system}><span class="extensions-system">System</span></Show>
                   </div>
-                  <div class="extensions-notice-actions">
-                    <Button size="sm" variant="primary" classList={{ "extensions-connect": true }}
-                      aria-busy={waiting()} disabled={!props.extensions.canConnect() || props.extensions.connecting()}
-                      onClick={() => props.extensions.connect(entry())}>
-                      {waiting() ? "Waiting for sign-in…" : entry().label}
-                    </Button>
-                    <Show when={waiting()}>
-                      <Button size="sm" variant="ghost" onClick={props.extensions.cancelConnect}>Cancel</Button>
+                  <div class="extensions-status">
+                    <span class="extensions-status-text">{status()}</span>
+                    <Show when={mcpTrouble()}>
+                      <button type="button" class="extensions-retry" aria-label={`Retry ${entry().id}`}
+                        onClick={() => void checkServer(entry().id)}>Retry</button>
                     </Show>
                   </div>
-                </div>;
-              }}</Show>;
-            }}</For>
-          </div>
-        </Show>
-        <h3>On for {props.agentName}</h3>
-        <Show when={props.extensions.rows().length} fallback={<p>No extensions are on for {props.agentName} yet.</p>}>
-          <ul class="extensions-rows">
-            <For each={props.extensions.rows().map(extensionRowKey)}>{(key) => {
-              const row = () => props.extensions.rows().find((item) => extensionRowKey(item) === key);
-              return <Show when={row()}>{(entry) => {
-                const tab = () => entry().panel;
-                const glyph = () => tab() ? "chevron-right" : "settings-2";
-                const label = () => control(entry());
-                return <li class="extensions-row">
-                  <ExtensionLogo logo={entry().logo} />
-                  <div class="extensions-row-copy">
-                    <div class="extensions-name">{entry().name}</div>
-                    <div class="extensions-status">{entry().status}</div>
-                  </div>
-                  <div class="extensions-actions">
-                    <Show when={tab() && props.hasPanel?.(tab()!)} fallback={
-                      <Tooltip label={tab() ? label() : "Configure"}>
-                        <A class="extensions-icon-button" href={entry().href} state={backState()} aria-label={label()}>
-                          <Icon name={glyph()} aria-hidden="true" />
-                        </A>
-                      </Tooltip>
-                    }>
-                      <Tooltip label={label()}>
-                        <button type="button" class="chat-toolbar-button extensions-icon-button" aria-label={label()}
-                          onClick={() => props.openPanel(tab()!)}>
-                          <Icon name={glyph()} aria-hidden="true" />
-                        </button>
-                      </Tooltip>
-                    </Show>
-                    <Show when={entry().toggle}>{(toggle) =>
-                      <Tooltip label={toggle().disabled ?? ""} disabled={() => !toggle().disabled}>
-                        <span class="extensions-switch" tabIndex={toggle().disabled ? 0 : undefined}
-                          aria-label={toggle().disabled}>
-                          <Switch aria-label={entry().name} checked={entry().on} disabled={!!toggle().disabled}
-                            busy={toggle().busy} onChange={(next) => props.extensions.toggle(entry(), next)} />
-                        </span>
-                      </Tooltip>
-                    }</Show>
-                  </div>
-                  <Show when={entry().toggle?.error}>{(error) =>
-                    <div class="extensions-error" role="alert">{error()}</div>
+                </div>
+                <div class="extensions-actions">
+                  <Show when={tab() && props.hasPanel?.(tab()!)} fallback={
+                    <Tooltip label={tab() ? label() : "Configure"}>
+                      <A class="extensions-icon-button" href={entry().href} state={backState()} aria-label={label()}>
+                        <Icon name={glyph()} aria-hidden="true" />
+                      </A>
+                    </Tooltip>
+                  }>
+                    <Tooltip label={label()}>
+                      <button type="button" class="chat-toolbar-button extensions-icon-button" aria-label={label()}
+                        onClick={() => props.openPanel(tab()!)}>
+                        <Icon name={glyph()} aria-hidden="true" />
+                      </button>
+                    </Tooltip>
+                  </Show>
+                  <Show when={entry().toggle}>{(toggle) =>
+                    <Tooltip label={toggle().disabled ?? ""} disabled={() => !toggle().disabled}>
+                      <span class="extensions-switch" tabIndex={toggle().disabled ? 0 : undefined}
+                        aria-label={toggle().disabled}>
+                        <Switch aria-label={entry().name} checked={entry().on} disabled={!!toggle().disabled}
+                          busy={toggle().busy} onChange={(next) => props.extensions.toggle(entry(), next)} />
+                      </span>
+                    </Tooltip>
                   }</Show>
-                </li>;
-              }}</Show>;
+                </div>
+                <Show when={entry().toggle?.error}>{(error) =>
+                  <div class="extensions-error" role="alert">{error()}</div>
+                }</Show>
+              </li>;
+            }}</Show>;
+          }}</For>
+        </ul>
+      </Show>
+      <section class="extensions-add">
+        <div class="extensions-add-heading">
+          <h3>Add to {props.agentName}</h3>
+          <div class="extensions-heading-actions">
+            <Show when={isSingleUser(requester()) || requester().isSuperadmin}>
+              <A class="extensions-heading-button" href={gateway() === undefined ? "/settings/extensions" : `/settings/admin/extensions?gateway=${encodeURIComponent(gateway()!)}`}>
+                <Icon name="layout-grid" aria-hidden="true" />Browse the catalog
+              </A>
+            </Show>
+            <Show when={canAddCustom()}>
+              <button type="button" class="extensions-heading-button" onClick={() => setCustomTarget(target())}>
+                <Icon name="plus" aria-hidden="true" />Add custom extension
+              </button>
+            </Show>
+          </div>
+        </div>
+        <Show when={props.extensions.addable().length} fallback={<p>Nothing else to add to {props.agentName}.</p>}>
+          <ul class="extensions-rows">
+            <For each={props.extensions.addable().map(extensionRowKey)}>{(key) => {
+              const item = () => props.extensions.addable().find((entry) => extensionRowKey(entry) === key);
+              return <Show when={item()}>{(entry) => <li class="extensions-row">
+                <ExtensionLogo logo={entry().logo} />
+                <div class="extensions-row-copy">
+                  <div class="extensions-name"><span class="extensions-name-text">{entry().name}</span></div>
+                  <div class="extensions-status"><span class="extensions-status-text">{entry().description}</span></div>
+                </div>
+                <Show when={entry().mode === "bespoke"} fallback={
+                  <Tooltip label={entry().disabled ?? ""} disabled={() => !entry().disabled}>
+                    <span tabIndex={entry().disabled ? 0 : undefined} aria-label={entry().disabled}>
+                      <Button size="sm" classList={{ "extensions-add-button": true }} disabled={!!entry().disabled || entry().busy}
+                        aria-busy={entry().busy} aria-label={entry().busy ? `Adding ${entry().name}…` : `Add ${entry().name}`}
+                        onClick={() => {
+                          const item = entry();
+                          if (item.mode === "setup") setPicked({ target: target(), item });
+                          else props.extensions.add(item);
+                        }}>{entry().busy ? "Adding…" : "Add"}</Button>
+                    </span>
+                  </Tooltip>
+                }>
+                  <A class="extensions-add-button" href={entry().href!} state={backState()} aria-label={`Add ${entry().name}`}>Add</A>
+                </Show>
+                <Show when={entry().error}>{(error) => <div class="extensions-error" role="alert">{error()}</div>}</Show>
+              </li>}</Show>;
             }}</For>
           </ul>
         </Show>
-        <section class="extensions-add">
-          <div class="extensions-add-heading">
-            <h3>Add to {props.agentName}</h3>
-            <div class="extensions-heading-actions">
-              <Show when={isSingleUser(requester()) || requester().isSuperadmin}>
-                <A class="extensions-heading-button" href={gateway() === undefined ? "/settings/extensions" : `/settings/admin/extensions?gateway=${encodeURIComponent(gateway()!)}`}>
-                  <Icon name="layout-grid" aria-hidden="true" />Browse the catalog
-                </A>
-              </Show>
-              <Show when={canAddCustom()}>
-                <button type="button" class="extensions-heading-button" onClick={() => setCustomTarget(target())}>
-                  <Icon name="plus" aria-hidden="true" />Add custom extension
-                </button>
-              </Show>
+      </section>
+    </Match>
+  </Choose>;
+
+  return <div class="extensions-panel">
+    <Show when={setup()} keyed fallback={<>
+      <PanelViewSwitch label="Show" views={views} value={currentTab()} onChange={changeTab} panelId={panelId} />
+      <div class="extensions-panel-view" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${currentTab()}`}>
+        <div class="extensions-panel-scroll">
+          <Choose>
+            <Match when={currentTab() === "connections"}>
+              <AgentConnectionsView agentName={props.agentName} agentId={target()?.id} gateway={gateway()}
+                state={connections} catalog={props.extensions.catalog()} requester={requester()}
+                backState={backState()} />
+            </Match>
+            <Match when={currentTab() === "extensions"}>
+              {mainContent()}
+            </Match>
+          </Choose>
+        </div>
+      </div>
+    </>}>
+      {(item) => <div class="extensions-panel-view">
+        <div class="extensions-panel-scroll">
+          <section>
+            <div class="extensions-setup-header">
+              <button type="button" class="extensions-icon-button" aria-label="Back to extensions" disabled={returning()} onClick={() => void closeSetup()}>
+                <Icon name="chevron-left" aria-hidden="true" />
+              </button>
+              <h3>Add {item.name}</h3>
             </div>
-          </div>
-          <Show when={props.extensions.addable().length} fallback={<p>Nothing else to add to {props.agentName}.</p>}>
-            <ul class="extensions-rows">
-              <For each={props.extensions.addable().map(extensionRowKey)}>{(key) => {
-                const item = () => props.extensions.addable().find((entry) => extensionRowKey(entry) === key);
-                return <Show when={item()}>{(entry) => <li class="extensions-row">
-                  <ExtensionLogo logo={entry().logo} />
-                  <div class="extensions-row-copy">
-                    <div class="extensions-name">{entry().name}</div>
-                    <div class="extensions-status">{entry().description}</div>
-                  </div>
-                  <Show when={entry().mode === "bespoke"} fallback={
-                    <Tooltip label={entry().disabled ?? ""} disabled={() => !entry().disabled}>
-                      <span tabIndex={entry().disabled ? 0 : undefined} aria-label={entry().disabled}>
-                        <Button size="sm" classList={{ "extensions-add-button": true }} disabled={!!entry().disabled || entry().busy}
-                          aria-busy={entry().busy} aria-label={entry().busy ? `Adding ${entry().name}…` : `Add ${entry().name}`}
-                          onClick={() => {
-                            const item = entry();
-                            if (item.mode === "setup") setPicked({ target: target(), item });
-                            else props.extensions.add(item);
-                          }}>{entry().busy ? "Adding…" : "Add"}</Button>
-                      </span>
-                    </Tooltip>
-                  }>
-                    <A class="extensions-add-button" href={entry().href!} state={backState()} aria-label={`Add ${entry().name}`}>Add</A>
-                  </Show>
-                  <Show when={entry().error}>{(error) => <div class="extensions-error" role="alert">{error()}</div>}</Show>
-                </li>}</Show>;
-              }}</For>
-            </ul>
-          </Show>
-        </section>
-      </Match>
-    </Choose>}>
-      {(item) => <section>
-        <div class="extensions-setup-header">
-          <button type="button" class="extensions-icon-button" aria-label="Back to extensions" disabled={returning()} onClick={() => void closeSetup()}>
-            <Icon name="chevron-left" aria-hidden="true" />
-          </button>
-          <h3>Add {item.name}</h3>
+            <div class="extensions-setup-item">
+              <ExtensionLogo logo={item.logo} />
+              <div>
+                <div class="extensions-name">{item.name}</div>
+                <p>{item.description}</p>
+              </div>
+            </div>
+            <ExtensionDetails extensionId={item.id} requester={requester}
+              panel={{ id: target()!.id, gateway: gateway(), pending: returning, onDone: () => void closeSetup() }} />
+          </section>
         </div>
-        <div class="extensions-setup-item">
-          <ExtensionLogo logo={item.logo} />
-          <div>
-            <div class="extensions-name">{item.name}</div>
-            <p>{item.description}</p>
-          </div>
-        </div>
-        <ExtensionDetails extensionId={item.id} requester={requester}
-          panel={{ id: target()!.id, gateway: gateway(), pending: returning, onDone: () => void closeSetup() }} />
-      </section>}
+      </div>}
     </Show>
     <AddCustomExtension popup agentId={canAddCustom() ? target()?.id : undefined}
       gateway={gateway()} singleUser={isSingleUser(requester())} user={requester().user}

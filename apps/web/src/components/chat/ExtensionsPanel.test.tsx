@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import { fireEvent, getByRole, queryByRole, waitFor } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, waitFor, within } from "@testing-library/dom";
 import { MemoryRouter, Route } from "@solidjs/router";
 import { ExtensionsPanel } from "./ExtensionsPanel";
 import { createAgentExtensions } from "./agent-extensions";
@@ -385,4 +385,519 @@ test("reconnects an expired MCP account on a single-user gateway and refreshes t
   } finally {
     open.mockRestore();
   }
+});
+
+// ── Connections tab (ALG-1090) ──────────────────────────────────────────────
+
+type ConnectionsRouteOptions = {
+  connections?: unknown[] | (() => Response | Promise<Response>);
+  catalog?: unknown[];
+  mcp?: { servers?: unknown[]; canConfigureTeam?: boolean };
+  top?: unknown;
+  teamStatus?: unknown[] | (() => Response | Promise<Response>);
+  personalStatus?: unknown[] | (() => Response | Promise<Response>);
+  live?: (name: string, url: string) => Response | Promise<Response> | undefined;
+  disconnect?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
+};
+
+function connectionRoutes(options: ConnectionsRouteOptions = {}) {
+  return (url: string, init?: RequestInit): Response | Promise<Response> => {
+    if (init?.method === "DELETE" || url.includes("/api/mcp/oauth/disconnect")) {
+      return options.disconnect?.(url, init) ?? Response.json({ ok: true });
+    }
+    if (url.includes("/api/agents/") && url.endsWith("/connections")) {
+      const value = options.connections;
+      return typeof value === "function" ? value() : Response.json({ connections: value ?? [] });
+    }
+    if (url.includes("/api/mcp/oauth/status")) {
+      const scope = new URL(url, "http://x").searchParams.get("scope");
+      const value = scope === "personal" ? options.personalStatus : options.teamStatus;
+      return typeof value === "function" ? value() : Response.json({ servers: value ?? [] });
+    }
+    if (url.includes("/api/mcp/servers?")) {
+      const query = new URL(url, "http://x").searchParams;
+      const name = query.get("server");
+      if (name && query.get("live") !== "0") {
+        const answer = options.live?.(name, url);
+        if (answer) return answer;
+        return Response.json({ servers: options.mcp?.servers ?? [], canConfigureTeam: options.mcp?.canConfigureTeam ?? true });
+      }
+      return Response.json({ servers: options.mcp?.servers ?? [], canConfigureTeam: options.mcp?.canConfigureTeam ?? true });
+    }
+    if (url.includes("/api/agents/") && url.endsWith("/extensions")) {
+      return Response.json({ extensions: options.catalog ?? [] });
+    }
+    if (url.endsWith("/top-extensions")) {
+      return Response.json(options.top ?? { extensions: [], mcp: [], system: { extensions: [], mcp: [] } });
+    }
+    return new Response(null, { status: 404 });
+  };
+}
+
+function mountConnectionsPanel(options: {
+  requester?: Partial<Requester>;
+  agentId?: string;
+  gateway?: string;
+  agentName?: string;
+  tab?: "extensions" | "connections";
+  fetch: (url: string, init?: RequestInit) => Response | Promise<Response>;
+}) {
+  const agentId = options.agentId ?? "pif";
+  const gateway = options.gateway;
+  const [tab, setTab] = createSignal<"extensions" | "connections">(options.tab ?? "extensions");
+  const who: Requester = {
+    ...requester,
+    gateway,
+    ready: true,
+    ...options.requester,
+    isExtensionEnabled: options.requester?.isExtensionEnabled ?? (() => false),
+  };
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => options.fetch(url, init));
+  const root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <MemoryRouter><Route path="/" component={() => {
+    const state = createAgentExtensions(() => agentId, () => gateway, () => who);
+    return <ExtensionsPanel agentName={options.agentName ?? "Pif"} extensions={state} tab={tab()} setTab={setTab} openPanel={() => undefined} />;
+  }} /></MemoryRouter>, root);
+  return { root, setTab };
+}
+
+const catalogEntry = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id, displayName: id, description: "Does things", enabled: true, configured: true,
+  builtIn: false, configurable: true, missingConfig: [], managedAtRoot: false, configJsonSchema: null,
+  requiredSecrets: [], advancedConfigFields: [], configValues: {}, configRoutePath: null,
+  oauth: null, tier: "auto-form", ...overrides,
+});
+
+test("opens on Extensions, switches to Connections, and hides the switch in the setup view", async () => {
+  const atlas = catalogEntry("atlas", { displayName: "Atlas", enabled: false, configured: false });
+  const { root } = mountConnectionsPanel({ fetch: connectionRoutes({ catalog: [atlas] }) });
+  expect(getByRole(root, "tablist", { name: "Show" })).toBeTruthy();
+  expect(getByRole(root, "tab", { name: "Extensions" }).getAttribute("aria-selected")).toBe("true");
+  expect(getByRole(root, "tab", { name: "Connections" }).getAttribute("aria-selected")).toBe("false");
+  fireEvent.click(getByRole(root, "tab", { name: "Connections" }));
+  expect(getByRole(root, "tab", { name: "Connections" }).getAttribute("aria-selected")).toBe("true");
+  await waitFor(() => getByText(root, /No accounts connected to Pif/));
+  expect(getByRole(root, "tabpanel")).toBeTruthy();
+
+  fireEvent.click(getByRole(root, "tab", { name: "Extensions" }));
+  fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Add Atlas" })));
+  expect(getByRole(root, "heading", { name: "Add Atlas" })).toBeTruthy();
+  expect(queryByRole(root, "tablist", { name: "Show" })).toBeNull();
+  fireEvent.click(getByRole(root, "button", { name: "Back to extensions" }));
+  await waitFor(() => getByRole(root, "tablist", { name: "Show" }));
+});
+
+test("opening with tab=\"connections\" shows the Connections view directly", async () => {
+  const { root } = mountConnectionsPanel({ tab: "connections", fetch: connectionRoutes() });
+  expect(getByRole(root, "tab", { name: "Connections" }).getAttribute("aria-selected")).toBe("true");
+  await waitFor(() => getByText(root, /No accounts connected to Pif/));
+});
+
+test("shows the reconnect dot and count for a team admin, not for a member, and not while loading", async () => {
+  const connections = [
+    { kind: "oauth", id: "notion", name: "notion", personal: false, team: true, needsReconnect: { personal: false, team: true } },
+    { kind: "extension", id: "exa", name: "Exa", personal: true, team: false },
+  ];
+  const admin = mountConnectionsPanel({
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" } },
+    fetch: connectionRoutes({ connections }),
+  });
+  const tab = await waitFor(() => getByRole(admin.root, "tab", { name: "Connections (1 needs reconnecting)" }));
+  expect(tab.querySelector(".panel-connections-dot")?.getAttribute("aria-hidden")).toBe("true");
+  dispose?.(); document.body.replaceChildren();
+
+  const member = mountConnectionsPanel({
+    requester: { multiUser: true, isSuperadmin: false, user: { id: "bob" } },
+    fetch: connectionRoutes({ connections, catalog: [catalogEntry("notion", { canConfigureTeam: false })] }),
+  });
+  fireEvent.click(await waitFor(() => getByRole(member.root, "tab", { name: "Connections" })));
+  await waitFor(() => expect(member.root.textContent).toContain("Notion"));
+  expect(member.root.querySelector(".panel-connections-dot")).toBeNull();
+  expect(getByRole(member.root, "img", { name: "Whole team: needs reconnecting" })).toBeTruthy();
+  dispose?.(); document.body.replaceChildren();
+
+  let resolveConnections: ((response: Response) => void) | undefined;
+  const loading = mountConnectionsPanel({
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" } },
+    fetch: connectionRoutes({
+      connections: () => new Promise<Response>((resolve) => { resolveConnections = resolve; }),
+    }),
+  });
+  expect(getByRole(loading.root, "tab", { name: "Connections" })).toBeTruthy();
+  expect(loading.root.querySelector(".panel-connections-dot")).toBeNull();
+  resolveConnections!(Response.json({ connections: [connections[0]] }));
+  await waitFor(() => getByRole(loading.root, "tab", { name: "Connections (1 needs reconnecting)" }));
+});
+
+test("lists sign-ins, API keys and MCP in order with scope states, logos, tooltips and own-grant Disconnect", async () => {
+  const catalog = [
+    catalogEntry("googleDrive", { displayName: "Google Drive", oauth: { provider: "google", scopes: [] }, iconDataUri: "data:google" }),
+    catalogEntry("exa", { displayName: "Exa", iconDataUri: "data:exa" }),
+  ];
+  const servers = [{ name: "notion", title: "Notion MCP", type: "http", url: "https://notion.test/mcp", auth: "oauth", state: "connected", readOnly: false, iconUrl: "data:notion" }];
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" }, isExtensionEnabled: (id) => id === "mcp" },
+    fetch: connectionRoutes({
+      connections: [
+        { kind: "oauth", id: "google", name: "google", personal: true, team: false },
+        { kind: "extension", id: "exa", name: "exa", personal: false, team: true },
+      ],
+      teamStatus: [{ name: "notion", auth: "oauth", state: "needs_reconnect" }],
+      personalStatus: [{ name: "notion", auth: "oauth", state: "connected" }],
+      catalog,
+      mcp: { servers, canConfigureTeam: true },
+      live: () => Response.json({ servers, canConfigureTeam: true }),
+    }),
+  });
+  await waitFor(() => expect(getAllByRole(root, "listitem").length).toBe(3));
+  const items = getAllByRole(root, "listitem");
+  expect(items.map((item) => within(item).getByText(/^(Google|Exa|Notion)$/).textContent)).toEqual(["Google", "Exa", "Notion"]);
+  expect(within(items[0]).getByText("Account sign-in")).toBeTruthy();
+  expect(within(items[0]).getByRole("img", { name: "Just me: connected" })).toBeTruthy();
+  expect(within(items[0]).getByRole("img", { name: "Whole team: not connected" })).toBeTruthy();
+  await waitFor(() => expect([items[0].querySelector(".extensions-logo img")?.getAttribute("src"), items[1].querySelector(".extensions-logo img")?.getAttribute("src"), items[2].querySelector(".extensions-logo img")?.getAttribute("src")])
+    .toEqual(["data:google", "data:exa", "data:notion"]));
+  expect(within(items[1]).getByText("API credentials")).toBeTruthy();
+  expect(within(items[1]).getByRole("img", { name: "Just me: not connected" })).toBeTruthy();
+  expect(within(items[1]).getByRole("img", { name: "Whole team: connected" })).toBeTruthy();
+  expect(within(items[1]).queryByRole("button")).toBeNull();
+  expect(within(items[2]).getByText("MCP server")).toBeTruthy();
+  expect(within(items[2]).getByRole("img", { name: "Just me: connected" })).toBeTruthy();
+  expect(within(items[2]).getByRole("img", { name: "Whole team: needs reconnecting" })).toBeTruthy();
+
+  const googleDisconnect = within(items[0]).getByRole("button", { name: "Disconnect your own Google connection" });
+  fireEvent(googleDisconnect, Object.assign(new Event("pointerover"), { pointerType: "mouse" }));
+  expect(getByRole(document.body, "tooltip").textContent).toBe("Remove your own connectionYour requests can’t use Google until you connect again");
+  fireEvent(googleDisconnect, Object.assign(new Event("pointerout"), { pointerType: "mouse" }));
+  const notionDisconnect = within(items[2]).getByRole("button", { name: "Disconnect your own Notion connection" });
+  fireEvent(notionDisconnect, Object.assign(new Event("pointerover"), { pointerType: "mouse" }));
+  expect(getByRole(document.body, "tooltip").textContent).toBe("Remove your own connectionThe team connection stays");
+});
+
+test("single-user shows one status per row, never Not connected, and no Disconnect", async () => {
+  const servers = [{ name: "notion", title: "Notion MCP", type: "http", url: "https://notion.test/mcp", auth: "oauth", state: "needs_reconnect", readOnly: false }];
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: false, ready: true, unknown: false, isExtensionEnabled: (id) => id === "mcp" },
+    fetch: connectionRoutes({
+      connections: [{ kind: "oauth", id: "google", name: "google", personal: false, team: true, needsReconnect: { personal: false, team: false } }],
+      teamStatus: [{ name: "notion", auth: "oauth", state: "needs_reconnect" }],
+      mcp: { servers, canConfigureTeam: true },
+      live: () => Response.json({ servers }),
+    }),
+  });
+  await waitFor(() => expect(getAllByRole(root, "listitem").length).toBe(2));
+  expect(getByRole(root, "tab", { name: "Connections (1 needs reconnecting)" })).toBeTruthy();
+  const items = getAllByRole(root, "listitem");
+  expect(within(items[0]).getByRole("img", { name: "Connected: connected" })).toBeTruthy();
+  expect(within(items[1]).getByRole("img", { name: "Needs reconnecting" })).toBeTruthy();
+  expect(root.textContent).not.toContain("Just me");
+  expect(root.textContent).not.toContain("Whole team");
+  expect(root.textContent).not.toContain("Not connected");
+  expect(queryByRole(root, "button", { name: /^Disconnect/ })).toBeNull();
+});
+
+test("disconnects an own grant with a busy state, refreshes, and shows a disconnect error", async () => {
+  let connectionsCalls = 0;
+  let finishGoogle: ((response: Response) => void) | undefined;
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" } },
+    fetch: (url, init) => {
+      if (url.endsWith("/connections")) {
+        connectionsCalls++;
+        return Response.json({ connections: connectionsCalls === 1
+          ? [
+            { kind: "oauth", id: "google", name: "google", personal: true, team: true },
+            { kind: "extension", id: "exa", name: "exa", personal: true, team: true },
+          ]
+          : [{ kind: "extension", id: "exa", name: "exa", personal: true, team: true }] });
+      }
+      if (init?.method === "DELETE") {
+        if (url.endsWith("/connections/oauth/google")) return new Promise<Response>((resolve) => { finishGoogle = resolve; });
+        return new Response(null, { status: 500 });
+      }
+      return connectionRoutes()(url, init);
+    },
+  });
+  await waitFor(() => expect(getAllByRole(root, "listitem").length).toBe(2));
+  fireEvent.click(getByRole(root, "button", { name: "Disconnect your own Google connection" }));
+  await waitFor(() => expect(getByRole(root, "button", { name: "Disconnect your own Google connection" }).textContent).toBe("Disconnecting…"));
+  expect(getByRole(root, "button", { name: "Disconnect your own Google connection" }).hasAttribute("disabled")).toBe(true);
+  expect(getByRole(root, "button", { name: "Disconnect your own Exa connection" }).hasAttribute("disabled")).toBe(true);
+  finishGoogle!(Response.json({ ok: true }));
+  await waitFor(() => expect(root.textContent).not.toContain("Google"));
+  expect(connectionsCalls).toBe(2);
+  const exaButton = await waitFor(() => {
+    const button = getByRole(root, "button", { name: "Disconnect your own Exa connection" });
+    expect(button.hasAttribute("disabled")).toBe(false);
+    return button;
+  });
+  fireEvent.click(exaButton);
+  await waitFor(() => expect(getByRole(root, "alert").textContent).toContain("Failed to disconnect personal connection"));
+  expect(getByRole(root, "button", { name: "Disconnect your own Exa connection" }).hasAttribute("disabled")).toBe(false);
+});
+
+test("links rows to their details pages, bespoke when loaded, MCP route, and no link without a matching extension", async () => {
+  const catalog = [
+    catalogEntry("googleDrive", { enabled: false, oauth: { provider: "google", scopes: [] } }),
+    catalogEntry("gmail", { enabled: true, tier: "bespoke-route", configRoutePath: "/agents/pif/gmail", oauth: { provider: "google", scopes: [] } }),
+    catalogEntry("exa", { displayName: "Exa" }),
+  ];
+  const servers = [{ name: "notion", title: "Notion MCP", type: "http", url: "https://notion.test/mcp", auth: "oauth", state: "connected", readOnly: false }];
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" }, isExtensionEnabled: (id) => id === "mcp" || id === "gmail" },
+    fetch: connectionRoutes({
+      connections: [
+        { kind: "oauth", id: "google", name: "google", personal: true, team: true },
+        { kind: "oauth", id: "slack", name: "slack", personal: true, team: false },
+        { kind: "extension", id: "exa", name: "exa", personal: true, team: true },
+      ],
+      teamStatus: [{ name: "notion", auth: "oauth", state: "connected" }],
+      personalStatus: [{ name: "notion", auth: "oauth", state: "connected" }],
+      catalog,
+      mcp: { servers, canConfigureTeam: true },
+      live: () => Response.json({ servers }),
+    }),
+  });
+  await waitFor(() => expect(getAllByRole(root, "listitem").length).toBe(4));
+  const items = getAllByRole(root, "listitem");
+  expect(within(items[0]).getByRole("link").getAttribute("href")).toBe("/agents/pif/gmail");
+  expect(within(items[1]).queryByRole("link")).toBeNull();
+  expect(within(items[1]).getByRole("button", { name: "Disconnect your own Slack connection" })).toBeTruthy();
+  expect(within(items[2]).getByRole("link").getAttribute("href")).toBe("/agents/pif/extensions/exa");
+  expect(within(items[3]).getByRole("link").getAttribute("href")).toBe("/agents/pif/mcp-servers/notion");
+});
+
+test("row links and disconnect use a linked agent's qualified id and relay", async () => {
+  const catalog = [
+    catalogEntry("googleDrive", { oauth: { provider: "google", scopes: [] } }),
+    catalogEntry("exa", { displayName: "Exa" }),
+  ];
+  let deleted: string | undefined;
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    agentId: "pif@studio",
+    gateway: "studio",
+    requester: { gateway: "studio", multiUser: true, isSuperadmin: true, ready: true, unknown: false, user: { id: "alice" } },
+    fetch: (url, init) => {
+      if (init?.method === "DELETE") { deleted = url; return Response.json({ ok: true }); }
+      return connectionRoutes({
+        connections: [
+          { kind: "oauth", id: "google", name: "google", personal: true, team: true },
+          { kind: "extension", id: "exa", name: "exa", personal: true, team: true },
+        ],
+        catalog,
+      })(url, init);
+    },
+  });
+  await waitFor(() => expect(getAllByRole(root, "listitem").length).toBe(2));
+  const items = getAllByRole(root, "listitem");
+  expect(within(items[0]).getByRole("link").getAttribute("href")).toBe("/agents/pif%40studio/extensions/googleDrive");
+  expect(within(items[1]).getByRole("link").getAttribute("href")).toBe("/agents/pif%40studio/extensions/exa");
+  fireEvent.click(within(items[0]).getByRole("button", { name: "Disconnect your own Google connection" }));
+  await waitFor(() => expect(deleted).toBe("/api/relay/gateways/studio/api/agents/pif%40studio/connections/oauth/google"));
+});
+
+test("shows Loading connections while the main list is pending", () => {
+  const { root } = mountConnectionsPanel({ tab: "connections", fetch: connectionRoutes({ connections: () => new Promise<Response>(() => {}) }) });
+  expect(getByRole(root, "status").textContent).toBe("Loading connections…");
+  expect(root.querySelector(".panel-connections-dot")).toBeNull();
+});
+
+test("shows a main-list error with Retry, then the list", async () => {
+  let connectionsCalls = 0;
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: true, user: { id: "alice" } },
+    fetch: (url, init) => {
+      if (url.endsWith("/connections")) {
+        connectionsCalls++;
+        if (connectionsCalls === 1) return new Response(null, { status: 503 });
+        return Response.json({ connections: [{ kind: "oauth", id: "google", name: "google", personal: true, team: false }] });
+      }
+      return connectionRoutes()(url, init);
+    },
+  });
+  await waitFor(() => expect(getByRole(root, "alert").textContent).toContain("Couldn’t load connections."));
+  expect(root.querySelector(".panel-connections-dot")).toBeNull();
+  fireEvent.click(getByRole(root, "button", { name: "Retry" }));
+  await waitFor(() => expect(root.textContent).toContain("Google"));
+  expect(connectionsCalls).toBe(2);
+});
+
+test("shows main rows while MCP loads, reports an MCP failure with Retry, and shows none connected only after both load", async () => {
+  let teamCalls = 0;
+  let resolveTeam: ((response: Response) => void) | undefined;
+  const servers = [{ name: "notion", title: "Notion MCP", type: "http", url: "https://notion.test/mcp", auth: "oauth", state: "connected", readOnly: false }];
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: true, user: { id: "alice" }, isExtensionEnabled: (id) => id === "mcp" },
+    fetch: (url, init) => {
+      if (url.includes("/api/mcp/oauth/status") && url.includes("scope=team")) {
+        teamCalls++;
+        if (teamCalls === 1) return new Promise<Response>((resolve) => { resolveTeam = resolve; });
+        return Response.json({ servers: [{ name: "notion", auth: "oauth", state: "needs_reconnect" }] });
+      }
+      if (url.includes("/api/mcp/oauth/status")) return Response.json({ servers: [{ name: "notion", auth: "oauth", state: "connected" }] });
+      return connectionRoutes({
+        connections: [{ kind: "oauth", id: "google", name: "google", personal: true, team: false }],
+        mcp: { servers, canConfigureTeam: true },
+        live: () => Response.json({ servers }),
+      })(url, init);
+    },
+  });
+  await waitFor(() => expect(root.textContent).toContain("Google"));
+  expect(getByRole(root, "status").textContent).toBe("Loading MCP connections…");
+  expect(root.textContent).not.toContain("No accounts connected");
+  resolveTeam!(new Response(null, { status: 500 }));
+  await waitFor(() => expect(getByRole(root, "alert").textContent).toContain("MCP connections unavailable: Failed to load MCP connection status"));
+  expect(root.textContent).toContain("Google");
+  fireEvent.click(getByRole(root, "button", { name: "Retry" }));
+  await waitFor(() => expect(root.textContent).toContain("Notion"));
+  expect(getByRole(root, "img", { name: "Whole team: needs reconnecting" })).toBeTruthy();
+  dispose?.(); document.body.replaceChildren();
+
+  let resolveEmpty: ((response: Response) => void) | undefined;
+  const empty = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: true, user: { id: "alice" }, isExtensionEnabled: (id) => id === "mcp" },
+    fetch: connectionRoutes({
+      connections: [],
+      teamStatus: () => new Promise<Response>((resolve) => { resolveEmpty = resolve; }),
+      personalStatus: [],
+    }),
+  });
+  await waitFor(() => expect(getByRole(empty.root, "status").textContent).toBe("Loading MCP connections…"));
+  expect(empty.root.textContent).not.toContain("No accounts connected");
+  resolveEmpty!(Response.json({ servers: [] }));
+  await waitFor(() => expect(empty.root.textContent).toContain("No accounts connected to Pif"));
+  expect(empty.root.textContent).toContain("When an extension needs an account, Pif asks you to connect it in Extensions.");
+});
+
+test("shows the System tag on system extensions, MCP servers, Scheduler and Webhooks for a superadmin", async () => {
+  const catalog = [
+    catalogEntry("audit", { displayName: "Audit trail" }),
+    catalogEntry("plain", { displayName: "Plain" }),
+    catalogEntry("webhooks", { displayName: "Webhooks" }),
+  ];
+  const servers = [
+    { name: "atlas", title: "Atlas MCP", url: "https://atlas.test/mcp", type: "http", auth: "none", state: "connected", readOnly: true },
+    { name: "birch", title: "Birch MCP", url: "https://birch.test/mcp", type: "http", auth: "none", state: "connected", readOnly: true },
+  ];
+  const top = { extensions: [], mcp: [], system: { extensions: ["audit", "scheduler", "webhooks"], mcp: ["https://atlas.test/mcp"] } };
+  const { root } = mountConnectionsPanel({
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" }, isExtensionEnabled: (id) => ["mcp", "scheduler", "webhooks"].includes(id) },
+    fetch: connectionRoutes({ catalog, mcp: { servers, canConfigureTeam: true }, top, live: () => Response.json({ servers }) }),
+  });
+  await waitFor(() => expect(root.textContent).toContain("Audit trail"));
+  const rowFor = (text: string) => getAllByRole(root, "listitem").find((item) => item.textContent?.includes(text))!;
+  expect(within(rowFor("Audit trail")).getByText("System")).toBeTruthy();
+  expect(within(rowFor("Atlas MCP")).getByText("System")).toBeTruthy();
+  expect(within(rowFor("Scheduler")).getByText("System")).toBeTruthy();
+  expect(within(rowFor("Webhooks")).getByText("System")).toBeTruthy();
+  expect(within(rowFor("Plain")).queryByText("System")).toBeNull();
+  expect(within(rowFor("Birch MCP")).queryByText("System")).toBeNull();
+});
+
+test("shows Unreachable and Retry for an active MCP row and rechecks on Retry and OAuth return", async () => {
+  const atlas = { name: "atlas", title: "Atlas MCP", url: "https://atlas.test/mcp", type: "http", auth: "none", state: "unreachable", description: "Local atlas", readOnly: false };
+  let liveCalls = 0;
+  let resolveFirst: ((response: Response) => void) | undefined;
+  const { root } = mountConnectionsPanel({
+    requester: { multiUser: false, ready: true, unknown: false, isExtensionEnabled: (id) => id === "mcp" },
+    fetch: connectionRoutes({
+      mcp: { servers: [atlas], canConfigureTeam: true },
+      live: () => {
+        liveCalls++;
+        if (liveCalls === 1) return new Promise<Response>((resolve) => { resolveFirst = resolve; });
+        return Response.json({ servers: [{ ...atlas, state: "connected" }] });
+      },
+    }),
+  });
+  await waitFor(() => expect(root.textContent).toContain("Atlas MCP"));
+  expect(root.textContent).toContain("Local atlas");
+  expect(queryByRole(root, "button", { name: "Retry atlas" })).toBeNull();
+  resolveFirst!(Response.json({ servers: [{ ...atlas, state: "unreachable" }] }));
+  await waitFor(() => expect(getByRole(root, "button", { name: "Retry atlas" })).toBeTruthy());
+  expect(root.textContent).toContain("Unreachable");
+  fireEvent.click(getByRole(root, "button", { name: "Retry atlas" }));
+  await waitFor(() => expect(queryByRole(root, "button", { name: "Retry atlas" })).toBeNull());
+  expect(root.textContent).toContain("Local atlas");
+  expect(liveCalls).toBe(2);
+  window.dispatchEvent(new MessageEvent("message", { data: { type: "mage-oauth", extension: "mcp" } }));
+  await waitFor(() => expect(liveCalls).toBe(3));
+  expect(root.textContent).toContain("Local atlas");
+});
+
+test("shows Failed to check status. with Retry when the MCP status check fails", async () => {
+  const birch = { name: "birch", title: "Birch MCP", url: "https://birch.test/mcp", type: "http", auth: "none", state: "connected", description: "Local birch", readOnly: false };
+  let liveCalls = 0;
+  const { root } = mountConnectionsPanel({
+    requester: { multiUser: false, ready: true, unknown: false, isExtensionEnabled: (id) => id === "mcp" },
+    fetch: connectionRoutes({
+      mcp: { servers: [birch], canConfigureTeam: true },
+      live: () => {
+        liveCalls++;
+        if (liveCalls === 1) return new Response(null, { status: 500 });
+        return Response.json({ servers: [{ ...birch, state: "connected" }] });
+      },
+    }),
+  });
+  await waitFor(() => expect(root.textContent).toContain("Failed to check status."));
+  fireEvent.click(getByRole(root, "button", { name: "Retry birch" }));
+  await waitFor(() => expect(liveCalls).toBe(2));
+  await waitFor(() => expect(queryByRole(root, "button", { name: "Retry birch" })).toBeNull());
+  expect(root.textContent).toContain("Local birch");
+});
+
+test("keeps the Extensions tab in step after a disconnect and the Connections tab after setup", async () => {
+  let googleConnected = true;
+  const catalog = () => [catalogEntry("googleDrive", {
+    displayName: "Google Drive", oauth: { provider: "google", scopes: [] }, oauthConnected: googleConnected,
+  })];
+  const { root } = mountConnectionsPanel({
+    tab: "connections",
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" } },
+    fetch: (url, init) => {
+      if (url.endsWith("/connections")) {
+        return Response.json({ connections: googleConnected
+          ? [{ kind: "oauth", id: "google", name: "google", personal: true, team: false }]
+          : [] });
+      }
+      if (init?.method === "DELETE") { googleConnected = false; return Response.json({ ok: true }); }
+      if (url.includes("/api/agents/") && url.endsWith("/extensions")) return Response.json({ extensions: catalog() });
+      return connectionRoutes({ catalog: catalog() })(url, init);
+    },
+  });
+  await waitFor(() => expect(root.textContent).toContain("Google"));
+  fireEvent.click(getByRole(root, "button", { name: "Disconnect your own Google connection" }));
+  await waitFor(() => expect(root.textContent).toContain("No accounts connected to Pif"));
+  fireEvent.click(getByRole(root, "tab", { name: "Extensions" }));
+  await waitFor(() => expect(root.textContent).toContain("Google Drive needs your account."));
+  dispose?.(); document.body.replaceChildren();
+
+  const atlas = catalogEntry("atlas", { displayName: "Atlas", enabled: false, configured: false });
+  let afterSetup = false;
+  const second = mountConnectionsPanel({
+    tab: "extensions",
+    requester: { multiUser: true, isSuperadmin: true, user: { id: "alice" } },
+    fetch: (url, init) => {
+      if (url.endsWith("/connections")) {
+        return Response.json({ connections: afterSetup
+          ? [{ kind: "oauth", id: "google", name: "google", personal: true, team: false }]
+          : [] });
+      }
+      return connectionRoutes({ catalog: [atlas] })(url, init);
+    },
+  });
+  fireEvent.click(await waitFor(() => getByRole(second.root, "button", { name: "Add Atlas" })));
+  afterSetup = true;
+  fireEvent.click(getByRole(second.root, "button", { name: "Back to extensions" }));
+  await waitFor(() => expect(getByRole(second.root, "tablist", { name: "Show" })).toBeTruthy());
+  fireEvent.click(getByRole(second.root, "tab", { name: "Connections" }));
+  await waitFor(() => expect(second.root.textContent).toContain("Google"));
 });

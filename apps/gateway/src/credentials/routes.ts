@@ -39,11 +39,22 @@ export function createConnectionRoutes(options: {
     const value = config();
     const agent = findAgent(value, c.req.param("id"));
     if (!agent) return c.json({ error: "agent_not_found" }, 404);
-    const connections = listOAuthProviders().map((provider) => ({
-      kind: "oauth", id: provider.id, name: provider.id,
-      personal: userId !== undefined && !!oauth.getScopedConnection(agent.id, provider.id, { type: "personal", userId }),
-      team: !!oauth.getScopedConnection(agent.id, provider.id, { type: "team" }),
-    }));
+    const connections: Array<{
+      kind: "oauth" | "extension"; id: string; name: string; personal: boolean; team: boolean;
+      needsReconnect?: { personal: boolean; team: boolean };
+    }> = listOAuthProviders().map((provider) => {
+      const personal = userId !== undefined ? oauth.getScopedConnection(agent.id, provider.id, { type: "personal", userId }) : undefined;
+      const team = oauth.getScopedConnection(agent.id, provider.id, { type: "team" });
+      return {
+        kind: "oauth", id: provider.id, name: provider.id,
+        personal: !!personal,
+        team: !!team,
+        needsReconnect: {
+          personal: personal?.status === "needs_reconnect",
+          team: team?.status === "needs_reconnect",
+        },
+      };
+    });
     for (const entry of await catalog(value, agent)) {
       const fields = extensionSecretFields(entry);
       if (!fields.length) continue;

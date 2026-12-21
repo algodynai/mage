@@ -24,6 +24,7 @@ export type ExtensionRow = {
   href: string;
   panel?: "jobs" | "webhooks";
   toggle?: Toggle;
+  system?: boolean;
 };
 export type AddableExtension = Pick<ExtensionRow, "id" | "name" | "logo"> & Toggle & {
   kind: "extension" | "mcp";
@@ -49,6 +50,18 @@ export type ExtensionSnapshot = {
 };
 export const extensionRowKey = (row: Pick<ExtensionRow, "kind" | "id">) => row.kind + ":" + row.id;
 
+/** The Extensions tab link rule: bespoke route when loaded, else the details path. */
+export function agentExtensionHref(
+  ext: ExtensionCatalogEntry,
+  agentId: string,
+  gateway: GatewayName,
+  loads: (id: string) => boolean,
+): string {
+  const bespoke = ext.tier === "bespoke-route" && ext.configRoutePath && loads(ext.id)
+    ? qualifyAgentRoute(ext.configRoutePath, agentId, gateway) : undefined;
+  return bespoke ?? detailsPath(agentId, ext.id);
+}
+
 function isSetUp(ext: ExtensionCatalogEntry) {
   if (ext.teamOnly) return false;
   if (ext.oauth) return !!ext.oauthConnected;
@@ -70,6 +83,7 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
   const sorted: { top: boolean; row: ExtensionRow }[] = [];
   const loads = (id: string) => requester?.isExtensionEnabled(id) === true;
   const hideSystem = !requester?.isSuperadmin && (requester?.multiUser || requester?.unknown);
+  const showSystem = requester?.isSuperadmin === true && requester?.multiUser === true;
   const permission = (allowed?: boolean) => !requester?.ready || requester.unknown
     ? "Could not read your permissions on this gateway"
     : requester.multiUser && allowed === false ? "Ask an agent manager" : undefined;
@@ -112,6 +126,7 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
       status: !on ? "Off" : ext.configured === false
         ? (ext.teamOnly ? missingChannelSettings(ext) : "Needs configuration") : ext.description,
       toggle: ext.oauth ? undefined : { disabled, busy: change?.busy, error: change?.error },
+      system: showSystem && top.system?.extensions?.includes(ext.id) === true,
     } });
   }
 
@@ -141,6 +156,7 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
       id: server.name, kind: "mcp", name, logo, on, href,
       status: on ? server.description ?? server.url ?? "Local MCP server" : "Off",
       toggle: server.shared ? { disabled: permission(mcp?.canConfigureTeam), busy: change?.busy, error: change?.error } : undefined,
+      system: showSystem && url !== null && top.system?.mcp?.includes(url) === true,
     } });
   }
 
@@ -149,13 +165,15 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
   const rows = sorted.sort(compare).map(({ row }) => row);
   if (loads("scheduler") && !(hideSystem && top.system?.extensions?.includes("scheduler"))) {
     rows.push({ id: "scheduler", kind: "scheduler", name: "Scheduler", logo: { glyph: "calendar-clock" },
-      status: "Runs scheduled jobs", on: true, href: `${agentPath}/edit?tab=schedules`, panel: "jobs" });
+      status: "Runs scheduled jobs", on: true, href: `${agentPath}/edit?tab=schedules`, panel: "jobs",
+      system: showSystem && top.system?.extensions?.includes("scheduler") === true });
   }
   const webhooks = catalog.find((ext) => ext.id === "webhooks");
   if (webhooks && loads("webhooks") && !(hideSystem && top.system?.extensions?.includes("webhooks"))) {
     rows.push({ id: "webhooks", kind: "webhooks", name: webhooks.displayName,
       logo: { src: webhooks.iconDataUri, glyph: "webhook" }, status: webhooks.description, on: true,
-      href: detailsPath(agentId, "webhooks"), panel: "webhooks" });
+      href: detailsPath(agentId, "webhooks"), panel: "webhooks",
+      system: showSystem && top.system?.extensions?.includes("webhooks") === true });
   }
   const attention = notices.length > 1 ? `${notices.length} extensions need your account` : notices[0]?.message.slice(0, -1);
   return { rows, addable: available.sort(compare).map(({ row }) => row), notices, attention, onCount: rows.filter((row) => row.on).length };
@@ -360,6 +378,7 @@ export function createAgentExtensions(
   return {
     state: () => failed() ? "error" : currentSnapshot() ? "ready" : "loading",
     target, requester,
+    catalog: () => currentSnapshot()?.catalog ?? [],
     connect, cancelConnect, canConnect, connecting,
     connectStatus: (notice: AccountNotice) => noticeKey() === notice.key ? flow.state() : noticeFailures().get(notice.key),
     mcp: () => currentSnapshot()?.mcp,

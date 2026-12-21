@@ -1,13 +1,8 @@
-import { createComputed, createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import {
-  disconnectMcpConnection,
-  disconnectAgentConnection,
-  fetchAgentMcpConnections,
-  fetchAgentConnections,
-  type AgentConnection,
-} from "../api/connections";
+import { For, Show } from "solid-js";
+import type { AgentConnection } from "../api/connections";
 import type { ExtensionCatalogEntry } from "../api/extensions";
 import { isSingleUser, useRequester } from "../lib/requester";
+import { createAgentConnections } from "./chat/agent-connections";
 import { ScopeIcon, STATUS_PILL_STYLES, StatusPill, STATUS_CONNECTED, STATUS_NOT_CONNECTED } from "./CredentialScopeTabs";
 
 export function AgentConnectionsPanel(props: {
@@ -18,104 +13,24 @@ export function AgentConnectionsPanel(props: {
   /** Agent extension catalog, used to show each connection's extension icon. */
   extensions?: ExtensionCatalogEntry[];
 }) {
-  const [connections, setConnections] = createSignal<AgentConnection[]>([]);
-  const [mcpConnections, setMcpConnections] = createSignal<AgentConnection[]>([]);
-  const [loading, setLoading] = createSignal(false);
-  const [mcpLoading, setMcpLoading] = createSignal(false);
-  const [error, setError] = createSignal<string>();
-  const [mcpError, setMcpError] = createSignal<string>();
-  const [pending, setPending] = createSignal<string>();
   const requester = useRequester(() => props.gateway);
-  let requestId = 0;
-  // Each visit has its own number. Returning to the same gateway, agent, and user is a new visit, so an answer
-  // that started in an older visit changes nothing. The panel closing ends the visit too.
-  let visit = 0;
-  createComputed(() => { void props.agentId; void props.gateway; void requester().user?.id; visit++; });
-  onCleanup(() => { visit++; requestId++; });
-
-  const refresh = async (agentId: string, userId: string | undefined, includeMcp: boolean) => {
-    const gateway = props.gateway;
-    const currentRequest = ++requestId;
-    setLoading(true);
-    setError(undefined);
-    setMcpError(undefined);
-    if (includeMcp) {
-      setMcpLoading(true);
-      void fetchAgentMcpConnections(agentId, Boolean(userId), gateway)
-        .then((next) => {
-          if (currentRequest === requestId) setMcpConnections(next);
-        })
-        .catch((cause) => {
-          if (currentRequest === requestId) {
-            setMcpConnections([]);
-            setMcpError(cause instanceof Error ? cause.message : "Failed to load MCP connection status");
-          }
-        })
-        .finally(() => {
-          if (currentRequest === requestId) setMcpLoading(false);
-        });
-    } else {
-      setMcpConnections([]);
-      setMcpLoading(false);
-    }
-    try {
-      const next = await fetchAgentConnections(agentId, gateway);
-      if (currentRequest === requestId) setConnections(next);
-    } catch (cause) {
-      if (currentRequest === requestId) {
-        setConnections([]);
-        setError(cause instanceof Error ? cause.message : "Failed to load connections");
-      }
-    } finally {
-      if (currentRequest === requestId) setLoading(false);
-    }
-  };
-
-  // The MCP part needs the mcp extension on the gateway. A gateway that is not ready or not known has none.
-  const mcpAvailable = () => props.includeMcp === true && requester().isExtensionEnabled("mcp");
+  const state = createAgentConnections(
+    () => props.agentId,
+    () => props.gateway,
+    requester,
+    () => props.includeMcp === true,
+  );
   // A known single-user gateway has no personal connections, so the panel shows the team connection only.
   const showPersonal = () => !isSingleUser(requester());
-
-  createEffect(() => {
-    const agentId = props.agentId;
-    void props.gateway;
-    const userId = requester().user?.id;
-    // A remote identity is unknown until its context loads. Do not read personal status before.
-    if (props.gateway !== undefined && !requester().ready) return;
-    const includeMcp = mcpAvailable();
-    setConnections([]);
-    setMcpConnections([]);
-    // A disconnect of the old identity must not leave the new list locked.
-    setPending(undefined);
-    if (agentId) void refresh(agentId, userId, includeMcp);
-  });
-
-  const disconnect = async (connection: AgentConnection) => {
-    const agentId = props.agentId;
-    const gateway = props.gateway;
-    const userId = requester().user?.id;
-    const key = `${connection.kind}:${connection.id}`;
-    // A late answer of an older gateway, agent, or user changes nothing.
-    const mine = visit;
-    const same = () => visit === mine && agentId === props.agentId && gateway === props.gateway && userId === requester().user?.id;
-    setPending(key);
-    if (connection.kind === "mcp") setMcpError(undefined);
-    else setError(undefined);
-    try {
-      if (connection.kind === "mcp") await disconnectMcpConnection(agentId, connection.id, gateway);
-      else await disconnectAgentConnection(agentId, connection.kind, connection.id, gateway);
-      if (same()) await refresh(agentId, userId, mcpAvailable());
-    } catch (cause) {
-      if (!same()) return;
-      if (connection.kind === "mcp") setMcpError(cause instanceof Error ? cause.message : "Failed to disconnect MCP connection");
-      else setError(cause instanceof Error ? cause.message : "Failed to disconnect connection");
-    } finally {
-      if (same()) setPending(undefined);
-    }
-  };
+  const loading = () => state.mainState() === "loading";
+  const error = () => state.mainError();
+  const mcpLoading = () => state.mcpState() === "loading";
+  const mcpError = () => state.mcpState() === "error" ? state.mcpError() : undefined;
+  const pending = state.pending;
+  const rows = state.rows;
+  const disconnect = state.disconnect;
 
   const heading = () => showPersonal() ? "My connections" : "Connections";
-  const rows = () => [...connections(), ...mcpConnections()];
 
   return (
     <section class="agent-connections" aria-label={heading()}>
@@ -128,6 +43,7 @@ export function AgentConnectionsPanel(props: {
       <Show when={error()}>{(message) => <p role="alert" class="agent-connections-error">{message()}</p>}</Show>
       <Show when={mcpLoading()}><p class="agent-connections-note" role="status">Loading MCP connections…</p></Show>
       <Show when={mcpError()}>{(message) => <p role="alert" class="agent-connections-error">MCP connections unavailable: {message()}</p>}</Show>
+      <Show when={state.actionError()}>{(message) => <p role="alert" class="agent-connections-error">{message()}</p>}</Show>
       <Show when={!loading() && !error() && !mcpLoading() && !mcpError() && rows().length === 0}>
         <p class="agent-connections-note">No connections are configured for this agent.</p>
       </Show>

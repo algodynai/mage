@@ -10,6 +10,8 @@ export type AgentConnection = {
   team: boolean;
   /** Cached server icon, for MCP connections only. */
   iconUrl?: string;
+  /** Present on sign-in and MCP rows; a missing field from an older linked gateway means false. */
+  needsReconnect?: { personal: boolean; team: boolean };
 };
 
 export async function fetchAgentConnections(agentId: string, gateway?: GatewayName): Promise<AgentConnection[]> {
@@ -68,12 +70,19 @@ export async function fetchAgentMcpConnections(agentId: string, includePersonal:
     const teamServer = team.get(name);
     const personalServer = personal.get(name);
     if (teamServer?.auth !== "oauth" && personalServer?.auth !== "oauth") return [];
+    const personalConnected = personalServer?.state === "connected" || personalServer?.state === "needs_reconnect";
+    const teamConnected = teamServer?.state === "connected" || teamServer?.state === "needs_reconnect" || teamServer?.state === "static";
+    if (!personalConnected && !teamConnected) return [];
     return [{
       kind: "mcp" as const,
       id: name,
       name: `${name} (MCP)`,
-      personal: personalServer?.state === "connected" || personalServer?.state === "needs_reconnect",
-      team: teamServer?.state === "connected" || teamServer?.state === "needs_reconnect" || teamServer?.state === "static",
+      personal: personalConnected,
+      team: teamConnected,
+      needsReconnect: {
+        personal: personalServer?.state === "needs_reconnect",
+        team: teamServer?.state === "needs_reconnect",
+      },
       ...(icons.has(name) ? { iconUrl: icons.get(name) } : {}),
     }];
   });

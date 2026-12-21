@@ -1,7 +1,7 @@
 import { createAgentJobs } from "./chat/agent-jobs";
 import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
-import { ExtensionsPanel } from "./chat/ExtensionsPanel";
+import { ExtensionsPanel, type ExtensionsTab } from "./chat/ExtensionsPanel";
 import { useRequester } from "../lib/requester";
 import { Icon } from "./ui/Icon";
 import { createPanelHost, PanelButtons, PanelSurface, type PanelDefinition } from "./ui/PanelHost";
@@ -369,6 +369,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const [artifactQuery, setArtifactQuery] = createSignal("");
   const [artifactsHomeSelected, setArtifactsHomeSelected] = createSignal(true);
   const [artifactsView, setArtifactsView] = createSignal<ArtifactsView>("files");
+  const [extensionsTab, setExtensionsTab] = createSignal<ExtensionsTab>("extensions");
+  let requestedExtensionsTab: ExtensionsTab | undefined;
   const artifactList = createArtifactList(() => ({ agentId: params.agentId, gateway: agent()?.gateway }), artifactQuery);
   createEffect(on(() => params.agentId, () => setArtifactQuery(""), { defer: true }));
 
@@ -421,9 +423,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       if (extensions.state() === "ready" && count !== undefined) return `${count} on`;
     },
     attention: extensions.attention,
-    onOpen: () => void extensions.refresh(),
+    onOpen: () => {
+      openExtensions(requestedExtensionsTab ?? "extensions");
+      void extensions.refresh();
+    },
     content: () => <ExtensionsPanel agentName={agent.latest?.name ?? "the agent"} extensions={extensions}
-      hasPanel={(id) => panels.panels().some((panel) => panel.id === id)} openPanel={panels.open} />,
+      hasPanel={(id) => panels.panels().some((panel) => panel.id === id)} openPanel={panels.open}
+      tab={extensionsTab()} setTab={setExtensionsTab} />,
   };
   const jobsAgentId = createMemo(() => extensionsRequester().isExtensionEnabled("scheduler") ? extensionsAgent()?.id : undefined);
   const jobs = createAgentJobs(jobsAgentId, extensionsGateway, extensionsRequester, () => panels.isOpen("jobs"));
@@ -501,6 +507,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     ...(webhooksAgentId() ? [webhooksPanel] : []),
     ...(shell() ? [artifactsPanel, memoryPanel] : []),
   ], "agent-chat");
+  const openExtensions = (tab: ExtensionsTab = "extensions") => {
+    requestedExtensionsTab = tab;
+    setExtensionsTab(tab);
+    if (panels.isOpen("extensions")) {
+      requestedExtensionsTab = undefined;
+      return;
+    }
+    panels.open("extensions");
+  };
   useBeforeLeave((event) => {
     if (event.defaultPrevented) return;
     if (panels.busy()) { event.preventDefault(); return; }

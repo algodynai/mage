@@ -28,3 +28,20 @@ test("arrow keys move between views and focus the chosen tab, with the trailing 
     expect(getByText(document.body, "Eye")).toBeTruthy();
   } finally { dispose(); }
 });
+
+test("renders an optional per-view extra element inside the tab after the label", () => {
+  const dispose = render(() => {
+    const [value, setValue] = createSignal<"extensions" | "connections">("extensions");
+    return <PanelViewSwitch label="Show" panelId="p" value={value()} onChange={setValue} views={[
+      { id: "extensions", label: "Extensions" },
+      { id: "connections", label: "Connections", extra: <><span class="dot" aria-hidden="true" />{" "}<span class="vh">(1 needs reconnecting)</span></> },
+    ]} />;
+  }, document.body);
+  try {
+    const connections = getByRole(document.body, "tab", { name: "Connections (1 needs reconnecting)" });
+    expect(connections.textContent).toBe("Connections (1 needs reconnecting)");
+    expect(connections.querySelector(".dot")?.getAttribute("aria-hidden")).toBe("true");
+    fireEvent.keyDown(getByRole(document.body, "tab", { name: "Extensions" }), { key: "ArrowRight" });
+    expect(connections.getAttribute("aria-selected")).toBe("true");
+  } finally { dispose(); }
+});

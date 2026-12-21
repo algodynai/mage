@@ -3531,7 +3531,7 @@ describe("ChatView abort handling", () => {
         const extensions = getByRole(container, "button", { name: label });
         expect(extensions.getAttribute("aria-pressed")).toBe("false");
         extensions.click();
-        if (phone) getByRole(container, "tab", { name: "Extensions" }).click();
+        if (phone) within(getByRole(container, "tablist", { name: "Agent tools" })).getByRole("tab", { name: "Extensions" }).click();
         expect(getByRole(container, "region", { name: "Extensions" })).toBeTruthy();
         expect(extensions.getAttribute("aria-pressed")).toBe("true");
         extensions.click();
@@ -3544,8 +3544,8 @@ describe("ChatView abort handling", () => {
           const tools = extensions;
           tools.click();
           expect(tools.getAttribute("aria-pressed")).toBe("true");
-          getByRole(container, "tab", { name: /Extensions/ }).click();
-          expect(getByRole(container, "tab", { name: /Extensions/, selected: true })).toBeTruthy();
+          within(getByRole(container, "tablist", { name: "Agent tools" })).getByRole("tab", { name: "Extensions" }).click();
+          expect(within(getByRole(container, "tablist", { name: "Agent tools" })).getByRole("tab", { name: "Extensions", selected: true })).toBeTruthy();
           getByRole(container, "tab", { name: "Artifacts" }).click();
           expect(getByRole(container, "tab", { name: "Artifacts", selected: true })).toBeTruthy();
           expect(getByRole(container, "region", { name: "Artifacts" })).toBeTruthy();

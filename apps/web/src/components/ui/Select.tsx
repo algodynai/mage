@@ -7,7 +7,7 @@ type Option = { value: string; label: string; detail?: string; icon?: JSX.Elemen
 
 function OptionText(props: { option: Option }) {
   return <>
-    <Show when={props.option.icon}><span aria-hidden="true">{props.option.icon}</span></Show>
+    <Show when={props.option.icon}><span class="ui-select-option-icon" aria-hidden="true">{props.option.icon}</span></Show>
     <span class="ui-select-copy">
       <span>{props.option.label}</span>
       <Show when={props.option.detail}><small>{props.option.detail}</small></Show>

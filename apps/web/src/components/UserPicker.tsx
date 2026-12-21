@@ -1,4 +1,5 @@
 import { Icon } from "./ui/Icon";
+import { personHue } from "./rooms/personHue";
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import { UserAvatar } from "./UserAvatar";
 
@@ -75,7 +76,7 @@ export function UserPicker(props: {
   const list = () => <Show when={open()}>
     <ul id={listId} role="listbox" class={`user-picker__list${props.inlineList ? " user-picker__list--inline" : ""}`}>
       <For each={matches()} fallback={<li class="user-picker__empty">No matching users</li>}>{(user, index) => (
-        <li id={`${listId}-${index()}`} role="option" aria-selected={index() === active()} class="user-picker__option"
+        <li id={`${listId}-${index()}`} role="option" aria-selected={index() === active()} class="user-picker__option" style={{ "--h": String(personHue(user.id)) }}
           onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index())} onClick={() => pick(user)}>
           <UserAvatar class="user-picker__avatar" name={user.name ?? user.label} image={user.image} />
           <span class="user-picker__text">{user.label}<Show when={user.detail}>{(detail) => <> <span class="user-picker__detail">({detail()})</span></>}</Show></span>
@@ -95,7 +96,7 @@ export function UserPicker(props: {
         .user-picker__option { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px; border-radius: var(--r-sm); font: 400 14px/20px var(--font); color: var(--ink); cursor: pointer; overflow: hidden; }
         .user-picker__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .user-picker__detail { color: var(--ink-faint); }
-        .user-picker__avatar { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--hover); color: var(--ink-muted); font-size: 10px; font-weight: 600; }
+        .user-picker__avatar { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: oklch(from var(--person-avatar-bg) l c var(--h, 260)); color: oklch(from var(--person-avatar-ink) l c var(--h, 260)); font-size: 10px; font-weight: 600; letter-spacing: .02em; }
         .user-picker__option[aria-selected="true"] { background: var(--selected); }
         .user-picker__empty { padding: 0 8px; height: 36px; display: flex; align-items: center; font: 400 14px/20px var(--font); color: var(--ink-muted); }
         .user-picker__list--inline { position: static; margin-top: 6px; }

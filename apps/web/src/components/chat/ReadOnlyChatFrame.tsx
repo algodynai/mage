@@ -1,8 +1,8 @@
-import { A, useNavigate } from "@solidjs/router";
+import { A } from "@solidjs/router";
 import { onCleanup, Show, type JSX } from "solid-js";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { PageToolbar } from "../PageToolbar";
-import { Button } from "../ui/Button";
+import { Button, ButtonLink } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Tooltip } from "../ui/Tooltip";
 import chatViewStyles from "./ChatView.css?inline";
@@ -31,7 +31,6 @@ export function ReadOnlyChatFrame(props: {
   /** The transcript. */
   children: JSX.Element;
 }) {
-  const navigate = useNavigate();
   // The transcript keeps clear of the floating bar, whatever height it wraps to.
   let stage: HTMLDivElement | undefined;
   const trackDock = (dock: HTMLDivElement) => {
@@ -88,7 +87,7 @@ export function ReadOnlyChatFrame(props: {
           )}>
             {block(
               "message-square-off", props.missing.title, props.missing.text,
-              <Button icon="arrow-left" onClick={() => navigate(props.backHref)}>Back to chats</Button>,
+              <ButtonLink href={props.backHref} icon="arrow-left">Back to chats</ButtonLink>,
             )}
           </Show>
         }>

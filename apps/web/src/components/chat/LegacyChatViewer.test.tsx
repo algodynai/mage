@@ -130,7 +130,9 @@ it("offers a way out when the chat is missing", async () => {
   await vi.waitFor(() => expect(container.textContent).toContain("This chat isn’t available"));
   expect(container.textContent).toContain("It may have been deleted, or it belongs to someone else.");
   expect(label()).toBe("Older chat · read-only");
-  button("Back to chats")!.click();
+  const back = Array.from(container.querySelectorAll("a")).find((link) => link.textContent === "Back to chats");
+  expect(back?.getAttribute("href")).toBe("/chat/pilot");
+  back!.click();
   await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/pilot"));
 });
 

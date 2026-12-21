@@ -7,10 +7,8 @@ import { delegateEvents, render } from "solid-js/web";
 import { Suspense } from "solid-js";
 import { SharedChat } from "./SharedChat";
 import type { FullHistoryMessage } from "../api/types";
-const navigate = vi.fn();
 vi.mock("@solidjs/router", () => ({
   useParams: () => ({ token: "colleague-token" }),
-  useNavigate: () => navigate,
   A: (props: { href: string; class?: string; "aria-label"?: string; children?: unknown }) =>
     <a href={props.href} class={props.class} aria-label={props["aria-label"]}>{props.children as never}</a>,
 }));
@@ -87,8 +85,8 @@ describe("SharedChat", () => {
     expect(queryByText(container, "This link doesn’t work anymore")).not.toBeNull();
     expect(queryByText(container, "The owner may have revoked it, or the chat was deleted.")).not.toBeNull();
     expect(queryByText(container, "Older chat shared by link · read-only")).not.toBeNull();
-    queryByText(container, "Back to chats")!.click();
-    expect(navigate).toHaveBeenCalledWith("/");
+    const back = queryByText(container, "Back to chats")!.closest("a");
+    expect(back?.getAttribute("href")).toBe("/");
     expect(container.querySelector("textarea, input, form, iframe")).toBeNull();
   });
 

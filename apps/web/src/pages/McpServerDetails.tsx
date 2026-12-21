@@ -1,5 +1,5 @@
 import { createComputed, createEffect, createMemo, createResource, createSignal, Match, onCleanup, Show, Switch } from "solid-js";
-import { A, useNavigate, useParams } from "@solidjs/router";
+import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
 import {
   disconnectMcpServer,
   fetchMcpServerConfig,
@@ -40,12 +40,13 @@ function errorMessage(cause: unknown, fallback: string): string {
 
 /**
  * Config page for one MCP server (`/agents/:agentId/mcp-servers/:serverName`),
- * reached from its card on the Edit-Agent list. OAuth servers get the same
+ * reached from its row in the agent's Extensions panel. OAuth servers get the same
  * Just me / Whole team connect UX as OAuth extensions; other HTTP servers get
  * a JSON editor for their mcp.json entry (shared by the whole team).
  */
 export function McpServerDetails() {
   const routeParams = useParams<{ agentId: string; serverName: string }>();
+  const location = useLocation<{ backTo?: string }>();
   // Router params keep the raw path segment. A server name is an arbitrary user string.
   const params = {
     get agentId() { return decodeRouteParam(routeParams.agentId); },
@@ -297,6 +298,12 @@ export function McpServerDetails() {
     return saved?.agent === params.agentId && saved.name === params.serverName && saved.gateway === gateway() ? saved.iconUrl : server()?.iconUrl;
   };
 
+  const backHref = () => {
+    const target = location.state?.backTo;
+    return typeof target === "string" && target.startsWith("/") && !target.startsWith("//")
+      ? target
+      : `/chat/${encodeURIComponent(params.agentId)}?panel=extensions`;
+  };
   const remove = async () => {
     const run = mutation();
     if (!run) return;
@@ -305,7 +312,7 @@ export function McpServerDetails() {
     try {
       await removeMcpServer(run.agentId, run.name, run.gateway);
       // Leave for the edit page only when this is still the page that asked.
-      if (run.live()) navigate(`/agents/${encodeURIComponent(run.agentId)}/edit`);
+      if (run.live()) navigate(`/chat/${encodeURIComponent(run.agentId)}?panel=extensions`);
     } catch (cause) {
       if (run.live()) {
         setError(errorMessage(cause, "Failed to remove MCP server."));
@@ -317,7 +324,7 @@ export function McpServerDetails() {
   return (
     <>
       <div class="ext-details mcp-details">
-        <A href={`/agents/${encodeURIComponent(params.agentId)}/edit`} class="ext-details-back">← Back to agent</A>
+        <A href={backHref()} class="ext-details-back">← Back to chat</A>
         <Show when={oauthResult?.status === "error" && oauthResult}>
           {(result) => <div class="oauth-error" role="alert">{result().error}</div>}
         </Show>

@@ -35,7 +35,7 @@ async function request<T>(path: string, init?: RequestInit, gateway?: GatewayNam
 }
 
 export function fetchDashboards(gateway?: GatewayName) {
-  return request<{ owned: DashboardRow[]; shared: DashboardRow[] }>("", undefined, gateway);
+  return request<{ owned: DashboardRow[]; shared: DashboardRow[]; unclaimed?: DashboardRow[] }>("", undefined, gateway);
 }
 
 export function setDashboardPinned(id: string, pinned: boolean, gateway?: GatewayName) {

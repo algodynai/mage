@@ -116,7 +116,7 @@ test("uses the shared MCP route and opens registered panels or their existing pa
   }} /></MemoryRouter>, root);
   const control = await waitFor(() => getByRole(root, "switch", { name: "Atlas MCP" }));
   expect(getByRole(root, "link", { name: "Configure Atlas MCP" }).getAttribute("href")).toBe("/agents/pif%40studio/mcp-servers/atlas");
-  expect(getByRole(root, "link", { name: "Open Scheduler" }).getAttribute("href")).toBe("/agents/pif%40studio/edit?tab=schedules");
+  expect(getByRole(root, "link", { name: "Open Scheduler" }).getAttribute("href")).toBe("/chat/pif%40studio?panel=jobs");
   expect(getByRole(root, "link", { name: "Open Webhooks" }).getAttribute("href")).toBe("/agents/pif%40studio/extensions/webhooks");
   expect(queryByRole(root, "switch", { name: "Webhooks" })).toBeNull();
   register(true);

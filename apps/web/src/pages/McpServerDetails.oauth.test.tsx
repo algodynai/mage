@@ -10,6 +10,7 @@ vi.mock("../auth/client", () => ({
 vi.mock("@solidjs/router", () => ({
   A: (props: { href: string; children: unknown }) => <a href={props.href}>{String(props.children)}</a>,
   useParams: () => ({ agentId: "oauth-return", serverName: "webflow" }),
+  useLocation: () => ({ state: undefined }),
   useNavigate: () => vi.fn(),
 }));
 

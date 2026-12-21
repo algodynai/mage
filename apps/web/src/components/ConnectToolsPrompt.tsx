@@ -397,7 +397,7 @@ export function ConnectToolsPrompt() {
               </ul>
               <p class="connect-prompt-browse">
                 Want to see more?{" "}
-                <A href={`/agents/${encodeURIComponent(agentId)}/edit`} onClick={close}>
+                <A href={`/chat/${encodeURIComponent(agentId)}?panel=extensions`} onClick={close}>
                   Browse all connectors or add a custom one
                 </A>
               </p>

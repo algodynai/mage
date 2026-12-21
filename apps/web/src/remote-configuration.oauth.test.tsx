@@ -203,7 +203,7 @@ describe("MCP sign-in of a remote agent", () => {
     await vi.waitFor(() => expect(button("Confirm remove")).toBeDefined());
     button("Confirm remove")!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${east}/api/mcp/servers/remove?agent=${agent}&server=docs`));
-    await vi.waitFor(() => expect(history.get()).toBe(`/agents/${agent}/edit`));
+    await vi.waitFor(() => expect(history.get()).toBe(`/chat/${agent}?panel=extensions`));
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 });

@@ -41,8 +41,11 @@ vi.mock("@solidjs/router", () => ({
     return a;
   },
   useParams: () => useParamsMock(),
+  useLocation: () => locationState,
   useNavigate: () => navigateMock,
 }));
+
+const locationState = vi.hoisted(() => ({ state: {} as { backTo?: string } }));
 
 import { ExtensionDetails } from "./ExtensionDetails";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
@@ -92,6 +95,7 @@ async function mount(agentId: string, extensionId: string) {
 }
 
 beforeEach(() => {
+  locationState.state = {};
   assign = vi.fn();
   fetchAgentExtensionsMock.mockReset();
   patchAgentExtensionMock.mockReset();
@@ -111,6 +115,20 @@ afterEach(() => {
 });
 
 describe("ExtensionDetails", () => {
+  it("returns to the chat it came from when backTo is a safe path, else to the Extensions panel", async () => {
+    setSession("admin");
+    fetchAgentExtensionsMock.mockResolvedValue([entry()]);
+    locationState.state = { backTo: "/chat/scribe?session=s1" };
+    await mount("scribe", "exa");
+    expect(container.querySelector<HTMLAnchorElement>("a.ext-details-back")?.textContent).toBe("← Back to chat");
+    expect(container.querySelector<HTMLAnchorElement>("a.ext-details-back")?.getAttribute("href")).toBe("/chat/scribe?session=s1");
+    dispose?.();
+    container.innerHTML = "";
+    locationState.state = { backTo: "//evil.test/steal" };
+    await mount("scribe", "exa");
+    expect(container.querySelector<HTMLAnchorElement>("a.ext-details-back")?.getAttribute("href")).toBe("/chat/scribe?panel=extensions");
+  });
+
   it("renders the extension name and description", async () => {
     setSession("admin");
     fetchAgentExtensionsMock.mockResolvedValue([entry()]);

@@ -47,15 +47,16 @@ export function ScheduleRuns() {
   const agent = () => agents.state === "ready" ? agents.latest?.find((item) => item.id === params.agentId) : undefined;
   const agentName = () => agent()?.name ?? params.agentId;
   const chatHref = () => `/chat/${encodeURIComponent(params.agentId)}`;
+  const jobsHref = () => `${chatHref()}?panel=jobs`;
   const header = (actions?: JSX.Element) => <RunHistoryHeader
-    agentName={agentName()} agentHref={chatHref()} sectionLabel="Jobs" sectionHref={chatHref()}
+    agentName={agentName()} agentHref={chatHref()} sectionLabel="Jobs" sectionHref={jobsHref()}
     title={title()} lead={schedule()} actions={actions}
   />;
 
   return (
     <main class="schedule-runs-page">
       <div class="schedule-runs">
-        <RunHistoryToolbar agentId={params.agentId} agentName={agentName()} agent={agent()} backHref={chatHref()} />
+        <RunHistoryToolbar agentId={params.agentId} agentName={agentName()} agent={agent()} backHref={jobsHref()} backLabel="Back to jobs" />
         <Show when={!ready() || (gateway() !== undefined && !requester().ready) || requester().unknown}>{header()}</Show>
         <Show when={target().state === "missing"}>
           <Notice icon="circle-alert" actionIcon={false} onAction={() => { retry(); void refetchAgents(); }}>

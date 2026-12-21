@@ -1,12 +1,13 @@
 import { useLocation, useNavigate } from "@solidjs/router";
 import { For, Index, Match, Show, Switch, createComputed, createEffect, createMemo, createSignal, on } from "solid-js";
-import { fetchDashboardRecipients } from "../api/dashboards";
+import { claimDashboard, fetchDashboardRecipients } from "../api/dashboards";
 import type { GatewayName } from "../api/gateway";
 import { fetchMainAgentPreference } from "../api/main-agent";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { DashboardAccessDialog } from "../components/DashboardAccessDialog";
 import { DASHBOARD_DELETE_DESCRIPTION } from "../components/DashboardListRow";
 import { DashboardPageRow } from "../components/DashboardPageRow";
+import { DashboardClaimDialog } from "../components/chat/DashboardDialogs";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
@@ -38,6 +39,8 @@ export function Dashboards() {
   const [managing, setManaging] = createSignal<LocatedDashboard>();
   const [deleting, setDeleting] = createSignal<LocatedDashboard>();
   const [deleteError, setDeleteError] = createSignal<string>();
+  const [claiming, setClaiming] = createSignal<LocatedDashboard>();
+  const [claimError, setClaimError] = createSignal<string>();
   const [query, setQuery] = createSignal("");
   const [pressed, setPressed] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [recipients, setRecipients] = createSignal<ReadonlyMap<GatewayName, ReadonlyMap<string, string>>>(new Map());
@@ -47,6 +50,8 @@ export function Dashboards() {
     setManaging(undefined);
     setDeleting(undefined);
     setDeleteError(undefined);
+    setClaiming(undefined);
+    setClaimError(undefined);
     askedRecipients.clear();
     preferences.remember("dashboards", key);
     setVisit(state.load(scope()));
@@ -173,7 +178,8 @@ export function Dashboards() {
                     avatar={state.avatar(entry().row.dashboard.agentId)} pinPending={state.pinPending(entry().row)}
                     onPin={() => void visit()?.togglePin(entry().row)}
                     onManage={() => setManaging(entry().row)}
-                    onDelete={() => { setDeleteError(undefined); setDeleting(entry().row); }} />
+                    onDelete={() => { setDeleteError(undefined); setDeleting(entry().row); }}
+                    onClaim={() => { setClaimError(undefined); setClaiming(entry().row); }} />
                 }</Index>
               </ul>
             </section>
@@ -184,6 +190,22 @@ export function Dashboards() {
         const owner = visit();
         return <DashboardAccessDialog dashboard={row.dashboard} gateway={row.gateway}
           onClose={() => setManaging(undefined)} onSaved={() => owner?.refresh(row.gateway)} />;
+      }}</Show>
+      <Show when={claiming()} keyed>{(row) => {
+        const owner = visit();
+        const live = () => visit() === owner;
+        return <DashboardClaimDialog dashboard={row.dashboard} singleUser={singleUser(row.gateway)} error={claimError()}
+          onCancel={() => setClaiming(undefined)}
+          onConfirm={async () => {
+            try {
+              await claimDashboard(row.dashboard.id, row.gateway);
+              if (!live()) return;
+              await owner?.refresh(row.gateway);
+              if (live()) setClaiming(undefined);
+            } catch (cause) {
+              if (live()) setClaimError(cause instanceof Error ? cause.message : "Unable to claim dashboard.");
+            }
+          }} />;
       }}</Show>
       <Show when={deleting()} keyed>{(row) => {
         const owner = visit();

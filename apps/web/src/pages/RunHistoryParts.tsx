@@ -25,11 +25,11 @@ const statusViews: Record<RunHistoryStatus, { word: string; icon?: IconName; ton
   unknown: { word: "Unknown", icon: "circle-help", tone: "muted" },
 };
 
-export function RunHistoryToolbar(props: { agentId: string; agentName: string; agent?: Agent; backHref: string }) {
+export function RunHistoryToolbar(props: { agentId: string; agentName: string; agent?: Agent; backHref: string; backLabel?: string }) {
   return <PageToolbar>
     <div class="chat-toolbar">
-      <Tooltip label="Back">
-        <A href={props.backHref} class="chat-toolbar-button" aria-label="Back"><Icon name="arrow-left" /></A>
+      <Tooltip label={props.backLabel ?? "Back"}>
+        <A href={props.backHref} class="chat-toolbar-button" aria-label={props.backLabel ?? "Back"}><Icon name="arrow-left" /></A>
       </Tooltip>
       <div class="agent-info">
         <Show when={props.agent}>{(current) =>

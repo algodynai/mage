@@ -485,7 +485,7 @@ describe("remote OAuth start", () => {
 
   it("uses the authorization URL from MCP add without a second grant", async () => {
     answer = () => Response.json({ server: { name: "server" }, authorizationUrl: "https://provider.test/auth?state=add-state" }, { status: 201 });
-    const response = await app.request("/api/mcp/servers?agent=agent@east", json({ url: "https://mcp.test", credentialScope: "personal", returnTo: "/agents/agent@east/edit" }));
+    const response = await app.request("/api/mcp/servers?agent=agent@east", json({ url: "https://mcp.test", credentialScope: "personal", returnTo: "/chat/agent%40east?panel=extensions" }));
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ server: { name: "server" }, authorizationUrl: "https://provider.test/auth?state=add-state" });
     expect(records).toHaveLength(1);

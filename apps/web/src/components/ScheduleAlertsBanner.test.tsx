@@ -74,15 +74,32 @@ describe("ScheduleAlertsBanner", () => {
     expect(container.textContent).toContain("Morning digest is paused");
   });
 
-  it("caps the banner at three jobs and links remaining jobs to Schedules", async () => {
+  it("falls back to the Connections panel when the connect path is missing or cannot be qualified", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([
+      { ...alert(), pausedReason: { ...alert().pausedReason, connectPath: undefined } },
+    ])));
+    await refreshScheduleAlerts();
+    dispose = render(() => <ScheduleAlertsBanner agentId="scribe" />, container);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/chat/scribe?panel=extensions&tab=connections");
+    dispose?.();
+    container.innerHTML = "";
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([
+      { ...alert("assistant@east"), pausedReason: { ...alert().pausedReason, connectPath: "/agents/other/extensions/acme-mail" } },
+    ])));
+    await refreshScheduleAlerts("east");
+    dispose = render(() => <ScheduleAlertsBanner agentId="assistant@east" gateway="east" />, container);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/chat/assistant%40east?panel=extensions&tab=connections");
+  });
+
+  it("caps the banner at three jobs and links remaining jobs to Jobs", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([
       alert("scribe", "one"), alert("scribe", "two"), alert("scribe", "three"), alert("scribe", "four"), alert("scribe", "five"),
     ])));
     await refreshScheduleAlerts();
     dispose = render(() => <ScheduleAlertsBanner agentId="scribe" schedulesAgentId="pool-scribe" />, container);
     expect(container.querySelectorAll("button")).toHaveLength(3);
-    const more = Array.from(container.querySelectorAll("a")).find((link) => link.textContent === "+2 more, open Schedules");
-    expect(more?.getAttribute("href")).toBe("/agents/pool-scribe/edit?tab=schedules");
+    const more = Array.from(container.querySelectorAll("a")).find((link) => link.textContent === "+2 more, open Jobs");
+    expect(more?.getAttribute("href")).toBe("/chat/pool-scribe?panel=jobs");
   });
 
   it("refreshes after sign-in, focus, OAuth return, and chat navigation", async () => {

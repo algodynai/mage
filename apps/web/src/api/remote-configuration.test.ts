@@ -134,11 +134,11 @@ describe("remote configuration calls", () => {
   });
 
   it("sends no return path with a remote MCP add and keeps it for a local add", async () => {
-    await addMcpServer("assistant@east", "https://docs.test/mcp", "team", "/agents/assistant@east/edit", "east");
-    await addMcpServer("assistant", "https://docs.test/mcp", "personal", "/agents/assistant/edit");
+    await addMcpServer("assistant@east", "https://docs.test/mcp", "team", "/chat/assistant%40east?panel=extensions", "east");
+    await addMcpServer("assistant", "https://docs.test/mcp", "personal", "/chat/assistant?panel=extensions");
     expect(gateways.requests[0]).toMatchObject({ method: "POST", url: `${east}/api/mcp/servers?agent=assistant%40east`, body: { url: "https://docs.test/mcp", credentialScope: "team" } });
     expect(gateways.requests[0].body).not.toHaveProperty("returnTo");
-    expect(gateways.requests[1].body).toMatchObject({ returnTo: "/agents/assistant/edit" });
+    expect(gateways.requests[1].body).toMatchObject({ returnTo: "/chat/assistant?panel=extensions" });
   });
 
   it("sends the global dashboard, team, and top-extension calls through the named gateway", async () => {

@@ -373,6 +373,35 @@ it.each(["500 response", "timeout"])("retries only the failed gateway after a %s
   expect(remoteAttempts).toBe(2);
 });
 
+it("keeps cached unclaimed dashboards in the sidebar count after pinning and a failed scope reload", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("scrollTo", () => {});
+  const remote = "/api/relay/gateways/Mac-Studio/api/dashboards";
+  const legacy: DashboardRow = { ...row("legacy", false), title: "Legacy budget", legacy: true, ownerName: null, shared: false };
+  let localCalls = 0;
+  const request = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input === "/api/relay/gateways") return Response.json({ gateways: [{ name: "Mac-Studio" }] });
+    if (input === "/api/relay/gateways/Mac-Studio/api/capabilities") return Response.json({ version: 2, multiUser: true, extensions: {}, agents: [] });
+    if (input === "/api/agents") return Response.json([]);
+    if (input === "/api/dashboards") {
+      if (++localCalls === 1) return Response.json({ owned: [{ ...row("Owned", true), title: "Owned" }], shared: [], unclaimed: [legacy] });
+      return new Response(null, { status: 500 });
+    }
+    if (input === "/api/dashboards/Owned/pin" && init?.method === "PUT") return Response.json({ ok: true, pinned: true });
+    if (input === remote) return Response.json({ owned: [], shared: [], unclaimed: [] });
+    throw new Error(`Unexpected request: ${input}`);
+  });
+  vi.stubGlobal("fetch", request);
+  const history = showPage("/dashboards?gateway=_local");
+  await vi.waitFor(() => expect(dashboard("Legacy budget")).toBeTruthy());
+  await vi.waitFor(() => expect(within(sidebar()).getByRole("img", { name: "2 items" })).toBeTruthy());
+  pin("Owned").click();
+  await vi.waitFor(() => expect(pin("Owned").getAttribute("aria-label")).toBe("Unpin"));
+  history.set({ value: "/dashboards" });
+  await vi.waitFor(() => expect(root.textContent).toContain("Couldn’t load dashboards from This computer."));
+  await vi.waitFor(() => expect(within(sidebar()).getByRole("img", { name: "2 items" })).toBeTruthy());
+});
+
 it("keeps the sidebar counts and pins from the last good load while the list reloads or a gateway is down", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.stubGlobal("scrollTo", () => {});
@@ -640,9 +669,9 @@ it("groups dashboards newest first with a one-line meta, and links the whole row
   await vi.waitFor(() => expect(dashboard("Quota use")).toBeTruthy());
   expect(titles()).toEqual(["Quota use", "Portfolio drift", "Scratch"]);
   expect(Array.from(getByRole(root, "main").querySelectorAll("h3"), (heading) => heading.textContent)).toEqual(["Today", "March 2020", "Earlier"]);
-  expect(dashboard("Quota use").textContent).toMatch(/Pif · Today, \d{1,2}:\d{2} [AP]M · This computer/);
-  expect(dashboard("Portfolio drift").textContent).toContain("Ray · Mar 5, 2020, 10:00 AM · This computer · Needs account, year");
-  expect(dashboard("Scratch").textContent).toContain("Pif · This computer");
+  expect(dashboard("Quota use").textContent).toMatch(/Pif · Owned by you · Today, \d{1,2}:\d{2} [AP]M · This computer/);
+  expect(dashboard("Portfolio drift").textContent).toContain("Ray · Owned by you · Mar 5, 2020, 10:00 AM · This computer · Needs account, year");
+  expect(dashboard("Scratch").textContent).toContain("Pif · Owned by you · This computer");
   expect(within(dashboard("Portfolio drift")).getByRole("link", { name: "Portfolio drift" }).getAttribute("href")).toBe("/dashboards/old");
 });
 
@@ -836,4 +865,76 @@ it("tells a recipient who shared the dashboard and whether they can view or edit
   expect(dashboard("edit").textContent).toContain("Can edit");
   more("edit").click();
   expect(within(getByRole(root, "menu")).queryByRole("menuitem", { name: "Delete" })).toBeNull();
+});
+
+it("lists an unclaimed dashboard in Your dashboards, shows Claim… without Pin or Delete, and claims it in single-user mode", async () => {
+  setCapabilitiesForTests({ multiUser: false });
+  const legacy: DashboardRow = { ...row("legacy", false), title: "Legacy budget", legacy: true, ownerName: null, shared: false, chatHref: null };
+  const claimed: DashboardRow = { ...row("legacy", true), title: "Legacy budget", ownerName: "You", chatHref: null };
+  let done = false;
+  const request = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input === "/api/relay/gateways") return Response.json({ gateways: [] });
+    if (input === "/api/agents") return Response.json([]);
+    if (input === "/api/dashboards") return Response.json(done ? { owned: [claimed], shared: [] } : { owned: [], shared: [], unclaimed: [legacy] });
+    if (input === "/api/dashboards/legacy/claim" && init?.method === "POST") { done = true; return Response.json({ dashboard: claimed }); }
+    throw new Error(`Unexpected request: ${input}`);
+  });
+  vi.stubGlobal("fetch", request);
+  showPage();
+  await vi.waitFor(() => expect(dashboard("Legacy budget")).toBeTruthy());
+  expect(dashboard("Legacy budget").textContent).toContain("Not claimed");
+  expect(within(sidebar()).getByRole("img", { name: "1 item" })).toBeTruthy();
+  expect(within(dashboard("Legacy budget")).queryByRole("button", { name: /Pin/ })).toBeNull();
+  more("Legacy budget").click();
+  expect(within(getByRole(root, "menu")).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in new tab", "Copy link", "Claim…"]);
+  item("Claim…").click();
+  const dialog = getByRole(document.body, "alertdialog", { name: "Claim “Legacy budget”?" });
+  expect(dialog.textContent).toContain("This publishes the current HTML and makes you its owner.");
+  expect(within(dialog).getByRole("button", { name: "Claim dashboard" })).toBeTruthy();
+  within(dialog).getByRole("button", { name: "Claim dashboard" }).click();
+  await vi.waitFor(() => expect(queryByRole(document.body, "alertdialog")).toBeNull());
+  expect(request.mock.calls.some(([url, init]) => url === "/api/dashboards/legacy/claim" && init?.method === "POST")).toBe(true);
+  expect(within(dashboard("Legacy budget")).getByRole("button", { name: "Pin" })).toBeTruthy();
+  more("Legacy budget").click();
+  expect(within(getByRole(root, "menu")).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in new tab", "Copy link", "Delete"]);
+});
+
+it("shows the multi-user Claim dialog, keeps its busy label and error, and claims a linked dashboard through its gateway", async () => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: "alice", role: "superadmin" } });
+  const remote = "/api/relay/gateways/Mac-Studio/api/dashboards";
+  const legacy: DashboardRow = { ...row("legacy", false), title: "Remote legacy", legacy: true, ownerName: null, shared: false, agentId: "agent@Mac-Studio", chatHref: "/chat/agent%40Mac-Studio?dashboard=legacy&new=1" };
+  const claimed: DashboardRow = { ...legacy, isOwner: true, legacy: false, ownerName: "Alice", mode: "write", shares: [] };
+  let done = false;
+  let fail = true;
+  let finish!: (response: Response) => void;
+  const request = vi.fn((input: string, init?: RequestInit) => {
+    if (input === "/api/relay/gateways") return Promise.resolve(Response.json({ gateways: [{ name: "Mac-Studio" }] }));
+    if (input === "/api/relay/gateways/Mac-Studio/api/capabilities") return Promise.resolve(Response.json({ version: 2, multiUser: true, extensions: {}, agents: ["agent"], user: { id: "remote-alice", role: "superadmin" } }));
+    if (input === "/api/agents") return Promise.resolve(Response.json([]));
+    if (input === "/api/dashboards") return Promise.resolve(Response.json({ owned: [], shared: [], unclaimed: [] }));
+    if (input === remote) return Promise.resolve(Response.json(done ? { owned: [claimed], shared: [], unclaimed: [] } : { owned: [], shared: [], unclaimed: [legacy] }));
+    if (input === `${remote}/legacy/claim` && init?.method === "POST") {
+      if (fail) { fail = false; return new Promise<Response>((resolve) => { finish = resolve; }); }
+      done = true;
+      return Promise.resolve(Response.json({ dashboard: claimed }));
+    }
+    throw new Error(`Unexpected request: ${input}`);
+  });
+  vi.stubGlobal("fetch", request);
+  showPage();
+  await vi.waitFor(() => expect(dashboard("Remote legacy")).toBeTruthy());
+  expect(dashboard("Remote legacy").textContent).toContain("Not claimed");
+  expect(within(dashboard("Remote legacy")).getByRole("link", { name: "Ask Agent" }).getAttribute("href")).toBe("/chat/agent%40Mac-Studio?dashboard=legacy&new=1");
+  clickItem("Remote legacy", "Claim…");
+  const dialog = getByRole(document.body, "alertdialog", { name: "Claim “Remote legacy”?" });
+  expect(dialog.textContent).toContain("This publishes the current HTML and makes the dashboard private to you. Previous viewers lose access until you share it.");
+  within(dialog).getByRole("button", { name: "Claim dashboard" }).click();
+  await vi.waitFor(() => expect(within(dialog).getByRole("button", { name: "…" })).toBeTruthy());
+  finish(Response.json({ error: "nope" }, { status: 409 }));
+  await vi.waitFor(() => expect(within(dialog).getByRole("alert").textContent).toContain("Dashboard request failed (409)"));
+  expect(within(dialog).getByRole("button", { name: "Claim dashboard" })).toBeTruthy();
+  within(dialog).getByRole("button", { name: "Claim dashboard" }).click();
+  await vi.waitFor(() => expect(dashboard("Remote legacy").textContent).toContain("Owned by you"));
+  expect(request.mock.calls.some(([url, init]) => url === `${remote}/legacy/claim` && init?.method === "POST")).toBe(true);
+  expect(within(dashboard("Remote legacy")).getByRole("button", { name: "Pin" })).toBeTruthy();
 });

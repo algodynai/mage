@@ -74,7 +74,10 @@ function createDashboardList() {
       const fallback = data ?? lastGood.get(gateway);
       if (!fallback) knownEveryHost = false;
       for (const view of ["owned", "shared"] as const) {
-        for (const dashboard of fallback?.[view] ?? []) {
+        const dashboards = view === "owned"
+          ? [...fallback?.owned ?? [], ...fallback?.unclaimed ?? []]
+          : fallback?.shared ?? [];
+        for (const dashboard of dashboards) {
           const pin = pins?.get(gatewayKey(gateway, dashboard.id));
           const row = { gateway, dashboard: pin === undefined ? dashboard : { ...dashboard, pinned: pin } };
           if (data) {
@@ -123,7 +126,7 @@ function createDashboardList() {
       const good = lastGood.get(row.gateway);
       if (good) {
         const mark = (dashboard: DashboardRow) => dashboard.id === row.dashboard.id ? { ...dashboard, pinned } : dashboard;
-        lastGood.set(row.gateway, { owned: good.owned.map(mark), shared: good.shared.map(mark) });
+        lastGood.set(row.gateway, { ...good, owned: good.owned.map(mark), shared: good.shared.map(mark) });
       }
       if (!entries().has(row.gateway)) return;
       const key = rowKey(row);
@@ -134,7 +137,12 @@ function createDashboardList() {
     function withoutDeleted(data: DashboardResponse, gateway: GatewayName): DashboardResponse {
       if (!deleted.size) return data;
       const keep = (dashboard: DashboardRow) => !deleted.has(gatewayKey(gateway, dashboard.id));
-      return { owned: data.owned.filter(keep), shared: data.shared.filter(keep) };
+      return {
+        ...data,
+        owned: data.owned.filter(keep),
+        shared: data.shared.filter(keep),
+        ...(data.unclaimed ? { unclaimed: data.unclaimed.filter(keep) } : {}),
+      };
     }
 
     function forget(row: LocatedDashboard) {

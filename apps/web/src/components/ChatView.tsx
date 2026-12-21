@@ -74,7 +74,7 @@ import {
 } from "solid-js";
 
 import { PageToolbar } from "./PageToolbar";
-import { useParams, useBeforeLeave, useNavigate, useSearchParams, useLocation, A } from "@solidjs/router";
+import { useParams, useBeforeLeave, useNavigate, useSearchParams, useLocation, useIsRouting, A } from "@solidjs/router";
 import { ArchivedSessionBanner } from "./ArchivedSessionBanner";
 import { ScheduleAlertsBanner } from "./ScheduleAlertsBanner";
 import { refreshToolLabels } from "../lib/tool-labels";
@@ -326,6 +326,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const chatGateway = () => (agent.loading || agent.error ? undefined : agent()?.gateway);
   const [durableSendNotice, setDurableSendNotice] = createSignal<{ scope: string; message: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const routing = useIsRouting();
   const sessionKey = () => getSessionKey(params.agentId);
   const durableMain = createMemo(() => agent()?.id === params.agentId && modeEnabled() &&
     targetsDurableMain(agent()?.durable === true, explicitSessionId()));
@@ -516,6 +517,36 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
     panels.open("extensions");
   };
+  let panelQueryLink: string | undefined;
+  createEffect(() => {
+    const panel = typeof searchParams.panel === "string" ? searchParams.panel : undefined;
+    const tab = typeof searchParams.tab === "string" ? searchParams.tab : undefined;
+    if (!panel && !tab) { panelQueryLink = undefined; return; }
+    if (routing()) { panelQueryLink = undefined; return; }
+    if (dashboardFromUrl()) {
+      panelQueryLink = undefined;
+      setSearchParams({ panel: undefined, tab: undefined }, { replace: true });
+      return;
+    }
+    if (!extensionsAgent() || !extensionsRequester().ready) return;
+    const agentId = params.agentId;
+    const link = [agentId, panel ?? "", tab ?? ""].join("\n");
+    if (panelQueryLink === link) return;
+    panelQueryLink = link;
+    void getDurableMode().catch(() => ({ enabled: false })).then(() => {
+      if (routing() || params.agentId !== agentId || panelQueryLink !== link) return;
+      if (panel && panels.panels().some((entry) => entry.id === panel)) {
+        if (panel === "extensions") openExtensions(tab === "connections" ? "connections" : "extensions");
+        else if (panel === "artifacts") {
+          setArtifactsView(tab === "dashboards" ? "dashboards" : "files");
+          panels.open("artifacts");
+        } else panels.open(panel);
+      }
+      if (params.agentId === agentId && panelQueryLink === link) {
+        setSearchParams({ panel: undefined, tab: undefined }, { replace: true });
+      }
+    });
+  });
   useBeforeLeave((event) => {
     if (event.defaultPrevented) return;
     if (panels.busy()) { event.preventDefault(); return; }
@@ -1526,7 +1557,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           feedChat()?.subagents.openLog(undefined);
           appViews.openFrame({ kind: "dashboard", id, title, ...(gateway ? { gateway } : {}) });
         }
-        setSearchParams({ dashboard: undefined, new: undefined }, { replace: true });
+        setSearchParams({ dashboard: undefined, new: undefined, panel: undefined, tab: undefined }, { replace: true });
       });
     };
     if (mainLink && agent()?.durable === true) {
@@ -1673,8 +1704,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       </Show>
       <ChatSettingsMenu
         agentId={params.agentId}
-        settingsAgentId={params.agentId}
-        showSchedules={extensionsRequester().isExtensionEnabled("scheduler") && !panels.panels().some((panel) => panel.id === "jobs")}
         sessionId={session.appSessionId()}
         projectId={projectId()}
         projectName={project()?.name}

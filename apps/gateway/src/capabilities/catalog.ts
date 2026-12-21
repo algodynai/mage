@@ -212,7 +212,7 @@ export async function buildCapabilityCatalog(
     const enabledOnAgents = [
       ...new Set(sources.map((source) => source.agentId)),
     ].sort();
-    const settingsPath = `/agents/${encodeURIComponent(caller.id)}/edit`;
+    const settingsPath = `/agents/${encodeURIComponent(caller.id)}/mcp-servers/${encodeURIComponent(name)}`;
     const auth = mcpAuth(sources[0].config);
     entries.push({
       id: `mcp:${name}`,

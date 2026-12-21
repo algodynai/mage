@@ -170,8 +170,8 @@ describe("buildCapabilityCatalog", () => {
         expect.objectContaining({
           id: "mcp:oauth-server",
           auth: "oauth",
-          connectPath: "/agents/support/edit",
-          connectUrl: "https://cloudi-fi.example/agents/support/edit",
+          connectPath: "/agents/support/mcp-servers/oauth-server",
+          connectUrl: "https://cloudi-fi.example/agents/support/mcp-servers/oauth-server",
         }),
         expect.objectContaining({
           id: "mcp:headers-server",

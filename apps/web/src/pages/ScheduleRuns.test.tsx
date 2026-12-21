@@ -25,6 +25,7 @@ vi.mock("@solidjs/router", () => ({
 }));
 
 import { ScheduleRuns } from "./ScheduleRuns";
+import { PageToolbarSlot } from "../components/PageToolbar";
 
 let container: HTMLElement;
 let dispose: (() => void) | undefined;
@@ -57,6 +58,13 @@ afterEach(() => {
 });
 
 describe("ScheduleRuns", () => {
+  it("links Back to jobs and the Jobs breadcrumb to the Jobs panel", async () => {
+    dispose = render(() => <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><ScheduleRuns /></>}</PageToolbarSlot>, container);
+    await settle();
+    expect(container.querySelector<HTMLAnchorElement>('a[aria-label="Back to jobs"]')?.getAttribute("href")).toBe("/chat/scribe?panel=jobs");
+    expect(Array.from(container.querySelectorAll<HTMLAnchorElement>("a")).find((a) => a.textContent === "Jobs")?.getAttribute("href")).toBe("/chat/scribe?panel=jobs");
+  });
+
   it("shows the job name and script schedule in the header", async () => {
     fetchJobsMock.mockResolvedValue([{ id: "once-job", name: "Bank sync", schedule: { cron: "0 * * * *", tz: "Etc/GMT+11" }, payload: { script: "check" } }]);
     dispose = render(() => <ScheduleRuns />, container);

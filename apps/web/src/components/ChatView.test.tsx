@@ -99,6 +99,7 @@ const {
 vi.mock("@solidjs/router", () => ({
   A: (props: Record<string, unknown>) => <a {...props} />,
   useNavigate: () => navigateMock,
+  useIsRouting: () => () => false,
   useBeforeLeave: () => undefined,
   useLocation: () => ({
     get state() { return routeState.state; },
@@ -287,12 +288,6 @@ function renderView(navigating?: () => boolean) {
   return { container, dispose };
 }
 
-async function openAgentSettingsHref(container: HTMLElement): Promise<string | null | undefined> {
-  await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
-  queryByRole(container, "button", { name: "More" })!.click();
-  await waitFor(() => expect(queryByRole(container, "menuitem", { name: "Edit agent" })).not.toBeNull());
-  return queryByRole(container, "menuitem", { name: "Edit agent" })?.getAttribute("href");
-}
 
 describe("ChatView abort handling", () => {
   let seededDurableMode = false;
@@ -1121,14 +1116,14 @@ describe("ChatView abort handling", () => {
     dispose();
   });
 
-  it("opens one settings menu with a default-agent picker and the agent settings link, and closes on Escape or outside click", async () => {
+  it("opens one settings menu with a default-agent picker and closes on Escape or outside click", async () => {
     const { container, dispose } = renderView();
     await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
     const button = queryByRole(container, "button", { name: "More" })!;
     button.click();
     expect(queryByRole(container, "menu")).not.toBeNull();
     expect(queryByRole(container, "menuitem", { name: "Set as default agent" })).not.toBeNull();
-    expect(queryByRole(container, "menuitem", { name: "Edit agent" })?.getAttribute("href")).toBe("/agents/agent-1/edit");
+    expect(queryByRole(container, "menuitem", { name: "Edit agent" })).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(queryByRole(container, "menu")).toBeNull();
     button.click();
@@ -1137,13 +1132,12 @@ describe("ChatView abort handling", () => {
     dispose();
   });
 
-  it("marks a remote agent in the header and links its settings with one encoding", async () => {
+  it("marks a remote agent in the header", async () => {
     routeState.agentId = "pom%40ams";
     fetchAgentMock.mockResolvedValue({ id: "pom@ams", name: "Pom (remote)", gateway: "ams", model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
     const { container, dispose } = renderView();
     await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
     expect(container.textContent).toContain("@ams");
-    expect(await openAgentSettingsHref(container)).toBe("/agents/pom%40ams/edit");
     dispose();
   });
 
@@ -1161,21 +1155,17 @@ describe("ChatView abort handling", () => {
     dispose();
   });
 
-  it("shows the same header and settings link for /chat/pom%40ams and /chat/pom@ams", async () => {
+  it("shows the same marked header for /chat/pom%40ams and /chat/pom@ams", async () => {
     fetchAgentMock.mockResolvedValue({ id: "pom@ams", name: "Pom (remote)", gateway: "ams", model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
-    const seen: Array<{ text: string; href: string | null | undefined }> = [];
+    const seen: boolean[] = [];
     for (const routeId of ["pom%40ams", "pom@ams"]) {
       routeState.agentId = routeId;
       const { container, dispose } = renderView();
       await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
-      seen.push({
-        text: container.textContent?.includes("@ams") ? "marked" : "unmarked",
-        href: await openAgentSettingsHref(container),
-      });
+      seen.push(container.textContent?.includes("@ams") ?? false);
       dispose();
     }
-    expect(seen[0]).toEqual(seen[1]);
-    expect(seen[0].href).toBe("/agents/pom%40ams/edit");
+    expect(seen).toEqual([true, true]);
   });
 
   describe("device access of a remote agent", () => {
@@ -2005,16 +1995,6 @@ describe("ChatView abort handling", () => {
     });
   });
 
-  it("keeps /edit at the end of the settings link for an id with # or ?", async () => {
-    routeState.agentId = "a%23b%3Fc%40ams";
-    fetchAgentMock.mockResolvedValue({ id: "a#b?c@ams", name: "Odd", gateway: "ams", model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
-    const { container, dispose } = renderView();
-    await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
-    const href = (await openAgentSettingsHref(container))!;
-    expect(new URL(href, "http://localhost").pathname).toBe("/agents/a%23b%3Fc%40ams/edit");
-    dispose();
-  });
-
   it("renders a chat at a route with a malformed escape", async () => {
     routeState.agentId = "%E0%A4%A";
     const { container, dispose } = renderView();
@@ -2022,31 +2002,21 @@ describe("ChatView abort handling", () => {
     dispose();
   });
 
-  it("keeps the payload and settings link of a local agent", async () => {
+  it("keeps the payload of a local agent", async () => {
     routeState.agentId = "pom";
     fetchAgentMock.mockResolvedValue({ id: "pom", name: "Pom", model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
     const { container, dispose } = renderView();
-    await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
-    expect(await openAgentSettingsHref(container)).toBe("/agents/pom/edit");
+    await waitFor(() => expect(queryByRole(container, "textbox")).not.toBeNull());
     const input = queryByRole(container, "textbox") as HTMLTextAreaElement;
     input.value = "Hello";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => expect((queryByRole(container, "button", { name: "Send message" }) as HTMLButtonElement).disabled).toBe(false));
     queryByRole(container, "button", { name: "Send message" })!.click();
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalled());
     expect(streamMessageMock.mock.calls[0][0]).toBe("pom");
     dispose();
   });
 
-
-  it("links the chat settings menu of a remote agent to its qualified route", async () => {
-    routeState.agentId = "pom%40ams";
-    fetchAgentMock.mockResolvedValue({ id: "pom@ams", name: "Pom (remote)", gateway: "ams", model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
-    const { container, dispose } = renderView();
-    await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
-    queryByRole(container, "button", { name: "More" })!.click();
-    await waitFor(() => expect(queryByRole(container, "menuitem", { name: "Edit agent" })?.getAttribute("href")).toBe("/agents/pom%40ams/edit"));
-    dispose();
-  });
 
   it("opens the existing default-agent picker from the menu", async () => {
     const { container, dispose } = renderView();
@@ -2114,7 +2084,7 @@ describe("ChatView abort handling", () => {
     vi.useFakeTimers();
     try {
       queryByRole(container, "menuitem", { name: "Share link" })!.click();
-      expect(queryByRole(container, "menuitem", { name: "Edit agent" })).not.toBeNull();
+      expect(queryByRole(container, "menuitemcheckbox", { name: "Reply sound" })).not.toBeNull();
       const composer = queryByRole(container, "textbox") as HTMLTextAreaElement;
       composer.value = "A new request during sharing";
       fireEvent.input(composer);

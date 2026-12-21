@@ -4,7 +4,6 @@ import { stripBase } from "./path";
 const sectionRoutes: Array<[RegExp, string]> = [
   [/^\/agents\/[^/]+\/extensions\/[^/]+\/config$/, "Extension Config"],
   [/^\/agents\/[^/]+\/extensions\/[^/]+$/, "Extension"],
-  [/^\/agents\/[^/]+\/edit$/, "Edit Agent"],
   [/^\/agents$/, "Agents"],
   [/^\/rooms\/[^/]+(?:\/[^/]+)?$/, "Rooms"],
   [/^\/dashboards(?:\/.*)?$/, "Dashboards"],

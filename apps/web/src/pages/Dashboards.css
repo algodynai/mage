@@ -227,8 +227,8 @@
   .dashboard-row-hover:not([aria-pressed="true"]) { display: none; }
 }
 
-/* The delete confirm is drawn as the batch 2 frame. */
-.dashboards-page .ui-confirm-dialog {
+/* The delete confirm is drawn as the batch 2 frame. The shared claim dialog keeps its own look. */
+.dashboards-page .ui-confirm-dialog:not(.dashboard-claim-dialog) {
   width: min(480px, 100%);
   padding: 0;
   border: 0;
@@ -237,15 +237,15 @@
   box-shadow: inset 0 0 0 1px var(--line), var(--elev-3);
 }
 
-.dashboards-page .ui-confirm-dialog h3 { margin: 0; padding: 18px 24px 4px; font: 600 17px/24px var(--font); }
-.dashboards-page .ui-confirm-dialog p { margin: 0; padding: 10px 24px 36px; font: 400 14px/21px var(--font); }
-.dashboards-page .ui-confirm-dialog p.ui-confirm-error { padding-top: 0; padding-bottom: 22px; }
+.dashboards-page .ui-confirm-dialog:not(.dashboard-claim-dialog) h3 { margin: 0; padding: 18px 24px 4px; font: 600 17px/24px var(--font); }
+.dashboards-page .ui-confirm-dialog:not(.dashboard-claim-dialog) p { margin: 0; padding: 10px 24px 36px; font: 400 14px/21px var(--font); }
+.dashboards-page .ui-confirm-dialog:not(.dashboard-claim-dialog) p.ui-confirm-error { padding-top: 0; padding-bottom: 22px; }
 .dashboards-page .ui-confirm-actions { margin: 0; padding: 0 24px 20px; }
 
-/* On a phone the confirm is a sheet pinned to the bottom edge. */
+/* On a phone the delete confirm is a sheet pinned to the bottom edge; the claim dialog stays centered. */
 @media (max-width: 768px) {
-  .dashboards-page .ui-confirm-backdrop { align-items: flex-end; padding: 0; }
-  .dashboards-page .ui-confirm-dialog { width: 100%; border-radius: 14px 14px 0 0; }
+  .dashboards-page .ui-confirm-backdrop:not(:has(> .dashboard-claim-dialog)) { align-items: flex-end; padding: 0; }
+  .dashboards-page .ui-confirm-dialog:not(.dashboard-claim-dialog) { width: 100%; border-radius: 14px 14px 0 0; }
 }
 
 /* The shell toolbar's back button, drawn like the sidebar toggle beside it. */

@@ -29,6 +29,24 @@
 
 .ui-button--md.ui-button--primary { padding: 0 14px; }
 
+.ui-button--lg {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--r-md);
+  font: 500 14px/20px var(--font);
+  justify-content: center;
+}
+
+.ui-button--xl {
+  height: 44px;
+  padding: 0 18px;
+  border-radius: var(--r-md);
+  font: 500 14px/20px var(--font);
+  justify-content: center;
+}
+
+.ui-button--block { width: 100%; }
+
 .ui-button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;

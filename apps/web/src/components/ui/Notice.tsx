@@ -18,10 +18,10 @@ export function Notice(props: {
   actionWrap?: boolean;
   tone?: "danger" | "warning" | "neutral";
   icon?: IconName;
-  role?: "alert" | "status";
+  role?: "alert" | "status" | "note";
 }) {
   return <div class="ui-notice" classList={{ "ui-notice--action-wrap": props.actionWrap }} role={props.role ?? "alert"} data-tone={props.tone === "danger" ? undefined : props.tone}>
-    <Icon name={props.icon ?? "triangle-alert"} aria-hidden="true" />
+    <Icon name={props.icon ?? (props.tone === "neutral" ? "info" : "triangle-alert")} aria-hidden="true" />
     <span class="ui-notice-text">{props.children}</span>
     <Show when={props.onAction}>{(action) =>
       <Button icon={props.actionIcon === false ? undefined : props.actionIcon ?? "rotate-cw"} disabled={props.busy || props.actionDisabled} loading={props.busy} loadingLabel={props.actionLabel ?? "Retrying…"} onClick={() => action()()}>{props.actionLabel ?? "Retry"}</Button>

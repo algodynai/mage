@@ -5,7 +5,8 @@ import "./Button.css";
 
 type ButtonProps = {
   variant?: "primary" | "secondary" | "danger" | "ghost";
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg" | "xl";
+  block?: boolean;
   loading?: boolean;
   loadingLabel?: string;
   icon?: IconName;
@@ -13,7 +14,7 @@ type ButtonProps = {
 } & JSX.ButtonHTMLAttributes<HTMLButtonElement>;
 
 export function Button(props: ButtonProps) {
-  const [local, rest] = splitProps(props, ["variant", "size", "loading", "loadingLabel", "icon", "children", "class", "classList"]);
+  const [local, rest] = splitProps(props, ["variant", "size", "block", "loading", "loadingLabel", "icon", "children", "class", "classList"]);
   const variant = () => local.variant ?? "secondary";
 
   return (
@@ -24,6 +25,9 @@ export function Button(props: ButtonProps) {
         ...local.classList,
         "ui-button--sm": local.size === "sm",
         "ui-button--md": local.size === "md",
+        "ui-button--lg": local.size === "lg",
+        "ui-button--xl": local.size === "xl",
+        "ui-button--block": local.block === true,
         "ui-button--primary": variant() === "primary",
         "ui-button--secondary": variant() === "secondary",
         "ui-button--danger": variant() === "danger",

@@ -43,6 +43,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- Redraw the sign-in, session check, waiting-for-approval and device link consent pages on the shared flat Access shell: labelled fields, inline errors, one Google button, a Sign out button while waiting for approval, device-list links and a shorter expiry time. ([ALG-1099](https://linear.app/algodyn/issue/ALG-1099))
 - Redraw the gear menu on the nav rail: it opens to the right of the rail at 264 px, uses the shared icon-only Light / Dark / System segmented control, shows the profile with a `user-round` fallback icon and a General link, and uses tinted room-style initials in multi-user mode. ([ALG-1083](https://linear.app/algodyn/issue/ALG-1083))
 - Redraw the Visibility tab on admin Extensions and MCP servers with the shared Settings tab bar, list rows, group labels, notices, skeleton and segmented control, and the "What these mean" help card. ([ALG-1081](https://linear.app/algodyn/issue/ALG-1081))
 - Redraw Skills on this gateway with the shared Settings frame, list rows and meta line, row action menus, agent chips, a restyled user picker and the Transfer, Delete and Make default dialogs. Linked single-user gateways keep the local Skills look and the title names the gateway. ([ALG-1082](https://linear.app/algodyn/issue/ALG-1082))

@@ -6,15 +6,16 @@ type TextFieldProps = {
   error?: string;
   help?: JSX.Element;
   id?: string;
+  variant?: "default" | "access";
 } & JSX.InputHTMLAttributes<HTMLInputElement>;
 
 export function TextField(props: TextFieldProps) {
-  const [local, rest] = splitProps(props, ["label", "error", "id", "help", "ref"]);
+  const [local, rest] = splitProps(props, ["label", "error", "id", "help", "variant", "ref"]);
   const id = createUniqueId();
 
   return (
     <>
-      <label class="ui-field">
+      <label class="ui-field" classList={{ "ui-field--access": local.variant === "access" }}>
         <span class="ui-field__label">{local.label}</span>
         <input
           class="ui-field__input"

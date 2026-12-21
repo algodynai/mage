@@ -14,6 +14,7 @@ import { stripBase } from "../lib/path";
 import { createFirstChat } from "../desktop-setup/first-chat";
 import { setupRepairHref } from "../desktop-setup/repair";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
+import { MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
 import type { FileAttachment, McpAppViewReference, SubagentRun } from "@mage/shared/types";
 import { decodeRouteParam } from "../lib/path";
 import { createChatSession } from "./chat/createChatSession";
@@ -827,6 +828,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
   };
   const setup = useOptionalSetup();
+  const repair = useMissingSetup();
   const firstChat = createFirstChat({
     agentId: () => params.agentId, sessionId: explicitSessionId, chat: session,
     ready: () => !!agent() && historyLoaded()?.scope === currentSession() && !loading(),
@@ -1857,16 +1859,26 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </ul>
       </Show>
 
-      <Show when={firstChat.failed() || missingModel()}>
+      <Show when={firstChat.failed()}>
         <WarningBox class="desktop-chat-repair" icon="circle-alert" role="alert" actions={
           <div class="desktop-chat-repair-actions">
-            <Show when={firstChat.failed()}><Button size="sm" icon="rotate-cw" onClick={() => void firstChat.retry()}>Try again</Button></Show>
+            <Button size="sm" icon="rotate-cw" onClick={() => void firstChat.retry()}>Try again</Button>
+            <Show when={missingModel()}><Button variant="primary" size="sm" onClick={() => navigate(repairModel())}>Fix model access</Button></Show>
+          </div>
+        }>
+          {agentName()} couldn't finish the first turn.
+        </WarningBox>
+      </Show>
+      <Show when={!firstChat.failed() && repair.visible()}>
+        <MissingItemsView state={repair} />
+      </Show>
+      <Show when={!firstChat.failed() && !repair.visible() && missingModel()}>
+        <WarningBox class="desktop-chat-repair" icon="circle-alert" role="alert" actions={
+          <div class="desktop-chat-repair-actions">
             <Button variant="primary" size="sm" onClick={() => navigate(repairModel())}>Fix model access</Button>
           </div>
         }>
-          {firstChat.failed()
-            ? `${configuredPlatformName()} could not complete the first turn.`
-            : <><strong>{agent()?.model?.model}</strong> isn’t set up on this computer, so {agentName()} can’t reply.</>}
+          <strong>{agent()?.model?.model}</strong> isn’t set up on this computer, so {agentName()} can’t reply.
         </WarningBox>
       </Show>
 

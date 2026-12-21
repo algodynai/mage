@@ -2,12 +2,12 @@ import { Show, type JSX } from "solid-js";
 import { capabilities, configuredPlatformName } from "../lib/capabilities";
 import "./AccessPage.css";
 
-export function BrandMark(props: { large?: boolean }) {
+export function BrandMark(props: { large?: boolean; class?: string; alt?: string }) {
   return (
     <img
-      classList={{ "ui-access__mark": true, "ui-access__mark--lg": props.large }}
+      class={["ui-access__mark", props.large ? "ui-access__mark--lg" : "", props.class ?? ""].filter(Boolean).join(" ")}
       src={capabilities.branding?.logo || "/api/branding/apple-touch-icon"}
-      alt={configuredPlatformName()}
+      alt={props.alt ?? configuredPlatformName()}
       width={props.large ? 40 : 36}
       height={props.large ? 40 : 36}
     />
@@ -15,11 +15,11 @@ export function BrandMark(props: { large?: boolean }) {
 }
 
 /** The flat page shell shared by the pages people see before the app frame. */
-export function AccessPage(props: { title?: string; brand?: boolean; children?: JSX.Element }) {
+export function AccessPage(props: { title?: string; brand?: boolean; wide?: boolean; footer?: JSX.Element; class?: string; children?: JSX.Element }) {
   return (
-    <main class="ui-access">
+    <main class={props.class ? `ui-access ${props.class}` : "ui-access"}>
       <div class="ui-access__in">
-        <div class="ui-access__col">
+        <div class="ui-access__col" classList={{ "ui-access__col--wide": props.wide }}>
           <Show when={props.brand !== false}>
             <div class="ui-access__brand">
               <BrandMark />
@@ -30,6 +30,7 @@ export function AccessPage(props: { title?: string; brand?: boolean; children?: 
           {props.children}
         </div>
       </div>
+      <Show when={props.footer} keyed>{(footer) => <footer class="ui-access__footer">{footer}</footer>}</Show>
     </main>
   );
 }

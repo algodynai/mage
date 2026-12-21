@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { findByRole, findByText, fireEvent, getByRole, getByLabelText, queryByRole, waitFor, within } from "@testing-library/dom";
+import { findByRole, findByText, fireEvent, getByRole, getByLabelText, queryAllByRole, queryByRole, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
 import { FIRST_GREETING } from "./desktop-setup/first-chat";
@@ -96,17 +96,22 @@ async function choiceScreen() {
   await click("Continue");
   await heading("Where do your agents run?");
 }
-async function modelScreen() { await choiceScreen(); await click("Continue"); await heading("Choose a model provider"); await findByRole(root, "region", { name: "API key" }); }
+async function modelScreen() { await choiceScreen(); await click("Continue"); await heading("Choose a model provider"); await findByRole(root, "region", { name: "A key from any provider" }); }
 async function linkScreen() { await choiceScreen(); await click("Connect to a Mage server"); await click("Continue"); }
 
-it("redirects to setup, shows Back after welcome, and saves a skipped screen", async () => {
+it("redirects to setup, shows Back, dots and Skip only after welcome, and saves a skipped screen", async () => {
   boot("/agents");
   await heading("All your agents. One app.");
   expect(location.pathname).toBe("/setup");
   expect(getByRole(root, "img", { name: /^Mage$/i })).toBeTruthy();
   expect(queryByRole(root, "button", { name: "Back" })).toBeNull();
+  expect(queryByRole(root, "button", { name: "Skip" })).toBeNull();
+  expect(queryByRole(root, "img", { name: "Step 1 of 5" })).toBeNull();
   await click("Get started");
   await heading("What should your agents call you?");
+  expect(getByRole(root, "img", { name: "Step 2 of 5" })).toBeTruthy();
+  expect(getByRole(root, "button", { name: "Back" })).toBeTruthy();
+  expect(getByRole(root, "button", { name: "Skip" })).toBeTruthy();
   await click("Back");
   await heading("All your agents. One app.");
   await click("Get started");
@@ -730,15 +735,10 @@ it.each(["answered", "failed"] as const)("resumes an active greeting and reloads
     expect(transcript().getAllByText(answer)).toHaveLength(1);
     await waitFor(() => expect(completed).toBe(true));
   } else {
-    await button("Fix model access");
+    await button("Try again");
+    expect(root.textContent).toContain("Alpha couldn't finish the first turn.");
+    expect(queryByRole(root, "button", { name: "Fix model access" })).toBeNull();
     expect(completed).toBe(false);
-    await click("Fix model access");
-    await heading("Choose a model provider");
-    await waitFor(() => expect(new URLSearchParams(location.search).get("return")).toBe(path));
-    await click("Continue");
-    await waitFor(() => expect(location.pathname + location.search).toBe(path));
-    await button("Fix model access");
-    await waitFor(() => expect(transcript().getAllByText(FIRST_GREETING)).toHaveLength(1));
   }
   expect(GreetingSocket.wires).toHaveLength(0);
 });
@@ -796,8 +796,8 @@ it("does not show a raw error from the tagged socket", async () => {
   await waitFor(() => expect(GreetingSocket.wires).toHaveLength(1), { timeout: 2000 });
   failed = true;
   GreetingSocket.wires[0].socket.receive({ type: "error", message: "Private provider error fixture" });
-  await button("Fix model access");
-  expect(root.textContent).toContain("Mage could not complete the first turn.");
+  await button("Try again");
+  expect(root.textContent).toContain("Alpha couldn't finish the first turn.");
   expect(root.textContent).not.toContain("Private provider error fixture");
   expect(transcript().getAllByText(FIRST_GREETING)).toHaveLength(1);
   expect(completed).toBe(false);
@@ -809,6 +809,7 @@ it("retries a failed first greeting with a fresh turn in the same session, and a
   let answeredTurn: unknown = null;
   let repaired = false;
   overrides = (path, method, body) => {
+    if (path === "/api/agents/alpha") return response({ id: "alpha", name: "Alpha", model: { provider: "openai", model: "missing-model" } });
     const turn = path.match(/desktop-setup\/turns\/alpha\/old-session\/(.+)$/)?.[1];
     if (turn) return response({ state: turn === oldChat.turnId ? "failed" : turn === answeredTurn ? "answered" : "none" });
     if (path === "/api/desktop-setup" && method === "PUT" && body.firstChat) {
@@ -921,8 +922,9 @@ it("lists missing local items, and keeps the bar closed until a new app start", 
     if (path === "/api/agents") return response([{ id: "alpha@relay", name: "Remote Alpha", gateway: "relay" }]);
   };
   boot("/agents?filter=local");
-  const bar = () => findByRole(root, "complementary", { name: "Missing setup items" });
+  const bar = () => findByRole(root, "status", { name: "Missing setup items" });
   const scope = within(await bar());
+  expect(scope.getByText("Setup isn't finished: no model source, no agent yet.")).toBeTruthy();
   for (const [name, step] of [["Model access", "model"], ["First agent", "agent"]]) {
     const link = await scope.findByRole("link", { name }) as HTMLAnchorElement;
     expect(new URL(link.href).searchParams.get("step")).toBe(step);
@@ -932,7 +934,7 @@ it("lists missing local items, and keeps the bar closed until a new app start", 
   dispose?.();
   boot("/agents?filter=local");
   await waitFor(() => expect(setupReads).toBe(2));
-  expect(queryByRole(root, "complementary", { name: "Missing setup items" })).toBeNull();
+  expect(queryByRole(root, "status", { name: "Missing setup items" })).toBeNull();
   dispose?.();
   sessionStorage.clear();
   boot("/agents?filter=local");
@@ -947,7 +949,7 @@ it("keeps the desktop setup links on a page without a sidebar", async () => {
     boot("/gateway-link");
     await heading("Link a device");
     expect(queryByRole(root, "navigation", { name: "Primary" })).toBeNull();
-    const items = await findByRole(root, "complementary", { name: "Missing setup items" });
+    const items = await findByRole(root, "status", { name: "Missing setup items" });
     for (const [name, step] of [["Model access", "model"], ["First agent", "agent"]]) {
       const link = await within(items).findByRole("link", { name }) as HTMLAnchorElement;
       const params = new URL(link.href).searchParams;
@@ -956,7 +958,7 @@ it("keeps the desktop setup links on a page without a sidebar", async () => {
     }
     await click("Close missing setup items", items);
     await heading("Link a device");
-    expect(queryByRole(root, "complementary", { name: "Missing setup items" })).toBeNull();
+    expect(queryByRole(root, "status", { name: "Missing setup items" })).toBeNull();
   } finally {
     document.documentElement.removeAttribute("data-mage-desktop");
   }
@@ -982,7 +984,10 @@ it.each([true, false])("shows the empty list action only in desktop mode (%s)", 
 
 it("offers model repair for an agent whose exact model is missing", async () => {
   wizardExited = true;
-  overrides = (path) => path === "/api/model-access/models" ? response({ models: [models[1]] }) : undefined;
+  overrides = (path) => {
+    if (path === "/api/model-access/models") return response({ models: [models[1]] });
+    if (path === "/api/agents") return response([{ id: "alpha", name: "Alpha", model: { provider: "openai", model: "owned" } }]);
+  };
   boot("/chat/alpha?session=unrelated");
   await button("Fix model access");
   expect(root.textContent).toContain("owned isn’t set up on this computer, so Alpha can’t reply.");
@@ -1033,6 +1038,7 @@ it.each([
   const runtime = { ...owned, source: "opencode", runtime: "opencode", name: "Violet CLI" };
   overrides = (path) => {
     if (path === "/api/model-access/models") return response({ models: [runtime, ...(includeLogin ? [owned] : [])] });
+    if (path === "/api/agents") return response([{ id: "alpha", name: "Alpha", sdk, model: { provider: "opencode", model: "violet" } }]);
     if (path === "/api/agents/alpha") return response({
       id: "alpha", name: "Alpha", sdk, model: { provider: "opencode", model: "violet" },
     });
@@ -1045,6 +1051,72 @@ it.each([
     await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/model-access/models", expect.anything()));
     expect(queryByRole(root, "button", { name: "Fix model access" })).toBeNull();
   }
+});
+
+it.each([
+  { name: "model missing", models: [], agents: [{ id: "alpha", name: "Alpha", model: { provider: "openai", model: "owned" } }],
+    copy: "No model source is on yet. Agents can't reply until you turn one on.", actions: ["Model access"] },
+  { name: "agent missing", models: models.slice(0, 1), agents: [{ id: "alpha@relay", name: "Remote Alpha", gateway: "relay" }],
+    copy: "You have no agent yet. Create one to start chatting.", actions: ["First agent"] },
+  { name: "both missing", models: [], agents: [],
+    copy: "Setup isn't finished: no model source, no agent yet.", actions: ["Model access", "First agent"] },
+])("shows the repair notice copy and actions for $name", async ({ models: read, agents, copy, actions }) => {
+  wizardExited = true;
+  overrides = (path) => {
+    if (path === "/api/model-access/models") return response({ models: read });
+    if (path === "/api/agents") return response(agents);
+  };
+  boot("/agents");
+  const notice = await findByRole(root, "status", { name: "Missing setup items" });
+  expect(within(notice).getByText(copy)).toBeTruthy();
+  const links = within(notice).getAllByRole("link");
+  expect(links.map((link) => link.textContent)).toEqual(actions);
+  for (const link of links) expect(new URL((link as HTMLAnchorElement).href).searchParams.get("return")).toBe("/agents");
+  expect(within(notice).getByRole("button", { name: "Close missing setup items" })).toBeTruthy();
+});
+
+it("does not show the repair notice in a chat when desktop setup is off", async () => {
+  mode = undefined; wizardExited = true;
+  overrides = (path) => {
+    if (path === "/api/agents") return response([{ id: "alpha@relay", name: "Remote Alpha", gateway: "relay" }]);
+    if (path === "/api/model-access/models") return response({ models: [] });
+  };
+  boot("/chat/alpha");
+  await findByRole(root, "region", { name: "Chat transcript" });
+  expect(queryByRole(root, "status", { name: "Missing setup items" })).toBeNull();
+  expect(queryByRole(root, "link", { name: "First agent" })).toBeNull();
+});
+
+it("shows one notice in the chat composer slot, repair before the agent's missing model", async () => {
+  wizardExited = true;
+  overrides = (path) => {
+    if (path === "/api/model-access/models") return response({ models: [] });
+    if (path === "/api/agents") return response([{ id: "alpha", name: "Alpha", model: { provider: "openai", model: "owned" } }]);
+  };
+  boot("/chat/alpha?session=unrelated");
+  const notice = await findByRole(root, "status", { name: "Missing setup items" });
+  expect(within(notice).getByText("No model source is on yet. Agents can't reply until you turn one on.")).toBeTruthy();
+  expect(getByRole(root, "link", { name: "Model access" })).toBeTruthy();
+  expect(queryByRole(root, "button", { name: "Fix model access" })).toBeNull();
+  expect(root.textContent).not.toContain("isn’t set up on this computer");
+  expect(queryAllByRole(root, "status", { name: "Missing setup items" })).toHaveLength(1);
+  const composer = root.querySelector("textarea");
+  expect(composer).toBeTruthy();
+  expect(notice.compareDocumentPosition(composer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("keeps the first-turn failure notice ahead of the setup repair notice in the chat composer slot", async () => {
+  enableGreetingSocket();
+  wizardExited = true; firstChat = oldChat;
+  overrides = (path) => {
+    if (path.includes("desktop-setup/turns/")) return response({ state: "failed" });
+    if (path === "/api/model-access/models") return response({ models: [] });
+    if (path === "/api/agents") return response([{ id: "alpha", name: "Alpha", model: { provider: "openai", model: "owned" } }]);
+    if (path.endsWith("/history")) return response({ messages: [message("user", FIRST_GREETING, 1)] });
+  };
+  boot("/chat/alpha?session=old-session");
+  expect(await findByText(root, "Alpha couldn't finish the first turn.")).toBeTruthy();
+  expect(queryByRole(root, "status", { name: "Missing setup items" })).toBeNull();
 });
 
 it("validates the profile step and saves both fields before choosing where agents run", async () => {
@@ -1082,8 +1154,27 @@ it("lets setup progress after a failed profile save by skipping the step", async
   fireEvent.input(getByLabelText(root, "Name"), { target: { value: "Alex Moreau" } });
   fireEvent.input(getByLabelText(root, "Email"), { target: { value: "alex@example.com" } });
   await click("Continue");
-  expect(await findByRole(root, "alert")).toHaveProperty("textContent", "The request failed. Try again.");
+  const alerts = await waitFor(() => {
+    const rows = within(root).getAllByRole("alert");
+    expect(rows).toHaveLength(1);
+    return rows;
+  });
+  expect(alerts[0].textContent).toBe("The request failed. Try again.");
+  expect(alerts[0].closest("form")).toBeTruthy();
   await click("Skip");
   await heading("Where do your agents run?");
   expect(setupWrites).toEqual([{ skipped: ["profile"] }]);
+});
+
+it("shows the refresh line and Retry when resetting setup fails", async () => {
+  let puts = 0;
+  overrides = (path, method) => {
+    if (path === "/api/desktop-setup" && method === "PUT" && ++puts === 1) return response({}, 500);
+  };
+  boot("/setup?restart=1");
+  expect((await findByRole(root, "alert")).textContent).toBe("Mage could not refresh the setup state.");
+  expect(queryByRole(root, "button", { name: "Skip" })).toBeNull();
+  await click("Retry");
+  await heading("All your agents. One app.");
+  expect(puts).toBe(2);
 });

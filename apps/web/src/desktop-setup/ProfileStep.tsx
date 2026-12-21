@@ -2,8 +2,11 @@ import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { isProfileEmail, profileFieldErrors } from "@mage/shared/local-profile";
 import { useLocalProfile } from "../api/local-profile";
 import { UserAvatar } from "../components/UserAvatar";
+import { Button } from "../components/ui/Button";
+import { TextField } from "../components/ui/Field";
+import { Icon } from "../components/ui/Icon";
 
-export function ProfileStep(props: { busy: boolean; onSave: (name: string, email: string) => void }) {
+export function ProfileStep(props: { busy: boolean; error?: string; onSave: (name: string, email: string) => void }) {
   const profile = useLocalProfile();
   const [draftName, setName] = createSignal<string>();
   const [draftEmail, setEmail] = createSignal<string>();
@@ -12,8 +15,7 @@ export function ProfileStep(props: { busy: boolean; onSave: (name: string, email
   const [nameError, setNameError] = createSignal(false);
   const [emailError, setEmailError] = createSignal(false);
   const [gravatar, setGravatar] = createSignal<string>();
-  let nameInput!: HTMLInputElement;
-  let emailInput!: HTMLInputElement;
+  let form!: HTMLFormElement;
 
   createEffect(() => {
     const value = email().trim().toLowerCase();
@@ -40,41 +42,48 @@ export function ProfileStep(props: { busy: boolean; onSave: (name: string, email
     const validEmail = isProfileEmail(email());
     setNameError(!validName);
     setEmailError(!validEmail);
-    if (!validName) nameInput.focus();
-    else if (!validEmail) emailInput.focus();
+    if (!validName) form.querySelector<HTMLInputElement>("#setup-profile-name")?.focus();
+    else if (!validEmail) form.querySelector<HTMLInputElement>("#setup-profile-email")?.focus();
     else props.onSave(name().trim(), email().trim());
   }
 
   return <>
-    <UserAvatar iconFallback image={profile()?.photoUrl} fallbackImage={gravatar()} class="setup-profile-avatar" />
-    <h1>What should your agents call you?</h1>
-    <form class="setup-profile-form" noValidate onSubmit={submit}>
-      <label>Name
-        <input ref={nameInput} autocomplete="name" value={name()} disabled={props.busy}
-          aria-invalid={nameError()} aria-describedby="setup-profile-name-error"
-          onInput={(event) => {
-            setName(event.currentTarget.value);
-            if (nameError()) setNameError(!name().trim());
-          }} />
-      </label>
-      <div id="setup-profile-name-error" role="status" class="setup-profile-error">
-        {nameError() ? profileFieldErrors.name : ""}
-      </div>
-      <label>Email
-        <input ref={emailInput} type="email" autocomplete="email" placeholder="name@example.com" value={email()} disabled={props.busy}
-          aria-invalid={emailError()} aria-describedby={emailError() ? "setup-profile-email-error" : "setup-profile-email-help"}
-          onInput={(event) => {
-            setEmail(event.currentTarget.value);
-            if (emailError()) setEmailError(!isProfileEmail(email()));
-          }} onBlur={() => { if (email().trim()) setEmailError(!isProfileEmail(email())); }} />
-      </label>
-      <div id="setup-profile-email-error" role="status" class="setup-profile-error">
-        {emailError() ? profileFieldErrors.email : ""}
-      </div>
-      <Show when={!emailError()}>
-        <p id="setup-profile-email-help">If this email has a Gravatar, it becomes your photo.</p>
+    <UserAvatar iconFallback fallbackIcon="user-round" image={profile()?.photoUrl} fallbackImage={gravatar()} class="wizard-avatar" />
+    <h1 class="ui-access__title">What should your agents call you?</h1>
+    <form ref={form} class="wizard-form" noValidate onSubmit={submit}>
+      <TextField variant="access" label="Name" id="setup-profile-name" autocomplete="name" value={name()} disabled={props.busy}
+        aria-invalid={nameError() ? "true" : undefined}
+        aria-describedby={nameError() ? "setup-profile-name-error" : undefined}
+        onInput={(event) => {
+          setName(event.currentTarget.value);
+          if (nameError()) setNameError(!name().trim());
+        }} />
+      <Show when={nameError()}>
+        <p id="setup-profile-name-error" role="status" class="wizard-field-error">
+          <Icon name="circle-alert" aria-hidden="true" />{profileFieldErrors.name}
+        </p>
       </Show>
-      <button class="setup-primary" type="submit" disabled={props.busy}>Continue</button>
+      <TextField variant="access" label="Email" id="setup-profile-email" type="email" autocomplete="email" placeholder="name@example.com"
+        value={email()} disabled={props.busy}
+        aria-invalid={emailError() ? "true" : undefined}
+        aria-describedby={emailError() ? "setup-profile-email-error" : "setup-profile-email-help"}
+        onInput={(event) => {
+          setEmail(event.currentTarget.value);
+          if (emailError()) setEmailError(!isProfileEmail(email()));
+        }} onBlur={() => { if (email().trim()) setEmailError(!isProfileEmail(email())); }} />
+      <Show when={emailError()} fallback={
+        <p id="setup-profile-email-help" class="wizard-help">If this email has a Gravatar, it becomes your photo.</p>
+      }>
+        <p id="setup-profile-email-error" role="status" class="wizard-field-error">
+          <Icon name="circle-alert" aria-hidden="true" />{profileFieldErrors.email}
+        </p>
+      </Show>
+      <Show when={props.error}>
+        {(message) => <p class="wizard-field-error" role="alert">
+          <Icon name="circle-alert" aria-hidden="true" />{message()}
+        </p>}
+      </Show>
+      <Button variant="primary" size="lg" class="wizard-cta" type="submit" disabled={props.busy}>{props.busy ? "Saving…" : "Continue"}</Button>
     </form>
   </>;
 }

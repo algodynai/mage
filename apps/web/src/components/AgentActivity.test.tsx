@@ -644,19 +644,23 @@ it.each(["offline", "stalled", "waiting on a mode save"])("opens linked Main whi
   expect(window.location.pathname + window.location.search).toBe("/chat/linked%40studio");
   expect(queryByRole(view, "alert")).toBeNull();
   if (scenario !== "offline") {
-    expect(queryByRole(view, "heading", { name: "Linked · Main" })).toBeNull();
-    expect(queryByRole(view, "button", { name: "Retry connection" })).toBeNull();
+    expect(queryByRole(view, "heading", { name: "studio is offline" })).toBeNull();
+    expect(queryByRole(view, "button", { name: "Try again" })).toBeNull();
     await vi.advanceTimersByTimeAsync(scenario === "stalled" ? 500 : 2_000);
   }
 
-  expect(getByRole(view, "heading", { name: "Linked · Main" })).toBeTruthy();
+  const heading = getByRole(view, "heading", { name: "studio is offline" });
+  expect(heading.tagName).toBe("H1");
+  expect(view.textContent).toContain("Linked runs on studio. Its chats load when studio is back online.");
+  expect(within(view.querySelector("header")!).getByText("Linked")).toBeTruthy();
+  expect(within(view.querySelector("header")!).queryByText("Linked role")).toBeNull();
   finishSave(new Response(null, { status: 503 }));
   await modeSave;
   retrying = true;
-  getByRole(view, "button", { name: "Retry connection" }).click();
+  getByRole(view, "button", { name: "Try again" }).click();
   await flush();
-  expect(queryByRole(view, "heading", { name: "Linked · Main" })).toBeNull();
-  expect(queryByRole(view, "button", { name: "Retry connection" })).toBeNull();
+  expect(queryByRole(view, "heading", { name: "studio is offline" })).toBeNull();
+  expect(queryByRole(view, "button", { name: "Try again" })).toBeNull();
   recover(Response.json({ id: "linked@studio", name: "Linked", gateway: "studio" }));
   await flush();
   expect(getByRole(view, "region", { name: "Chat transcript" })).toBeTruthy();

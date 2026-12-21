@@ -15,7 +15,7 @@ vi.mock("./auth/client", async () => {
   const { createSignal } = await import("solid-js");
   const [pending, setPending] = createSignal(false);
   auth.setPending = setPending;
-  return { useSession: () => () => ({ data: { user: durableMode ? runUser : user }, isPending: pending() }) };
+  return { useSession: () => () => ({ data: signedOut ? undefined : { user: durableMode ? runUser : user }, isPending: pending() }) };
 });
 
 const agent = { id: "demo", name: "Demo agent", description: "Navigation fixture" };
@@ -24,6 +24,7 @@ const project = { id: "demo-project", name: "Demo project", createdAt: Date.now(
 const skills = { mine: [], sharedWithMe: [], agent: [] };
 let multiUser: boolean;
 let durableMode: boolean;
+let signedOut: boolean;
 let sessions: (typeof session)[];
 let delayed: { path: string; requested: () => void; response: Promise<Response> } | undefined;
 let root: HTMLDivElement;
@@ -32,6 +33,7 @@ let dispose: (() => void) | undefined;
 beforeEach(() => {
   multiUser = false;
   durableMode = false;
+  signedOut = false;
   sessions = [session];
   auth.setPending(false);
   delayed = undefined;
@@ -107,9 +109,31 @@ it.each(["/board", "/board/projects/x", "/projects", "/projects/PRO-1", "/slices
     dispose = render(() => <App />, root);
 
     await findByRole(root, "heading", { name: "This feature was removed" });
-    expect(getByRole(root, "link", { name: "Go home" }).getAttribute("href")).toBe("/");
+    expect(getByRole(root, "link", { name: "Go to Chats" }).getAttribute("href")).toBe("/");
   },
 );
+
+it.each(["/foo", "/settings/no-such-page", "/agents/demo/no/such/route"])(
+  "shows Page not found for the unknown path %s",
+  async (unknown) => {
+    history.replaceState({}, "", unknown);
+    dispose = render(() => <App />, root);
+
+    await findByRole(root, "heading", { name: "Page not found", level: 1 });
+    expect(getByRole(root, "link", { name: "Go to Chats" }).getAttribute("href")).toBe("/");
+  },
+);
+
+it("sends a signed-out visitor of an unknown path to sign-in first", async () => {
+  multiUser = true;
+  signedOut = true;
+  history.replaceState({}, "", "/no-such-page");
+  dispose = render(() => <App />, root);
+
+  await waitFor(() => expect(location.pathname).toBe("/login"));
+  expect(location.search).toBe(`?returnTo=${encodeURIComponent("/no-such-page")}`);
+  expect(queryByRole(root, "heading", { name: "Page not found" })).toBeNull();
+});
 
 it("keeps the loaded Recent and Projects lists when opening a chat from the Chats sidebar", async () => {
   history.replaceState({}, "", "/");
@@ -427,10 +451,13 @@ it("keeps navigation available when opening a chat fails", async () => {
     expect(card.isConnected).toBe(true);
     chat.release({}, 404);
 
-    await findByText(root, "Could not load this page.");
+    const alert = await findByRole(root, "alert");
+    expect(alert.textContent).toContain("This page hit an error");
+    getByRole(root, "button", { name: "Try again" }).click();
+    await findByRole(root, "region", { name: "Chat transcript" });
     getByRole(root, "link", { name: "Skills" }).click();
     await findByRole(root, "heading", { name: "Your skills" });
-    expect(queryByText(root, "Could not load this page.")).toBeNull();
+    expect(queryByText(root, "This page hit an error")).toBeNull();
   } finally {
     chat.release(agent);
   }

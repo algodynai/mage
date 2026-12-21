@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getByRole, getByText, queryAllByRole, queryAllByText, queryByRole, queryByText, queryByTitle, within } from "@testing-library/dom";
+import { fireEvent, getByRole, getByText, queryAllByRole, queryAllByText, queryByLabelText, queryByRole, queryByText, queryByTitle, within } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { delegateEvents, render } from "solid-js/web";
 import { ChatView } from "./ChatView";
@@ -2529,13 +2529,10 @@ describe("ChatView abort handling", () => {
     ]);
     const { container, dispose } = renderView();
 
-    await waitFor(() =>
-      expect(container.querySelector(".suggestion-card")).not.toBeNull()
-    );
-    (container.querySelector(".suggestion-card") as HTMLButtonElement).click();
+    (await within(container).findByRole("button", { name: "Plan work" })).click();
 
     expect(
-      (container.querySelector("textarea") as HTMLTextAreaElement).value
+      (getByRole(container, "textbox") as HTMLTextAreaElement).value
     ).toBe("Plan this work");
     expect(streamMessageMock).not.toHaveBeenCalled();
     dispose();
@@ -2561,20 +2558,54 @@ describe("ChatView abort handling", () => {
     dispose();
   });
 
-  it("shows the hero with a one-liner and a note when no suggestions exist", async () => {
+  it("shows the hero with nothing under the composer when no suggestions exist", async () => {
     fetchAgentSuggestionsMock.mockResolvedValue([]);
     const { container, dispose } = renderView();
 
-    await waitFor(() =>
-      expect(container.querySelector(".chat-view")?.classList).toContain(
-        "hero-mode"
-      )
-    );
-    expect(container.querySelector(".hero-avatar")).not.toBeNull();
-    expect(
-      container.querySelector(".hero-no-suggestions")?.textContent
-    ).toContain("No prompt suggestions");
-    expect(container.querySelector(".suggestion-card")).toBeNull();
+    await within(container).findByRole("heading", { level: 1 });
+    expect(queryByLabelText(container, "Suggested prompts")).toBeNull();
+    expect(container.textContent).not.toContain("No prompt suggestions");
+    expect(container.textContent).not.toContain("What would you like to do?");
+    dispose();
+  });
+
+  it("shows nothing under the composer and no error page when the suggestions fetch fails", async () => {
+    fetchAgentSuggestionsMock.mockRejectedValue(new Error("suggestions offline"));
+    const { container, dispose } = renderView();
+
+    await within(container).findByRole("heading", { level: 1 });
+    expect(container.textContent).not.toContain("No prompt suggestions");
+    expect(queryByText(container, "This page hit an error")).toBeNull();
+    expect(queryByLabelText(container, "Suggested prompts")).toBeNull();
+    dispose();
+  });
+
+  it("shows the unavailable chat state with Try again and a link to Agents", async () => {
+    routeState.session = "old-session";
+    fetchAgentMock.mockRejectedValue(new Error("Failed to fetch agent"));
+    const { container, dispose } = renderView();
+
+    await waitFor(() => expect(queryByRole(container, "heading", { name: "This chat isn’t available" })).not.toBeNull());
+    const heading = getByRole(container, "heading", { name: "This chat isn’t available" });
+    expect(heading.tagName).toBe("H1");
+    expect(container.textContent).toContain("The agent may have been deleted, or its gateway is offline.");
+    expect(getByRole(container, "button", { name: "Try again" })).toBeTruthy();
+    expect(getByRole(container, "link", { name: "Go to Agents" }).getAttribute("href")).toBe("/agents");
+    dispose();
+  });
+
+  it("recovers from the unavailable chat state when Try again succeeds", async () => {
+    routeState.session = "old-session";
+    fetchAgentMock
+      .mockRejectedValueOnce(new Error("Failed to fetch agent"))
+      .mockResolvedValueOnce({ id: "agent-1", name: "Agent", model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
+    const { container, dispose } = renderView();
+
+    await waitFor(() => expect(queryByRole(container, "heading", { name: "This chat isn’t available" })).not.toBeNull());
+    getByRole(container, "button", { name: "Try again" }).click();
+    await waitFor(() => expect(queryByRole(container, "heading", { name: "This chat isn’t available" })).toBeNull());
+    expect(fetchAgentMock).toHaveBeenCalledTimes(2);
+    expect(getByRole(container, "region", { name: "Chat transcript" })).toBeTruthy();
     dispose();
   });
 

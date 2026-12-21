@@ -78,8 +78,7 @@
 
 .durable-section-add:focus-visible,
 .durable-section-toggle:focus-visible,
-button.durable-group-heading:focus-visible,
-.durable-room-empty button:focus-visible {
+button.durable-group-heading:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -797,35 +796,43 @@ html.durable-agent-grabbing * {
 .durable-section-toggle .durable-group-chevron { color: var(--ink-faint); }
 .durable-section-toggle[aria-expanded="false"] .durable-group-chevron { transform: rotate(-90deg); }
 
-.durable-room-empty {
+.sidebar-empty {
   flex: none;
-  padding: 2px 6px 4px;
-  color: var(--ink-faint);
-  font-size: 12px;
-  line-height: 17px;
-  text-wrap: pretty;
+  padding: 4px 8px 10px;
 }
 
-.durable-room-empty p { margin: 0; }
-
-.durable-room-empty button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 5px 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--primary);
-  font: inherit;
-  font-weight: 600;
-  vertical-align: top;
-  cursor: pointer;
+.sidebar-empty p {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0 0 8px;
+  font: 400 13px/18px var(--font);
+  color: var(--ink-muted);
 }
 
-.durable-room-empty button .lucide { margin-inline: -3px; }
-.durable-room-empty button:hover { text-decoration: underline; }
+.sidebar-empty p .lucide {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex: none;
+  color: var(--danger);
+}
+
+.sidebar-empty .ui-button {
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  background: var(--raised);
+  font-weight: 500;
+}
+
+.sidebar-empty .ui-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.sidebar-empty .ui-button .lucide {
+  width: 13px;
+  height: 13px;
+}
 
 .new-room-form,
 .new-room-form > label {

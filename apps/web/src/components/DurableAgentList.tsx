@@ -1,4 +1,5 @@
-import { Icon } from "./ui/Icon";
+import { Icon, type IconName } from "./ui/Icon";
+import { Button, ButtonLink } from "./ui/Button";
 import { A, useBeforeLeave, useNavigate } from "@solidjs/router";
 import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { fetchAgents } from "../api";
@@ -22,6 +23,18 @@ import "./DurableAgentList.css";
 import "./RemoteAgentMark.css";
 
 const orderLoadError = "Agent order could not be loaded.";
+
+function SidebarEmptyRow(props: { icon?: IconName; role?: "alert"; text: string; children?: JSX.Element }) {
+  return (
+    <div class="sidebar-empty" role={props.role}>
+      <p>
+        <Show when={props.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>
+        {props.text}
+      </p>
+      {props.children}
+    </div>
+  );
+}
 
 export type SidebarMenuProps = {
   label: string;
@@ -206,7 +219,7 @@ export function DurableAgentList(props: {
   useBeforeLeave(() => focusLookup?.abort());
   onCleanup(() => focusLookup?.abort());
 
-  async function openAgent(event: MouseEvent, id: string, linkedName?: string) {
+  async function openAgent(event: MouseEvent, id: string, linked?: { name: string; gateway?: string }) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     focusLookup?.abort();
     if (id === props.selectedId) {
@@ -223,8 +236,8 @@ export function DurableAgentList(props: {
     focusLookup = undefined;
     const query = thread ? "?" + new URLSearchParams({ thread }) : "";
     // Give Main a brief detail attempt even if focus used the whole deadline.
-    const state = !thread && linkedName
-      ? { linkedMain: { id, name: linkedName, deadline: Math.max(deadline, Date.now() + 100) } }
+    const state = !thread && linked
+      ? { linkedMain: { id, name: linked.name, deadline: Math.max(deadline, Date.now() + 100), gateway: linked.gateway } }
       : undefined;
     navigate(`/chat/${encodeURIComponent(id)}${query}`, { state });
     props.onSelect?.();
@@ -235,13 +248,19 @@ export function DurableAgentList(props: {
   const [error, setError] = createSignal("");
   const [saveError, setSaveError] = createSignal(initialSave.failed?.error ?? "");
   const [announcement, setAnnouncement] = createSignal(initialSave.message);
+  const [agentsLoaded, setAgentsLoaded] = createSignal(false);
+  const [agentsLoadFailed, setAgentsLoadFailed] = createSignal(false);
   const hintId = createUniqueId();
   const [agents, { refetch, mutate }] = createResource(async () => {
     try {
       const items = await fetchAgents();
-      if (Array.isArray(items)) return items;
+      if (Array.isArray(items)) {
+        setAgentsLoaded(true);
+        setAgentsLoadFailed(false);
+        return items;
+      }
     } catch { /* Show the read failure and retry on focus. */ }
-    setError("Agents could not be loaded.");
+    setAgentsLoadFailed(true);
     return [];
   }, { initialValue: [] });
   createEffect(on(finishedAgentTurns, (finished) => {
@@ -971,7 +990,7 @@ export function DurableAgentList(props: {
               event.stopPropagation();
               return;
             }
-            void openAgent(event, id, agent()?.gateway ? name() : undefined);
+            void openAgent(event, id, agent()?.gateway ? { name: name(), gateway: agent()?.gateway } : undefined);
           }}
           onContextMenu={(event) => {
             if (!tile || confirming(id)) return;
@@ -1202,13 +1221,11 @@ export function DurableAgentList(props: {
           </Show>
         </div>
         <Show when={showEmptyRooms() && !roomsCollapsed()}>
-          <div class="durable-room-empty">
-            <p><span>No rooms yet.</span><br /><span>{anyMultiUser() ? "A room is one chat for people and agents." : "A room is one chat with several agents."}</span></p>
-            <button type="button" onClick={() => setCreatingRoom(true)}>
-              <Icon name="plus" aria-hidden="true" />
-              Create a room
-            </button>
-          </div>
+          <SidebarEmptyRow text={anyMultiUser()
+            ? "No rooms yet. A room is one chat for people and agents."
+            : "No rooms yet. A room is one chat with several agents."}>
+            <Button size="sm" icon="plus" onClick={() => setCreatingRoom(true)}>New room</Button>
+          </SidebarEmptyRow>
         </Show>
         <For each={unpinnedRoomPaths()}>{(room) => renderRoom(room)}</For>
         <div class="durable-agent-heading durable-agents-heading">
@@ -1231,6 +1248,18 @@ export function DurableAgentList(props: {
           <div role="alert" class="durable-agent-error">{message()}</div>
         }</Show>
         <Show when={agentsCollapsed()} fallback={<>
+          <Show when={agentsLoadFailed()}>
+            <SidebarEmptyRow role="alert" icon="cloud-off" text="Couldn’t load your agents.">
+              <Button size="sm" icon="rotate-cw" onClick={refreshAgents}>Try again</Button>
+            </SidebarEmptyRow>
+          </Show>
+          <Show when={!agentsLoadFailed() && agentsLoaded() && agents().length === 0}>
+            <SidebarEmptyRow text="No agents yet. An agent has its own memory, tools and chat.">
+              <Show when={canCreateAgent()}>
+                <ButtonLink size="sm" icon="plus" href="/agents/new">New agent</ButtonLink>
+              </Show>
+            </SidebarEmptyRow>
+          </Show>
           <For each={ungrouped()}>{(id) => renderAgent(id)}</For>
           <For each={groups().map((group) => group.id)}>{renderGroup}</For>
         </>}>

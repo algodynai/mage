@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, getByRole, queryByRole } from "@testing-library/dom";
 import { render } from "solid-js/web";
+import { Route, Router } from "@solidjs/router";
 import { afterEach, expect, it, vi } from "vitest";
 import { EmptyState } from "./EmptyState";
 import { Notice, WarningBox } from "./Notice";
@@ -71,6 +72,21 @@ it("shows an empty state's title and line, and runs its action", () => {
   expect(body.textContent).toContain("Add a server by its URL.");
   fireEvent.click(getByRole(body, "button", { name: "Add server" }));
   expect(open).toHaveBeenCalledTimes(1);
+});
+
+it("shows a page empty state with an h1 title and several actions, including a link", () => {
+  history.replaceState({}, "", "/missing");
+  const retry = vi.fn();
+  dispose = render(() => <Router><Route path="*" component={() => (
+    <EmptyState variant="page" icon="map-pin-off" title="Page not found" actions={[
+      { label: "Try again", icon: "rotate-cw", onClick: retry },
+      { label: "Go to Chats", href: "/" },
+    ]}>Nothing lives here.</EmptyState>
+  )} /></Router>, document.body);
+  expect(getByRole(document.body, "heading", { name: "Page not found", level: 1 })).toBeTruthy();
+  fireEvent.click(getByRole(document.body, "button", { name: "Try again" }));
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(getByRole(document.body, "link", { name: "Go to Chats" }).getAttribute("href")).toBe("/");
 });
 
 it("shows only the title when the body and action are omitted", () => {

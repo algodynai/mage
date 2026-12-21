@@ -105,6 +105,7 @@ import { SuggestionCards } from "./SuggestionCards";
 import { showToast } from "../lib/toast";
 import { ChatSettingsMenu } from "./ChatSettingsMenu";
 import { Button } from "./ui/Button";
+import { EmptyState } from "./ui/EmptyState";
 import { WarningBox } from "./ui/Notice";
 import { agentActivity, agentExitPhase, markAgentRead } from "../lib/agent-activity";
 import { registerNova } from "../lib/nova";
@@ -160,7 +161,7 @@ export function ChatView() {
   const params = {
     get agentId() { return decodeRouteParam(routeParams.agentId); },
   };
-  const location = useLocation<{ linkedMain?: { id: string; name: string; deadline: number } }>();
+  const location = useLocation<{ linkedMain?: { id: string; name: string; deadline: number; gateway?: string } }>();
   const linkedMain = () => {
     const target = location.state?.linkedMain;
     return target?.id === params.agentId ? target : undefined;
@@ -218,7 +219,15 @@ export function ChatView() {
   const run = createMemo(() => typeof searchParams.run === "string" ? { agentId: params.agentId, key: searchParams.run } : undefined);
   return (
     <Show when={run()} keyed fallback={
-      <Show when={ready()} fallback={<p role="status">{agent.error ? "This chat is not available." : "Loading chat…"}</p>}>
+      <Show when={ready()} fallback={agent.error ? (
+        <EmptyState variant="page" icon="message-square-off" title="This chat isn’t available"
+          actions={[
+            { label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() },
+            { label: "Go to Agents", href: "/agents" },
+          ]}>
+          The agent may have been deleted, or its gateway is offline.
+        </EmptyState>
+      ) : <p class="page-loading" role="status">Loading chat…</p>}>
         <Show when={legacy()} keyed fallback={
           <Show when={durableChat()} keyed fallback={
             <Show when={unavailable()} fallback={
@@ -226,11 +235,25 @@ export function ChatView() {
                 <LiveChatView params={params} agent={agent} setAgent={setAgent} explicitSessionId={explicitSessionId} linked={linked} composers={composers} />
               </Show>
             }>
-              {(target) => <section class="page-loading">
-                <h1>{target().name} · Main</h1>
-                <p role="status">Connect to the gateway to load chat history.</p>
-                <Button onClick={() => void refetchAgent()}>Retry connection</Button>
-              </section>}
+              {(target) => {
+                const gateway = () => target().gateway;
+                const title = () => gateway() ? `${gateway()} is offline` : "The gateway is offline";
+                const text = () => gateway()
+                  ? `${target().name} runs on ${gateway()}. Its chats load when ${gateway()} is back online.`
+                  : `${target().name} runs on another computer. Its chats load when that gateway is back online.`;
+                return <>
+                  <PageToolbar>
+                    <div class="shell-toolbar-agent">
+                      <span class="shell-toolbar-avatar"><AgentAvatarFill agentId={target().id} /></span>
+                      <span class="shell-toolbar-agent-name">{target().name}</span>
+                    </div>
+                  </PageToolbar>
+                  <EmptyState variant="page" icon="cloud-off" title={title()}
+                    actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() }]}>
+                    {text()}
+                  </EmptyState>
+                </>;
+              }}
             </Show>
           }>
             {(chat) => <LegacyChatViewer agentId={chat.agentId} sessionId={chat.sessionId} durable />}
@@ -499,7 +522,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   createEffect(on(() => params.agentId, () => panels.close(), { defer: true }));
   const [suggestions] = createResource(
     () => [params.agentId, explicitSessionId()] as const,
-    ([agentId]) => fetchAgentSuggestions(agentId)
+    ([agentId]) => fetchAgentSuggestions(agentId).catch(() => [])
   );
 
   // Get project ID from query params or session
@@ -1879,11 +1902,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
               suggestions={suggestions() ?? []}
               onSelect={prefillSuggestion}
             />
-          </Show>
-          <Show when={suggestions.state === "ready" && (suggestions() ?? []).length === 0}>
-            <div class="hero-no-suggestions">
-              No prompt suggestions configured for this agent.
-            </div>
           </Show>
         </div>
         </div>

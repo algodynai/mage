@@ -398,6 +398,37 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
           font-size: 15px;
           font-weight: 600;
         }
+        .shell-toolbar-agent {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+          margin-left: 6px;
+          padding: 3px 8px 3px 3px;
+          border-radius: var(--r-md);
+        }
+        .shell-toolbar-avatar {
+          position: relative;
+          display: inline-grid;
+          flex: none;
+          width: 26px;
+          height: 26px;
+          border-radius: 50%;
+          overflow: hidden;
+          background: var(--sunken);
+        }
+        .shell-toolbar-avatar img {
+          display: block;
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
+        .shell-toolbar-agent-name {
+          font: 600 15px/20px var(--font);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
         .shell-toolbar-content {
           flex: 1;
           min-width: 0;

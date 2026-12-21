@@ -18,7 +18,7 @@ export function SuggestionCards(props: {
               onClick={() => props.onSelect(suggestion.prompt)}
             >
               <span class="suggestion-card-title">{suggestion.title}</span>
-              <Icon name="arrow-right" class="suggestion-card-icon" aria-hidden="true" />
+              <Icon name="arrow-up-right" class="suggestion-card-icon" aria-hidden="true" />
             </button>
           )}
         </For>

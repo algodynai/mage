@@ -1,111 +1,41 @@
 import { useLocation, useNavigate } from "@solidjs/router";
-import { Show, createEffect, createMemo, type JSX } from "solid-js";
-import { useSession } from "./client";
+import { Show, createEffect, createMemo, createSignal, type JSX } from "solid-js";
+import { AccessPage, AccessWait } from "../components/AccessPage";
+import { Button } from "../components/ui/Button";
+import { signOut, useSession } from "./client";
 import { usePendingApprovalRefresh } from "./approval";
-import { capabilities } from "../lib/capabilities";
+import { capabilities, configuredPlatformName } from "../lib/capabilities";
 
 type SessionUser = {
   id?: string;
+  email?: string | null;
   approved?: boolean | null;
 };
 
-function GuardSplash(props: { message: string }) {
+function PendingApproval(props: { email?: string | null }) {
+  const [signingOut, setSigningOut] = createSignal(false);
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      window.location.assign("/login");
+    }
+  }
+
   return (
-    <>
-      <div class="auth-guard-state">
-        <div class="auth-guard-card">
-          <div class="auth-guard-spinner" aria-hidden="true" />
-          <p>{props.message}</p>
-        </div>
+    <AccessPage title="Waiting for approval">
+      <p class="ui-access__lead">
+        An admin of this gateway needs to approve <b>{props.email ?? ""}</b> before you can use{" "}
+        {configuredPlatformName()}. This page updates as soon as they do.
+      </p>
+      <div class="ui-access__actions">
+        <Button variant="secondary" size="md" disabled={signingOut()} onClick={() => void handleSignOut()}>
+          {signingOut() ? "Signing out…" : "Sign out"}
+        </Button>
       </div>
-      <style>{`
-        .auth-guard-state {
-          min-height: 100vh;
-          display: grid;
-          place-items: center;
-          padding: 24px;
-          background:
-            radial-gradient(circle at top, color-mix(in srgb, var(--primary) 16%, transparent), transparent 34%),
-            var(--bg-primary);
-        }
-
-        .auth-guard-card {
-          width: min(420px, 100%);
-          padding: 28px;
-          border-radius: 18px;
-          border: 1px solid var(--border-default);
-          background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
-          box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
-          display: grid;
-          justify-items: center;
-          gap: 14px;
-          text-align: center;
-          color: var(--text-secondary);
-        }
-
-        .auth-guard-spinner {
-          width: 24px;
-          height: 24px;
-          border-radius: 999px;
-          border: 2px solid var(--border-default);
-          border-top-color: var(--text-primary);
-          animation: auth-guard-spin 0.8s linear infinite;
-        }
-
-        @keyframes auth-guard-spin {
-          to {
-            transform: rotate(360deg);
-          }
-        }
-      `}</style>
-    </>
-  );
-}
-
-function PendingApproval() {
-  return (
-    <>
-      <div class="auth-guard-state">
-        <div class="auth-guard-card">
-          <h1>Pending approval</h1>
-          <p>Your account is waiting for an admin to approve access.</p>
-        </div>
-      </div>
-      <style>{`
-        .auth-guard-state {
-          min-height: 100vh;
-          display: grid;
-          place-items: center;
-          padding: 24px;
-          background:
-            radial-gradient(circle at top, color-mix(in srgb, var(--primary) 16%, transparent), transparent 34%),
-            var(--bg-primary);
-        }
-
-        .auth-guard-card {
-          width: min(420px, 100%);
-          padding: 28px;
-          border-radius: 18px;
-          border: 1px solid var(--border-default);
-          background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
-          box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
-          display: grid;
-          gap: 10px;
-          text-align: center;
-        }
-
-        .auth-guard-card h1 {
-          margin: 0;
-          font-size: 1.5rem;
-          color: var(--text-primary);
-        }
-
-        .auth-guard-card p {
-          margin: 0;
-          color: var(--text-secondary);
-        }
-      `}</style>
-    </>
+    </AccessPage>
   );
 }
 
@@ -134,9 +64,9 @@ export default function AuthGuard(props: { children?: JSX.Element }) {
 
   return (
     <Show when={!capabilities.multiUser} fallback={
-      <Show when={!sessionState().isPending} fallback={<GuardSplash message="Checking session…" />}>
-        <Show when={sessionState().data} fallback={<GuardSplash message="Redirecting to login…" />}>
-          <Show when={hasAccess()} fallback={<PendingApproval />}>
+      <Show when={!sessionState().isPending} fallback={<AccessWait message="Checking your session…" />}>
+        <Show when={sessionState().data} fallback={<AccessWait message="Redirecting to login…" />}>
+          <Show when={hasAccess()} fallback={<PendingApproval email={user()?.email} />}>
             {props.children}
           </Show>
         </Show>

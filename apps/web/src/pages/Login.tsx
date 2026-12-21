@@ -1,6 +1,11 @@
 import { useNavigate } from "@solidjs/router";
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
-import { capabilities, configuredPlatformName } from "../lib/capabilities";
+import { AccessPage } from "../components/AccessPage";
+import { Button } from "../components/ui/Button";
+import { TextField } from "../components/ui/Field";
+import { Icon } from "../components/ui/Icon";
+import { Notice } from "../components/ui/Notice";
+import { capabilities } from "../lib/capabilities";
 import { usePendingApprovalRefresh } from "../auth/approval";
 import { signIn, signUp, useSession } from "../auth/client";
 import { safeReturnTo } from "../auth/return-to";
@@ -10,6 +15,19 @@ type SessionUser = {
   approved?: boolean | null;
 };
 
+const INVALID_CREDENTIALS = "INVALID_EMAIL_OR_PASSWORD";
+
+function GoogleLogo() {
+  return (
+    <svg class="ui-access-google-logo" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.2-2.1 3.5-5.1 3.5-8.8z" />
+      <path fill="#34A853" d="M12 24c3.2 0 6-1.1 7.9-2.9l-3.9-3c-1.1.7-2.4 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9H1.4v3.1A12 12 0 0 0 12 24z" />
+      <path fill="#FBBC05" d="M5.4 14.4a7.2 7.2 0 0 1 0-4.7V6.6h-4a12 12 0 0 0 0 10.9l4-3.1z" />
+      <path fill="#EA4335" d="M12 4.8c1.7 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.4 6.6l4 3.1C6.3 6.9 8.9 4.8 12 4.8z" />
+    </svg>
+  );
+}
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const session = useSession();
@@ -18,7 +36,9 @@ export default function LoginPage() {
     returnTo ?? import.meta.env.BASE_URL,
     window.location.origin
   ).href;
-  const [isSubmitting, setIsSubmitting] = createSignal(false);
+  const [googlePending, setGooglePending] = createSignal(false);
+  const [passwordPending, setPasswordPending] = createSignal(false);
+  const [invalidCredentials, setInvalidCredentials] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [mode, setMode] = createSignal<"signIn" | "signUp">("signIn");
   const [name, setName] = createSignal("");
@@ -28,6 +48,8 @@ export default function LoginPage() {
   const googleEnabled = () => capabilities.authMethods?.google ?? true;
   const passwordEnabled = () =>
     capabilities.authMethods?.emailAndPassword ?? false;
+  const pending = () => googlePending() || passwordPending();
+  const title = () => (mode() === "signUp" ? "Create your account" : "Sign in");
   const user = createMemo(
     () => (session().data?.user ?? null) as SessionUser | null
   );
@@ -46,9 +68,14 @@ export default function LoginPage() {
     }
   });
 
-  async function handleGoogleSignIn() {
-    setIsSubmitting(true);
+  function clearError() {
     setError(null);
+    setInvalidCredentials(false);
+  }
+
+  async function handleGoogleSignIn() {
+    setGooglePending(true);
+    clearError();
     try {
       const result = await signIn.social({
         provider: "google",
@@ -60,14 +87,14 @@ export default function LoginPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Sign-in failed.");
     } finally {
-      setIsSubmitting(false);
+      setGooglePending(false);
     }
   }
 
   async function handlePasswordSubmit(event: SubmitEvent) {
     event.preventDefault();
-    setIsSubmitting(true);
-    setError(null);
+    setPasswordPending(true);
+    clearError();
     try {
       // On success the session refreshes and the effect above performs the
       // same post-login redirect as the Google flow.
@@ -80,276 +107,110 @@ export default function LoginPage() {
             })
           : await signIn.email({ email: email(), password: password() });
       if (result?.error) {
-        setError(result.error.message ?? "Sign-in failed.");
+        if (result.error.code === INVALID_CREDENTIALS) {
+          setError("That email and password don’t match.");
+          setInvalidCredentials(true);
+        } else {
+          setError(result.error.message ?? "Sign-in failed.");
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Sign-in failed.");
     } finally {
-      setIsSubmitting(false);
+      setPasswordPending(false);
     }
   }
 
+  function switchMode() {
+    clearError();
+    setMode(mode() === "signUp" ? "signIn" : "signUp");
+  }
+
+  const errorLine = () => (
+    <Show when={error()}>
+      {(message) => (
+        <p class="ui-access-error" role="alert">
+          <Icon name="circle-alert" aria-hidden="true" />
+          <span>{message()}</span>
+        </p>
+      )}
+    </Show>
+  );
+
   return (
-    <>
-      <main class="login-page">
-        <section class="login-card">
-          <div class="login-brand">
-            <Show
-              when={capabilities.branding?.logo}
-              fallback={
-                <div class="login-mark">
-                  {capabilities.branding?.name?.trim().slice(0, 2).toUpperCase() || "AI"}
-                </div>
-              }
-            >
-              <img
-                class="login-logo"
-                src={capabilities.branding?.logo}
-                alt={configuredPlatformName()}
-              />
-            </Show>
-            <div>
-              <p class="login-eyebrow">
-                {configuredPlatformName()}
-              </p>
-              <h1>{passwordEnabled() ? "Sign in" : "Sign in with Google"}</h1>
-            </div>
-          </div>
-          <Show when={googleEnabled()}>
-            <p class="login-copy">Use your Google account to continue.</p>
-            <button
-              class="login-google-button"
-              type="button"
-              onClick={() => void handleGoogleSignIn()}
-              disabled={isSubmitting()}
-            >
-              <span class="login-google-icon" aria-hidden="true">
-                G
-              </span>
-              <span>{isSubmitting() ? "Redirecting…" : "Continue with Google"}</span>
-            </button>
+    <AccessPage title={title()}>
+      <Show when={session().data && user()?.approved === false && !approvedFromMe()}>
+        <Notice tone="neutral" role="note">
+          Signed in already. Your account is waiting for admin approval.
+        </Notice>
+      </Show>
+      <Show when={googleEnabled()}>
+        <Button
+          class="ui-access-google"
+          variant="secondary"
+          size="xl"
+          block
+          type="button"
+          disabled={pending()}
+          onClick={() => void handleGoogleSignIn()}
+        >
+          <GoogleLogo />
+          <span>{googlePending() ? "Redirecting to Google…" : "Continue with Google"}</span>
+        </Button>
+      </Show>
+      <Show when={googleEnabled() && passwordEnabled()}>
+        <div class="ui-access-or"><span>or</span></div>
+      </Show>
+      <Show when={passwordEnabled()}>
+        <form class="ui-access-form" onSubmit={(event) => void handlePasswordSubmit(event)}>
+          <Show when={mode() === "signUp"}>
+            <TextField
+              variant="access"
+              label="Name"
+              type="text"
+              name="name"
+              autocomplete="name"
+              value={name()}
+              onInput={(event) => setName(event.currentTarget.value)}
+            />
           </Show>
-          <Show when={passwordEnabled()}>
-            <form
-              class="login-form"
-              onSubmit={(event) => void handlePasswordSubmit(event)}
-            >
-              <Show when={mode() === "signUp"}>
-                <input
-                  class="login-input"
-                  type="text"
-                  name="name"
-                  placeholder="Name"
-                  autocomplete="name"
-                  value={name()}
-                  onInput={(event) => setName(event.currentTarget.value)}
-                />
-              </Show>
-              <input
-                class="login-input"
-                type="email"
-                name="email"
-                placeholder="Email"
-                autocomplete="email"
-                required
-                value={email()}
-                onInput={(event) => setEmail(event.currentTarget.value)}
-              />
-              <input
-                class="login-input"
-                type="password"
-                name="password"
-                placeholder="Password"
-                autocomplete={
-                  mode() === "signUp" ? "new-password" : "current-password"
-                }
-                required
-                value={password()}
-                onInput={(event) => setPassword(event.currentTarget.value)}
-              />
-              <button
-                class="login-google-button"
-                type="submit"
-                disabled={isSubmitting()}
-              >
-                {mode() === "signUp" ? "Create account" : "Sign in"}
-              </button>
-              <button
-                class="login-toggle"
-                type="button"
-                onClick={() => {
-                  setError(null);
-                  setMode(mode() === "signUp" ? "signIn" : "signUp");
-                }}
-              >
-                {mode() === "signUp"
-                  ? "Have an account? Sign in"
-                  : "No account? Create one"}
-              </button>
-            </form>
-          </Show>
-          <Show when={session().data && user()?.approved === false && !approvedFromMe()}>
-            <p class="login-note">
-              Signed in already. Your account is waiting for admin approval.
-            </p>
-          </Show>
-          <Show when={error()}>
-            {(message) => <p class="login-error">{message()}</p>}
-          </Show>
-        </section>
-      </main>
-      <style>{`
-        .login-page {
-          min-height: 100vh;
-          display: grid;
-          place-items: center;
-          padding: 24px;
-          background:
-            radial-gradient(circle at top, color-mix(in srgb, var(--primary) 18%, transparent), transparent 34%),
-            linear-gradient(180deg, color-mix(in srgb, var(--bg-primary) 94%, transparent), var(--bg-primary));
-        }
-
-        .login-card {
-          width: min(440px, 100%);
-          padding: 32px;
-          border-radius: 24px;
-          border: 1px solid var(--border-default);
-          background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
-          box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2);
-        }
-
-        .login-brand {
-          display: flex;
-          align-items: center;
-          gap: 16px;
-          margin-bottom: 18px;
-        }
-
-        .login-mark {
-          width: 52px;
-          height: 52px;
-          border-radius: 16px;
-          display: grid;
-          place-items: center;
-          font-size: 1rem;
-          font-weight: 800;
-          letter-spacing: 0.08em;
-          color: var(--text-primary);
-          background: color-mix(in srgb, var(--bg-raised) 82%, transparent);
-          border: 1px solid var(--border-default);
-        }
-
-        .login-logo {
-          width: 52px;
-          height: 52px;
-          border-radius: 16px;
-          object-fit: contain;
-        }
-
-        .login-eyebrow {
-          margin: 0 0 4px;
-          color: var(--text-secondary);
-          font-size: 0.8rem;
-          text-transform: uppercase;
-          letter-spacing: 0.12em;
-        }
-
-        .login-card h1 {
-          margin: 0;
-          font-size: clamp(1.75rem, 4vw, 2.2rem);
-          line-height: 1.05;
-          color: var(--text-primary);
-        }
-
-        .login-copy,
-        .login-note {
-          margin: 0 0 18px;
-          color: var(--text-secondary);
-          line-height: 1.5;
-        }
-
-        .login-google-button {
-          width: 100%;
-          min-height: 52px;
-          border: 1px solid var(--border-default);
-          border-radius: 14px;
-          background: var(--bg-primary);
-          color: var(--text-primary);
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 12px;
-          font-size: 0.98rem;
-          font-weight: 600;
-          cursor: pointer;
-          transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-        }
-
-        .login-google-button:hover:not(:disabled) {
-          transform: translateY(-1px);
-          background: var(--bg-raised);
-        }
-
-        .login-google-button:disabled {
-          cursor: default;
-          opacity: 0.7;
-        }
-
-        .login-google-icon {
-          width: 28px;
-          height: 28px;
-          border-radius: 999px;
-          display: grid;
-          place-items: center;
-          background: linear-gradient(135deg, #fbbc05, #ea4335 55%, #4285f4);
-          color: white;
-          font-size: 0.95rem;
-          font-weight: 700;
-        }
-
-        .login-form {
-          display: grid;
-          gap: 10px;
-          margin-top: 18px;
-        }
-
-        .login-input {
-          min-height: 44px;
-          padding: 0 14px;
-          border: 1px solid var(--border-default);
-          border-radius: 12px;
-          background: var(--bg-primary);
-          color: var(--text-primary);
-          font-size: 0.95rem;
-        }
-
-        .login-toggle {
-          border: none;
-          background: none;
-          color: var(--text-secondary);
-          font-size: 0.85rem;
-          cursor: pointer;
-        }
-
-        .login-error {
-          margin: 16px 0 0;
-          padding: 12px 14px;
-          border-radius: 12px;
-          background: color-mix(in srgb, #ef4444 16%, var(--bg-surface));
-          color: var(--text-primary);
-        }
-
-        @media (max-width: 640px) {
-          .login-card {
-            padding: 24px;
-            border-radius: 20px;
-          }
-
-          .login-brand {
-            align-items: flex-start;
-          }
-        }
-      `}</style>
-    </>
+          <TextField
+            variant="access"
+            label="Email"
+            type="email"
+            name="email"
+            autocomplete="email"
+            required
+            value={email()}
+            onInput={(event) => setEmail(event.currentTarget.value)}
+            aria-invalid={invalidCredentials() ? "true" : undefined}
+          />
+          <TextField
+            variant="access"
+            label="Password"
+            type="password"
+            name="password"
+            autocomplete={mode() === "signUp" ? "new-password" : "current-password"}
+            required
+            value={password()}
+            onInput={(event) => setPassword(event.currentTarget.value)}
+            aria-invalid={invalidCredentials() ? "true" : undefined}
+          />
+          {errorLine()}
+          <Button type="submit" variant="primary" size="xl" block disabled={pending()}>
+            {mode() === "signUp" ? "Create account" : "Sign in"}
+          </Button>
+        </form>
+      </Show>
+      <Show when={!passwordEnabled()}>{errorLine()}</Show>
+      <Show when={passwordEnabled()}>
+        <p class="ui-access-swap">
+          {mode() === "signUp" ? "Have an account? " : "No account? "}
+          <button type="button" onClick={switchMode}>
+            {mode() === "signUp" ? "Sign in" : "Create one"}
+          </button>
+        </p>
+      </Show>
+    </AccessPage>
   );
 }

@@ -112,6 +112,7 @@ describe("GatewayLink consent page", () => {
     );
     const screen = mount();
     expect((await screen.findByRole("note")).textContent).toContain("revoke that link in Linked devices first");
+    expect(screen.getByRole("link", { name: "Linked devices" }).getAttribute("href")).toBe("/settings/linked-devices");
     expect(screen.getByRole("link", { name: "Manage linked devices" }).getAttribute("href")).toBe("/settings/linked-devices");
     expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(false);
   });
@@ -140,9 +141,18 @@ describe("GatewayLink consent page", () => {
   ] as const)("offers no answer for a %s request", async (status, text) => {
     api.fetchGatewayLinkConsent.mockResolvedValue(view({ status }));
     const screen = mount();
-    expect(await screen.findByText(text)).toBeTruthy();
+    await screen.findByText(text);
+    expect(screen.getByRole("status").textContent).toMatch(text);
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Refuse" })).toBeNull();
+  });
+
+  it("links to the device list after the user approved the request", async () => {
+    api.fetchGatewayLinkConsent.mockResolvedValue(view({ status: "approved" }));
+    const screen = mount();
+    await screen.findByText(/You approved this link request/);
+    expect(screen.getByRole("status").textContent).toMatch(/You approved this link request/);
+    expect(screen.getByRole("link", { name: "Manage linked devices" }).getAttribute("href")).toBe("/settings/linked-devices");
   });
 
   it("shows the reason and lets the user try again when the answer fails", async () => {
@@ -171,7 +181,7 @@ describe("GatewayLink consent page", () => {
   it("says so on a gateway with no multi-user sign-in", async () => {
     setCapabilitiesForTests({ multiUser: false });
     const screen = mount();
-    expect((await screen.findByRole("alert")).textContent).toContain("multi-user");
+    expect((await screen.findByRole("alert")).textContent).toContain("sign-in for several users");
     expect(api.fetchGatewayLinkConsent).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,161 @@
+/* Access pages: sign in, the session check, waiting for approval and device link consent. */
+.ui-access {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  overflow: auto;
+}
+.ui-access__in {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: min(16vh, 140px) 24px 48px;
+}
+.ui-access__col { width: 100%; max-width: 380px; }
+.ui-access__mark {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  object-fit: contain;
+  flex: none;
+}
+.ui-access__mark--lg { width: 40px; height: 40px; border-radius: 10px; }
+.ui-access__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 28px;
+  font: 600 16px/22px var(--font);
+}
+.ui-access__title {
+  margin: 0 0 24px;
+  font: 600 24px/30px var(--font);
+  letter-spacing: -0.01em;
+}
+.ui-access__lead { margin: -12px 0 16px; font: 400 15px/23px var(--font); color: var(--ink); }
+.ui-access__lead--icon { display: flex; gap: 8px; align-items: flex-start; }
+.ui-access__lead--icon > .lucide {
+  width: 17px;
+  height: 17px;
+  margin-top: 3px;
+  flex: none;
+  color: var(--ink-faint);
+}
+.ui-access__lead--ok > .lucide { color: var(--success); }
+.ui-access__lead .ui-access-spinner { margin-top: 5px; }
+.ui-access__lead b, .ui-access__body b { font-weight: 600; }
+.ui-access__body { margin: 0 0 20px; font: 400 14px/21px var(--font); color: var(--ink-muted); }
+.ui-access a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-control);
+  text-underline-offset: 3px;
+}
+.ui-access__meta { margin: 16px 0 0; font: 400 13px/18px var(--font); color: var(--ink-faint); }
+.ui-access__actions { display: flex; gap: 8px; margin-top: 4px; }
+.ui-access__actions .ui-button--lg { flex: 1; }
+.ui-access-google {
+  gap: 10px;
+  border: 0;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  color: var(--ink);
+  font: 500 14px/20px var(--font);
+}
+.ui-access-google:hover:not(:disabled) { background: var(--hover); }
+.ui-access-google:disabled { opacity: 0.6; cursor: progress; filter: none; }
+.ui-access-google-logo { width: 18px; height: 18px; flex: none; }
+.ui-access-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0;
+  font: 400 12px/16px var(--font);
+  color: var(--ink-faint);
+}
+.ui-access-or::before, .ui-access-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.ui-access-form { display: flex; flex-direction: column; gap: 14px; }
+.ui-access-form > .ui-button--primary { margin-top: 4px; }
+.ui-access-error {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 0;
+  font: 400 13px/18px var(--font);
+  color: var(--danger);
+}
+.ui-access-error > .lucide { width: 15px; height: 15px; flex: none; }
+.ui-access-form .ui-access-error { margin: -4px 0 0; }
+.ui-access-swap { margin: 20px 0 0; font: 400 14px/20px var(--font); color: var(--ink-muted); }
+.ui-access-swap button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-control);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ui-access-swap button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
+.ui-access__wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding-top: 12vh;
+  font: 400 13px/18px var(--font);
+  color: var(--ink-faint);
+}
+.ui-access__wait .ui-access__mark { margin: 0; }
+.ui-access__wait-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: ui-access-fadein 0.2s ease-out 0.6s both;
+}
+.ui-access-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-control);
+  border-top-color: var(--accent);
+  animation: ui-access-spin 0.8s linear infinite;
+  flex: none;
+}
+@keyframes ui-access-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes ui-access-fadein {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-access__wait-line { animation: none; }
+}
+
+.ui-access .ui-notice {
+  align-items: flex-start;
+  margin: 0 0 20px;
+  padding: 10px 12px;
+  font: 400 14px/20px var(--font);
+}
+.ui-access .ui-notice > .lucide { width: 16px; height: 16px; margin-top: 2px; flex: none; }
+.ui-access .ui-warning-box {
+  margin: 0 0 20px;
+  padding: 10px 12px;
+  font: 400 14px/20px var(--font);
+}
+.ui-access .ui-warning-box > .lucide { width: 16px; height: 16px; margin-top: 2px; }
+.ui-access__actions + .ui-notice { margin-top: 12px; }
+
+@media (max-width: 760px) {
+  .ui-access__in { padding: 56px 20px 32px; }
+  .ui-access .ui-notice, .ui-access .ui-warning-box { flex-wrap: wrap; }
+}

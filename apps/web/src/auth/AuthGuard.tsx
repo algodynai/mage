@@ -31,7 +31,7 @@ function PendingApproval(props: { email?: string | null }) {
         {configuredPlatformName()}. This page updates as soon as they do.
       </p>
       <div class="ui-access__actions">
-        <Button variant="secondary" size="md" disabled={signingOut()} onClick={() => void handleSignOut()}>
+        <Button variant="secondary" size="md" class="ui-access__signout" disabled={signingOut()} onClick={() => void handleSignOut()}>
           {signingOut() ? "Signing out…" : "Sign out"}
         </Button>
       </div>

@@ -40,9 +40,15 @@ export default function Wizard() {
   const [remote, setRemote] = createSignal(resume);
   const [link, setLink] = createSignal(resume);
   const [models, setModels] = createSignal<Model[]>();
+  let modelReadFailed = false;
   const [loaded, { refetch }] = createResource(() => step() === "agent" && models() === undefined, async () => {
     try { return await readModels(); }
-    catch (cause) { setError(errorText(cause)); return []; }
+    catch (cause) {
+      // The first failure has its own slot (Reload models); only a failed reload needs the wizard error line.
+      if (modelReadFailed) setError(errorText(cause));
+      modelReadFailed = true;
+      return [];
+    }
   });
   // .latest after the first read: reading loaded() would suspend the whole window.
   const agentModels = () => models() ?? (loaded.state === "ready" || loaded.state === "refreshing" ? loaded.latest : undefined) ?? [];

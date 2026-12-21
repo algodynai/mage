@@ -154,6 +154,16 @@
   padding: clamp(24px, 7vh, 64px) 0;
 }
 .wizard-gate-error { margin: 0; font: 400 15px/22px var(--font); color: var(--ink); }
+.wizard-error {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  margin: 16px 0 0;
+  font: 400 13px/18px var(--font);
+  color: var(--danger);
+}
+.wizard-error > .lucide { width: 15px; height: 15px; flex: none; }
 .wizard-gate .ui-button { height: 36px; padding: 0 14px; font-size: 14px; }
 
 /* Call-to-action buttons sized as the mockup: 40 px in the column, 44 px in the profile and agent forms and on phones */

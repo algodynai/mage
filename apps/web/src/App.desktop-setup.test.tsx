@@ -312,6 +312,23 @@ it("shows the crafting screen until a failed create returns", async () => {
   expect(await button("Retry")).toBeTruthy();
 });
 
+it("shows Reload models on a failed first model read and the error line only after a failed reload", async () => {
+  let reads = 0;
+  overrides = (path) => {
+    if (path === "/api/model-access/models") {
+      reads += 1;
+      return reads < 3 ? response({ error: "unavailable", message: "Could not read the models." }, 503) : response({ models });
+    }
+  };
+  boot("/setup?step=agent");
+  await button("Reload models");
+  expect(queryByRole(root, "alert")).toBeNull();
+  await click("Reload models");
+  expect((await findByRole(root, "alert")).textContent).toBe("Could not read the models.");
+  await click("Reload models");
+  await heading("Create your first agent.");
+});
+
 it.each([undefined, true])("retries creation with gateway ribbon support %s", async (support) => {
   ribbonAvatars = support;
   const drafts: Record<string, unknown>[] = [];

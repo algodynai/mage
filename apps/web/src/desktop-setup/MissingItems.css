@@ -12,7 +12,7 @@
 }
 .setup-repair > .lucide { width: 16px; height: 16px; margin-top: 0; flex: none; color: var(--warning); }
 .setup-repair > span:first-of-type { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
-.setup-repair-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+.setup-repair-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
 .setup-repair-actions .setup-repair-action {
   display: inline-flex;
   align-items: center;
@@ -24,6 +24,7 @@
   white-space: nowrap;
 }
 .setup-repair-actions .setup-repair-action.ui-button--secondary {
+  border-radius: var(--r-md);
   border-color: transparent;
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-control);

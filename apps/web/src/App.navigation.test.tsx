@@ -15,7 +15,7 @@ vi.mock("./auth/client", async () => {
   const { createSignal } = await import("solid-js");
   const [pending, setPending] = createSignal(false);
   auth.setPending = setPending;
-  return { useSession: () => () => ({ data: { user: durableMode ? runUser : user }, isPending: pending() }) };
+  return { useSession: () => () => ({ data: signedOut ? undefined : { user: durableMode ? runUser : user }, isPending: pending() }) };
 });
 
 const agent = { id: "demo", name: "Demo agent", description: "Navigation fixture" };
@@ -24,6 +24,7 @@ const project = { id: "demo-project", name: "Demo project", createdAt: Date.now(
 const skills = { mine: [], sharedWithMe: [], agent: [] };
 let multiUser: boolean;
 let durableMode: boolean;
+let signedOut: boolean;
 let sessions: (typeof session)[];
 let delayed: { path: string; requested: () => void; response: Promise<Response> } | undefined;
 let root: HTMLDivElement;
@@ -32,6 +33,7 @@ let dispose: (() => void) | undefined;
 beforeEach(() => {
   multiUser = false;
   durableMode = false;
+  signedOut = false;
   sessions = [session];
   auth.setPending(false);
   delayed = undefined;
@@ -121,6 +123,17 @@ it.each(["/foo", "/settings/no-such-page", "/agents/demo/no/such/route"])(
     expect(getByRole(root, "link", { name: "Go to Chats" }).getAttribute("href")).toBe("/");
   },
 );
+
+it("sends a signed-out visitor of an unknown path to sign-in first", async () => {
+  multiUser = true;
+  signedOut = true;
+  history.replaceState({}, "", "/no-such-page");
+  dispose = render(() => <App />, root);
+
+  await waitFor(() => expect(location.pathname).toBe("/login"));
+  expect(location.search).toBe(`?returnTo=${encodeURIComponent("/no-such-page")}`);
+  expect(queryByRole(root, "heading", { name: "Page not found" })).toBeNull();
+});
 
 it("keeps the loaded Recent and Projects lists when opening a chat from the Chats sidebar", async () => {
   history.replaceState({}, "", "/");

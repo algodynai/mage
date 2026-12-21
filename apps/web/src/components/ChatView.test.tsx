@@ -2594,6 +2594,21 @@ describe("ChatView abort handling", () => {
     dispose();
   });
 
+  it("recovers from the unavailable chat state when Try again succeeds", async () => {
+    routeState.session = "old-session";
+    fetchAgentMock
+      .mockRejectedValueOnce(new Error("Failed to fetch agent"))
+      .mockResolvedValueOnce({ id: "agent-1", name: "Agent", model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
+    const { container, dispose } = renderView();
+
+    await waitFor(() => expect(queryByRole(container, "heading", { name: "This chat isn’t available" })).not.toBeNull());
+    getByRole(container, "button", { name: "Try again" }).click();
+    await waitFor(() => expect(queryByRole(container, "heading", { name: "This chat isn’t available" })).toBeNull());
+    expect(fetchAgentMock).toHaveBeenCalledTimes(2);
+    expect(getByRole(container, "region", { name: "Chat transcript" })).toBeTruthy();
+    dispose();
+  });
+
   it("shows the default avatar of an agent with no avatar in both the header and the hero", async () => {
     fetchAgentSuggestionsMock.mockResolvedValue([]);
     const { container, dispose } = renderView();

@@ -17,6 +17,15 @@
   padding: min(16vh, 140px) 24px 48px;
 }
 .ui-access__col { width: 100%; max-width: 380px; }
+.ui-access__col--wide { max-width: 560px; }
+.ui-access__footer {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px 16px;
+}
 .ui-access__mark {
   display: block;
   width: 36px;
@@ -156,7 +165,26 @@
 .ui-access .ui-warning-box > .lucide { width: 16px; height: 16px; margin-top: 2px; }
 .ui-access__actions + .ui-notice { margin-top: 12px; }
 
+/* The setup wizard uses the same shell with its own footer row under the scrolling column. */
+.ui-access--wizard { overflow: hidden; }
+.ui-access--wizard .ui-access__in {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  align-items: center;
+  padding: 48px 24px;
+}
+.ui-access--wizard .ui-access__col { margin: auto 0; }
+.desktop-window .ui-access--wizard .ui-access__in {
+  padding-top: max(48px, var(--desktop-titlebar-height, 0px));
+  padding-inline: max(24px, var(--desktop-buttons-width, 0px));
+}
+.desktop-window .ui-access--wizard .ui-access__brand { -webkit-app-region: drag; }
 @media (max-width: 760px) {
   .ui-access__in { padding: 56px 20px 32px; }
   .ui-access .ui-notice, .ui-access .ui-warning-box { flex-wrap: wrap; }
+  .ui-access--wizard .ui-access__in { padding: 48px 24px; }
+  .ui-access--wizard .ui-access__col { padding: 20px 16px 24px; }
 }

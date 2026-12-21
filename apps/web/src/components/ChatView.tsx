@@ -14,6 +14,7 @@ import { stripBase } from "../lib/path";
 import { createFirstChat } from "../desktop-setup/first-chat";
 import { setupRepairHref } from "../desktop-setup/repair";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
+import { MissingItems, MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
 import type { FileAttachment, McpAppViewReference, SubagentRun } from "@mage/shared/types";
 import { decodeRouteParam } from "../lib/path";
 import { createChatSession } from "./chat/createChatSession";
@@ -219,17 +220,22 @@ export function ChatView() {
   const composers = new Map<string, Composer>();
   onCleanup(() => composers.forEach(({ files }) => files.clearFiles()));
   const run = createMemo(() => typeof searchParams.run === "string" ? { agentId: params.agentId, key: searchParams.run } : undefined);
+  // Chat views without a composer keep the setup links at the page bottom.
+  const pageRepair = () => <MissingItems placement="page" />;
   return (
     <Show when={run()} keyed fallback={
       <Show when={ready()} fallback={agent.error ? (
-        <EmptyState variant="page" icon="message-square-off" title="This chat isn’t available"
-          actions={[
-            { label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() },
-            { label: "Go to Agents", href: "/agents" },
-          ]}>
-          The agent may have been deleted, or its gateway is offline.
-        </EmptyState>
-      ) : <p class="page-loading" role="status">Loading chat…</p>}>
+        <>
+          <EmptyState variant="page" icon="message-square-off" title="This chat isn’t available"
+            actions={[
+              { label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() },
+              { label: "Go to Agents", href: "/agents" },
+            ]}>
+            The agent may have been deleted, or its gateway is offline.
+          </EmptyState>
+          {pageRepair()}
+        </>
+      ) : <><p class="page-loading" role="status">Loading chat…</p>{pageRepair()}</>}>
         <Show when={legacy()} keyed fallback={
           <Show when={durableChat()} keyed fallback={
             <Show when={unavailable()} fallback={
@@ -254,18 +260,19 @@ export function ChatView() {
                     actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() }]}>
                     {text()}
                   </EmptyState>
+                  {pageRepair()}
                 </>;
               }}
             </Show>
           }>
-            {(chat) => <LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} durable />}
+            {(chat) => <><LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} durable />{pageRepair()}</>}
           </Show>
         }>
-          {(chat) => <LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} />}
+          {(chat) => <><LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} />{pageRepair()}</>}
         </Show>
       </Show>
     }>
-      {(current) => <FeedRunPage agentId={current.agentId} run={current.key} />}
+      {(current) => <><FeedRunPage agentId={current.agentId} run={current.key} />{pageRepair()}</>}
     </Show>
   );
 }
@@ -827,6 +834,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
   };
   const setup = useOptionalSetup();
+  const repair = useMissingSetup();
   const firstChat = createFirstChat({
     agentId: () => params.agentId, sessionId: explicitSessionId, chat: session,
     ready: () => !!agent() && historyLoaded()?.scope === currentSession() && !loading(),
@@ -1857,16 +1865,26 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </ul>
       </Show>
 
-      <Show when={firstChat.failed() || missingModel()}>
+      <Show when={firstChat.failed()}>
         <WarningBox class="desktop-chat-repair" icon="circle-alert" role="alert" actions={
           <div class="desktop-chat-repair-actions">
-            <Show when={firstChat.failed()}><Button size="sm" icon="rotate-cw" onClick={() => void firstChat.retry()}>Try again</Button></Show>
+            <Button size="sm" icon="rotate-cw" onClick={() => void firstChat.retry()}>Try again</Button>
+            <Show when={missingModel()}><Button variant="primary" size="sm" onClick={() => navigate(repairModel())}>Fix model access</Button></Show>
+          </div>
+        }>
+          {agentName()} couldn't finish the first turn.
+        </WarningBox>
+      </Show>
+      <Show when={!firstChat.failed() && repair.visible()}>
+        <MissingItemsView state={repair} />
+      </Show>
+      <Show when={!firstChat.failed() && !repair.visible() && missingModel()}>
+        <WarningBox class="desktop-chat-repair" icon="circle-alert" role="alert" actions={
+          <div class="desktop-chat-repair-actions">
             <Button variant="primary" size="sm" onClick={() => navigate(repairModel())}>Fix model access</Button>
           </div>
         }>
-          {firstChat.failed()
-            ? `${configuredPlatformName()} could not complete the first turn.`
-            : <><strong>{agent()?.model?.model}</strong> isn’t set up on this computer, so {agentName()} can’t reply.</>}
+          <strong>{agent()?.model?.model}</strong> isn’t set up on this computer, so {agentName()} can’t reply.
         </WarningBox>
       </Show>
 

@@ -1,0 +1,67 @@
+/* The wizard's model provider step: the ModelAccess rows in the page, grouped into three disclosures. */
+.model-access-page { display: block; }
+.model-access-page .model-access-groups { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
+.model-access-page .wzfold {
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.model-access-page .wzfold > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+  font: 500 14px/20px var(--font);
+  color: var(--ink);
+}
+.model-access-page .wzfold > summary::-webkit-details-marker { display: none; }
+.model-access-page .wzfold > summary .wzfold-s { margin-left: auto; font: 400 12px/16px var(--font); color: var(--ink-muted); }
+.model-access-page .wzfold > summary svg { width: 16px; height: 16px; margin-left: auto; color: var(--ink-faint); transition: transform 0.15s var(--ease); }
+.model-access-page .wzfold > summary .wzfold-s + svg { margin-left: 0; }
+.model-access-page .wzfold[open] > summary svg { transform: rotate(180deg); }
+.model-access-page .wzfold > summary:hover { background: var(--hover); border-radius: var(--r-lg); }
+.model-access-page .wzfold > .malist { padding: 0 14px 4px; }
+.model-access-page .wzfold > .malist .setup-model-row:first-child { box-shadow: 0 -1px 0 var(--line); }
+.model-access-page .malist { display: flex; flex-direction: column; }
+.model-access-page .setup-model-row + .setup-model-row { box-shadow: 0 -1px 0 var(--line); }
+.model-access-page .setup-row-detail, .model-access-page .setup-key-form { margin-inline-start: 44px; }
+.model-access-page .setup-interaction { width: 100%; }
+.model-access-page .setup-model-line { flex-wrap: wrap; }
+.model-access-page .setup-row-title { flex-wrap: wrap; }
+.model-access-page .setup-row-title .setup-tag { flex: 0 0 auto; }
+.model-access-page .model-access-loading { display: flex; justify-content: center; padding: 20px 0; }
+.model-access-page .ferr {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 20px 0 0;
+  font: 400 13px/18px var(--font);
+  color: var(--danger);
+}
+.model-access-page .ferr svg { width: 15px; height: 15px; flex: none; }
+.model-access-page .ferr .mlink {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-control);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.model-access-page .ferr .mlink:hover { text-decoration-color: currentColor; }
+.model-access-page .model-access-hint { margin: 16px 0 0; text-align: center; }
+.model-access-page .setup-key-form { width: auto; }
+.model-access-page .setup-key-form > * { width: 100%; }
+.model-access-page .setup-key-form .setup-actions { margin-top: 2px; }
+.model-access-page .setup-key-error { margin: -4px 0 0; }
+.model-access-page .model-access-continue { margin: 24px auto 0; }
+
+@media (max-width: 760px) {
+  .model-access-page .wzfold .setup-row-title { flex-wrap: wrap; }
+  .model-access-page .setup-row-detail, .model-access-page .setup-key-form { margin-inline-start: 0; }
+  .model-access-page .ui-button { height: 44px; }
+}

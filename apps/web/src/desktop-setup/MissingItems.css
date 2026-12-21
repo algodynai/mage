@@ -1,0 +1,57 @@
+/* The setup repair notice: the app's warning composer notice, above the composer or at the bottom of a page. */
+.ui-warning-box.setup-repair {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin: 0 0 8px;
+  padding: 10px 10px 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--warning-wash);
+  color: var(--ink);
+  font: 400 13px/18px var(--font);
+}
+.setup-repair > .lucide { width: 16px; height: 16px; margin-top: 0; flex: none; color: var(--warning); }
+.setup-repair > span:first-of-type { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.setup-repair-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
+.setup-repair-actions .setup-repair-action {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  font: 500 13px/18px var(--font);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.setup-repair-actions .setup-repair-action.ui-button--secondary {
+  border-radius: var(--r-md);
+  border-color: transparent;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  color: var(--ink);
+}
+.setup-repair-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+.setup-repair-close:hover { background: var(--hover); color: var(--ink); }
+.setup-repair-close svg { width: 14px; height: 14px; }
+.setup-repair--page { margin-bottom: 0; }
+.setup-repair-page {
+  width: min(100%, var(--transcript-width, 720px));
+  margin: 0 auto;
+  padding: 0 32px 18px;
+}
+@media (max-width: 760px) {
+  .setup-repair-page { padding: 0 18px 12px; }
+}

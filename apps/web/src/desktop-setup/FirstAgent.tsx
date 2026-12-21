@@ -4,6 +4,9 @@ import { RibbonAvatarDialog } from "../components/agent-management/RibbonAvatarD
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { AgentCraftingScreen, finishCrafting } from "../components/agent-management/AgentCraftingScreen";
 import { ManagedModelPicker } from "./ManagedModelPicker";
+import { Button } from "../components/ui/Button";
+import { TextField } from "../components/ui/Field";
+import { Icon } from "../components/ui/Icon";
 import { avatarForGateway, UnsupportedRibbonAvatar, type ModelChoice } from "../api/agent-management";
 import { capabilities } from "../lib/capabilities";
 import { defaultModel, errorText, modelKey, request, resolveModelChoice, type Model } from "./api";
@@ -74,7 +77,7 @@ export function FirstAgent(props: { models: Model[]; onCreated: (id: string, ses
       if (!disposed) { setCreating(undefined); props.onBusy(false); }
     }
   };
-  return <form onSubmit={(event) => {
+  return <form class="wizard-agent" onSubmit={(event) => {
     event.preventDefault();
     const draft = retry();
     if (draft) { void create(draft); return; }
@@ -84,32 +87,35 @@ export function FirstAgent(props: { models: Model[]; onCreated: (id: string, ses
     setName(chosenName);
     void create({ requestId: crypto.randomUUID(), name: chosenName, purpose: purpose(), avatar: avatar(), model: { provider: option.provider, model: option.model, source: option.source, runtime: option.runtime } });
   }}>
-    <div class="setup-agent-grid">
-      <div class="setup-preview">
+    <div class="wizard-agent-grid">
+      <div class="wizard-preview">
         <img src={ribbonAvatarUrl(avatar() ?? defaultRibbonAvatar(previewId()))} alt="Avatar preview" />
         <strong>{name().trim()}</strong>
         <p title={purpose()}>{purpose()}</p>
-        <button type="button" class="setup-outline" disabled={!!creating()} onClick={() => setCustomizing(true)}>Customize avatar</button>
+        <Button type="button" size="sm" variant="secondary" disabled={!!creating()} onClick={() => setCustomizing(true)}>Customize avatar</Button>
         <Show when={customizing()}>
           <RibbonAvatarDialog value={avatar()} defaultAvatar={defaultRibbonAvatar(previewId())}
             onClose={() => setCustomizing(false)} onSave={(choice) => { change(); setAvatar(choice); setCustomizing(false); }} />
         </Show>
       </div>
-      <div class="setup-fields">
-        <label>Name<input aria-required="true" maxlength={60} value={name()} disabled={!!creating()} onInput={(event) => { change(); setName(event.currentTarget.value); }} /></label>
+      <div class="wizard-fields">
+        <TextField variant="access" label="Name" maxlength={60} aria-required="true" value={name()} disabled={!!creating()}
+          onInput={(event) => { change(); setName(event.currentTarget.value); }} />
         <div>
-          <label>Purpose<input maxlength={280} value={purpose()} placeholder="Plan trips, compare options, or help with everyday work." disabled={!!creating()}
-            onInput={(event) => { change(); setPurpose(event.currentTarget.value); }} /></label>
-          <div class="setup-suggestions" role="group" aria-label="Purpose suggestions"><For each={suggestions}>{([title, text]) =>
-            <button type="button" class="setup-outline" aria-pressed={purpose() === text} disabled={!!creating()} onClick={() => { change(); setPurpose(text); }}>{title}</button>
+          <TextField variant="access" label="Purpose" maxlength={280} value={purpose()} placeholder="Plan trips, compare options, or help with everyday work." disabled={!!creating()}
+            onInput={(event) => { change(); setPurpose(event.currentTarget.value); }} />
+          <div class="wizard-suggestions" role="group" aria-label="Purpose suggestions"><For each={suggestions}>{([title, text]) =>
+            <Button type="button" size="sm" variant="secondary" aria-pressed={purpose() === text} disabled={!!creating()} onClick={() => { change(); setPurpose(text); }}>{title}</Button>
           }</For></div>
         </div>
         <ManagedModelPicker local models={props.models} selected={model()} unavailable={retry()?.model} disabled={!!creating()} onAccessChanged={props.onAccessChanged}
           onSelect={(value) => { change(); setSelected(value); }} />
       </div>
     </div>
-    <Show when={error()}><p role="alert">{error()}</p></Show>
+    <Show when={error()}>
+      {(message) => <p class="wizard-agent-error" role="alert"><Icon name="triangle-alert" aria-hidden="true" />{message()}{" "}<button type="button" class="wizard-retry" disabled={!!creating()} onClick={() => { const draft = retry(); if (draft) void create(draft); }}>Try again</button></p>}
+    </Show>
     <Show when={creating()}>{(draft) => <AgentCraftingScreen name={draft().name} agentId={previewId()} ribbon={avatar() ?? undefined} doneAt={doneAt()} />}</Show>
-    <button class="setup-primary" type="submit" disabled={(!retry() && !model()) || !!creating()}>{retry() ? "Retry" : "Create agent"}</button>
+    <Button variant="primary" size="xl" class="wizard-cta" type="submit" disabled={(!retry() && !model()) || !!creating()}>{retry() ? "Retry" : "Create agent"}</Button>
   </form>;
 }

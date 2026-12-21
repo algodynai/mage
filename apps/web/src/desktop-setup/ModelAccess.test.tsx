@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, getByRole, queryAllByRole, waitFor, within } from "@testing-library/dom";
+import { fireEvent, getByRole, getByText, queryAllByRole, waitFor, within } from "@testing-library/dom";
 import { Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
@@ -40,7 +40,7 @@ it("shows a row for each detected CLI in order, and installs Pi CLI when switche
   vi.mocked(readModels).mockImplementation(async () => installed ? [runtimeRow("pi-cli", "default")] : []);
   let finish!: () => void;
   vi.mocked(request).mockImplementation(() => new Promise((resolve) => { finish = () => { installed = true; resolve({}); }; }));
-  const { root, done } = mount();
+  const { root, done } = mount(true);
   const order = () => queryAllByRole(root, "region").map((row) => row.getAttribute("aria-label"));
   const expected = ["Codex CLI", "Pi CLI", "ChatGPT subscription", "Claude subscription", "API key"];
   try {
@@ -66,7 +66,7 @@ it("shows an error on the row and leaves the switch off when the install fails",
   vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: [cli("codex", "Codex CLI")] });
   vi.mocked(readModels).mockResolvedValue([]);
   vi.mocked(request).mockRejectedValue(new SetupError("request_failed", "Catalog not reachable."));
-  const { root, done } = mount();
+  const { root, done } = mount(true);
   try {
     const codex = () => within(getByRole(root, "region", { name: "Codex CLI" }));
     fireEvent.click(await waitFor(() => codex().getByRole("switch", { name: "Codex CLI", checked: false })));
@@ -90,7 +90,7 @@ it("shows the icon a CLI without a built-in mark has: the catalog's before insta
   vi.mocked(readModels).mockImplementation(async () => installed
     ? [runtimeRow("grok", "Grok", { source: "cli", runtimeName: "Grok", runtimeIcon: extensionIcon })] : []);
   vi.mocked(request).mockImplementation(async () => { installed = true; return {}; });
-  const { root, done } = mount();
+  const { root, done } = mount(true);
   const grok = () => within(getByRole(root, "region", { name: "Grok" }));
   const imageOf = (row: HTMLElement) => row.querySelector(".model-source-image img")?.getAttribute("src");
   try {
@@ -112,7 +112,7 @@ it("lists only detected CLIs, switches an installed one off, and has no Keychain
   });
   vi.mocked(readModels).mockResolvedValue([runtimeRow("claude-code", "Willow CLI")]);
   vi.mocked(request).mockResolvedValue({});
-  const { root, done } = mount();
+  const { root, done } = mount(true);
   try {
     const row = () => within(getByRole(root, "region", { name: "Claude Code" }));
     await waitFor(() => expect(row().getByText("Ready")).toBeTruthy());
@@ -202,5 +202,112 @@ it("retries a failed access read from the dialog alert and offers the key form i
     expect((form.getByRole("button", { name: "Save key" }) as HTMLButtonElement).disabled).toBe(true);
   } finally {
     done();
+  }
+});
+
+
+const six = () => [
+  cli("antigravity", "Antigravity", { detected: false }),
+  cli("grok", "Grok", { detected: false }),
+  cli("pi-cli", "Pi CLI", { detected: true }),
+  cli("opencode", "OpenCode CLI", { detected: false }),
+  cli("claude-code", "Claude Code", { detected: true }),
+  cli("codex", "Codex CLI", { detected: true }),
+];
+
+it("shows three disclosure rows with subscriptions open and all six CLIs in order in the page layout", async () => {
+  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: six() });
+  vi.mocked(readModels).mockResolvedValue([]);
+  const { root, done } = mount();
+  try {
+    await waitFor(() => expect(getByRole(root, "button", { name: "Add a key" })).toBeTruthy());
+    const details = (title: string) => getByText(root, title).closest("details")!;
+    expect(details("Use a subscription").open).toBe(true);
+    expect(details("Use a CLI on this device").open).toBe(false);
+    expect(details("Add an API key").open).toBe(false);
+    const labels = queryAllByRole(root, "region").map((row) => row.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "ChatGPT subscription", "Claude subscription",
+      "Codex CLI", "Claude Code", "OpenCode CLI", "Pi CLI", "Grok", "Antigravity",
+      "A key from any provider",
+    ]);
+    const row = (name: string) => within(getByRole(root, "region", { name }));
+    expect(row("Codex CLI").getByText("Found on this device")).toBeTruthy();
+    expect(row("Claude Code").getByText("Found on this device")).toBeTruthy();
+    expect(row("Pi CLI").getByText("Found on this device")).toBeTruthy();
+    expect(row("OpenCode CLI").getByText("Not found on this device")).toBeTruthy();
+    expect(row("Grok").getByText("Not found on this device")).toBeTruthy();
+    expect(row("Antigravity").getByText("Not found on this device")).toBeTruthy();
+    expect(root.textContent).not.toContain("ready");
+  } finally {
+    done();
+  }
+});
+
+it("shows N ready in a group header only when that group has a ready source", async () => {
+  vi.mocked(readAccess).mockResolvedValue({
+    ...noAccess, cliRuntimes: six(),
+    owned: [{ providerId: "openai-codex", type: "oauth" }],
+  });
+  vi.mocked(readModels).mockResolvedValue([
+    { provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false },
+    runtimeRow("codex", "Cedar"),
+  ]);
+  const { root, done } = mount();
+  const summary = (title: string) => getByText(root, title).closest("details")!.querySelector("summary")!;
+  try {
+    await waitFor(() => expect(summary("Use a subscription").textContent).toContain("1 ready"));
+    expect(summary("Use a CLI on this device").textContent).toContain("1 ready");
+    expect(summary("Add an API key").textContent).not.toContain("ready");
+    expect(queryAllByRole(root, "region").length).toBe(9);
+    expect(root.textContent).not.toContain("0 ready");
+  } finally {
+    done();
+  }
+});
+
+it("shows a refused key error right under the key field and marks the field invalid", async () => {
+  vi.mocked(readAccess).mockResolvedValue({
+    ...noAccess, cliRuntimes: six(), apiKeyProviders: [{ id: "openrouter", name: "OpenRouter" }],
+  });
+  vi.mocked(readModels).mockResolvedValue([]);
+  vi.mocked(request).mockRejectedValue(new SetupError("invalid_key", "OpenRouter refused this key. Check it and try again."));
+  const { root, done } = mount();
+  try {
+    fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Add a key" })));
+    const form = within(await waitFor(() => getByRole(root, "form", { name: "Add an API key" })));
+    fireEvent.click(form.getByRole("button", { name: "Provider: Select a provider" }));
+    fireEvent.click(form.getByRole("option", { name: "OpenRouter" }));
+    const input = form.getByLabelText("API key");
+    fireEvent.input(input, { target: { value: "fake-refused-key" } });
+    fireEvent.click(form.getByRole("button", { name: "Save key" }));
+    const error = await waitFor(() => form.getByRole("alert"));
+    expect(error.textContent).toBe("OpenRouter refused this key. Check it and try again.");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(error.id);
+    expect(error.closest("form")).toBe(getByRole(root, "form", { name: "Add an API key" }));
+  } finally {
+    done();
+  }
+});
+
+it("disables Continue with a hint when no model source is on yet, and hides the hint when one is ready", async () => {
+  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: six() });
+  vi.mocked(readModels).mockResolvedValue([]);
+  const { root, done } = mount();
+  try {
+    expect(await waitFor(() => getByText(root, "Turn on one source to continue."))).toBeTruthy();
+    expect((getByRole(root, "button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    done();
+  }
+  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: six() });
+  vi.mocked(readModels).mockResolvedValue([runtimeRow("codex", "Cedar")]);
+  const second = mount();
+  try {
+    await waitFor(() => expect((getByRole(second.root, "button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(second.root.textContent).not.toContain("Turn on one source to continue.");
+  } finally {
+    second.done();
   }
 });

@@ -3,11 +3,13 @@ import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
 import { Switch } from "../components/ui/Switch";
 import { Loading } from "../components/ui/Loading";
-import { For, Show, createMemo, createResource, createSignal, onCleanup, splitProps, type JSX } from "solid-js";
+import { For, Show, createMemo, createResource, createSignal, createUniqueId, onCleanup } from "solid-js";
 import { fetchReleaseCatalog } from "../api/release-catalog";
 import { errorText, readAccess, readModels, request, SetupError, type Attempt, type Model } from "./api";
 import { ModelSourceIcon } from "./ModelSourceIcon";
 import "./ModelPicker.css";
+import "./ModelAccess.css";
+import "./ModelAccessPage.css";
 
 const oauth = [
   { id: "openai-codex", name: "ChatGPT subscription" },
@@ -15,18 +17,12 @@ const oauth = [
 ];
 // The built-in marks are keyed by the Device tab each CLI uses. The other CLIs draw their extension's icon.
 const builtInMarks: Record<string, string> = { codex: "codex", "claude-code": "claude-code", opencode: "opencode", "pi-cli": "pi" };
+const cliOrder = ["codex", "claude-code", "opencode", "pi-cli", "grok", "antigravity"];
 const shortList = ["anthropic", "openai", "google", "openrouter", "zai", "opencode", "deepseek"];
 const cliRuntimePath = (id: string) => `model-access/cli-runtimes/${encodeURIComponent(id)}`;
 const attemptPath = (attempt: Attempt) => `model-access/oauth/attempts/${encodeURIComponent(attempt.handle)}`;
 
 export function ReadyMark() { return <span class="setup-ready">Ready</span>; }
-
-function AccessButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & { editing?: boolean; primary?: boolean }) {
-  const [local, button] = splitProps(props, ["editing", "primary"]);
-  return <Show when={local.editing} fallback={<button class="setup-outline" {...button} />}>
-    <Button size="sm" variant={local.primary ? "primary" : "secondary"} {...button} />
-  </Show>;
-}
 
 export function ModelAccess(props: { onContinue: (models: Model[]) => void; editing?: boolean; addKey?: boolean; onDetachedActionSettled?: () => void }) {
   const [error, setError] = createSignal("");
@@ -48,7 +44,12 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
   const [entry, setEntry] = createSignal(props.addKey === true);
   const [provider, setProvider] = createSignal("");
   const [key, setKey] = createSignal("");
+  const [keyError, setKeyError] = createSignal("");
+  const keyErrorId = createUniqueId();
   const [codes, setCodes] = createSignal<Record<string, string>>({});
+  const [subOpen, setSubOpen] = createSignal(true);
+  const [cliOpen, setCliOpen] = createSignal(false);
+  const [keyOpen, setKeyOpen] = createSignal(props.addKey === true);
   const providers = createMemo(() => [...(data()?.access.apiKeyProviders ?? [])].sort((a, b) => {
     const order = (id: string) => shortList.includes(id) ? shortList.indexOf(id) : shortList.length;
     return order(a.id) - order(b.id) || a.name.localeCompare(b.name);
@@ -65,6 +66,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
     return attempt.state === "waiting-browser" || attempt.state === "waiting-code" ? [...other, attempt] : other;
   });
   const fail = (cause: unknown) => setError(errorText(cause));
+  const setRowError = (id: string, message: string) => setRowErrors((all) => ({ ...all, [id]: message }));
   const perform = async (action: () => Promise<void>) => {
     if (busy()) return;
     setBusy(true);
@@ -76,7 +78,9 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
   };
   const finish = async (attempt: Attempt) => {
     updateAttempt(attempt);
-    if (attempt.state === "failed") setError(attempt.message ?? "Sign-in failed. Try again.");
+    if (attempt.state === "failed") {
+      setRowError(attempt.provider, attempt.message ?? "Sign-in failed. Try again.");
+    }
     if (attempt.state === "done") await reload();
   };
   let polling = false;
@@ -90,7 +94,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
           if (!disposed && !busy() && attempts().includes(current)) await finish(next);
         } catch (cause) {
           if (!disposed && !busy() && attempts().includes(current)) {
-            fail(cause);
+            setRowError(current.provider, errorText(cause));
             if (cause instanceof SetupError && cause.code === "attempt_not_found") updateAttempt({ ...current, state: "failed" });
           }
         }
@@ -108,17 +112,21 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
     catch (cause) {
       if (cause instanceof SetupError && cause.code === "warning_required") {
         confirmError(id, cause, "warning_required", "", () => signIn(id, true, replace));
-      } else confirmError(id, cause, "replacement_required", "Replace the current credential for this provider?", () => signIn(id, warningAccepted, true));
+      } else if (cause instanceof SetupError && cause.code === "replacement_required") {
+        confirmError(id, cause, "replacement_required", "Replace the current credential for this provider?", () => signIn(id, warningAccepted, true));
+      } else {
+        setRowError(id, errorText(cause));
+      }
     }
   };
   // Switching a CLI on installs its runtime extension; switching it off only hides its models.
   const [installing, setInstalling] = createSignal<string>();
   const [rowErrors, setRowErrors] = createSignal<Record<string, string>>({});
   const toggleRuntime = async (id: string, enabled: boolean) => {
-    setRowErrors((all) => ({ ...all, [id]: "" }));
+    setRowError(id, "");
     setInstalling(enabled ? id : undefined);
     try { await request(cliRuntimePath(id), "POST", { enabled }); if (!disposed) await reload(); }
-    catch (cause) { setRowErrors((all) => ({ ...all, [id]: errorText(cause) })); }
+    catch (cause) { setRowError(id, errorText(cause)); }
     finally { setInstalling(undefined); }
   };
   let keyRevision = 0;
@@ -137,30 +145,44 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
     setEntry(false);
     setKey("");
     setProvider("");
+    setKeyError("");
   };
   const saveKey = async (id: string, value: string, revision = keyRevision, replace = false): Promise<void> => {
     const current = () => !disposed && entry() && keyRevision === revision;
     if (!current()) return;
+    setKeyError("");
     try {
       await request("model-access/api-key", "POST", { provider: id, key: value, replace });
       if (current()) closeKey();
       if (!disposed) await reload();
     } catch (cause) {
       if (!current()) return;
-      if (!(cause instanceof SetupError) || cause.code !== "replacement_required") throw cause;
-      setConfirm({ row: "key", message: "Replace the current credential for this provider?", accept: () => saveKey(id, value, revision, true) });
+      if (cause instanceof SetupError && cause.code === "replacement_required") {
+        setConfirm({ row: "key", message: "Replace the current credential for this provider?", accept: () => saveKey(id, value, revision, true) });
+        return;
+      }
+      setKeyError(errorText(cause));
     }
   };
   const modelList = () => data()?.models ?? [];
   const ownedReady = (type: string, provider?: string) => modelList().some((model) => model.source === "owned" &&
     (!provider || model.provider === provider) && data()?.access.owned.some((row) => row.providerId === model.provider && row.type === type));
-  const cliRuntime = (id: string) => data()?.access.cliRuntimes.find((row) => row.id === id);
+  const cliRuntimes = () => data()?.access.cliRuntimes ?? [];
+  const cliRuntime = (id: string) => cliRuntimes().find((row) => row.id === id);
+  const pageClis = () => [...cliRuntimes()].sort((a, b) => {
+    const order = (id: string) => {
+      const index = cliOrder.indexOf(id);
+      return index === -1 ? cliOrder.length : index;
+    };
+    return order(a.id) - order(b.id);
+  });
   const ready = (id: string) => id === "key" ? ownedReady("api_key") : oauth.some((row) => row.id === id)
     ? ownedReady("oauth", id) : modelList().some((model) => model.runtime === id);
-  const rows = createMemo(() => [
-    ...(data()?.access.cliRuntimes ?? []).filter((row) => row.detected).map(({ id, name }) => ({ id, name })),
+  const dialogRows = () => [
+    ...cliRuntimes().filter((row) => row.detected).map(({ id, name }) => ({ id, name })),
     ...oauth, { id: "key", name: "API key" },
-  ]);
+  ];
+  const readyCount = (ids: string[]) => ids.filter((id) => ready(id)).length;
   // Before an install, a CLI without a built-in mark shows its catalog icon, if the catalog can be read.
   const [catalogIcons] = createResource(async () => {
     try {
@@ -169,6 +191,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
   });
   const markFor = (id: string) => builtInMarks[id] ?? `cli:${id}`;
   const imageFor = (id: string) => builtInMarks[id] ? undefined : modelList().find((model) => model.runtime === id)?.runtimeIcon ?? catalogIcons()?.get(id);
+  const sourceFor = (id: string) => id === "openai-codex" ? "chatgpt" : id === "anthropic" ? "claude" : id === "key" ? "keys" : markFor(id);
 
   const keyForm = () => <form class="setup-interaction setup-key-form" aria-label="Add an API key" onSubmit={(event) => {
     event.preventDefault();
@@ -178,108 +201,179 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
       selected={provider()} summary={providerName()} selectionLabel={providerName()}
       groups={(query) => [{ id: "providers", rows: matchingProviders(query).map((row) => ({ id: row.id, value: row.id, content: row.name })) }]}
       onQuery={changeSearch} onSelect={(value) => {
-        if (value !== provider()) invalidateKey();
+        if (value !== provider()) { invalidateKey(); setKeyError(""); }
         setProvider(value);
       }} />
-    <label>API key<input type="password" name="api-key" autocomplete="off" required value={key()} onInput={(event) => { invalidateKey(); setKey(event.currentTarget.value); }} /></label>
+    <label class="fl">API key<input type="password" name="api-key" autocomplete="off" required value={key()}
+      aria-invalid={keyError() ? "true" : undefined}
+      aria-describedby={keyError() ? `${keyErrorId}-error` : undefined}
+      onInput={(event) => { invalidateKey(); setKeyError(""); setKey(event.currentTarget.value); }} /></label>
+    <Show when={keyError()}>
+      {(message) => <p id={`${keyErrorId}-error`} class="setup-key-error" role="alert">
+        <Icon name="circle-alert" aria-hidden="true" />{message()}
+      </p>}
+    </Show>
     <div class="setup-actions">
-      <AccessButton editing={props.editing} primary type="submit" disabled={busy() || !provider()}>Save key</AccessButton>
-      <AccessButton editing={props.editing} type="button" onClick={closeKey}>Cancel</AccessButton>
+      <Button size="sm" variant="primary" type="submit" disabled={busy() || !provider()}>Save key</Button>
+      <Button size="sm" variant="secondary" type="button" onClick={closeKey}>Cancel</Button>
     </div>
   </form>;
   const confirmBox = () => <Show when={confirm()}>{(choice) => <section class="setup-interaction" role="alertdialog" aria-label="Confirm model access">
-    <p><Show when={props.editing}><Icon name="triangle-alert" aria-hidden="true" /></Show>{choice().message}</p>
+    <p><Icon name="triangle-alert" aria-hidden="true" />{choice().message}</p>
     <div class="setup-actions">
-      <AccessButton editing={props.editing} primary disabled={busy()} onClick={() => { const accept = choice().accept; setConfirm(undefined); void perform(accept); }}>Confirm</AccessButton>
-      <AccessButton editing={props.editing} onClick={() => setConfirm(undefined)}>Cancel</AccessButton>
+      <Button size="sm" variant="primary" disabled={busy()} onClick={() => { const accept = choice().accept; setConfirm(undefined); void perform(accept); }}>Confirm</Button>
+      <Button size="sm" variant="secondary" onClick={() => setConfirm(undefined)}>Cancel</Button>
     </div>
   </section>}</Show>;
-  const readFailed = () => !info.loading && !data();
-  const retry = () => void perform(async () => { await reload(); });
-  const doneDisabled = () => (props.editing ? info.loading : !modelList().length) || busy() || !!confirm();
 
-  return <>
-    <Show when={data() || !info.loading} fallback={<div class="setup-model-loading"><Loading label="Looking for models" /></div>}>
-    <div class="setup-model-rows">
-      <For each={rows()}>{(row) => {
-        const attempt = () => attempts().find((active) => active.provider === row.id);
-        const confirming = () => confirm()?.row === row.id;
-        const subBlockOpen = () => props.editing && (!!attempt() || confirming() || (row.id === "key" && entry()));
-        return <><section class="setup-model-row" aria-label={row.name} classList={{ "setup-row-ready": !props.editing && ready(row.id) }}>
-          <div class="setup-model-line">
-            <Show when={props.editing} fallback={
-              <Show when={cliRuntime(row.id)}><ModelSourceIcon source={markFor(row.id)} image={imageFor(row.id)} /></Show>
-            }>
-              <div class="model-access-tile" classList={{ "model-access-brand-tile": row.id !== "key" }}>
-                <ModelSourceIcon source={row.id === "openai-codex" ? "chatgpt" : row.id === "anthropic" ? "claude" : row.id === "key" ? "keys" : markFor(row.id)}
-                  image={cliRuntime(row.id) ? imageFor(row.id) : undefined} />
-              </div>
-            </Show>
-            <div class="setup-row-label"><Show when={props.editing} fallback={<><strong>{row.name}</strong>
-              <Show when={cliRuntime(row.id)}><span>Found on this device</span></Show>
-              <Show when={installing() === row.id}><span role="status">Installing…</span></Show>
-              <Show when={row.id === "anthropic"}><small class="setup-tag">Experimental</small></Show></>}>{
-              <><div class="setup-row-title"><strong>{row.name}</strong>
-                <Show when={row.id === "anthropic"}><small class="setup-tag">Experimental</small></Show></div>
-                <Show when={cliRuntime(row.id)}><span>Found on this device</span></Show>
-                <Show when={installing() === row.id}><span role="status">Installing…</span></Show></>
-            }</Show></div>
-            <Show when={ready(row.id) && !subBlockOpen()}><ReadyMark /></Show>
-            <Show when={cliRuntime(row.id)} fallback={
-              <Show when={row.id === "key"} fallback={
-                <Show when={!attempt() && !subBlockOpen()}><AccessButton editing={props.editing} disabled={busy() || info.loading} onClick={() => void perform(() => signIn(row.id))}>Sign in</AccessButton></Show>
-              }><Show when={!subBlockOpen()}><AccessButton editing={props.editing} disabled={busy()} onClick={() => { setEntry(true); setError(""); }}>Add a key</AccessButton></Show></Show>
-            }>{(runtime) =>
-              <Show when={props.editing} fallback={
-                <button type="button" role="switch" aria-label={row.name} aria-checked={runtime().enabled} class="setup-switch" disabled={busy()}
-                  onClick={() => void perform(() => toggleRuntime(row.id, !runtime().enabled))}><span /></button>
-              }>
-                <Switch label={row.name} checked={runtime().enabled} disabled={busy()} onChange={(enabled) => void perform(() => toggleRuntime(row.id, enabled))} />
-              </Show>
-            }</Show>
+  const subBlockOpen = (id: string) => !!attempts().find((active) => active.provider === id) || confirm()?.row === id || (id === "key" && entry());
+
+  const renderRow = (row: { id: string; name: string }) => {
+    const runtime = () => cliRuntime(row.id);
+    const attempt = () => attempts().find((active) => active.provider === row.id);
+    const confirming = () => confirm()?.row === row.id;
+    const openBlock = () => subBlockOpen(row.id);
+    return <section class="setup-model-row" aria-label={row.name}>
+      <div class="setup-model-line">
+        <div class="model-access-tile" classList={{ "model-access-brand-tile": row.id !== "key" }}>
+          <ModelSourceIcon source={sourceFor(row.id)} image={runtime() ? imageFor(row.id) : undefined} />
+        </div>
+        <div class="setup-row-label">
+          <div class="setup-row-title"><strong>{row.name}</strong>
+            <Show when={row.id === "anthropic"}><small class="setup-tag">Experimental</small></Show>
           </div>
-          <Show when={rowErrors()[row.id]}>{(message) => <p class="setup-row-note" role="alert">{message()}</p>}</Show>
-          <Show when={attempt()}>{(active) => <div class="setup-row-detail">
-            <p role="status"><Show when={props.editing}><Icon name="external-link" aria-hidden="true" /></Show>Finish the sign-in in your browser.</p>
-            <Show when={active().state === "waiting-code"}>
-              <form onSubmit={(event) => {
-                event.preventDefault();
-                void perform(async () => {
+          <Show when={runtime()}>
+            <span role={installing() === row.id ? "status" : undefined}>
+              {installing() === row.id ? "Installing…" : runtime()!.detected ? "Found on this device" : "Not found on this device"}
+            </span>
+          </Show>
+        </div>
+        <Show when={ready(row.id) && !openBlock()}><ReadyMark /></Show>
+        <Show when={runtime()} fallback={
+          <Show when={row.id === "key"} fallback={
+            <Show when={!attempt() && !openBlock()}>
+              <Button size="sm" variant="secondary" disabled={busy() || info.loading} onClick={() => {
+                setRowError(row.id, "");
+                void perform(() => signIn(row.id));
+              }}>Sign in</Button>
+            </Show>
+          }>
+            <Show when={!openBlock()}>
+              <Button size="sm" variant="secondary" disabled={busy()} onClick={() => {
+                setEntry(true);
+                setKeyOpen(true);
+                setError("");
+                setKeyError("");
+              }}>Add a key</Button>
+            </Show>
+          </Show>
+        }>
+          <Switch label={row.name} checked={runtime()!.enabled} disabled={busy()} onChange={(enabled) => void perform(() => toggleRuntime(row.id, enabled))} />
+        </Show>
+      </div>
+      <Show when={rowErrors()[row.id]}>
+        {(message) => <p class="setup-row-note" role="alert"><Icon name="circle-alert" aria-hidden="true" />{message()}</p>}
+      </Show>
+      <Show when={attempt()}>
+        {(active) => <div class="setup-row-detail">
+          <p role="status"><Icon name="external-link" aria-hidden="true" />Finish the sign-in in your browser.</p>
+          <Show when={active().state === "waiting-code"}>
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              void perform(async () => {
+                try {
                   await finish(await request<Attempt>(`${attemptPath(active())}/answer`, "POST", { code: codes()[row.id] }));
                   setCodes((values) => ({ ...values, [row.id]: "" }));
-                });
-              }}>
-                <label>Sign-in code<input autocomplete="off" value={codes()[row.id] ?? ""} onInput={(event) => setCodes((values) => ({ ...values, [row.id]: event.currentTarget.value }))} required /></label>
-                <AccessButton editing={props.editing} primary disabled={busy()} type="submit">Submit code</AccessButton>
-              </form>
-            </Show>
-            <AccessButton editing={props.editing} disabled={busy()} onClick={() => void perform(async () => {
+                  setRowError(row.id, "");
+                } catch (cause) {
+                  setRowError(row.id, errorText(cause));
+                }
+              });
+            }}>
+              <label>Sign-in code<input autocomplete="off" value={codes()[row.id] ?? ""} onInput={(event) => setCodes((values) => ({ ...values, [row.id]: event.currentTarget.value }))} required /></label>
+              <Button size="sm" variant="primary" disabled={busy()} type="submit">Submit code</Button>
+            </form>
+          </Show>
+          <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void perform(async () => {
+            try {
               await finish(await request<Attempt>(`${attemptPath(active())}/cancel`, "POST"));
               setCodes((values) => ({ ...values, [row.id]: "" }));
-            })}>Cancel</AccessButton>
-          </div>}</Show>
-          <Show when={props.editing && row.id === "key" && entry() && !confirming()}>{keyForm()}</Show>
-          <Show when={props.editing && confirming()}>{confirmBox()}</Show>
-        </section>
-          <Show when={!props.editing && row.id === "key" && entry()}>
-            {keyForm()}
-          </Show>
-        </>;
-      }}</For>
-    </div>
-    </Show>
-    <Show when={!props.editing}>{confirmBox()}</Show>
-    <Show when={props.editing} fallback={<>
-      <Show when={error()}><p role="alert">{error()}</p></Show>
-      <Show when={readFailed()}><button class="setup-outline" onClick={retry}>Retry</button></Show>
-      <button type="button" class="setup-primary" disabled={doneDisabled()} onClick={() => props.onContinue(modelList())}>Continue</button>
-    </>}>
-      <Show when={error()}>
-        <p role="alert" class="model-access-error"><Icon name="circle-alert" aria-hidden="true" />
-          <span>{error()}<Show when={readFailed()}> <button type="button" disabled={busy()} onClick={retry}>Try again</button></Show></span>
-        </p>
+              setRowError(row.id, "");
+            } catch (cause) {
+              setRowError(row.id, errorText(cause));
+            }
+          })}>Cancel</Button>
+        </div>}
       </Show>
-      <footer><Button variant="primary" size="md" disabled={doneDisabled()} onClick={() => props.onContinue(modelList())}>Done</Button></footer>
+      <Show when={row.id === "key" && entry() && (!confirming() || !props.editing)}>{keyForm()}</Show>
+      <Show when={confirming()}>{confirmBox()}</Show>
+    </section>;
+  };
+
+  const readFailed = () => !info.loading && !data();
+  const retry = () => { setError(""); void perform(async () => { await reload(); }); };
+  const doneDisabled = () => (props.editing ? info.loading : !modelList().length) || busy() || !!confirm();
+
+  const pageView = () => <div class="model-access-page">
+    <Show when={data() || !info.loading} fallback={<div class="model-access-loading"><Loading label="Looking for models" /></div>}>
+      <Show when={!readFailed()} fallback={
+        <p class="ferr" role="alert">
+          <Icon name="circle-alert" aria-hidden="true" />
+          <span>{error()}{" "}<button type="button" class="mlink" disabled={busy()} onClick={retry}>Try again</button></span>
+        </p>
+      }>
+        <div class="model-access-groups">
+          <details class="wzfold" open={subOpen()} onToggle={(event) => setSubOpen(event.currentTarget.open)}>
+            <summary>
+              <span>Use a subscription</span>
+              <Show when={readyCount(oauth.map((row) => row.id)) > 0}>
+                <span class="wzfold-s">{readyCount(oauth.map((row) => row.id))} ready</span>
+              </Show>
+              <Icon name="chevron-down" aria-hidden="true" />
+            </summary>
+            <div class="malist"><For each={oauth}>{(row) => renderRow(row)}</For></div>
+          </details>
+          <details class="wzfold" open={cliOpen()} onToggle={(event) => setCliOpen(event.currentTarget.open)}>
+            <summary>
+              <span>Use a CLI on this device</span>
+              <Show when={readyCount(pageClis().map((row) => row.id)) > 0}>
+                <span class="wzfold-s">{readyCount(pageClis().map((row) => row.id))} ready</span>
+              </Show>
+              <Icon name="chevron-down" aria-hidden="true" />
+            </summary>
+            <div class="malist"><For each={pageClis()}>{(row) => renderRow({ id: row.id, name: row.name })}</For></div>
+          </details>
+          <details class="wzfold" open={keyOpen()} onToggle={(event) => setKeyOpen(event.currentTarget.open)}>
+            <summary>
+              <span>Add an API key</span>
+              <Show when={ready("key")}><span class="wzfold-s">1 ready</span></Show>
+              <Icon name="chevron-down" aria-hidden="true" />
+            </summary>
+            <div class="malist">{renderRow({ id: "key", name: "A key from any provider" })}</div>
+          </details>
+        </div>
+        <Show when={!modelList().length}>
+          <p class="wizard-help model-access-hint">Turn on one source to continue.</p>
+        </Show>
+        <Show when={error()}>
+          <p class="ferr" role="alert"><Icon name="circle-alert" aria-hidden="true" /><span>{error()}</span></p>
+        </Show>
+      </Show>
     </Show>
-  </>;
+    <Button variant="primary" size="lg" class="wizard-cta model-access-continue" disabled={doneDisabled()} onClick={() => props.onContinue(modelList())}>Continue</Button>
+  </div>;
+
+  return <Show when={props.editing} fallback={pageView()}>
+    <Show when={data() || !info.loading} fallback={<div class="model-access-loading"><Loading label="Looking for models" /></div>}>
+      <div class="setup-model-rows">
+        <For each={dialogRows()}>{(row) => renderRow(row)}</For>
+      </div>
+    </Show>
+    <Show when={error()}>
+      <p role="alert" class="model-access-error"><Icon name="circle-alert" aria-hidden="true" />
+        <span>{error()}<Show when={readFailed()}> <button type="button" disabled={busy()} onClick={retry}>Try again</button></Show></span>
+      </p>
+    </Show>
+    <footer><Button variant="primary" size="md" disabled={doneDisabled()} onClick={() => props.onContinue(modelList())}>Done</Button></footer>
+  </Show>;
 }

@@ -4,7 +4,10 @@ import type { DesktopSetupState } from "@mage/shared/types";
 import { releaseCatalogChanged } from "../api/release-catalog";
 import { capabilities, configuredPlatformName } from "../lib/capabilities";
 import { chatRouteSession, stripBase } from "../lib/path";
+import { Button } from "../components/ui/Button";
+import { Loading } from "../components/ui/Loading";
 import { MissingItems } from "./MissingItems";
+import { WizardShell } from "./WizardShell";
 import { readModels, readSetup, saveSetup, type Model, type SetupUpdate } from "./api";
 
 const Setup = createContext<{
@@ -22,6 +25,7 @@ export function SetupGate(props: { children: JSX.Element }) {
   const navigate = useNavigate();
   const enabled = () => capabilities.desktopSetup === true && !capabilities.multiUser;
   const onSetup = () => stripBase(location.pathname) === "/setup";
+  const onChat = () => stripBase(location.pathname).startsWith("/chat/");
   const [state, { mutate, refetch }] = createResource(enabled, () => readSetup().catch(() => undefined));
   const pendingChat = () => {
     const chat = state()?.firstChat;
@@ -79,10 +83,18 @@ export function SetupGate(props: { children: JSX.Element }) {
     refresh,
     refreshModels: () => exited() ? refetchModels() : undefined,
   }}>
+    <Show when={enabled() && onSetup() && state.loading}>
+      <WizardShell>
+        <div class="wizard-gate"><Loading label="Opening setup" /></div>
+      </WizardShell>
+    </Show>
     <Show when={enabled() && !state.loading && !state()}>
-      <main class="setup-gate-error"><p role="alert">{configuredPlatformName()} could not read the setup state.</p>
-        <button onClick={() => void refetch()}>Retry</button>
-      </main>
+      <WizardShell>
+        <div class="wizard-gate">
+          <p class="wizard-gate-error" role="alert">{configuredPlatformName()} could not read the setup state.</p>
+          <Button icon="rotate-cw" onClick={() => void refetch()}>Retry</Button>
+        </div>
+      </WizardShell>
     </Show>
     <Show when={enabled() && refreshError()}>
       <div class="setup-gate-error"><p role="alert">{configuredPlatformName()} could not refresh the setup state.</p>
@@ -90,8 +102,8 @@ export function SetupGate(props: { children: JSX.Element }) {
       </div>
     </Show>
     <Show when={show()}>
-      <Show when={exited()}><MissingItems /></Show>
       {props.children}
+      <Show when={exited() && !onChat()}><MissingItems placement="page" /></Show>
     </Show>
   </Setup.Provider>;
 }

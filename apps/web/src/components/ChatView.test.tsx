@@ -4943,7 +4943,7 @@ describe("ChatView abort handling", () => {
     expect(subscribeToRealtimeMock).not.toHaveBeenCalled();
     expect(subscribeToSessionMock).not.toHaveBeenCalled();
     resolveAgent({ id: agentId, name: "Orchard", durable: true });
-    await waitFor(() => expect(queryByText(container, "Older chat, read-only")).not.toBeNull());
+    await waitFor(() => expect(queryByText(container, "Older chat · read-only")).not.toBeNull());
     expect(queryByRole(container, "heading", { name: "Tile samples" })).not.toBeNull();
     expect(queryByRole(container, "textbox")).toBeNull();
     expect(queryByRole(container, "button", { name: "Send" })).toBeNull();
@@ -4964,7 +4964,7 @@ describe("ChatView abort handling", () => {
     button.click();
     expect(fetchMock.mock.calls.filter(([url]) => url === viewer + "/continue")).toHaveLength(1);
     finishContinue(new Response(null, { status: 503 }));
-    await waitFor(() => expect(queryByRole(container, "alert")?.textContent).toContain("Could not continue"));
+    await waitFor(() => expect(queryByRole(container, "alert")?.textContent).toContain("Couldn’t continue this chat"));
     expect(queryByText(container, "Blue tiles are in stock.")).not.toBeNull();
     expect(button.disabled).toBe(false);
     expect(navigateMock).not.toHaveBeenCalled();

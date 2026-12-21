@@ -48,8 +48,11 @@ export function fetchRunDetail(agentId: string, run: string, id: string, signal:
   return readFeed<FeedDetail>(agentId, `/messages/${encodeURIComponent(id)}?${query}`, signal);
 }
 
+/** Most hits `searchFeed` asks for per agent. A search that returns this many may have been cut. */
+export const FEED_SEARCH_LIMIT = 20;
+
 export async function searchFeed(agentId: string, text: string, signal: AbortSignal) {
-  const query = new URLSearchParams({ q: text, limit: "20" });
+  const query = new URLSearchParams({ q: text, limit: String(FEED_SEARCH_LIMIT) });
   return (await readFeed<{ hits: FeedHit[] }>(agentId, `/search?${query}`, signal)).hits;
 }
 

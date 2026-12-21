@@ -31,7 +31,7 @@ export async function continueLegacyChat(agentId: string, sessionId: string, sig
 export async function fetchDurableChat(agentId: string, sessionId: string, signal: AbortSignal): Promise<LegacyChat | null> {
   const query = new URLSearchParams({ view: "full", sessionId });
   const response = await apiFetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/history?${query}`, { signal });
-  if (!response.ok) throw new Error("Could not load Durable chat.");
+  if (!response.ok) throw new Error("Could not load Natural conversation.");
   const { messages } = await response.json() as { messages?: FullHistoryMessage[] };
   return messages?.length ? { agentId, sessionId, title: "", archived: false, messages } : null;
 }

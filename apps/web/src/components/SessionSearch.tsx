@@ -1,4 +1,5 @@
 import { Icon } from "./ui/Icon";
+import { Button } from "./ui/Button";
 import {
   batch,
   createEffect,
@@ -16,10 +17,11 @@ import { stripBase } from "../lib/path";
 import { Modal } from "./ui/Modal";
 import { searchSessions } from "../api/chat";
 import { API_BASE, apiFetch } from "../api/core";
-import { searchFeed } from "../api/feed";
+import { FEED_SEARCH_LIMIT, searchFeed } from "../api/feed";
 import type { FeedHit } from "@mage/shared/types";
 import type { Agent, SessionSearchResult } from "../api/types";
 import { AgentAvatarFill } from "./AgentAvatarFill";
+import { searchTime } from "../lib/search-time";
 
 const [searchOpen, setSearchOpen] = createSignal(false);
 
@@ -70,22 +72,46 @@ function isOlderChat(item: SearchHit): boolean {
   return "sessionId" in item && item.legacy === true && !item.agentId.includes("@");
 }
 
-async function searchDurableChats(query: string, signal: AbortSignal, publish: (hits: DurableHit[]) => void) {
+/** What one Natural conversation search run reports as it goes. */
+type DurableRun = {
+  /** The agents list, read once per run. */
+  agents: (agents: Agent[]) => void;
+  /** The local agents whose search has not settled yet. */
+  pending: (ids: string[]) => void;
+  /** The agents whose search returned `FEED_SEARCH_LIMIT` hits. */
+  capped: (ids: string[]) => void;
+  hits: (hits: DurableHit[]) => void;
+};
+
+async function searchDurableChats(query: string, signal: AbortSignal, run: DurableRun) {
   const readAgents = async <T,>(suffix = ""): Promise<T> => {
     const response = await apiFetch(`${API_BASE}/agents${suffix}`, { signal });
     if (!response.ok) throw new Error("Unable to read agents");
     return response.json();
   };
   const agents = await readAgents<Agent[]>();
-  await Promise.allSettled(agents.filter(({ id, gateway }) => !gateway && !id.includes("@"))
-    .map(async ({ id }) => {
+  run.agents(agents);
+  const local = agents.filter(({ id, gateway }) => !gateway && !id.includes("@"));
+  const pending = new Set(local.map(({ id }) => id));
+  const capped = new Set<string>();
+  run.pending([...pending]);
+  await Promise.allSettled(local.map(async ({ id }) => {
+    try {
       const agent = await readAgents<Agent>(`/${encodeURIComponent(id)}`);
       if (!agent.durable || signal.aborted) return;
       const hits = await searchFeed(id, query, signal);
-      publish(hits.map((hit) => ({
+      if (hits.length === FEED_SEARCH_LIMIT) {
+        capped.add(id);
+        run.capped([...capped]);
+      }
+      run.hits(hits.map((hit) => ({
         ...hit, agentId: id, agentName: agent.name, avatar: agent.avatar,
       })));
-    }));
+    } finally {
+      pending.delete(id);
+      run.pending([...pending]);
+    }
+  }));
 }
 
 function SearchPalette(props: { onClose: () => void }) {
@@ -94,12 +120,48 @@ function SearchPalette(props: { onClose: () => void }) {
   const [query, setQuery] = createSignal("");
   const [items, setItems] = createSignal<SearchHit[]>([]);
   const [loading, setLoading] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const [error, setError] = createSignal(false);
   const [selected, setSelected] = createSignal(0);
+  const [retry, setRetry] = createSignal(0);
+  const [agents, setAgents] = createSignal<Agent[]>([]);
+  const [pending, setPending] = createSignal<string[]>([]);
+  const [capped, setCapped] = createSignal<string[]>([]);
+  let inputRef!: HTMLInputElement;
+  let touchStart: { x: number; y: number; scrolled: boolean } | undefined;
+  const touchStartAt = (event: TouchEvent & { target: Element }) => {
+    const touch = event.touches[0];
+    if (!touch) return;
+    const list = event.target.closest?.(".session-search-results");
+    touchStart = {
+      x: touch.clientX,
+      y: touch.clientY,
+      scrolled: (list?.scrollTop ?? 0) > 0,
+    };
+  };
+  const touchEnded = (event: TouchEvent & { target: Element }) => {
+    const start = touchStart;
+    touchStart = undefined;
+    const touch = event.changedTouches[0];
+    if (!start || !touch) return;
+    const down = touch.clientY - start.y;
+    const sideways = Math.abs(touch.clientX - start.x);
+    if (down < 72 || down <= sideways * 1.5 || start.scrolled) return;
+    props.onClose();
+  };
   const olderStart = createMemo(() => {
     const index = items().findIndex(isOlderChat);
     return index < 0 ? items().length : index;
   });
+  const agentName = (id: string) => agents().find((agent) => agent.id === id)?.name || id;
+  const stillSearching = () => {
+    if (!items().length || !pending().length) return "Searching…";
+    const names = pending().map(agentName);
+    return `Still searching ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)}…`;
+  };
+  const cappedName = () => {
+    const first = agents().find((agent) => capped().includes(agent.id));
+    return first && (first.name || first.id);
+  };
   let movedSelection = false;
   onMount(() => {
     const previous = document.body.style.overflow;
@@ -121,11 +183,17 @@ function SearchPalette(props: { onClose: () => void }) {
   };
   createEffect(() => {
     const value = query().trim();
-    setItems([]);
-    setSelected(0);
+    retry();
+    batch(() => {
+      setItems([]);
+      setSelected(0);
+      setAgents([]);
+      setPending([]);
+      setCapped([]);
+      setError(false);
+      setLoading(Boolean(value));
+    });
     movedSelection = false;
-    setError("");
-    setLoading(Boolean(value));
     if (!value) return;
     let current = true;
     const controller = new AbortController();
@@ -150,15 +218,20 @@ function SearchPalette(props: { onClose: () => void }) {
           sessionHits = result.items;
           publish();
         }),
-        searchDurableChats(value, controller.signal, (result) => {
-          durableHits = [...durableHits, ...result].sort((a, b) => b.timestamp - a.timestamp);
-          publish();
+        searchDurableChats(value, controller.signal, {
+          agents: (list) => current && setAgents(list),
+          pending: (ids) => current && setPending(ids),
+          capped: (ids) => current && setCapped(ids),
+          hits: (result) => {
+            durableHits = [...durableHits, ...result].sort((a, b) => b.timestamp - a.timestamp);
+            publish();
+          },
         }),
       ]).then(([legacy, durable]) => {
         if (!current) return;
         setLoading(false);
         if (!items().length && (legacy.status === "rejected" || durable.status === "rejected")) {
-          setError("Unable to search chats. Try again.");
+          setError(true);
         }
       });
     }, 200);
@@ -168,50 +241,54 @@ function SearchPalette(props: { onClose: () => void }) {
       controller.abort();
     });
   });
-  const renderOption = (item: SearchHit, index: Accessor<number>) => (
-    <button
-      class="session-search-result"
-      id={`${listId}-${index()}`}
-      type="button"
-      role="option"
-      tabIndex={-1}
-      aria-selected={selected() === index()}
-      onClick={() => open(item)}
-    >
-      <span class="session-search-avatar" aria-hidden="true">
-        <AgentAvatarFill avatar={item.avatar} agentId={item.agentId} />
-      </span>
-      <span class="session-search-copy">
-        <span class="session-search-title">
-          <Highlight
-            text={"sessionId" in item ? item.title || item.firstUserMessage || item.sessionId : item.snippet}
-            query={query()}
-          />
+  const renderOption = (item: SearchHit, index: Accessor<number>) => {
+    const time = searchTime("sessionId" in item ? item.lastActivity : item.timestamp);
+    return (
+      <button
+        class="session-search-result"
+        id={`${listId}-${index()}`}
+        type="button"
+        role="option"
+        tabIndex={-1}
+        aria-selected={selected() === index()}
+        onClick={() => open(item)}
+      >
+        <span class="session-search-avatar" aria-hidden="true">
+          <AgentAvatarFill avatar={item.avatar} agentId={item.agentId} />
         </span>
-        <span class="session-search-meta">
-          {"sessionId" in item ? item.agentId : `${item.agentName} · ${item.role === "user" ? "User" : "Assistant"}`} ·{" "}
-          <time
-            title={new Date("sessionId" in item ? item.lastActivity : item.timestamp).toLocaleString()}
-          >
-            {relativeTime("sessionId" in item ? item.lastActivity : item.timestamp)}
-          </time>
+        <span class="session-search-line">
+          <b class="session-search-title">
+            {"sessionId" in item
+              ? <Highlight text={item.title || item.firstUserMessage || item.sessionId} query={query()} />
+              : item.agentName}
+          </b>
+          <Show when={"sessionId" in item || item.role === "user"}>
+            <span class="session-search-muted">· {"sessionId" in item ? agentName(item.agentId) : "You"}</span>
+          </Show>
+          <time class="session-search-time" title={time.title}>{time.label}</time>
         </span>
-        <Show when={"sessionId" in item && item.snippet}>
+        <Show when={"sessionId" in item ? item.snippet : item.snippet}>
           {(snippet) => (
             <span class="session-search-snippet">
               <Highlight text={snippet()} query={query()} />
             </span>
           )}
         </Show>
-      </span>
-    </button>
-  );
+      </button>
+    );
+  };
   return (
-    <div class="session-search">
+    <div
+      class="session-search"
+      onTouchStart={touchStartAt}
+      onTouchEnd={touchEnded}
+      onTouchCancel={() => { touchStart = undefined; }}
+    >
       <Modal title="Search chats" titleHidden onClose={props.onClose} size="lg">
         <div class="session-search-field">
-          <Icon name="search" aria-hidden="true" />
+          <Icon name="search" size={18} aria-hidden="true" />
           <input
+            ref={inputRef}
             role="combobox"
             aria-label="Search chats"
             aria-autocomplete="list"
@@ -220,7 +297,7 @@ function SearchPalette(props: { onClose: () => void }) {
             aria-activedescendant={
               items().length ? `${listId}-${selected()}` : undefined
             }
-            placeholder="Search titles and messages in your chats"
+            placeholder="Search your chats"
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
@@ -243,17 +320,39 @@ function SearchPalette(props: { onClose: () => void }) {
               }
             }}
           />
+          <Show when={query()} fallback={<kbd class="session-search-key session-search-esc">esc</kbd>}>
+            <Button
+              variant="ghost"
+              icon="x"
+              aria-label="Clear search"
+              tabIndex={-1}
+              onClick={() => {
+                setQuery("");
+                inputRef.focus();
+              }}
+            >
+              {null}
+            </Button>
+          </Show>
         </div>
         <Show when={error()}>
-          <div class="session-search-state" role="alert">
-            {error()}
+          <div class="session-search-state session-search-error" role="alert">
+            <Icon name="circle-alert" size={16} aria-hidden="true" />
+            <span>Couldn’t search your chats.</span>
+            <Button variant="ghost" size="sm" onClick={() => setRetry((count) => count + 1)}>Try again</Button>
           </div>
         </Show>
         <Show
           when={query().trim() && !error() && (loading() || !items().length)}
         >
           <div class="session-search-state" role="status">
-            {loading() ? "Searching…" : "No matches. Try different words."}
+            <Show
+              when={loading()}
+              fallback={`No chat mentions “${query().trim()}”. Try fewer or different words.`}
+            >
+              <Icon name="loader-circle" size={12} aria-hidden="true" />
+              {stillSearching()}
+            </Show>
           </div>
         </Show>
         <Show when={items().length}>
@@ -266,11 +365,26 @@ function SearchPalette(props: { onClose: () => void }) {
             <For each={items().slice(0, olderStart())}>{renderOption}</For>
             <Show when={olderStart() < items().length}>
               <div role="group" aria-labelledby={`${listId}-older`}>
-                <h2 class="session-search-group-title" id={`${listId}-older`}>Older chats</h2>
+                <div class="session-search-group-head">
+                  <h2 class="session-search-group-title" id={`${listId}-older`}>Older chats</h2>
+                  <span>Before Natural conversations · open read-only</span>
+                </div>
                 <For each={items().slice(olderStart())}>
                   {(item, index) => renderOption(item, () => olderStart() + index())}
                 </For>
               </div>
+            </Show>
+          </div>
+          <div class="session-search-footer">
+            <span class="session-search-hint"><kbd class="session-search-key">↑</kbd><kbd class="session-search-key">↓</kbd> Move</span>
+            <span class="session-search-hint"><kbd class="session-search-key">↵</kbd> Open</span>
+            <span class="session-search-hint"><kbd class="session-search-key">esc</kbd> Close</span>
+            <Show when={cappedName()}>
+              {(name) => (
+                <span class="session-search-capped">
+                  Showing {name()}’s {FEED_SEARCH_LIMIT} latest matches. Add a word to narrow them.
+                </span>
+              )}
             </Show>
           </div>
         </Show>
@@ -280,55 +394,102 @@ function SearchPalette(props: { onClose: () => void }) {
         align-items: flex-start;
         padding: min(12vh, 96px) 16px 16px;
       }
-      .session-search .ui-modal { width: min(640px, 100%); max-height: 80dvh; }
-      .session-search .ui-modal__body { padding: 0; gap: 0; }
-      .session-search-field { display: flex; align-items: center; gap: 12px; padding: 0 16px; color: var(--ink-muted); }
-      .session-search-field input {
-        width: 100%; min-width: 0; min-height: 56px; padding: 16px 0;
-        border: none; outline: none; background: transparent; color: var(--ink);
-        font: inherit; font-size: 16px; caret-color: var(--ink);
+      .session-search .ui-modal {
+        display: flex; flex-direction: column; width: min(640px, 100%); max-height: 80dvh;
+        overflow: hidden; border: none; border-radius: 14px; background: var(--raised);
+        box-shadow: inset 0 0 0 1px var(--line), var(--elev-3);
       }
-      .session-search-field input::placeholder { color: var(--ink-muted); opacity: 1; }
-      .session-search-state { padding: 24px 16px; color: var(--ink-muted); font-size: 14px; }
-      .session-search-state[role="alert"] { color: var(--danger); }
+      .session-search .ui-modal__body { flex: 1; min-height: 0; padding: 0; gap: 0; }
+      .session-search-field { display: flex; align-items: center; gap: 12px; flex: none; height: 56px; padding: 0 12px 0 18px; color: var(--ink-faint); }
+      .session-search-field > svg { flex: none; }
+      .session-search-field input {
+        flex: 1; width: 100%; min-width: 0; padding: 0;
+        border: none; outline: none; background: transparent; color: var(--ink);
+        font: inherit; font-size: 16px; line-height: 24px; caret-color: var(--ink);
+      }
+      .session-search-field input::placeholder { color: var(--ink-faint); opacity: 1; }
+      .session-search-key {
+        display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px;
+        border-radius: var(--r-sm); background: var(--field); color: var(--ink-muted);
+        font: 500 11px/1 var(--font);
+      }
+      .session-search-esc { margin-right: 6px; }
+      .session-search .session-search-field > .ui-button {
+        justify-content: center; flex: none; width: 30px; height: 30px; padding: 0; border-radius: var(--r-md);
+      }
+      .session-search .session-search-field > .ui-button:hover:not(:disabled) { color: var(--ink); }
+      .session-search-state {
+        display: flex; align-items: center; gap: 8px; flex: none; margin: 0; padding: 14px 18px;
+        box-shadow: inset 0 1px 0 var(--line); color: var(--ink-muted); font-size: 14px; line-height: 20px;
+      }
+      .session-search-state > svg { flex: none; }
+      .session-search-error > svg { color: var(--danger); }
+      .session-search .session-search-error .ui-button {
+        height: auto; padding: 0 2px; color: var(--ink); font-size: inherit; line-height: inherit;
+        text-decoration: underline; text-decoration-color: var(--line-control); text-underline-offset: 3px;
+      }
+      .session-search .session-search-error .ui-button:hover:not(:disabled) { background: transparent; text-decoration-color: var(--ink-muted); }
       .session-search-results {
-        max-height: min(56vh, 480px); overflow-y: auto; padding: 8px;
-        border-top: 1px solid var(--line); scrollbar-width: thin;
+        flex: 0 1 auto; min-height: 0; max-height: min(56vh, 480px); overflow-y: auto; padding: 6px;
+        box-shadow: inset 0 1px 0 var(--line); scrollbar-width: thin;
         scrollbar-color: var(--ink-faint) transparent;
       }
-      .session-search-group-title { margin: 8px 12px 4px; color: var(--ink-muted); font-size: 13px; font-weight: 600; }
+      .session-search-state + .session-search-results { box-shadow: none; }
+      .session-search-group-head { display: flex; align-items: baseline; gap: 8px; padding: 14px 12px 4px; }
+      .session-search-group-title { margin: 0; color: var(--ink-muted); font-size: 12px; line-height: 16px; font-weight: 600; }
+      .session-search-group-head span { color: var(--ink-faint); font-size: 12px; line-height: 16px; }
       .session-search-result {
-        display: flex; gap: 12px; width: 100%; min-height: 64px; padding: 12px;
-        border: none; border-radius: 6px; background: transparent; color: var(--ink);
+        display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 2px 12px; width: 100%; padding: 10px 12px;
+        border: none; border-radius: var(--r-lg); background: transparent; color: var(--ink);
         font: inherit; text-align: left; cursor: pointer;
       }
-      .session-search-result:hover, .session-search-result[aria-selected="true"] { background: var(--hover); }
+      .session-search-result:hover { background: var(--hover); }
+      .session-search-result[aria-selected="true"] { background: var(--selected); }
       .session-search-result:active { background: var(--line-control); }
-      .session-search-result:focus-visible { outline: 2px solid var(--ink-muted); outline-offset: -2px; }
+      .session-search-result:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
       .session-search-avatar {
-        display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px;
-        border-radius: 8px; background: var(--canvas); color: var(--ink-muted); font-size: 16px;
+        display: grid; place-items: center; grid-row: span 2; align-self: start; width: 32px; height: 32px; margin-top: 2px;
+        border-radius: 50%; overflow: hidden; background: var(--canvas); color: var(--ink-muted); font-size: 16px;
       }
       .session-search-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
-      .session-search-copy { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-      .session-search-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
-      .session-search-meta { color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-      .session-search-snippet { color: var(--ink-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-      .session-search mark, .session-search ::selection {
-        background: color-mix(in srgb, var(--success) 25%, transparent); color: var(--ink);
+      .session-search-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; line-height: 18px; }
+      .session-search-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
+      .session-search-muted { color: var(--ink-faint); white-space: nowrap; }
+      .session-search-time {
+        margin-left: auto; padding-left: 12px; color: var(--ink-faint); font-size: 12px;
+        font-variant-numeric: tabular-nums; white-space: nowrap;
       }
-      .session-search mark { font-weight: 650; }
+      .session-search-snippet {
+        grid-column: 2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+        color: var(--ink-muted); font-size: 14px; line-height: 20px; overflow-wrap: anywhere;
+      }
+      .session-search mark {
+        padding: 0 1px; border-radius: 2px; background: var(--warning-wash); color: var(--ink); font-weight: 500;
+      }
+      .session-search-footer {
+        display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 18px;
+        box-shadow: inset 0 1px 0 var(--line); color: var(--ink-faint); font-size: 12px; line-height: 16px;
+      }
+      .session-search-hint { display: inline-flex; align-items: center; gap: 4px; }
+      .session-search-capped { margin-left: auto; }
       @media (max-width: 480px) {
-        .session-search .ui-modal-overlay { padding: 16px 8px; }
-        .session-search .ui-modal { max-height: calc(100dvh - 32px); }
-        .session-search-results { max-height: 60dvh; }
-        .session-search-field { padding: 0 12px; gap: 8px; }
+        .session-search .ui-modal-overlay { padding: 0; align-items: stretch; }
+        .session-search .ui-modal { width: 100%; max-height: none; border-radius: 0; }
+        .session-search-results { flex: 1; max-height: none; }
+        .session-search-esc, .session-search-hint { display: none; }
+        .session-search-footer:not(:has(.session-search-capped)) { display: none; }
+        .session-search-capped { margin-left: 0; }
       }
       .desktop-window .session-search .ui-modal-overlay {
         padding-top: max(min(12vh, 96px), var(--desktop-titlebar-height));
       }
       .desktop-window .session-search .ui-modal {
         max-height: min(80dvh, calc(100dvh - var(--desktop-titlebar-height) - 16px));
+      }
+      @media (max-width: 480px) {
+        .desktop-window .session-search .ui-modal-overlay { padding-top: 0; }
+        .desktop-window .session-search .ui-modal { max-height: none; }
+        .desktop-window .session-search .ui-modal__body { padding-top: var(--desktop-titlebar-height); }
       }
     `}</style>
     </div>
@@ -353,12 +514,4 @@ function Highlight(props: { text: string; query: string }) {
       {(part, index) => (index() % 2 ? <mark>{part}</mark> : part)}
     </For>
   );
-}
-
-function relativeTime(timestamp: number) {
-  const minutes = Math.floor(Math.max(0, Date.now() - timestamp) / 60000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
-  return `${Math.floor(minutes / 1440)}d`;
 }

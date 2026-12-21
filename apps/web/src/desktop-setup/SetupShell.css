@@ -204,4 +204,5 @@
   .wizard-fields .ui-field--access .ui-field__input { font-size: 16px; height: 44px; }
   .wizard-form .ui-field--access .ui-field__input { height: 44px; }
   .ui-access--wizard .ui-button--primary.wizard-cta { height: 44px; font-size: 15px; }
+  .ui-access--wizard .ui-button { height: 44px; }
 }

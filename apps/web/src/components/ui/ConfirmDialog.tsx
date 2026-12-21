@@ -1,4 +1,5 @@
 import { Button } from "./Button";
+import { Icon } from "./Icon";
 import "./DialogSheet.css";
 import { createSignal, createEffect, onCleanup, Show, createUniqueId, type JSX } from "solid-js";
 
@@ -20,6 +21,10 @@ type ConfirmDialogProps = {
   class?: string;
   /** The overhaul look: raised panel, 17 px title, 32 px buttons, and a bottom sheet on a phone. */
   sheet?: boolean;
+  /** Shows a close icon button in the header. */
+  closeButton?: boolean;
+  /** Accessible name of the close button. */
+  closeLabel?: string;
 };
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
@@ -115,7 +120,20 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         aria-labelledby={titleId}
         aria-describedby={props.descriptionId ?? (props.description ? descId : undefined)}
       >
-        <h3 id={titleId}>{props.title}</h3>
+        <div class="ui-confirm-header">
+          <h3 id={titleId}>{props.title}</h3>
+          <Show when={props.closeButton}>
+            <button
+              type="button"
+              class="ui-confirm-close"
+              aria-label={props.closeLabel ?? "Close"}
+              disabled={confirming()}
+              onClick={props.onCancel}
+            >
+              <Icon name="x" aria-hidden="true" />
+            </button>
+          </Show>
+        </div>
         <Show when={props.description}><p id={descId}>{props.description}</p></Show>
         {props.children}
         <Show when={props.error}>
@@ -175,6 +193,41 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           font-size: 13px;
           line-height: 1.55;
           color: var(--ink-muted);
+        }
+
+        .ui-confirm-header {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+
+        .ui-confirm-header h3 {
+          flex: 1;
+          min-width: 0;
+        }
+
+        .ui-confirm-close {
+          display: inline-grid;
+          flex: none;
+          place-items: center;
+          width: 30px;
+          height: 30px;
+          padding: 0;
+          border: 0;
+          border-radius: var(--r-md);
+          background: transparent;
+          color: var(--ink-muted);
+          cursor: pointer;
+        }
+
+        .ui-confirm-close:hover:not(:disabled) {
+          background: var(--hover);
+          color: var(--ink);
+        }
+
+        .ui-confirm-close .lucide {
+          width: 16px;
+          height: 16px;
         }
 
         .ui-confirm-error {

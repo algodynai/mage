@@ -332,6 +332,7 @@ describe("Skills", () => {
     getByRole(root, "menuitem", { name: "Transfer…" }).click();
     const dialog = within(await vi.waitFor(() => { const node = document.body.querySelector<HTMLElement>('[role="alertdialog"]'); expect(node).toBeTruthy(); return node!; }));
     expect(dialog.getByRole("heading").textContent).toBe("Transfer brand-voice");
+    expect(dialog.getByRole("button", { name: "Close" })).toBeTruthy();
     expect(dialog.getByText("Give brand-voice to another user. The new owner can edit, share and delete it. The current owner loses access unless it is shared with them.")).toBeTruthy();
     expect(dialog.getByText("New owner")).toBeTruthy();
     dialog.getByRole("button", { name: "Transfer" }).click();

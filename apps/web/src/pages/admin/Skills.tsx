@@ -98,7 +98,7 @@ function AdminSkillsView(props: { gateway?: GatewayName; requester: Accessor<Req
           onMakeDefault={(row) => { setError(""); setMakingDefault(row); }}
           onSystem={multiUser() ? (row, next) => void run(async () => { await setSkillSystem(row.id, next, gateway); }) : undefined} />
       </div>}</Show>
-      <Show when={transferring()}>{(row) => <ConfirmDialog sheet title={`Transfer ${row().name}`}
+      <Show when={transferring()}>{(row) => <ConfirmDialog sheet closeButton title={`Transfer ${row().name}`}
         description={`Give ${row().name} to another user. The new owner can edit, share and delete it. The current owner loses access unless it is shared with them.`}
         confirmLabel="Transfer" error={error()} disabled={busy() || unknown()}
         onCancel={() => setTransferring(undefined)}

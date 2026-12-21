@@ -68,6 +68,24 @@ describe("ConfirmDialog", () => {
 
 
 
+  it("shows a header Close button only when closeButton is set and calls onCancel", async () => {
+    const onCancel = vi.fn();
+    const base = { title: "Confirm", description: "Are you sure?", confirmLabel: "Yes", onConfirm: vi.fn(), onCancel };
+
+    dispose = render(() => <ConfirmDialog {...base} />, root);
+    await tick();
+    expect(document.querySelector('button[aria-label="Close"]')).toBeNull();
+    dispose();
+
+    dispose = render(() => <ConfirmDialog {...base} closeButton />, root);
+    await tick();
+    const close = document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+    expect(close).toBeTruthy();
+    close.click();
+    await tick();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
   it("restores focus to previously focused element on close", async () => {
     const outsideButton = document.createElement("button");
     outsideButton.id = "outside";

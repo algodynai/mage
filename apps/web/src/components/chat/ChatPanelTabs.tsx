@@ -7,8 +7,10 @@ import { CapturedArtifactTab } from "./CapturedArtifactTab";
 import { getFileIcon } from "../../lib/attachments";
 import type { AppViews } from "./appViews";
 import { McpAppView } from "./McpAppView";
-import { CapturedFrameView, FrameView } from "./FrameView";
+import { CapturedFrameView, FrameView, hasDashboardControls, type FrameViewProps } from "./FrameView";
 import { isExtensionFrameView } from "./chat-history";
+import type { AgentDashboards } from "./agent-dashboards";
+import { DashboardTabHeader } from "./DashboardTabHeader";
 
 const HOME_KEY = "panel-home";
 
@@ -18,6 +20,7 @@ export function ChatPanelTabs(props: {
   agentName?: string;
   onShowInChat?: (item: AgentArtifact) => void;
   home?: PanelDefinition;
+  phone?: boolean;
   homeSelected?: boolean;
   onSelectHome?: (selected: boolean) => void;
   onCloseHome?: () => void;
@@ -25,6 +28,8 @@ export function ChatPanelTabs(props: {
   gatewayPending?: boolean;
   sessionId: string | null | undefined;
   onUserMessage: (key: string, text: string) => Promise<void>;
+  /** The agent's dashboards. With them, a dashboard tab gets a header with its meta and tools. */
+  dashboards?: AgentDashboards;
 }) {
   const id = createUniqueId();
   const tabId = (key: string) => `${id}-tab-${encodeURIComponent(key)}`;
@@ -56,13 +61,20 @@ export function ChatPanelTabs(props: {
   }, [], { equals: (a, b) => a.length === b.length && a.every((key, index) => key === b[index]) });
   const keys = createMemo(() => props.appViews.tabs().map((item) => item.key));
   const { activeKey, activate } = props.appViews;
-  const strip = () => !!props.home && keys().length > 0 || keys().length > 1 || keys().some(captured);
+  const phoneDashboard = () => props.phone && !props.home && props.dashboards && keys().length === 1 && dashboard(keys()[0]);
+  const strip = () => !!props.home && keys().length > 0 || keys().length > 1 || keys().some(captured) || !!phoneDashboard();
   const showingHome = () => !!props.home && (props.homeSelected || !keys().length);
   const selected = (key: string) => !showingHome() && activeKey() === key;
   function select(key: string) {
     props.onSelectHome?.(key === HOME_KEY);
     if (key !== HOME_KEY) activate(key);
   }
+  const dashboardHeader = (key: string, gateway: string | undefined): FrameViewProps["renderHeader"] => {
+    const dashboards = props.dashboards;
+    if (!dashboards) return undefined;
+    return (controls) => hasDashboardControls(controls) && <DashboardTabHeader controls={controls} dashboards={dashboards} gateway={gateway}
+      onCollapse={strip() ? undefined : () => close(key)} />;
+  };
   const closeHome = () => <button type="button" class="chat-toolbar-button artifact-close-panel" aria-label="Close panel" onClick={props.onCloseHome}>
     <Icon name="x" aria-hidden="true" />
   </button>;
@@ -107,7 +119,7 @@ export function ChatPanelTabs(props: {
     <Show when={strip()} fallback={
       <Show when={props.home}>{(home) => <header class="panel-surface-header"><h2>{home().title()}</h2>{closeHome()}</header>}</Show>
     }>
-      <div class="chat-panel-tab-bar" classList={{ "chat-panel-tab-bar-home": !!props.home }}>
+      <div class="chat-panel-tab-bar" classList={{ "chat-panel-tab-bar-home": !!props.home || !!phoneDashboard() }}>
       <div class="chat-panel-tabs" role="tablist" aria-label="Side panel views" onDrop={drop} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropIndex(undefined); }}>
         <Show when={props.home}>{(home) => <div class="chat-panel-tab chat-panel-home-tab" role="presentation">
           <button type="button" role="tab" id={tabId(HOME_KEY)} aria-controls={panelId(HOME_KEY)}
@@ -122,7 +134,7 @@ export function ChatPanelTabs(props: {
             onDragEnd={endDrag}
             onDragOver={(event) => { if (!dragged()) return; event.preventDefault(); event.dataTransfer!.dropEffect = "move"; const rect = event.currentTarget.getBoundingClientRect(); setDropIndex(keys().indexOf(key) + (event.clientX >= rect.left + rect.width / 2 ? 1 : 0)); }}>
             <Show when={captured(key)} fallback={
-            <Show when={file(key)} fallback={<Icon name={dashboard(key) ? "columns-2" : "app-window"} aria-hidden="true" />}>
+            <Show when={file(key)} fallback={<Icon name={dashboard(key) ? "layout-dashboard" : "app-window"} aria-hidden="true" />}>
               <span class="file-icon" aria-hidden="true">{getFileIcon(file(key)!.mimeType)}</span>
             </Show>}>{(item) => <Icon name={artifactIcon(item())} aria-hidden="true" />}</Show>
             <span class="chat-panel-tab-title">{title(key)}</span>
@@ -131,6 +143,9 @@ export function ChatPanelTabs(props: {
         </div>}</For>
       </div>
       <Show when={props.home}>{closeHome()}</Show>
+      <Show when={phoneDashboard()}>
+        <button type="button" class="chat-toolbar-button artifact-close-panel" aria-label="Close panel" onClick={() => close(keys()[0])}><Icon name="x" aria-hidden="true" /></button>
+      </Show>
       </div>
     </Show>
     {/* A stable parent: the tablist appearing beside loose panels made Solid re-insert (and reload) the first panel. */}
@@ -154,10 +169,12 @@ export function ChatPanelTabs(props: {
           <Show when={dashboard(key) || extensionFrame(key)} fallback={
             <McpAppView agentId={props.agentId} sessionId={props.sessionId!} viewKey={key} callId={() => view(key)!.latest.id} startCallId={props.appViews.shownCallOf(key)} text={view(key)?.latest.text ?? ""} mode="panel" fileOf={props.appViews.fileOf} onShown={(callId) => props.appViews.reportShown(key, callId)} onDisplayMode={(mode) => { if (mode === "inline") close(key); }} onUserMessage={(text) => props.onUserMessage(key, text)} />
           }>
-            <CapturedFrameView kind={extensionFrame(key) ? "extension" : "dashboard"} agentId={props.agentId} gateway={props.gateway} query={props.appViews.queryOf(key)} gatewayPending={props.gatewayPending} sessionId={props.sessionId!} callId={() => view(key)!.latest.id} startCallId={props.appViews.shownCallOf(key)} mode="panel" onCollapse={() => close(key)} onShown={(callId) => props.appViews.reportShown(key, callId)} />
+            <CapturedFrameView kind={extensionFrame(key) ? "extension" : "dashboard"} agentId={props.agentId} gateway={props.gateway} query={props.appViews.queryOf(key)} gatewayPending={props.gatewayPending} sessionId={props.sessionId!} callId={() => view(key)!.latest.id} startCallId={props.appViews.shownCallOf(key)} mode="panel" onCollapse={() => close(key)} onShown={(callId) => props.appViews.reportShown(key, callId)}
+              renderHeader={extensionFrame(key) ? undefined : dashboardHeader(key, props.gateway)} />
           </Show>
           </Show>
-        }>{(target) => <FrameView target={target()} mode="panel" onCollapse={() => close(key)} />}</Show>}>
+        }>{(target) => <FrameView target={target()} mode="panel" onCollapse={() => close(key)}
+          renderHeader={target().kind === "dashboard" ? dashboardHeader(key, target().gateway) : undefined} />}</Show>}>
           {(item) => <CapturedArtifactTab item={item} viewKey={key} agentId={props.agentId} agentName={props.agentName ?? "the agent"}
             currentSession={props.sessionId} fileOf={() => props.appViews.fileOf(item.toolCallId, key)} onShowInChat={() => props.onShowInChat?.(item)} onUserMessage={(text) => props.onUserMessage(key, text)} />}
         </Show>

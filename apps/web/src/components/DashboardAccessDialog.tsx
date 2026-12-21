@@ -32,6 +32,8 @@ export function DashboardAccessDialog(props: {
    */
   reload?: () => Promise<DashboardShare[]>;
   platformReadOnly?: boolean;
+  /** Keeps the dialog centered on a phone, where it otherwise sits as a bottom sheet. */
+  centered?: boolean;
   /** Keep Save available before any edit, as the batch 3a skill Share dialog shows it. A click with no changes closes without writing. */
   keepSaveEnabled?: boolean;
   modeLabels?: Record<Mode, string>;
@@ -111,7 +113,7 @@ export function DashboardAccessDialog(props: {
   let generalAccess!: HTMLDivElement;
 
   return (
-    <Modal title={`Share “${props.dashboard.title}”`} class="room-dialog share-dialog" closeButton onClose={props.onClose} dismissible={!busy()} error={error()}
+    <Modal title={`Share “${props.dashboard.title}”`} class={props.centered ? "room-dialog share-dialog share-dialog--centered" : "room-dialog share-dialog"} closeButton onClose={props.onClose} dismissible={!busy()} error={error()}
       footer={<><Button variant="secondary" disabled={busy()} onClick={props.onClose}>Cancel</Button><Button variant="primary" disabled={busy() || unknown() || (!props.keepSaveEnabled && !changed()) || recipients.loading || !!recipients.error} onClick={() => void save()}>{busy() ? "Saving…" : "Save"}</Button></>}>
       <Show when={recipients.error}><p role="alert">Unable to load users.</p></Show>
       <Show when={unknown()}><p role="alert">The shares could not be read after the error, and the change may have happened. <Button variant="secondary" disabled={busy()} onClick={() => void retryRead()}>Read shares</Button></p></Show>

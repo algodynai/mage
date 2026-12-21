@@ -24,9 +24,11 @@ import { ContextUsageRing } from "./chat/ContextUsageRing";
 import { durableModeVersion, getDurableMode, useDurableMode } from "../api/durable-mode";
 import { saveAgentFocus } from "../api/agent-focus";
 import { dropMemoryTopic, fetchMemory, sendThreadMessage } from "../api/durable";
-import { AgentGatewayUnavailableError, fetchAgentDashboards } from "../api/agents";
+import { AgentGatewayUnavailableError, fetchAgentDashboards, type AgentDashboard } from "../api/agents";
 import type { AgentArtifact } from "../api/artifacts";
-import { ArtifactsPanel } from "./chat/ArtifactsPanel";
+import { ArtifactsHome, type ArtifactsView } from "./chat/ArtifactsHome";
+import { createAgentDashboards } from "./chat/agent-dashboards";
+import { DashboardDialogs } from "./chat/DashboardDialogs";
 import { artifactChatHref } from "./chat/artifactChatHref";
 import { createArtifactList } from "./chat/artifactList";
 import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
@@ -366,6 +368,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     style={{ "--memory-fill": `${memoryUse() * 100}%` }} />;
   const [artifactQuery, setArtifactQuery] = createSignal("");
   const [artifactsHomeSelected, setArtifactsHomeSelected] = createSignal(true);
+  const [artifactsView, setArtifactsView] = createSignal<ArtifactsView>("files");
   const artifactList = createArtifactList(() => ({ agentId: params.agentId, gateway: agent()?.gateway }), artifactQuery);
   createEffect(on(() => params.agentId, () => setArtifactQuery(""), { defer: true }));
 
@@ -379,9 +382,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     onOpen: () => {
       setArtifactsHomeSelected(true);
       void artifactList.refresh();
+      if (artifactsView() === "dashboards") void dashboards.refresh();
     },
-    content: () => <ArtifactsPanel agentName={agentName()} query={artifactQuery()} setQuery={setArtifactQuery}
-      list={artifactList} onOpen={openCapturedArtifact} onShowInChat={showArtifactInChat} />,
+    content: () => <ArtifactsHome agentName={agentName()} view={artifactsView()} setView={setArtifactsView}
+      files={{ query: artifactQuery(), setQuery: setArtifactQuery, list: artifactList, onOpen: openCapturedArtifact, onShowInChat: showArtifactInChat }}
+      dashboards={dashboards} onOpenDashboard={openDashboard} />,
   };
   const memoryPanel: PanelDefinition = {
     id: "memory",
@@ -401,6 +406,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const extensionsGateway = createMemo(() => extensionsAgent()?.gateway);
   const extensionsRequester = useRequester(extensionsGateway);
   const extensions = createAgentExtensions(createMemo(() => extensionsAgent()?.id), extensionsGateway, extensionsRequester);
+  const dashboards = createAgentDashboards({
+    agent: () => { const found = extensionsAgent(); return found && { id: found.id, gateway: found.gateway }; },
+    requester: extensionsRequester,
+    shown: () => shell() && panels.isOpen("artifacts") && artifactsView() === "dashboards",
+  });
   const extensionsPanel: PanelDefinition = {
     id: "extensions",
     label: "Extensions",
@@ -1578,6 +1588,16 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     if (isPhone()) panels.close(open);
     else open();
   }
+  function openDashboard(row: AgentDashboard) {
+    const gateway = dashboards.gateway();
+    const open = () => {
+      appViews.openFrame({ kind: "dashboard", id: row.id, title: row.title, ...(gateway ? { gateway } : {}) });
+      setArtifactsHomeSelected(false);
+      queueMicrotask(() => chatViewRef?.querySelector<HTMLElement>('.chat-artifact-layer [role="tab"][aria-selected="true"]')?.focus());
+    };
+    if (isPhone()) panels.close(open);
+    else open();
+  }
   function showArtifactInChat(item: AgentArtifact) {
     panels.close(() => {
       if (threads.draftActive()) threads.select();
@@ -1919,7 +1939,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <div class="chat-artifact-layer" hidden={viewsCovered()}>
             <ChatPanelTabs appViews={appViews} agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading}
               sessionId={session.appSessionId()} onUserMessage={handleViewMessage}
-              agentName={agentName()} onShowInChat={showArtifactInChat} home={homePanel()}
+              agentName={agentName()} onShowInChat={showArtifactInChat} home={homePanel()} phone={isPhone()} dashboards={shell() ? dashboards : undefined}
               homeSelected={artifactsHomeSelected()} onSelectHome={setArtifactsHomeSelected} onCloseHome={panels.closeFromSurface} />
           </div>
           <Show when={log()} keyed fallback={<Show when={!homePanel()}><PanelSurface host={panels} phone={isPhone()} /></Show>}>
@@ -1940,6 +1960,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       </PageToolbar>
       {body()}
       <panels.Dialog />
+      <DashboardDialogs state={dashboards} />
     </DashboardAnnotationsContext.Provider>
   );
 }

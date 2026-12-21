@@ -178,3 +178,5 @@
   .chat-panel-tab-bar-home .chat-panel-tab:not(:hover, :focus-within, :has([aria-selected="true"])) .chat-panel-tab-close { opacity: 0; }
 }
 .artifact-close-panel { width: 30px; height: 30px; }
+/* A dashboard under the toolbar fills the rest of the panel, with no frame of its own. */
+.artifact-toolbar + .frame-view { border: 0; border-radius: 0; }

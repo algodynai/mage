@@ -625,3 +625,35 @@ it("keeps Run now disabled until the newest overlapping list refresh is applied"
   await waitFor(() => expect(firstPlay.getAttribute("aria-busy")).toBe("false"));
   expect(firstPlay.disabled).toBe(true);
 });
+
+const foreignJob = { id: "vat", name: "VAT reminder", schedule: { cron: "0 9 1 * *" }, payload: {}, credentialMode: "owner", ownerUserId: "bob", ownerDisplayName: "Bob", enabled: true };
+const admin = (): Requester => ({ ...local, multiUser: true, isSuperadmin: true, isStaff: true, user: { id: "alice", role: "superadmin" } });
+
+it("lets a superadmin reveal other users' private jobs with the eye, even when no job is visible", async () => {
+  localStorage.removeItem("mage:show-private-items");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([foreignJob])));
+  const panel = mount(admin);
+  const eye = await panel.findByRole("button", { name: "Show other users’ private items" });
+  expect(eye.getAttribute("aria-pressed")).toBe("false");
+  expect(panel.queryByText("VAT reminder")).toBeNull();
+  await panel.findByText(/No scheduled jobs yet/);
+  fireEvent.click(eye);
+  expect(eye.getAttribute("aria-pressed")).toBe("true");
+  expect(panel.getByText("1 job")).toBeTruthy();
+  expect(panel.getByText("VAT reminder")).toBeTruthy();
+  expect(panel.getByText("Owned by Bob")).toBeTruthy();
+  expect(panel.queryByRole("button", { name: "Run VAT reminder now" })).toBeNull();
+  // The eye sits before New job.
+  const order = [...panel.getByText("1 job").parentElement!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent);
+  expect(order).toEqual(["Show other users’ private items", "New job"]);
+  fireEvent.click(eye);
+  await waitFor(() => expect(panel.queryByText("VAT reminder")).toBeNull());
+  localStorage.removeItem("mage:show-private-items");
+});
+
+it("gives a member no eye", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([job])));
+  const panel = mount(() => ({ ...local, multiUser: true, user: { id: "alice", role: "member" } }));
+  await panel.findByText("Bank sync");
+  expect(panel.queryByRole("button", { name: "Show other users’ private items" })).toBeNull();
+});

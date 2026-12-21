@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findByTitle, getByRole, getByTitle, queryAllByRole, queryByRole, queryByTitle } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import { CapturedFrameView, FrameView } from "./FrameView";
+import { CapturedFrameView, FrameView, hasDashboardControls } from "./FrameView";
 import { createDashboardAnnotations, DashboardAnnotationsContext } from "./dashboardAnnotations";
 
 let container: HTMLDivElement;
@@ -51,6 +51,24 @@ describe("dashboard frame", () => {
     getByRole(container, "button", { name: "Expand" }).click();
     getByRole(container, "button", { name: "Collapse" }).click();
     expect(getByRole(container, "button", { name: "Expand" })).toBeTruthy();
+  });
+});
+
+describe("dashboard with a custom header", () => {
+  it("keeps the page when only the title changes, and reloads it for a new revision of the same dashboard", () => {
+    const [current, setCurrent] = createSignal<{ kind: "dashboard"; id: string; title: string; revision?: string }>({ ...target, revision: "call-1" });
+    const assign = vi.spyOn(HTMLIFrameElement.prototype, "src", "set");
+    dispose = render(() => <FrameView target={current()} mode="panel" renderHeader={() => <p>header</p>} />, container);
+    assign.mockClear();
+    setCurrent({ ...current(), title: "Garden overview, renamed" });
+    expect(assign).not.toHaveBeenCalled();
+    setCurrent({ ...current(), revision: "call-2" });
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledWith("/d/garden");
+  });
+  it("hands the header its controls", () => {
+    dispose = render(() => <FrameView target={target} mode="panel" renderHeader={(controls) => hasDashboardControls(controls) ? <p>{controls.id()} {controls.openHref()}</p> : null} />, container);
+    expect(container.textContent).toContain("garden /d/garden");
   });
 });
 

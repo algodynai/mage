@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getByRole, getByText, queryAllByRole, queryAllByText, queryByLabelText, queryByRole, queryByText, queryByTitle, within } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getByRole, getByText, getByTitle, queryAllByRole, queryAllByText, queryByLabelText, queryByRole, queryByText, queryByTitle, within } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { delegateEvents, render } from "solid-js/web";
 import { ChatView } from "./ChatView";
@@ -3617,6 +3617,83 @@ describe("ChatView abort handling", () => {
       }
     },
   );
+
+  it.each([
+    { agentId: "cedar", gateway: undefined, listPath: "/api/agents/cedar/dashboards", phone: false },
+    { agentId: "cedar@desk", gateway: "desk", listPath: "/api/relay/gateways/desk/api/agents/cedar%40desk/dashboards", phone: false },
+    { agentId: "cedar", gateway: undefined, listPath: "/api/agents/cedar/dashboards", phone: true },
+  ])("opens a dashboard of the Artifacts panel for $agentId as a tab (phone=$phone)", async ({ agentId, gateway, listPath, phone }) => {
+    if (phone) {
+      vi.stubGlobal("matchMedia", (query: string) => Object.assign(new EventTarget(), { matches: query === "(max-width: 768px)" }));
+    }
+    const account = { multiUser: true, user: { id: `dash-${agentId}-${phone}` } };
+    setCapabilitiesForTests(account);
+    fetchCapabilitiesMock.mockResolvedValue({ version: 2, extensions: {}, agents: [agentId], ...account });
+    routeState.agentId = agentId;
+    fetchAgentMock.mockResolvedValue({ id: agentId, name: "Cedar", durable: true, gateway });
+    fetchFullHistoryMock.mockResolvedValue({ messages: [], sessionId: "durable-main" });
+    const row = {
+      id: "a".repeat(32), agentId, agentName: "Cedar", title: "Spending by month", slug: "spending", link: `/d/${"a".repeat(32)}`, chatHref: null,
+      params: [], linksTo: [], updatedAt: new Date(2026, 11, 17, 16, 10).toISOString(), publishedAt: null, legacy: false, isOwner: true,
+      shared: false, ownerName: null, mode: "write", shares: [],
+    };
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const path = String(input);
+      calls.push(path);
+      if (path === listPath) return Response.json([row]);
+      if (gateway && path.endsWith("/api/capabilities")) return Response.json({ version: 2, extensions: {}, agents: [agentId], ...account });
+      if (path.includes("/api/artifacts?")) return Response.json({ items: [], total: 0, agentTotal: 0, nextCursor: null });
+      if (path.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
+      if (path.includes("/feed?")) return Response.json(feedWindow([feedMessage(1)]));
+      if (path.endsWith("/extensions")) return Response.json({ extensions: [] });
+      if (path.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [], system: { extensions: [], mcp: [] } });
+      if (path.endsWith("/memory")) return Response.json({ topics: [], plan: { goals: [], nextSteps: [], updatedAt: null }, gauge: { inputTokens: 0, ceilingTokens: null } });
+      if (path.endsWith("/threads")) return Response.json([]);
+      if (path.endsWith("/relay/device-links")) return Response.json([{ name: "desk", connected: true }]);
+      if (path.includes("/relay/device-settings?")) return Response.json({ workspaceFolder: null, full: false, mode: "ask" });
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { container, dispose } = renderView();
+    try {
+      await waitFor(() => expect(queryByText(container, "Orchard request 1")).not.toBeNull());
+      if (phone) {
+        (await within(container).findByRole("button", { name: /^Agent tools/ })).click();
+        getByRole(container, "tab", { name: "Artifacts" }).click();
+      } else {
+        getByRole(container, "button", { name: "Artifacts" }).click();
+      }
+      expect(calls).not.toContain(listPath);
+      getByRole(container, "tab", { name: "Dashboards" }).click();
+      (await within(container).findByRole("button", { name: "Open Spending by month" })).click();
+      if (phone) {
+        // The host closes the panel first, and there is no strip with an Artifacts home tab.
+        await within(container).findByRole("tabpanel", { name: "Spending by month" });
+        expect(queryByRole(container, "tab", { name: "Artifacts" })).toBeNull();
+        expect(queryByRole(container, "region", { name: "Artifacts" })).toBeNull();
+      } else {
+        const tab = await within(container).findByRole("tab", { name: "Spending by month", selected: true });
+        expect(getByRole(container, "button", { name: "Artifacts" }).getAttribute("aria-pressed")).toBe("true");
+        await waitFor(() => expect(document.activeElement).toBe(tab));
+        expect(tab.querySelector(".lucide-layout-dashboard")).not.toBeNull();
+      }
+      await waitFor(() => expect(container.querySelector(".artifact-toolbar-meta")?.textContent).toBe("Owned by you · Private · Updated Dec 17, 4:10 PM"));
+      if (gateway) {
+        await waitFor(() => expect(fetchMock.mock.calls.some(([path, init]) => String(path) === "/api/relay/dashboard-views" && JSON.parse(String((init as RequestInit).body)).gateway === gateway)).toBe(true));
+      } else {
+        expect(getByTitle(container, "Spending by month dashboard").getAttribute("src")).toBe(`/d/${"a".repeat(32)}`);
+      }
+      // Opening it again selects the same tab.
+      if (!phone) {
+        getByRole(container, "tab", { name: "Artifacts" }).click();
+        getByRole(container, "button", { name: "Open Spending by month" }).click();
+        expect(getAllByRole(container, "tab", { name: "Spending by month" })).toHaveLength(1);
+      }
+    } finally {
+      dispose();
+    }
+  });
 
   it("can send and stop in linked Main when the device flag arrives during classic history", async () => {
     const agentId = "cedar@desk";

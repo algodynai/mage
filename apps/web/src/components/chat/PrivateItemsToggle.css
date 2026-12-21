@@ -1,0 +1,17 @@
+.private-items-toggle {
+  display: inline-grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.private-items-toggle:hover { background: var(--hover); color: var(--ink); }
+.private-items-toggle[aria-pressed="true"] { background: var(--selected); color: var(--ink); }
+.private-items-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.private-items-toggle svg { width: 16px; height: 16px; }

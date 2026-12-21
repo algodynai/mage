@@ -6,7 +6,7 @@ import { withBase } from "../../lib/path";
 import { cleanDashboardQuery, remoteDashboardChatPath, remoteDashboardPath } from "../../lib/remote-dashboard";
 import { DashboardAnnotationsContext, type DashboardAnnotations, type DashboardFrameAnnotation } from "./dashboardAnnotations";
 import frameViewStyles from "./FrameView.css?inline";
-import type { FrameViewProps } from "./FrameView";
+import type { DashboardControls, FrameViewProps } from "./FrameView";
 import type { DashboardFrame } from "./appViews";
 import { createRemoteDashboardHost, hostErrorText } from "./remoteDashboardHost";
 
@@ -57,14 +57,27 @@ export function RemoteFrameView(props: FrameViewProps & { target: DashboardFrame
     try {
       await navigator.clipboard.writeText(`${window.location.origin}${publicPath()}`);
       setCopyResult("Link copied");
+      return true;
     } catch {
       setCopyResult("Could not copy the link");
+      return false;
     }
+  };
+
+  const controls: DashboardControls = {
+    checkedChatHref: chatPath,
+    loading: host.busy,
+    error: host.error,
+    reload: host.reload,
+    id: () => current().id,
+    openHref: publicPath,
+    copy,
+    annotation: annotate,
   };
 
   return (
     <>
-      {props.renderHeader?.({ checkedChatHref: chatPath, loading: host.busy, error: host.error, reload: host.reload })}
+      {props.renderHeader?.(controls)}
       <section class="frame-view" hidden={props.stage && !!host.error()} classList={{ "frame-view-panel": props.mode === "panel", "frame-view-stage": props.stage }}>
         <Show when={!props.renderHeader}>
           <header class="frame-view-header">

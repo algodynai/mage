@@ -281,5 +281,6 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
   };
   return { jobs, runs, outcome, monitoring, agentId, actions, attention, nextHint, refresh, noteJobEvent,
     canCreate, canRun, isRunning, runNow, starting, runNotice, create, creating, identity, dirty, setDirty,
+    isSuperadmin: () => requester().isSuperadmin,
     loading: () => !!agentId() && (!identity() || (loaded.loading && !current())), error: () => current()?.error };
 }

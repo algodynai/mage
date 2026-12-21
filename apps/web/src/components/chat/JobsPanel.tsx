@@ -9,6 +9,7 @@ import { Switch } from "../ui/Switch";
 import { formatNextRun, formatRunStart, runStatuses, type createAgentJobs } from "./agent-jobs";
 import { Button } from "../ui/Button";
 import { NewJobForm } from "./NewJobForm";
+import { PrivateItemsToggle } from "./PrivateItemsToggle";
 import "./JobsPanel.css";
 
 export function JobsPanel(props: { agentName: string; state: ReturnType<typeof createAgentJobs> }) {
@@ -45,14 +46,19 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
     <Show when={props.state.error()}>{(error) => <div role="alert">
       <p>{error()}</p><Button variant="secondary" onClick={props.state.refresh}>Try again</Button>
     </div>}</Show>
-    <Show when={props.state.canCreate() || props.state.jobs().length}>
+    <Show when={props.state.canCreate() || props.state.jobs().length || props.state.isSuperadmin()}>
       <div class="jobs-panel-count">
         <Show when={props.state.jobs().length}>
           <h3>{props.state.jobs().length} {props.state.jobs().length === 1 ? "job" : "jobs"}</h3>
         </Show>
-        <Show when={props.state.canCreate()}>
-          <Button size="sm" icon="plus"
-            classList={{ "jobs-panel-new": true }} onClick={() => setFormOpen(true)}>New job</Button>
+        <Show when={props.state.canCreate() || props.state.isSuperadmin()}>
+          <div class="jobs-panel-count-actions">
+            <Show when={props.state.isSuperadmin()}><PrivateItemsToggle /></Show>
+            <Show when={props.state.canCreate()}>
+              <Button size="sm" icon="plus"
+                classList={{ "jobs-panel-new": true }} onClick={() => setFormOpen(true)}>New job</Button>
+            </Show>
+          </div>
         </Show>
       </div>
     </Show>

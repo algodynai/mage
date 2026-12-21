@@ -25,7 +25,7 @@ import { ConnectToolsPrompt } from "./components/ConnectToolsPrompt";
 import { SessionSearch } from "./components/SessionSearch";
 import { TurnNotifier } from "./components/TurnNotifier";
 import { LeftNavShell } from "./components/LeftNavShell";
-import { Button } from "./components/ui/Button";
+import { EmptyState } from "./components/ui/EmptyState";
 import { PageToolbar } from "./components/PageToolbar";
 import { NewAgent } from "./pages/NewAgent";
 import { AgentCatalog } from "./pages/AgentCatalog";
@@ -74,6 +74,7 @@ import {
 } from "./lib/web-route-registry";
 import { documentTitle } from "./lib/document-title";
 import { stripBase } from "./lib/path";
+import { sectionHome } from "./lib/sections";
 import { hasStaffRole } from "./lib/roles";
 import { ToastHost } from "./lib/toast";
 import { releaseCatalogChanged } from "./api/release-catalog";
@@ -270,10 +271,10 @@ function AppFrame(props: RouteSectionProps) {
           <div class="navigation-progress" role="progressbar" aria-label="Loading page" />
         </Show>
         <ErrorBoundary fallback={(_, retry) => (
-          <div class="page-loading">
-            <p role="alert">Could not load this page.</p>
-            <Button onClick={retry}>Try again</Button>
-          </div>
+          <EmptyState variant="page" icon="triangle-exclamation-point" title="This page hit an error" alert
+            actions={[{ label: "Try again", icon: "rotate-cw", onClick: retry }]}>
+            The rest of the app still works. Try again, or go back.
+          </EmptyState>
         )}>
           <Suspense fallback={<p class="page-loading" role="status">Loading…</p>}>
             <PageNavigationContext.Provider value={preparingPage}>
@@ -283,6 +284,15 @@ function AppFrame(props: RouteSectionProps) {
         </ErrorBoundary>
       </LeftNavShell>
     </GuardedRoute>
+  );
+}
+
+function PageNotFound() {
+  return (
+    <EmptyState variant="page" icon="map-pin-off" title="Page not found"
+      actions={[{ label: "Go to Chats", href: sectionHome("chats") }]}>
+      Nothing lives at this address. The link may be old or mistyped.
+    </EmptyState>
   );
 }
 
@@ -384,6 +394,7 @@ export default function App() {
         <Route path="/account/local-clis" component={LegacyLocalClisRoute} />
         <Route path="/account/gateway-links" component={() => <Navigate href="/settings/linked-devices" />} />
         <Route path="/remote-gateways" component={() => <Navigate href="/settings/linked-gateways" />} />
+        <Route path="*rest" component={PageNotFound} />
       </Route>
     </Router>
   );

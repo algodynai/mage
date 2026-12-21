@@ -776,7 +776,7 @@ it("replaces the first-room hint and keeps the heading create button after pinni
   history.replaceState({}, "", "/");
   dispose = render(() => <App />, root);
   const sidebar = within(await within(root).findByRole("region", { name: "Your agents" }));
-  (await sidebar.findByRole("button", { name: "Create a room" })).click();
+  (await sidebar.findByRole("button", { name: "New room" })).click();
   const dialog = within(await within(document.body).findByRole("dialog", { name: "New room" }));
   fireEvent.input(await dialog.findByLabelText("Name"), { target: { value: "Orchard" } });
   await vi.waitFor(() => expect(dialog.getByRole("button", { name: "Create room" }).hasAttribute("disabled")).toBe(false));
@@ -786,7 +786,7 @@ it("replaces the first-room hint and keeps the heading create button after pinni
   expect(await sidebar.findByRole("link", { name: /#\s*Orchard/ })).toBeTruthy();
   expect(sidebar.getByRole("button", { name: "New room" })).toBeTruthy();
   expect(sidebar.queryByRole("button", { name: "Create a room" })).toBeNull();
-  expect(sidebar.queryByText("No rooms yet.")).toBeNull();
+  expect(sidebar.queryByText(/No rooms yet\./)).toBeNull();
   expect(location.pathname).toBe("/rooms/orchard");
 
   sidebar.getByLabelText("Orchard menu").click();
@@ -794,7 +794,7 @@ it("replaces the first-room hint and keeps the heading create button after pinni
   const shelf = within(await sidebar.findByRole("region", { name: "Pinned" }));
   expect(await shelf.findByRole("link", { name: /Orchard/ })).toBeTruthy();
   expect(sidebar.getByRole("button", { name: "New room" })).toBeTruthy();
-  expect(sidebar.queryByText("No rooms yet.")).toBeNull();
+  expect(sidebar.queryByText(/No rooms yet\./)).toBeNull();
 });
 
 it("copies the room link from More room actions", async () => {
@@ -1027,7 +1027,7 @@ it("offers borrowed agents in both pickers and uses the raw mention in a room", 
   history.replaceState({}, "", "/");
   dispose = render(() => <App />, root);
   const page = within(root);
-  (await page.findByRole("button", { name: "Create a room" })).click();
+  (await page.findByRole("button", { name: "New room" })).click();
   const dialog = within(await within(document.body).findByRole("dialog", { name: "New room" }));
   (await dialog.findByRole("checkbox", { name: /Iris.*ridge/ })).click();
   fireEvent.input(dialog.getByLabelText("Name"), { target: { value: "Orchard" } });

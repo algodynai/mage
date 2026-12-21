@@ -216,6 +216,7 @@
 
         @media (max-width: 760px) {
           .composer-zone, .room-comp-wrap { padding: 0 10px 10px; }
+          .chat-view.hero-mode .composer-zone { padding-inline: 12px; }
           .composer-busy-hint { display: none; }
           .input-pill .pill-btn { width: 38px; height: 38px; }
           .input-pill .stop-btn:not(.stop-icon) { width: auto; }

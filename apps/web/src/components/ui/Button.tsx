@@ -13,13 +13,13 @@ type ButtonProps = {
 } & JSX.ButtonHTMLAttributes<HTMLButtonElement>;
 
 export function Button(props: ButtonProps) {
-  const [local, rest] = splitProps(props, ["variant", "size", "loading", "loadingLabel", "icon", "children", "classList"]);
+  const [local, rest] = splitProps(props, ["variant", "size", "loading", "loadingLabel", "icon", "children", "class", "classList"]);
   const variant = () => local.variant ?? "secondary";
 
   return (
     <button
       type="button"
-      class="ui-button"
+      class={local.class ? `ui-button ${local.class}` : "ui-button"}
       classList={{
         ...local.classList,
         "ui-button--sm": local.size === "sm",

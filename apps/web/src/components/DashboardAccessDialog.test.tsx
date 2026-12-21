@@ -73,7 +73,7 @@ describe("DashboardAccessDialog", () => {
     const room = getByRole(root, "dialog", { name: /Orchard/ });
     const skill = getByRole(root, "dialog", { name: /Notes/ });
     expect(getByText(room, "Or Everyone on the platform, who can chat or edit.")).toBeTruthy();
-    expect(getByText(skill, "Or Everyone on the platform, who can view.")).toBeTruthy();
+    expect(getByText(skill, "Or everyone on the platform.")).toBeTruthy();
   });
 
   it("saves Everyone on the platform with Can edit as a single all share", async () => {

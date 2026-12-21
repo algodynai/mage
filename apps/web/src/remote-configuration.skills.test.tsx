@@ -313,11 +313,17 @@ describe("skills of a chosen gateway", () => {
   it("opens one skill of a gateway and links back to its list with the gateway", async () => {
     const id = "agent:pom@quiet:folder";
     gateways.on("GET", `${east}/api/skill-ids/${wire(id)}`, { json: { ...skill(id, "East Detail"), skillMd: "# Title\nBody", files: [{ path: "SKILL.md", size: 12 }] } });
+    gateways.on("GET", `${east}/api/skill-ids/${wire(id)}/agents`, { json: { agents: [] } });
+    gateways.on("GET", `${east}/api/skill-ids/${wire(id)}/versions`, { json: { versions: [] } });
     mount(`/skills/${encodeURIComponent(id)}?gateway=east`);
     await vi.waitFor(() => expect(text()).toContain("East Detail"));
-    expect(link("All skills")?.getAttribute("href")).toBe("/skills?gateway=east");
-    // The embedded agent ID selects nothing. Only the named gateway saw the request.
-    expect(log().filter((line) => line.includes("/api/skill"))).toEqual([`GET ${east}/api/skill-ids/${wire(id)}`]);
+    expect(link("Your skills")?.getAttribute("href")).toBe("/skills?gateway=east");
+    // The embedded agent ID selects nothing. Only the named gateway saw the requests.
+    await vi.waitFor(() => expect(log().filter((line) => line.includes("/api/skill")).sort()).toEqual([
+      `GET ${east}/api/skill-ids/${wire(id)}`,
+      `GET ${east}/api/skill-ids/${wire(id)}/agents`,
+      `GET ${east}/api/skill-ids/${wire(id)}/versions`,
+    ].sort()));
   });
 
   it("makes no call for a gateway that is not configured or not available, and never falls back to Local", async () => {
@@ -455,8 +461,8 @@ describe("skills of a chosen gateway", () => {
       labelled("More for East Skill")!.click();
       await tick();
       queryByRole(container, "menuitem", { name: "Version history" })!.click();
-      await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
-      labelled("Restore version v-1")!.click();
+      await vi.waitFor(() => expect(labelled("Restore version 1")).not.toBeNull());
+      labelled("Restore version 1")!.click();
       await vi.waitFor(() => expect(log()).toContain(`POST ${east}/api/skill-ids/${wire("same-id")}/versions/v-1/restore`));
       await vi.waitFor(() => expect((document.querySelector('[aria-label="Close versions"]') as HTMLButtonElement | null)?.disabled).toBe(false));
       (document.querySelector('[aria-label="Close versions"]') as HTMLButtonElement).click();
@@ -479,8 +485,8 @@ describe("skills of a chosen gateway", () => {
       labelled("More for East Skill")!.click();
       await tick();
       queryByRole(container, "menuitem", { name: "Version history" })!.click();
-      await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
-      labelled("Restore version v-1")!.click();
+      await vi.waitFor(() => expect(labelled("Restore version 1")).not.toBeNull());
+      labelled("Restore version 1")!.click();
       await vi.waitFor(() => expect(finish).toBeDefined());
       history.set({ value: "/review-away" });
       await vi.waitFor(() => expect(text()).toContain("Other page"));
@@ -777,8 +783,8 @@ it("reads versions after an uncertain restore before retry", async () => {
   await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
   labelled("More for East Skill")!.click(); await tick();
   queryByRole(container, "menuitem", { name: "Version history" })!.click();
-  await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
-  labelled("Restore version v-1")!.click();
+  await vi.waitFor(() => expect(labelled("Restore version 1")).not.toBeNull());
+  labelled("Restore version 1")!.click();
   await vi.waitFor(() => expect(document.body.textContent).toContain("The remote gateway is offline."));
   await tick();
   expect(log().filter(x => x === `GET ${path}`).length).toBeGreaterThan(1);
@@ -855,9 +861,9 @@ describe("recovery of uncertain dialog writes", () => {
     await vi.waitFor(() => expect(labelled("More for East Skill")).not.toBeNull());
     labelled("More for East Skill")!.click(); await tick();
     queryByRole(container, "menuitem", { name: "Version history" })!.click();
-    await vi.waitFor(() => expect(labelled("Restore version v-1")).not.toBeNull());
+    await vi.waitFor(() => expect(labelled("Restore version 1")).not.toBeNull());
   };
-  const restoreButton = () => document.querySelector<HTMLButtonElement>('[aria-label="Restore version v-1"]')!;
+  const restoreButton = () => document.querySelector<HTMLButtonElement>('[aria-label="Restore version 1"]')!;
 
   it("keeps Restore off after a failed restore and a failed read, and repeats nothing", async () => {
     await openVersions();
@@ -869,7 +875,7 @@ describe("recovery of uncertain dialog writes", () => {
     await tick();
     expect(writes().filter((request) => request.url.endsWith("/restore"))).toHaveLength(1);
     // No restore button shows while the list is unreadable, so no click can repeat the restore.
-    expect(document.querySelector('[aria-label="Restore version v-1"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Restore version 1"]')).toBeNull();
     expect(writes().filter((request) => request.url.endsWith("/restore"))).toHaveLength(1);
   });
 
@@ -882,7 +888,7 @@ describe("recovery of uncertain dialog writes", () => {
     await vi.waitFor(() => expect(Array.from(document.querySelectorAll("button")).some((item) => item.textContent?.trim() === "Retry")).toBe(true));
     failing = false;
     dialogButton("Retry")!.click();
-    await vi.waitFor(() => expect(document.querySelector('[aria-label="Restore version v-2"]')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Restore version 1"]')).not.toBeNull());
     expect(restoreButton().disabled).toBe(false);
   });
 
@@ -945,9 +951,10 @@ describe("recovery of uncertain dialog writes", () => {
     dialogButton("Save")!.click();
     await vi.waitFor(() => expect(log().filter((entry) => entry === `GET ${east}/api/skills`).length).toBeGreaterThan(readsBefore));
     await vi.waitFor(() => expect(generalAccess().textContent).toBe("Everyone on the platform"));
-    // The draft now equals the saved state, so a second Save has nothing to send.
-    await vi.waitFor(() => expect(dialogButton("Save")!.disabled).toBe(true));
-    dialogButton("Save")!.click(); await tick();
+    // Save stays available, but with no further edit it closes without sending the recovered shares again.
+    await vi.waitFor(() => expect(dialogButton("Save")!.disabled).toBe(false));
+    dialogButton("Save")!.click();
+    await vi.waitFor(() => expect(queryByRole(document.body, "button", { name: "General access" })).toBeNull());
     expect(writes().filter((request) => request.method === "PUT")).toHaveLength(1);
   });
 
@@ -1058,7 +1065,7 @@ describe("nested skill IDs through the alias", () => {
   it("opens the page again on reload and returns with Back to the same gateway and ID", async () => {
     mount(`/skills/${encodedNested}?gateway=east`);
     await vi.waitFor(() => expect(text()).toContain("Instructions of East Nested"));
-    expect(link("All skills")?.getAttribute("href")).toBe("/skills?gateway=east");
+    expect(link("HR")?.getAttribute("href")).toBe("/skills?view=agents&agent=hr&gateway=east");
     history.set({ value: "/skills?view=agents&gateway=west" });
     await vi.waitFor(() => expect(text()).toContain("West Nested"));
     history.back();

@@ -32,6 +32,8 @@ export function DashboardAccessDialog(props: {
    */
   reload?: () => Promise<DashboardShare[]>;
   platformReadOnly?: boolean;
+  /** Keep Save available before any edit, as the batch 3a skill Share dialog shows it. A click with no changes closes without writing. */
+  keepSaveEnabled?: boolean;
   modeLabels?: Record<Mode, string>;
   note?: string;
 }) {
@@ -39,7 +41,8 @@ export function DashboardAccessDialog(props: {
   // The owner row shows the requester of the gateway that owns the dashboard.
   const owner = () => requester().user;
   const initial = props.dashboard.shares ?? [];
-  const [recipients] = createResource(() => (props.loadRecipients ? props.loadRecipients() : fetchDashboardRecipients(props.gateway)));
+  // Keep the dialog mounted while its recipient list loads, so closing it returns focus to its own trigger.
+  const [recipients] = createResource(() => (props.loadRecipients ? props.loadRecipients() : fetchDashboardRecipients(props.gateway)), { initialValue: { users: [] } });
   const [userShares, setUserShares] = createSignal<UserShare[]>(initial.filter((share): share is UserShare => share.kind === "user"));
   const [everyoneMode, setEveryoneMode] = createSignal<Mode | null>(initial.find((share) => share.kind === "all")?.mode ?? null);
   const [selected, setSelected] = createSignal("");
@@ -85,6 +88,7 @@ export function DashboardAccessDialog(props: {
   };
   const save = async () => {
     if (unknown()) return;
+    if (!changed()) { props.onClose(); return; }
     const mine = ++attempt;
     setBusy(true); setError(undefined);
     let failed = false;
@@ -108,7 +112,7 @@ export function DashboardAccessDialog(props: {
 
   return (
     <Modal title={`Share “${props.dashboard.title}”`} class="room-dialog share-dialog" closeButton onClose={props.onClose} dismissible={!busy()} error={error()}
-      footer={<><Button variant="secondary" disabled={busy()} onClick={props.onClose}>Cancel</Button><Button variant="primary" disabled={busy() || unknown() || !changed() || recipients.loading || !!recipients.error} onClick={() => void save()}>{busy() ? "Saving…" : "Save"}</Button></>}>
+      footer={<><Button variant="secondary" disabled={busy()} onClick={props.onClose}>Cancel</Button><Button variant="primary" disabled={busy() || unknown() || (!props.keepSaveEnabled && !changed()) || recipients.loading || !!recipients.error} onClick={() => void save()}>{busy() ? "Saving…" : "Save"}</Button></>}>
       <Show when={recipients.error}><p role="alert">Unable to load users.</p></Show>
       <Show when={unknown()}><p role="alert">The shares could not be read after the error, and the change may have happened. <Button variant="secondary" disabled={busy()} onClick={() => void retryRead()}>Read shares</Button></p></Show>
       <div class="share-add">
@@ -154,7 +158,7 @@ export function DashboardAccessDialog(props: {
               { label: restrictedAccess, checked: !everyoneMode(), onSelect: () => setEveryoneMode(null) },
               { label: platformAccess, checked: !!everyoneMode(), onSelect: () => setEveryoneMode((current) => current ?? "read") },
             ]} />
-          <span class="share-general__detail">{everyoneMode() ? "Or only people with access." : `Or ${platformAccess}, who can ${platformVerbs()}.`}</span>
+          <span class="share-general__detail">{everyoneMode() ? "Or only people with access." : props.platformReadOnly ? "Or everyone on the platform." : `Or ${platformAccess}, who can ${platformVerbs()}.`}</span>
         </div>
         <Show when={everyoneMode()}>{(mode) => (
           <Show when={!props.platformReadOnly} fallback={<span class="share-owner">{modeLabel("read")}</span>}>

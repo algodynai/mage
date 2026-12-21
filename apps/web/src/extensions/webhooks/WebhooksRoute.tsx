@@ -7,7 +7,7 @@ export default function WebhooksConfigPage() {
   const agentId = () => decodeRouteParam(params.agentId);
   return (
     <main class="webhooks-page">
-      <A class="webhooks-back" href={`/agents/${encodeURIComponent(agentId())}/edit`}>Back to agent</A>
+      <A class="webhooks-back" href={`/chat/${encodeURIComponent(agentId())}?panel=webhooks`}>Back to chat</A>
       <h1>Webhooks</h1>
       <WebhooksBody agentId={agentId()} />
     </main>

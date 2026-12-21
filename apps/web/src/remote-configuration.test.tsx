@@ -92,7 +92,7 @@ describe("extension page of a remote agent", () => {
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/extensions/exa`, { json: { extensions: [entry({ displayName: "Remote Exa", enabled: true })] } });
     mount("/agents/assistant%40east/extensions/exa");
     await vi.waitFor(() => expect(text()).toContain("Remote Exa"));
-    expect(link("Back to agent")?.getAttribute("href")).toBe("/agents/assistant%40east/edit");
+    expect(link("Back to chat")?.getAttribute("href")).toBe("/chat/assistant%40east?panel=extensions");
     button("Enable")!.click();
     await vi.waitFor(() => expect(button("Disable")).toBeDefined());
     expect(gateways.log()).toContain(`PATCH ${east}/api/agents/assistant%40east/extensions/exa`);
@@ -211,7 +211,7 @@ describe("webhook page route", () => {
     mount("/agents/assistant%40east/extensions/webhooks");
     await vi.waitFor(() => expect(text()).toContain("Webhooks"));
     await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe(hooks[0].url));
-    expect(link("Back to agent")?.getAttribute("href")).toBe("/agents/assistant%40east/edit");
+    expect(link("Back to chat")?.getAttribute("href")).toBe("/chat/assistant%40east?panel=webhooks");
     container.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`PATCH ${east}/api/agents/assistant%40east/webhooks/triage`));
     expect(gateways.localConfigurationRequests()).toEqual([]);
@@ -328,7 +328,7 @@ describe("schedule history of a remote agent", () => {
     await vi.waitFor(() => expect(doneRun()).toBeDefined());
     expect(doneRun()?.getAttribute("href")).toBe("/agents/assistant%40east/schedules/job-1/runs/run-east");
     expect(link("East Assistant")?.getAttribute("href")).toBe("/chat/assistant%40east");
-    expect(link("Jobs")?.getAttribute("href")).toBe("/chat/assistant%40east");
+    expect(link("Jobs")?.getAttribute("href")).toBe("/chat/assistant%40east?panel=jobs");
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 

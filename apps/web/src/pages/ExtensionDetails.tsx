@@ -1,5 +1,5 @@
 import { type Accessor, createComputed, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js";
-import { A, useParams } from "@solidjs/router";
+import { A, useLocation, useParams } from "@solidjs/router";
 import {
   fetchAgentExtensions,
   patchAgentExtension,
@@ -28,6 +28,7 @@ export function ExtensionDetails(props: {
 
 }) {
   const routeParams = useParams<{ agentId: string; extensionId: string }>();
+  const location = useLocation<{ backTo?: string }>();
   // Router params keep the raw path segment, so a qualified remote ID needs decoding.
   const params = {
     get agentId() { return props.panel?.id ?? decodeRouteParam(routeParams.agentId); },
@@ -123,15 +124,18 @@ export function ExtensionDetails(props: {
     );
   };
 
-  const backHref = createMemo(
-    () => `/agents/${encodeURIComponent(params.agentId)}/edit`
-  );
+  const backHref = createMemo(() => {
+    const target = location.state?.backTo;
+    return typeof target === "string" && target.startsWith("/") && !target.startsWith("//")
+      ? target
+      : `/chat/${encodeURIComponent(params.agentId)}?panel=extensions`;
+  });
 
   return (
     <>
       <div class={props.panel ? "ext-details-inline" : "ext-details"}>
         <Show when={!props.panel}>
-          <A href={backHref()} class="ext-details-back">← Back to agent</A>
+          <A href={backHref()} class="ext-details-back">← Back to chat</A>
         </Show>
 
         <Show when={target().state === "missing"}>

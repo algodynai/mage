@@ -24,6 +24,7 @@ export function DashboardPageRow(props: {
   onPin: () => void;
   onManage: () => void;
   onDelete: () => void;
+  onClaim: () => void;
 }) {
   const dashboard = () => props.row.dashboard;
   const gateway = () => props.row.gateway;
@@ -31,7 +32,8 @@ export function DashboardPageRow(props: {
   const meta = () => {
     const row = dashboard();
     const parts: string[] = [row.agentName];
-    if (!props.singleUser && !row.isOwner && (row.shared || row.legacy)) parts.push(ownershipLabel(row));
+    if (row.legacy) parts.push(ownershipLabel(row));
+    else if (!props.singleUser) parts.push(ownershipLabel(row));
     if (props.date) parts.push(props.date);
     if (props.showGateway) parts.push(dashboardGatewayLabel(gateway()));
     return parts.join(" · ");
@@ -53,6 +55,7 @@ export function DashboardPageRow(props: {
       { label: "Open in new tab", icon: "external-link" as const, disabled: !open, reason: missing,
         onSelect: () => { if (open) window.open(open, "_blank", "noopener,noreferrer"); } },
       { label: "Copy link", icon: "link" as const, disabled: !open, reason: missing, onSelect: () => void copyLink() },
+      ...(dashboard().legacy ? [{ label: "Claim…", icon: "hand" as const, onSelect: props.onClaim }] : []),
       ...(dashboard().isOwner && !props.singleUser ? [{ label: "Manage access…", icon: "users" as const, onSelect: props.onManage }] : []),
       ...(dashboard().isOwner ? [{ label: "Delete", icon: "trash-2" as const, danger: true, onSelect: props.onDelete }] : []),
     ];
@@ -74,12 +77,14 @@ export function DashboardPageRow(props: {
       <span class="dashboard-row-access"><Icon name={access().icon} aria-hidden="true" />{access().label}</span>
     }</Show>
     <div class="dashboard-row-actions">
-      <Tooltip label={pinned() ? "Unpin" : "Pin to sidebar"}>
-        <button type="button" class="dashboard-row-action dashboard-row-hover" aria-label={pinned() ? "Unpin" : "Pin"}
-          aria-pressed={pinned()} disabled={props.pinPending} onClick={() => props.onPin()}>
-          <Icon name="pin" aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <Show when={!dashboard().legacy}>
+        <Tooltip label={pinned() ? "Unpin" : "Pin to sidebar"}>
+          <button type="button" class="dashboard-row-action dashboard-row-hover" aria-label={pinned() ? "Unpin" : "Pin"}
+            aria-pressed={pinned()} disabled={props.pinPending} onClick={() => props.onPin()}>
+            <Icon name="pin" aria-hidden="true" />
+          </button>
+        </Tooltip>
+      </Show>
       <Show when={targets().chat}>{(href) =>
         <Tooltip label={`Ask ${dashboard().agentName}`} detail="Open the chat that built it">
           <A class="dashboard-row-action dashboard-row-hover" href={href()} aria-label={`Ask ${dashboard().agentName}`}>

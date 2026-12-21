@@ -174,7 +174,7 @@ describe("ConnectToolsPrompt", () => {
     const state = (key: string) => container.querySelector(`[data-row="${key}"]`)?.getAttribute("data-state");
     expect([state("ext:exa"), state("ext:notion"), state("ext:gmail")]).toEqual(["setup", "enable", "connect"]);
     expect(container.querySelector('[data-row="ext:exa"] button')?.textContent?.trim()).toBe("Set up");
-    expect(container.querySelector<HTMLAnchorElement>('a[href="/agents/scribe/edit"]')?.textContent?.trim()).toBe(
+    expect(container.querySelector<HTMLAnchorElement>('a[href="/chat/scribe?panel=extensions"]')?.textContent?.trim()).toBe(
       "Browse all connectors or add a custom one"
     );
     expect(container.textContent).toContain("Want to see more?");

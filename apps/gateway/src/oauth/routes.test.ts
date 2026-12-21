@@ -183,12 +183,13 @@ describe("oauth routes", () => {
       status: 400, headers: { "Content-Type": "application/json" },
     }));
     const app = createOAuthRoutes(new OAuthService({ store, fetchImpl, loadConfig: makeConfig }));
-    const authorization = await app.request("/oauth/google/authorize?agent=a1&scope=team&returnTo=%2Fagents%2Fa1%2Fedit");
+    const authorization = await app.request("/oauth/google/authorize?agent=a1&scope=team&returnTo=%2Fchat%2Fa1%3Fpanel%3Dextensions");
     const state = new URL(authorization.headers.get("location")!).searchParams.get("state");
     const callback = await app.request(`/oauth/google/callback?code=expired&state=${state}`);
     expect(callback.status).toBe(302);
     const location = new URL(callback.headers.get("location")!, "https://mage.invalid");
-    expect(location.pathname).toBe("/agents/a1/edit");
+    expect(location.pathname).toBe("/chat/a1");
+    expect(location.searchParams.get("panel")).toBe("extensions");
     expect(location.searchParams.get("oauth")).toBe("error");
     expect(location.searchParams.get("oauth_scope")).toBe("team");
     expect(location.searchParams.get("oauth_error")).toContain("The authorization code expired");

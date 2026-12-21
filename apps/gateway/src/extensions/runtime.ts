@@ -117,7 +117,7 @@ function needsCallTimeRebind(extension: Extension): boolean {
 }
 
 function agentTokenInstruction(extension: Extension, url: string): string {
-  return `Add a token on the agent's page: [Configure ${extension.displayName}](${url}).`;
+  return `Add a token on the agent's Extensions panel: [Configure ${extension.displayName}](${url}).`;
 }
 
 function rebindAtCallTime(extension: Extension, tool: ExtensionAgentTool): ExtensionAgentTool["execute"] {

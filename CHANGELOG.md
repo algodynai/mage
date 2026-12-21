@@ -10,6 +10,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Added
+- The Dashboards page lists unclaimed legacy dashboards under Your dashboards with "Not claimed" and a Claim… row action that opens the Claim dialog and refreshes the row to owned; `GET /api/dashboards` adds `unclaimed` for viewers with agent access. ([ALG-1092](https://linear.app/algodyn/issue/ALG-1092))
+- `/chat/<agentId>?panel=<id>` opens a chat right panel (and `tab=connections` or `tab=dashboards` selects a panel side), then drops the query. ([ALG-1092](https://linear.app/algodyn/issue/ALG-1092))
 - See an agent’s connections (sign-ins, API credentials, MCP servers) in the Extensions panel behind an Extensions | Connections switch, with per-scope reconnect status, a warning dot, own-grant Disconnect and the System tag and MCP live status with Retry on extension rows. ([ALG-1090](https://linear.app/algodyn/issue/ALG-1090))
 
 - Webhooks have a run history page: the webhooks panel menu opens it, the last call time links to its run, and webhook run pages show the run’s history and duration. ([ALG-1098](https://linear.app/algodyn/issue/ALG-1098))
@@ -47,6 +49,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- Remove the Edit agent page; old `/agents/<id>/edit` links redirect to the agent’s chat with the matching panel, and every menu, banner, detail page, gateway catalog and scheduler message points at the chat panels or MCP details page instead. ([ALG-1092](https://linear.app/algodyn/issue/ALG-1092))
 - Redraw the sign-in, session check, waiting-for-approval and device link consent pages on the shared flat Access shell: labelled fields, inline errors, one Google button, a Sign out button while waiting for approval, device-list links and a shorter expiry time. ([ALG-1099](https://linear.app/algodyn/issue/ALG-1099))
 - Redraw the new chat hero, sidebar empty and failed rows, and unavailable pages with the new look: a 64 px round avatar, flat suggestion rows, a No agents row with a New agent link, a retryable agents failure row, shared page empty states for Chat not available, Linked gateway offline, Page not found, Page error and Removed feature. ([ALG-1100](https://linear.app/algodyn/issue/ALG-1100))
 - Redraw the gear menu on the nav rail: it opens to the right of the rail at 264 px, uses the shared icon-only Light / Dark / System segmented control, shows the profile with a `user-round` fallback icon and a General link, and uses tinted room-style initials in multi-user mode. ([ALG-1083](https://linear.app/algodyn/issue/ALG-1083))

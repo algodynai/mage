@@ -30,7 +30,7 @@ import { PageToolbar } from "./components/PageToolbar";
 import { NewAgent } from "./pages/NewAgent";
 import { AgentCatalog } from "./pages/AgentCatalog";
 import { MainAgentHome } from "./pages/MainAgentHome";
-import { EditAgent } from "./pages/EditAgent";
+import { EditAgentRedirect } from "./pages/EditAgentRedirect";
 import { ScheduleRuns } from "./pages/ScheduleRuns";
 import { WebhookRuns } from "./pages/WebhookRuns";
 import { JobRunPage } from "./pages/RunPage";
@@ -347,7 +347,7 @@ export default function App() {
         <Route path={["/skills", "/skills/:id"]} component={Skills} />
         <Route path="/teams" component={TeamsRoute} />
         <Route path="/agents/new" component={NewAgent} />
-        <Route path="/agents/:agentId/edit" component={EditAgent} />
+        <Route path="/agents/:agentId/edit" component={EditAgentRedirect} />
         <Route path="/agents/:agentId/schedules/:jobId/runs" component={ScheduleRuns} />
         <Route path="/agents/:agentId/webhooks/:name/runs" component={WebhookRuns} />
         <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />

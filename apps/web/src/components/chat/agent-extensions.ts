@@ -165,7 +165,7 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
   const rows = sorted.sort(compare).map(({ row }) => row);
   if (loads("scheduler") && !(hideSystem && top.system?.extensions?.includes("scheduler"))) {
     rows.push({ id: "scheduler", kind: "scheduler", name: "Scheduler", logo: { glyph: "calendar-clock" },
-      status: "Runs scheduled jobs", on: true, href: `${agentPath}/edit?tab=schedules`, panel: "jobs",
+      status: "Runs scheduled jobs", on: true, href: `/chat/${encodeURIComponent(agentId)}?panel=jobs`, panel: "jobs",
       system: showSystem && top.system?.extensions?.includes("scheduler") === true });
   }
   const webhooks = catalog.find((ext) => ext.id === "webhooks");

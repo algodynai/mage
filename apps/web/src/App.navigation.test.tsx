@@ -463,22 +463,21 @@ it("keeps navigation available when opening a chat fails", async () => {
   }
 });
 
-it("opens agent settings during an unrelated session refresh on a single-user gateway", async () => {
+it("opens the Extensions panel from ?panel=extensions during an unrelated session refresh on a single-user gateway", async () => {
   const extensions = holdResponse("/api/agents/demo/extensions");
   dispose = render(() => <App />, root);
-  const edit = await findByRole(root, "link", { name: "Chat with Demo agent" });
+  await findByRole(root, "link", { name: "Chat with Demo agent" });
 
   try {
-    history.pushState(null, "", "/agents/demo/edit");
+    history.pushState(null, "", "/chat/demo?panel=extensions");
     dispatchEvent(new PopStateEvent("popstate"));
     await extensions.requested;
-    expect(edit.isConnected).toBe(true);
     auth.setPending(true);
 
     extensions.release({ extensions: [] });
-    await waitFor(() => expect(location.pathname).toBe("/agents/demo/edit"));
+    await waitFor(() => expect(location.pathname).toBe("/chat/demo"));
+    await waitFor(() => expect(location.search).toBe(""));
     expect(await findByRole(root, "tab", { name: "Extensions" })).toBeTruthy();
-    expect(edit.isConnected).toBe(false);
   } finally {
     auth.setPending(false);
     extensions.release({ extensions: [] });

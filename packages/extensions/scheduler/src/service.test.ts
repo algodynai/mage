@@ -656,7 +656,7 @@ describe("SchedulerService credential refusals", () => {
 
     expect(notify.mock.calls).toEqual([[{
       agent: ctx.getAgent("alpha"), userId: "alice",
-      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/agents/alpha/extensions/calendar, then resume the job in the agent\'s Schedules tab.',
+      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/agents/alpha/extensions/calendar, then resume it in alpha\'s Jobs panel.',
     }]]);
     expect(deliver).toHaveBeenCalledTimes(2);
     expect(failed).toMatchObject({ status: "error", job: { enabled: false, pausedReason: { kind: "credentials", integration: "google", connectPath: "/agents/alpha/extensions/calendar" } } });
@@ -778,7 +778,7 @@ describe("SchedulerService credential refusals", () => {
     const notify = vi.fn(async () => "sent" as const);
     ctx.getUserNotifiers = () => new Map([["slack", notify]]);
     const result = await scheduler.runNow("alpha", job.id);
-    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/agents/alpha/edit, then resume the job in the agent\'s Schedules tab.' }));
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/chat/alpha?panel=extensions&tab=connections, then resume it in alpha\'s Jobs panel.' }));
     expect(notify).not.toHaveBeenCalled();
     expect(result.job.pausedReason).toMatchObject({ integration: "google" });
   });
@@ -794,7 +794,7 @@ describe("SchedulerService credential refusals", () => {
     await scheduler.refreshFromDisk();
     await scheduler.runNow("alpha", job.id);
     expect(notify).toHaveBeenCalledOnce();
-    expect((await scheduler.list("alpha"))[0]).toMatchObject({ enabled: false, pausedReason: { integration: "google", connectPath: "/agents/alpha/edit" } });
+    expect((await scheduler.list("alpha"))[0]).toMatchObject({ enabled: false, pausedReason: { integration: "google", connectPath: "/chat/alpha?panel=extensions&tab=connections" } });
   });
 
   it("derives an OAuth integration from the personal-account refusal without reusing its URL", async () => {
@@ -836,11 +836,11 @@ describe("SchedulerService credential refusals", () => {
     finish();
     const failed = await execution;
     expect(failed).toMatchObject({
-      status: "error", job: { enabled: false, pausedReason: { kind: "credentials", integration: "google", connectPath: "/agents/alpha/edit", at: expect.any(String) } },
+      status: "error", job: { enabled: false, pausedReason: { kind: "credentials", integration: "google", connectPath: "/chat/alpha?panel=extensions&tab=connections", at: expect.any(String) } },
       error: "Reconnect google credentials before this scheduled job can run. The job was paused; re-enable it after reconnecting.",
     });
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
-      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/agents/alpha/edit, then resume the job in the agent\'s Schedules tab.',
+      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/chat/alpha?panel=extensions&tab=connections, then resume it in alpha\'s Jobs panel.',
     }));
     await scheduler.refreshFromDisk();
     expect((await scheduler.list("alpha"))[0]).toMatchObject({ enabled: false, pausedReason: failed.job.pausedReason });

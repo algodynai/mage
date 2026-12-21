@@ -1185,7 +1185,7 @@ export class SchedulerService {
     if (pauseForCredentials) {
       const ctx = getSchedulerContext();
       const refusal = input.credentialRefused!;
-      const connectPath = await ctx.resolveConnectPath?.(job.agentId, refusal) ?? `/agents/${encodeURIComponent(job.agentId)}/edit`;
+      const connectPath = await ctx.resolveConnectPath?.(job.agentId, refusal) ?? `/chat/${encodeURIComponent(job.agentId)}?panel=extensions&tab=connections`;
       job.pausedReason = { kind: "credentials", integration: refusal.integration, connectPath, at: new Date().toISOString() };
       job.enabled = false;
       // A refresh may have replaced the executing job while the run awaited.
@@ -1194,7 +1194,7 @@ export class SchedulerService {
         current.enabled = false;
         current.pausedReason = job.pausedReason;
       }
-      deliveryErrorMessage = `Job "${job.name}" on ${input.agent.name} is paused: reconnect ${refusal.integration} at ${resolveWebBaseUrl(ctx.getConfig())}${connectPath}, then resume the job in the agent's Schedules tab.`;
+      deliveryErrorMessage = `Job "${job.name}" on ${input.agent.name} is paused: reconnect ${refusal.integration} at ${resolveWebBaseUrl(ctx.getConfig())}${connectPath}, then resume it in ${input.agent.name}'s Jobs panel.`;
     }
     job.state = job.state ?? {};
     job.state.lastStatus = input.status;

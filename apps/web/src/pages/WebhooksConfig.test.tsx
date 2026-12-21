@@ -648,8 +648,9 @@ describe("WebhooksConfigPage", () => {
     expect(container.textContent).not.toContain("Owned by you");
     expect(radio("Mine").disabled).toBe(true);
     expect(container.querySelector("a")?.getAttribute("href")).toBe(
-      "/agents/archive/edit"
+      "/chat/archive?panel=webhooks"
     );
+    expect(container.textContent).toContain("Back to chat");
   });
 
   it("lets the owner switch back to Team", async () => {

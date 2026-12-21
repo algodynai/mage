@@ -56,6 +56,47 @@ it("users pin and unpin owned and shared dashboards idempotently without changin
   });
 });
 
+it("lists unclaimed legacy dashboards only to viewers with agent access, grouped by agent", async () => {
+  const otherRoot = path.join(root, "other");
+  await fs.mkdir(path.join(otherRoot, "data", "dashboards"), { recursive: true });
+  const otherAgent = { id: "other-agent", name: "Other Agent", workspace: otherRoot } as AgentConfig;
+  await fs.writeFile(path.join(root, "data", "dashboards", "legacy.html"), "<h1>LEGACY</h1>");
+  await fs.writeFile(path.join(otherRoot, "data", "dashboards", "other.html"), "<h1>OTHER</h1>");
+  const legacy = await registry.link("agent", "legacy.html");
+  const otherLegacy = await registry.link("other-agent", "other.html");
+  const owned = await registry.createOwned("agent", "owned.html", "alice", "OWNED");
+  const shared = await registry.createOwned("agent", "shared.html", "carol", "SHARED");
+  await registry.replaceShares(shared.id, [{ kind: "all", mode: "read" }]);
+  let accessible = new Set(["agent"]);
+  const resources = createDashboardResourceRoutes({
+    getConfig: () => config,
+    getAgent: (id) => id === "agent" ? agent : id === "other-agent" ? otherAgent : undefined,
+    registry, pins,
+    authenticate: async (request) => ({ user: { id: request.headers.get("user") || "alice" } }),
+    resolveActor: async (auth, agentId) => ({
+      userId: (auth as { user: { id: string } }).user.id, eligible: true,
+      hasAgentAccess: !!agentId && accessible.has(agentId),
+    }),
+    hasAgentAccess: async () => false, sessionExists: async () => false,
+  });
+  await pins.set("alice", legacy.id, true);
+  const alice = await (await resources.request("/")).json();
+  expect(alice.owned).toEqual([expect.objectContaining({ id: owned.id })]);
+  expect(alice.shared).toEqual([expect.objectContaining({ id: shared.id })]);
+  expect(alice.unclaimed).toEqual([
+    expect.objectContaining({ id: legacy.id, legacy: true, pinned: false, title: "legacy.html", agentId: "agent", chatHref: `/chat/agent?dashboard=${legacy.id}&new=1` }),
+  ]);
+  const bob = await (await resources.request("/", { headers: { user: "bob" } })).json();
+  expect(bob.unclaimed).toEqual([expect.objectContaining({ id: legacy.id, pinned: false })]);
+  expect(bob.owned).toEqual([]);
+  expect(bob.shared).toEqual([expect.objectContaining({ id: shared.id })]);
+  accessible = new Set(["other-agent"]);
+  const catherine = await (await resources.request("/", { headers: { user: "catherine" } })).json();
+  expect(catherine.unclaimed).toEqual([expect.objectContaining({ id: otherLegacy.id, agentId: "other-agent", pinned: false })]);
+  accessible = new Set();
+  expect((await (await resources.request("/")).json()).unclaimed).toEqual([]);
+});
+
 it("pin mutations conceal unavailable registrations and reject unauthenticated or ineligible actors", async () => {
   const privateEntry = await registry.createOwned("agent", "private.html", "alice", "PRIVATE");
   const publicEntry = await registry.createOwned("agent", "public.html", "alice", "PUBLIC");
@@ -104,7 +145,7 @@ it("concurrent users retain personal pins across fresh registry and pin-store in
   expect(await (await resourcesFor("alice").request("/")).json()).toMatchObject({ owned: [{ id: entry.id, pinned: true }] });
   expect(await (await resourcesFor("bob").request("/")).json()).toMatchObject({ shared: [{ id: entry.id, pinned: true }] });
   await registry.replaceShares(entry.id, []);
-  expect(await (await resourcesFor("bob").request("/")).json()).toEqual({ owned: [], shared: [] });
+  expect(await (await resourcesFor("bob").request("/")).json()).toEqual({ owned: [], shared: [], unclaimed: [] });
   await registry.replaceShares(entry.id, [{ kind: "all", mode: "read" }]);
   expect(await (await resourcesFor("bob").request("/")).json()).toMatchObject({ shared: [{ id: entry.id, pinned: true }] });
   expect((await resourcesFor("alice").request(`/${entry.id}`, { method: "DELETE" })).status).toBe(200);
@@ -256,7 +297,7 @@ it("owners without agent access manage eligible recipients, deny invalid grants 
   const list = await (await resources.request("/")).json();
   expect(list.owned[0].shares).toEqual([{ kind: "user", id: "eve", mode: "read" }]);
   expect((await resources.request(`/${entry.id}`, { method: "DELETE" })).status).toBe(200);
-  expect(await (await resources.request("/")).json()).toEqual({ owned: [], shared: [] });
+  expect(await (await resources.request("/")).json()).toEqual({ owned: [], shared: [], unclaimed: [] });
 });
 
 it("legacy claim preserves its link, publishes privately, and concurrent claims cannot overwrite the winner", async () => {
@@ -275,7 +316,7 @@ it("legacy claim preserves its link, publishes privately, and concurrent claims 
   expect(await registry.get(entry.id)).not.toHaveProperty("createdIn");
   expect(await registry.readPublished(entry.id)).toBe("<h1>LEGACY</h1>");
   const list = await (await resources.request("/", { headers: { user: winner.dashboard.ownerName === "alice" ? "dave" : "alice" } })).json();
-  expect(list).toEqual({ owned: [], shared: [] });
+  expect(list).toEqual({ owned: [], shared: [], unclaimed: [] });
 });
 
 it("non-member readers query live data with authenticated bindings, fail closed without publication, and lose access immediately", async () => {

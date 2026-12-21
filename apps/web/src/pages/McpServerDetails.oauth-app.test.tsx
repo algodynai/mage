@@ -26,6 +26,7 @@ vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, 
 vi.mock("@solidjs/router", () => ({
   A: (props: { href: string; children: unknown }) => <a href={props.href}>{String(props.children)}</a>,
   useParams: () => ({ agentId: "scribe", serverName: "slack" }),
+  useLocation: () => ({ state: undefined }),
   useNavigate: () => vi.fn(),
 }));
 

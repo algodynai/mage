@@ -7,7 +7,7 @@ import { createFakePopup } from "../remote-gateway.fixture";
 
 const route = createStore({ agentId: "scribe", serverName: "docs" });
 
-const { refreshMcpServerIconMock, saveMcpServerLabelMock, setSharedMcpServerMock, fetchMcpServersMock, fetchMcpServerConfigMock, saveMcpServerConfigMock, removeMcpServerMock, disconnectMcpServerMock, useSessionMock, navigateMock } = vi.hoisted(() => ({
+const { refreshMcpServerIconMock, saveMcpServerLabelMock, setSharedMcpServerMock, fetchMcpServersMock, fetchMcpServerConfigMock, saveMcpServerConfigMock, removeMcpServerMock, disconnectMcpServerMock, useSessionMock, navigateMock, locationState } = vi.hoisted(() => ({
   refreshMcpServerIconMock: vi.fn(),
   saveMcpServerLabelMock: vi.fn(),
   setSharedMcpServerMock: vi.fn(),
@@ -18,6 +18,7 @@ const { refreshMcpServerIconMock, saveMcpServerLabelMock, setSharedMcpServerMock
   disconnectMcpServerMock: vi.fn(),
   useSessionMock: vi.fn(),
   navigateMock: vi.fn(),
+  locationState: { state: {} as { backTo?: string } },
 }));
 
 vi.mock("../api/mcp-servers", async () => ({
@@ -44,6 +45,7 @@ vi.mock("@solidjs/router", () => ({
     return a;
   },
   useParams: () => route[0],
+  useLocation: () => locationState,
   useNavigate: () => navigateMock,
 }));
 
@@ -61,6 +63,7 @@ async function mount() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  locationState.state = {};
   route[1]({ agentId: "scribe", serverName: "docs" });
   useSessionMock.mockReturnValue(() => ({ isPending: false, data: { user: { id: "u" } } }));
   container = document.createElement("div");
@@ -167,6 +170,21 @@ describe("local MCP sign-in", () => {
 });
 
 describe("McpServerDetails", () => {
+  it("returns to the chat it came from when backTo is a safe path, else the Extensions panel", async () => {
+    fetchMcpServersMock.mockResolvedValue({ canConfigureTeam: true, servers: [
+      { name: "docs", type: "http", url: "https://docs.test/mcp", auth: "static", state: "connected", readOnly: false },
+    ] });
+    locationState.state = { backTo: "/chat/scribe?session=s1" };
+    await mount();
+    expect(container.querySelector("a")?.textContent).toBe("← Back to chat");
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/chat/scribe?session=s1");
+    dispose!();
+    container.innerHTML = "";
+    locationState.state = { backTo: "//evil.test/steal" };
+    await mount();
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/chat/scribe?panel=extensions");
+  });
+
   it("connects, disconnects only the selected scope, and removes after confirmation", async () => {
     fetchMcpServersMock.mockResolvedValue({ canConfigureTeam: true, servers: [
       { name: "docs", type: "http", url: "https://docs.test/mcp", auth: "oauth", state: "connected", personalState: "connected", teamState: "disconnected", readOnly: false },
@@ -196,7 +214,7 @@ describe("McpServerDetails", () => {
     button("Confirm remove")!.click();
     await tick();
     expect(removeMcpServerMock).toHaveBeenCalledWith("scribe", "docs", undefined);
-    expect(navigateMock).toHaveBeenCalledWith("/agents/scribe/edit");
+    expect(navigateMock).toHaveBeenCalledWith("/chat/scribe?panel=extensions");
   });
 
   it("edits a non-OAuth server config as JSON and shows save errors", async () => {

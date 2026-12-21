@@ -131,7 +131,7 @@ describe("requester extension API tokens", () => {
     expect(refusal).toMatchObject({
       error: "extension_credentials_required",
       connectUrl: "http://localhost:3000/agents/support/extensions/zendesk/config",
-      message: "Add a token on the agent's page: [Configure zendesk](http://localhost:3000/agents/support/extensions/zendesk/config).",
+      message: "Add a token on the agent's Extensions panel: [Configure zendesk](http://localhost:3000/agents/support/extensions/zendesk/config).",
     });
     expect(request).not.toHaveBeenCalled();
     expect(await runtime.executeTool(agent, "plain_ping", {}, config)).toEqual({ found: true, result: "pong" });

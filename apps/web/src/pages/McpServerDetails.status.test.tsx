@@ -12,6 +12,7 @@ const route = createStore({ agentId: "fast-details", serverName: "docs" });
 vi.mock("@solidjs/router", () => ({
   A: (props: { href: string; children: JSX.Element }) => <a href={props.href}>{props.children}</a>,
   useParams: () => route[0],
+  useLocation: () => ({ state: undefined }),
   useNavigate: () => vi.fn(),
 }));
 const json = (value: unknown) => new Response(JSON.stringify(value));

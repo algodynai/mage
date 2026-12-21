@@ -1,6 +1,6 @@
 import { Tooltip } from "./ui/Tooltip";
 import { Icon } from "./ui/Icon";
-import { A, useLocation } from "@solidjs/router";
+import { A } from "@solidjs/router";
 import { Show, createEffect, createResource, createSignal, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { fetchMainAgentOptions, fetchMainAgentPreference } from "../api/main-agent";
@@ -13,8 +13,6 @@ import { MainAgentPicker } from "./MainAgentPicker";
 
 export function ChatSettingsMenu(props: {
   agentId: string;
-  settingsAgentId?: string | null;
-  showSchedules?: boolean;
   sessionId?: string | null;
   projectId?: string;
   projectName?: string;
@@ -24,7 +22,6 @@ export function ChatSettingsMenu(props: {
   beforePick?: (proceed: () => void) => void;
   onPick: (agentId: string) => void;
 }) {
-  const location = useLocation();
   const [open, setOpen] = createSignal(false);
   const [preference, { mutate: setPreference }] = createResource(() => !props.projectId && props.agentId, () => fetchMainAgentPreference().catch(() => null));
   const currentPreference = () => preference.state === "ready" || preference.state === "refreshing" ? preference.latest : undefined;
@@ -150,28 +147,14 @@ export function ChatSettingsMenu(props: {
             <Show when={notificationSoundEnabled()}><Icon name="check" class="chat-settings-check" /></Show>
           </button>
         </Tooltip>
-        <Show when={props.projectName || props.settingsAgentId}>
+        <Show when={props.projectId && props.projectName}>
           <hr role="separator" />
-        </Show>
-        <Show when={props.projectId && props.projectName}>{(name) =>
-          <A role="menuitem" href={`/p/${props.projectId}`} onClick={() => setOpen(false)}>
-            <Icon name="folder" /><span class="chat-settings-project">{name()}</span>
-          </A>
-        }</Show>
-        <Show when={props.settingsAgentId}>{(id) => {
-          const edit = () => `/agents/${encodeURIComponent(id())}/edit`;
-          const backState = () => ({ backTo: location.pathname + location.search });
-          return <>
-            <A role="menuitem" href={edit()} state={backState()} onClick={() => setOpen(false)}>
-              <Icon name="settings" aria-hidden="true" />Edit agent
+          <Show when={props.projectName}>{(name) =>
+            <A role="menuitem" href={`/p/${props.projectId}`} onClick={() => setOpen(false)}>
+              <Icon name="folder" /><span class="chat-settings-project">{name()}</span>
             </A>
-            <Show when={props.showSchedules}>
-              <A role="menuitem" href={edit() + "?tab=schedules"} state={backState()} onClick={() => setOpen(false)}>
-                <Icon name="calendar-clock" aria-hidden="true" />Extensions and schedules
-              </A>
-            </Show>
-          </>;
-        }}</Show>
+          }</Show>
+        </Show>
       </div>
     </div>
     <Show when={agents()}>{(choices) => <Portal>

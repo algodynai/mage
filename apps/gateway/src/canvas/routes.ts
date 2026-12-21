@@ -379,22 +379,32 @@ export function createDashboardResourceRoutes(deps: DashboardRouteDependencies &
     const pins = actor.userId ? await deps.pins.list(actor.userId) : new Set<string>();
     const owned = [];
     const shared = [];
-    const entries = (await deps.registry.all()).filter((entry) => entry.ownerUserId &&
+    const unclaimed = [];
+    const allEntries = await deps.registry.all();
+    const entries = allEntries.filter((entry) => entry.ownerUserId &&
       (entry.ownerUserId === actor.userId || entry.shares?.some((share) => share.kind === "all" || share.id === actor.userId)));
+    const entriesById = new Map(allEntries.map((entry) => [entry.id, entry]));
     const listedIds = new Set(entries.map((entry) => entry.id));
     const agentIds = new Set(entries.map((entry) => entry.agentId));
+    for (const entry of allEntries) if (!entry.ownerUserId) agentIds.add(entry.agentId);
     for (const agentId of agentIds) {
       const agent = deps.getAgent(agentId);
       if (!agent) continue;
-      const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { actor: await routeActor(deps, auth, agentId), ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
+      const agentActor = await routeActor(deps, auth, agentId);
+      const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { actor: agentActor, ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
       for (const row of rows) {
-        if (row.legacy || !listedIds.has(row.id)) continue;
+        if (row.legacy) {
+          const entry = entriesById.get(row.id);
+          if (entry && dashboardAccessPolicy.canRead(entry, agentActor)) unclaimed.push({ ...row, pinned: false });
+          continue;
+        }
+        if (!listedIds.has(row.id)) continue;
         const dashboard = { ...row, pinned: pins.has(row.id) };
         if (row.isOwner) owned.push(dashboard);
         else shared.push(dashboard);
       }
     }
-    return c.json({ owned, shared });
+    return c.json({ owned, shared, unclaimed });
   });
   routes.get("/recipients", async (c) => {
     const auth = await deps.authenticate(c.req.raw);

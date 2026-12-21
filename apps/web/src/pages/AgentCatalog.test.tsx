@@ -191,7 +191,7 @@ describe("AgentCatalog rows", () => {
     expect(chat.getAttribute("href")).toBe("/chat/local");
     expect(chat.textContent).toBe("local");
     expect(queryByRole(container, "link", { name: /edit/i })).toBeNull();
-    expect(container.querySelector('a[href="/agents/local/edit"]')).toBeNull();
+    expect(container.querySelector('a[href$="/edit"]')).toBeNull();
     expect(queryAllByText(container, "Chat")).toHaveLength(0);
   });
 

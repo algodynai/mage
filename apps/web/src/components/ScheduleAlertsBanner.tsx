@@ -8,9 +8,9 @@ import { Button } from "./ui/Button";
 /** `gateway` is the resolved gateway of the agent. Alerts and actions stay on that gateway. */
 export function ScheduleAlertsBanner(props: { agentId: string; schedulesAgentId?: string; gateway?: string }) {
   const alerts = createMemo(() => scheduleAlertsFor(props.gateway).filter((alert) => alert.agentId === props.agentId));
-  const editPath = () => `/agents/${encodeURIComponent(props.agentId)}/edit`;
-  // A remote path names the raw remote agent. It must keep the gateway, or fall back to the edit page.
-  const connectHref = (path: string | undefined) => (path ? qualifyAgentRoute(path, props.agentId, props.gateway) : undefined) ?? editPath();
+  const connectionsPath = () => `/chat/${encodeURIComponent(props.agentId)}?panel=extensions&tab=connections`;
+  // A remote path names the raw remote agent. It must keep the gateway, or fall back to the Connections panel.
+  const connectHref = (path: string | undefined) => (path ? qualifyAgentRoute(path, props.agentId, props.gateway) : undefined) ?? connectionsPath();
   const [busy, setBusy] = createSignal<string>();
   const [error, setError] = createSignal<{ jobId: string; text: string }>();
   // A new agent or gateway drops the pending action and the message of the old one.
@@ -47,7 +47,7 @@ export function ScheduleAlertsBanner(props: { agentId: string; schedulesAgentId?
           </div>
         )}</For>
         <Show when={alerts().length > 3}>
-          <A href={`/agents/${encodeURIComponent(props.schedulesAgentId ?? props.agentId)}/edit?tab=schedules`} class="schedule-alert-more">+{alerts().length - 3} more, open Schedules</A>
+          <A href={`/chat/${encodeURIComponent(props.schedulesAgentId ?? props.agentId)}?panel=jobs`} class="schedule-alert-more">+{alerts().length - 3} more, open Jobs</A>
         </Show>
       </div>
       <style>{`

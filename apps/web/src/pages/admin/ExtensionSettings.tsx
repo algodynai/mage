@@ -35,9 +35,9 @@ export function ExtensionSettings(props: {
     return selection.state === "missing" ? selection : undefined;
   };
   const description = () => extensions()
-    ? s.showTabs() ? `Install extensions on ${s.where()}, and choose how they show on agent pages.`
+    ? s.showTabs() ? `Install extensions on ${s.where()}, and choose how they show in each agent's Extensions panel.`
       : `Install extensions on ${s.where()}. Each agent then turns on the ones it needs from its Extensions panel.`
-    : s.showTabs() ? `Shared MCP servers on ${s.where()}, and how every MCP server shows on agent pages.`
+    : s.showTabs() ? `Shared MCP servers on ${s.where()}, and how every MCP server shows in each agent's Extensions panel.`
       : s.singleUser() ? `Remote MCP servers that every agent on ${s.where()} can turn on. Each agent connects its account from its Extensions panel.`
       : `Remote MCP servers every agent on ${s.where()} can turn on. People connect their own account.`;
 

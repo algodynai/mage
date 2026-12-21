@@ -49,6 +49,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- On phone widths, the Jobs panel run outcome wraps inside the run row up to three lines instead of truncating on one line; desktop keeps one line with the hover tooltip. ([ALG-1112](https://linear.app/algodyn/issue/ALG-1112))
 - Redraw desktop onboarding and the setup wizard on the shared Access shell in light and dark: the model provider step groups subscriptions, CLI runtimes on this device and an API key into three disclosure rows listing all six CLIs, errors sit where the action is, the repair notice above the composer offers one action per missing setup item, and setup gate waits and failures use the wizard shell. ([ALG-1077](https://linear.app/algodyn/issue/ALG-1077))
 - Remove the Edit agent page; old `/agents/<id>/edit` links redirect to the agent’s chat with the matching panel, and every menu, banner, detail page, gateway catalog and scheduler message points at the chat panels or MCP details page instead. ([ALG-1092](https://linear.app/algodyn/issue/ALG-1092))
 - Redraw the sign-in, session check, waiting-for-approval and device link consent pages on the shared flat Access shell: labelled fields, inline errors, one Google button, a Sign out button while waiting for approval, device-list links and a shorter expiry time. ([ALG-1099](https://linear.app/algodyn/issue/ALG-1099))

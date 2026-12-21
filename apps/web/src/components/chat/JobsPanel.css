@@ -117,6 +117,14 @@
     flex-direction: column;
     align-items: flex-start;
   }
+  .jobs-panel-outcome {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 .jobs-panel-play:disabled {
   opacity: .5;

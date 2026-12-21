@@ -14,8 +14,9 @@
 .settings-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .settings-back .lucide { width: 15px; height: 15px; }
 
-/* Account pages use the inset surface from the Settings mockup. */
-.left-nav-main:has(> .settings-frame > .settings-page--account) {
+/* Account and admin Settings pages use the inset surface and antialiased type from the Settings mockup. */
+.left-nav-main:has(> .settings-frame > .settings-page--account),
+.left-nav-main:has(> .settings-frame > .settings-page--surface) {
   background: var(--surface);
   -webkit-font-smoothing: antialiased;
 }

@@ -35,5 +35,13 @@ it("supports the 44 px size used by the team preview", () => {
   const el = tile({ color: "#3b82f6", icon: "rocket", size: 44 });
   expect(el.style.width).toBe("44px");
   expect(el.style.height).toBe("44px");
+  expect(el.style.getPropertyValue("--team-glyph")).toBe("20px");
+});
+
+it("draws the 16 px glyph in the 20 px picker tile, like the mockup", () => {
+  const el = tile({ color: "#3b82f6", icon: "rocket", size: 20 });
+  expect(el.style.width).toBe("20px");
+  expect(el.style.height).toBe("20px");
+  expect(el.style.getPropertyValue("--team-glyph")).toBe("16px");
 });
 

@@ -78,6 +78,7 @@
 .ui-select--compact .ui-select-options button {
   align-items: flex-start;
   gap: 10px;
+  min-height: 34px;
   padding: 7px 10px;
   border-radius: var(--r-md);
   font: 400 14px/20px var(--font);

@@ -13,7 +13,7 @@ export function TeamTile(props: { color: string | null; icon: string | null; siz
     style={{
       width: `${size()}px`, height: `${size()}px`,
       "border-radius": props.shape === "round" ? "var(--r-full)" : "var(--r-md)",
-      "--team-glyph": size() === 44 ? "20px" : `${size() / 2}px`,
+      "--team-glyph": size() === 44 ? "20px" : size() === 20 ? "16px" : `${size() / 2}px`,
       ...(hue() === undefined ? {} : { "--team-hue": hue() }),
     }}>
     <TeamIcon value={props.icon ?? ""} />

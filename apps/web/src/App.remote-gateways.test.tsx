@@ -40,7 +40,10 @@ it("shows the linked gateways of a local gateway at /remote-gateways, with the g
   dispose = render(() => <App />, root);
   expect(await findByRole(root, "heading", { name: "Linked gateways" })).toBeTruthy();
   await waitFor(() => expect(location.pathname).toBe("/settings/linked-gateways"));
-  expect(await findByRole(root, "button", { name: "Disconnect work" })).toBeTruthy();
+  (await findByRole(root, "button", { name: "More actions for work" })).click();
+  const rowMenu = await findByRole(root, "menu", { name: "More actions for work" });
+  expect(queryByRole(rowMenu, "menuitem", { name: "Disconnect" })).toBeTruthy();
+  (await findByRole(root, "button", { name: "More actions for work" })).click();
   const gear = await findByRole(root, "button", { name: "Settings" });
   expect(gear.getAttribute("aria-current")).toBe("page");
   gear.click();

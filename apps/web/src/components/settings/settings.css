@@ -184,6 +184,7 @@
   white-space: nowrap;
 }
 .list-row :is(.list-row-description, .list-row-meta) code { font: 400 12px/16px var(--mono); font-variant-ligatures: none; }
+.list-row-meta .warn { color: var(--warning); }
 .list-row-under {
   grid-column: 2;
   display: flex;

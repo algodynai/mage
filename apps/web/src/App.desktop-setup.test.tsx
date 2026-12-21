@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { findByRole, fireEvent, getByRole, getByLabelText, queryByRole, waitFor, within } from "@testing-library/dom";
+import { findByRole, findByText, fireEvent, getByRole, getByLabelText, queryByRole, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
 import { FIRST_GREETING } from "./desktop-setup/first-chat";
@@ -161,15 +161,18 @@ it.each(["linked", "pending", "unavailable"])("handles a %s server link", async 
   };
   boot("/setup");
   await linkScreen();
+  await heading("Connect to a Mage server");
   if (!available) {
     expect((await findByRole(root, "alert")).textContent).toContain("linked gateways turned on");
     expect(setupWrites).toHaveLength(0);
     return;
   }
-  fireEvent.input(await findByRole(root, "textbox", { name: "Remote gateway address" }), { target: { value: "https://remote.example.test" } });
-  await click("Link gateway");
+  fireEvent.input(await findByRole(root, "textbox", { name: "Gateway address" }), { target: { value: "https://remote.example.test" } });
+  await click("Continue in browser");
   if (outcome === "pending") {
-    expect((await findByRole(root, "link", { name: "Open the sign-in page" })).getAttribute("href")).toBe("https://remote.example.test/consent");
+    expect(await findByText(root, "Waiting for your approval on remote.example.test")).toBeTruthy();
+    expect(await findByText(root, "Sign in on the page that opened in your browser and approve this computer.")).toBeTruthy();
+    expect((await findByRole(root, "link", { name: "Open the sign-in page again" })).getAttribute("href")).toBe("https://remote.example.test/consent");
     expect(window.open).toHaveBeenCalledWith("https://remote.example.test/consent", "_blank", "noopener,noreferrer");
   }
   await waitFor(() => expect(location.pathname).toBe("/agents"), { timeout: 3000 });
@@ -391,8 +394,8 @@ const linked = () => response({ status: "linked", name: "work", remote: "https:/
 async function startServerLink() {
   boot("/setup");
   await linkScreen();
-  fireEvent.input(await findByRole(root, "textbox", { name: "Remote gateway address" }), { target: { value: "https://remote.example.test" } });
-  await click("Link gateway");
+  fireEvent.input(await findByRole(root, "textbox", { name: "Gateway address" }), { target: { value: "https://remote.example.test" } });
+  await click("Continue in browser");
 }
 
 it.each(["pending start", "linked start", "linked status"])("ignores a late %s reply after Back", async (step) => {
@@ -424,11 +427,11 @@ it("resumes the link in the same tab without opening consent twice", async () =>
     if (path.endsWith("/status/test")) return linked();
   };
   await startServerLink();
-  await findByRole(root, "link", { name: "Open the sign-in page" });
+  await findByRole(root, "link", { name: "Open the sign-in page again" });
   dispose?.();
   boot("/setup");
   await heading("Connect to a Mage server");
-  expect(queryByRole(root, "link", { name: "Open the sign-in page" })).toBeNull();
+  expect(queryByRole(root, "link", { name: "Open the sign-in page again" })).toBeNull();
   await waitFor(() => expect(location.pathname).toBe("/agents"), { timeout: 2500 });
   expect(window.open).toHaveBeenCalledTimes(1);
   expect(setupWrites).toEqual([expect.objectContaining({ wizardExited: true })]);
@@ -492,7 +495,7 @@ it.each(["Back", "Skip"])("waits for a late start and cancels it before %s", asy
   start.reply(pendingLink());
   await waitFor(() => expect(cancelRequests).toHaveBeenCalledWith("test"));
   expect(window.open).not.toHaveBeenCalled();
-  expect((await button("Link gateway") as HTMLButtonElement).disabled).toBe(true);
+  expect((await button(action) as HTMLButtonElement).disabled).toBe(true);
   expect(location.pathname).toBe("/setup");
   cancel.reply(response({ status: "cancelled" }));
   if (action === "Back") await heading("Where do your agents run?");
@@ -521,14 +524,14 @@ it("keeps a pending link if Back cannot cancel it and lets the same gateway link
     }
   };
   await startServerLink();
-  await findByRole(root, "link", { name: "Open the sign-in page" });
+  await findByRole(root, "link", { name: "Open the sign-in page again" });
   await click("Back");
   expect((await findByRole(root, "alert")).textContent).toBe("Try to cancel again.");
   await click("Back");
   await heading("Where do your agents run?");
   await click("Continue");
-  fireEvent.input(await findByRole(root, "textbox", { name: "Remote gateway address" }), { target: { value: "https://remote.example.test" } });
-  await click("Link gateway");
+  fireEvent.input(await findByRole(root, "textbox", { name: "Gateway address" }), { target: { value: "https://remote.example.test" } });
+  await click("Continue in browser");
   await waitFor(() => expect(location.pathname).toBe("/agents"));
   expect(starts).toBe(2);
   expect(cancels).toBe(2);
@@ -589,7 +592,7 @@ it.each(["Back", "Skip"])("sends a new cancellation after a timeout on %s", asyn
     }
   };
   await startServerLink();
-  await findByRole(root, "link", { name: "Open the sign-in page" });
+  await findByRole(root, "link", { name: "Open the sign-in page again" });
   const exit = await button(action);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -624,7 +627,7 @@ it("shows the late consent link when cancellation fails without opening a tab", 
   await click("Back");
   start.reply(pendingLink());
   expect((await findByRole(root, "alert")).textContent).toBe("Try to cancel again.");
-  const link = await findByRole(root, "link", { name: "Open the sign-in page" });
+  const link = await findByRole(root, "link", { name: "Open the sign-in page again" });
   expect(link.getAttribute("href")).toBe("https://remote.example.test/consent");
   expect(window.open).not.toHaveBeenCalled();
   expect(setupWrites).toHaveLength(0);

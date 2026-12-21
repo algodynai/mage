@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, findByRole, findByText, getByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
+import { fireEvent, findByRole, findByText, getAllByRole, getByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
@@ -342,14 +342,16 @@ it("updates Pairings when the first gateway is linked and disconnected on the sa
   const sidebar = within(await findByRole(root, "navigation", { name: "Settings" }));
   expect(sidebar.queryByRole("link", { name: "Pairings" })).toBeNull();
   expect(sidebar.queryByRole("heading", { name: /Administration/ })).toBeNull();
-  const address = await findByRole(root, "textbox", { name: "Remote gateway address" });
+  fireEvent.click(getAllByRole(root, "button", { name: "Link gateway" })[0]!);
+  const address = await findByRole(root, "textbox", { name: "Gateway address" });
   fireEvent.input(address, { target: { value: gateway.remote } });
   fireEvent.submit(address.closest("form")!);
-  expect(await findByRole(root, "button", { name: "Disconnect orchard" })).toBeTruthy();
+  expect(await findByRole(root, "button", { name: "More actions for orchard" })).toBeTruthy();
   expect((await sidebar.findByRole("link", { name: "Pairings" })).getAttribute("href")).toBe("/settings/pairings");
   // The linked gateway is administrable (single-user), so Administration appears in place and goes again on disconnect.
   expect((await sidebar.findByRole("heading", { name: /Administration/ })).textContent).toBe("Administrationorchard");
-  fireEvent.click(getByRole(root, "button", { name: "Disconnect orchard" }));
+  fireEvent.click(getByRole(root, "button", { name: "More actions for orchard" }));
+  fireEvent.click(within(await findByRole(root, "menu", { name: "More actions for orchard" })).getByRole("menuitem", { name: "Disconnect" }));
   await waitFor(() => expect(sidebar.queryByRole("link", { name: "Pairings" })).toBeNull());
   await waitFor(() => expect(sidebar.queryByRole("heading", { name: /Administration/ })).toBeNull());
   expect(location.pathname).toBe("/settings/linked-gateways");

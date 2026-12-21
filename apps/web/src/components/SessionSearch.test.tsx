@@ -87,6 +87,17 @@ describe("session search", () => {
     expect(container.querySelector('[role="status"]')).toBeNull();
   });
 
+  it("offers a touch Cancel control that closes the palette", async () => {
+    mount();
+    key("k");
+    await vi.waitFor(() => expect(document.activeElement).toBe(input()));
+    const cancel = container.querySelector<HTMLButtonElement>(".session-search-cancel")!;
+    expect(cancel.textContent).toBe("Cancel");
+    expect(cancel.tabIndex).toBe(-1);
+    cancel.click();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it("shows a spinner with Searching… while nothing has answered", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation(() => new Promise(() => {}));

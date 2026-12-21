@@ -298,7 +298,7 @@ function SearchPalette(props: { onClose: () => void }) {
             <Button
               variant="ghost"
               icon="x"
-                            aria-label="Clear search"
+              aria-label="Clear search"
               tabIndex={-1}
               onClick={() => {
                 setQuery("");
@@ -308,6 +308,7 @@ function SearchPalette(props: { onClose: () => void }) {
               {null}
             </Button>
           </Show>
+          <Button variant="ghost" size="sm" class="session-search-cancel" tabIndex={-1} onClick={props.onClose}>Cancel</Button>
         </div>
         <Show when={error()}>
           <div class="session-search-state session-search-error" role="alert">
@@ -392,6 +393,7 @@ function SearchPalette(props: { onClose: () => void }) {
         justify-content: center; flex: none; width: 30px; height: 30px; padding: 0; border-radius: var(--r-md);
       }
       .session-search .session-search-field > .ui-button:hover:not(:disabled) { color: var(--ink); }
+      .session-search .session-search-field > .session-search-cancel { display: none; width: auto; padding: 0 8px; color: var(--ink-muted); font-size: 14px; font-weight: 500; }
       .session-search-state {
         display: flex; align-items: center; gap: 8px; flex: none; margin: 0; padding: 14px 18px;
         box-shadow: inset 0 1px 0 var(--line); color: var(--ink-muted); font-size: 14px; line-height: 20px;
@@ -451,6 +453,7 @@ function SearchPalette(props: { onClose: () => void }) {
         .session-search .ui-modal { width: 100%; max-height: none; border-radius: 0; }
         .session-search-results { flex: 1; max-height: none; }
         .session-search-esc, .session-search-hint { display: none; }
+        .session-search .session-search-field > .session-search-cancel { display: inline-flex; }
         .session-search-footer:not(:has(.session-search-capped)) { display: none; }
         .session-search-capped { margin-left: 0; }
       }
@@ -461,8 +464,9 @@ function SearchPalette(props: { onClose: () => void }) {
         max-height: min(80dvh, calc(100dvh - var(--desktop-titlebar-height) - 16px));
       }
       @media (max-width: 480px) {
-        .desktop-window .session-search .ui-modal-overlay { padding-top: var(--desktop-titlebar-height); }
+        .desktop-window .session-search .ui-modal-overlay { padding-top: 0; }
         .desktop-window .session-search .ui-modal { max-height: none; }
+        .desktop-window .session-search .ui-modal__body { padding-top: var(--desktop-titlebar-height); }
       }
     `}</style>
     </div>

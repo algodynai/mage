@@ -216,7 +216,8 @@
 }
 .skill-delete-dialog .ui-confirm-actions .ui-button--secondary { box-shadow: inset 0 0 0 1px var(--line-control); background: var(--raised); }
 .skill-delete-dialog .ui-confirm-actions .ui-button--secondary:hover { background: var(--hover); }
-.skill-delete-dialog .ui-confirm-actions .ui-button--danger { background: var(--danger); color: var(--on-danger); }
+/* Batch 3a uses a white label on the solid Delete button in both themes. */
+.skill-delete-dialog .ui-confirm-actions .ui-button--danger { background: var(--danger); color: var(--on-danger); --on-danger: #fff; }
 @media (max-width: 760px) {
   .ui-confirm-backdrop:has(> .skill-delete-dialog) { align-items: flex-end; padding: 0; }
   .ui-confirm-dialog.skill-delete-dialog { width: 100%; max-height: 100dvh; border-radius: 14px 14px 0 0; }

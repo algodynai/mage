@@ -367,15 +367,20 @@ describe("Skill page", () => {
     expect(dialog.textContent).not.toContain("No saved versions yet");
   });
 
-  it("shows the Share dialog with the skill note and platform access read only", async () => {
+  it("shows the Share dialog with the skill note, platform access read only and Save available before edits", async () => {
     await mount();
-    respond = (path) => {
+    respond = (path, init) => {
       if (path === "/api/skills/recipients") return Response.json({ users: [] });
+      if (path === "/api/skills/s1/shares" && init?.method === "PUT") return Response.json({ ok: true });
     };
     getByRole(root, "button", { name: "Share" }).click();
     const dialog = await vi.waitFor(() => getByRole(document.body, "dialog", { name: "Share “meeting-notes”" }));
     expect(dialog.textContent).toContain("People with access can turn this skill on for their own agents. Editors can also change its content. Only you can share or delete it.");
     expect(dialog.textContent).toContain("Or everyone on the platform.");
+    const save = getByRole(dialog, "button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    save.click();
+    await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/s1/shares", method: "PUT", body: { shares: [] } }));
   });
 
   it("builds the Delete dialog from versions, shares and enabled agents and calls today’s delete route", async () => {

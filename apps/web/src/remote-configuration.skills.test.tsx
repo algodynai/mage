@@ -951,10 +951,12 @@ describe("recovery of uncertain dialog writes", () => {
     dialogButton("Save")!.click();
     await vi.waitFor(() => expect(log().filter((entry) => entry === `GET ${east}/api/skills`).length).toBeGreaterThan(readsBefore));
     await vi.waitFor(() => expect(generalAccess().textContent).toBe("Everyone on the platform"));
-    // The draft now equals the saved state, so a second Save has nothing to send.
-    await vi.waitFor(() => expect(dialogButton("Save")!.disabled).toBe(true));
-    dialogButton("Save")!.click(); await tick();
-    expect(writes().filter((request) => request.method === "PUT")).toHaveLength(1);
+    // The skill Share dialog keeps Save available before edits, so a second Save sends the recovered shares.
+    await vi.waitFor(() => expect(dialogButton("Save")!.disabled).toBe(false));
+    gateways.on("PUT", `${east}/api/skill-ids/${wire("same-id")}/shares`, { json: { ok: true } });
+    dialogButton("Save")!.click();
+    await vi.waitFor(() => expect(writes().filter((request) => request.method === "PUT")).toHaveLength(2));
+    expect(writes().filter((request) => request.method === "PUT")[1]?.body).toEqual({ shares: [{ kind: "all", mode: "read" }] });
   });
 
   it("drops a draft change that the recovery read does not show", async () => {

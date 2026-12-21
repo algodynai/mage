@@ -44,6 +44,7 @@ errors and success.
 | `--elev-3` | `0 2px 4px rgba(11,11,11,.05),0 18px 44px -10px rgba(11,11,11,.18)` | `0 2px 4px rgba(0,0,0,.5),0 18px 44px -10px rgba(0,0,0,.65)` |
 | `--on-ink` | `var(--surface)` | Same |
 | `--on-danger` | `var(--surface)` | Same |
+| `--on-danger-solid` | `#ffffff` | Same |
 | `--primary` | `var(--ink)` | Same |
 | `--primary-text` | `oklch(from var(--primary) min(l, .5) c h)` | `oklch(from var(--primary) max(l, .74) c h)` |
 | `--focus-ring` | `var(--accent-ink)` | `var(--accent)` |

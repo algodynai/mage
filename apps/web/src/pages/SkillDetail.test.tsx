@@ -374,13 +374,23 @@ describe("Skill page", () => {
       if (path === "/api/skills/s1/shares" && init?.method === "PUT") return Response.json({ ok: true });
     };
     getByRole(root, "button", { name: "Share" }).click();
-    const dialog = await vi.waitFor(() => getByRole(document.body, "dialog", { name: "Share “meeting-notes”" }));
+    let dialog = await vi.waitFor(() => getByRole(document.body, "dialog", { name: "Share “meeting-notes”" }));
     expect(dialog.textContent).toContain("People with access can turn this skill on for their own agents. Editors can also change its content. Only you can share or delete it.");
     expect(dialog.textContent).toContain("Or everyone on the platform.");
     const save = getByRole(dialog, "button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
     save.click();
-    await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/s1/shares", method: "PUT", body: { shares: [] } }));
+    await vi.waitFor(() => expect(queryByRole(document.body, "dialog", { name: "Share “meeting-notes”" })).toBeNull());
+    expect(requests.filter((request) => request.path === "/api/skills/s1/shares" && request.method === "PUT")).toHaveLength(0);
+
+    getByRole(root, "button", { name: "Share" }).click();
+    dialog = await vi.waitFor(() => getByRole(document.body, "dialog", { name: "Share “meeting-notes”" }));
+    getByRole(dialog, "button", { name: "General access" }).click();
+    getByRole(document.body, "menuitemradio", { name: "Everyone on the platform" }).click();
+    const editedSave = getByRole(dialog, "button", { name: "Save" }) as HTMLButtonElement;
+    await vi.waitFor(() => expect(editedSave.disabled).toBe(false));
+    editedSave.click();
+    await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/s1/shares", method: "PUT", body: { shares: [{ kind: "all", mode: "read" }] } }));
   });
 
   it("builds the Delete dialog from versions, shares and enabled agents and calls today’s delete route", async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, getAllByText, getByRole, getByText, queryAllByRole, waitFor, within } from "@testing-library/dom";
+import { fireEvent, getByRole, getByText, queryAllByRole, waitFor, within } from "@testing-library/dom";
 import { Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
@@ -254,10 +254,12 @@ it("shows N ready in a group header only when that group has a ready source", as
     runtimeRow("codex", "Cedar"),
   ]);
   const { root, done } = mount();
+  const summary = (title: string) => getByText(root, title).closest("details")!.querySelector("summary")!;
   try {
-    await waitFor(() => expect(getAllByText(root, "1 ready")).toHaveLength(2));
-    const summaries = queryAllByRole(root, "region").length;
-    expect(summaries).toBe(9);
+    await waitFor(() => expect(summary("Use a subscription").textContent).toContain("1 ready"));
+    expect(summary("Use a CLI on this device").textContent).toContain("1 ready");
+    expect(summary("Add an API key").textContent).not.toContain("ready");
+    expect(queryAllByRole(root, "region").length).toBe(9);
     expect(root.textContent).not.toContain("0 ready");
   } finally {
     done();

@@ -185,5 +185,6 @@
 @media (max-width: 760px) {
   .ui-access__in { padding: 56px 20px 32px; }
   .ui-access .ui-notice, .ui-access .ui-warning-box { flex-wrap: wrap; }
-  .ui-access--wizard .ui-access__in { padding: 28px 16px 20px; }
+  .ui-access--wizard .ui-access__in { padding: 48px 24px; }
+  .ui-access--wizard .ui-access__col { padding: 20px 16px 24px; }
 }

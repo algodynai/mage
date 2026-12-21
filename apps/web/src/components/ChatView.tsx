@@ -14,7 +14,7 @@ import { stripBase } from "../lib/path";
 import { createFirstChat } from "../desktop-setup/first-chat";
 import { setupRepairHref } from "../desktop-setup/repair";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
-import { MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
+import { MissingItems, MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
 import type { FileAttachment, McpAppViewReference, SubagentRun } from "@mage/shared/types";
 import { decodeRouteParam } from "../lib/path";
 import { createChatSession } from "./chat/createChatSession";
@@ -220,17 +220,22 @@ export function ChatView() {
   const composers = new Map<string, Composer>();
   onCleanup(() => composers.forEach(({ files }) => files.clearFiles()));
   const run = createMemo(() => typeof searchParams.run === "string" ? { agentId: params.agentId, key: searchParams.run } : undefined);
+  // Chat views without a composer keep the setup links at the page bottom.
+  const pageRepair = () => <MissingItems placement="page" />;
   return (
     <Show when={run()} keyed fallback={
       <Show when={ready()} fallback={agent.error ? (
-        <EmptyState variant="page" icon="message-square-off" title="This chat isn’t available"
-          actions={[
-            { label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() },
-            { label: "Go to Agents", href: "/agents" },
-          ]}>
-          The agent may have been deleted, or its gateway is offline.
-        </EmptyState>
-      ) : <p class="page-loading" role="status">Loading chat…</p>}>
+        <>
+          <EmptyState variant="page" icon="message-square-off" title="This chat isn’t available"
+            actions={[
+              { label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() },
+              { label: "Go to Agents", href: "/agents" },
+            ]}>
+            The agent may have been deleted, or its gateway is offline.
+          </EmptyState>
+          {pageRepair()}
+        </>
+      ) : <><p class="page-loading" role="status">Loading chat…</p>{pageRepair()}</>}>
         <Show when={legacy()} keyed fallback={
           <Show when={durableChat()} keyed fallback={
             <Show when={unavailable()} fallback={
@@ -255,18 +260,19 @@ export function ChatView() {
                     actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void refetchAgent() }]}>
                     {text()}
                   </EmptyState>
+                  {pageRepair()}
                 </>;
               }}
             </Show>
           }>
-            {(chat) => <LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} durable />}
+            {(chat) => <><LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} durable />{pageRepair()}</>}
           </Show>
         }>
-          {(chat) => <LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} />}
+          {(chat) => <><LegacyChatViewer agent={chat.agent} sessionId={chat.sessionId} />{pageRepair()}</>}
         </Show>
       </Show>
     }>
-      {(current) => <FeedRunPage agentId={current.agentId} run={current.key} />}
+      {(current) => <><FeedRunPage agentId={current.agentId} run={current.key} />{pageRepair()}</>}
     </Show>
   );
 }

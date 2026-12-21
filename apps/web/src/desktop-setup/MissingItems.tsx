@@ -57,7 +57,7 @@ export function MissingItemsView(props: { state: MissingSetup; placement?: "comp
     </WarningBox>
   </Show>;
   return <Show when={props.placement === "page"} fallback={notice()}>
-    <div class="setup-repair-page">{notice()}</div>
+    <Show when={props.state.visible()}><div class="setup-repair-page">{notice()}</div></Show>
   </Show>;
 }
 

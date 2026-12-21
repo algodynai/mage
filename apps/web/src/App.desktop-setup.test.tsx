@@ -1005,6 +1005,21 @@ it("keeps the desktop setup links on a page without a sidebar", async () => {
   }
 });
 
+it("keeps the repair notice on a chat view without a composer", async () => {
+  wizardExited = true;
+  overrides = (path) => {
+    if (path === "/api/agents/alpha") return response({ error: "not_found" }, 404);
+    if (path === "/api/model-access/models") return response({ models: [] });
+    if (path === "/api/agents") return response([{ id: "alpha", name: "Alpha", model: { provider: "openai", model: "owned" } }]);
+  };
+  boot("/chat/alpha?session=old-session");
+  await heading("This chat isn’t available");
+  const notice = await findByRole(root, "status", { name: "Missing setup items" });
+  expect(within(notice).getByText("No model source is on yet. Agents can't reply until you turn one on.")).toBeTruthy();
+  const link = within(notice).getByRole("link", { name: "Model access" }) as HTMLAnchorElement;
+  expect(new URL(link.href).searchParams.get("return")).toBe("/chat/alpha?session=old-session");
+});
+
 it.each([true, false])("shows the empty list action only in desktop mode (%s)", async (flag) => {
   mode = flag; wizardExited = true;
   if (flag) overrides = (path, method) => path === "/api/agents" && method === "POST" ? response({ id: "alpha" }) : undefined;
@@ -1207,6 +1222,24 @@ it("lets setup progress after a failed profile save by skipping the step", async
   await click("Skip");
   await heading("Where do your agents run?");
   expect(setupWrites).toEqual([{ skipped: ["profile"] }]);
+});
+
+it("clears a failed profile save after leaving and returning to the profile step", async () => {
+  overrides = (path, method) => path === "/api/me/profile" && method === "PATCH" ? response({}, 503) : undefined;
+  boot("/agents");
+  await click("Get started");
+  fireEvent.input(getByLabelText(root, "Name"), { target: { value: "Alex Moreau" } });
+  fireEvent.input(getByLabelText(root, "Email"), { target: { value: "alex@example.com" } });
+  await click("Continue");
+  await findByRole(root, "alert");
+  await click("Back");
+  await heading("All your agents. One app.");
+  await click("Get started");
+  await heading("What should your agents call you?");
+  expect(queryByRole(root, "alert")).toBeNull();
+  expect((getByLabelText(root, "Name") as HTMLInputElement).disabled).toBe(false);
+  expect((getByLabelText(root, "Email") as HTMLInputElement).disabled).toBe(false);
+  expect((await button("Continue") as HTMLButtonElement).disabled).toBe(false);
 });
 
 it("retries a failed profile save with Try again", async () => {

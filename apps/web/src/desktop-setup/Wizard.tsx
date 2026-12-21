@@ -105,6 +105,7 @@ export default function Wizard() {
   };
   const back = () => {
     setError("");
+    setProfileError("");
     if (link()) void closeLink();
     else setStep(steps[index() - 1] ?? "welcome");
   };

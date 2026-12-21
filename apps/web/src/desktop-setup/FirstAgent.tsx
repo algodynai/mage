@@ -113,7 +113,7 @@ export function FirstAgent(props: { models: Model[]; onCreated: (id: string, ses
       </div>
     </div>
     <Show when={error()}>
-      {(message) => <p class="wizard-agent-error" role="alert"><Icon name="triangle-alert" aria-hidden="true" />{message()}</p>}
+      {(message) => <p class="wizard-agent-error" role="alert"><Icon name="triangle-alert" aria-hidden="true" />{message()}{" "}<button type="button" class="wizard-retry" disabled={!!creating()} onClick={() => { const draft = retry(); if (draft) void create(draft); }}>Try again</button></p>}
     </Show>
     <Show when={creating()}>{(draft) => <AgentCraftingScreen name={draft().name} agentId={previewId()} ribbon={avatar() ?? undefined} doneAt={doneAt()} />}</Show>
     <Button variant="primary" size="xl" class="wizard-cta" type="submit" disabled={(!retry() && !model()) || !!creating()}>{retry() ? "Retry" : "Create agent"}</Button>

@@ -45,12 +45,14 @@
   border: 0;
   padding: 0;
   background: transparent;
-  color: inherit;
+  color: var(--ink);
   font: inherit;
   text-decoration: underline;
+  text-decoration-color: var(--line-control);
   text-underline-offset: 3px;
   cursor: pointer;
 }
+.model-access-page .ferr .mlink:hover { text-decoration-color: currentColor; }
 .model-access-page .model-access-hint { margin: 16px 0 0; text-align: center; }
 .model-access-page .setup-key-form { width: auto; }
 .model-access-page .setup-key-form > * { width: 100%; }

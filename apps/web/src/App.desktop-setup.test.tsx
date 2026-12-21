@@ -307,9 +307,33 @@ it("shows the crafting screen until a failed create returns", async () => {
   expect(within(screen).getByRole("status").textContent).toContain("Crafting Test Agent");
   expect(location.pathname).toBe("/setup");
   create.reply(response({ error: "unavailable", message: "Could not create the agent." }, 503));
-  expect((await findByRole(root, "alert")).textContent).toBe("Could not create the agent.");
+  const alert = await findByRole(root, "alert");
+  expect(alert.textContent).toBe("Could not create the agent. Try again");
+  expect(within(alert).getByRole("button", { name: "Try again" })).toBeTruthy();
   expect(queryByRole(root, "dialog", { name: "Agent creation" })).toBeNull();
   expect(await button("Retry")).toBeTruthy();
+});
+
+it("retries creation from the Try again in the create error", async () => {
+  const drafts: Record<string, unknown>[] = [];
+  overrides = (path, method, body) => {
+    if (path === "/api/agents" && method === "POST") {
+      drafts.push(body);
+      return drafts.length === 1
+        ? response({ error: "unavailable", message: "Could not create the agent." }, 503)
+        : response({ id: "alpha" }, 201);
+    }
+  };
+  boot("/setup");
+  await modelScreen();
+  await click("Continue");
+  await heading("Create your first agent.");
+  await click("Create agent");
+  const alert = await findByRole(root, "alert");
+  expect(alert.textContent).toBe("Could not create the agent. Try again");
+  fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(location.pathname).toBe("/chat/alpha"));
+  expect(drafts).toEqual([drafts[0], drafts[0]]);
 });
 
 it("shows Reload models on a failed first model read and the error line only after a failed reload", async () => {
@@ -350,7 +374,7 @@ it.each([undefined, true])("retries creation with gateway ribbon support %s", as
   expect((getByRole(root, "textbox", { name: "Purpose" }) as HTMLInputElement).value).toBe("Sort my inbox and draft my replies.");
   expect(await button("Model: Owned, OpenAI · API key")).toBeTruthy();
   await click("Create agent");
-  expect((await findByRole(root, "alert")).textContent).toBe("Remove the $env: or $secret: prefix.");
+  expect((await findByRole(root, "alert")).textContent).toBe("Remove the $env: or $secret: prefix. Try again");
   await click("Retry");
   await waitFor(() => expect(location.pathname).toBe("/chat/alpha"));
   expect(new URLSearchParams(location.search).get("session")).toBe(firstChat?.sessionId);

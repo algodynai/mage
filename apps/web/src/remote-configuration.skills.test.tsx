@@ -577,16 +577,51 @@ describe("skill administration of a chosen gateway", () => {
     gateways.on("GET", `${east}/api/skills/recipients`, { json: { users: [{ id: "u2", name: "Una", email: "una@example.test" }] } });
   });
 
-  it("shows skill and date columns on a linked single-user gateway", async () => {
+  it("shows the local Skills look on a linked single-user gateway", async () => {
     mount("/settings/admin/skills?gateway=west");
     const page = within(container);
     await page.findByRole("link", { name: "West Admin Skill" });
-    expect(page.getByRole("heading", { name: "Your skills" })).toBeDefined();
-    expect(page.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Skill", "Updated", "Actions"]);
-    expect(page.queryByRole("button", { name: "Transfer West Admin Skill" })).toBeNull();
-    page.getByRole("button", { name: "Delete West Admin Skill" }).click();
-    expect(within(await page.findByRole("alertdialog")).getByRole("heading").textContent).toBe("Delete this skill?");
-    expect(container.textContent).toContain("on this gateway");
+    expect(page.getByRole("heading", { level: 1 }).textContent).toBe("Skills on west");
+    expect(container.textContent).toContain("Review the skills on this gateway. Manage the skills available to every agent.");
+    expect(page.getByRole("region", { name: "Your skills" })).toBeDefined();
+    expect(page.queryByRole("columnheader")).toBeNull();
+    expect(page.queryByRole("switch")).toBeNull();
+    const trigger = page.getByRole("button", { name: "Actions for West Admin Skill" });
+    trigger.click();
+    expect(within(document.body).queryByRole("menuitem", { name: "Transfer…" })).toBeNull();
+    expect(within(document.body).getByRole("menuitem", { name: "Disable" })).toBeDefined();
+    expect(within(document.body).getByRole("menuitem", { name: "Delete" })).toBeDefined();
+    trigger.click();
+    trigger.click();
+    within(document.body).getByRole("menuitem", { name: "Delete" }).click();
+    const dialog = within(await page.findByRole("alertdialog"));
+    expect(dialog.getByRole("heading").textContent).toBe("Delete this skill?");
+    expect(dialog.getByText("West Admin Skill is deleted for good. Agents stop using it.")).toBeTruthy();
+  });
+
+  it("titles the linked admin page with the gateway name and keeps the section order", async () => {
+    mount("/settings/admin/skills?gateway=east");
+    const page = within(container);
+    await vi.waitFor(() => expect(text()).toContain("East Admin Skill"));
+    expect(page.getByRole("heading", { level: 1 }).textContent).toBe("Skills on east");
+    expect(text()).toContain("Review the skills on east. Disable or delete a skill that is shared with everyone.");
+    const main = page.getByRole("main", { name: "Skills on east" });
+    expect(within(main).getAllByRole("heading", { level: 2 }).map((node) => node.textContent)).toEqual(["User skills1", "Always on0", "From agent workspaces"]);
+  });
+
+  it("shows the linked load error with Retry and keeps the other sections when user skills are empty", async () => {
+    let failing = true;
+    gateways.on("GET", `${east}/api/admin/skills`, () => failing ? { status: 503, json: { error: "unavailable" } } : { json: { skills: [], agent: [], system: [{ ...skill("builtin:search", "search", { kind: "builtin", locked: true }) }] } });
+    mount("/settings/admin/skills?gateway=east");
+    const page = within(container);
+    await vi.waitFor(() => expect(text()).toContain("Couldn’t load the skills on east."));
+    failing = false;
+    page.getByRole("button", { name: "Retry" }).click();
+    await vi.waitFor(() => expect(text()).toContain("No user skills yet. They show here after someone uploads, creates or imports a skill."));
+    const main = page.getByRole("main", { name: "Skills on east" });
+    expect(within(main).getAllByRole("heading", { level: 2 }).map((node) => node.textContent)).toEqual(["User skills0", "Always on1", "From agent workspaces"]);
+    expect(text()).toContain("Comes with Mage · All agents");
+    expect(text()).toContain("No agent workspace skills.");
   });
 
   it("lists the skills of the chosen gateway only, keeps equal IDs apart, and links with the gateway", async () => {
@@ -622,15 +657,24 @@ describe("skill administration of a chosen gateway", () => {
     gateways.on("PUT", `${east}/api/skill-ids/${wire("same-id")}/owner`, { json: { ok: true } });
     gateways.on("DELETE", `${east}/api/skill-ids/${wire("same-id")}`, { json: { ok: true } });
     mount("/settings/admin/skills?gateway=east");
-    await vi.waitFor(() => expect(labelled("Disable East Admin Skill")).not.toBeNull());
-    labelled("Disable East Admin Skill")!.click();
+    await vi.waitFor(() => expect(labelled("Actions for East Admin Skill")).not.toBeNull());
+    labelled("Actions for East Admin Skill")!.click();
+    await vi.waitFor(() => expect(queryByRole(container, "menuitem", { name: "Disable for everyone" })).not.toBeNull());
+    queryByRole(container, "menuitem", { name: "Disable for everyone" })!.click();
     await vi.waitFor(() => expect(writes().find((request) => request.url === `${east}/api/skill-ids/${wire("same-id")}/admin`)?.body).toEqual({ disabledByAdmin: true }));
-    await vi.waitFor(() => expect(labelled("Disable East Admin Skill")?.hasAttribute("disabled")).toBe(false));
-    labelled("Transfer East Admin Skill")!.click();
+    await vi.waitFor(() => expect(labelled("Actions for East Admin Skill")?.hasAttribute("disabled")).toBe(false));
+    labelled("Actions for East Admin Skill")!.click();
     await tick();
-    expect(document.body.textContent).toContain("Transfer skill");
-    labelled("Delete East Admin Skill")!.click();
+    queryByRole(container, "menuitem", { name: "Transfer…" })!.click();
     await tick();
+    expect(document.body.textContent).toContain("Transfer East Admin Skill");
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent?.trim() === "Cancel")!.click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="alertdialog"]')).toBeNull());
+    labelled("Actions for East Admin Skill")!.click();
+    await tick();
+    queryByRole(container, "menuitem", { name: "Delete" })!.click();
+    await tick();
+    expect(document.body.textContent).toContain("Delete platform-wide skill");
     Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((item) => item.textContent?.trim() === "Delete").pop()!.click();
     await vi.waitFor(() => expect(log()).toContain(`DELETE ${east}/api/skill-ids/${wire("same-id")}`));
   });
@@ -641,14 +685,17 @@ describe("skill administration of a chosen gateway", () => {
     gateways.on("GET", `${east}/api/skill-ids/${wire(id)}/default`, { json: { outsidePaths: [] } });
     gateways.on("POST", `${east}/api/skill-ids/${wire(id)}/default`, { json: { id: "default:tool", name: "tool" } });
     mount("/settings/admin/skills?gateway=east");
-    await vi.waitFor(() => expect(labelled("Mark Agent Tool as system")).not.toBeNull());
-    labelled("Mark Agent Tool as system")!.click();
+    await vi.waitFor(() => expect(within(container).getByRole("switch", { name: "Mark Agent Tool as system" })).toBeTruthy());
+    within(container).getByRole("switch", { name: "Mark Agent Tool as system" }).click();
     await vi.waitFor(() => expect(writes().find((request) => request.url === `${east}/api/skill-ids/${wire(id)}/system`)?.body).toEqual({ system: true }));
-    await vi.waitFor(() => expect((labelled("Mark Agent Tool as system") as HTMLInputElement).disabled).toBe(false));
+    await vi.waitFor(() => expect((within(container).getByRole("switch", { name: "Mark Agent Tool as system" }) as HTMLButtonElement).disabled).toBe(false));
     labelled("Make Agent Tool a default skill")!.click();
     await vi.waitFor(() => expect(log()).toContain(`GET ${east}/api/skill-ids/${wire(id)}/default`));
-    await tick();
-    Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((item) => item.textContent?.trim() === "Make default").pop()!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Make Agent Tool a default skill?"));
+    expect(document.body.textContent).toContain("It moves from Pom’s workspace to the default skills, and is removed from the workspace. Every agent gets it, always on.");
+    const confirm = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((item) => item.textContent?.trim() === "Make default").pop()!;
+    await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+    confirm().click();
     await vi.waitFor(() => expect(log()).toContain(`POST ${east}/api/skill-ids/${wire(id)}/default`));
   });
 
@@ -681,9 +728,11 @@ describe("skill administration of a chosen gateway", () => {
   it("reads the same list again after a failed admin write, and keeps the controls off until a read works", async () => {
     gateways.on("PUT", `${east}/api/skill-ids/${wire("same-id")}/admin`, { status: 502, json: { error: "gateway_offline" } });
     mount("/settings/admin/skills?gateway=east");
-    await vi.waitFor(() => expect(labelled("Disable East Admin Skill")).not.toBeNull());
+    await vi.waitFor(() => expect(labelled("Actions for East Admin Skill")).not.toBeNull());
     gateways.on("GET", `${east}/api/admin/skills`, { status: 502, json: { error: "gateway_offline" } });
-    labelled("Disable East Admin Skill")!.click();
+    labelled("Actions for East Admin Skill")!.click();
+    await tick();
+    queryByRole(container, "menuitem", { name: "Disable for everyone" })!.click();
     await vi.waitFor(() => expect(text()).toContain("Retry"));
     expect(writes()).toHaveLength(1);
     gateways.on("GET", `${east}/api/admin/skills`, { json: adminData("East Admin Skill", { disabledByAdmin: true }) });
@@ -695,13 +744,15 @@ describe("skill administration of a chosen gateway", () => {
     let fail: (() => void) | undefined;
     gateways.on("PUT", `${east}/api/skill-ids/${wire("same-id")}/admin`, () => new Promise<FakeAnswer>((resolve) => { fail = () => resolve({ status: 403, json: { error: "forbidden" } }); }));
     mount("/settings/admin/skills?gateway=east");
-    await vi.waitFor(() => expect(labelled("Disable East Admin Skill")).not.toBeNull());
-    labelled("Disable East Admin Skill")!.click();
+    await vi.waitFor(() => expect(labelled("Actions for East Admin Skill")).not.toBeNull());
+    labelled("Actions for East Admin Skill")!.click();
+    await tick();
+    queryByRole(container, "menuitem", { name: "Disable for everyone" })!.click();
     await vi.waitFor(() => expect(fail).toBeDefined());
     history.set({ value: "/settings/admin/skills" });
     await vi.waitFor(() => expect(text()).toContain("Local Admin Skill"));
     history.set({ value: "/settings/admin/skills?gateway=east" });
-    await vi.waitFor(() => expect(labelled("Disable East Admin Skill")?.hasAttribute("disabled")).toBe(false));
+    await vi.waitFor(() => expect(labelled("Actions for East Admin Skill")?.hasAttribute("disabled")).toBe(false));
     const before = gateways.requests.length;
     fail!();
     await tick();

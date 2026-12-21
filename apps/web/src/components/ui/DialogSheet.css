@@ -37,6 +37,8 @@
 .ui-modal--sheet .ui-modal__error { background: var(--danger-wash); }
 
 .ui-confirm-dialog.ui-confirm-dialog--sheet h3 { margin: 0; padding: 18px 24px 4px; font: 600 17px/24px var(--font); }
+.ui-confirm-dialog.ui-confirm-dialog--sheet .ui-confirm-header:has(.ui-confirm-close) { padding: 18px 16px 4px 24px; }
+.ui-confirm-dialog.ui-confirm-dialog--sheet .ui-confirm-header:has(.ui-confirm-close) h3 { padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-confirm-dialog.ui-confirm-dialog--sheet p { margin: 0; padding: 10px 24px 22px; font: 400 14px/21px var(--font); }
 .ui-confirm-dialog.ui-confirm-dialog--sheet .ui-confirm-error { padding-top: 0; padding-bottom: 8px; font-size: 13px; line-height: 18px; }
 .ui-confirm-dialog.ui-confirm-dialog--sheet .ui-confirm-actions { margin: 0; padding: 14px 24px 20px; }

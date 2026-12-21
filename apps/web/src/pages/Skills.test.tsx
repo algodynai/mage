@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryByText } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryByText, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { ErrorBoundary, Suspense } from "solid-js";
 import { Route, Router } from "@solidjs/router";
@@ -214,16 +214,52 @@ describe("Skills", () => {
   });
   it("lets a superadmin inspect collisions and disable a platform-wide skill", async () => {
     setCapabilitiesForTests({ multiUser: true, user: { id: "admin", name: "Admin", role: "superadmin" } });
-    respond = (path) => path === "/api/skills/recipients" ? Response.json({ users: [{ id: "bob", name: "Bob", email: "bob@example.com" }] }) : path === "/api/admin/skills" ? Response.json({ skills: [{ ...row("s1", "meeting-notes", { shares: [{ kind: "all", mode: "read" }, { kind: "user", id: "bob", mode: "write" }] }), enabledCount: 3, collisions: ["default:meeting-notes"] }], agent: [], system: [row("builtin:dashboard", "dashboard", { kind: "builtin", locked: true }), row("default:hr-writing", "hr-writing", { kind: "default", locked: true, agents: ["hr"] })] }) : undefined;
+    respond = (path) => {
+      if (path === "/api/skills/recipients") return Response.json({ users: [{ id: "bob", name: "Bob", email: "bob@example.com" }] });
+      if (path === "/api/admin/skills") return Response.json({
+        skills: [{ ...row("s1", "meeting-notes", { shares: [{ kind: "all", mode: "read" }, { kind: "user", id: "bob", mode: "write" }] }), enabledCount: 3, collisions: ["default:meeting-notes"], ownerActive: true, ownerId: "u1" }],
+        agent: [],
+        system: [row("builtin:dashboard", "dashboard", { kind: "builtin", locked: true }), row("default:meeting-notes", "meeting-notes", { kind: "default", locked: true }), row("default:hr-writing", "hr-writing", { kind: "default", locked: true, agents: ["hr"] })],
+      });
+      return undefined;
+    };
     history.replaceState({}, "", "/admin/skills");
     dispose = render(() => <Router><Route path="/admin/skills" component={AdminSkills} /></Router>, root);
-    await vi.waitFor(() => expect(root.textContent).toContain("default:meeting-notes"));
-    expect(root.textContent).toContain("Ada"); expect(root.textContent).toContain("3 users");
-    expect(root.textContent).toContain("System skills"); expect(control<HTMLAnchorElement>("link", "dashboard").getAttribute("href")).toBe("/skills/builtin%3Adashboard");
+    await vi.waitFor(() => expect(root.textContent).toContain("Same name as meeting-notes"));
+    expect((getByText(root, "Same name as meeting-notes").closest("[title]"))?.getAttribute("title")).toBe("A system skill with the same name takes precedence.");
+    expect(root.textContent).toContain("Ada"); expect(root.textContent).toContain("Enabled by 3 users");
+    expect(root.textContent).toContain("Always on"); expect(control<HTMLAnchorElement>("link", "dashboard").getAttribute("href")).toBe("/skills/builtin%3Adashboard");
     expect(root.textContent).toContain("All agents"); expect(root.textContent).toContain("hr-writing");
     await vi.waitFor(() => expect(root.textContent).toContain("Bob · edit")); expect(root.textContent).not.toContain("bob · edit");
-    click("Disable meeting-notes");
+    click("Actions for meeting-notes");
+    getByRole(root, "menuitem", { name: "Disable for everyone" }).click();
     await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/s1/admin", method: "PUT", body: { disabledByAdmin: true } }));
+  });
+  it("redraws the admin page for a multi-user superadmin with the place title and meta rows", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "admin", name: "Admin", role: "superadmin" } });
+    respond = (path) => {
+      if (path === "/api/skills/recipients") return Response.json({ users: [{ id: "bob", name: "Bob", email: "bob@example.com" }] });
+      if (path === "/api/admin/skills") return Response.json({
+        skills: [
+          { ...row("s1", "brand-voice", { shares: [{ kind: "all", mode: "read" }, { kind: "user", id: "bob", mode: "write" }], updatedAt: "2026-12-14T12:00:00" }), enabledCount: 1, collisions: [], ownerActive: true, ownerId: "u1" },
+          { ...row("s2", "old-deck", { ownerName: "Camille Petit", shares: [], updatedAt: null }), enabledCount: 0, collisions: [], ownerActive: false, ownerId: "u2" },
+        ],
+        agent: [row("agent:jony:baseline", "baseline-ui", { kind: "agent", agentId: "jony", agentName: "Jony", updatedAt: null, system: true })],
+        system: [row("builtin:dashboard", "dashboard", { kind: "builtin", locked: true }), row("default:hr-writing", "hr-writing", { kind: "default", locked: true, agents: ["hr"] })],
+      });
+      return undefined;
+    };
+    history.replaceState({}, "", "/admin/skills");
+    dispose = render(() => <Router><Route path="/admin/skills" component={AdminSkills} /></Router>, root);
+    await vi.waitFor(() => expect(root.querySelector("h1")?.textContent).toBe("Skills on this gateway"));
+    expect(getByText(root, "Review the skills on this gateway. Disable or delete a skill that is shared with everyone.")).toBeTruthy();
+    await vi.waitFor(() => expect(getAllByRole(root, "heading", { level: 2 }).map((node) => node.textContent)).toEqual(["User skills2", "Always on2", "From agent workspaces"]));
+    expect(queryByRole(root, "table")).toBeNull();
+    await vi.waitFor(() => expect(getByText(root, "Ada · Everyone · view, Bob · edit · Enabled by 1 user · Updated Dec 14")).toBeTruthy());
+    expect(root.textContent).toContain("Camille Petit · Owner inactive · Private · Enabled by 0 users");
+    expect(getByText(root, "Comes with Mage · All agents")).toBeTruthy();
+    expect(getByText(root, "Default · Agents: hr")).toBeTruthy();
+    expect(getByRole(root, "switch", { name: "Mark baseline-ui as system" })).toBeTruthy();
   });
   it("lets a superadmin mark an agent skill as system on the admin page", async () => {
     setCapabilitiesForTests({ multiUser: true, user: { id: "admin", name: "Admin", role: "superadmin" } });
@@ -234,8 +270,136 @@ describe("Skills", () => {
     await vi.waitFor(() => expect(root.textContent).toContain("onboarding guidance"));
     expect(root.querySelector("[role=tabpanel]")?.getAttribute("aria-label")).toBe("HR");
     expect(control<HTMLAnchorElement>("link", "onboarding").getAttribute("href")).toBe("/skills/agent%3Ahr%3Askills%2Fonboarding");
-    control<HTMLInputElement>("switch", "Mark onboarding as system").click();
+    const toggle = () => getByRole<HTMLButtonElement>(root, "switch", { name: "Mark onboarding as system" });
+    expect(toggle().closest("[title]")?.getAttribute("title")).toBe("Hide it from the Skills page. The agent still uses it.");
+    toggle().click();
     await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/agent%3Ahr%3Askills%2Fonboarding/system", method: "PUT", body: { system: true } }));
+    await vi.waitFor(() => expect(toggle().disabled).toBe(false));
+  });
+  it("offers row menu actions by sharing and state on the admin page", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "admin", name: "Admin", role: "superadmin" } });
+    const base = (id: string, name: string, extra = {}) => ({ ...row(id, name, extra), enabledCount: 0, collisions: [], ownerActive: true, ownerId: "u1" });
+    respond = (path) => {
+      if (path === "/api/skills/recipients") return Response.json({ users: [] });
+      if (path === "/api/admin/skills") return Response.json({
+        skills: [
+          base("wide", "wide-skill", { shares: [{ kind: "all", mode: "read" }] }),
+          base("private", "private-skill", { shares: [] }),
+          base("wide-off", "wide-off", { shares: [{ kind: "all", mode: "read" }], disabledByAdmin: true }),
+          base("private-off", "private-off", { shares: [], disabledByAdmin: true }),
+        ],
+        agent: [], system: [],
+      });
+      return undefined;
+    };
+    history.replaceState({}, "", "/admin/skills");
+    dispose = render(() => <Router><Route path="/admin/skills" component={AdminSkills} /></Router>, root);
+    await vi.waitFor(() => expect(root.textContent).toContain("wide-skill guidance"));
+    expect(root.textContent).toContain("No system skills.");
+    expect(root.textContent).toContain("No agent workspace skills.");
+    const items = (name: string) => {
+      click(`Actions for ${name}`);
+      const names = getAllByRole(root, "menuitem").map((node) => node.textContent);
+      click(`Actions for ${name}`);
+      return names;
+    };
+    expect(items("wide-skill")).toEqual(["Transfer…", "Disable for everyone", "Delete"]);
+    expect(items("private-skill")).toEqual(["Transfer…"]);
+    expect(items("wide-off")).toEqual(["Transfer…", "Delete"]);
+    expect(items("private-off")).toEqual(["Transfer…"]);
+    expect(getByRole(root, "button", { name: "Restore wide-off" })).toBeTruthy();
+    expect(getByRole(root, "button", { name: "Restore private-off" })).toBeTruthy();
+    expect(queryByRole(root, "button", { name: "Restore wide-skill" })).toBeNull();
+  });
+  it("transfers a skill from the restyled dialog after picking a new owner", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "admin", name: "Admin", role: "superadmin" } });
+    respond = (path) => {
+      if (path === "/api/skills/recipients") return Response.json({ users: [
+        { id: "u1", name: "Audrey U.", email: "audrey@algodyn.ai" },
+        { id: "u2", name: "Marc B.", email: "marc@algodyn.ai" },
+        { id: "u3", name: "Léo R.", email: "leo@algodyn.ai" },
+      ] });
+      if (path === "/api/admin/skills") return Response.json({
+        skills: [{ ...row("s1", "brand-voice", { ownerName: "Audrey U.", shares: [] }), enabledCount: 0, collisions: [], ownerActive: true, ownerId: "u1" }],
+        agent: [], system: [],
+      });
+      return undefined;
+    };
+    history.replaceState({}, "", "/admin/skills");
+    dispose = render(() => <Router><Route path="/admin/skills" component={AdminSkills} /></Router>, root);
+    await vi.waitFor(() => expect(root.textContent).toContain("brand-voice guidance"));
+    click("Actions for brand-voice");
+    getByRole(root, "menuitem", { name: "Transfer…" }).click();
+    const dialog = within(await vi.waitFor(() => { const node = document.body.querySelector<HTMLElement>('[role="alertdialog"]'); expect(node).toBeTruthy(); return node!; }));
+    expect(dialog.getByRole("heading").textContent).toBe("Transfer brand-voice");
+    expect(dialog.getByRole("button", { name: "Close" })).toBeTruthy();
+    expect(dialog.getByText("Give brand-voice to another user. The new owner can edit, share and delete it. The current owner loses access unless it is shared with them.")).toBeTruthy();
+    expect(dialog.getByText("New owner")).toBeTruthy();
+    dialog.getByRole("button", { name: "Transfer" }).click();
+    await vi.waitFor(() => expect(dialog.getByText("Choose a new owner.")).toBeTruthy());
+    expect(requests.some((request) => request.path === "/api/skills/s1/owner")).toBe(false);
+    const picker = dialog.getByRole<HTMLInputElement>("combobox", { name: "Select a user" });
+    picker.focus();
+    picker.value = "audrey";
+    picker.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await vi.waitFor(() => expect(dialog.getByText("No matching users")).toBeTruthy());
+    picker.value = "marc@algodyn.ai";
+    picker.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await vi.waitFor(() => expect(dialog.getByRole("option", { name: "Marc B. (marc@algodyn.ai)" })).toBeTruthy());
+    expect(dialog.getByText("(marc@algodyn.ai)")).toBeTruthy();
+    dialog.getByRole("option", { name: "Marc B. (marc@algodyn.ai)" }).click();
+    await vi.waitFor(() => expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Transfer" }).disabled).toBe(false));
+    dialog.getByRole("button", { name: "Transfer" }).click();
+    await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/s1/owner", method: "PUT", body: { ownerId: "u2" } }));
+    await vi.waitFor(() => expect(document.body.querySelector('[role="alertdialog"]')).toBeNull());
+  });
+  it("makes an agent skill default after showing outside paths in the admin dialog", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "admin", name: "Admin", role: "superadmin" } });
+    const check = Promise.withResolvers<Response>();
+    const onboarding = row("agent:jony:baseline", "baseline-ui", { kind: "agent", agentId: "jony", agentName: "Jony", system: false });
+    respond = (path, init) => {
+      if (path === "/api/skills/recipients") return Response.json({ users: [] });
+      if (path === "/api/admin/skills") return Response.json({ skills: [], agent: [onboarding], system: [] });
+      if (path === "/api/skills/agent%3Ajony%3Abaseline/default" && (init?.method ?? "GET") === "GET") return check.promise;
+      if (path === "/api/skills/agent%3Ajony%3Abaseline/default" && init?.method === "POST") return Response.json({ id: "default:baseline", name: "baseline-ui" });
+      return undefined;
+    };
+    history.replaceState({}, "", "/admin/skills");
+    dispose = render(() => <Router><Route path="/admin/skills" component={AdminSkills} /></Router>, root);
+    await vi.waitFor(() => expect(root.textContent).toContain("baseline-ui guidance"));
+    getByRole(root, "button", { name: "Make baseline-ui a default skill" }).click();
+    const dialog = within(await vi.waitFor(() => { const node = document.body.querySelector<HTMLElement>('[role="alertdialog"]'); expect(node).toBeTruthy(); return node!; }));
+    expect(dialog.getByRole("heading").textContent).toBe("Make baseline-ui a default skill?");
+    expect(dialog.getByText("It moves from Jony’s workspace to the default skills, and is removed from the workspace. Every agent gets it, always on.")).toBeTruthy();
+    expect(dialog.getByRole("status").textContent).toBe("Checking file paths…");
+    expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Make default" }).disabled).toBe(true);
+    check.resolve(Response.json({ outsidePaths: Array.from({ length: 10 }, (_, index) => `/outside/file-${index + 1}.md`) }));
+    await vi.waitFor(() => expect(dialog.getByText(/This skill refers to files outside its folder\. Other agents may not have them:/)).toBeTruthy());
+    expect(dialog.getByText("/outside/file-1.md")).toBeTruthy();
+    expect(dialog.getByText("/outside/file-8.md")).toBeTruthy();
+    expect(dialog.queryByText("/outside/file-9.md")).toBeNull();
+    await vi.waitFor(() => expect(dialog.getByText(/And 2 more\./)).toBeTruthy());
+    dialog.getByRole("button", { name: "Make default anyway" }).click();
+    await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/agent%3Ajony%3Abaseline/default", method: "POST", body: undefined }));
+  });
+  it("shows the admin load error and keeps the other sections when user skills are empty", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "admin", name: "Admin", role: "superadmin" } });
+    let failing = true;
+    respond = (path) => {
+      if (path === "/api/skills/recipients") return Response.json({ users: [] });
+      if (path === "/api/admin/skills") return failing ? Response.json({ error: "unavailable" }, { status: 503 }) : Response.json({ skills: [], agent: [], system: [row("builtin:dashboard", "dashboard", { kind: "builtin", locked: true })] });
+      return undefined;
+    };
+    history.replaceState({}, "", "/admin/skills");
+    dispose = render(() => <Router><Route path="/admin/skills" component={AdminSkills} /></Router>, root);
+    await vi.waitFor(() => expect(root.textContent).toContain("Couldn’t load the skills on this gateway."));
+    expect(getByRole(root, "button", { name: "Retry" })).toBeTruthy();
+    failing = false;
+    getByRole(root, "button", { name: "Retry" }).click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No user skills yet. They show here after someone uploads, creates or imports a skill."));
+    expect(getAllByRole(root, "heading", { level: 2 }).map((node) => node.textContent)).toEqual(["User skills0", "Always on1", "From agent workspaces"]);
+    expect(root.textContent).toContain("Comes with Mage · All agents");
+    expect(root.textContent).toContain("No agent workspace skills.");
   });
   it("refreshes on focus and discovers a newly imported skill through polling", async () => {
     vi.useFakeTimers();

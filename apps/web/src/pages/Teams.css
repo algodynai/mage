@@ -9,6 +9,15 @@
 .teams-list { margin: 0 0 40px; }
 .ui-empty-state + .settings-section { margin-top: 40px; }
 
+/* Teams dialogs and rows follow the mockup's 45% disabled opacity; the shared Button keeps 50% for other surfaces. */
+.team-modal-dialog .ui-button:disabled,
+.team-detail .ui-button:disabled,
+.team-delete-dialog .ui-button:disabled,
+.team-confirm-dialog .ui-button:disabled,
+.ui-button.teamless-add:disabled {
+  opacity: 0.45;
+}
+
 /* Member / teamless list rows */
 .teamless-avatar,
 .team-detail__avatar {

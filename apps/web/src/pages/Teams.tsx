@@ -719,6 +719,7 @@ export function TeamDetail(props: {
         {(target) => (
           <ConfirmDialog
             sheet
+            class="team-confirm-dialog"
             title={`Remove ${target().name} from ${props.team.name}?`}
             description={teamRemovalWarning(target().name, "this team", target().lastTeam, target().public)}
             confirmLabel="Remove"
@@ -739,6 +740,7 @@ export function TeamDetail(props: {
       <Show when={confirmClose()}>
         <ConfirmDialog
           sheet
+          class="team-confirm-dialog"
           title="Discard unsaved changes?"
           description="You have unsaved changes to the members of this team. If you close the dialog, you lose them."
           confirmLabel="Discard"
@@ -797,7 +799,7 @@ function TeamlessUserRow(props: { gateway?: GatewayName; user: TeamlessUser; tea
           disabled={busy() || props.teams.length === 0}
           options={pickerOptions()}
         />
-        <Button variant="secondary" size="sm" disabled={busy() || !teamId()} onClick={() => void add()}>
+        <Button variant="secondary" size="sm" class="teamless-add" disabled={busy() || !teamId()} onClick={() => void add()}>
           {busy() ? "Adding…" : "Add to team"}
         </Button>
       </>}

@@ -63,5 +63,5 @@
 @media (max-width: 760px) {
   .model-access-page .wzfold .setup-row-title { flex-wrap: wrap; }
   .model-access-page .setup-row-detail, .model-access-page .setup-key-form { margin-inline-start: 0; }
-  .model-access-page .model-access-continue { height: 44px; }
+  .model-access-page .ui-button { height: 44px; }
 }

@@ -141,7 +141,7 @@ it("shows linked team agents by name and removes their assignment on that gatewa
     },
   });
   loadCapabilities();
-  await findByRole(document.body, "heading", { name: "Harbor Notes" });
+  await findByText(document.body, "Harbor Notes");
   expect(queryByRole(document.body, "button", { name: "New team" })).toBeNull();
   (await findByRole(document.body, "button", { name: "Members" })).click();
   await findByRole(document.body, "button", { name: "Remove Harbor Scout from team" });
@@ -507,14 +507,15 @@ it("redirects linked Quota to the gateway’s first item without showing the loc
 it.each(["admin", "superadmin"])("embeds local Teams management for a %s with one page title", async (role) => {
   const { loadCapabilities } = openAdmin("/settings/admin/teams", role);
   loadCapabilities();
-  await findByRole(document.body, "heading", { name: "Field Notes" });
+  await findByText(document.body, "Field Notes");
   expect(getAllByRole(document.body, "heading", { name: "Teams", level: 1 })).toHaveLength(1);
-  expect(getAllByText(document.body, "Organize agents and users into teams.")).toHaveLength(1);
+  expect(getAllByText(document.body, "Organize agents and people into teams. People chat with the agents of their teams, plus public agents.")).toHaveLength(1);
   expect(getByRole(document.body, "button", { name: "Members" })).toBeTruthy();
-  expect(getByRole(document.body, "button", { name: "Edit" })).toBeTruthy();
   expect(!!queryByRole(document.body, "button", { name: "New team" })).toBe(role === "superadmin");
-  expect(!!queryByRole(document.body, "button", { name: "Delete" })).toBe(role === "superadmin");
-  expect(await findByRole(document.body, "region", { name: "No team (1)" })).toBeTruthy();
+  getByRole(document.body, "button", { name: "More for Field Notes" }).click();
+  expect(getByRole(document.body, "menuitem", { name: "Edit name and look" })).toBeTruthy();
+  expect(!!queryByRole(document.body, "menuitem", { name: "Delete team" })).toBe(role === "superadmin");
+  expect(await findByRole(document.body, "region", { name: "No team" })).toBeTruthy();
   const admin = within(getByRole(document.body, "navigation", { name: "Settings" }));
   expect(admin.getByRole("link", { name: "Teams", current: "page" })).toBeTruthy();
 });

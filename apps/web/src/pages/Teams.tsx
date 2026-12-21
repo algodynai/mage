@@ -1,17 +1,7 @@
-import { Icon } from "../components/ui/Icon";
-import { TeamIcon, teamIconName, teamIconOptions } from "../components/TeamIcon";
-import {
-  type Accessor,
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  onCleanup,
-  onMount,
-} from "solid-js";
 import { A } from "@solidjs/router";
+import { For, Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount, type Accessor } from "solid-js";
+import { Icon } from "../components/ui/Icon";
+import { teamIconName, teamIconOptions } from "../components/TeamIcon";
 import {
   setTeamMembers,
   addTeamMember,
@@ -32,25 +22,39 @@ import { fetchUsers, type AdminUser } from "../api/admin";
 import { fetchAgents, fetchGatewayAgents } from "../api/agents";
 import { UserPicker } from "../components/UserPicker";
 import { UserAvatar } from "../components/UserAvatar";
+import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import { ActionMenu } from "../components/ui/ActionMenu";
+import { Button } from "../components/ui/Button";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Modal } from "../components/ui/Modal";
+import { Notice } from "../components/ui/Notice";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Select } from "../components/ui/Select";
+import { Skeleton } from "../components/ui/Skeleton";
+import { StatusWord } from "../components/ui/StatusWord";
+import { TeamTile } from "../components/ui/TeamTile";
+import { ListRow, ListRows, SettingsSection } from "../components/settings";
 import { teamRemovalWarning } from "../lib/team-removal";
+import { teamHue } from "../lib/team-color";
 import { useRequester, type Requester } from "../lib/requester";
 import { rawAgentId, type GatewayName } from "../api/gateway";
-import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import "./Teams.css";
 
 const COLOR_OPTIONS = [
-  "#6b7280",
-  "#ef4444",
-  "#f97316",
-  "#eab308",
-  "#22c55e",
-  "#14b8a6",
-  "#3b82f6",
-  "#6366f1",
-  "#a855f7",
-  "#ec4899",
+  { hex: "#6b7280", name: "Gray" },
+  { hex: "#ef4444", name: "Red" },
+  { hex: "#f97316", name: "Orange" },
+  { hex: "#eab308", name: "Yellow" },
+  { hex: "#22c55e", name: "Green" },
+  { hex: "#14b8a6", name: "Teal" },
+  { hex: "#3b82f6", name: "Blue" },
+  { hex: "#6366f1", name: "Indigo" },
+  { hex: "#a855f7", name: "Purple" },
+  { hex: "#ec4899", name: "Pink" },
 ];
+
+const TEAMS_LEAD = "Organize agents and people into teams. People chat with the agents of their teams, plus public agents.";
 
 type TeamDraft = {
   name: string;
@@ -58,14 +62,6 @@ type TeamDraft = {
   color: string | null;
   icon: string | null;
 };
-
-function focusableElements(panel: HTMLElement): HTMLElement[] {
-  return Array.from(
-    panel.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    )
-  );
-}
 
 function TeamModal(props: {
   gateway?: GatewayName;
@@ -83,43 +79,22 @@ function TeamModal(props: {
   const [icon, setIcon] = createSignal<string | null>(props.team?.icon ?? null);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  let panelRef: HTMLElement | undefined;
+  const [duplicateName, setDuplicateName] = createSignal<string | null>(null);
+  const nameId = createUniqueId();
+  const descriptionId = createUniqueId();
+  const nameErrorId = createUniqueId();
   let nameRef: HTMLInputElement | undefined;
-
-  onMount(() => {
-    nameRef?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        props.onClose();
-        return;
-      }
-      if (event.key !== "Tab" || !panelRef) return;
-      const items = focusableElements(panelRef);
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
-  });
 
   const handleSave = async () => {
     if (saving()) return;
     const trimmedName = name().trim();
+    setDuplicateName(null);
+    setError(null);
     if (trimmedName.length === 0) {
       setError("Name is required.");
       return;
     }
     setSaving(true);
-    setError(null);
     const draft: TeamDraft = {
       name: trimmedName,
       description: description().trim(),
@@ -134,120 +109,117 @@ function TeamModal(props: {
       }
       props.onSaved();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Failed to save team.");
+      const message = cause instanceof Error ? cause.message : "Failed to save team.";
+      if (message.startsWith("A team named")) setDuplicateName(trimmedName);
+      else setError(message);
       setSaving(false);
     }
   };
 
   return (
-    <div
-      class="team-modal-overlay"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) props.onClose();
-      }}
+    <Modal
+      sheet
+      closeButton
+      class="team-modal-dialog"
+      title={props.team ? "Edit team" : "Create team"}
+      onClose={props.onClose}
+      dismissible={!saving()}
+      closeEnabled={!saving()}
+      initialFocus={() => nameRef}
+      footer={<>
+        <Button size="md" disabled={saving()} onClick={props.onClose}>Cancel</Button>
+        <Button size="md" variant="primary" disabled={saving()} onClick={() => void handleSave()}>
+          {saving() ? "Saving…" : props.team ? "Save" : "Create"}
+        </Button>
+      </>}
     >
-      <section
-        ref={(el) => (panelRef = el)}
-        class="team-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="team-modal-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header class="team-modal__header">
-          <h2 id="team-modal-title">
-            {props.team ? "Edit team" : "Create team"}
-          </h2>
-        </header>
-        <div class="team-modal__body">
-          <label class="team-field">
-            <span class="team-field__label">Name</span>
-            <input
-              ref={(el) => (nameRef = el)}
-              class="team-field__input"
-              type="text"
-              value={name()}
-              disabled={saving()}
-              onInput={(event) => setName(event.currentTarget.value)}
-            />
-          </label>
-          <label class="team-field">
-            <span class="team-field__label">Description</span>
-            <textarea
-              class="team-field__input team-field__textarea"
-              rows={3}
-              value={description()}
-              disabled={saving()}
-              onInput={(event) => setDescription(event.currentTarget.value)}
-            />
-          </label>
-          <div class="team-field">
-            <span class="team-field__label">Color (optional)</span>
-            <div class="team-swatches">
-              <For each={COLOR_OPTIONS}>
-                {(option) => (
-                  <button
-                    type="button"
-                    class="team-swatch"
-                    classList={{ "team-swatch--active": color() === option }}
-                    style={{ background: option }}
-                    aria-label={`Color ${option}`}
-                    aria-pressed={color() === option}
-                    disabled={saving()}
-                    onClick={() =>
-                      setColor(color() === option ? null : option)
-                    }
-                  />
-                )}
-              </For>
-            </div>
-          </div>
-          <div class="team-field">
-            <span class="team-field__label">Icon (optional)</span>
-            <div class="team-icons">
-              <For each={teamIconOptions}>
-                {(option) => (
-                  <button
-                    type="button"
-                    class="team-icon-choice"
-                    classList={{
-                      "team-icon-choice--active": teamIconName(icon()) === option.name,
-                    }}
-                    aria-label={option.label}
-                    aria-pressed={teamIconName(icon()) === option.name}
-                    disabled={saving()}
-                    onClick={() => setIcon(teamIconName(icon()) === option.name ? null : option.name)}
-                  >
-                    <Icon name={option.name} aria-hidden="true" />
-                  </button>
-                )}
-              </For>
-            </div>
-          </div>
-          <Show when={error()}>
-            {(message) => <p class="team-modal__error">⚠ {message()}</p>}
-          </Show>
+      <div class="team-preview">
+        <TeamTile color={color()} icon={icon()} size={44} />
+        <div class="team-preview__copy">
+          <b>{name().trim()}</b>
+          <span>{description().trim() || "Description shows here"}</span>
         </div>
-        <footer class="team-modal__footer">
-          <button
-            type="button"
-            class="team-button"
-            disabled={saving()}
-            onClick={props.onClose}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            class="team-button team-button--primary"
-            disabled={saving()}
-            onClick={() => void handleSave()}
-          >
-            {saving() ? "Saving…" : props.team ? "Save" : "Create"}
-          </button>
-        </footer>
-      </section>
-    </div>
+      </div>
+      <div class="team-field">
+        <label class="team-field__label" for={nameId}>Name</label>
+        <input
+          ref={nameRef}
+          id={nameId}
+          class="team-field__input"
+          type="text"
+          value={name()}
+          disabled={saving()}
+          aria-invalid={duplicateName() ? "true" : undefined}
+          aria-describedby={duplicateName() ? nameErrorId : undefined}
+          onInput={(event) => setName(event.currentTarget.value)}
+        />
+        <Show when={duplicateName()}>
+          {(trimmed) => (
+            <p id={nameErrorId} class="team-field__error" role="alert">
+              <Icon name="circle-alert" aria-hidden="true" />
+              A team named “{trimmed()}” already exists.
+            </p>
+          )}
+        </Show>
+      </div>
+      <div class="team-field">
+        <label class="team-field__label" for={descriptionId}>
+          Description <span class="team-field__optional">· optional</span>
+        </label>
+        <textarea
+          id={descriptionId}
+          class="team-field__input team-field__textarea"
+          rows={2}
+          value={description()}
+          disabled={saving()}
+          onInput={(event) => setDescription(event.currentTarget.value)}
+        />
+      </div>
+      <div class="team-field">
+        <span class="team-field__label">Color <span class="team-field__optional">· optional</span></span>
+        <div class="team-swatches" role="group" aria-label="Color. Click the chosen one again to clear it.">
+          <For each={COLOR_OPTIONS}>
+            {(option) => {
+              const hue = teamHue(option.hex);
+              return (
+                <button
+                  type="button"
+                  class="team-swatch"
+                  data-tone={hue === undefined ? "gray" : "hue"}
+                  style={hue === undefined ? undefined : { "--team-hue": hue }}
+                  aria-label={option.name}
+                  aria-pressed={color() === option.hex}
+                  disabled={saving()}
+                  onClick={() => setColor(color() === option.hex ? null : option.hex)}
+                />
+              );
+            }}
+          </For>
+        </div>
+      </div>
+      <div class="team-field">
+        <span class="team-field__label">Icon <span class="team-field__optional">· optional</span></span>
+        <div class="team-icons" role="group" aria-label="Icon. Click the chosen one again to clear it.">
+          <For each={teamIconOptions}>
+            {(option) => (
+              <button
+                type="button"
+                class="team-icon-choice"
+                aria-label={option.label}
+                aria-pressed={teamIconName(icon()) === option.name}
+                disabled={saving()}
+                onClick={() => setIcon(teamIconName(icon()) === option.name ? null : option.name)}
+              >
+                <Icon name={option.name} aria-hidden="true" />
+              </button>
+            )}
+          </For>
+        </div>
+      </div>
+      <Show when={error()}>
+        {(message) => <p class="team-modal__error" role="alert">⚠ {message()}</p>}
+      </Show>
+    </Modal>
   );
 }
 
@@ -265,10 +237,10 @@ function DeleteTeamDialog(props: {
   const [members] = createResource(() => props.team.id, (id) => fetchTeamMembers(id, props.gateway));
   const [preview] = createResource(() => props.team.id, (id) => fetchDeleteTeamPreview(id, props.gateway));
   const [users] = createResource(() => fetchUsers(props.gateway));
-  const memberCount = createMemo(() => members()?.members.length ?? 0);
+  const memberCount = createMemo(() => members.error ? 0 : members()?.members.length ?? 0);
   const teamlessUserNames = createMemo(() => {
-    const directory = new Map((users() ?? []).map((user) => [user.id, user]));
-    return (preview()?.teamlessUsers ?? []).map((userId) =>
+    const directory = new Map((users.error ? [] : users() ?? []).map((user) => [user.id, user]));
+    return (preview.error ? [] : preview()?.teamlessUsers ?? []).map((userId) =>
       userLabel(userId, directory)
     );
   });
@@ -281,70 +253,43 @@ function DeleteTeamDialog(props: {
       await deleteTeam(props.team.id, props.gateway);
       props.onDeleted();
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Failed to delete team."
-      );
+      setError(cause instanceof Error ? cause.message : "Failed to delete team.");
       setDeleting(false);
     }
   };
 
   return (
-    <div
-      class="team-modal-overlay"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) props.onClose();
-      }}
+    <ConfirmDialog
+      sheet
+      danger
+      class="team-delete-dialog"
+      title={`Delete “${props.team.name}”?`}
+      descriptionId="team-delete-body"
+      confirmLabel="Delete team"
+      loadingLabel="Deleting…"
+      error={error() ?? undefined}
+      onCancel={props.onClose}
+      onConfirm={handleDelete}
     >
-      <section
-        class="team-modal team-modal--danger"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="team-delete-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header class="team-modal__header">
-          <h2 id="team-delete-title">Delete “{props.team.name}”?</h2>
-        </header>
-        <div class="team-modal__body">
-          <p class="team-delete-warning">
-            This permanently removes the team.
-            <Show when={memberCount() > 0}>
-              {" "}
-              Its {memberCount()} member{memberCount() === 1 ? "" : "s"} will be
-              removed from it; anyone with no other team will be left teamless.
-            </Show>{" "}
-            This cannot be undone.
-          </p>
-          <Show when={teamlessUserNames().length > 0}>
-            <p class="team-delete-warning">
-              These users will have no team: {teamlessUserNames().join(", ")}.
-            </p>
-          </Show>
-          <Show when={error()}>
-            {(message) => <p class="team-modal__error">⚠ {message()}</p>}
-          </Show>
-        </div>
-        <footer class="team-modal__footer">
-          <button
-            type="button"
-            class="team-button"
-            disabled={deleting()}
-            onClick={props.onClose}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            class="team-button team-button--danger"
-            disabled={deleting()}
-            onClick={() => void handleDelete()}
-          >
-            {deleting() ? "Deleting…" : "Delete team"}
-          </button>
-        </footer>
-      </section>
-    </div>
+      <div id="team-delete-body" class="team-delete-body">
+        <p>
+          This permanently removes the team.
+          <Show when={memberCount() > 0}>
+            {" "}Its {memberCount()} member{memberCount() === 1 ? "" : "s"} will be
+            removed from it; anyone with no other team will be left teamless.
+          </Show>{" "}
+          This cannot be undone.
+        </p>
+        <Show when={teamlessUserNames().length > 0}>
+          <p>These users will have no team: {withSentencePeriod(teamlessUserNames().join(", "))}</p>
+        </Show>
+      </div>
+    </ConfirmDialog>
   );
+}
+
+function withSentencePeriod(text: string): string {
+  return text.endsWith(".") ? text : `${text}.`;
 }
 
 function userLabel(
@@ -356,9 +301,22 @@ function userLabel(
   return user.name || user.email || userId;
 }
 
-
 function memberProfileLabel(m: TeamMemberProfile): string {
   return m.name || m.email || m.id;
+}
+
+function joinNames(names: string[]): string {
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0]!;
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** Stable avatar hue per user, matching the mockup's tinted person avatars. */
+function avatarHue(seed: string): number {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index++) hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  return hash % 360;
 }
 
 export function TeamDetail(props: {
@@ -428,14 +386,14 @@ export function TeamDetail(props: {
 
   const directory = createMemo(() => {
     const map = new Map<string, AdminUser>();
-    for (const user of users() ?? []) map.set(user.id, user);
+    for (const user of users.error ? [] : users() ?? []) map.set(user.id, user);
     return map;
   });
 
   const draftIdSet = createMemo(() => new Set(draftIds()));
 
   const addableUsers = createMemo(() =>
-    (users() ?? [])
+    (users.error ? [] : users() ?? [])
       .filter((user) => !draftIdSet().has(user.id))
       .sort((a, b) =>
         userLabel(a.id, directory()).localeCompare(
@@ -467,7 +425,7 @@ export function TeamDetail(props: {
         ? (members()?.members ?? []).map(fromProfile)
         // Staged, unsaved all-users: show the full directory so the admin can
         // see who they're about to include.
-        : (users() ?? []).map((u) => fromDirectory(u.id));
+        : (users.error ? [] : users() ?? []).map((u) => fromDirectory(u.id));
     return list.sort((a, b) => a.name.localeCompare(b.name));
   });
 
@@ -482,13 +440,44 @@ export function TeamDetail(props: {
     return false;
   });
 
+  const stagedList = () => !draftAll() && members()?.allUsers === false;
+  const savedMemberIds = createMemo(() => new Set((members()?.members ?? []).map((m) => m.id)));
+  const removedNames = createMemo(() => {
+    if (!stagedList()) return [];
+    const draft = draftIdSet();
+    return (members()?.members ?? []).filter((m) => !draft.has(m.id)).map(memberProfileLabel);
+  });
+
   // Closing with staged member changes asks first, so a stray click does not drop them.
   const [confirmClose, setConfirmClose] = createSignal(false);
-  const requestClose = () => {
+  let closeButtonRef: HTMLButtonElement | undefined;
+  let returnFocus: HTMLElement | undefined;
+  const requestClose = (opener?: HTMLElement) => {
     if (busy()) return;
-    if (dirty()) setConfirmClose(true);
-    else props.onClose();
+    if (dirty()) {
+      returnFocus = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+      setConfirmClose(true);
+    } else props.onClose();
   };
+  const restoreFocusAfterConfirm = (fallback?: HTMLElement) => {
+    const target = returnFocus;
+    returnFocus = undefined;
+    queueMicrotask(() => {
+      if (target?.isConnected) target.focus();
+      else fallback?.focus();
+    });
+  };
+
+  onMount(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape") return;
+      if (removeTarget() || confirmClose()) return;
+      event.preventDefault();
+      requestClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
+  });
 
   const handleAdd = () => {
     const userId = selectedUser();
@@ -517,39 +506,43 @@ export function TeamDetail(props: {
     }
   };
 
+  const confirming = () => removeTarget() !== null || confirmClose();
+
   return (
+    <>
     <div
       class="team-modal-overlay"
+      style={{ display: confirming() ? "none" : undefined }}
+      aria-hidden={confirming() ? "true" : undefined}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) requestClose();
       }}
     >
       <section
-        class="team-modal team-detail"
+        class="team-detail"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="team-detail-title"
+        aria-labelledby="team-detail-name"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header class="team-modal__header team-detail__header">
-          <div
-            class="team-card__icon"
-            style={{ background: props.team.color }}
-          >
-            <TeamIcon value={props.team.icon} />
-          </div>
-          <div>
-            <h2 id="team-detail-title">{props.team.name}</h2>
-            <Show when={props.team.description}>
-              <p class="team-detail__description">{props.team.description}</p>
-            </Show>
-          </div>
+        <header class="team-detail__header">
+          <h2 class="team-detail__title">
+            <TeamTile color={props.team.color} icon={props.team.icon} size={32} />
+            <span class="team-detail__heading">
+              <span id="team-detail-name">{props.team.name}</span>
+              <Show when={props.team.description}>
+                <small>{props.team.description}</small>
+              </Show>
+            </span>
+          </h2>
+          <button ref={closeButtonRef} type="button" class="team-detail__close" aria-label="Close" onClick={(event) => requestClose(event.currentTarget)}>
+            <Icon name="x" aria-hidden="true" />
+          </button>
         </header>
-        <div class="team-modal__body team-detail__body">
+        <div class="team-detail__body">
           <Show when={props.isAdmin && !draftAll()}>
             <div class="team-detail__add">
               <UserPicker
-                class="team-field__input"
                 value={selectedUser()}
                 disabled={busy() || users.loading || addableUsers().length === 0}
                 placeholder={!users.loading && addableUsers().length === 0 ? "All users are already in this team" : undefined}
@@ -562,18 +555,24 @@ export function TeamDetail(props: {
                   image: user.image,
                 }))}
               />
-              <button
-                type="button"
-                class="team-button team-button--primary"
+              <Button
+                variant="primary"
+                size="md"
                 disabled={busy() || !selectedUser()}
                 onClick={handleAdd}
               >
                 Add
-              </button>
+              </Button>
             </div>
           </Show>
+          <Show when={!props.isAdmin}>
+            <p class="team-detail__read-only">
+              <Icon name="lock" aria-hidden="true" />
+              You can change only the teams you’re in.
+            </p>
+          </Show>
 
-          <section aria-labelledby="team-detail-members">
+          <section class="team-detail__section" aria-labelledby="team-detail-members">
             <h3 id="team-detail-members" class="team-detail__section-title">
               Members <span class="team-detail__count">{displayedMembers().length}</span>
             </h3>
@@ -589,11 +588,16 @@ export function TeamDetail(props: {
                   <For each={displayedMembers()}>
                     {(member) => (
                       <li class="team-detail__row">
-                        <UserAvatar class="team-detail__avatar" name={member.name} email={member.email} image={member.image} />
+                        <span class="team-detail__avatar" style={{ "--avatar-hue": avatarHue(member.id) }}>
+                          <UserAvatar name={member.name} email={member.email} image={member.image} />
+                        </span>
                         <span class="team-detail__text">
                           <strong>{member.name}</strong>
                           <Show when={member.email}><span>{member.email}</span></Show>
                         </span>
+                        <Show when={stagedList() && !savedMemberIds().has(member.id)}>
+                          <StatusWord tone="mute">Not saved</StatusWord>
+                        </Show>
                         <Show when={props.isAdmin && !draftAll()}>
                           <button
                             type="button"
@@ -611,20 +615,21 @@ export function TeamDetail(props: {
                   </For>
                 </ul>
               </Show>
+              <Show when={stagedList() && removedNames().length > 0}>
+                <p class="team-detail__staged">{joinNames(removedNames())} removed. Changes apply when you save.</p>
+              </Show>
             </Show>
           </section>
 
-          <section aria-labelledby="team-detail-general">
+          <section class="team-detail__section" aria-labelledby="team-detail-general">
             <h3 id="team-detail-general" class="team-detail__section-title">General membership</h3>
-            <label class="team-detail__row team-detail__all-users">
-              <span class="team-detail__check">
-                <input
-                  type="checkbox"
-                  checked={draftAll()}
-                  disabled={busy() || !props.isAdmin}
-                  onChange={(event) => setDraftAll(event.currentTarget.checked)}
-                />
-              </span>
+            <label class="team-detail__check-row team-detail__all-users" classList={{ "team-detail__check-row--disabled": !props.isAdmin }}>
+              <input
+                type="checkbox"
+                checked={draftAll()}
+                disabled={busy() || !props.isAdmin}
+                onChange={(event) => setDraftAll(event.currentTarget.checked)}
+              />
               <span class="team-detail__text">
                 <strong>All users</strong>
                 <span>Every user on the platform is a member, including new sign-ups.</span>
@@ -633,7 +638,7 @@ export function TeamDetail(props: {
           </section>
 
           <Show when={!props.membersOnly}>
-            <section aria-labelledby="team-detail-agents">
+            <section class="team-detail__section" aria-labelledby="team-detail-agents">
               <h3 id="team-detail-agents" class="team-detail__section-title">
                 Agents <span class="team-detail__count">{agents()?.length ?? 0}</span>
               </h3>
@@ -670,7 +675,10 @@ export function TeamDetail(props: {
                               aria-label={`Remove ${name()} from team`}
                               title="Remove from team"
                               disabled={agentBusy()}
-                              onClick={() => setRemoveTarget({ agentId: fork.forkAgentId, name: name(), lastTeam: fork.assignment.teamIds.length <= 1, public: fork.public })}
+                              onClick={(event) => {
+                                returnFocus = event.currentTarget;
+                                setRemoveTarget({ agentId: fork.forkAgentId, name: name(), lastTeam: fork.assignment.teamIds.length <= 1, public: fork.public });
+                              }}
                             >
                               <Icon name="x" aria-hidden="true" />
                             </button>
@@ -685,30 +693,33 @@ export function TeamDetail(props: {
               <Show when={props.isAdmin}>
                 <p class="team-detail__note">
                   <Icon name="info" aria-hidden="true" />
-                  <span>Assign an agent to this team from the <A href="/agents">Agents page</A>. Agent removal applies at once, after you confirm it.</span>
+                  <span>Assign an agent to this team from the <A href="/agents">Agents page</A>. Removing an agent applies at once, after you confirm.</span>
                 </p>
               </Show>
             </section>
           </Show>
 
           <Show when={error()}>
-            {(message) => <p role="alert" class="team-modal__error">{message()}</p>}
+            {(message) => <p role="alert" class="team-detail__error">{message()}</p>}
           </Show>
         </div>
         <footer class="team-modal__footer">
-          <button type="button" class="team-button" disabled={busy()} onClick={requestClose}>
+          <Button variant="secondary" size="md" disabled={busy()} onClick={(event) => requestClose(event.currentTarget)}>
             {dirty() ? "Cancel" : "Close"}
-          </button>
+          </Button>
           <Show when={props.isAdmin}>
-            <button type="button" class="team-button team-button--primary" disabled={busy() || !dirty()} onClick={() => void handleSave()}>
+            <Button variant="primary" size="md" disabled={busy() || !dirty()} onClick={() => void handleSave()}>
               {busy() ? "Saving…" : "Save"}
-            </button>
+            </Button>
           </Show>
         </footer>
       </section>
+    </div>
       <Show when={removeTarget()}>
         {(target) => (
           <ConfirmDialog
+            sheet
+            class="team-confirm-dialog"
             title={`Remove ${target().name} from ${props.team.name}?`}
             description={teamRemovalWarning(target().name, "this team", target().lastTeam, target().public)}
             confirmLabel="Remove"
@@ -716,22 +727,35 @@ export function TeamDetail(props: {
             onConfirm={async () => {
               await handleUnassign(target().agentId);
               setRemoveTarget(null);
+              returnFocus = undefined;
+              queueMicrotask(() => closeButtonRef?.focus());
             }}
-            onCancel={() => setRemoveTarget(null)}
+            onCancel={() => {
+              setRemoveTarget(null);
+              restoreFocusAfterConfirm(closeButtonRef);
+            }}
           />
         )}
       </Show>
       <Show when={confirmClose()}>
         <ConfirmDialog
+          sheet
+          class="team-confirm-dialog"
           title="Discard unsaved changes?"
           description="You have unsaved changes to the members of this team. If you close the dialog, you lose them."
           confirmLabel="Discard"
           danger
-          onConfirm={props.onClose}
-          onCancel={() => setConfirmClose(false)}
+          onConfirm={() => {
+            returnFocus = undefined;
+            props.onClose();
+          }}
+          onCancel={() => {
+            setConfirmClose(false);
+            restoreFocusAfterConfirm(closeButtonRef);
+          }}
         />
       </Show>
-    </div>
+    </>
   );
 }
 
@@ -740,6 +764,11 @@ function TeamlessUserRow(props: { gateway?: GatewayName; user: TeamlessUser; tea
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const label = () => memberProfileLabel(props.user);
+  const pickerOptions = () => props.teams.map((team) => ({
+    value: team.id,
+    label: team.name,
+    icon: <TeamTile color={team.color} icon={team.icon} size={20} />,
+  }));
   const add = async () => {
     if (!teamId() || busy()) return;
     setBusy(true);
@@ -754,29 +783,76 @@ function TeamlessUserRow(props: { gateway?: GatewayName; user: TeamlessUser; tea
     }
   };
   return (
-    <li class="team-member">
-      <div class="team-member__profile">
-        <UserAvatar class="team-detail__avatar" name={props.user.name} email={props.user.email} image={props.user.image} />
-        <div>
-          <span class="team-member__name">{label()}</span>
-          <Show when={props.user.email && props.user.email !== label()}><p class="team-detail__hint">{props.user.email}</p></Show>
-          <Show when={props.teams.length === 0}><p class="team-detail__hint">You do not manage any teams.</p></Show>
-          <Show when={error()}>{(message) => <p role="alert" class="team-modal__error">{message()}</p>}</Show>
-          <Show when={!props.user.approved}><span class="team-detail__hint"> Pending</span></Show>
-        </div>
-      </div>
-      <div class="team-detail__add">
-        <select class="team-field__input" aria-label={`Team for ${label()}`} value={teamId()} disabled={busy() || props.teams.length === 0} onChange={(event) => setTeamId(event.currentTarget.value)}>
-          <option value="">Choose a team</option>
-          <For each={props.teams}>{(team) => <option value={team.id}>{team.name}</option>}</For>
-        </select>
-        <button type="button" class="team-button" disabled={busy() || !teamId()} onClick={() => void add()}>{busy() ? "Adding…" : "Add to team"}</button>
-      </div>
-    </li>
+    <ListRow
+      stackActions
+      tile={<span class="teamless-avatar" style={{ "--avatar-hue": avatarHue(props.user.id) }}><UserAvatar name={props.user.name} email={props.user.email} image={props.user.image} /></span>}
+      name={label()}
+      nameAside={<Show when={!props.user.approved}><StatusWord tone="warn" icon="clock">Pending</StatusWord></Show>}
+      description={props.user.email && props.user.email !== label() ? props.user.email : undefined}
+      actions={<>
+        <Select
+          compact
+          aria-label={`Team for ${label()}`}
+          placeholder="Choose a team"
+          value={teamId()}
+          onChange={setTeamId}
+          disabled={busy() || props.teams.length === 0}
+          options={pickerOptions()}
+        />
+        <Button variant="secondary" size="sm" class="teamless-add" disabled={busy() || !teamId()} onClick={() => void add()}>
+          {busy() ? "Adding…" : "Add to team"}
+        </Button>
+      </>}
+      extra={props.teams.length === 0 || error() ? <>
+        <Show when={props.teams.length === 0}>
+          <p class="teamless-hint">You do not manage any teams.</p>
+        </Show>
+        <Show when={error()}>
+          {(message) => <p role="alert" class="teamless-error">{message()}</p>}
+        </Show>
+      </> : undefined}
+    />
   );
 }
 
-export function Teams(props: { embedded?: boolean; gateway?: GatewayName; requester?: Accessor<Requester> }) {
+function TeamRow(props: {
+  team: Team;
+  isSuperadmin: boolean;
+  onOpenMembers: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const meta = () => props.team.allUsers
+    ? `All users · ${props.team.memberCount} people`
+    : `${props.team.memberCount} ${props.team.memberCount === 1 ? "member" : "members"}`;
+  return (
+    <ListRow
+      tile={<TeamTile color={props.team.color} icon={props.team.icon} />}
+      name={props.team.name}
+      nameAside={<Show when={!props.isSuperadmin && props.team.canManage}><span class="team-you">Your team</span></Show>}
+      description={props.team.description || undefined}
+      meta={meta()}
+      actions={<>
+        <Button variant="secondary" size="sm" onClick={() => props.onOpenMembers()}>Members</Button>
+        <Show when={props.team.canManage}>
+          <ActionMenu
+            label={`More for ${props.team.name}`}
+            class="settings-row-menu-trigger"
+            trigger={<Icon name="ellipsis" aria-hidden="true" />}
+            fitViewport
+            separateDanger
+            items={[
+              ...(props.team.canManage ? [{ label: "Edit name and look", icon: "pencil" as const, onSelect: () => props.onEdit() }] : []),
+              ...(props.isSuperadmin ? [{ label: "Delete team", icon: "trash-2" as const, danger: true, onSelect: () => props.onDelete() }] : []),
+            ]}
+          />
+        </Show>
+      </>}
+    />
+  );
+}
+
+export function Teams(props: { gateway?: GatewayName; requester?: Accessor<Requester> }) {
   const requester = props.requester ?? useRequester(() => props.gateway);
   const [teams, { refetch }] = createResource(() => fetchTeams(props.gateway));
   const [modalTeam, setModalTeam] = createSignal<Team | null | undefined>(
@@ -792,17 +868,19 @@ export function Teams(props: { embedded?: boolean; gateway?: GatewayName; reques
     isStaff,
     () => fetchTeamlessUsers(props.gateway)
   );
-  const teamlessUsers = () => teamless.error ? [] : teamless() ?? [];
+  const teamlessUsers = () => teamless.error ? [] : [...(teamless() ?? [])].sort((left, right) => memberProfileLabel(left).localeCompare(memberProfileLabel(right)));
   const membershipChanged = () => {
     void refetch();
     void refetchTeamless();
   };
 
+  const teamsValue = () => teams.loading || teams.error ? undefined : teams();
   const sortedTeams = createMemo(() =>
-    [...(teams() ?? [])].sort((left, right) =>
+    [...(teamsValue() ?? [])].sort((left, right) =>
       left.name.localeCompare(right.name)
     )
   );
+  const teamsLoaded = () => teamsValue() !== undefined;
 
   const closeModal = () => setModalTeam(undefined);
   const onSaved = () => {
@@ -810,108 +888,84 @@ export function Teams(props: { embedded?: boolean; gateway?: GatewayName; reques
     void refetch();
   };
 
-  return (
-    <div class="teams-page" classList={{ "teams-page--embedded": props.embedded }}>
-      <Show when={!props.embedded || isSuperadmin()}>
-        <header class="teams-header">
-          <Show when={!props.embedded}>
-            <div>
-              <h1 class="teams-heading">Teams</h1>
-              <p class="teams-subtext">
-                Organize agents and users into teams.
-              </p>
-            </div>
-          </Show>
-          <Show when={isSuperadmin()}>
-            <button
-              type="button"
-              class="team-button team-button--primary"
-              onClick={() => setModalTeam(null)}
-            >
-              <Icon name="plus" aria-hidden="true" /> New team
-            </button>
-          </Show>
-        </header>
-      </Show>
+  const noTeamHelp = () => {
+    if (teamless.error || teamless.loading || teamlessUsers().length === 0) return undefined;
+    return <>They chat only with public agents until they join a team.<Show when={!isSuperadmin()}>{" You can add people to the teams you’re in."}</Show></>;
+  };
 
-      <Show
-        when={!teams.loading}
-        fallback={<div class="teams-empty">Loading teams…</div>}
-      >
+  return (
+    <>
+      <PageHeader
+        title="Teams"
+        lead={TEAMS_LEAD}
+        actions={isSuperadmin() ? <Button variant="primary" size="md" icon="plus" onClick={() => setModalTeam(null)}>New team</Button> : undefined}
+      />
+
+      <Show when={!teams.loading} fallback={<Skeleton rows={3} />}>
         <Show
-          when={sortedTeams().length > 0}
-          fallback={<div class="teams-empty">No teams yet.</div>}
+          when={teams.error}
+          fallback={
+            <Show
+              when={sortedTeams().length > 0}
+              fallback={
+                <EmptyState
+                  icon="users"
+                  title="No teams yet"
+                  action={isSuperadmin() ? { label: "New team", icon: "plus", size: "md", onClick: () => setModalTeam(null) } : undefined}
+                >
+                  {isSuperadmin() ? "Create a team, add people, then assign agents to it from the Agents page." : "Only a superadmin can create teams."}
+                </EmptyState>
+              }
+            >
+              <div class="teams-list">
+                <ListRows>
+                  <For each={sortedTeams()}>
+                    {(team) => (
+                      <TeamRow
+                        team={team}
+                        isSuperadmin={isSuperadmin()}
+                        onOpenMembers={() => setDetailTeam(team)}
+                        onEdit={() => setModalTeam(team)}
+                        onDelete={() => setDeleteTarget(team)}
+                      />
+                    )}
+                  </For>
+                </ListRows>
+              </div>
+            </Show>
+          }
         >
-          <div class="teams-grid">
-            <For each={sortedTeams()}>
-              {(team) => (
-                <article class="team-card">
-                  <div
-                    class="team-card__icon"
-                    style={{ background: team.color }}
-                  >
-                    <TeamIcon value={team.icon} />
-                  </div>
-                  <div class="team-card__body">
-                    <h2 class="team-card__name">{team.name}</h2>
-                    <Show when={team.allUsers}>
-                      <p class="team-card__description">All users</p>
-                    </Show>
-                    <p class="team-card__description">{team.memberCount} member{team.memberCount === 1 ? "" : "s"}</p>
-                    <Show when={team.description}>
-                      <p class="team-card__description">{team.description}</p>
-                    </Show>
-                  </div>
-                  <div class="team-card__actions">
-                    <button
-                      type="button"
-                      class="team-button"
-                      onClick={() => setDetailTeam(team)}
-                    >
-                      Members
-                    </button>
-                    <Show when={team.canManage}>
-                      <button
-                        type="button"
-                        class="team-button"
-                        onClick={() => setModalTeam(team)}
-                      >
-                        Edit
-                      </button>
-                    </Show>
-                    <Show when={isSuperadmin()}>
-                      <button
-                        type="button"
-                        class="team-button team-button--danger-text"
-                        onClick={() => setDeleteTarget(team)}
-                      >
-                        Delete
-                      </button>
-                    </Show>
-                  </div>
-                </article>
-              )}
-            </For>
-          </div>
+          <Notice onAction={() => void refetch()}>Couldn’t load the teams.</Notice>
         </Show>
       </Show>
 
-      <Show when={isStaff()}>
-        <section class="teams-no-team" aria-labelledby="teams-no-team-heading">
-          <h2 id="teams-no-team-heading">No team ({teamlessUsers().length})</h2>
-          <Show when={!teamless.error} fallback={<p role="alert" class="team-modal__error">{teamless.error instanceof Error ? teamless.error.message : "Failed to load users."}</p>}>
-          <Show when={!teamless.loading} fallback={<p class="teams-empty">Loading users…</p>}>
-            <Show when={teamlessUsers().length > 0} fallback={<p class="teams-empty">Everyone is in a team</p>}>
-              <ul class="team-member-list">
-                <For each={teamlessUsers()}>{(user) => <TeamlessUserRow gateway={props.gateway} user={user} teams={sortedTeams().filter((team) => team.canManage)} onAdded={(id) => {
-                  mutateTeamless((users) => users?.filter((user) => user.id !== id));
-                  void refetch();
-                }} />}</For>
-              </ul>
+      <Show when={isStaff() && teamsLoaded()}>
+        <SettingsSection title="No team" count={teamlessUsers().length} help={noTeamHelp()}>
+          <Show
+            when={!teamless.error}
+            fallback={<Notice>{teamless.error instanceof Error ? teamless.error.message : "Failed to load users."}</Notice>}
+          >
+            <Show when={!teamless.loading} fallback={<p class="settings-note" role="status">Loading users…</p>}>
+              <Show when={teamlessUsers().length > 0} fallback={<p class="teamless-none">Everyone is in a team.</p>}>
+                <ListRows>
+                  <For each={teamlessUsers()}>
+                    {(user) => (
+                      <TeamlessUserRow
+                        gateway={props.gateway}
+                        user={user}
+                        teams={sortedTeams().filter((team) => team.canManage)}
+                        onAdded={(id) => {
+                          mutateTeamless((users) => users?.filter((user) => user.id !== id));
+                          void refetch();
+                        }}
+                      />
+                    )}
+                  </For>
+                </ListRows>
+              </Show>
             </Show>
           </Show>
-          </Show>
-        </section>
+        </SettingsSection>
       </Show>
 
       <Show when={modalTeam() !== undefined}>
@@ -948,6 +1002,6 @@ export function Teams(props: { embedded?: boolean; gateway?: GatewayName; reques
           />
         )}
       </Show>
-    </div>
+    </>
   );
 }

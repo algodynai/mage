@@ -83,12 +83,14 @@ export function ListRow(props: {
   metaFirst?: boolean;
   /** On a phone the actions move to their own full-width line under the text and tile. */
   phoneActions?: boolean;
+  /** On a phone, put the actions on their own line under the text instead of on the right. */
+  stackActions?: boolean;
 }) {
   const description = () => <Show when={props.description}><div class="list-row-description">{props.description}</div></Show>;
   const meta = () => <Show when={props.meta}><div class="list-row-meta">{props.meta}</div></Show>;
   const [brokenLogo, setBrokenLogo] = createSignal(false);
   createEffect(() => { void props.logo; setBrokenLogo(false); });
-  return <li class="list-row" aria-label={props.label} classList={{ "list-row--dimmed": props.dimmed, "list-row--tileless": props.tileless, "list-row--phone-actions": props.phoneActions }}>
+  return <li class="list-row" aria-label={props.label} classList={{ "list-row--dimmed": props.dimmed, "list-row--tileless": props.tileless, "list-row--phone-actions": props.phoneActions, "list-row--stack-actions": props.stackActions }}>
     <Show when={!props.tileless}><Show when={props.tile} fallback={
       <span class="list-row-tile">
         <Show when={brokenLogo() ? undefined : props.logo} fallback={

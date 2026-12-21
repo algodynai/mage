@@ -14,8 +14,9 @@
 .settings-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .settings-back .lucide { width: 15px; height: 15px; }
 
-/* Account pages use the inset surface from the Settings mockup. */
-.left-nav-main:has(> .settings-frame > .settings-page--account) {
+/* Account and admin Settings pages use the inset surface and antialiased type from the Settings mockup. */
+.left-nav-main:has(> .settings-frame > .settings-page--account),
+.left-nav-main:has(> .settings-frame > .settings-page--surface) {
   background: var(--surface);
   -webkit-font-smoothing: antialiased;
 }
@@ -232,6 +233,13 @@
   .list-row-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
   .list-row--phone-actions { grid-template-columns: 32px minmax(0, 1fr); }
   .list-row--phone-actions .list-row-actions { grid-column: 1 / -1; grid-row: auto; margin-top: 10px; }
+  .list-row--stack-actions { grid-template-columns: 32px minmax(0, 1fr); }
+  .list-row--stack-actions > .list-row-custom-tile { grid-row: 1 / span 4; align-self: start; margin-top: 2px; }
+  .list-row--stack-actions .list-row-description { white-space: normal; }
+  .list-row--stack-actions .list-row-actions { grid-column: 2 / -1; grid-row: auto; width: 100%; margin-top: 8px; }
+  .list-row--stack-actions .list-row-actions .ui-select { flex: 1; }
+  .list-row--stack-actions .list-row-actions .ui-select-trigger { width: 100%; }
+  .list-row--stack-actions .list-row-actions .ui-button { flex: none; }
 }
 
 .settings-row-menu-trigger {
@@ -250,7 +258,8 @@
 .settings-row-menu-trigger[aria-expanded="true"] { background: var(--selected); color: var(--ink); }
 .settings-row-menu-trigger:focus-visible { outline: 2px solid var(--focus-ring); }
 .settings-row-menu-trigger:disabled { opacity: .45; cursor: default; }
-.list-row-actions:has(.settings-row-menu-trigger[aria-expanded="true"]) { z-index: 3; }
+.list-row-actions:has(.settings-row-menu-trigger[aria-expanded="true"]),
+.list-row-actions:has(.ui-select-trigger[aria-expanded="true"]) { z-index: 3; }
 
 .list-row .action-menu--room-panel {
   box-sizing: border-box;

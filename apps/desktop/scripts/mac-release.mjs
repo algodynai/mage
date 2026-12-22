@@ -13,7 +13,16 @@ export function checkBuilderEnv(builderDir) {
   throw new Error("Move apps/desktop/electron-builder.env before you build a release.");
 }
 
-export function releaseOptions(sourceEnv) {
+export function readGatewayVersion(repoRoot) {
+  const pkgPath = path.join(repoRoot, "apps", "gateway", "package.json");
+  const { version } = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  if (typeof version !== "string" || !version.trim()) {
+    throw new Error("The gateway package version is missing.");
+  }
+  return version.trim();
+}
+
+export function releaseOptions(sourceEnv, version) {
   const fingerprint = readEnv("MAC_IDENTITY", sourceEnv)?.toUpperCase();
   const profile = sourceEnv.APPLE_KEYCHAIN_PROFILE?.trim();
   if (!fingerprint) throw new Error("Set MAGE_MAC_IDENTITY to the certificate fingerprint.");
@@ -35,14 +44,25 @@ export function releaseOptions(sourceEnv) {
       "--publish", "never",
       "-c.directories.output=release/signed",
       "-c.forceCodeSigning=true",
+      ...(version ? [`-c.extraMetadata.version=${version}`] : []),
       `-c.mac.identity=${fingerprint}`,
       "-c.mac.notarize=true",
       "-c.mac.sign=scripts/mac-sign.mjs",
       "-c.mac.entitlements=entitlements/mac-release.plist",
       "-c.mac.entitlementsInherit=entitlements/mac-release.plist",
       "-c.mac.preAutoEntitlements=false",
+      "-c.mac.target.0.target=dir",
+      "-c.mac.target.0.arch=arm64",
+      "-c.mac.target.1.target=dmg",
+      "-c.mac.target.1.arch=arm64",
+      "-c.mac.target.2.target=zip",
+      "-c.mac.target.2.arch=arm64",
       "-c.dmg.sign=true",
       "-c.dmg.writeUpdateInfo=false",
+      "-c.publish.provider=github",
+      "-c.publish.owner=algodynai",
+      "-c.publish.repo=mage",
+      "-c.publish.releaseType=release",
     ],
   };
 }

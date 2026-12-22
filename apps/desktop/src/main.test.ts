@@ -10,7 +10,20 @@ import { RESTART_URL } from "./links.js";
 type PopupOpener = EventEmitter & Pick<WebContents, "setWindowOpenHandler">;
 type RequestListener = (details: { webContents: object; requestHeaders: Record<string, string> }, respond: (response: BeforeSendResponse) => void) => void;
 
-const storage = vi.hoisted(() => ({ root: "", packaged: true }));
+const storage = vi.hoisted(() => ({ root: "", packaged: true, resourcesPath: "", inApplications: true }));
+const mockUpdater = vi.hoisted(() => ({
+  on: vi.fn(),
+  checkForUpdates: vi.fn(async () => null as { updateInfo: { version: string } } | null),
+  downloadUpdate: vi.fn(async () => {}),
+  quitAndInstall: vi.fn(),
+  autoDownload: true,
+  autoInstallOnAppQuit: false,
+  allowPrerelease: true,
+  forceDevUpdateConfig: false,
+  setFeedURL: vi.fn(),
+  logger: null as unknown,
+}));
+const nativeAutoUpdater = vi.hoisted(() => ({ on: vi.fn() }));
 const desktop = vi.hoisted(() => ({
   options: vi.fn(),
   setPath: vi.fn(),
@@ -22,11 +35,15 @@ const desktop = vi.hoisted(() => ({
   loadURL: vi.fn<(_url: string) => Promise<void>>(),
   execute: vi.fn<(_code: string) => Promise<void>>(),
   themeMessage: vi.fn<(name: string, listener: (event: { senderFrame: unknown; returnValue?: unknown }, action: string) => void) => void>(),
+  ipcHandle: vi.fn<(name: string, listener: (event: { senderFrame: unknown }, action: string) => unknown) => void>(),
+  ipcSend: vi.fn(),
   onNavigation: vi.fn<(name: string, listener: (event: { preventDefault(): void }, url: string) => void) => void>(),
   onWindowEvent: vi.fn<(name: string, listener: () => void) => void>(),
   onAppEvent: vi.fn<(name: string, listener: (event: { preventDefault(): void }, contents?: PopupOpener) => void) => void>(),
   onBeforeSendHeaders: vi.fn<(filter: WebRequestFilter, listener: RequestListener) => void>(),
   exit: vi.fn(),
+  quit: vi.fn(),
+  relaunch: vi.fn(),
   normalBounds: vi.fn(() => ({ x: 120, y: 80, width: 1000, height: 700 })),
   probe: vi.fn(async () => "/usr/bin"),
   start: vi.fn<(hooks: StackHooks) => { ready: Promise<Stack>; stop: Stack["stop"] }>(),
@@ -36,13 +53,19 @@ vi.mock("electron", () => ({
   app: {
     name: "Mage",
     get isPackaged() { return storage.packaged; },
+    getVersion: () => "0.31.1",
+    isInApplicationsFolder: () => storage.inApplications,
+    moveToApplicationsFolder: () => true,
     setPath: desktop.setPath,
     requestSingleInstanceLock: () => true,
     getPath: (name: string) => path.join(storage.root, name),
     on: desktop.onAppEvent,
     exit: desktop.exit,
+    quit: desktop.quit,
+    relaunch: desktop.relaunch,
     whenReady: desktop.whenReady,
   },
+  autoUpdater: nativeAutoUpdater,
   BrowserWindow: class {
     constructor(options: BrowserWindowConstructorOptions) { desktop.options(options); }
     on = desktop.onWindowEvent;
@@ -52,7 +75,10 @@ vi.mock("electron", () => ({
     loadFile = desktop.loadFile;
     loadURL = desktop.loadURL;
     webContents = {
-      on: desktop.onNavigation, executeJavaScript: desktop.execute, ipc: { on: desktop.themeMessage, handle: vi.fn() },
+      on: desktop.onNavigation, executeJavaScript: desktop.execute,
+      isDestroyed: () => false,
+      send: desktop.ipcSend,
+      ipc: { on: desktop.themeMessage, handle: desktop.ipcHandle },
       mainFrame: uiFrame, getURL: () => uiUrl,
     };
   },
@@ -65,6 +91,10 @@ vi.mock("electron", () => ({
   } },
   shell: { openExternal: vi.fn() },
   screen: { getAllDisplays: () => [display], getPrimaryDisplay: () => display },
+}));
+vi.mock("electron-updater", () => ({
+  autoUpdater: mockUpdater,
+  CancellationToken: class { cancel = vi.fn(); },
 }));
 vi.mock("./shell-path.js", () => ({ probeShellPath: desktop.probe }));
 vi.mock("./stack.js", () => ({ startStack: desktop.start }));
@@ -374,4 +404,90 @@ it("saves the window bounds when the main window closes", async () => {
   desktop.normalBounds.mockReturnValue({ x: 5, y: 6, width: 700, height: 500 });
   desktop.onWindowEvent.mock.calls.find(([name]) => name === "close")![1]();
   expect(await savedBounds()).toEqual({ x: 5, y: 6, width: 700, height: 500 });
+});
+
+it("loads the saved return path instead of the root URL on startup", async () => {
+  const userData = path.join(storage.root, "userData");
+  await fs.mkdir(userData, { recursive: true });
+  await fs.writeFile(path.join(userData, "desktop-update.json"), JSON.stringify({ returnPath: "/chat/pif?thread=t1#m2" }));
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(`${uiUrl}/chat/pif?thread=t1#m2`));
+});
+
+it("stops the stack before quitAndInstall and does not block restart when the page never answers", async () => {
+  const order: string[] = [];
+  const stopStack = vi.fn(async () => { order.push("stop"); });
+  desktop.relaunch.mockImplementationOnce(() => { order.push("relaunch"); });
+  desktop.quit.mockImplementationOnce(() => { order.push("quit"); });
+  mockUpdater.checkForUpdates.mockResolvedValue({ updateInfo: { version: "0.31.2" } });
+  const updaterHandlers = new Map<string, (...args: unknown[]) => void>();
+  mockUpdater.on.mockImplementation((event: string, listener: (...args: unknown[]) => void) => {
+    updaterHandlers.set(event, listener);
+  });
+  mockUpdater.downloadUpdate.mockImplementationOnce(async () => {
+    updaterHandlers.get("update-downloaded")?.({ version: "0.31.2" });
+  });
+  desktop.start.mockReturnValue({ ready: Promise.resolve({ ...stack, stop: stopStack }), stop: stopStack });
+  storage.packaged = false;
+  vi.stubEnv("MAGE_DESKTOP_UPDATE_FEED", "http://127.0.0.1:4567");
+  vi.stubEnv("MAGE_DESKTOP_FRESH", "1");
+  vi.stubEnv("MAGE_DESKTOP_DEV_PARENT", storage.root);
+
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
+  const handle = desktop.ipcHandle.mock.calls.find(([name]) => name === "desktop-update")![1];
+  await vi.waitFor(async () => {
+    expect(await handle({ senderFrame: uiFrame }, "state")).toMatchObject({ phase: "available", version: "0.31.2" });
+  });
+  await handle({ senderFrame: uiFrame }, "update");
+  await vi.waitFor(() => expect(desktop.relaunch).toHaveBeenCalledTimes(1), { timeout: 4000 });
+  expect(order).toEqual(["stop", "relaunch", "quit"]);
+  expect(desktop.exit).not.toHaveBeenCalled();
+
+  const beforeQuit = desktop.onAppEvent.mock.calls.find(([name]) => name === "before-quit")![1];
+  const preventDefault = vi.fn();
+  beforeQuit({ preventDefault });
+  expect(preventDefault).not.toHaveBeenCalled();
+});
+
+it("ends a normal quit with app.quit when an update is downloaded and waiting", async () => {
+  const stopStack = vi.fn(async () => {});
+  mockUpdater.checkForUpdates.mockResolvedValue({ updateInfo: { version: "0.31.2" } });
+  const updaterHandlers = new Map<string, (...args: unknown[]) => void>();
+  mockUpdater.on.mockImplementation((event: string, listener: (...args: unknown[]) => void) => {
+    updaterHandlers.set(event, listener);
+  });
+  mockUpdater.downloadUpdate.mockImplementationOnce(async () => {
+    updaterHandlers.get("update-downloaded")?.({ version: "0.31.2" });
+  });
+  desktop.start.mockReturnValue({ ready: Promise.resolve({ ...stack, stop: stopStack }), stop: stopStack });
+  storage.packaged = false;
+  vi.stubEnv("MAGE_DESKTOP_UPDATE_FEED", "http://127.0.0.1:4567");
+  vi.stubEnv("MAGE_DESKTOP_FRESH", "1");
+  vi.stubEnv("MAGE_DESKTOP_DEV_PARENT", storage.root);
+
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
+  const home = desktop.start.mock.calls[0][0].createPlan({ gatewayPort: 4001, uiPort: 3001, appsPort: 4002 }).children[0].env.MAGE_HOME!;
+  await fs.mkdir(path.join(home, "run"), { recursive: true });
+  await fs.writeFile(path.join(home, "run", "active-turns.json"), JSON.stringify({
+    pid: process.pid,
+    updatedAt: "2026-12-22T00:00:00.000Z",
+    turns: [{ kind: "durable", agentId: "pif", resumable: true, startedAt: "2026-12-22T00:00:00.000Z" }],
+  }));
+
+  const handle = desktop.ipcHandle.mock.calls.find(([name]) => name === "desktop-update")![1];
+  await vi.waitFor(async () => {
+    expect(await handle({ senderFrame: uiFrame }, "state")).toMatchObject({ phase: "available", version: "0.31.2" });
+  });
+  await handle({ senderFrame: uiFrame }, "update");
+  await vi.waitFor(async () => {
+    expect(await handle({ senderFrame: uiFrame }, "state")).toMatchObject({ phase: "waiting", version: "0.31.2" });
+  });
+
+  const beforeQuit = desktop.onAppEvent.mock.calls.find(([name]) => name === "before-quit")![1];
+  beforeQuit({ preventDefault: vi.fn() });
+  await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledTimes(1));
+  expect(stopStack).toHaveBeenCalledTimes(1);
+  expect(desktop.exit).not.toHaveBeenCalled();
 });

@@ -77,6 +77,7 @@ import { stripBase } from "./lib/path";
 import { sectionHome } from "./lib/sections";
 import { hasStaffRole } from "./lib/roles";
 import { ToastHost } from "./lib/toast";
+import { UpdateCard } from "./components/UpdateCard";
 import { releaseCatalogChanged } from "./api/release-catalog";
 import { isDesktopWindow } from "./lib/desktop-window";
 import { SetupGate } from "./desktop-setup/SetupGate";
@@ -172,6 +173,7 @@ function Layout(props: { children?: JSX.Element }) {
           <TurnNotifier enabled={!isLoginPage()} />
         </div>
         <ToastHost />
+        <UpdateCard />
       </Show>
       <style>{`
         .app {

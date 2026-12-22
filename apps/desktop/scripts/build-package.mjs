@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { checkBuilderEnv, releaseOptions, stapleRelease } from "./mac-release.mjs";
+import { checkBuilderEnv, readGatewayVersion, releaseOptions, stapleRelease } from "./mac-release.mjs";
 import { checkGateway, checkGatewayStoreLayout, pruneGateway, reportGatewaySize } from "./prune-gateway.mjs";
 
 const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,7 +58,8 @@ if (process.platform !== "darwin") throw new Error("The packaged app builds on m
 
 const isRelease = process.argv.includes("--release");
 if (isRelease) checkBuilderEnv(desktopDir);
-const release = isRelease ? releaseOptions(process.env) : undefined;
+const releaseVersion = isRelease ? readGatewayVersion(repoRoot) : undefined;
+const release = isRelease ? releaseOptions(process.env, releaseVersion) : undefined;
 const buildEnv = release?.env ?? process.env;
 
 fs.rmSync(buildDir, { recursive: true, force: true });
@@ -113,8 +114,7 @@ const appPath = path.join(releaseDir, "mac-arm64", "Mage.app");
 checkGateway(path.join(appPath, "Contents", "Resources", "gateway"));
 if (release) {
   run("node", [path.join(desktopDir, "scripts/packaged-check.mjs"), appPath], { cwd: desktopDir });
-  const { version } = JSON.parse(fs.readFileSync(path.join(desktopDir, "package.json"), "utf8"));
-  stapleRelease(releaseDir, version, release.env);
+  stapleRelease(releaseDir, releaseVersion, release.env);
 }
 console.log(`\nElectron ${electronVersion}, ${ARCH}. Output in ${releaseDir}:`);
 for (const name of fs.readdirSync(releaseDir)) console.log(`  ${name}`);

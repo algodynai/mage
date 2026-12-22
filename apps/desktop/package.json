@@ -12,7 +12,8 @@
     "dist:release": "node scripts/build-package.mjs --release"
   },
   "dependencies": {
-    "@mage/shared": "workspace:*"
+    "@mage/shared": "workspace:*",
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",

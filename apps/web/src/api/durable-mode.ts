@@ -5,6 +5,7 @@ import { API_BASE, apiFetch } from "./core";
 type DurableMode = { enabled: boolean; updatedAt?: string; unsynced?: string[] };
 const account = () => capabilities.multiUser ? capabilities.user?.id : "local";
 const [mode, setMode] = createSignal<{ owner: string; data: DurableMode }>();
+const [settledOwner, setSettledOwner] = createSignal<string>();
 const [durableModeVersion, setDurableModeVersion] = createSignal(0);
 let pendingRead: { owner: string; request: Promise<DurableMode> } | undefined;
 let pendingSave: Promise<void> | undefined;
@@ -35,6 +36,7 @@ export function getDurableMode(): Promise<DurableMode> {
     return data;
   }).finally(() => {
     if (pendingRead?.request === request) pendingRead = undefined;
+    if (owner === account()) setSettledOwner(owner);
   });
   pendingRead = { owner, request };
   return request;
@@ -55,6 +57,7 @@ export function saveDurableMode(enabled: boolean) {
   const request = requestDurableMode(enabled).then((data) => {
     if (owner && owner === account()) {
       setMode({ owner, data });
+      setSettledOwner(owner);
       setDurableModeVersion((version) => version + 1);
     }
     return data;
@@ -69,6 +72,11 @@ export function saveDurableMode(enabled: boolean) {
 
 export function pendingDurableModeSave() {
   return pendingSave;
+}
+
+export function durableModeSettled(): boolean {
+  const owner = account();
+  return Boolean(owner && (mode()?.owner === owner || settledOwner() === owner));
 }
 
 export { durableModeVersion };

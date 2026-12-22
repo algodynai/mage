@@ -36,3 +36,4 @@ mac:
 dmg:
   format: ULFO
   sign: false
+publish: null

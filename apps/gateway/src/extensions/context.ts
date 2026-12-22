@@ -55,7 +55,7 @@ import {
   resolveWorkspaceDir,
 } from "../config/index.js";
 import { getDeviceRegistry, LOCAL_DEVICE_USER } from "../relay/device-registry.js";
-import { reportExtensionWork } from "../agents/active-turns.js";
+import { beginActiveWork, reportExtensionWork } from "../agents/active-turns.js";
 import { runAgent, agentEventBus } from "../agents/index.js";
 import { getAllSessionsForAgent, getSession } from "../agents/sessions.js";
 import {
@@ -286,10 +286,21 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
     runAgentScript: async ({ agentId, ...input }) => {
       const agent = getAgent(agentId);
       if (!agent) throw new ScriptExecutionError(`Unknown agent: ${agentId}`, "spawn", "");
-      if (!agent.sandbox?.enabled) return runScript(input);
-      return runSandboxedScript(agent, loadConfig(), CONFIG_DIR, {
-        ...input, workspaceDir: resolveWorkspaceDir(agent.workspace),
+      const endWork = beginActiveWork({
+        kind: "script",
+        agentId,
+        id: input.owner ?? input.script,
+        label: input.script,
+        startedAt: new Date().toISOString(),
       });
+      try {
+        if (!agent.sandbox?.enabled) return await runScript(input);
+        return await runSandboxedScript(agent, loadConfig(), CONFIG_DIR, {
+          ...input, workspaceDir: resolveWorkspaceDir(agent.workspace),
+        });
+      } finally {
+        endWork();
+      }
     },
     mintToolToken: ({ agentId, userId, sessionId, runId }) => {
       const agent = getAgent(agentId);

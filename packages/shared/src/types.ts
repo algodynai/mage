@@ -1767,14 +1767,16 @@ export type ExtensionConfigPatch = {
   removeSecrets?: string[];
 };
 
-/** A running unit of work an extension reports so `mage gateway restart` can refuse. */
+/** A running unit of work an extension or the gateway reports. */
 export interface ActiveWorkItem {
-  kind: "subagent" | "worker";
+  kind: "subagent" | "worker" | "durable" | "script" | "extensionInstall";
   id?: string;
   label?: string;
   agentId?: string;
   sessionId?: string;
   startedAt: string;
+  /** True when the work survives and resumes across a gateway restart (Durable runs). */
+  resumable?: boolean;
 }
 
 export type SubagentWorkspace = {

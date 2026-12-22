@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkBuilderEnv, releaseOptions, stapleRelease } from "./mac-release.mjs";
+import { checkBuilderEnv, readGatewayVersion, releaseOptions, stapleRelease } from "./mac-release.mjs";
 import sign from "./mac-sign.mjs";
 
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }));
@@ -62,6 +62,26 @@ describe("releaseOptions", () => {
     });
     expect(args).toContain(`-c.mac.identity=${fingerprint}`);
     expect(env).toEqual({ ...input, MAGE_SIGNING_TEAM: "TESTTEAMID" });
+  });
+
+  it("configures the gateway version, arm64 zip target, and GitHub release feed without putting the DMG in the feed", () => {
+    vi.mocked(execFileSync).mockReturnValue(`  1) ${fingerprint} "Developer ID Application: Test (TESTTEAMID)"\n`);
+    const { args } = releaseOptions(input, "0.42.3");
+    expect(args).toContain("-c.extraMetadata.version=0.42.3");
+    expect(args).toContain("-c.dmg.writeUpdateInfo=false");
+    expect(args).toContain("-c.mac.target.2.target=zip");
+    expect(args).toContain("-c.mac.target.2.arch=arm64");
+    expect(args).toContain("-c.publish.provider=github");
+    expect(args).toContain("-c.publish.owner=algodynai");
+    expect(args).toContain("-c.publish.repo=mage");
+    expect(args).toContain("-c.publish.releaseType=release");
+  });
+
+  it("reads the version from apps/gateway/package.json", () => {
+    const gatewayDir = path.join(directory, "apps", "gateway");
+    fs.mkdirSync(gatewayDir, { recursive: true });
+    fs.writeFileSync(path.join(gatewayDir, "package.json"), JSON.stringify({ name: "@mage/gateway", version: "0.42.3" }));
+    expect(readGatewayVersion(directory)).toBe("0.42.3");
   });
 });
 

@@ -89,4 +89,35 @@ describe("active turns state file", () => {
     turns.resetActiveTurns();
     expect(readState().turns).toEqual([]);
   });
+
+  it("tracks concurrent begun work items independently and clears each on end", async () => {
+    const { turns } = await load();
+    const endScript = turns.beginActiveWork({
+      kind: "script",
+      agentId: "sales",
+      id: "nightly-sync",
+      label: "data/sync.sh",
+      startedAt: "2026-10-21T00:00:00.000Z",
+    });
+    const endInstall = turns.beginActiveWork({
+      kind: "extensionInstall",
+      id: "sample-ext",
+      label: "sample-ext",
+      startedAt: "2026-10-21T00:00:01.000Z",
+    });
+    expect(readState().turns).toEqual([
+      { kind: "script", agentId: "sales", id: "nightly-sync", label: "data/sync.sh", startedAt: "2026-10-21T00:00:00.000Z" },
+      { kind: "extensionInstall", id: "sample-ext", label: "sample-ext", startedAt: "2026-10-21T00:00:01.000Z" },
+    ]);
+
+    endScript();
+    endScript();
+    expect(readState().turns).toEqual([
+      { kind: "extensionInstall", id: "sample-ext", label: "sample-ext", startedAt: "2026-10-21T00:00:01.000Z" },
+    ]);
+
+    turns.resetActiveTurns();
+    endInstall();
+    expect(readState().turns).toEqual([]);
+  });
 });

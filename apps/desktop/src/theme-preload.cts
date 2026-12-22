@@ -24,6 +24,7 @@ if (process.isMainFrame && location.protocol === "http:") {
     restartNow: () => ipcRenderer.invoke("desktop-update", "restart-now"),
     moveToApplications: () => ipcRenderer.invoke("desktop-update", "move-to-applications"),
     close: () => ipcRenderer.invoke("desktop-update", "close"),
+    markArrivalPlayed: () => ipcRenderer.invoke("desktop-update", "arrival-played"),
     openReleaseNotes: () => ipcRenderer.invoke("desktop-update", "release-notes"),
     takeDrafts: () => ipcRenderer.invoke("desktop-update", "take-drafts"),
     onCaptureRequest: (collector: () => unknown) => {

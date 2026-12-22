@@ -2,7 +2,7 @@ import { A, useLocation } from "@solidjs/router";
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup } from "solid-js";
 import { normalizeMcpServerUrl } from "@mage/shared/mcp-url";
 import { fetchAgents } from "../api/agents";
-import { clearConnectPromptRequest, connectPromptRequest } from "./connect-prompt-state";
+import { clearConnectPromptRequest, connectPromptRequest, setConnectPromptOpen } from "./connect-prompt-state";
 import { fetchConnectPrompt, markConnectPromptSeen } from "../api/connect-prompt";
 import {
   fetchAgentExtensions,
@@ -160,6 +160,12 @@ const STATE_LABEL: Partial<Record<ConnectRowState, string>> = {
 export function ConnectToolsPrompt() {
   const location = useLocation();
   const [shownFor, setShownFor] = createSignal<string | null>(null);
+  createEffect(() => {
+    setConnectPromptOpen(Boolean(shownFor()));
+  });
+  onCleanup(() => {
+    setConnectPromptOpen(false);
+  });
   const [rows, setRows] = createSignal<ConnectRow[]>([]);
   const [busyKey, setBusyKey] = createSignal<string | null>(null);
   const [loading, setLoading] = createSignal(false);

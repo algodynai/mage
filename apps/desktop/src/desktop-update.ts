@@ -64,6 +64,7 @@ export function createDesktopUpdateBridge(): DesktopUpdateBridgeHost {
           case "restart-now": await updater.restartNow(); return updater.getState();
           case "move-to-applications": await updater.moveToApplications(); return updater.getState();
           case "close": updater.close(); return updater.getState();
+          case "arrival-played": updater.markArrivalPlayed(); return updater.getState();
           case "release-notes": updater.openReleaseNotes(); return null;
           case "take-drafts": return updater.takeDrafts();
           default: return null;

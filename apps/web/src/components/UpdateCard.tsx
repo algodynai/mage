@@ -1,4 +1,5 @@
-import { Show, createEffect, createSignal, onMount } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { render } from "solid-js/web";
 import { fetchAgents } from "../api";
 import {
   cancelAppUpdate,
@@ -8,6 +9,7 @@ import {
   formatMegabytes,
   initDesktopUpdate,
   isUpdateFailurePhase,
+  markUpdateArrivalPlayed,
   moveAppToApplications,
   openUpdateReleaseNotes,
   restartNowForUpdate,
@@ -16,6 +18,8 @@ import {
   updateState,
   type UpdateState,
 } from "../lib/desktop-update";
+import { startUpdateArrival } from "../lib/update-arrival";
+import { connectPromptOpen } from "./connect-prompt-state";
 import { Button } from "./ui/Button";
 import { Icon } from "./ui/Icon";
 import "./ui/Loading.css";
@@ -167,12 +171,45 @@ function CardContent(props: { state: UpdateState; agentName: (id: string) => str
   );
 }
 
+function isArrivalState(state: UpdateState | null): boolean {
+  return Boolean(
+    state?.arrivalPending
+    && (state.phase === "available" || state.phase === "notInApplications"),
+  );
+}
+
 export function UpdateCard() {
   const [agentNames, setAgentNames] = createSignal<Record<string, string>>({});
+  const [pageVisible, setPageVisible] = createSignal(
+    typeof document === "undefined" || document.visibilityState === "visible",
+  );
+  const [windowFocused, setWindowFocused] = createSignal(
+    typeof document === "undefined" || document.hasFocus(),
+  );
+  const [holdingForArrival, setHoldingForArrival] = createSignal(false);
+  const [popEntrance, setPopEntrance] = createSignal(false);
   let loadedNames = false;
+  let arrivalRunning = false;
+  let stopArrival: (() => void) | undefined;
+  let triggeredVersion: string | undefined;
 
   onMount(() => {
     initDesktopUpdate();
+    const syncVisibility = () => setPageVisible(document.visibilityState === "visible");
+    const syncFocus = () => setWindowFocused(document.hasFocus());
+    syncVisibility();
+    syncFocus();
+    document.addEventListener("visibilitychange", syncVisibility);
+    window.addEventListener("focus", syncFocus);
+    window.addEventListener("blur", syncFocus);
+    onCleanup(() => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      window.removeEventListener("focus", syncFocus);
+      window.removeEventListener("blur", syncFocus);
+      stopArrival?.();
+      stopArrival = undefined;
+      arrivalRunning = false;
+    });
   });
 
   createEffect(() => {
@@ -191,11 +228,84 @@ export function UpdateCard() {
 
   const agentName = (id: string) => agentNames()[id] ?? id;
 
+  const measureCardCenter = (state: UpdateState): { x: number; y: number } => {
+    const ghost = document.createElement("aside");
+    ghost.className = "update-card update-card--measuring";
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.setAttribute("inert", "");
+    document.body.append(ghost);
+    const unmount = render(() => <CardContent state={state} agentName={agentName} />, ghost);
+    try {
+      const rect = ghost.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }
+      return { x: 194, y: Math.max(80, window.innerHeight - 77) };
+    } finally {
+      unmount();
+      ghost.remove();
+    }
+  };
+
+  createEffect(() => {
+    const state = updateState();
+    const visible = updateCardVisible();
+    if (!state || !state.card || (state.phase !== "available" && state.phase !== "notInApplications")) {
+      setPopEntrance(false);
+      if (!arrivalRunning) setHoldingForArrival(false);
+      return;
+    }
+    if (!visible && !holdingForArrival()) {
+      setPopEntrance(false);
+    }
+    if (!visible || !isArrivalState(state) || arrivalRunning || triggeredVersion === state.version) return;
+    if (!pageVisible() || !windowFocused() || connectPromptOpen()) return;
+
+    triggeredVersion = state.version;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+    if (reduced) {
+      setPopEntrance(false);
+      setHoldingForArrival(false);
+      void markUpdateArrivalPlayed();
+      return;
+    }
+
+    arrivalRunning = true;
+    setPopEntrance(true);
+    setHoldingForArrival(true);
+    void markUpdateArrivalPlayed();
+    const center = measureCardCenter(state);
+    stopArrival = startUpdateArrival({
+      target: center,
+      onReveal: () => {
+        setHoldingForArrival(false);
+      },
+      onDone: () => {
+        arrivalRunning = false;
+        stopArrival = undefined;
+      },
+      onError: () => {
+        arrivalRunning = false;
+        stopArrival = undefined;
+        setPopEntrance(false);
+        setHoldingForArrival(false);
+      },
+    });
+  });
+
+  const shouldRenderCard = () => {
+    const state = updateState();
+    if (!updateCardVisible() || !state) return false;
+    if (holdingForArrival()) return false;
+    if (isArrivalState(state) && triggeredVersion !== state.version) return false;
+    return true;
+  };
+
   return (
-    <Show when={updateCardVisible() && updateState()}>
+    <Show when={shouldRenderCard() && updateState()}>
       {(state) => (
         <aside
-          class="update-card"
+          class={popEntrance() ? "update-card pop" : "update-card"}
           role={isUpdateFailurePhase(state().phase) ? "alert" : "status"}
           aria-live={isUpdateFailurePhase(state().phase) ? "assertive" : "polite"}
         >

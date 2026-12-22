@@ -21,6 +21,7 @@ export interface UpdateState {
   version?: string;
   phase: UpdatePhase;
   card: boolean;
+  arrivalPending?: boolean;
   progress?: { done: number; total: number };
   waitingFor?: { agentIds: string[]; losesReply: boolean };
 }
@@ -36,6 +37,7 @@ export interface DesktopUpdateBridge {
   restartNow(): Promise<UpdateState | null>;
   moveToApplications(): Promise<UpdateState | null>;
   close(): Promise<UpdateState | null>;
+  markArrivalPlayed(): Promise<UpdateState | null>;
   openReleaseNotes(): Promise<null>;
   takeDrafts(): Promise<Record<string, string>>;
   onCaptureRequest(collector: () => unknown): () => void;
@@ -195,6 +197,10 @@ export function moveAppToApplications(): Promise<void> {
 
 export function closeUpdateCard(): Promise<void> {
   return runBridgeCommand((bridge) => bridge.close());
+}
+
+export function markUpdateArrivalPlayed(): Promise<void> {
+  return runBridgeCommand((bridge) => bridge.markArrivalPlayed());
 }
 
 export function openUpdateReleaseNotes(): void {

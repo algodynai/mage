@@ -539,4 +539,56 @@ describe("createDesktopUpdater", () => {
     updater.openReleaseNotes();
     expect(openExternal).toHaveBeenCalledWith("https://github.com/algodynai/mage/releases/tag/v0.31.2");
   });
+
+  it("tracks arrivalPending per version across restarts and only for available or notInApplications", async () => {
+    const first = makeUpdater({ inApplications: false });
+    first.fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await first.updater.start();
+    expect(first.updater.getState()).toMatchObject({
+      version: "0.31.2",
+      phase: "notInApplications",
+      card: true,
+      arrivalPending: true,
+    });
+
+    first.updater.markArrivalPlayed();
+    expect(first.updater.getState()).toMatchObject({
+      version: "0.31.2",
+      phase: "notInApplications",
+      card: true,
+      arrivalPending: false,
+    });
+    first.updater.stop();
+
+    // Restart with the same version -> arrival stays played.
+    const second = makeUpdater({ inApplications: true });
+    second.fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await second.updater.start();
+    expect(second.updater.getState()).toMatchObject({
+      version: "0.31.2",
+      phase: "available",
+      card: true,
+      arrivalPending: false,
+    });
+
+    // Newer version -> arrivalPending turns back on.
+    second.fake.check.mockResolvedValueOnce({ version: "0.31.3" });
+    await second.updater.check();
+    expect(second.updater.getState()).toMatchObject({
+      version: "0.31.3",
+      phase: "available",
+      card: true,
+      arrivalPending: true,
+    });
+
+    // Other phases (e.g. downloading) never carry arrivalPending.
+    second.fake.download.mockImplementationOnce(() => new Promise(() => {}));
+    void second.updater.update();
+    expect(second.updater.getState()).toMatchObject({
+      version: "0.31.3",
+      phase: "downloading",
+      arrivalPending: false,
+    });
+    second.updater.stop();
+  });
 });

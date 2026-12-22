@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route } from "@solidjs/router";
 import { UpdateCard } from "./UpdateCard";
 import { SidebarAccountMenu } from "./SidebarAccountMenu";
+import { setConnectPromptOpen } from "./connect-prompt-state";
 import {
   collectUnsentDrafts,
   hasRestoredDraft,
   registerDraftSource,
   resetDesktopUpdateForTests,
   seedRestoredDrafts,
+  setAccountMenuOpen,
   setNavRailMounted,
   takeRestoredDraft,
   type DesktopUpdateBridge,
@@ -39,6 +41,13 @@ function createFakeBridge(initial: UpdateState | null) {
     restartNow: vi.fn(async () => current),
     moveToApplications: vi.fn(async () => current),
     close: vi.fn(async () => current),
+    markArrivalPlayed: vi.fn(async () => {
+      if (current) {
+        current = { ...current, arrivalPending: false };
+        for (const listener of listeners) listener(current);
+      }
+      return current;
+    }),
     openReleaseNotes: vi.fn(async () => null),
     takeDrafts: vi.fn(async () => ({})),
     onCaptureRequest: vi.fn((cb) => {
@@ -73,7 +82,11 @@ describe("UpdateCard and SidebarAccountMenu update UI", () => {
     dispose = undefined;
     container.remove();
     resetDesktopUpdateForTests();
+    setConnectPromptOpen(false);
+    document.querySelectorAll(".update-arrival").forEach((el) => el.remove());
     delete window.mageDesktopUpdate;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("renders nothing in a browser without a bridge", () => {
@@ -239,5 +252,347 @@ describe("UpdateCard and SidebarAccountMenu update UI", () => {
     expect(takeRestoredDraft("chat:pif::draft")).toBeUndefined();
     expect(hasRestoredDraft("chat:pif::draft")).toBe(false);
     expect(takeRestoredDraft("room::r1:room")).toBe("hello room");
+  });
+
+  function stubArrivalEnvironment(options: { reducedMotion?: boolean; webgl?: boolean; throwOnDraw?: boolean } = {}) {
+    const loseContexts: ReturnType<typeof vi.fn>[] = [];
+    const makeWebgl = () => {
+      if (options.webgl === false) return null;
+      const loseContext = vi.fn();
+      loseContexts.push(loseContext);
+      const gl: Partial<WebGLRenderingContext> = {
+        createShader: () => ({}),
+        shaderSource() {},
+        compileShader() {},
+        getShaderParameter: () => true,
+        createProgram: () => ({}),
+        attachShader() {},
+        linkProgram() {},
+        getProgramParameter: () => true,
+        deleteShader() {},
+        deleteProgram() {},
+        deleteBuffer() {},
+        useProgram() {},
+        createBuffer: () => ({}),
+        bindBuffer() {},
+        bufferData() {},
+        getAttribLocation: () => 0,
+        enableVertexAttribArray() {},
+        vertexAttribPointer() {},
+        getUniformLocation: () => ({}),
+        clearColor() {},
+        viewport() {},
+        clear() {},
+        uniform1f() {},
+        uniform2f() {},
+        uniform3fv() {},
+        drawArrays: () => {
+          if (options.throwOnDraw) throw new Error("webgl draw boom");
+        },
+        getExtension: ((name: string) => name === "WEBGL_lose_context" ? { loseContext } : null) as WebGLRenderingContext["getExtension"],
+      };
+      return gl as WebGLRenderingContext;
+    };
+    const grad: Partial<CanvasGradient> = { addColorStop() {} };
+    const ctx2d: Partial<CanvasRenderingContext2D> = {
+      clearRect() {},
+      fillRect() {},
+      createRadialGradient: () => grad as CanvasGradient,
+      getImageData: () => ({ data: new Uint8ClampedArray([242, 104, 28, 255]) } as ImageData),
+      setTransform() {},
+      drawImage() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      arc() {},
+      fill() {},
+      stroke() {},
+      fillStyle: "",
+      strokeStyle: "",
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      lineWidth: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      (kind) => kind === "webgl" ? makeWebgl() : ctx2d as CanvasRenderingContext2D
+    );
+    vi.stubGlobal("matchMedia", () => ({
+      matches: Boolean(options.reducedMotion),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      frames.set(++nextId, cb);
+      return nextId;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => { frames.delete(id); });
+    const stepTo = (ms: number) => {
+      now = ms;
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach((cb) => cb(ms));
+    };
+    return { loseContexts, frames, stepTo };
+  }
+
+  it("plays the arrival once when pending, holds the card until 2.75s, opens with pop, and frees contexts at 3.7s", async () => {
+    const env = stubArrivalEnvironment();
+    const fake = createFakeBridge({
+      current: "0.31.1",
+      version: "0.31.2",
+      phase: "available",
+      card: true,
+      arrivalPending: true,
+    });
+    window.mageDesktopUpdate = fake.bridge;
+    setNavRailMounted(true);
+
+    dispose = render(() => <UpdateCard />, container);
+
+    await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+    const layer = document.querySelector(".update-arrival");
+    expect(layer).not.toBeNull();
+    expect(layer?.getAttribute("aria-hidden")).toBe("true");
+    expect(env.loseContexts).toHaveLength(2);
+    // Card stays hidden until 2.75 s even after arrivalPending flips false.
+    expect(queryByRole(container, "status")).toBeNull();
+
+    env.stepTo(2700);
+    expect(queryByRole(container, "status")).toBeNull();
+    expect(document.querySelector(".update-arrival")).not.toBeNull();
+
+    env.stepTo(2750);
+    const card = getByRole(container, "status");
+    expect(card.textContent).toContain("Mage 0.31.2 is available");
+    expect(card.classList.contains("pop")).toBe(true);
+    expect(document.querySelector(".update-arrival")).not.toBeNull();
+
+    env.stepTo(3700);
+    expect(document.querySelector(".update-arrival")).toBeNull();
+    expect(env.loseContexts[0]).toHaveBeenCalledTimes(1);
+    expect(env.loseContexts[1]).toHaveBeenCalledTimes(1);
+    expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1);
+    // Keep .pop on the visible card so the 1.62s edge light finishes uninterrupted.
+    expect(getByRole(container, "status").classList.contains("pop")).toBe(true);
+
+    // Closing and reopening via the gear menu must not replay .pop.
+    setAccountMenuOpen(true);
+    expect(queryByRole(container, "status")).toBeNull();
+    setAccountMenuOpen(false);
+    expect(getByRole(container, "status").className).toBe("update-card");
+  });
+
+  it("waits for page visibility, window focus, and ConnectToolsPrompt to close before playing", async () => {
+    const env = stubArrivalEnvironment();
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    setConnectPromptOpen(true);
+
+    const fake = createFakeBridge({
+      current: "0.31.1",
+      version: "0.31.2",
+      phase: "notInApplications",
+      card: true,
+      arrivalPending: true,
+    });
+    window.mageDesktopUpdate = fake.bridge;
+    setNavRailMounted(true);
+
+    dispose = render(() => <UpdateCard />, container);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fake.bridge.markArrivalPlayed).not.toHaveBeenCalled();
+    expect(document.querySelector(".update-arrival")).toBeNull();
+    expect(queryByRole(container, "alert")).toBeNull();
+
+    // Visible, still unfocused and modal open.
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(fake.bridge.markArrivalPlayed).not.toHaveBeenCalled();
+
+    // Focused, still modal open.
+    hasFocus.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    expect(fake.bridge.markArrivalPlayed).not.toHaveBeenCalled();
+
+    // Modal closes -> arrival starts.
+    setConnectPromptOpen(false);
+    await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+    expect(document.querySelector(".update-arrival")).not.toBeNull();
+    expect(queryByRole(container, "alert")).toBeNull();
+
+    // Losing focus after start does not stop the arrival.
+    hasFocus.mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    env.stepTo(2750);
+    expect(getByRole(container, "alert").textContent).toContain("Move Mage to Applications");
+    expect(getByRole(container, "alert").classList.contains("pop")).toBe(true);
+  });
+
+  it("shows the card immediately with no arrival layer under reduced motion and marks played", async () => {
+    stubArrivalEnvironment({ reducedMotion: true });
+    const fake = createFakeBridge({
+      current: "0.31.1",
+      version: "0.31.2",
+      phase: "available",
+      card: true,
+      arrivalPending: true,
+    });
+    window.mageDesktopUpdate = fake.bridge;
+    setNavRailMounted(true);
+
+    dispose = render(() => <UpdateCard />, container);
+    await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+    const card = getByRole(container, "status");
+    expect(card.textContent).toContain("Mage 0.31.2 is available");
+    expect(card.classList.contains("pop")).toBe(false);
+    expect(document.querySelector(".update-arrival")).toBeNull();
+    expect(document.querySelectorAll("canvas")).toHaveLength(0);
+  });
+
+  it("still plays the 2D part and opens the card at 2.75s without WebGL", async () => {
+    const env = stubArrivalEnvironment({ webgl: false });
+    const fake = createFakeBridge({
+      current: "0.31.1",
+      version: "0.31.2",
+      phase: "available",
+      card: true,
+      arrivalPending: true,
+    });
+    window.mageDesktopUpdate = fake.bridge;
+    setNavRailMounted(true);
+
+    dispose = render(() => <UpdateCard />, container);
+    await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+    expect(document.querySelector(".update-arrival")).not.toBeNull();
+    expect(env.loseContexts).toHaveLength(0);
+    expect(queryByRole(container, "status")).toBeNull();
+
+    env.stepTo(2750);
+    expect(getByRole(container, "status").classList.contains("pop")).toBe(true);
+    env.stepTo(3700);
+    expect(document.querySelector(".update-arrival")).toBeNull();
+  });
+
+  it("stops the arrival, frees contexts, and shows the card normally when drawing throws", async () => {
+    const env = stubArrivalEnvironment({ throwOnDraw: true });
+    const fake = createFakeBridge({
+      current: "0.31.1",
+      version: "0.31.2",
+      phase: "available",
+      card: true,
+      arrivalPending: true,
+    });
+    window.mageDesktopUpdate = fake.bridge;
+    setNavRailMounted(true);
+
+    dispose = render(() => <UpdateCard />, container);
+    await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+    env.stepTo(100);
+    const card = getByRole(container, "status");
+    expect(card.textContent).toContain("Mage 0.31.2 is available");
+    expect(card.classList.contains("pop")).toBe(false);
+    expect(document.querySelector(".update-arrival")).toBeNull();
+    expect(env.loseContexts[0]).toHaveBeenCalledTimes(1);
+    expect(env.loseContexts[1]).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes the layer, cancels frames, and frees both WebGL contexts on unmount", async () => {
+    const env = stubArrivalEnvironment();
+    const fake = createFakeBridge({
+      current: "0.31.1",
+      version: "0.31.2",
+      phase: "available",
+      card: true,
+      arrivalPending: true,
+    });
+    window.mageDesktopUpdate = fake.bridge;
+    setNavRailMounted(true);
+
+    dispose = render(() => <UpdateCard />, container);
+    await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+    expect(document.querySelector(".update-arrival")).not.toBeNull();
+    expect(env.frames.size).toBe(1);
+
+    dispose();
+    dispose = undefined;
+    expect(document.querySelector(".update-arrival")).toBeNull();
+    expect(env.frames.size).toBe(0);
+    expect(env.loseContexts[0]).toHaveBeenCalledTimes(1);
+    expect(env.loseContexts[1]).toHaveBeenCalledTimes(1);
+  });
+
+  it("animates each sidebar and toolbar agent avatar only once and cancels animations on stop", async () => {
+    const env = stubArrivalEnvironment();
+    const sidebar = document.createElement("aside");
+    sidebar.className = "agent-sidebar";
+    const list = document.createElement("div");
+    list.className = "durable-agent-list";
+    const outerAvatar = document.createElement("span");
+    outerAvatar.className = "durable-agent-avatar";
+    const innerAvatar = document.createElement("span");
+    innerAvatar.className = "session-avatar";
+    outerAvatar.append(innerAvatar);
+    list.append(outerAvatar);
+    sidebar.append(list);
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "chat-toolbar";
+    const toolbarAvatar = document.createElement("div");
+    toolbarAvatar.className = "agent-avatar";
+    toolbar.append(toolbarAvatar);
+    document.body.append(sidebar, toolbar);
+
+    const nearRect = () => ({ left: 180, top: 660, right: 208, bottom: 688, width: 28, height: 28, x: 180, y: 660, toJSON: () => ({}) } as DOMRect);
+    const cancels: ReturnType<typeof vi.fn>[] = [];
+    const makeAnimate = () => vi.fn(() => {
+      const cancel = vi.fn();
+      cancels.push(cancel);
+      return { cancel } as unknown as Animation;
+    });
+    const outerAnimate = makeAnimate();
+    const innerAnimate = makeAnimate();
+    const toolbarAnimate = makeAnimate();
+    for (const [el, animate] of [
+      [outerAvatar, outerAnimate],
+      [innerAvatar, innerAnimate],
+      [toolbarAvatar, toolbarAnimate],
+    ] as const) {
+      el.getBoundingClientRect = nearRect;
+      el.animate = animate;
+    }
+
+    try {
+      const fake = createFakeBridge({
+        current: "0.31.1",
+        version: "0.31.2",
+        phase: "available",
+        card: true,
+        arrivalPending: true,
+      });
+      window.mageDesktopUpdate = fake.bridge;
+      setNavRailMounted(true);
+
+      dispose = render(() => <UpdateCard />, container);
+      await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+
+      expect(outerAnimate.mock.calls.length + innerAnimate.mock.calls.length).toBe(1);
+      expect(toolbarAnimate).toHaveBeenCalledTimes(1);
+
+      env.stepTo(3700);
+      expect(cancels).toHaveLength(2);
+      for (const cancel of cancels) expect(cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      sidebar.remove();
+      toolbar.remove();
+    }
   });
 });

@@ -4832,6 +4832,7 @@ describe("ChatView abort handling", () => {
       restartNow: vi.fn(async () => null),
       moveToApplications: vi.fn(async () => null),
       close: vi.fn(async () => null),
+      markArrivalPlayed: vi.fn(async () => null),
       openReleaseNotes: vi.fn(async () => null),
       takeDrafts: vi.fn(async () => ({
         "chat:agent-1:main:": "Unsent main message",

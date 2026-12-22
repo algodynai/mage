@@ -36,23 +36,10 @@ import { StatusWord } from "../components/ui/StatusWord";
 import { TeamTile } from "../components/ui/TeamTile";
 import { ListRow, ListRows, SettingsSection } from "../components/settings";
 import { teamRemovalWarning } from "../lib/team-removal";
-import { teamHue } from "../lib/team-color";
+import { TEAM_COLOR_OPTIONS, teamHue } from "../lib/team-color";
 import { useRequester, type Requester } from "../lib/requester";
 import { rawAgentId, type GatewayName } from "../api/gateway";
 import "./Teams.css";
-
-const COLOR_OPTIONS = [
-  { hex: "#6b7280", name: "Gray" },
-  { hex: "#ef4444", name: "Red" },
-  { hex: "#f97316", name: "Orange" },
-  { hex: "#eab308", name: "Yellow" },
-  { hex: "#22c55e", name: "Green" },
-  { hex: "#14b8a6", name: "Teal" },
-  { hex: "#3b82f6", name: "Blue" },
-  { hex: "#6366f1", name: "Indigo" },
-  { hex: "#a855f7", name: "Purple" },
-  { hex: "#ec4899", name: "Pink" },
-];
 
 const TEAMS_LEAD = "Organize agents and people into teams. People chat with the agents of their teams, plus public agents.";
 
@@ -178,7 +165,7 @@ function TeamModal(props: {
       <div class="team-field">
         <span class="team-field__label">Color <span class="team-field__optional">· optional</span></span>
         <div class="team-swatches" role="group" aria-label="Color. Click the chosen one again to clear it.">
-          <For each={COLOR_OPTIONS}>
+          <For each={TEAM_COLOR_OPTIONS}>
             {(option) => {
               const hue = teamHue(option.hex);
               return (

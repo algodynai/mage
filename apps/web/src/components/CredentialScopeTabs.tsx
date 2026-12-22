@@ -149,8 +149,8 @@ export const STATUS_PILL_STYLES = `
   color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent);
 }
 .cred-status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.cred-status-pill[data-tone="ok"] { --tone: #16a34a; }
-.cred-status-pill[data-tone="error"] { --tone: #dc2626; }
+.cred-status-pill[data-tone="ok"] { --tone: var(--success); }
+.cred-status-pill[data-tone="error"] { --tone: var(--danger); }
 `;
 
 const CREDENTIAL_SCOPE_TABS_STYLES = `

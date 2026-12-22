@@ -625,13 +625,13 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
         }
 
         .orch-callout[data-severity="error"] {
-          border-color: color-mix(in srgb, #ef4444 34%, transparent);
-          background: color-mix(in srgb, #ef4444 8%, transparent);
+          border-color: color-mix(in srgb, var(--danger) 34%, transparent);
+          background: color-mix(in srgb, var(--danger) 8%, transparent);
         }
 
         .orch-callout[data-severity="warning"] {
-          border-color: color-mix(in srgb, #f59e0b 34%, transparent);
-          background: color-mix(in srgb, #f59e0b 8%, transparent);
+          border-color: color-mix(in srgb, var(--warning) 34%, transparent);
+          background: color-mix(in srgb, var(--warning) 8%, transparent);
         }
 
         .orch-callout-head {
@@ -690,7 +690,7 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           padding: 10px 14px;
           border-radius: 12px;
           border-top-right-radius: 4px;
-          background: color-mix(in srgb, var(--ink, #1e293b) 8%, transparent);
+          background: color-mix(in srgb, var(--ink) 8%, transparent);
           color: var(--ink);
         }
 
@@ -852,7 +852,7 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
         }
 
         .orch-tool-block.error {
-          border-color: color-mix(in srgb, #ef4444 42%, var(--line-control));
+          border-color: color-mix(in srgb, var(--danger) 42%, var(--line-control));
         }
 
         .orch-tool-header {
@@ -1464,20 +1464,12 @@ function OrchestratorDashboard(): ReturnType<Component> {
 
 const ORCH_STYLES = `
 .orch-root {
-  --orch-ok: #22c55e;
-  --orch-warn: #f59e0b;
-  --orch-fail: #ef4444;
   max-width: 1080px;
   margin: 0 auto;
   padding: 28px 24px 64px;
   display: flex;
   flex-direction: column;
   gap: 22px;
-}
-[data-theme="light"] .orch-root {
-  --orch-ok: #15803d;
-  --orch-warn: #b45309;
-  --orch-fail: #dc2626;
 }
 .orch-root h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .orch-root h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-faint); }
@@ -1493,7 +1485,7 @@ const ORCH_STYLES = `
 .orch-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .orch-status-dot {
   width: 9px; height: 9px; border-radius: 50%;
-  background: var(--orch-ok);
+  background: var(--success);
   flex-shrink: 0;
 }
 .orch-status-dot.off { background: var(--ink-faint); }
@@ -1501,7 +1493,7 @@ const ORCH_STYLES = `
   font-size: 12px; font-weight: 600; color: var(--ink-faint);
   text-transform: uppercase; letter-spacing: 0.05em;
 }
-.orch-status-word[data-on="true"] { color: var(--orch-ok); }
+.orch-status-word[data-on="true"] { color: var(--success); }
 
 .orch-stats { display: flex; align-items: center; gap: 8px; }
 .orch-stat {
@@ -1635,10 +1627,10 @@ const ORCH_STYLES = `
 }
 .orch-pill-glyph { font-size: 9px; line-height: 1; flex-shrink: 0; }
 .orch-pill-text { overflow: hidden; text-overflow: ellipsis; }
-.orch-pill[data-tone="live"] { color: var(--orch-ok); background: color-mix(in srgb, var(--orch-ok) 12%, transparent); border-color: color-mix(in srgb, var(--orch-ok) 30%, transparent); }
-.orch-pill[data-tone="ok"]   { color: var(--orch-ok); background: color-mix(in srgb, var(--orch-ok) 9%, transparent); border-color: color-mix(in srgb, var(--orch-ok) 22%, transparent); }
-.orch-pill[data-tone="fail"] { color: var(--orch-fail); background: color-mix(in srgb, var(--orch-fail) 11%, transparent); border-color: color-mix(in srgb, var(--orch-fail) 28%, transparent); }
-.orch-pill[data-tone="warn"] { color: var(--orch-warn); background: color-mix(in srgb, var(--orch-warn) 11%, transparent); border-color: color-mix(in srgb, var(--orch-warn) 28%, transparent); }
+.orch-pill[data-tone="live"] { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); border-color: color-mix(in srgb, var(--success) 30%, transparent); }
+.orch-pill[data-tone="ok"]   { color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); border-color: color-mix(in srgb, var(--success) 22%, transparent); }
+.orch-pill[data-tone="fail"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 11%, transparent); border-color: color-mix(in srgb, var(--danger) 28%, transparent); }
+.orch-pill[data-tone="warn"] { color: var(--warning); background: color-mix(in srgb, var(--warning) 11%, transparent); border-color: color-mix(in srgb, var(--warning) 28%, transparent); }
 .orch-pill[data-tone="muted"]{ color: var(--ink-faint); background: var(--hover); border-color: var(--line); }
 
 /* active live rows */
@@ -1710,10 +1702,10 @@ const ORCH_STYLES = `
 }
 .orch-filter:hover:not(:disabled) { color: var(--ink-muted); border-color: var(--ink-faint); }
 .orch-filter-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--ink-faint); }
-.orch-filter[data-tone="live"] .orch-filter-dot { background: var(--orch-ok); }
-.orch-filter[data-tone="ok"] .orch-filter-dot { background: var(--orch-ok); }
-.orch-filter[data-tone="fail"] .orch-filter-dot { background: var(--orch-fail); }
-.orch-filter[data-tone="warn"] .orch-filter-dot { background: var(--orch-warn); }
+.orch-filter[data-tone="live"] .orch-filter-dot { background: var(--success); }
+.orch-filter[data-tone="ok"] .orch-filter-dot { background: var(--success); }
+.orch-filter[data-tone="fail"] .orch-filter-dot { background: var(--danger); }
+.orch-filter[data-tone="warn"] .orch-filter-dot { background: var(--warning); }
 .orch-filter[data-tone="muted"] .orch-filter-dot { background: var(--ink-faint); }
 .orch-filter-count {
   font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
@@ -1724,10 +1716,10 @@ const ORCH_STYLES = `
 .orch-filter[data-active="false"] { opacity: 0.5; }
 .orch-filter[data-active="false"] .orch-filter-dot { opacity: 0.6; }
 .orch-filter[data-empty="true"] { opacity: 0.32; cursor: default; }
-.orch-filter[data-active="true"][data-tone="live"] { color: var(--orch-ok); background: color-mix(in srgb, var(--orch-ok) 12%, transparent); border-color: color-mix(in srgb, var(--orch-ok) 30%, transparent); }
-.orch-filter[data-active="true"][data-tone="ok"]   { color: var(--orch-ok); background: color-mix(in srgb, var(--orch-ok) 10%, transparent); border-color: color-mix(in srgb, var(--orch-ok) 24%, transparent); }
-.orch-filter[data-active="true"][data-tone="fail"] { color: var(--orch-fail); background: color-mix(in srgb, var(--orch-fail) 11%, transparent); border-color: color-mix(in srgb, var(--orch-fail) 28%, transparent); }
-.orch-filter[data-active="true"][data-tone="warn"] { color: var(--orch-warn); background: color-mix(in srgb, var(--orch-warn) 11%, transparent); border-color: color-mix(in srgb, var(--orch-warn) 28%, transparent); }
+.orch-filter[data-active="true"][data-tone="live"] { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); border-color: color-mix(in srgb, var(--success) 30%, transparent); }
+.orch-filter[data-active="true"][data-tone="ok"]   { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); border-color: color-mix(in srgb, var(--success) 24%, transparent); }
+.orch-filter[data-active="true"][data-tone="fail"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 11%, transparent); border-color: color-mix(in srgb, var(--danger) 28%, transparent); }
+.orch-filter[data-active="true"][data-tone="warn"] { color: var(--warning); background: color-mix(in srgb, var(--warning) 11%, transparent); border-color: color-mix(in srgb, var(--warning) 28%, transparent); }
 .orch-filter[data-active="true"][data-tone="muted"] { color: var(--ink-muted); background: var(--surface); border-color: var(--line-control); }
 .orch-filter[data-active="true"] .orch-filter-count { background: color-mix(in srgb, currentColor 16%, transparent); color: currentColor; }
 
@@ -1777,11 +1769,11 @@ const ORCH_STYLES = `
   transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 .orch-btn:hover { color: var(--ink); border-color: var(--ink-faint); }
-.orch-btn-danger:hover { color: var(--orch-fail); border-color: color-mix(in srgb, var(--orch-fail) 50%, transparent); background: color-mix(in srgb, var(--orch-fail) 9%, transparent); }
+.orch-btn-danger:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 9%, transparent); }
 
 /* drawer */
 .orch-scrim {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+  position: fixed; inset: 0; background: var(--scrim);
   z-index: 999; animation: orch-fade 140ms ease;
 }
 .orch-drawer {

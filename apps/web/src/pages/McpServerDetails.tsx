@@ -467,7 +467,7 @@ export function McpServerDetails() {
       <style>{OAUTH_CONNECT_CARD_STYLES + EXTENSION_DETAILS_STYLES + MCP_OAUTH_SECTION_STYLES + `
         .mcp-details { max-width: 640px; }
         .mcp-details-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
-        .mcp-details-head .edit-agent-ext-icon { width: 56px; height: 56px; flex: none; box-sizing: border-box; border-radius: 10px; background: #fff; padding: 8px; border: 1px solid var(--line, rgba(0, 0, 0, 0.06)); color: var(--ink-faint); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+        .mcp-details-head .edit-agent-ext-icon { width: 56px; height: 56px; flex: none; box-sizing: border-box; border-radius: 10px; background: var(--extension-logo-tile); padding: 8px; border: 1px solid var(--line); color: var(--ink-faint); display: flex; align-items: center; justify-content: center; overflow: hidden; }
         .mcp-details-head .edit-agent-ext-icon svg { width: 28px; height: 28px; }
         .mcp-details-head .edit-agent-ext-icon-img { width: 100%; height: 100%; object-fit: contain; }
         .mcp-details-head .ext-details-desc { margin: 2px 0 0; overflow-wrap: anywhere; }

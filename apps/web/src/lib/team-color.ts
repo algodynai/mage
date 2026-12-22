@@ -18,3 +18,16 @@ export function teamHue(color: string | null | undefined): number | undefined {
   if (Math.hypot(a, bAxis) < GRAY_CHROMA) return;
   return (Math.atan2(bAxis, a) * 180 / Math.PI + 360) % 360;
 }
+/** The ten selectable team colors. Users pick these, so they stay literal. */
+export const TEAM_COLOR_OPTIONS = [
+  { hex: "#6b7280", name: "Gray" },
+  { hex: "#ef4444", name: "Red" },
+  { hex: "#f97316", name: "Orange" },
+  { hex: "#eab308", name: "Yellow" },
+  { hex: "#22c55e", name: "Green" },
+  { hex: "#14b8a6", name: "Teal" },
+  { hex: "#3b82f6", name: "Blue" },
+  { hex: "#6366f1", name: "Indigo" },
+  { hex: "#a855f7", name: "Purple" },
+  { hex: "#ec4899", name: "Pink" },
+] as const;

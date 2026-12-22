@@ -8,17 +8,17 @@ export function ToastNotification(props: {
   onClose?: () => void;
 }) {
   const variant = () => props.variant ?? "info";
-  const bg = () => {
+  const tone = () => {
     switch (variant()) {
       case "error":
-        return "var(--color-danger, #b94040)";
+        return { background: "var(--danger)", color: "var(--on-danger)" };
       case "success":
-        return "var(--color-success, #1f8f57)";
+        return { background: "var(--success)", color: "var(--on-ink)" };
       case "warning":
-        return "var(--color-warning, #b7791f)";
+        return { background: "var(--warning)", color: "var(--on-ink)" };
       case "info":
       default:
-        return "var(--color-info, #3b5ba8)";
+        return { background: "var(--ink)", color: "var(--on-ink)" };
     }
   };
 
@@ -35,12 +35,12 @@ export function ToastNotification(props: {
         top: "24px",
         right: "24px",
         "z-index": 9999,
-        background: bg(),
-        color: "#fff",
+        background: tone().background,
+        color: tone().color,
         padding: "10px 18px",
         "border-radius": "6px",
         "font-size": "13px",
-        "box-shadow": "0 4px 12px rgba(0,0,0,0.4)",
+        "box-shadow": "var(--elev-3)",
         display: "flex",
         gap: "10px",
         "align-items": "center",
@@ -55,7 +55,7 @@ export function ToastNotification(props: {
         style={{
           background: "none",
           border: "none",
-          color: "#fff",
+          color: tone().color,
           cursor: "pointer",
           padding: "0 4px",
           "font-size": "16px",

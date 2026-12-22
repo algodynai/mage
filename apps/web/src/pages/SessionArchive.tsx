@@ -159,10 +159,10 @@ export function SessionArchive() {
             background: var(--hover);
           }
           .archive-session-actions button.danger {
-            color: #ef4444;
+            color: var(--danger);
           }
           .archive-session-actions button.danger:hover {
-            background: rgb(239 68 68 / 0.1);
+            background: var(--danger-wash);
           }
           .archive-empty {
             padding: 48px 24px;
@@ -173,10 +173,10 @@ export function SessionArchive() {
           .archive-error {
             padding: 12px 16px;
             margin-bottom: 16px;
-            border: 1px solid #ef4444;
+            border: 1px solid var(--danger);
             border-radius: 8px;
-            background: rgb(239 68 68 / 0.1);
-            color: #ef4444;
+            background: var(--danger-wash);
+            color: var(--danger);
             font-size: 14px;
           }
         `}</style>

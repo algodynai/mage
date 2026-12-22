@@ -425,7 +425,7 @@ const CONNECT_PROMPT_STYLES = `
     align-items: center;
     justify-content: center;
     padding: 16px;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--scrim);
   }
   .connect-prompt {
     position: relative;
@@ -437,7 +437,7 @@ const CONNECT_PROMPT_STYLES = `
     border-radius: 18px;
     background: var(--surface);
     color: var(--ink);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    box-shadow: var(--elev-3);
   }
   .connect-prompt h2 { margin: 0 0 6px; padding: 0 28px; font-size: 1.3rem; text-align: center; }
   .connect-prompt-sub { margin: 0 0 18px; color: var(--ink-muted); font-size: 0.92rem; text-align: center; }
@@ -452,7 +452,7 @@ const CONNECT_PROMPT_STYLES = `
     line-height: 1;
     cursor: pointer;
   }
-  .connect-prompt-error { color: var(--danger, #ef4444); font-size: 0.85rem; margin: 0 0 10px; }
+  .connect-prompt-error { color: var(--danger); font-size: 0.85rem; margin: 0 0 10px; }
   .connect-prompt-loading {
     display: flex;
     align-items: center;
@@ -514,7 +514,7 @@ const CONNECT_PROMPT_STYLES = `
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .connect-prompt-status { color: var(--success, #22c55e); font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+  .connect-prompt-status { color: var(--success); font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
   .connect-prompt-action {
     padding: 6px 14px;
     border: 1px solid var(--line-control);

@@ -255,6 +255,9 @@ export function UpdateCard() {
       if (!arrivalRunning) setHoldingForArrival(false);
       return;
     }
+    if (!visible && !holdingForArrival()) {
+      setPopEntrance(false);
+    }
     if (!visible || !isArrivalState(state) || arrivalRunning || triggeredVersion === state.version) return;
     if (!pageVisible() || !windowFocused() || connectPromptOpen()) return;
 

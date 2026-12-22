@@ -26,7 +26,7 @@ const ORB = [
   { at: 0.3, a0: 0.25, a: 0.47, b: 0.29, tilt: 0.06, k: 4.2 },
 ] as const;
 
-const AVATAR_SELECTOR = ".durable-agent-list .durable-agent-avatar, .agent-sidebar .session-avatar, .chat-toolbar .agent-avatar";
+const AVATAR_SELECTOR = ".agent-sidebar .session-avatar, .chat-toolbar .agent-avatar";
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const smoothstep = (a: number, b: number, x: number) => {

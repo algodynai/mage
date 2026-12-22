@@ -12,6 +12,7 @@ import {
   registerDraftSource,
   resetDesktopUpdateForTests,
   seedRestoredDrafts,
+  setAccountMenuOpen,
   setNavRailMounted,
   takeRestoredDraft,
   type DesktopUpdateBridge,
@@ -380,6 +381,14 @@ describe("UpdateCard and SidebarAccountMenu update UI", () => {
     expect(env.loseContexts[0]).toHaveBeenCalledTimes(1);
     expect(env.loseContexts[1]).toHaveBeenCalledTimes(1);
     expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1);
+    // Keep .pop on the visible card so the 1.62s edge light finishes uninterrupted.
+    expect(getByRole(container, "status").classList.contains("pop")).toBe(true);
+
+    // Closing and reopening via the gear menu must not replay .pop.
+    setAccountMenuOpen(true);
+    expect(queryByRole(container, "status")).toBeNull();
+    setAccountMenuOpen(false);
+    expect(getByRole(container, "status").className).toBe("update-card");
   });
 
   it("waits for page visibility, window focus, and ConnectToolsPrompt to close before playing", async () => {
@@ -519,5 +528,71 @@ describe("UpdateCard and SidebarAccountMenu update UI", () => {
     expect(env.frames.size).toBe(0);
     expect(env.loseContexts[0]).toHaveBeenCalledTimes(1);
     expect(env.loseContexts[1]).toHaveBeenCalledTimes(1);
+  });
+
+  it("animates each sidebar and toolbar agent avatar only once and cancels animations on stop", async () => {
+    const env = stubArrivalEnvironment();
+    const sidebar = document.createElement("aside");
+    sidebar.className = "agent-sidebar";
+    const list = document.createElement("div");
+    list.className = "durable-agent-list";
+    const outerAvatar = document.createElement("span");
+    outerAvatar.className = "durable-agent-avatar";
+    const innerAvatar = document.createElement("span");
+    innerAvatar.className = "session-avatar";
+    outerAvatar.append(innerAvatar);
+    list.append(outerAvatar);
+    sidebar.append(list);
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "chat-toolbar";
+    const toolbarAvatar = document.createElement("div");
+    toolbarAvatar.className = "agent-avatar";
+    toolbar.append(toolbarAvatar);
+    document.body.append(sidebar, toolbar);
+
+    const nearRect = () => ({ left: 180, top: 660, right: 208, bottom: 688, width: 28, height: 28, x: 180, y: 660, toJSON: () => ({}) } as DOMRect);
+    const cancels: ReturnType<typeof vi.fn>[] = [];
+    const makeAnimate = () => vi.fn(() => {
+      const cancel = vi.fn();
+      cancels.push(cancel);
+      return { cancel } as unknown as Animation;
+    });
+    const outerAnimate = makeAnimate();
+    const innerAnimate = makeAnimate();
+    const toolbarAnimate = makeAnimate();
+    for (const [el, animate] of [
+      [outerAvatar, outerAnimate],
+      [innerAvatar, innerAnimate],
+      [toolbarAvatar, toolbarAnimate],
+    ] as const) {
+      el.getBoundingClientRect = nearRect;
+      el.animate = animate;
+    }
+
+    try {
+      const fake = createFakeBridge({
+        current: "0.31.1",
+        version: "0.31.2",
+        phase: "available",
+        card: true,
+        arrivalPending: true,
+      });
+      window.mageDesktopUpdate = fake.bridge;
+      setNavRailMounted(true);
+
+      dispose = render(() => <UpdateCard />, container);
+      await vi.waitFor(() => expect(fake.bridge.markArrivalPlayed).toHaveBeenCalledTimes(1));
+
+      expect(outerAnimate.mock.calls.length + innerAnimate.mock.calls.length).toBe(1);
+      expect(toolbarAnimate).toHaveBeenCalledTimes(1);
+
+      env.stepTo(3700);
+      expect(cancels).toHaveLength(2);
+      for (const cancel of cancels) expect(cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      sidebar.remove();
+      toolbar.remove();
+    }
   });
 });

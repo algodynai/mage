@@ -4,8 +4,9 @@ const [connectPromptRequest, setConnectPromptRequest] = createSignal<{
   agentId: string;
   nonce: number;
 } | null>(null);
+const [connectPromptOpen, setConnectPromptOpen] = createSignal(false);
 
-export { connectPromptRequest };
+export { connectPromptRequest, connectPromptOpen, setConnectPromptOpen };
 
 /** Opens the "Connect <agent> to your tools" modal for an agent regardless of seen state. */
 export function openConnectPrompt(agentId: string): void {

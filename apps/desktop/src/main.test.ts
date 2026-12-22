@@ -491,3 +491,32 @@ it("ends a normal quit with app.quit when an update is downloaded and waiting", 
   expect(stopStack).toHaveBeenCalledTimes(1);
   expect(desktop.exit).not.toHaveBeenCalled();
 });
+
+it("marks arrival played via desktop-update IPC only from the current frame", async () => {
+  mockUpdater.checkForUpdates.mockResolvedValue({ updateInfo: { version: "0.31.2" } });
+  storage.packaged = false;
+  vi.stubEnv("MAGE_DESKTOP_UPDATE_FEED", "http://127.0.0.1:4567");
+  vi.stubEnv("MAGE_DESKTOP_FRESH", "1");
+  vi.stubEnv("MAGE_DESKTOP_DEV_PARENT", storage.root);
+
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
+  const handle = desktop.ipcHandle.mock.calls.find(([name]) => name === "desktop-update")![1];
+  await vi.waitFor(async () => {
+    expect(await handle({ senderFrame: uiFrame }, "state")).toMatchObject({
+      phase: "available",
+      version: "0.31.2",
+      arrivalPending: true,
+    });
+  });
+
+  // Wrong frame is rejected and leaves arrivalPending on.
+  expect(await handle({ senderFrame: { url: "https://evil.example", origin: "https://evil.example", detached: false } }, "arrival-played")).toBeNull();
+  expect(await handle({ senderFrame: uiFrame }, "state")).toMatchObject({ arrivalPending: true });
+
+  // Current frame turns arrivalPending off using the shell's own version.
+  expect(await handle({ senderFrame: uiFrame }, "arrival-played")).toMatchObject({
+    version: "0.31.2",
+    arrivalPending: false,
+  });
+});

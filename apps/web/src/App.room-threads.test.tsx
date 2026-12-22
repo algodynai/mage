@@ -725,6 +725,7 @@ it("restores and captures unsent text in the room, an open thread, and the Draft
     restartNow: vi.fn(async () => null),
     moveToApplications: vi.fn(async () => null),
     close: vi.fn(async () => null),
+    markArrivalPlayed: vi.fn(async () => null),
     openReleaseNotes: vi.fn(async () => null),
     takeDrafts: vi.fn(async () => ({
       "room::orchard:room": "Unsent room note",

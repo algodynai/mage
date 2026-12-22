@@ -142,3 +142,108 @@
     transition: none;
   }
 }
+
+.update-card--measuring {
+  visibility: hidden;
+  pointer-events: none;
+  animation: none;
+}
+
+/* First-time arrival: Nova gathers into the card, opens it in a circle, and runs one light around its edge. */
+.update-arrival {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  --e1: var(--accent);
+  --e2: oklch(from var(--accent) calc(l + 0.1) calc(c * 0.75) h);
+  --e3: oklch(from var(--accent) calc(l + 0.04) calc(c * 0.9) h);
+}
+
+.update-arrival canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+@property --lap {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.update-card.pop {
+  animation: update-card-open 620ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.update-card.pop > * {
+  animation: update-card-ink 420ms 140ms ease-out backwards;
+}
+
+.update-card.pop::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 2px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: conic-gradient(
+    from var(--lap),
+    transparent 200deg,
+    color-mix(in oklch, var(--accent) 45%, transparent) 300deg,
+    var(--accent) 350deg,
+    oklch(from var(--accent) calc(l + 0.1) calc(c * 0.75) h) 358deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  filter: drop-shadow(0 0 5px var(--accent));
+  animation: update-card-lap 1500ms 120ms cubic-bezier(0.35, 0, 0.25, 1) backwards;
+}
+
+@keyframes update-card-open {
+  from {
+    clip-path: circle(24px at 50% 50%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  to {
+    clip-path: circle(75% at 50% 50%);
+  }
+}
+
+@keyframes update-card-ink {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+
+@keyframes update-card-lap {
+  from {
+    --lap: -60deg;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  65% {
+    opacity: 1;
+  }
+  to {
+    --lap: 400deg;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-card.pop,
+  .update-card.pop > *,
+  .update-card.pop::after {
+    animation: none;
+  }
+}

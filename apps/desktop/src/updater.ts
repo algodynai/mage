@@ -22,6 +22,7 @@ export interface UpdateState {
   version?: string;
   phase: UpdatePhase;
   card: boolean;
+  arrivalPending?: boolean;
   progress?: { done: number; total: number };
   waitingFor?: { agentIds: string[]; losesReply: boolean };
 }
@@ -58,6 +59,7 @@ export interface UpdateDriver {
 
 interface PersistedUpdateMeta {
   laterVersion?: string;
+  arrivalPlayedVersion?: string;
   pendingInstall?: { from: string; to: string };
   returnPath?: string;
 }
@@ -239,6 +241,7 @@ export interface DesktopUpdater {
   restartNow(): Promise<void>;
   moveToApplications(): Promise<void>;
   close(): void;
+  markArrivalPlayed(): void;
   openReleaseNotes(): void;
   takeReturnPath(): string | null;
   takeDrafts(): Record<string, string>;
@@ -282,8 +285,24 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
   let movingWaitTimer: ReturnType<typeof setInterval> | undefined;
   const listeners = new Set<(next: UpdateState | null) => void>();
 
+  function isArrivalPending(next: UpdateState): boolean {
+    return Boolean(next.version)
+      && (next.phase === "available" || next.phase === "notInApplications")
+      && next.version !== meta.arrivalPlayedVersion;
+  }
+
+  function snapshotState(): UpdateState | null {
+    if (!enabled) return null;
+    return {
+      ...state,
+      arrivalPending: isArrivalPending(state),
+      ...(state.progress ? { progress: { ...state.progress } } : {}),
+      ...(state.waitingFor ? { waitingFor: { ...state.waitingFor, agentIds: [...state.waitingFor.agentIds] } } : {}),
+    };
+  }
+
   function emit(): void {
-    const snapshot = enabled ? { ...state, ...(state.progress ? { progress: { ...state.progress } } : {}), ...(state.waitingFor ? { waitingFor: { ...state.waitingFor, agentIds: [...state.waitingFor.agentIds] } } : {}) } : null;
+    const snapshot = snapshotState();
     for (const listener of listeners) listener(snapshot);
   }
 
@@ -572,7 +591,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
   }
 
   return {
-    getState: () => (enabled ? { ...state, ...(state.progress ? { progress: { ...state.progress } } : {}), ...(state.waitingFor ? { waitingFor: { ...state.waitingFor, agentIds: [...state.waitingFor.agentIds] } } : {}) } : null),
+    getState: snapshotState,
     subscribe(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -671,6 +690,13 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
       } else {
         setState({ phase: state.phase, version: state.version, card: false });
       }
+    },
+    markArrivalPlayed() {
+      if (!enabled || !state.version) return;
+      if (state.phase !== "available" && state.phase !== "notInApplications") return;
+      if (meta.arrivalPlayedVersion === state.version) return;
+      persistMeta({ arrivalPlayedVersion: state.version });
+      emit();
     },
     openReleaseNotes() {
       if (!enabled || !state.version) return;

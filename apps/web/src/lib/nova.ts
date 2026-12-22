@@ -69,7 +69,13 @@ const fallback = [
   [0, 191 / 255, 216 / 255],
 ];
 
-function createRenderer() {
+export interface NovaRenderer {
+  canvas: HTMLCanvasElement;
+  draw(width: number, height: number, seconds: number, dark: boolean, colors: number[][]): void;
+  free(): void;
+}
+
+export function createNovaRenderer(): NovaRenderer | null {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const gl = canvas.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
@@ -99,7 +105,8 @@ function createRenderer() {
     return null;
   }
   gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const position = gl.getAttribLocation(program, "a");
   gl.enableVertexAttribArray(position);
@@ -110,9 +117,11 @@ function createRenderer() {
   const darkMode = uniform("uDark");
   const [c1, c2, c3] = ["uC1", "uC2", "uC3"].map(uniform);
   gl.clearColor(0, 0, 0, 0);
+  let freed = false;
   return {
     canvas,
     draw(width: number, height: number, seconds: number, dark: boolean, colors: number[][]) {
+      if (freed) return;
       gl.viewport(0, 0, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(resolution, width, height);
@@ -123,11 +132,18 @@ function createRenderer() {
       gl.uniform3fv(c3, colors[2]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     },
+    free() {
+      if (freed) return;
+      freed = true;
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    },
   };
 }
 
 let probeContext: CanvasRenderingContext2D | null | undefined;
-function resolveColors(list: HTMLElement) {
+export function resolveNovaColors(list: HTMLElement): number[][] {
   if (!window.CSS?.supports?.("color", "oklch(from blue calc(l + .1) c calc(h + 155))")) return fallback;
   probeContext ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   if (!probeContext) return fallback;
@@ -152,7 +168,7 @@ function resolveColors(list: HTMLElement) {
 type Target = { list: HTMLElement; context: CanvasRenderingContext2D; seed: number; still?: string };
 const targets = new Map<HTMLCanvasElement, Target>();
 const palettes = new Map<HTMLElement, { colors: number[][]; time: number }>();
-let renderer: ReturnType<typeof createRenderer> | undefined;
+let renderer: NovaRenderer | null | undefined;
 let frame: number | undefined;
 let motion: MediaQueryList | undefined;
 let themeObserver: MutationObserver | undefined;
@@ -184,7 +200,7 @@ function drawFrame(now: number) {
     if (!width || !height) continue;
     let palette = palettes.get(list);
     if (!palette || now - palette.time >= 500) {
-      palette = { colors: resolveColors(list), time: now };
+      palette = { colors: resolveNovaColors(list), time: now };
       palettes.set(list, palette);
     }
     const still = reduced ? `${width}:${height}:${dark}:${palette.colors.join()}` : undefined;
@@ -206,7 +222,7 @@ function refreshStillFrame() {
 }
 
 export function registerNova(canvas: HTMLCanvasElement, list: HTMLElement) {
-  if (renderer === undefined) renderer = createRenderer();
+  if (renderer === undefined) renderer = createNovaRenderer();
   const context = renderer && canvas.getContext("2d");
   if (!context) {
     canvas.classList.add("nova-static");

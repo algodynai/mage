@@ -208,7 +208,7 @@ function Layout(props: { children?: JSX.Element }) {
           -webkit-app-region: no-drag;
         }
         .app.zen-mode {
-          background: var(--bg-base);
+          background: var(--canvas);
         }
       `}</style>
     </>

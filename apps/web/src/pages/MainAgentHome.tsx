@@ -63,6 +63,6 @@ export function MainAgentHome() {
         }} onClose={() => setClosed(true)} />
       </Show>
     </Show>
-    <style>{`.main-agent-home-loading { padding: 24px; color: var(--text-secondary); font-size: 14px; } .main-agent-home-error { margin: 24px 24px 0; padding: 16px; border-radius: 8px; background: var(--bg-raised); color: var(--tone-error); font-size: 14px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }`}</style>
+    <style>{`.main-agent-home-loading { padding: 24px; color: var(--ink-muted); font-size: 14px; } .main-agent-home-error { margin: 24px 24px 0; padding: 16px; border-radius: 8px; background: var(--hover); color: var(--danger); font-size: 14px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }`}</style>
   </Show>;
 }

@@ -618,9 +618,9 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
         }
 
         .orch-callout {
-          border: 1px solid color-mix(in srgb, var(--text-secondary) 18%, transparent);
+          border: 1px solid color-mix(in srgb, var(--ink-muted) 18%, transparent);
           border-radius: 12px;
-          background: color-mix(in srgb, var(--text-secondary) 6%, transparent);
+          background: color-mix(in srgb, var(--ink-muted) 6%, transparent);
           overflow: hidden;
         }
 
@@ -643,13 +643,13 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           font-weight: 600;
           text-transform: uppercase;
           letter-spacing: 0.05em;
-          color: var(--text-secondary);
-          border-bottom: 1px solid color-mix(in srgb, var(--text-secondary) 12%, transparent);
+          color: var(--ink-muted);
+          border-bottom: 1px solid color-mix(in srgb, var(--ink-muted) 12%, transparent);
         }
 
         .orch-callout-time {
           font-weight: 400;
-          color: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+          color: color-mix(in srgb, var(--ink-muted) 55%, transparent);
         }
 
         .orch-callout-body {
@@ -657,7 +657,7 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           padding: 10px;
           white-space: pre-wrap;
           word-break: break-word;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           font-size: 12px;
           line-height: 1.5;
         }
@@ -668,13 +668,13 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           gap: 6px;
           font-size: 12px;
           font-weight: 500;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           text-transform: uppercase;
           letter-spacing: 0.5px;
         }
 
         .orch-msg-time {
-          color: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+          color: color-mix(in srgb, var(--ink-muted) 55%, transparent);
           font-weight: 400;
         }
 
@@ -683,15 +683,15 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           line-height: 1.65;
           white-space: pre-wrap;
           word-break: break-word;
-          color: var(--text-primary);
+          color: var(--ink);
         }
 
         .orch-msg-user .orch-msg-content {
           padding: 10px 14px;
           border-radius: 12px;
           border-top-right-radius: 4px;
-          background: color-mix(in srgb, var(--text-primary, #1e293b) 8%, transparent);
-          color: var(--text-primary);
+          background: color-mix(in srgb, var(--ink, #1e293b) 8%, transparent);
+          color: var(--ink);
         }
 
         .orch-msg-assistant .orch-msg-content {
@@ -712,17 +712,17 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           gap: 8px;
           max-width: 100%;
           padding: 6px 8px;
-          border: 1px solid var(--border-default);
+          border: 1px solid var(--line-control);
           border-radius: 8px;
-          background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-          color: var(--text-secondary);
+          background: color-mix(in srgb, var(--ink) 5%, transparent);
+          color: var(--ink-muted);
           font-size: 12px;
           text-decoration: none;
         }
 
         .orch-msg-file:hover {
-          color: var(--text-primary);
-          border-color: color-mix(in srgb, var(--text-primary) 18%, var(--border-default));
+          color: var(--ink);
+          border-color: color-mix(in srgb, var(--ink) 18%, var(--line-control));
         }
 
         .orch-msg-file-name {
@@ -785,14 +785,14 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           overflow-x: auto;
           padding: 12px 14px;
           border-radius: 12px;
-          background: var(--bg-surface);
-          border: 1px solid var(--border-default);
+          background: var(--surface);
+          border: 1px solid var(--line-control);
         }
 
         .orch-log-details {
-          border: 1px solid var(--border-default);
+          border: 1px solid var(--line-control);
           border-radius: 14px;
-          background: var(--bg-surface);
+          background: var(--surface);
           overflow: hidden;
         }
 
@@ -807,7 +807,7 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           text-align: left;
           cursor: pointer;
           list-style: none;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           font-size: 13px;
           font-weight: 500;
         }
@@ -817,7 +817,7 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
         }
 
         .orch-log-details[open] .orch-log-summary {
-          border-bottom: 1px solid var(--border-default);
+          border-bottom: 1px solid var(--line-control);
         }
 
         .orch-log-icon {
@@ -831,8 +831,8 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           word-break: break-word;
           font-size: 12px;
           line-height: 1.6;
-          color: var(--text-primary);
-          background: var(--bg-base);
+          color: var(--ink);
+          background: var(--canvas);
           font-family: var(--mono);
         }
 
@@ -841,18 +841,18 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
         }
 
         .orch-log-thinking-label {
-          color: var(--text-secondary);
+          color: var(--ink-muted);
         }
 
         .orch-tool-block {
-          background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-surface));
-          border: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
+          background: color-mix(in srgb, var(--ink) 5%, var(--surface));
+          border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
           border-radius: 14px;
           overflow: hidden;
         }
 
         .orch-tool-block.error {
-          border-color: color-mix(in srgb, #ef4444 42%, var(--border-default));
+          border-color: color-mix(in srgb, #ef4444 42%, var(--line-control));
         }
 
         .orch-tool-header {
@@ -864,19 +864,19 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           padding: 8px 14px;
           background: transparent;
           border: none;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           cursor: pointer;
           text-align: left;
         }
 
         .orch-tool-header:hover {
-          background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+          background: color-mix(in srgb, var(--ink) 4%, transparent);
         }
 
         .orch-collapse-icon {
           flex-shrink: 0;
           width: 10px;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           font-size: 9px;
         }
 
@@ -885,7 +885,7 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          color: var(--text-primary);
+          color: var(--ink);
           font-size: 14px;
           font-weight: 560;
         }
@@ -894,8 +894,8 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           flex-shrink: 0;
           padding: 1px 6px;
           border-radius: 999px;
-          background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-          color: var(--text-secondary);
+          background: color-mix(in srgb, var(--ink) 6%, transparent);
+          color: var(--ink-muted);
           font-family: var(--mono);
           font-size: 11px;
         }
@@ -906,19 +906,19 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           font-family: var(--mono);
           font-size: 12px;
         }
 
         .orch-tool-body {
           padding: 12px 14px 14px;
-          border-top: 1px solid color-mix(in srgb, var(--border-default) 84%, transparent);
+          border-top: 1px solid color-mix(in srgb, var(--line-control) 84%, transparent);
         }
 
         .orch-tool-section-label {
           margin-bottom: 8px;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           font-size: 12px;
           font-weight: 560;
         }
@@ -931,7 +931,7 @@ function AgentTranscriptLog(props: { items: AgentTranscriptItem[] }) {
           margin: 0;
           white-space: pre-wrap;
           word-break: break-word;
-          color: var(--text-secondary);
+          color: var(--ink-muted);
           font-family: var(--mono);
           font-size: 12.5px;
           line-height: 1.62;
@@ -1480,14 +1480,14 @@ const ORCH_STYLES = `
   --orch-fail: #dc2626;
 }
 .orch-root h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
-.orch-root h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-tertiary); }
-.orch-root h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin: 4px 0; }
+.orch-root h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-faint); }
+.orch-root h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); margin: 4px 0; }
 
 .orch-header {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 16px 18px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  background: var(--surface);
+  border: 1px solid var(--line-control);
   border-radius: 14px;
 }
 .orch-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
@@ -1496,9 +1496,9 @@ const ORCH_STYLES = `
   background: var(--orch-ok);
   flex-shrink: 0;
 }
-.orch-status-dot.off { background: var(--text-muted); }
+.orch-status-dot.off { background: var(--ink-faint); }
 .orch-status-word {
-  font-size: 12px; font-weight: 600; color: var(--text-muted);
+  font-size: 12px; font-weight: 600; color: var(--ink-faint);
   text-transform: uppercase; letter-spacing: 0.05em;
 }
 .orch-status-word[data-on="true"] { color: var(--orch-ok); }
@@ -1506,13 +1506,13 @@ const ORCH_STYLES = `
 .orch-stats { display: flex; align-items: center; gap: 8px; }
 .orch-stat {
   display: flex; flex-direction: column; align-items: flex-end;
-  padding: 4px 12px; border-left: 1px solid var(--border-subtle);
+  padding: 4px 12px; border-left: 1px solid var(--line);
 }
-.orch-stat-num { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-primary); }
-.orch-stat-tick .orch-stat-num { font-size: 14px; color: var(--text-secondary); }
-.orch-stat-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
+.orch-stat-num { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
+.orch-stat-tick .orch-stat-num { font-size: 14px; color: var(--ink-muted); }
+.orch-stat-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-faint); }
 
-.orch-stat-projects { padding: 0; border-left: 1px solid var(--border-subtle); }
+.orch-stat-projects { padding: 0; border-left: 1px solid var(--line); }
 .orch-projects-trigger {
   font-family: inherit;
   display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
@@ -1521,13 +1521,13 @@ const ORCH_STYLES = `
   color: inherit;
   transition: background 110ms ease;
 }
-.orch-projects-trigger:hover { background: color-mix(in srgb, var(--text-primary) 4%, transparent); }
-.orch-projects-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
+.orch-projects-trigger:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.orch-projects-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .orch-projects-trigger .orch-stat-label {
   display: inline-flex; align-items: center; gap: 4px;
 }
 .orch-projects-caret {
-  color: var(--text-muted);
+  color: var(--ink-faint);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .orch-projects-trigger[aria-expanded="true"] .orch-projects-caret { transform: rotate(180deg); }
@@ -1536,32 +1536,32 @@ const ORCH_STYLES = `
   position: relative;
   margin-top: -14px;
   padding: 14px 16px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  background: var(--surface);
+  border: 1px solid var(--line-control);
   border-radius: 14px;
-  box-shadow: 0 12px 32px var(--shadow-md);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--scrim) 50%, transparent);
   animation: orch-pop 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .orch-projects-panel::before {
   content: "";
   position: absolute; top: -6px; right: 92px;
   width: 10px; height: 10px;
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border-default);
-  border-left: 1px solid var(--border-default);
+  background: var(--surface);
+  border-top: 1px solid var(--line-control);
+  border-left: 1px solid var(--line-control);
   transform: rotate(45deg);
 }
 .orch-projects-panel-head {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
   padding-bottom: 9px; margin-bottom: 10px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--line);
 }
 .orch-projects-panel-title {
   font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--text-tertiary);
+  color: var(--ink-faint);
 }
 .orch-projects-panel-hint {
-  font-size: 10.5px; color: var(--text-muted);
+  font-size: 10.5px; color: var(--ink-faint);
   font-family: var(--mono);
 }
 .orch-projects-list {
@@ -1574,18 +1574,18 @@ const ORCH_STYLES = `
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: baseline; column-gap: 14px;
   padding: 7px 2px;
-  border-bottom: 1px dashed var(--border-subtle);
+  border-bottom: 1px dashed var(--line);
 }
 .orch-projects-row:last-child { border-bottom: none; }
 .orch-projects-id {
-  font-size: 13px; font-weight: 600; color: var(--text-primary);
+  font-size: 13px; font-weight: 600; color: var(--ink);
   letter-spacing: -0.005em;
   max-width: 280px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .orch-projects-path {
   font-family: var(--mono);
-  font-size: 11px; color: var(--text-muted);
+  font-size: 11px; color: var(--ink-faint);
   background: transparent; border: none; padding: 0; cursor: copy;
   text-align: right; justify-self: end;
   min-width: 0; max-width: 100%;
@@ -1593,16 +1593,16 @@ const ORCH_STYLES = `
   direction: rtl;
   transition: color 110ms ease;
 }
-.orch-projects-path:hover { color: var(--text-secondary); }
+.orch-projects-path:hover { color: var(--ink-muted); }
 .orch-projects-empty {
   padding: 10px 2px 2px;
 }
-.orch-projects-empty strong { display: block; font-size: 13px; color: var(--text-primary); margin-bottom: 4px; }
-.orch-projects-empty p { font-size: 12px; color: var(--text-muted); margin: 0; }
+.orch-projects-empty strong { display: block; font-size: 13px; color: var(--ink); margin-bottom: 4px; }
+.orch-projects-empty p { font-size: 12px; color: var(--ink-faint); margin: 0; }
 .orch-projects-empty code {
   font-family: var(--mono);
   font-size: 11.5px; padding: 1px 4px; border-radius: 4px;
-  background: var(--bg-inset); color: var(--text-secondary);
+  background: var(--sunken); color: var(--ink-muted);
 }
 
 @keyframes orch-pop {
@@ -1614,14 +1614,14 @@ const ORCH_STYLES = `
 .orch-section-head { display: flex; align-items: center; gap: 9px; }
 .orch-count {
   font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-  background: var(--bg-raised); border-radius: 999px; padding: 1px 8px;
+  color: var(--ink-muted);
+  background: var(--hover); border-radius: 999px; padding: 1px 8px;
 }
 
 .orch-error {
-  color: var(--tone-error);
-  background: color-mix(in srgb, var(--tone-error) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tone-error) 35%, transparent);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   padding: 11px 14px; border-radius: 10px; font-size: 13px;
 }
 
@@ -1639,42 +1639,42 @@ const ORCH_STYLES = `
 .orch-pill[data-tone="ok"]   { color: var(--orch-ok); background: color-mix(in srgb, var(--orch-ok) 9%, transparent); border-color: color-mix(in srgb, var(--orch-ok) 22%, transparent); }
 .orch-pill[data-tone="fail"] { color: var(--orch-fail); background: color-mix(in srgb, var(--orch-fail) 11%, transparent); border-color: color-mix(in srgb, var(--orch-fail) 28%, transparent); }
 .orch-pill[data-tone="warn"] { color: var(--orch-warn); background: color-mix(in srgb, var(--orch-warn) 11%, transparent); border-color: color-mix(in srgb, var(--orch-warn) 28%, transparent); }
-.orch-pill[data-tone="muted"]{ color: var(--text-tertiary); background: var(--bg-raised); border-color: var(--border-subtle); }
+.orch-pill[data-tone="muted"]{ color: var(--ink-faint); background: var(--hover); border-color: var(--line); }
 
 /* active live rows */
 .orch-live-list { display: flex; flex-direction: column; gap: 8px; }
 .orch-live-row {
   display: flex; align-items: center; gap: 14px;
   padding: 13px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  background: var(--surface);
+  border: 1px solid var(--line-control);
   border-radius: 12px; cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease;
 }
-.orch-live-row:hover { border-color: var(--subagent-border); background: var(--bg-raised); }
+.orch-live-row:hover { border-color: var(--line-control); background: var(--hover); }
 .orch-live-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
-.orch-live-id { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.orch-live-id { font-size: 14px; font-weight: 600; color: var(--ink); }
 .orch-live-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .orch-live-elapsed {
   display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
   font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
-  color: var(--text-secondary); flex-shrink: 0;
+  color: var(--ink-muted); flex-shrink: 0;
 }
 .orch-live-elapsed-label {
   font-size: 10px; font-weight: 500; letter-spacing: .03em; text-transform: uppercase;
-  color: var(--text-tertiary);
+  color: var(--ink-faint);
 }
 
 .orch-chip {
-  font-size: 11px; color: var(--subagent-text);
-  background: var(--subagent-bg); border: 1px solid var(--subagent-border);
+  font-size: 11px; color: var(--ink-muted);
+  background: var(--sunken); border: 1px solid var(--line-control);
   border-radius: 6px; padding: 1px 7px; white-space: nowrap;
 }
 .orch-mono {
   font-family: var(--mono);
-  font-size: 11px; color: var(--text-muted); cursor: copy;
+  font-size: 11px; color: var(--ink-faint); cursor: copy;
 }
-.orch-mono:hover { color: var(--text-secondary); }
+.orch-mono:hover { color: var(--ink-muted); }
 
 .orch-row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
@@ -1685,17 +1685,17 @@ const ORCH_STYLES = `
   grid-template-columns: 138px 1fr auto 150px 64px 70px;
   align-items: center; gap: 12px;
   padding: 11px 14px; cursor: pointer;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--line);
   transition: background 110ms ease;
 }
-.orch-recent-row:first-child { border-top: 1px solid var(--border-subtle); }
-.orch-recent-row:hover { background: var(--bg-surface); }
-.orch-recent-id { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.orch-recent-row:first-child { border-top: 1px solid var(--line); }
+.orch-recent-row:hover { background: var(--surface); }
+.orch-recent-id { font-size: 13px; font-weight: 600; color: var(--ink); }
 .orch-recent-hash { justify-self: start; }
-.orch-recent-proj { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orch-recent-time { font-size: 12px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; text-align: right; }
+.orch-recent-proj { font-size: 12px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-recent-time { font-size: 12px; color: var(--ink-faint); font-variant-numeric: tabular-nums; text-align: right; }
 .orch-recent-exit { font-size: 11px; text-align: right; }
-.orch-dim { color: var(--text-muted); }
+.orch-dim { color: var(--ink-faint); }
 
 /* recent: status filters */
 .orch-filters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
@@ -1703,23 +1703,23 @@ const ORCH_STYLES = `
   display: inline-flex; align-items: center; gap: 7px;
   font-family: inherit; font-size: 12px; font-weight: 600;
   padding: 4px 10px 4px 9px; border-radius: 999px; cursor: pointer;
-  color: var(--text-muted);
-  background: var(--bg-raised);
-  border: 1px solid var(--border-default);
+  color: var(--ink-faint);
+  background: var(--hover);
+  border: 1px solid var(--line-control);
   transition: color 110ms ease, background 110ms ease, border-color 110ms ease, opacity 110ms ease;
 }
-.orch-filter:hover:not(:disabled) { color: var(--text-secondary); border-color: var(--text-muted); }
-.orch-filter-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-muted); }
+.orch-filter:hover:not(:disabled) { color: var(--ink-muted); border-color: var(--ink-faint); }
+.orch-filter-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--ink-faint); }
 .orch-filter[data-tone="live"] .orch-filter-dot { background: var(--orch-ok); }
 .orch-filter[data-tone="ok"] .orch-filter-dot { background: var(--orch-ok); }
 .orch-filter[data-tone="fail"] .orch-filter-dot { background: var(--orch-fail); }
 .orch-filter[data-tone="warn"] .orch-filter-dot { background: var(--orch-warn); }
-.orch-filter[data-tone="muted"] .orch-filter-dot { background: var(--text-tertiary); }
+.orch-filter[data-tone="muted"] .orch-filter-dot { background: var(--ink-faint); }
 .orch-filter-count {
   font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
   min-width: 16px; padding: 0 5px; text-align: center; border-radius: 999px;
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  color: var(--text-tertiary);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink-faint);
 }
 .orch-filter[data-active="false"] { opacity: 0.5; }
 .orch-filter[data-active="false"] .orch-filter-dot { opacity: 0.6; }
@@ -1728,55 +1728,55 @@ const ORCH_STYLES = `
 .orch-filter[data-active="true"][data-tone="ok"]   { color: var(--orch-ok); background: color-mix(in srgb, var(--orch-ok) 10%, transparent); border-color: color-mix(in srgb, var(--orch-ok) 24%, transparent); }
 .orch-filter[data-active="true"][data-tone="fail"] { color: var(--orch-fail); background: color-mix(in srgb, var(--orch-fail) 11%, transparent); border-color: color-mix(in srgb, var(--orch-fail) 28%, transparent); }
 .orch-filter[data-active="true"][data-tone="warn"] { color: var(--orch-warn); background: color-mix(in srgb, var(--orch-warn) 11%, transparent); border-color: color-mix(in srgb, var(--orch-warn) 28%, transparent); }
-.orch-filter[data-active="true"][data-tone="muted"] { color: var(--text-secondary); background: var(--bg-surface); border-color: var(--border-default); }
+.orch-filter[data-active="true"][data-tone="muted"] { color: var(--ink-muted); background: var(--surface); border-color: var(--line-control); }
 .orch-filter[data-active="true"] .orch-filter-count { background: color-mix(in srgb, currentColor 16%, transparent); color: currentColor; }
 
 /* recent: scroll + pagination */
 .orch-recent-scroll {
   max-height: 60vh; overflow-y: auto; overscroll-behavior: contain;
-  border: 1px solid var(--border-subtle); border-radius: 12px;
+  border: 1px solid var(--line); border-radius: 12px;
 }
 .orch-recent-scroll::-webkit-scrollbar { width: 10px; }
 .orch-recent-scroll::-webkit-scrollbar-thumb {
-  background: var(--border-default); border-radius: 999px;
-  border: 3px solid var(--bg-base); background-clip: padding-box;
+  background: var(--line-control); border-radius: 999px;
+  border: 3px solid var(--canvas); background-clip: padding-box;
 }
-.orch-recent-scroll::-webkit-scrollbar-thumb:hover { background: var(--text-muted); background-clip: padding-box; }
+.orch-recent-scroll::-webkit-scrollbar-thumb:hover { background: var(--ink-faint); background-clip: padding-box; }
 .orch-recent-scroll .orch-recent-row:first-child { border-top: none; }
 .orch-recent-scroll .orch-recent-row:last-child { border-bottom: none; }
 
 .orch-recent-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 2px; }
-.orch-page-info { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.orch-page-info { font-size: 12px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .orch-page-ctrls { display: flex; align-items: center; gap: 8px; }
-.orch-page-num { font-size: 12px; font-weight: 600; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.orch-page-num { font-size: 12px; font-weight: 600; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .orch-btn:disabled { opacity: 0.4; cursor: default; }
-.orch-btn:disabled:hover { color: var(--text-secondary); border-color: var(--border-default); background: var(--bg-raised); }
+.orch-btn:disabled:hover { color: var(--ink-muted); border-color: var(--line-control); background: var(--hover); }
 
 /* empty */
 .orch-empty {
   display: flex; align-items: center; gap: 14px;
   padding: 22px 20px;
-  background: var(--bg-surface);
-  border: 1px dashed var(--border-default);
-  border-radius: 12px; color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px dashed var(--line-control);
+  border-radius: 12px; color: var(--ink-muted);
 }
-.orch-empty strong { color: var(--text-primary); font-size: 14px; font-weight: 600; }
-.orch-empty p { font-size: 12.5px; color: var(--text-muted); margin-top: 3px; }
+.orch-empty strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+.orch-empty p { font-size: 12.5px; color: var(--ink-faint); margin-top: 3px; }
 .orch-empty-dot {
   width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-  background: var(--text-muted); opacity: 0.6;
+  background: var(--ink-faint); opacity: 0.6;
 }
 
 /* buttons */
 .orch-btn {
   font-family: inherit; font-size: 12.5px; font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--bg-raised);
-  border: 1px solid var(--border-default);
+  color: var(--ink-muted);
+  background: var(--hover);
+  border: 1px solid var(--line-control);
   border-radius: 8px; padding: 5px 11px; cursor: pointer;
   transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }
-.orch-btn:hover { color: var(--text-primary); border-color: var(--text-muted); }
+.orch-btn:hover { color: var(--ink); border-color: var(--ink-faint); }
 .orch-btn-danger:hover { color: var(--orch-fail); border-color: color-mix(in srgb, var(--orch-fail) 50%, transparent); background: color-mix(in srgb, var(--orch-fail) 9%, transparent); }
 
 /* drawer */
@@ -1787,9 +1787,9 @@ const ORCH_STYLES = `
 .orch-drawer {
   position: fixed; top: 0; right: 0; bottom: 0;
   width: min(640px, 100vw);
-  background: var(--bg-surface);
-  border-left: 1px solid var(--border-default);
-  box-shadow: -24px 0 60px var(--shadow-md);
+  background: var(--surface);
+  border-left: 1px solid var(--line-control);
+  box-shadow: -24px 0 60px color-mix(in srgb, var(--scrim) 50%, transparent);
   z-index: 1000; overflow: auto; padding: 20px 22px;
   display: flex; flex-direction: column; gap: 16px;
   animation: orch-slide 180ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -1799,40 +1799,40 @@ const ORCH_STYLES = `
 .orch-drawer-titles { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .orch-drawer-titles h2 {
   font-size: 18px; font-weight: 700; text-transform: none; letter-spacing: -0.01em;
-  color: var(--text-primary);
+  color: var(--ink);
 }
 .orch-drawer-key { word-break: break-all; }
 
-.orch-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-subtle); }
+.orch-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
 .orch-tab {
   font-family: inherit; font-size: 12.5px; font-weight: 500; text-transform: capitalize;
-  color: var(--text-muted); background: transparent; border: none; cursor: pointer;
+  color: var(--ink-faint); background: transparent; border: none; cursor: pointer;
   padding: 8px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px;
   transition: color 110ms ease, border-color 110ms ease;
 }
-.orch-tab:hover { color: var(--text-secondary); }
-.orch-tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--subagent-text); }
+.orch-tab:hover { color: var(--ink-muted); }
+.orch-tab[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--ink-muted); }
 
-.orch-quiet { color: var(--text-muted); font-size: 13px; padding: 12px 2px; }
+.orch-quiet { color: var(--ink-faint); font-size: 13px; padding: 12px 2px; }
 
 
 .orch-events { display: flex; flex-direction: column; gap: 9px; }
 .orch-event {
-  background: var(--bg-inset); border: 1px solid var(--border-subtle);
+  background: var(--sunken); border: 1px solid var(--line);
   border-radius: 10px; padding: 11px 13px;
 }
 .orch-event-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
-.orch-event-type { font-size: 12px; font-weight: 600; color: var(--text-primary); font-family: var(--mono); }
-.orch-event-time { font-size: 11px; color: var(--text-muted); }
+.orch-event-type { font-size: 12px; font-weight: 600; color: var(--ink); font-family: var(--mono); }
+.orch-event-time { font-size: 11px; color: var(--ink-faint); }
 .orch-event-body, .orch-code {
   font-family: var(--mono);
-  font-size: 11.5px; line-height: 1.6; color: var(--text-secondary);
+  font-size: 11.5px; line-height: 1.6; color: var(--ink-muted);
   white-space: pre-wrap; overflow-wrap: anywhere; margin: 0;
 }
 .orch-workflow { display: flex; flex-direction: column; gap: 10px; }
 .orch-wf-meta { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .orch-code {
-  background: var(--bg-inset); border: 1px solid var(--border-subtle);
+  background: var(--sunken); border: 1px solid var(--line);
   border-radius: 10px; padding: 12px 13px;
 }
 

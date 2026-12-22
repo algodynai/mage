@@ -121,24 +121,24 @@ export function McpOAuthAppSection(props: { agentId: string; gateway?: string; n
 }
 
 export const MCP_OAUTH_SECTION_STYLES = `
-.mcp-oauth-section { margin-top: 20px; border-top: 1px solid var(--border-default); }
-.mcp-oauth-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 0; border: 0; background: none; color: var(--text-primary); font: inherit; font-size: 14px; cursor: pointer; border-radius: 6px; }
+.mcp-oauth-section { margin-top: 20px; border-top: 1px solid var(--line-control); }
+.mcp-oauth-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; border-radius: 6px; }
 .mcp-oauth-toggle:focus-visible, .mcp-oauth-section .oauth-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.mcp-oauth-chevron { color: var(--text-secondary); transition: transform .15s ease; }
+.mcp-oauth-chevron { color: var(--ink-muted); transition: transform .15s ease; }
 .mcp-oauth-chevron-open { transform: rotate(180deg); }
 .mcp-oauth-section-body { display: grid; gap: 12px; padding-bottom: 8px; animation: mcp-oauth-in .2s ease-out both; }
 .mcp-oauth-section-body[hidden] { display: none; }
 .mcp-oauth-section-body p { margin: 0; font-size: 13px; }
-.mcp-oauth-muted { color: var(--text-secondary); }
+.mcp-oauth-muted { color: var(--ink-muted); }
 .mcp-oauth-row { display: grid; grid-template-columns: 120px 1fr; gap: 12px; align-items: center; }
-.mcp-oauth-label { font-size: 13px; color: var(--text-secondary); }
+.mcp-oauth-label { font-size: 13px; color: var(--ink-muted); }
 .mcp-oauth-value { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mcp-oauth-value code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-.mcp-oauth-value input { flex: 1; min-width: 0; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: 7px; padding: 8px 9px; color: var(--text-primary); background: var(--bg-base); font: inherit; font-size: 13px; }
-.mcp-oauth-dots { flex: 1; color: var(--text-secondary); letter-spacing: 1px; }
-.mcp-oauth-copy { display: inline-flex; align-items: center; gap: 4px; flex: none; border: 1px solid var(--border-default); border-radius: 8px; padding: 8px 14px; background: var(--bg-base); color: var(--text-primary); font: inherit; font-size: 13px; cursor: pointer; }
-.mcp-oauth-info { display: grid !important; grid-template-columns: 14px 1fr; gap: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(128, 128, 128, .12); color: var(--text-primary); }
-.mcp-oauth-info svg { margin-top: 2px; color: var(--text-secondary); }
+.mcp-oauth-value input { flex: 1; min-width: 0; box-sizing: border-box; border: 1px solid var(--line-control); border-radius: 7px; padding: 8px 9px; color: var(--ink); background: var(--canvas); font: inherit; font-size: 13px; }
+.mcp-oauth-dots { flex: 1; color: var(--ink-muted); letter-spacing: 1px; }
+.mcp-oauth-copy { display: inline-flex; align-items: center; gap: 4px; flex: none; border: 1px solid var(--line-control); border-radius: 8px; padding: 8px 14px; background: var(--canvas); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.mcp-oauth-info { display: grid !important; grid-template-columns: 14px 1fr; gap: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(128, 128, 128, .12); color: var(--ink); }
+.mcp-oauth-info svg { margin-top: 2px; color: var(--ink-muted); }
 .mcp-oauth-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .mcp-oauth-saved { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; color: #188038; font-size: 13px; }
 .mcp-oauth-section .oauth-btn-primary { display: inline-flex; align-items: center; gap: 6px; }

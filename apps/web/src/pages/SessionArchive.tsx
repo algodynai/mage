@@ -83,7 +83,7 @@ export function SessionArchive() {
           }
           .session-archive h1 {
             margin: 0 0 24px;
-            color: var(--text-primary);
+            color: var(--ink);
             font-size: 24px;
             font-weight: 600;
           }
@@ -100,21 +100,21 @@ export function SessionArchive() {
             gap: 12px;
             align-items: center;
             padding: 16px;
-            border: 1px solid var(--border-default);
+            border: 1px solid var(--line-control);
             border-radius: 10px;
-            background: var(--bg-surface);
+            background: var(--surface);
           }
           .archive-session-avatar {
             width: 40px;
             height: 40px;
             border-radius: 8px;
-            background: var(--bg-raised);
+            background: var(--hover);
             display: flex;
             align-items: center;
             justify-content: center;
             font-size: 18px;
             font-weight: 600;
-            color: var(--text-secondary);
+            color: var(--ink-muted);
             overflow: hidden;
           }
           .archive-session-avatar img {
@@ -127,7 +127,7 @@ export function SessionArchive() {
           }
           .archive-session-title {
             display: block;
-            color: var(--text-primary);
+            color: var(--ink);
             font-size: 15px;
             font-weight: 500;
             margin-bottom: 4px;
@@ -137,7 +137,7 @@ export function SessionArchive() {
           }
           .archive-session-meta {
             display: block;
-            color: var(--text-secondary);
+            color: var(--ink-muted);
             font-size: 13px;
           }
           .archive-session-actions {
@@ -146,17 +146,17 @@ export function SessionArchive() {
           }
           .archive-session-actions button {
             padding: 8px 14px;
-            border: 1px solid var(--border-default);
+            border: 1px solid var(--line-control);
             border-radius: 7px;
             background: transparent;
-            color: var(--text-primary);
+            color: var(--ink);
             font-size: 14px;
             cursor: pointer;
             white-space: nowrap;
             transition: background 0.2s ease, color 0.2s ease;
           }
           .archive-session-actions button:hover {
-            background: var(--bg-raised);
+            background: var(--hover);
           }
           .archive-session-actions button.danger {
             color: #ef4444;
@@ -167,7 +167,7 @@ export function SessionArchive() {
           .archive-empty {
             padding: 48px 24px;
             text-align: center;
-            color: var(--text-secondary);
+            color: var(--ink-muted);
             font-size: 15px;
           }
           .archive-error {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { JSDOM } from "jsdom";
 import type { AgentConfig, GatewayConfig } from "@mage/shared";
-import { resolveHomeDir } from "@mage/shared";
+import { parseThemeCookie, resolveHomeDir } from "@mage/shared";
 import { getAgentDataDir } from "../agents/container.js";
 import { createInternalTools } from "../server/internal-tools.js";
 import { canvasExtension } from "./index.js";
@@ -18,7 +18,6 @@ import {
   createDashboardAssetRoutes,
   createDashboardRoutes,
   injectDashboardRuntime,
-  parseThemeCookie,
 } from "./routes.js";
 import {
   DASHBOARD_VERSION_LIMIT,

@@ -76,6 +76,18 @@ describe("surface linking HTTP routes", () => {
     }
   });
 
+  it("sets data-theme from the mage-theme cookie and leaves it out without a valid cookie", async () => {
+    const url = await getSurfaceLinkService()!.issue(identity);
+    for (const [cookie, theme] of [["mage-theme=light", "light"], ["foo=bar; mage-theme=dark", "dark"]] as const) {
+      const html = await (await request(url, { headers: { cookie } })).text();
+      expect(html.match(/<html[^>]*>/)?.[0]).toBe(`<html lang="en" data-theme="${theme}">`);
+    }
+    for (const headers of [{}, { cookie: "foo=bar" }, { cookie: "mage-theme=purple" }, { cookie: "mage-theme=%" }] as Array<Record<string, string>>) {
+      const html = await (await request(url, { headers })).text();
+      expect(html.match(/<html[^>]*>/)?.[0]).toBe('<html lang="en">');
+    }
+  });
+
   it("shows sign-in for a public pairing link and returns to the same token", async () => {
     const service = getSurfaceLinkService()!;
     const url = await service.issue(identity);

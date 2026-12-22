@@ -35,6 +35,11 @@
       "import": "./dist/branding.js",
       "types": "./dist/branding.d.ts"
     },
+    "./page": {
+      "development": "./src/page.ts",
+      "import": "./dist/page.js",
+      "types": "./dist/page.d.ts"
+    },
     "./local-profile": {
       "development": "./src/local-profile.ts",
       "import": "./dist/local-profile.js",

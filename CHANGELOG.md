@@ -49,6 +49,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+- **⚠ BREAKING** The Slack pairing, Slack credential connect and surface-link pages now follow light or dark and read the design tokens. A `theme.css` that sets only old color names no longer brands them. ([ALG-1116](https://linear.app/algodyn/issue/ALG-1116))
 - **⚠ BREAKING** The web app stopped reading the legacy color aliases. A `theme.css` that sets old names (`--bg-*`, `--text-*`, `--border-*`, `--tone-*`, `--error`, `--shadow` and others) no longer changes the app. Rename them to the design tokens; see the [migration table](docs/web-ui.md#migration). ([ALG-1046](https://linear.app/algodyn/issue/ALG-1046))
 - On phone widths, the Jobs panel run outcome wraps inside the run row up to three lines instead of truncating on one line; desktop keeps one line with the hover tooltip. ([ALG-1112](https://linear.app/algodyn/issue/ALG-1112))
 - Redraw desktop onboarding and the setup wizard on the shared Access shell in light and dark: the model provider step groups subscriptions, CLI runtimes on this device and an API key into three disclosure rows listing all six CLIs, errors sit where the action is, the repair notice above the composer offers one action per missing setup item, and setup gate waits and failures use the wizard shell. ([ALG-1077](https://linear.app/algodyn/issue/ALG-1077))

@@ -200,6 +200,17 @@ describe("single-pass Slack credential connection", () => {
     expect(responses.map((response) => response.status).sort()).toEqual([302, 409]);
     expect(start).toHaveBeenCalledOnce();
   });
+  it("sets data-theme from the mage-theme cookie and leaves it out without a valid cookie", async () => {
+    const url = await link("token");
+    for (const [cookie, theme] of [["mage-theme=light", "light"], ["foo=bar; mage-theme=dark", "dark"]] as const) {
+      const html = await (await app.request(url, { headers: { cookie } })).text();
+      expect(html.match(/<html[^>]*>/)?.[0]).toBe(`<html lang="en" data-theme="${theme}">`);
+    }
+    for (const headers of [{}, { cookie: "foo=bar" }, { cookie: "mage-theme=purple" }, { cookie: "mage-theme=%" }] as Array<Record<string, string>>) {
+      const html = await (await app.request(url, { headers })).text();
+      expect(html.match(/<html[^>]*>/)?.[0]).toBe('<html lang="en">');
+    }
+  });
   it("saves form tokens only for the authenticated personal owner", async () => {
     const url = await link("token");
     expect(await (await app.request(url)).text()).toContain('type="password"');

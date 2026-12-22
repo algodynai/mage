@@ -1,8 +1,9 @@
 import type { Hono } from "hono";
+import { connected, escapeHtml, notice } from "@mage/shared/page";
 import { getSlackContext } from "./context.js";
 import { getSlackPairingService, SlackPairingError } from "./pairing.js";
 import { bindCredentialConnect, confirmCredentialConnect, inspectCredentialConnect } from "./credential-connect.js";
-import { escapeHtml, isTrustedOrigin, page } from "./pairing-routes.js";
+import { isTrustedOrigin, slackPage } from "./pairing-routes.js";
 
 export function registerCredentialConnectRoutes(app: Hono): void {
   let multiUser: Promise<typeof import("@mage/extension-multi-user")> | undefined;
@@ -20,7 +21,7 @@ export function registerCredentialConnectRoutes(app: Hono): void {
       if (!ctx.credentialConnect || !pairing) throw new Error("Connection unavailable");
       const { getMultiUserRuntime, getEligibleAccount, hasAgentAccess, hasActiveImpersonation, getRequestAuthContext, getForwardedAuthContext } = await (multiUser ??= import("@mage/extension-multi-user"));
       if (hasActiveImpersonation(getRequestAuthContext(c) ?? getForwardedAuthContext(c.req.raw.headers))) {
-        return c.html(page("<p>Exit read-only impersonation before connecting credentials.</p>"), 403);
+        return c.html(slackPage(c, "<p class=\"lead\">Exit read-only impersonation before connecting credentials.</p>"), 403);
       }
       const runtime = getMultiUserRuntime();
       if (!runtime) throw new Error("Sign-in unavailable");
@@ -32,12 +33,12 @@ export function registerCredentialConnectRoutes(app: Hono): void {
       }
       const user = getEligibleAccount(runtime.db, session.user.id);
       if (!user || !(await hasAgentAccess({ user: { id: user.id, email: user.email, role: user.role }, session: { id: session.session.id, userId: user.id } }, request.sender.agentId))) {
-        return c.html(page("<p>Your account does not have access.</p>"), 403);
+        return c.html(slackPage(c, "<p class=\"lead\">Your account does not have access.</p>"), 403);
       }
       if (request.owner && request.owner !== user.id) throw new SlackPairingError("This link was created for another Slack account");
       // Refuse a forwarded unpaired link before asking for any secret.
       if (c.req.method === "GET" && !request.owner && request.pairingToken) await pairing.verify(request.pairingToken, user);
-      if (request.busy) return c.html(page("<p>This connection is already in progress. Complete it in the provider window, or request a new link in Slack.</p>"), 409);
+      if (request.busy) return c.html(slackPage(c, "<p class=\"lead\">This connection is already in progress. Complete it in the provider window, or request a new link in Slack.</p>"), 409);
       if (c.req.method === "GET" && request.owner && request.target.kind !== "token") {
         request.busy = true;
         locked = request;
@@ -48,14 +49,14 @@ export function registerCredentialConnectRoutes(app: Hono): void {
       }
       let fields: Array<{ name: string; label: string; required: boolean; secret?: boolean }> = [];
       if (request.target.kind === "token") fields = await ctx.credentialConnect.fields(request.sender.agentId, request.target.extensionId);
-      const form = fields.map((field) => `<p><label>${escapeHtml(field.label)}<input style="width:100%;padding:8px" type="${field.secret === false ? "text" : "password"}" autocomplete="off" name="${escapeHtml(field.name)}" ${field.required ? "required" : ""}></label></p>`).join("");
+      const form = fields.map((field) => `<label class="field"><span class="label">${escapeHtml(field.label)}</span><input class="input" type="${field.secret === false ? "text" : "password"}" autocomplete="off" name="${escapeHtml(field.name)}" ${field.required ? "required" : ""}></label>`).join("");
       if (c.req.method === "GET") {
         const identity = request.pairingToken ? pairing.inspect(request.pairingToken).identity : `${request.sender.user} · workspace ${request.workspace}`;
         const target = request.target.kind === "oauth" ? request.target.provider : request.target.extensionId;
-        return c.html(page(`<p>Slack account: <strong>${escapeHtml(identity)}</strong></p><p>Connect <strong>${escapeHtml(target)}</strong> for <strong>${escapeHtml(user.email)}</strong> — Just me.</p><form method="post">${form}<button class="btn" type="submit">Connect${request.target.kind === "oauth" ? ` ${escapeHtml(request.target.provider)}` : ""}</button></form>`));
+        return c.html(slackPage(c, `<p class="lead">Slack account: <strong>${escapeHtml(identity)}</strong></p><p class="body">Connect <strong>${escapeHtml(target)}</strong> for <strong>${escapeHtml(user.email)}</strong> — Just me.</p><form method="post" class="form">${form}<button class="btn" type="submit">Connect${request.target.kind === "oauth" ? ` ${escapeHtml(request.target.provider)}` : ""}</button></form>`));
       }
-      if (!isTrustedOrigin(c, pairing.baseUrl)) return c.html(page("<p>Invalid request origin.</p>"), 403);
-      if (request.busy) return c.html(page("<p>This connection is already in progress.</p>"), 409);
+      if (!isTrustedOrigin(c, pairing.baseUrl)) return c.html(slackPage(c, notice("Invalid request origin.")), 403);
+      if (request.busy) return c.html(slackPage(c, "<p class=\"lead\">This connection is already in progress.</p>"), 409);
       request.busy = true;
       locked = request;
       const body = request.target.kind === "token" ? await c.req.parseBody() : {};
@@ -69,7 +70,7 @@ export function registerCredentialConnectRoutes(app: Hono): void {
       if (request.target.kind === "token") {
         await ctx.credentialConnect.save(request.sender.agentId, request.target.extensionId, user.id, secrets);
         await confirmCredentialConnect(request);
-        return c.html(page("<p>You're connected, try again in Slack.</p>"));
+        return c.html(slackPage(c, connected("You're connected, try again in Slack.")));
       }
       const url = await ctx.credentialConnect.start(request.target, {
         agentId: request.sender.agentId, userId: user.id, actorEmail: user.email,
@@ -79,7 +80,7 @@ export function registerCredentialConnectRoutes(app: Hono): void {
       return c.redirect(url, 302);
     } catch (error) {
       const message = error instanceof SlackPairingError ? error.message : "Connection failed. Please try again.";
-      return c.html(page(`<p class="error">${escapeHtml(message)}</p>`), error instanceof SlackPairingError ? 400 : 503);
+      return c.html(slackPage(c, notice(message)), error instanceof SlackPairingError ? 400 : 503);
     } finally {
       if (locked) locked.busy = false;
     }

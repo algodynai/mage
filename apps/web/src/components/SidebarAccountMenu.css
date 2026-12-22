@@ -203,3 +203,7 @@
 .account-update-item--muted {
   color: var(--ink-muted);
 }
+
+.account-update-item--muted:disabled {
+  opacity: 1;
+}

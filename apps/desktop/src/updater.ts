@@ -274,6 +274,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
   let activeDownloadGeneration = 0;
   let checking = false;
   let restarting = false;
+  let pendingInstallVersion: string | undefined;
   let allowNormalQuit = false;
   let autoRestart = true;
   let checkTimer: ReturnType<typeof setInterval> | undefined;
@@ -357,6 +358,17 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
     saveBounds();
   }
 
+  async function recoverFromInstallFailure(targetVersion: string, err: unknown): Promise<void> {
+    if (!restarting) return;
+    allowNormalQuit = false;
+    restarting = false;
+    pendingInstallVersion = undefined;
+    persistMeta({ pendingInstall: undefined });
+    log(`[updater] quitAndInstall failed: ${err instanceof Error ? err.message : String(err)}`);
+    await restartStack().catch(() => undefined);
+    setState({ phase: "installFailed", version: targetVersion, card: true });
+  }
+
   async function performRestart(): Promise<void> {
     if (restarting || !downloadedVersion) return;
     restarting = true;
@@ -367,14 +379,10 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
       persistMeta({ pendingInstall: { from: currentVersion, to: targetVersion } });
       await stopStack();
       allowNormalQuit = true;
+      pendingInstallVersion = targetVersion;
       driver.quitAndInstall();
     } catch (err) {
-      allowNormalQuit = false;
-      restarting = false;
-      persistMeta({ pendingInstall: undefined });
-      log(`[updater] quitAndInstall failed: ${err instanceof Error ? err.message : String(err)}`);
-      await restartStack().catch(() => undefined);
-      setState({ phase: "installFailed", version: targetVersion, card: true });
+      await recoverFromInstallFailure(targetVersion, err);
     }
   }
 
@@ -451,7 +459,9 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
         evaluateWait(true);
       },
       error: (error) => {
-        if (state.phase === "downloading" || state.phase === "verifying") {
+        if (pendingInstallVersion) {
+          void recoverFromInstallFailure(pendingInstallVersion, error);
+        } else if (state.phase === "downloading" || state.phase === "verifying") {
           handleDownloadError(error, activeDownloadGeneration);
         } else if (state.phase === "ready" || state.phase === "waiting") {
           log(`[updater] error while ready: ${error.message}`);
@@ -490,6 +500,10 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
           autoRestart = true;
           evaluateWait(true);
         }
+        return;
+      }
+      if (!manual && previousState.phase === "installFailed" && previousState.version && compareSemver(found, previousState.version) <= 0) {
+        // Keep the post-restart failure card visible when the feed still offers that version.
         return;
       }
       const openCard = manual || found !== meta.laterVersion;
@@ -619,6 +633,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
     later() {
       if (!enabled) return;
       if (state.version) persistMeta({ laterVersion: state.version });
+      if (movingWaitTimer) {
+        clearMovingTimer();
+        setState({ phase: "notInApplications", version: state.version, card: false });
+        return;
+      }
       if (state.phase === "waiting" || state.phase === "ready") autoRestart = false;
       setState({ phase: state.phase, version: state.version, card: false, ...(state.waitingFor ? { waitingFor: state.waitingFor } : {}) });
     },
@@ -632,8 +651,14 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
       if (state.version) setState({ phase: state.phase, version: state.version, card: true });
     },
     async restartNow() {
-      if (!enabled || !downloadedVersion) return;
+      if (!enabled) return;
       if (state.phase !== "waiting" && state.phase !== "ready") return;
+      if (movingWaitTimer) {
+        clearMovingTimer();
+        await executeMove();
+        return;
+      }
+      if (!downloadedVersion) return;
       await performRestart();
     },
     async moveToApplications() {

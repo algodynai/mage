@@ -339,6 +339,27 @@ describe("createDesktopUpdater", () => {
     expect(updater.shouldNormalQuit()).toBe(true);
   });
 
+  it("restarts the stack and shows installFailed when quitAndInstall emits an error event", async () => {
+    const { updater, fake, activeWork, restartStack } = makeUpdater({ localFeed: true });
+    fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await updater.check();
+    activeWork.items = [{ kind: "durable", agentId: "pif", resumable: true, startedAt: "2026-12-22T00:00:00.000Z" }];
+    fake.download.mockImplementationOnce(async () => {
+      fake.handlers().downloaded?.({ version: "0.31.2" });
+    });
+    await updater.update();
+    expect(updater.getState()?.phase).toBe("waiting");
+
+    await updater.restartNow();
+    expect(fake.quitAndInstall).toHaveBeenCalledTimes(1);
+
+    fake.handlers().error?.(new Error("native installer failed"));
+    await vi.waitFor(() => expect(updater.getState()?.phase).toBe("installFailed"));
+    expect(restartStack).toHaveBeenCalledTimes(1);
+    expect(updater.getState()).toMatchObject({ phase: "installFailed", version: "0.31.2", card: true });
+    expect(updater.isAllowingNormalQuit()).toBe(false);
+  });
+
   it("reports updated when the saved target version runs, or installFailed when the old version still runs", async () => {
     const first = makeUpdater({ localFeed: true });
     first.fake.check.mockResolvedValueOnce({ version: "0.31.2" });
@@ -373,6 +394,29 @@ describe("createDesktopUpdater", () => {
     await rolledBack.updater.start();
     expect(rolledBack.updater.getState()).toMatchObject({ current: "0.31.1", version: "0.31.2", phase: "installFailed", card: true });
     rolledBack.updater.stop();
+  });
+
+  it("keeps installFailed visible after start check when the feed still offers the failed version", async () => {
+    const first = makeUpdater({ localFeed: true });
+    first.fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await first.updater.check();
+    first.fake.download.mockImplementationOnce(async () => {
+      first.fake.handlers().downloaded?.({ version: "0.31.2" });
+    });
+    await first.updater.update();
+    await vi.waitFor(() => expect(first.fake.quitAndInstall).toHaveBeenCalledTimes(1));
+    first.updater.stop();
+
+    const relaunched = makeUpdater({ currentVersion: "0.31.1" });
+    relaunched.fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await relaunched.updater.start();
+    expect(relaunched.updater.getState()).toMatchObject({
+      current: "0.31.1",
+      version: "0.31.2",
+      phase: "installFailed",
+      card: true,
+    });
+    relaunched.updater.stop();
   });
 
   it("does not block restart when capturePageState hangs past the 2s timeout", async () => {
@@ -448,6 +492,43 @@ describe("createDesktopUpdater", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await vi.waitFor(() => expect(moveToApplications).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(restartStack).toHaveBeenCalledTimes(1));
+    expect(updater.getState()).toMatchObject({ phase: "notInApplications", version: "0.31.2", card: true });
+  });
+
+  it("moves immediately when restartNow is called while moveToApplications is waiting", async () => {
+    const { updater, fake, activeWork, moveToApplications } = makeUpdater({ inApplications: false });
+    fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await updater.check();
+    activeWork.items = [{ kind: "durable", agentId: "pif", resumable: true, startedAt: "2026-12-22T00:00:00.000Z" }];
+    await updater.moveToApplications();
+    expect(moveToApplications).not.toHaveBeenCalled();
+    expect(updater.getState()).toMatchObject({ phase: "waiting", version: "0.31.2", card: true });
+
+    await updater.restartNow();
+    expect(moveToApplications).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a waiting move when later is called so going idle does not move the app", async () => {
+    const { updater, fake, activeWork, moveToApplications } = makeUpdater({ inApplications: false });
+    fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await updater.check();
+    activeWork.items = [{ kind: "durable", agentId: "pif", resumable: true, startedAt: "2026-12-22T00:00:00.000Z" }];
+    await updater.moveToApplications();
+    expect(updater.getState()).toMatchObject({ phase: "waiting", version: "0.31.2", card: true });
+
+    updater.later();
+    expect(updater.getState()).toMatchObject({ phase: "notInApplications", version: "0.31.2", card: false });
+
+    activeWork.items = [];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(moveToApplications).not.toHaveBeenCalled();
+
+    // Restart now does nothing after Later cancelled the waiting move.
+    await updater.restartNow();
+    expect(moveToApplications).not.toHaveBeenCalled();
+
+    // Reopening the card shows Move Mage to Applications again.
+    updater.openCard();
     expect(updater.getState()).toMatchObject({ phase: "notInApplications", version: "0.31.2", card: true });
   });
 

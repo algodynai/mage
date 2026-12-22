@@ -4,6 +4,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
+import { resetDesktopUpdateForTests, type DesktopUpdateBridge } from "./lib/desktop-update";
 
 let root: HTMLElement;
 let dispose: (() => void) | undefined;
@@ -709,4 +710,68 @@ it("shows the source message's day and time in the thread", async () => {
   dispose = render(() => <App />, root);
   const source = within(await within(root).findByRole("group", { name: "Thread opened from Morgan’s message" }));
   expect(source.getByText(/^in Room · Monday 12:29\s*PM$/i)).toBeTruthy();
+});
+
+it("restores and captures unsent text in the room, an open thread, and the Draft tab via the desktop bridge", async () => {
+  let captureHandler: (() => unknown) | undefined;
+  const bridge: DesktopUpdateBridge = {
+    getState: vi.fn(async () => ({ current: "0.31.1", phase: "idle" as const, card: false })),
+    subscribe: vi.fn(() => () => {}),
+    check: vi.fn(async () => null),
+    update: vi.fn(async () => null),
+    cancel: vi.fn(async () => null),
+    later: vi.fn(async () => null),
+    openCard: vi.fn(async () => null),
+    restartNow: vi.fn(async () => null),
+    moveToApplications: vi.fn(async () => null),
+    close: vi.fn(async () => null),
+    openReleaseNotes: vi.fn(async () => null),
+    takeDrafts: vi.fn(async () => ({
+      "room::orchard:room": "Unsent room note",
+      "room::orchard:th_1": "Unsent thread note",
+      "room::orchard:draft": "Unsent room draft",
+    })),
+    onCaptureRequest: vi.fn((cb) => {
+      captureHandler = cb;
+      return () => { captureHandler = undefined; };
+    }),
+  };
+  resetDesktopUpdateForTests();
+  window.mageDesktopUpdate = bridge;
+  routes((url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_1", { title: "Pear count" })] });
+    if (url.startsWith(path + "/threads/th_1/feed?")) return Response.json(feed);
+  });
+  try {
+    dispose = render(() => <App />, root);
+    const page = within(root);
+    const box = () => page.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+
+    // Draft tab opens automatically with its restored unsent text.
+    await waitFor(() => expect(page.getByRole("tab", { name: "Draft" }).getAttribute("aria-selected")).toBe("true"));
+    expect(box().value).toBe("Unsent room draft");
+
+    // Room box gets its restored text.
+    fireEvent.click(page.getByRole("tab", { name: "Room" }));
+    await waitFor(() => expect(box().value).toBe("Unsent room note"));
+
+    // Thread box gets its restored text.
+    fireEvent.click(page.getByRole("tab", { name: "Pear count" }));
+    await waitFor(() => expect(location.search).toBe("?thread=th_1"));
+    await waitFor(() => expect(box().value).toBe("Unsent thread note"));
+
+    // Editing updates what the bridge captures before restart.
+    fireEvent.input(box(), { target: { value: "Edited thread note" } });
+    expect(captureHandler?.()).toEqual({
+      path: "/rooms/orchard?thread=th_1",
+      drafts: {
+        "room::orchard:room": "Unsent room note",
+        "room::orchard:th_1": "Edited thread note",
+        "room::orchard:draft": "Unsent room draft",
+      },
+    });
+  } finally {
+    resetDesktopUpdateForTests();
+    delete window.mageDesktopUpdate;
+  }
 });

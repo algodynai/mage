@@ -18,9 +18,10 @@ export function createDurableThreads(
   const draftActive = createMemo(() => hasDraft() && !!draft()?.selected && (!active() || active() === draft()?.from));
   const shown = (threadId?: string) => active() === threadId && !draftActive();
   createEffect(on([agentId, active], ([agent, thread], previous) => {
-    if (agent !== previous?.[0]) setDraft(undefined);
+    if (!previous) return;
+    if (agent !== previous[0]) setDraft(undefined);
     else setDraft((current) => current?.selected ? { ...current, from: undefined, selected: !thread } : current);
-  }, { defer: true }));
+  }));
   function select(id?: string) {
     if (id === active()) setDraft((current) => current?.selected ? { ...current, selected: false } : current);
     return selectThread(id);

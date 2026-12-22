@@ -42,8 +42,10 @@ To run the check by hand, use `node apps/desktop/scripts/packaged-check.mjs <app
 Source runs have updates turned off by default. To test the update card, download, wait-for-agents, and relaunch flow without an Apple signing certificate, serve a local `latest-mac.yml` and ZIP over HTTP and set `MAGE_DESKTOP_UPDATE_FEED`:
 
 ```sh
-MAGE_DESKTOP_UPDATE_FEED=http://127.0.0.1:4567 pnpm desktop --fresh
+MAGE_HOME='~/some/dir' MAGE_DESKTOP_UPDATE_FEED=http://127.0.0.1:4567 pnpm desktop
 ```
+
+Use a persistent `MAGE_HOME` rather than `--fresh`: `--fresh` creates a new `userData` folder on every start and the relaunch keeps `--fresh`, which discards the saved page, unsent drafts, window bounds, and install result.
 
 Local feed mode verifies SHA-512, skips the macOS signature check, and relaunches the source app instead of swapping bundles. Because the old version still runs on the next start, Mage shows the "didn't install" card with the previous page and unsent drafts restored. Packaged builds ignore `MAGE_DESKTOP_UPDATE_FEED`.
 

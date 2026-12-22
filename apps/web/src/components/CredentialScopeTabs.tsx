@@ -143,14 +143,14 @@ export function CredentialScopeTabs(props: {
 
 export const STATUS_PILL_STYLES = `
 .cred-status-pill {
-  --tone: var(--text-secondary);
+  --tone: var(--ink-muted);
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 7px;
   border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap;
   color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent);
 }
 .cred-status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.cred-status-pill[data-tone="ok"] { --tone: #16a34a; }
-.cred-status-pill[data-tone="error"] { --tone: #dc2626; }
+.cred-status-pill[data-tone="ok"] { --tone: var(--success); }
+.cred-status-pill[data-tone="error"] { --tone: var(--danger); }
 `;
 
 const CREDENTIAL_SCOPE_TABS_STYLES = `
@@ -160,7 +160,7 @@ const CREDENTIAL_SCOPE_TABS_STYLES = `
   position: relative; display: flex; align-items: center; gap: 9px; flex: 0 1 auto; min-width: 0;
   margin-bottom: -1px; padding: 10px 12px 11px 11px;
   border: 1px solid transparent; border-bottom: 0; border-radius: 11px 11px 0 0;
-  background: transparent; color: var(--text-secondary); font: inherit; text-align: left; cursor: pointer;
+  background: transparent; color: var(--ink-muted); font: inherit; text-align: left; cursor: pointer;
   transition: background-color .16s ease, color .16s ease, border-color .16s ease;
 }
 .cred-tab::before {
@@ -168,10 +168,10 @@ const CREDENTIAL_SCOPE_TABS_STYLES = `
   background: var(--cred-accent); transform: scaleX(0); transition: transform .22s cubic-bezier(.2,.7,.2,1);
 }
 .cred-tab:hover:not(:disabled):not([aria-selected="true"]) {
-  color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  color: var(--ink); background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 .cred-tab[aria-selected="true"] {
-  background: var(--bg-surface); border-color: var(--border-default); color: var(--text-primary); cursor: default;
+  background: var(--surface); border-color: var(--line-control); color: var(--ink); cursor: default;
 }
 .cred-tab[aria-selected="true"]::before { transform: scaleX(1); }
 .cred-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--cred-accent) 55%, transparent); outline-offset: 2px; }
@@ -179,7 +179,7 @@ const CREDENTIAL_SCOPE_TABS_STYLES = `
 .cred-tab-icon {
   flex: 0 0 auto; width: 30px; height: 30px; padding: 6px; border-radius: 9px;
   fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round;
-  background: color-mix(in srgb, var(--text-secondary) 10%, transparent);
+  background: color-mix(in srgb, var(--ink-muted) 10%, transparent);
   transition: background-color .16s ease, color .16s ease;
 }
 .cred-tab[aria-selected="true"] .cred-tab-icon {
@@ -187,13 +187,13 @@ const CREDENTIAL_SCOPE_TABS_STYLES = `
 }
 .cred-tab-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
 .cred-tab-label { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 1.25; }
-.cred-tab-caption { font-size: 12px; line-height: 1.3; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cred-tab-admin { display: inline-flex; color: var(--text-secondary); }
+.cred-tab-caption { font-size: 12px; line-height: 1.3; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cred-tab-admin { display: inline-flex; color: var(--ink-muted); }
 .cred-tab-lock { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .cred-tab-status { margin-left: auto; }
 ${STATUS_PILL_STYLES}.cred-tab:disabled .cred-tab-status { opacity: .8; }
 .cred-tabs-panel {
-  border: 1px solid var(--border-default); border-radius: var(--cred-radius); background: var(--bg-surface); padding: 20px;
+  border: 1px solid var(--line-control); border-radius: var(--cred-radius); background: var(--surface); padding: 20px;
 }
 .cred-tabs[data-active="personal"] .cred-tabs-panel { border-top-left-radius: 0; }
 @media (max-width: 768px) {

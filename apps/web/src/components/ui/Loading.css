@@ -2,7 +2,7 @@
    Monochrome on purpose: it takes the muted text color of whatever ground it sits on. */
 .ui-loading {
   display: inline-flex; align-items: center; gap: 8px; min-width: 0;
-  color: var(--text-secondary); font-size: 13px; line-height: 18px; font-weight: 500;
+  color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500;
   animation: ui-loading-in 240ms cubic-bezier(.2, .8, .2, 1) 280ms both;
 }
 .ui-loading__dot {
@@ -11,7 +11,7 @@
 }
 .ui-loading__text {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  background: linear-gradient(90deg, var(--text-secondary) 35%, var(--text-primary) 50%, var(--text-secondary) 65%) 0 0 / 300% 100%;
+  background: linear-gradient(90deg, var(--ink-muted) 35%, var(--ink) 50%, var(--ink-muted) 65%) 0 0 / 300% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent;
   animation: ui-loading-sweep 1.6s ease-in-out infinite;
 }

@@ -854,6 +854,61 @@ test("shows Failed to check status. with Retry when the MCP status check fails",
   expect(root.textContent).toContain("Local birch");
 });
 
+test("ignores a late connections answer from the previously selected agent", async () => {
+  const [agentId, setAgentId] = createSignal("one");
+  let resolveOld!: (response: Response) => void;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.includes("/api/agents/") && url.endsWith("/connections")) {
+      if (url.includes("/agents/one/")) return new Promise<Response>((resolve) => { resolveOld = resolve; });
+      return Response.json({ connections: [{ kind: "extension", id: "new", name: "New Agent Secret", personal: false, team: true }] });
+    }
+    return connectionRoutes()(url, init);
+  });
+  const root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <MemoryRouter><Route path="/" component={() => {
+    const state = createAgentExtensions(agentId, () => undefined, () => ({
+      ...requester, ready: true, multiUser: true, user: { id: "alice" },
+    }));
+    return <ExtensionsPanel agentName="Pif" extensions={state} tab="connections" openPanel={() => undefined} />;
+  }} /></MemoryRouter>, root);
+  await waitFor(() => expect(resolveOld).toBeTypeOf("function"));
+  setAgentId("two");
+  await waitFor(() => expect(root.textContent).toContain("New Agent Secret"));
+  resolveOld(Response.json({ connections: [{ kind: "extension", id: "old", name: "Old Agent Secret", personal: true, team: false }] }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(root.textContent).toContain("New Agent Secret");
+  expect(root.textContent).not.toContain("Old Agent Secret");
+});
+
+test("clears connections and ignores a late answer when the signed-in user changes", async () => {
+  const [who, setWho] = createSignal<Requester>({
+    ...requester, ready: true, multiUser: true, user: { id: "alice" },
+  });
+  let resolveAlice!: (response: Response) => void;
+  let calls = 0;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.includes("/api/agents/") && url.endsWith("/connections")) {
+      calls++;
+      if (calls === 1) return new Promise<Response>((resolve) => { resolveAlice = resolve; });
+      return Response.json({ connections: [{ kind: "oauth", id: "google", name: "Bob Drive", personal: true, team: false }] });
+    }
+    return connectionRoutes()(url, init);
+  });
+  const root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <MemoryRouter><Route path="/" component={() => {
+    const state = createAgentExtensions(() => "scribe", () => undefined, who);
+    return <ExtensionsPanel agentName="Pif" extensions={state} tab="connections" openPanel={() => undefined} />;
+  }} /></MemoryRouter>, root);
+  await waitFor(() => expect(resolveAlice).toBeTypeOf("function"));
+  setWho({ ...who(), user: { id: "bob" } });
+  await waitFor(() => expect(root.textContent).toContain("Bob Drive"));
+  resolveAlice(Response.json({ connections: [{ kind: "oauth", id: "google", name: "Alice Drive", personal: true, team: false }] }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(root.textContent).not.toContain("Alice Drive");
+});
+
 test("keeps the Extensions tab in step after a disconnect and the Connections tab after setup", async () => {
   let googleConnected = true;
   const catalog = () => [catalogEntry("googleDrive", {

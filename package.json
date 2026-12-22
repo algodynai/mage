@@ -27,6 +27,7 @@
     "update-models": "tsx scripts/update-models.ts"
   },
   "devDependencies": {
+    "@eslint/css": "1.4.0",
     "@eslint/js": "^9.39.2",
     "@modelcontextprotocol/ext-apps": "1.7.5",
     "@solidjs/router": "^0.15.4",

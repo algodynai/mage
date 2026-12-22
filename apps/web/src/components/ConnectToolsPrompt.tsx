@@ -425,7 +425,7 @@ const CONNECT_PROMPT_STYLES = `
     align-items: center;
     justify-content: center;
     padding: 16px;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--scrim);
   }
   .connect-prompt {
     position: relative;
@@ -433,40 +433,40 @@ const CONNECT_PROMPT_STYLES = `
     max-height: calc(100vh - 32px);
     overflow: auto;
     padding: 28px 28px 22px;
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--line-control);
     border-radius: 18px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--elev-3);
   }
   .connect-prompt h2 { margin: 0 0 6px; padding: 0 28px; font-size: 1.3rem; text-align: center; }
-  .connect-prompt-sub { margin: 0 0 18px; color: var(--text-secondary); font-size: 0.92rem; text-align: center; }
+  .connect-prompt-sub { margin: 0 0 18px; color: var(--ink-muted); font-size: 0.92rem; text-align: center; }
   .connect-prompt-close {
     position: absolute;
     top: 12px;
     right: 14px;
     border: none;
     background: none;
-    color: var(--text-secondary);
+    color: var(--ink-muted);
     font-size: 1.4rem;
     line-height: 1;
     cursor: pointer;
   }
-  .connect-prompt-error { color: var(--error, #ef4444); font-size: 0.85rem; margin: 0 0 10px; }
+  .connect-prompt-error { color: var(--danger); font-size: 0.85rem; margin: 0 0 10px; }
   .connect-prompt-loading {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 10px;
     min-height: 120px;
-    color: var(--text-secondary);
+    color: var(--ink-muted);
     font-size: 0.9rem;
   }
   .connect-prompt-spinner {
     width: 18px;
     height: 18px;
-    border: 2px solid var(--border-default);
-    border-top-color: var(--text-secondary);
+    border: 2px solid var(--line-control);
+    border-top-color: var(--ink-muted);
     border-radius: 50%;
     animation: connect-prompt-spin 0.8s linear infinite;
   }
@@ -476,19 +476,19 @@ const CONNECT_PROMPT_STYLES = `
     padding: 0;
     border: 0;
     background: none;
-    color: var(--text-secondary);
+    color: var(--ink-muted);
     font: inherit;
     font-size: 0.88rem;
     cursor: pointer;
   }
-  .connect-prompt-back:hover { color: var(--text-primary); }
+  .connect-prompt-back:hover { color: var(--ink); }
   .connect-prompt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .connect-prompt-row {
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 10px 12px;
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--line-control);
     border-radius: 12px;
   }
   .connect-prompt-icon {
@@ -499,28 +499,28 @@ const CONNECT_PROMPT_STYLES = `
     align-items: center;
     justify-content: center;
     border-radius: 8px;
-    background: var(--bg-primary);
-    color: var(--text-secondary);
+    background: var(--canvas);
+    color: var(--ink-muted);
     font-weight: 600;
   }
   .connect-prompt-icon img { width: 20px; height: 20px; object-fit: contain; }
   .connect-prompt-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .connect-prompt-name { font-weight: 600; }
   .connect-prompt-hint {
-    color: var(--text-secondary);
+    color: var(--ink-muted);
     font-size: 0.75rem;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .connect-prompt-status { color: var(--success, #22c55e); font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+  .connect-prompt-status { color: var(--success); font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
   .connect-prompt-action {
     padding: 6px 14px;
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--line-control);
     border-radius: 8px;
-    background: var(--bg-primary);
-    color: var(--text-primary);
+    background: var(--canvas);
+    color: var(--ink);
     font-size: 0.85rem;
     text-decoration: none;
     cursor: pointer;
@@ -528,7 +528,7 @@ const CONNECT_PROMPT_STYLES = `
   }
   .connect-prompt-action:hover { border-color: var(--primary); }
   .connect-prompt-action:disabled { cursor: progress; opacity: 0.7; }
-  .connect-prompt-action:disabled:hover { border-color: var(--border-default); }
+  .connect-prompt-action:disabled:hover { border-color: var(--line-control); }
   .connect-prompt-spinner {
     display: inline-block;
     width: 10px;
@@ -541,7 +541,7 @@ const CONNECT_PROMPT_STYLES = `
     animation: connect-prompt-spin 0.7s linear infinite;
   }
   @keyframes connect-prompt-spin { to { transform: rotate(360deg); } }
-  .connect-prompt-browse { margin: 16px 0 0; color: var(--text-secondary); font-size: 0.85rem; }
+  .connect-prompt-browse { margin: 16px 0 0; color: var(--ink-muted); font-size: 0.85rem; }
   .connect-prompt-browse a { color: var(--primary); }
   .connect-prompt-footer { display: flex; justify-content: flex-end; margin-top: 18px; }
   .connect-prompt-continue {

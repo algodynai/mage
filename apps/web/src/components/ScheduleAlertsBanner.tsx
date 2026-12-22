@@ -54,9 +54,9 @@ export function ScheduleAlertsBanner(props: { agentId: string; schedulesAgentId?
         .schedule-alerts {
           flex-shrink: 0;
           padding: 12px 16px;
-          background: color-mix(in srgb, var(--tone-error) 14%, var(--bg-surface));
-          color: var(--tone-error);
-          border-bottom: 1px solid color-mix(in srgb, var(--tone-error) 35%, transparent);
+          background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+          color: var(--danger);
+          border-bottom: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
           font-size: 14px;
           line-height: 1.5;
         }

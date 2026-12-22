@@ -34,11 +34,11 @@ function OAuthConnectPage() {
       <div class="oauth-root">
         <style>{`
           .oauth-root { max-width: 720px; margin: 0 auto; padding: 32px 24px; }
-          .oauth-header h1 { margin: 0 0 6px; font-size: 22px; color: var(--text-primary); }
-          .oauth-header p { margin: 0 0 24px; color: var(--text-secondary); font-size: 14px; }
+          .oauth-header h1 { margin: 0 0 6px; font-size: 22px; color: var(--ink); }
+          .oauth-header p { margin: 0 0 24px; color: var(--ink-muted); font-size: 14px; }
           .oauth-agent-row { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
-          .oauth-agent-row label { font-size: 13px; color: var(--text-secondary); font-weight: 600; }
-          .oauth-agent-row select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); font-size: 14px; min-width: 200px; }
+          .oauth-agent-row label { font-size: 13px; color: var(--ink-muted); font-weight: 600; }
+          .oauth-agent-row select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-control); background: var(--surface); color: var(--ink); font-size: 14px; min-width: 200px; }
         `}</style>
         <header class="oauth-header">
           <h1>Connections</h1>

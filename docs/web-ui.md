@@ -60,8 +60,33 @@ Send and attention marks. Customize `--on-accent`, `--accent-ink` and
 Use `:root` or `[data-theme="light"]` for light-mode overrides. Both have higher
 specificity than `html`. Use `[data-theme="dark"]` to override dark defaults.
 
-Migration: a `theme.css` that sets `--accent` to restyle primary should rename it
-to `--primary`; `--accent` now sets the orange brand accent.
+### Migration
+
+A `theme.css` that sets `--accent` to restyle primary must rename it to
+`--primary`. `--accent` sets the orange brand accent.
+
+The web app no longer reads the legacy aliases. Rename any old name in `theme.css`
+to its design token:
+
+| Old name | Design token |
+| -- | -- |
+| `--bg-base`, `--bg-primary` | `--canvas` |
+| `--bg-surface`, `--bg-input` | `--surface` |
+| `--bg-raised`, `--bg-hover` | `--hover` |
+| `--bg-overlay` | `--raised` |
+| `--bg-inset`, `--bg-sunken`, `--subagent-bg` | `--sunken` |
+| `--border-default`, `--subagent-border` | `--line-control` |
+| `--border-subtle` | `--line` |
+| `--text-primary`, `--tone-live` | `--ink` |
+| `--text-secondary`, `--subagent-text` | `--ink-muted` |
+| `--text-tertiary`, `--text-muted`, `--scrollbar-thumb` | `--ink-faint` |
+| `--tone-error`, `--danger-solid`, `--error`, `--error-strong` | `--danger` |
+| `--tone-warning`, `--warning-strong` | `--warning` |
+| `--tone-user`, `--done`, `--success-strong` | `--success` |
+| `--shadow` | `--elev-2` |
+| `--mention-bg` | `--accent-wash` |
+| `--live` | `--accent` |
+| `--shadow-md` | `color-mix(in srgb, var(--scrim) 50%, transparent)` |
 
 ## Chat
 

@@ -128,7 +128,7 @@ function createRenderer() {
 
 let probeContext: CanvasRenderingContext2D | null | undefined;
 function resolveColors(list: HTMLElement) {
-  if (!window.CSS?.supports?.("color", "oklch(from #3b82f6 calc(l + .1) c calc(h + 155))")) return fallback;
+  if (!window.CSS?.supports?.("color", "oklch(from blue calc(l + .1) c calc(h + 155))")) return fallback;
   probeContext ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   if (!probeContext) return fallback;
   const context = probeContext;

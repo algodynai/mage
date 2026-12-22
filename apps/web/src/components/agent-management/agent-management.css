@@ -213,7 +213,7 @@
 .ui-confirm-dialog.agent-settings-confirm p { margin: 0; padding: 10px 24px 22px; font: 400 14px/21px var(--font); }
 .ui-confirm-dialog.agent-settings-confirm .ui-confirm-actions { margin: 0; padding: 14px 24px 20px; }
 /* Sharing uses a white label on the solid Remove button in both themes. */
-.ui-confirm-dialog.agent-settings-confirm .ui-button--danger { --on-danger: #fff; }
+.ui-confirm-dialog.agent-settings-confirm .ui-button--danger { --on-danger: var(--on-danger-solid); }
 .agent-sharing { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 20px; }
 .agent-settings-content .agent-sharing h3 { margin: 0 0 4px; color: var(--ink); font: 600 14px/20px var(--font); }
 .agent-settings-content .agent-sharing-lead { margin: 0 0 12px; }

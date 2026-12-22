@@ -55,15 +55,15 @@ export function ImpersonationBanner() {
               justify-content: center;
               gap: 12px;
               padding: 10px 16px;
-              background: #f59e0b;
-              color: #111827;
+              background: var(--warning);
+              color: var(--on-ink);
               font-weight: 700;
             }
 
             .impersonation-banner button {
-              border: 1px solid rgb(17 24 39 / 0.35);
+              border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
               border-radius: 999px;
-              background: rgb(255 255 255 / 0.35);
+              background: color-mix(in srgb, currentColor 12%, transparent);
               color: inherit;
               padding: 4px 12px;
               font-weight: 700;

@@ -49,8 +49,7 @@ errors and success.
 | `--primary-text` | `oklch(from var(--primary) min(l, .5) c h)` | `oklch(from var(--primary) max(l, .74) c h)` |
 | `--focus-ring` | `var(--accent-ink)` | `var(--accent)` |
 
-See [tokens.css](tokens.css) for the full palette, derived primary tokens and
-temporary legacy aliases.
+See [tokens.css](tokens.css) for the full palette and derived primary tokens.
 
 ## Type, space and motion
 
@@ -82,6 +81,22 @@ opacity only with `--ease` or `--snappy`.
 
 Open [batch 1](mockup-batch-1.html) in a browser. Use the toolbar to switch
 states or append `?theme=dark`. The chat reference uses access A, Icons and DEV Icon.
+
+## Color lint rule
+
+`pnpm lint` rejects a hard-coded hex color in `apps/web/src` CSS, TS and TSX.
+It accepts 3, 4, 6 and 8 hex digits. Use a design token instead. The rule does
+not check `rgb()`, `hsl()`, `oklch()` or named colors.
+
+The exemptions live in `eslint.config.js`, each with a reason. Add no inline
+disable comments. The exempt files are:
+
+- `lib/team-color.ts` for the ten user-picked team colors
+- `components/GoogleLogo.tsx` for the Google mark
+- `desktop-setup/ModelSourceIcon.tsx` for the model source marks
+- `lib/ribbon-avatar.ts` for the ribbon avatar palettes
+- `--pi-mark-*` properties in `desktop-setup/ModelPicker.css` for the Pi mark
+- `*.test.*` test files
 
 ## Deployment themes
 

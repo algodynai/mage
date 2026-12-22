@@ -81,25 +81,25 @@
   gap: 8px;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--line-control);
   border-radius: 8px;
-  background: var(--bg-base);
+  background: var(--canvas);
   cursor: pointer;
 }
 
 .sidebar-gateway-picker:hover {
-  border-color: color-mix(in srgb, var(--text-secondary) 50%, var(--border-default));
+  border-color: color-mix(in srgb, var(--ink-muted) 50%, var(--line-control));
 }
 
 .sidebar-gateway-picker:focus-within {
-  outline: 2px solid var(--text-secondary);
+  outline: 2px solid var(--ink-muted);
   outline-offset: 1px;
 }
 
 .sidebar-gateway-icon,
 .sidebar-gateway-label,
 .sidebar-gateway-chevron {
-  color: var(--text-tertiary);
+  color: var(--ink-faint);
   font-size: 12px;
 }
 
@@ -246,6 +246,6 @@
   height: 20px;
   overflow: hidden;
   border-radius: 50%;
-  background: var(--bg-raised);
+  background: var(--hover);
   font-size: 12px;
 }

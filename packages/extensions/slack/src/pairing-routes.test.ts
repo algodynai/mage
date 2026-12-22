@@ -49,7 +49,20 @@ describe("Slack pairing web routes", () => {
     const html = await (await app.request(url)).text();
     expect(html).toContain("<title>Connect Slack to Mage</title>");
     expect(html).toContain('href="/api/theme.css"');
+    expect(html).toContain('src="/api/branding/apple-touch-icon"');
     expect(html).not.toContain("/api/branding/logo");
+    expect(html).not.toContain("fonts.googleapis.com");
+  });
+
+  it("sets data-theme from the mage-theme cookie and leaves it out without a valid cookie", async () => {
+    for (const [cookie, theme] of [["mage-theme=light", "light"], ["foo=bar; mage-theme=dark", "dark"]] as const) {
+      const html = await (await app.request(url, { headers: { cookie } })).text();
+      expect(html.match(/<html[^>]*>/)?.[0]).toBe(`<html lang="en" data-theme="${theme}">`);
+    }
+    for (const headers of [{}, { cookie: "foo=bar" }, { cookie: "mage-theme=purple" }, { cookie: "mage-theme=%" }] as Array<Record<string, string>>) {
+      const html = await (await app.request(url, { headers })).text();
+      expect(html.match(/<html[^>]*>/)?.[0]).toBe('<html lang="en">');
+    }
   });
 
   it("lists only caller pairings and unpairs before the next sender resolution", async () => {

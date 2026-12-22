@@ -60,6 +60,26 @@ Send and attention marks. Customize `--on-accent`, `--accent-ink` and
 Use `:root` or `[data-theme="light"]` for light-mode overrides. Both have higher
 specificity than `html`. Use `[data-theme="dark"]` to override dark defaults.
 
+The Slack pairing, Slack credential connect and surface-link pages (Mattermost,
+Threadit) follow the same theme. They read the `mage-theme` cookie and set
+`data-theme` on `<html>`. With no cookie, there is no `data-theme` attribute, so
+`[data-theme="…"]` blocks do not match and only `:root` overrides apply. The
+pages follow the system setting through CSS. A theme with different values per
+mode can repeat them for these pages:
+
+```css
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { /* same values as [data-theme="light"] */ }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { /* same values as [data-theme="dark"] */ }
+}
+```
+
+Unqualified `:root` overrides apply in both system modes. The web app always
+sets `data-theme`, so these blocks never affect it.
+
 ### Migration
 
 A `theme.css` that sets `--accent` to restyle primary must rename it to

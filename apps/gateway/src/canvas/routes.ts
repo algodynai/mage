@@ -4,6 +4,7 @@ import path from "node:path";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import {
+  parseThemeCookie,
   resolveHomeDir,
   type AgentConfig,
   type GatewayConfig,
@@ -558,16 +559,6 @@ function setEmbedHeaders(c: Context): void {
 }
 
 function parseEmbedTheme(value: string | undefined): "light" | "dark" | null {
-  return value === "light" || value === "dark" ? value : null;
-}
-
-export function parseThemeCookie(
-  header: string | undefined | null
-): "light" | "dark" | null {
-  if (!header) return null;
-  const match = header.match(/(?:^|;\s*)mage-theme=([^;]*)/);
-  if (!match) return null;
-  const value = decodeURIComponent(match[1]);
   return value === "light" || value === "dark" ? value : null;
 }
 

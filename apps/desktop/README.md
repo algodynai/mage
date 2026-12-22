@@ -31,10 +31,23 @@ If `apps/desktop/electron-builder.env` exists, move it before you build a releas
 pnpm --filter @mage/desktop dist:release
 ```
 
-Find `Mage.app` and the disk image (DMG) in `apps/desktop/release/signed`.
+Find `Mage.app`, the disk image (DMG), the Apple Silicon ZIP, and `latest-mac.yml` in `apps/desktop/release/signed`.
+The release build sets the desktop app version from `apps/gateway/package.json` so the app, artifact names, notarization step, and update feed stay in sync. It writes the GitHub releases update feed config (`algodynai/mage`, latest non-prerelease) into the app bundle and lists the ZIP (not the stapled DMG) in `latest-mac.yml`. Ad-hoc `dist` builds set `publish: null`, write no update feed config, and show no update UI.
 The release command signs the app and DMG, submits them to Apple, and staples their tickets. It also runs `scripts/packaged-check.mjs` on the signed app: SQLite, offline OCR, text extraction, canvas assets and catalog install through the UI port.
 
 To run the check by hand, use `node apps/desktop/scripts/packaged-check.mjs <app> [reference-app]`. Add a reference app only to compare startup timings.
+
+## Test the updater from source
+
+Source runs have updates turned off by default. To test the update card, download, wait-for-agents, and relaunch flow without an Apple signing certificate, serve a local `latest-mac.yml` and ZIP over HTTP and set `MAGE_DESKTOP_UPDATE_FEED`:
+
+```sh
+MAGE_HOME='~/some/dir' MAGE_DESKTOP_UPDATE_FEED=http://127.0.0.1:4567 pnpm desktop
+```
+
+Use a persistent `MAGE_HOME` rather than `--fresh`: `--fresh` creates a new `userData` folder on every start and the relaunch keeps `--fresh`, which discards the saved page, unsent drafts, window bounds, and install result.
+
+Local feed mode verifies SHA-512, skips the macOS signature check, and relaunches the source app instead of swapping bundles. Because the old version still runs on the next start, Mage shows the "didn't install" card with the previous page and unsent drafts restored. Packaged builds ignore `MAGE_DESKTOP_UPDATE_FEED`.
 
 ## Run the desktop app from source
 

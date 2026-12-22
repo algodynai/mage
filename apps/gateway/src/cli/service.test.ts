@@ -398,5 +398,34 @@ describe("gateway service launchd label", () => {
       await run("idle");
       expect(logs.join("\n")).toContain("idle");
     });
+
+    it("idle and restart ignore resumable Durable entries while blocking scripts and extension installs", async () => {
+      installPlist(LABEL, true);
+      const durableTurn = {
+        kind: "durable",
+        agentId: "pif",
+        id: "conv:1",
+        resumable: true,
+        startedAt: busyTurn.startedAt,
+      };
+      writeState(process.pid, [durableTurn]);
+      await run("idle");
+      expect(logs.join("\n")).toContain("idle");
+
+      logs.length = 0;
+      await run("restart");
+      expect(callIndex("kickstart", target(LABEL))).toBeGreaterThanOrEqual(0);
+
+      writeState(process.pid, [
+        durableTurn,
+        { kind: "script", agentId: "sales", id: "job-1", startedAt: busyTurn.startedAt },
+      ]);
+      await expect(run("idle")).rejects.toThrow("process.exit(1)");
+
+      writeState(process.pid, [
+        { kind: "extensionInstall", id: "sample-ext", startedAt: busyTurn.startedAt },
+      ]);
+      await expect(run("idle")).rejects.toThrow("process.exit(1)");
+    });
   });
 });

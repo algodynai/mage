@@ -1156,13 +1156,13 @@ exec sleep 4
     });
     const originalPath = process.env.PATH;
     process.env.PATH = `${binDir}${path.delimiter}${originalPath ?? ""}`;
-    const reports: Array<Array<{ kind: string; id?: string }>> = [];
+    const reports: Array<Array<{ kind: string; id?: string; agentId?: string }>> = [];
     try {
       const run = await startSubagentRun(
         { ...runtimeOptions(), setActiveWork: (items) => reports.push(items) },
-        { cli: "codex", cwd: tempDir, prompt: "test", label: "Sleeper" }
+        { cli: "codex", cwd: tempDir, prompt: "test", label: "Sleeper", agentId: "sales" }
       );
-      expect(reports.at(-1)).toContainEqual(expect.objectContaining({ kind: "subagent", id: run.id }));
+      expect(reports.at(-1)).toContainEqual(expect.objectContaining({ kind: "subagent", id: run.id, agentId: "sales" }));
       await vi.waitFor(
         () => expect(reports.at(-1)?.some((item) => item.id === run.id)).toBe(false),
         { timeout: 5000 }

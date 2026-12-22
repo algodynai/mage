@@ -1,0 +1,144 @@
+.update-card {
+  position: fixed;
+  z-index: 45;
+  left: calc(var(--nav-rail-width, 56px) + 2px);
+  bottom: 12px;
+  width: 272px;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line), var(--elev-3);
+  font: 400 13px/18px var(--font);
+  color: var(--ink-muted);
+  animation: update-card-in 200ms ease-out;
+}
+
+@keyframes update-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.update-card-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.update-card-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.update-card-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 1px;
+  color: var(--danger);
+}
+
+.update-card-icon--ok {
+  color: var(--success);
+}
+
+.update-card-title {
+  margin: 0;
+  font: 600 14px/20px var(--font);
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.update-card-text {
+  margin: 2px 0 0;
+  text-wrap: pretty;
+}
+
+.update-card-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -5px -6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.update-card-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.update-card-close:focus-visible,
+.update-card-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.update-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.update-card-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-control);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.update-card-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.update-card-bar {
+  height: 8px;
+  margin: 10px 0 6px;
+  border-radius: 4px;
+  background: var(--field);
+  overflow: hidden;
+}
+
+.update-card-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-muted);
+  transition: width 120ms linear;
+}
+
+.update-card-num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+  .update-card {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    top: 56px;
+    bottom: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-card {
+    animation: none;
+  }
+  .update-card-bar-fill {
+    transition: none;
+  }
+}

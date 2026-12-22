@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell, type MenuItem, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell, type MenuItem, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { createDesktopTheme } from "./desktop-theme.js";
 import { attachDesktopFolderPicker } from "./desktop-folder.js";
+import { createDesktopUpdateBridge } from "./desktop-update.js";
 import { createDevHome, seedDevHome } from "./dev-home.js";
 import { errorPageUrl } from "./error-page.js";
 import { chromeUserAgent, decideNavigation, decideWindowOpen, isOAuthFrame, isPermissionAllowed } from "./links.js";
@@ -14,6 +15,7 @@ import { readSplashPreference, readWindowBounds, writeSplashPreference } from ".
 import { fallbackPath, probeShellPath } from "./shell-path.js";
 import { startStack } from "./stack.js";
 import { createStackController } from "./stack-controller.js";
+import { createDesktopUpdater, createElectronUpdateDriver, readActiveTurnsFile, type DesktopUpdater, type UpdateDriver } from "./updater.js";
 import { fitWindowBounds, saveWindowBounds } from "./window-state.js";
 import { attachWindowButtons, windowButtonPosition } from "./window-buttons.js";
 
@@ -35,6 +37,9 @@ let quitting = false;
 let attempt = 0;
 let waitFirstScreen = false;
 let setupMenuItem: MenuItem | null = null;
+let packagedHome: string | undefined;
+let updater: DesktopUpdater | undefined;
+const updateBridge = createDesktopUpdateBridge();
 const SPLASH_PATH = path.join(import.meta.dirname, "splash/splash.html");
 type SplashMode = "splash" | "wait";
 
@@ -51,6 +56,7 @@ let packagedReady: Promise<void> | null = null;
 function preparePackagedPlan(): Promise<void> {
   packagedReady ??= (async () => {
     const home = preparePackagedHome(process.env, app.getPath("appData"));
+    packagedHome = home;
     const shellPath = await probeShellPath({ parentEnv: process.env }).catch(() => fallbackPath(process.env.PATH));
     createPlan = (ports) =>
       createPackagedLaunchPlan(ports, {
@@ -85,7 +91,59 @@ const SECURE_WEB_PREFERENCES = {
   experimentalFeatures: false,
 } as const;
 
-function createWindow(userData: string, theme: ReturnType<typeof createDesktopTheme>): BrowserWindow {
+async function createUpdater(userData: string): Promise<DesktopUpdater> {
+  // Packaged apps only check updates when the release build wrote app-update.yml.
+  // Source runs opt in explicitly via MAGE_DESKTOP_UPDATE_FEED; packaged builds ignore that env var.
+  const localFeedUrl = !app.isPackaged ? process.env.MAGE_DESKTOP_UPDATE_FEED?.trim() || undefined : undefined;
+  const hasPackagedFeed = app.isPackaged && fs.existsSync(path.join(process.resourcesPath ?? "", "app-update.yml"));
+  const enabled = Boolean(localFeedUrl) || hasPackagedFeed;
+  const localFeed = Boolean(localFeedUrl);
+  const logLine = (message: string) => console.log(message);
+  const noopDriver: UpdateDriver = {
+    on() {},
+    checkForUpdates: async () => null,
+    downloadUpdate: async () => {},
+    cancelDownload() {},
+    quitAndInstall() {},
+  };
+  const driver = enabled
+    ? await createElectronUpdateDriver({
+        localFeedUrl,
+        userData,
+        nativeAutoUpdater,
+        log: logLine,
+        relaunchAndQuit: () => {
+          app.relaunch({ args: process.argv.slice(1) });
+          app.quit();
+        },
+      })
+    : noopDriver;
+  return createDesktopUpdater({
+    currentVersion: app.getVersion(),
+    userData,
+    enabled,
+    localFeed,
+    inApplications: !app.isPackaged || process.platform !== "darwin" || app.isInApplicationsFolder(),
+    driver,
+    readActiveWork: () => {
+      const home = devHome?.home ?? packagedHome;
+      return home ? readActiveTurnsFile(home) : [];
+    },
+    stopStack: () => stackController.stop(),
+    restartStack: async () => {
+      await startAndLoad("wait");
+    },
+    saveBounds: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) saveWindowBounds(userData, mainWindow);
+    },
+    moveToApplications: async () => app.moveToApplicationsFolder(),
+    capturePageState: () => updateBridge.capturePageState(),
+    openExternal,
+    log: logLine,
+  });
+}
+
+function createWindow(userData: string, theme: ReturnType<typeof createDesktopTheme>, desktopUpdater: DesktopUpdater): BrowserWindow {
   const start = fitWindowBounds(readWindowBounds(userData), screen.getAllDisplays(), screen.getPrimaryDisplay());
   const win = new BrowserWindow({
     width: 1280, height: 860, ...start, titleBarStyle: "hiddenInset", trafficLightPosition: windowButtonPosition(1), backgroundColor: theme.background(),
@@ -98,6 +156,7 @@ function createWindow(userData: string, theme: ReturnType<typeof createDesktopTh
     return firstScreen;
   });
   attachDesktopFolderPicker(win, activeOrigin, (window, options) => dialog.showOpenDialog(window, options));
+  updateBridge.attach(win, activeOrigin, desktopUpdater);
   attachWindowButtons(win);
   // Child windows (OAuth) must reach identity providers, so only the main window is pinned.
   win.webContents.on("will-navigate", (event, url) => {
@@ -222,7 +281,9 @@ async function startAndLoad(mode: SplashMode): Promise<void> {
     }
     if (!isCurrent()) return;
     waitFirstScreen = mode === "wait";
-    await win.loadURL(stack.uiUrl);
+    const returnPath = updater?.takeReturnPath();
+    const startUrl = returnPath ? new URL(returnPath, stack.uiUrl).href : stack.uiUrl;
+    await win.loadURL(startUrl);
     if (isCurrent()) waitFirstScreen = false;
     if (isCurrent() && setupMenuItem) setupMenuItem.enabled = true;
   } catch (err) {
@@ -235,12 +296,16 @@ async function shutdown(): Promise<void> {
   quitting = true;
   if (mainWindow && !mainWindow.isDestroyed()) saveWindowBounds(app.getPath("userData"), mainWindow);
   invalidateAttempt();
+  updater?.stop();
+  updater?.prepareForQuit();
   await stackController.shutdown();
-  app.exit(0);
+  if (updater?.shouldNormalQuit()) app.quit();
+  else app.exit(0);
 }
 
 app.on("window-all-closed", () => void shutdown());
 app.on("before-quit", (event) => {
+  if (updater?.isAllowingNormalQuit()) return;
   if (quitting) return;
   event.preventDefault();
   void shutdown();
@@ -264,8 +329,10 @@ void app.whenReady().then(async () => {
   installPermissionHandlers();
   installOAuthUserAgent();
   const userData = app.getPath("userData");
-  mainWindow = createWindow(userData, createDesktopTheme(userData, nativeTheme));
+  updater = await createUpdater(userData);
+  mainWindow = createWindow(userData, createDesktopTheme(userData, nativeTheme), updater);
   const splash = readSplashPreference(userData);
   installMenu(userData, splash);
   await startAndLoad(splash ? "splash" : "wait");
+  void updater.start();
 });

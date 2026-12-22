@@ -5,12 +5,13 @@ import { CONFIG_DIR } from "../config/index.js";
 import { logWarn } from "../logging.js";
 
 export type ActiveTurnEntry = {
-  kind: "turn" | "subagent" | "worker";
+  kind: "turn" | "subagent" | "worker" | "durable" | "script" | "extensionInstall";
   agentId?: string;
   sessionId?: string;
   id?: string;
   label?: string;
   startedAt: string;
+  resumable?: boolean;
 };
 
 export type ActiveTurnsFile = {
@@ -25,6 +26,7 @@ export function activeTurnsPath(homeDir = CONFIG_DIR): string {
 
 let sessionTurns: ActiveTurnEntry[] = [];
 const extensionWork = new Map<string, ActiveWorkItem[]>();
+const trackedWork = new Map<symbol, ActiveTurnEntry>();
 
 function write(): void {
   const file = activeTurnsPath();
@@ -34,6 +36,7 @@ function write(): void {
     turns: [
       ...sessionTurns,
       ...[...extensionWork.values()].flat(),
+      ...trackedWork.values(),
     ],
   };
   const tmp = `${file}.${process.pid}.tmp`;
@@ -69,9 +72,21 @@ export function reportExtensionWork(
   write();
 }
 
+/** Track one in-flight unit of work and return an idempotent callback that clears it. */
+export function beginActiveWork(entry: ActiveTurnEntry): () => void {
+  const key = Symbol();
+  trackedWork.set(key, entry);
+  write();
+  return () => {
+    if (!trackedWork.delete(key)) return;
+    write();
+  };
+}
+
 /** Called at gateway startup: nothing is running yet. */
 export function resetActiveTurns(): void {
   sessionTurns = [];
   extensionWork.clear();
+  trackedWork.clear();
   write();
 }

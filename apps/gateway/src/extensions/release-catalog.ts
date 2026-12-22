@@ -1,3 +1,4 @@
+import { beginActiveWork } from "../agents/active-turns.js";
 import { platformName } from "@mage/shared/branding";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -212,30 +213,35 @@ function prepareFileChange(id: string, target: string, trash: string, previous: 
 export function installFromCatalog(config: GatewayConfig, id: string, actor: string) {
   return withExtensionMutation(async () => {
     checkId(id);
-    const root = getExternalExtensionsPath(config);
-    const result = await fetchReleaseCatalog(root, config.extensionCatalog?.url ?? defaultCatalogUrl);
-    const entry = result.catalog?.extensions.find((item) => item.id === id);
-    if (!result.catalog) throw new CatalogOperationError(502, "Catalog not reachable.");
-    if (!entry) throw new CatalogOperationError(404, "Extension not found in the catalog.");
-    if (compareVersions(entry.minMage, gatewayVersion) > 0) {
-      throw new CatalogOperationError(409, `This extension needs ${platformName(config.branding)} ${entry.minMage}.`);
-    }
-    const target = path.join(root, id);
-    await checkTarget(target);
-    await checkCollision(root, id);
-    const staging = await fs.mkdtemp(path.join(await makeWorkFolder(root, ".staging"), `${id}-`));
-    const install: InstallRecord = { id, version: entry.version, sha256: entry.sha256, url: entry.url,
-      release: result.catalog.release, installedAt: new Date().toISOString(), installedBy: actor };
+    const endWork = beginActiveWork({ kind: "extensionInstall", id, label: id, startedAt: new Date().toISOString() });
     try {
-      await stageReleaseBundle(entry, staging);
-      await fs.writeFile(path.join(staging, ".install.json"), JSON.stringify(install), { flag: "wx", mode: 0o600 });
+      const root = getExternalExtensionsPath(config);
+      const result = await fetchReleaseCatalog(root, config.extensionCatalog?.url ?? defaultCatalogUrl);
+      const entry = result.catalog?.extensions.find((item) => item.id === id);
+      if (!result.catalog) throw new CatalogOperationError(502, "Catalog not reachable.");
+      if (!entry) throw new CatalogOperationError(404, "Extension not found in the catalog.");
+      if (compareVersions(entry.minMage, gatewayVersion) > 0) {
+        throw new CatalogOperationError(409, `This extension needs ${platformName(config.branding)} ${entry.minMage}.`);
+      }
+      const target = path.join(root, id);
+      await checkTarget(target);
       await checkCollision(root, id);
-      const trash = path.join(await makeWorkFolder(root, ".trash"), `${id}-${randomUUID()}`);
-      const previous = await checkTarget(target);
-      await reconcileExternal(config, { requiredExternalId: id, fileChange: prepareFileChange(id, target, trash, previous, staging) });
-      return { entry: row(config, id, entry, install), action: previous ? "extension.update" : "extension.install", previousSha256: previous?.sha256 ?? null };
+      const staging = await fs.mkdtemp(path.join(await makeWorkFolder(root, ".staging"), `${id}-`));
+      const install: InstallRecord = { id, version: entry.version, sha256: entry.sha256, url: entry.url,
+        release: result.catalog.release, installedAt: new Date().toISOString(), installedBy: actor };
+      try {
+        await stageReleaseBundle(entry, staging);
+        await fs.writeFile(path.join(staging, ".install.json"), JSON.stringify(install), { flag: "wx", mode: 0o600 });
+        await checkCollision(root, id);
+        const trash = path.join(await makeWorkFolder(root, ".trash"), `${id}-${randomUUID()}`);
+        const previous = await checkTarget(target);
+        await reconcileExternal(config, { requiredExternalId: id, fileChange: prepareFileChange(id, target, trash, previous, staging) });
+        return { entry: row(config, id, entry, install), action: previous ? "extension.update" : "extension.install", previousSha256: previous?.sha256 ?? null };
+      } finally {
+        await cleanFolder(staging);
+      }
     } finally {
-      await cleanFolder(staging);
+      endWork();
     }
   });
 }

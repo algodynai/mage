@@ -11,6 +11,7 @@ import { SidebarCurrentSection } from "./SidebarLayout";
 import { sectionForPath, sectionHome, type SectionId } from "../lib/sections";
 import { AccountTeamsProvider } from "../lib/account-teams";
 import { stripBase } from "../lib/path";
+import { setNavRailMounted } from "../lib/desktop-update";
 import { createScrollReveal } from "../lib/scroll-reveal";
 import {
   sidebarCollapsed,
@@ -82,6 +83,8 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
   onCleanup(() => setSidebarToggleable(true));
 
   onMount(() => {
+    setNavRailMounted(true);
+    onCleanup(() => setNavRailMounted(false));
     const media = window.matchMedia("(max-width: 768px)");
     const update = (matches: boolean) => {
       setIsMobile(matches);

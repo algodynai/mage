@@ -27,6 +27,7 @@ import { copyTranscriptCode } from "./run-page/copy-code";
 import { RoomDocsPanel, RoomPanel } from "../components/rooms/RoomPanel";
 import { replyRoomFileIds, RoomFileCard } from "../components/rooms/RoomFileCard";
 import { createRoomDraft, RoomComposer } from "../components/rooms/RoomComposer";
+import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { createChatAttachmentRuntime, type PendingFile } from "../lib/chat-runtime";
 import { createFileDrop } from "../components/chat/file-drop";
 import { Tooltip } from "../components/ui/Tooltip";
@@ -120,13 +121,38 @@ function RoomView(props: { room: RoomRef }) {
     return { text: createRoomDraft(), files: createChatAttachmentRuntime(), startedThread: undefined as { id: string } | undefined };
   }
   const unsent = new Map<string, ReturnType<typeof newDraft>>();
+  const unsentDraftCleanups = new Map<string, () => void>();
+  const draftKeyPrefix = `room:${room.gateway ?? ""}:${room.id}:`;
+  const registerRoomDraft = (key: string, draft: ReturnType<typeof newDraft>) => {
+    if (unsentDraftCleanups.has(key)) return;
+    unsentDraftCleanups.set(key, registerDraftSource(`${draftKeyPrefix}${key}`, draft.text.text));
+  };
   const uploaded = new WeakMap<PendingFile, string>();
   const [chatColumn, setChatColumn] = createSignal<HTMLElement>();
-  onCleanup(() => { for (const draft of unsent.values()) draft.files.clearFiles(); });
+  onCleanup(() => {
+    for (const draft of unsent.values()) draft.files.clearFiles();
+    for (const off of unsentDraftCleanups.values()) off();
+    unsentDraftCleanups.clear();
+  });
+  createEffect(() => {
+    restoredDraftRevision();
+    const entries = takeRestoredDraftsWithPrefix(draftKeyPrefix);
+    if (entries.length === 0) return;
+    for (const [fullKey, text] of entries) {
+      const key = fullKey.slice(draftKeyPrefix.length);
+      if (key === "draft") threads.openDraft();
+      const draft = unsent.get(key) ?? newDraft();
+      unsent.set(key, draft);
+      registerRoomDraft(key, draft);
+      if (!draft.text.text()) draft.text.setText(text);
+    }
+  });
   createEffect(() => {
     if (threads.hasDraft()) return;
     unsent.get("draft")?.files.clearFiles();
     unsent.delete("draft");
+    unsentDraftCleanups.get("draft")?.();
+    unsentDraftCleanups.delete("draft");
   });
   // A tab the member closed here is no news. A thread that closes under the view (idle sweep, another member) is.
   const closedHere = new Set<string>();
@@ -398,6 +424,7 @@ function RoomView(props: { room: RoomRef }) {
             const scope: RoomScope = { ...room, threadId };
             const draft = unsent.get(paneName) ?? newDraft();
             unsent.set(paneName, draft);
+            registerRoomDraft(paneName, draft);
             const drop = createFileDrop({
               root: chatColumn,
               canAttach: () => !context().archived && (profiles().length > 0 || context().hasAgents === true) &&

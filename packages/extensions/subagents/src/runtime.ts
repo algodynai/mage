@@ -123,6 +123,7 @@ function reportActiveWork(options: RuntimeOptions): void {
         kind: "subagent" as const,
         id: run.runId,
         label: run.label,
+        ...(run.agentId ? { agentId: run.agentId } : {}),
         startedAt: run.startedAt,
       }))
   );

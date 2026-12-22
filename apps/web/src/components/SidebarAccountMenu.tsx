@@ -6,6 +6,14 @@ import { Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid
 import { setThemeChoice, themeChoice } from "../theme";
 import { stripBase } from "../lib/path";
 import { sectionForPath } from "../lib/sections";
+import {
+  checkForUpdates,
+  hasUpdateDot,
+  initDesktopUpdate,
+  openUpdateCard,
+  setAccountMenuOpen,
+  updateState,
+} from "../lib/desktop-update";
 import "./SidebarAccountMenu.css";
 
 const themes = [
@@ -32,6 +40,13 @@ export function SidebarAccountMenu(props: {
   let trigger: HTMLButtonElement | undefined;
 
   createEffect(on(() => [location.pathname, location.search], () => setOpen(false)));
+  createEffect(() => {
+    setAccountMenuOpen(open());
+    onCleanup(() => setAccountMenuOpen(false));
+  });
+  createEffect(() => { initDesktopUpdate(); });
+  const showUpdateDot = () => hasUpdateDot(updateState());
+  const gearLabel = () => showUpdateDot() ? "Settings, update available" : "Settings";
   createEffect(() => {
     if (!open()) return;
     const outside = (event: MouseEvent) => {
@@ -81,12 +96,12 @@ export function SidebarAccountMenu(props: {
 
   return (
     <div class="sidebar-account-menu">
-      <Tooltip label="Settings" placement="right" disabled={open}>
+      <Tooltip label={gearLabel()} placement="right" disabled={open}>
         <button
           ref={trigger}
           class="nav-rail-button sidebar-account-toggle"
           type="button"
-          aria-label="Settings"
+          aria-label={gearLabel()}
           aria-current={inSettings() ? "page" : undefined}
           aria-haspopup="menu"
           aria-expanded={open()}
@@ -100,16 +115,83 @@ export function SidebarAccountMenu(props: {
           }}
         >
           <Icon name="settings" size={18} aria-hidden="true" />
+          <Show when={showUpdateDot()}>
+            <span class="account-update-dot" aria-hidden="true" />
+          </Show>
         </button>
       </Tooltip>
       <Show when={open()}>
         <div ref={menu} class="account-menu" role="menu" aria-label="Settings" onKeyDown={moveFocus} onClick={(event) => {
-          if (event.target instanceof Element && event.target.closest('[role="menuitem"]')) setOpen(false);
+          if (event.target instanceof Element) {
+            const item = event.target.closest('[role="menuitem"]');
+            if (item && !item.hasAttribute("data-keep-open")) setOpen(false);
+          }
         }}>
           <A href="/settings" class="account-menu-item" role="menuitem">
             <Icon name="settings" aria-hidden="true" />
             Settings
           </A>
+          <Show when={updateState()}>
+            {(state) => {
+              const s = () => state();
+              const isReady = () => s().phase === "waiting" || s().phase === "ready";
+              const isAvailable = () => Boolean(s().version) && ["available", "downloadFailed", "damaged", "installFailed", "notInApplications"].includes(s().phase);
+              const isChecking = () => s().phase === "checking";
+              const isUpToDate = () => s().phase === "upToDate";
+              const isFailed = () => s().phase === "checkFailed";
+              return (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="account-menu-item account-update-item"
+                  classList={{
+                    "account-update-item--new": isReady() || isAvailable(),
+                    "account-update-item--muted": isChecking() || isUpToDate(),
+                  }}
+                  disabled={isChecking()}
+                  data-keep-open={!isReady() && !isAvailable() ? "" : undefined}
+                  onClick={() => {
+                    if (isReady() || isAvailable()) void openUpdateCard();
+                    else void checkForUpdates();
+                  }}
+                >
+                  <Show when={isReady() || isAvailable()} fallback={
+                    <Show when={isUpToDate()} fallback={
+                      <Show when={isFailed()} fallback={<Icon name="refresh-cw" aria-hidden="true" />}>
+                        <Icon name="triangle-alert" aria-hidden="true" />
+                      </Show>
+                    }>
+                      <Icon name="check" aria-hidden="true" />
+                    </Show>
+                  }>
+                    <Icon name="download" aria-hidden="true" />
+                  </Show>
+                  <span class="account-update-label">
+                    {isReady()
+                      ? "Restart to update"
+                      : isAvailable()
+                        ? `Update to ${s().version}`
+                        : isChecking()
+                          ? "Checking for updates…"
+                          : isUpToDate()
+                            ? "Mage is up to date"
+                            : isFailed()
+                              ? "Couldn't check. Try again"
+                              : "Check for updates"}
+                  </span>
+                  <Show when={isReady()}>
+                    <span class="account-update-meta">{s().version}</span>
+                  </Show>
+                  <Show when={isAvailable()}>
+                    <span class="account-update-meta">Restarts Mage</span>
+                  </Show>
+                  <Show when={!isReady() && !isAvailable() && !isChecking() && !isFailed()}>
+                    <span class="account-update-meta">{s().current}</span>
+                  </Show>
+                </button>
+              );
+            }}
+          </Show>
           <Show when={!props.hideArchive}>
             <A href="/archive" class="account-menu-item" role="menuitem">
               <Icon name="archive" aria-hidden="true" />

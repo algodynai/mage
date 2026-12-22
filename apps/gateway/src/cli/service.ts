@@ -304,7 +304,8 @@ function formatAge(startedAt: string): string {
 
 /** Prints what is running and returns true when the gateway is idle. */
 function checkIdle(homeDir?: string): boolean {
-  const turns = readActiveTurns(homeDir);
+  // Durable runs resume across a restart, so CLI idle/restart checks ignore them.
+  const turns = readActiveTurns(homeDir).filter((t) => t.kind !== "durable" && !t.resumable);
   if (turns.length === 0) {
     console.log("Gateway is idle.");
     return true;

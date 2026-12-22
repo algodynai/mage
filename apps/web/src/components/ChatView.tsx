@@ -3,6 +3,7 @@ import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
 import { ExtensionsPanel, type ExtensionsTab } from "./chat/ExtensionsPanel";
 import { useRequester } from "../lib/requester";
+import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { Icon } from "./ui/Icon";
 import { createPanelHost, PanelButtons, PanelSurface, type PanelDefinition } from "./ui/PanelHost";
 import { createFileDrop } from "./chat/file-drop";
@@ -22,7 +23,7 @@ import { RemoteAgentMark } from "./RemoteAgentMark";
 import { useIsPhone } from "../lib/viewport";
 import { Tooltip } from "./ui/Tooltip";
 import { ContextUsageRing } from "./chat/ContextUsageRing";
-import { durableModeVersion, getDurableMode, useDurableMode } from "../api/durable-mode";
+import { durableModeSettled, durableModeVersion, getDurableMode, useDurableMode } from "../api/durable-mode";
 import { saveAgentFocus } from "../api/agent-focus";
 import { dropMemoryTopic, fetchMemory, sendThreadMessage } from "../api/durable";
 import { AgentGatewayUnavailableError, fetchAgentDashboards, type AgentDashboard } from "../api/agents";
@@ -642,6 +643,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // Only Durable composers outlive a run visit; a plain chat keeps one composer for this view.
   const localComposer = newComposer();
   onCleanup(() => localComposer.files.clearFiles());
+  const composerDraftCleanups = new Map<string, () => void>();
+  const registerComposerDraft = (scope: string, target: Composer) => {
+    if (composerDraftCleanups.has(scope)) return;
+    composerDraftCleanups.set(scope, registerDraftSource(`chat:${scope}`, target.text));
+  };
+  onCleanup(() => {
+    composerDraftCleanups.forEach((off) => off());
+    composerDraftCleanups.clear();
+  });
   const composer = createMemo(() => {
     if (!shell()) return localComposer;
     // The explicit Main selector and the bare route are the same Main composer.
@@ -650,7 +660,36 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       : sessionPrefix() + (sessionId === DURABLE_MAIN_SESSION_ID ? "" : sessionId ?? "");
     const current = composers.get(scope) ?? newComposer();
     composers.set(scope, current);
+    registerComposerDraft(scope, current);
     return current;
+  });
+  createEffect(() => {
+    if (shell()) return;
+    const off = registerDraftSource(`chat:${currentSession()}`, localComposer.text);
+    onCleanup(off);
+  });
+  createEffect(() => {
+    restoredDraftRevision();
+    if (agent.loading || agent()?.id !== params.agentId) return;
+    if (agent()?.durable === true && targetsDurableMain(true, explicitSessionId()) && !durableModeSettled()) return;
+    const prefix = `chat:${sessionPrefix()}`;
+    const entries = takeRestoredDraftsWithPrefix(prefix);
+    if (entries.length === 0) return;
+    if (!shell()) {
+      const currentKey = `chat:${currentSession()}`;
+      const match = entries.find(([key]) => key === currentKey) ?? entries[0];
+      if (match && !localComposer.text()) localComposer.setText(match[1]);
+      return;
+    }
+    const targetDraftScope = draftScope();
+    for (const [key, text] of entries) {
+      const scope = key.slice("chat:".length);
+      if (scope === targetDraftScope) threads.openDraft();
+      const target = composers.get(scope) ?? newComposer();
+      composers.set(scope, target);
+      registerComposerDraft(scope, target);
+      if (!target.text()) target.setText(text);
+    }
   });
   const draftSending = () => sendingDraft() === composer();
   const input = () => composer().text();
@@ -664,6 +703,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     onCleanup(() => {
       composers.get(scope)?.files.clearFiles();
       composers.delete(scope);
+      composerDraftCleanups.get(scope)?.();
+      composerDraftCleanups.delete(scope);
     });
   }));
   const durableSendError = () => {

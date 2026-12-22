@@ -28,6 +28,7 @@ import { legacyTranscript } from "../history/legacy-transcript.js";
 import { generateSessionTitle } from "../maintenance/session-auto-title.js";
 import { readToolLabels } from "../maintenance/tool-labels.js";
 import { historyPage } from "../history/page.js";
+import { reportExtensionWork } from "../agents/active-turns.js";
 import { logError, logWarn } from "../logging.js";
 import type { OpsMetrics } from "../server/ops-metrics.js";
 import { appendAttachmentContext, buildDocumentAttachmentContext, getAttachmentFilename, isImageAttachment, normalizeInboundAttachment, normalizeInboundAttachments } from "../sdk/attachments.js";
@@ -224,6 +225,12 @@ export class DurableHost {
   private readonly feedListeners = new Map<ConversationId, Set<(revokedCloseKey?: string) => void>>();
   private threadSweepTimer?: ReturnType<typeof setInterval>;
   private threadSweep?: Promise<void>;
+  private activeWorkSync?: Promise<void>;
+  private activeWorkPending = false;
+  private activeWorkTimer?: ReturnType<typeof setInterval>;
+  private activeWorkClosed = false;
+  private get activeWorkKey() { return `durable:${this.agent.id}`; }
+  private readonly activeWorkStartedAt = new Map<string, string>();
 
   private constructor(
     private readonly harness: Harness,
@@ -317,7 +324,11 @@ export class DurableHost {
           ...((detail?.reasoning.length || detail?.toolCalls.length) && { hasTrace: true as const }) };
       },
       failure: (conversation, id, result) => this.recordFailure(conversation, id, result),
-      enqueue: (tx, conversationId, id, routes) => this.deliveries.enqueue(tx, conversationId, id, routes, this.now()),
+      enqueue: (tx, conversationId, id, routes) => {
+        const result = this.deliveries.enqueue(tx, conversationId, id, routes, this.now());
+        void result.then(() => queueMicrotask(() => this.scheduleActiveWorkSync()));
+        return result;
+      },
       beforeFanout: options.beforeRoomFanout,
       beforeCommit: options.beforeRoomCommit,
       afterCommit: options.afterRoomCommit,
@@ -423,6 +434,7 @@ export class DurableHost {
           if ((host?.rooms?.mayRun(api.conversationId) ?? host?.sharedMayRun(api.conversationId)) !== false && inbox?.items.some(({ mode }) => mode !== "write")) {
             await host?.configureQueuedRun(api.conversationId);
           }
+          host?.scheduleActiveWorkSync();
           return undefined;
         },
       }), hook(CompactionTask, {
@@ -1934,6 +1946,66 @@ export class DurableHost {
     void this.recoverChildDigests(map).catch((error: unknown) => {
       logError("Could not recover Durable background digests", error, { agentId: this.agent.id });
     });
+    this.scheduleActiveWorkSync();
+  }
+
+  private scheduleActiveWorkSync(): void {
+    if (this.activeWorkClosed) return;
+    if (this.activeWorkSync) {
+      this.activeWorkPending = true;
+      return;
+    }
+    this.activeWorkSync = (async () => {
+      do {
+        this.activeWorkPending = false;
+        if (this.activeWorkClosed) break;
+        try {
+          const inspection = await this.harness.inspect(context);
+          if (this.activeWorkClosed) break;
+          const now = new Date().toISOString();
+          const seen = new Set<string>();
+          const items: import("@mage/shared").ActiveWorkItem[] = [];
+          for (const submission of inspection.submissions) {
+            if (submission.type === "write") continue;
+            const id = `submission:${submission.id}`;
+            seen.add(id);
+            let startedAt = this.activeWorkStartedAt.get(id);
+            if (!startedAt) {
+              startedAt = now;
+              this.activeWorkStartedAt.set(id, startedAt);
+            }
+            items.push({ kind: "durable", agentId: this.agent.id, id, resumable: true, startedAt });
+          }
+          for (const task of inspection.tasks) {
+            if (task.state.kind === "sleeping" || task.state.kind === "blocked") continue;
+            const id = `task:${task.record.id}`;
+            if (items.length > 0 && task.state.kind !== "running") continue;
+            seen.add(id);
+            let startedAt = this.activeWorkStartedAt.get(id);
+            if (!startedAt) {
+              startedAt = now;
+              this.activeWorkStartedAt.set(id, startedAt);
+            }
+            items.push({ kind: "durable", agentId: this.agent.id, id, resumable: true, startedAt });
+          }
+          for (const key of this.activeWorkStartedAt.keys()) {
+            if (!seen.has(key)) this.activeWorkStartedAt.delete(key);
+          }
+          reportExtensionWork(this.activeWorkKey, items);
+          if (items.length > 0 && !this.activeWorkTimer && !this.activeWorkClosed) {
+            this.activeWorkTimer = setInterval(() => this.scheduleActiveWorkSync(), 1_000);
+            this.activeWorkTimer.unref?.();
+          } else if (items.length === 0 && this.activeWorkTimer) {
+            clearInterval(this.activeWorkTimer);
+            this.activeWorkTimer = undefined;
+          }
+        } catch {
+          // The harness may be closing; avoid breaking turns on status snapshots.
+        }
+      } while (this.activeWorkPending && !this.activeWorkClosed);
+    })().finally(() => {
+      this.activeWorkSync = undefined;
+    });
   }
 
   private async recoverChildDigests(map: MainIdentityMap | undefined) {
@@ -1957,6 +2029,7 @@ export class DurableHost {
     conversation: Conversation, submission: Submission, user: string, notify: boolean,
     onEvent?: (event: StreamEvent) => void,
   ) {
+    this.scheduleActiveWorkSync();
     let streamed = "";
     let streamedTask: TaskId | undefined;
     let readThrough: EntryId | undefined;
@@ -2054,6 +2127,7 @@ export class DurableHost {
   }
 
   private nudgeActivity(conversationId: ConversationId, owner: string, closed = false) {
+    this.scheduleActiveWorkSync();
     const notify = this.options.onActivity;
     if (!notify || this.owners.get(conversationId) !== owner) return;
     void (async () => {
@@ -2862,6 +2936,10 @@ export class DurableHost {
   }
 
   async close(): Promise<void> {
+    this.activeWorkClosed = true;
+    clearInterval(this.activeWorkTimer);
+    this.activeWorkTimer = undefined;
+    reportExtensionWork(this.activeWorkKey, []);
     clearInterval(this.threadSweepTimer);
     await this.rooms?.close();
     await this.threadSweep;

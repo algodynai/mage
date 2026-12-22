@@ -25,6 +25,7 @@ import {
   resetCapabilitiesForTests,
   setCapabilitiesForTests,
 } from "../lib/capabilities";
+import { initDesktopUpdate, resetDesktopUpdateForTests, type DesktopUpdateBridge } from "../lib/desktop-update";
 
 const { loadMcpAppViewMock, loadMcpAppDataMock, relayMcpAppRequestMock } = vi.hoisted(() => ({ loadMcpAppViewMock: vi.fn(), loadMcpAppDataMock: vi.fn(), relayMcpAppRequestMock: vi.fn() }));
 function clickNewChat(container: HTMLElement) {
@@ -4814,6 +4815,81 @@ describe("ChatView abort handling", () => {
       expect(queryByRole(container, "button", { name: "Remove draft.png" })).toBeNull();
     } finally {
       dispose();
+    }
+  });
+
+  it("restores and captures unsent text in Main, an open thread, and the Draft tab via the desktop bridge", async () => {
+    const existingThread = { id: "glaze", title: "Glaze", closed: false, generation: 1, createdAt: 1, order: 1, lastActivityAt: 1 };
+    let captureHandler: (() => unknown) | undefined;
+    const bridge: DesktopUpdateBridge = {
+      getState: vi.fn(async () => ({ current: "0.31.1", phase: "idle" as const, card: false })),
+      subscribe: vi.fn(() => () => {}),
+      check: vi.fn(async () => null),
+      update: vi.fn(async () => null),
+      cancel: vi.fn(async () => null),
+      later: vi.fn(async () => null),
+      openCard: vi.fn(async () => null),
+      restartNow: vi.fn(async () => null),
+      moveToApplications: vi.fn(async () => null),
+      close: vi.fn(async () => null),
+      openReleaseNotes: vi.fn(async () => null),
+      takeDrafts: vi.fn(async () => ({
+        "chat:agent-1:main:": "Unsent main message",
+        "chat:agent-1:main:thread:glaze": "Unsent glaze reply",
+        "chat:agent-1:main:draft": "Unsent new thread text",
+      })),
+      onCaptureRequest: vi.fn((cb) => {
+        captureHandler = cb;
+        return () => { captureHandler = undefined; };
+      }),
+    };
+    resetDesktopUpdateForTests();
+    window.mageDesktopUpdate = bridge;
+    fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith("/threads")) return Response.json([existingThread]);
+      if (String(url).includes("/feed?")) return Response.json(feedWindow([]));
+      return Response.json({});
+    }));
+    await seedDurableMode(true);
+    routeState.session = undefined;
+    history.replaceState(null, "", "/chat/agent-1");
+    initDesktopUpdate();
+    const { container, dispose } = renderView();
+    try {
+      const tab = (name: string) => getByRole(container, "tab", { name });
+      const textbox = () => getByRole(container, "textbox") as HTMLTextAreaElement;
+
+      // Draft tab opens automatically with its restored unsent text.
+      await waitFor(() => expect(tab("Draft").getAttribute("aria-selected")).toBe("true"));
+      expect(textbox().value).toBe("Unsent new thread text");
+
+      // Main box gets its restored text.
+      fireEvent.click(tab("Main"));
+      await waitFor(() => expect(textbox().value).toBe("Unsent main message"));
+
+      // Open thread tab gets its restored text.
+      fireEvent.click(tab("Glaze"));
+      routeState.thread = "glaze";
+      history.replaceState(null, "", "/chat/agent-1?thread=glaze");
+      setRouteVersion((value) => value + 1);
+      await waitFor(() => expect(textbox().value).toBe("Unsent glaze reply"));
+
+      // Editing updates what the bridge captures before restart.
+      fireEvent.input(textbox(), { target: { value: "Edited glaze reply" } });
+      expect(captureHandler?.()).toEqual({
+        path: "/chat/agent-1?thread=glaze",
+        drafts: {
+          "chat:agent-1:main:": "Unsent main message",
+          "chat:agent-1:main:thread:glaze": "Edited glaze reply",
+          "chat:agent-1:main:draft": "Unsent new thread text",
+        },
+      });
+    } finally {
+      routeState.thread = undefined;
+      dispose();
+      resetDesktopUpdateForTests();
+      delete window.mageDesktopUpdate;
     }
   });
 

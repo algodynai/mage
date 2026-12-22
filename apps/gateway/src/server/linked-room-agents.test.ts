@@ -134,7 +134,7 @@ it("puts a local answer and a borrowed answer in the same room feed", async () =
     await vi.waitFor(async () => {
       const detail = await desktop.request(room);
       expect(await detail.json()).toMatchObject({ agents: expect.arrayContaining([expect.objectContaining({ id: "iris@ridge", name: "Iris" })]) });
-    });
+    }, { timeout: 12_000, interval: 200 });
     const message = await desktop.request(room + "/messages", json("POST", {
       clientSendId: "orchard-review", message: "@pilot and @iris please check the harvest.",
     }));

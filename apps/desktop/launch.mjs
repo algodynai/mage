@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
 const electronPath = createRequire(import.meta.url)("electron");
-const child = spawn(electronPath, ["dist/main.js", ...process.argv.slice(2)], {
+const child = spawn(electronPath, [import.meta.dirname, ...process.argv.slice(2)], {
   stdio: "inherit",
   detached: true,
 });

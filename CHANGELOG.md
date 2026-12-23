@@ -9,8 +9,25 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Changed
+
+- The app reacts in the frame of the click. Chats, rooms, dashboards, artifacts and settings pages that you already opened show their last content at once and refresh behind it. Before, each of them waited for the gateway, which was slow on a linked gateway.
+- An agent row is selected as soon as you press it. Mage reads the chat while the pointer is on the row, so most chats open with their messages in place, at the end and without a jump.
+- Streaming answers redraw only the block that changes. Typing, scrolling and streaming use much less processor time, and a text selection survives while the answer grows.
+- Idle agent avatars are still. They move while the agent works, and when you point at them.
+- Transitions are shorter and use the same few durations. Hover highlights appear at once, the sidebar opens without moving the page in steps, and the empty chat leaves in one step.
+- Closing and renaming a thread tab, renaming a project, restoring a chat or a room, and changing a skill, a role or visibility show the result at once. A refused change goes back and shows the error.
+- Loading placeholders appear only when a load is slow.
+- The desktop app loads behind the splash, so the splash ends on a ready app. The "waiting" screen appears only on a slow start.
+- The gateway starts faster: it loads the PDF, Word and Excel readers on first use, and waits for the Docker cleanup only if an agent uses a sandbox.
+- The gateway compresses JSON answers for remote clients and linked gateways, and lets browsers cache its fonts for a week.
+
 ### Fixed
 
+- Search in the sidebar keeps its size and its last hits while you type.
+- A focus of the window no longer blanks the app on a multi-user gateway.
+- Scrolling in a chat no longer jumps back when activity details load.
+- Switches and pins keep the keyboard focus while they save.
 - Dashboards of a linked gateway load again after that gateway moves to a new host name and its old name redirects pages. Before, they failed with "The linked gateway sent an answer that failed the checks." The linked credential goes to the new address only when the linked gateway names that address itself.
 
 ## v0.32.0 — Signed Mac app with in-app updates

@@ -13,6 +13,8 @@ Browser and gateway copy resolve `branding.name` through the browser-safe `@mage
 - `apps/desktop` (`@mage/desktop`): Electron window. `pnpm desktop` builds with `tsc` and runs `launch.mjs`, a dev launcher that starts Electron in its own process group and forwards the first SIGINT/SIGTERM. `MAGE_UI_HOST` sets the bind host of the UI child. `MAGE_GATEWAY_HOST` sets the gateway address of the Vite proxy. The desktop sets both to `127.0.0.1` and starts the gateway with `--host 127.0.0.1` and the selected gateway, UI, and Apps ports. `src/launch-plan.ts` is the only module that knows how children start (dev mode: pnpm, tsx, Vite). `stack.ts` starts the plan in process groups, `links.ts` routes links, permissions, and navigation.
   The Mage window is detected once: the main-window preload (`theme-preload.cts`) exposes `window.mageDesktopTheme`, and the `index.html` script sets `data-mage-desktop` on `<html>` before paint. `isDesktopWindow()` and the first-screen CSS read that marker, so another Electron host with the same user agent keeps browser chrome. `main.tsx` starts the first-screen fade.
 
+  The splash runs in its own transparent view (`splash-view.ts`) above the main window, which loads the app behind it. The wait loader appears after 800 ms.
+
   The desktop stores the theme choice in `desktop-preferences.json` next to the splash choice. The saved choice takes priority before the first paint, even when the UI port changes. Without a saved choice, the splash uses System. On the first trusted load, the UI imports `mage-theme` or the legacy `yoplai-theme` from that origin. If both keys are absent, it saves System. System uses the current macOS appearance and responds to changes. It also stores the main window's normal size and position (`windowBounds`) on quit and on close, and fits them to the connected displays at the next start.
 
   A sandboxed preload sends the theme choice to the main process before paint and when the choice changes. The main process accepts only the top frame of the main window at the active UI origin.
@@ -149,6 +151,8 @@ Quota at `/settings/quota` (this computer) and `/settings/admin/quota` (a multi-
 Agent config Dashboard/Scheduled jobs tabs hide foreign private items for signed-in superadmins by default. `lib/private-items.ts` owns the client filters and shared `mage:show-private-items` browser preference; the muted eye toggle sits beside the tabs. Dashboards filter before parent grouping, jobs after polling reconciliation. Other roles and single-user mode are unchanged; this does not change server access.
 
 - `src/api/`: domain API clients and realtime client
+- `src/api/cache.ts`: last known answers, kept per account and cleared at sign-out. `src/lib/cached-read.ts` builds page reads on it: the last answer in the first frame, then a background refresh. A failed refresh keeps the content and reports the error. `src/lib/page-reads.ts` holds the shared page queries and `src/lib/page-preloads.ts` starts them on link hover, focus and touch. New pages use these instead of a plain `createResource`.
+- `src/lib/chat-prefetch.ts`: reads a chat before its click (pointer dwell, focus, pointerdown) and the first chat during app start.
 - `src/lib/chat-runtime.ts`: main chat attachment staging
 - `src/lib/web-route-registry.tsx`: optional extension route discovery
 - `src/extensions/`: extension-owned route bundles

@@ -20,6 +20,7 @@ import type { FeedDetail, FeedItem, FeedWindow, McpAppFile, WsFeedMessage } from
 import type { WsDeviceApprovalRequest, WsSubagentChangedEvent } from "@mage/shared";
 import { ToastHost } from "../lib/toast";
 import { formatFeedDay } from "./chat/FeedTranscript";
+import { defaultRibbonAvatar, ribbonAvatarUrl } from "../lib/ribbon-avatar";
 import { defaultAvatarSources, defaultAvatarUrl } from "../lib/default-avatar.fixture";
 import {
   resetCapabilitiesForTests,
@@ -2584,8 +2585,9 @@ describe("ChatView abort handling", () => {
     fetchAgentSuggestionsMock.mockResolvedValue([]);
     const { container, dispose } = renderView();
     await waitFor(() => expect(queryByRole(container, "button", { name: "More" })).not.toBeNull());
-    // The header and the hero each show one image of the same agent.
-    await waitFor(() => expect(defaultAvatarSources(container)).toEqual([defaultAvatarUrl("agent-1"), defaultAvatarUrl("agent-1")]));
+    // The header and the hero each show one image of the same agent. Only the large one moves while the agent is idle.
+    await waitFor(() => expect(defaultAvatarSources(container)).toEqual([defaultAvatarUrl("agent-1"),
+      ribbonAvatarUrl(defaultRibbonAvatar("agent-1"), { agentId: "agent-1" })]));
     dispose();
   });
 

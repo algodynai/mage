@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Added
+
+- Mage now has a license: GNU AGPL 3.0. The extension SDK in `packages/shared` uses the MIT license.
+
 ### Changed
 
 - The app reacts in the frame of the click. Chats, rooms, dashboards, artifacts and settings pages that you already opened show their last content at once and refresh behind it. Before, each of them waited for the gateway, which was slow on a linked gateway.

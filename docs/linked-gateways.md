@@ -1,0 +1,52 @@
+# Linked gateways
+
+## Link a remote gateway
+
+Run `mage connect https://remote.example.com --name ams` on your local gateway, or open the page `/settings/linked-gateways`. Your browser opens the remote gateway. Sign in there and approve this computer. Your local gateway then stores its own key, so you copy no token. The agents of the remote gateway show in the agent list as `<agentId>@ams`, with a small `@ams` mark, and you chat with them on the local page. The remote gateway must run in multi-user mode with email or Google sign-in. A remote gateway with no sign-in links at once with no page and no key.
+
+Use `--no-browser` to print the sign-in address and open it yourself. The browser must run on the same computer as the local gateway. The address of the remote must be `https://` and an origin only (no path). Use `--token <user token>` (create one with `mage user token create` there) only for an older remote that has no browser sign-in.
+
+A browser link has its own key. It expires after 90 days, and you link again to renew it. A link shows its account, device, key state, and connection state on `/settings/linked-gateways`. `mage remotes` lists links. `mage disconnect ams` revokes the key on the remote gateway and removes the link. If the remote is offline, the link stays. Use `mage disconnect ams --local-only` (or **Remove locally**) to remove it from this computer only. The remote key then stays valid until you revoke it or it expires. You see and revoke your linked devices on the remote gateway at `/account/gateway-links`. If a link attempt ends with "uncertain", revoke the key there first, then link again.
+
+The link works only when the local gateway listens on `127.0.0.1` and multi-user mode and Tailscale serve are off. A gateway bound to another loopback address (such as `::1`) keeps its saved links but cannot start a new browser link.
+
+Settings pages of a remote agent (extensions, MCP servers, connections, schedules, webhooks, dashboards, teams) work on the local page. Open them from the agent’s chat right panels, or with `/chat/<agentId>@<name>?panel=extensions` (old `/agents/<id>/edit` links redirect to the matching panel). Open the dashboards of one remote gateway at `/dashboards?gateway=<name>`. A sign-in for a remote agent opens in a popup that your browser must allow, and the page confirms it from the remote status. The remote gateway decides every permission. Remote dashboards open on the local page at `/remote-dashboards/<gateway>/<id>`, and in a chat panel for a remote agent. The page shows a dashboard through a trusted shell, and Chat and annotation follow the access that the remote gateway reports.
+
+The remote gateway must run this version of Mage (update it before the local gateway). The local gateway needs no provider or scheduler extension to forward these requests. The linked key defines who you are on the remote gateway, so it decides your personal connections and administrative rights.
+
+Known limitations:
+
+- In a long chat, when the agent loads late, a newer dashboard panel may not open by itself. Open it by hand from the chat.
+- After a page reload, a merged dashboard tab loses the filter that you chose. Choose the filter again.
+
+See [remote configuration transport](relay-configuration.md) for the API and page contract.
+
+## Let a remote agent use your machine
+
+While your local gateway runs and is linked, an agent on the remote gateway can read, write, and edit files and run commands on your machine. It uses the tools `device_read`, `device_write`, `device_edit`, and `device_bash`. Your local gateway decides for each call. Each chat has one of three modes:
+
+| Mode | When | Read | Write and edit | Command |
+|---|---|---|---|---|
+| Ask | Default | Passes | Asks you | Asks you |
+| Workspace | The chat has a workspace folder | Passes | Passes inside the folder, asks outside | Asks you |
+| Full | You switch it on | Passes | Passes | Passes |
+
+A relative path and each command start in the workspace folder. With no folder, they start in your home directory. A run with no person present, such as a scheduled job, gets a refusal for each call that asks. You can allow all calls of one remote agent for such runs. In a chat with a remote agent, a call that needs approval shows as a card with the buttons Approve and Refuse. The control in the chat header shows the mode as "Device: Ask", "Device: Workspace", or "Device: Full". Its panel sets the workspace folder and the Full switch, and has a switch that allows all calls of that agent for scheduled jobs. You can set the folder before the first message of a new chat.
+
+Secret files: a read of a common secret file gets a refusal with no prompt, in Ask and Workspace mode and in a run with no person present. A write or edit of such a file always asks, also inside the workspace folder. Full access bypasses these rules. The list covers these paths and names, in upper and lower case:
+
+- Folders at any depth: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.password-store`, `.config/gcloud`, `Library/Keychains`.
+- The file `.docker/config.json`.
+- File names: `.env` and `.env.<x>` (not `.env.example`, `.env.sample`, `.env.template`, `.env.dist`), `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`, `auth.json`, `credentials`, `credentials.json`, and names that start with `id_rsa`, `id_dsa`, `id_ecdsa`, or `id_ed25519`.
+- File types: `.pem`, `.key`, `.p12`, `.pfx`, `.keychain-db`, `.kdbx`.
+- In the Mage home: `remote-gateways.json`, `device-settings.json`, `user-token.json`, `auth.db`.
+
+Limits: the rules match names and real paths. A hard link to a secret file, a copy with a different name, and a file that a local process swaps during a call are not covered. `device_bash` is not covered. If Mage cannot find the real path of a file, it refuses the read.
+
+The check also covers the real path behind a symbolic link. A command (`device_bash`) is not checked against this list. It asks in Ask and Workspace mode, so you see the command first. The card shows the whole command. A command over 20,000 characters that needs approval gets a refusal. The agent must write it to a script file and run the file.
+
+Your local gateway, not the remote one, picks the chat and its mode: it names the chat that you use and gives each message that it forwards a secret token for that one turn. A device call with no valid token counts as a background call. Both gateways must run the same link protocol version (2). During a turn in a Full chat, the remote gateway controls the agent, so Full means trust in that gateway for that turn. The switch that allows all calls of an agent for scheduled jobs means trust in its gateway for background runs.
+
+Device permissions belong to one link: a new link under the same name starts in Ask mode with background calls off. Queued messages keep their own permissions. A reset of a remote chat starts a fresh chat in Ask mode with no workspace folder. Reload keeps it and restores its pending approvals.
+
+Scheduled jobs: a job gets the device tools only when its config has `requiresDevice: true` (set it in the `requiresDevice` field of `scheduler.create_job` or `scheduler.update_job`). A job with this flag stops at once, with the error code `device_offline`, when your device is not connected. You cannot combine the flag with `noAgent`. On a multi-user gateway, the job needs the credential mode `owner`.

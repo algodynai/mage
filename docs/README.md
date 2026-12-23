@@ -1,12 +1,14 @@
 # Mage documentation
 
-`README.md` covers simplest local installation. This index links advanced configuration and operations.
+The root `README.md` covers installation. This index links advanced configuration and operations.
 
 ## Operate Mage
 
 - [Configuration](configuration.md) — v3 instance and agent settings, environment, networking
 - [Session model routing](model-routing.md) — locks, quota ownership, shadow rollout, enforcement and rollback
 - [Self-hosting](self-hosting.md) — background service, server exposure, upgrades, backups
+- [Linked gateways](linked-gateways.md) — connect your computer to a remote gateway, device permissions
+- [Troubleshooting](troubleshooting.md) — common setup errors
 - [Durable operations](durable-operations.md) — cutover, rollback, backup, restore and the gateway home lock
 - [Container isolation](container-isolation.md) — Docker sandboxes and OneCLI
 - [Data layout](data-layout.md) — config, credentials, sessions, history, media, project files
@@ -22,6 +24,7 @@
 
 ## Use and extend
 
+- [Using Mage](using-mage.md) — feature list, customization, rooms, projects and files
 - [Web UI](web-ui.md) — routes, chat, projects, and navigation
 - [CLI](cli.md) — command families and remote targeting
 - [API](api.md) — HTTP and WebSocket surface

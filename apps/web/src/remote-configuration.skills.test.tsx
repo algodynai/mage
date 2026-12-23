@@ -8,6 +8,7 @@ import { Show, Suspense, type JSX } from "solid-js";
 import { MemoryRouter, Route, createMemoryHistory, useLocation } from "@solidjs/router";
 import { createFakeGateways, relayPrefix, type FakeAnswer } from "./remote-gateway.fixture";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./lib/capabilities";
+import { clearCached } from "./api/cache";
 import { encodeSkillId as wire } from "@mage/shared/skill-id-wire";
 import { Skills } from "./pages/Skills";
 import { sectionSidebars } from "./components/SectionSidebars";
@@ -332,6 +333,7 @@ describe("skills of a chosen gateway", () => {
     expect(log().some((line) => line.includes("/ghost/") || line.endsWith("/api/admin/skills"))).toBe(false);
     dispose?.();
     container.replaceChildren();
+    clearCached(); // A new page load.
     gateways.on("GET", "/api/relay/gateways", { status: 403, json: { error: "relay_unavailable" } });
     mount("/skills?gateway=east");
     await vi.waitFor(() => expect(text()).toContain("Linked gateways are not available on this gateway."));

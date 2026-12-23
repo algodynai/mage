@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, onCleanup, runWithOwner, untrack } from "solid-js";
 import { fetchGatewayList, type GatewayName } from "../api/gateway";
 import { listRooms, type RoomListRow, type RoomRef } from "../api/rooms";
 import { capabilities } from "./capabilities";
@@ -56,7 +56,8 @@ async function readLists(account: string) {
     }
   };
   const [defaultLoaded, discoveryLoaded] = await Promise.all([publish(undefined), (async () => {
-    const links = await fetchGatewayList(AbortSignal.timeout(10_000)).catch(() => undefined);
+    // This list outlives the page that asked for it, so the end of that page must not fail the read.
+    const links = await runWithOwner(null, () => fetchGatewayList(AbortSignal.timeout(10_000)))!.catch(() => undefined);
     const previous = snapshot();
     const known = previous?.owner === account ? [...previous.lists.keys()].filter((name) => name !== undefined) : [];
     const names = links?.state === "ready" ? links.names : links ? [] : known;

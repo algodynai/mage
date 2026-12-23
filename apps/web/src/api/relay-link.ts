@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { apiFetch } from "./core";
+import { forgetGatewayList } from "./gateway";
 
 /** The browser link routes of the local gateway. No answer holds a key, a code, or a state. */
 const BASE = "/api/relay/link";
@@ -8,6 +9,7 @@ const [gatewayLinksRevision, setGatewayLinksRevision] = createSignal(0);
 export { gatewayLinksRevision };
 
 function linksChanged() {
+  forgetGatewayList();
   setGatewayLinksRevision((revision) => revision + 1);
 }
 

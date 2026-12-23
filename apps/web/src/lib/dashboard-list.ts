@@ -2,7 +2,7 @@ import { useLocation } from "@solidjs/router";
 import { batch, createComputed, createSignal, getOwner, onCleanup, runWithOwner, type Accessor } from "solid-js";
 import { fetchAgents } from "../api/agents";
 import { deleteDashboard, fetchDashboards, setDashboardPinned, type DashboardRow } from "../api/dashboards";
-import { fetchGatewayList, gatewayKey, type GatewayList, type GatewayName } from "../api/gateway";
+import { fetchGatewayList, forgetGatewayList, gatewayKey, type GatewayList, type GatewayName } from "../api/gateway";
 import type { Agent } from "../api/types";
 import { dashboardGatewayValue, type DashboardScope } from "./dashboard-scope";
 
@@ -34,6 +34,7 @@ function createDashboardList() {
 
   function readGatewayNames(refresh = false) {
     if (!refresh && namesVersion > 0) return;
+    if (refresh) forgetGatewayList();
     const version = ++namesVersion;
     setNames({ state: "loading" });
     // The configured names are shared for the router, including after a page unmounts.

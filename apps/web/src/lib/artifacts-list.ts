@@ -1,5 +1,5 @@
 import { useLocation } from "@solidjs/router";
-import { createComputed, createSignal, onCleanup, untrack } from "solid-js";
+import { createComputed, createSignal, onCleanup, runWithOwner, untrack } from "solid-js";
 import { THIS_COMPUTER_GATEWAY, type ArtifactItem } from "@mage/shared/types";
 import { fetchAgents } from "../api/agents";
 import { apiFetch } from "../api/core";
@@ -61,7 +61,8 @@ export function createArtifactsList() {
   function readNames(retry = false) {
     if (directoryRequest || (!retry && directory().state !== "loading")) return;
     if (directory().state === "failed") setDirectory({ state: "loading" });
-    directoryRequest = fetchGatewayList(AbortSignal.timeout(15_000))
+    // The pages of this router share the list, so the end of one page must not fail the read.
+    directoryRequest = runWithOwner(null, () => fetchGatewayList(AbortSignal.timeout(15_000)))!
       .then(setDirectory, () => setDirectory({ state: "failed" }))
       .then(() => { directoryRequest = undefined; });
   }

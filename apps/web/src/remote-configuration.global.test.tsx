@@ -6,6 +6,7 @@ import { Suspense, type JSX } from "solid-js";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
 import { createFakeGateways, relayPrefix, type FakeAnswer } from "./remote-gateway.fixture";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./lib/capabilities";
+import { clearCached } from "./api/cache";
 import { ICON_REFRESH_TIMEOUT_MS } from "./api/mcp-servers";
 import { useScheduleAlerts } from "./lib/schedule-alerts";
 import { ScheduleAlertDot } from "./components/ScheduleAlertDot";
@@ -413,6 +414,7 @@ describe("MCP catalog administration", () => {
     await vi.waitFor(() => expect(text()).toContain("The remote gateway is offline."));
     dispose?.();
     container.replaceChildren();
+    clearCached(); // A new page load.
     const before = gateways.requests.length;
     mount("/admin/mcp-servers?gateway=ghost");
     await vi.waitFor(() => expect(text()).toContain('The gateway "ghost" is not linked.'));

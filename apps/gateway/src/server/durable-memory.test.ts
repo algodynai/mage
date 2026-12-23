@@ -55,6 +55,7 @@ it("rejects an unknown topic and a stale confirmation for a reused topic ID", as
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete")
     .mockResolvedValueOnce('{"topics":[{"kind":"open","title":"Lantern inspection","note":"The inspection is pending."}]}')
+    .mockResolvedValueOnce('{"topics":[]}')
     .mockResolvedValueOnce('{"topics":[{"id":"t_1","dropped":true,"note":"Finished."},{"kind":"open","title":"Roof repair","note":"Waiting for parts."}]}');
   const memory = async () => (await gateway.request("local", memoryRoute)).json();
   try {
@@ -92,13 +93,14 @@ it("keeps the loop dropped when an in-flight keeper batch tries to edit it", asy
   const pending = new Promise<string>((resolve) => { finishKeeper = resolve; });
   const complete = vi.spyOn(MaintenanceCompletion, "complete")
     .mockResolvedValueOnce('{"topics":[{"kind":"open","title":"Lantern inspection","note":"The inspection is pending."}]}')
+    .mockResolvedValueOnce('{"topics":[]}')
     .mockReturnValueOnce(pending);
   try {
     gateway.script("I'll keep the inspection on the list.", "I have noted the delay.");
     expect((await gateway.send("local", "The lantern inspection is pending.", { clientSendId: "inspection" })).status).toBe(202);
     await vi.waitFor(() => expect(onBatch).toHaveBeenCalledWith("committed"));
     expect((await gateway.send("local", "The inspection may be delayed.", { clientSendId: "delay" })).status).toBe(202);
-    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(3));
 
     expect((await dropTopic(gateway, "local", "t_1", "Lantern inspection")).status).toBe(204);
     finishKeeper('{"topics":[{"id":"t_1","note":"Delayed until tomorrow."}]}');
@@ -226,7 +228,7 @@ it("remembers public messages on the first keeper tick and returns topics to the
       { kind: "open", title: "Orchard report", note: "Waiting for Casey.", refs: [ref, "m_900001"] },
     ] }));
     expect((await gateway.send("local", "Print the packing list.", { clientSendId: "packing" })).status).toBe(202);
-    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
     expect(complete.mock.calls[0]?.[0].prompt).toContain("The packing list is ready.");
 
     gateway.script({ tool: "topics_get", id: "read-topics" }, "I remember the report.");
@@ -245,7 +247,7 @@ it("remembers public messages on the first keeper tick and returns topics to the
     });
     expect((await gateway.send("local", "Casey picked a date.", { clientSendId: "date" })).status).toBe(202);
     const updated: FeedWindow = await (await gateway.request("local", feed)).json();
-    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(3));
     expect((await gateway.send("local", "What changed?", { clientSendId: "changed" })).status).toBe(202);
     expect(toolValue(gateway, "new-topics")).toMatchObject({
       topics: [
@@ -356,7 +358,7 @@ it("commits topics from a fenced keeper reply", async () => {
     gateway.script("Seal noted.", "Inspection noted.", { tool: "topics_get", id: "fenced-topics" }, "These are the topics.");
     expect((await gateway.send("local", "Note the kite seal.", { clientSendId: "kite" })).status).toBe(202);
     expect((await gateway.send("local", "Note the lantern inspection.", { clientSendId: "lantern" })).status).toBe(202);
-    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
     expect((await gateway.send("local", "What do you remember?", { clientSendId: "remember" })).status).toBe(202);
     expect(toolValue(gateway, "fenced-topics")).toMatchObject({ topics: [
       { title: "Lantern inspection" }, { title: "Mosaic inventory" },
@@ -501,7 +503,7 @@ it("asks for JSON only and retries a keeper reply that holds no JSON", async () 
     const { messages }: { messages: { role: string; text: string }[] } = JSON.parse(complete.mock.calls[1]![0].prompt);
     expect(messages.filter(({ role }) => role === "user").map(({ text }) => text)).toEqual(["File clipping 0", "File clipping 1"]);
     const { system } = complete.mock.calls[0]![0];
-    expect(system).toContain('Input JSON: "topics" and "plan" are stored memory; "messages" and "toolResults" are new excerpts, possibly clipped.');
+    expect(system).toContain('Input JSON: "now" is the current time (ISO); "topics" and "plan" are stored memory (a topic may carry its "updatedAt" date); "messages" and "toolResults" are new excerpts, possibly clipped.');
     expect(system).toContain('Return only a JSON object with "topics" and "drift" arrays');
     expect(system).toContain("No prose or Markdown");
     expect(system).not.toContain("## Activity labels");
@@ -519,6 +521,7 @@ it("sends the handoff guidance and stores a requested check-back while dropping 
   const handoff = "I handed the lantern inspection and roof survey to the field crew. Packing went to the shipping crew; check back with me here tomorrow about packing.";
   const complete = vi.spyOn(MaintenanceCompletion, "complete")
     .mockResolvedValueOnce('{"topics":[{"kind":"open","title":"Lantern inspection","note":"The inspection is pending."}]}')
+    .mockResolvedValueOnce('{"topics":[]}')
     .mockResolvedValueOnce(JSON.stringify({ topics: [
       { id: "t_1", dropped: true, note: "Handed off." },
       { kind: "open", title: "Packing check-back", note: "The user asked to check back here tomorrow." },
@@ -530,7 +533,7 @@ it("sends the handoff guidance and stores a requested check-back while dropping 
     expect((await gateway.send("local", handoff, { clientSendId: "handoff" })).status).toBe(202);
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"], ["committed"]]));
 
-    const { system, prompt } = complete.mock.calls[1]![0];
+    const { system, prompt } = complete.mock.calls[2]![0];
     expect(system).toContain("Do not mirror trackers, PRs, background jobs, subagents, or lanes.");
     expect(system).toContain('unless the user explicitly asked to follow up here, set "dropped": true for stored loops and omit new ones.');
     expect(JSON.parse(prompt)).toMatchObject({
@@ -601,6 +604,7 @@ it("keeps agent drops and resolutions when a pending keeper reply edits the same
       { kind: "open", title: "Old order", note: "Waiting for a cancellation." },
       { kind: "open", title: "Delivery gate", note: "A gate needs choosing." },
     ] }))
+    .mockResolvedValueOnce('{"topics":[]}')
     .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
   const send = (text: string, id: string) => gateway.send("local", text, { clientSendId: id });
   try {
@@ -612,7 +616,7 @@ it("keeps agent drops and resolutions when a pending keeper reply edits the same
     expect((await send("Track the order and gate.", "track")).status).toBe(202);
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"]]));
     expect((await send("Check the inventory.", "check")).status).toBe(202);
-    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(3));
     expect((await send("Drop the order and choose the south gate.", "edit")).status).toBe(202);
     expect(toolValue(gateway, "drop-order")).toEqual({ id: "t_1", action: "drop" });
     expect(toolValue(gateway, "resolve-gate")).toEqual({ id: "t_2", action: "resolve" });
@@ -789,7 +793,7 @@ it("skips a refused keeper batch and commits the next one", async () => {
       agentId: "pilot", failureKind: "refusal", skippedMessages: 2, stopReason: "error", elapsedMs: expect.any(Number),
     });
     expect((await gateway.send("local", "The lantern inspection is pending.", { clientSendId: "lantern" })).status).toBe(202);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalledTimes(3));
     // The refused batch is not sent again.
     expect(JSON.parse(prompts[1]!).messages).toMatchObject([
       { role: "user", text: "The lantern inspection is pending." }, { role: "assistant", text: "Inspection noted." },
@@ -814,7 +818,8 @@ it("catches up in order when maintenance recovers with a limited input budget", 
   const previousNote = "Orchard season detail. ".repeat(24).trim();
   const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt, system, maxTokens }) => {
     if (offline || Buffer.byteLength(prompt) + Buffer.byteLength(system) + maxTokens > 8_000) return null;
-    const { messages }: { messages: Array<{ id: string; role: string; text: string }> } = JSON.parse(prompt);
+    const { messages }: { messages?: Array<{ id: string; role: string; text: string }> } = JSON.parse(prompt);
+    if (!messages) return '{"topics":[]}';
     processed.push(...messages.filter(({ role }) => role === "user").map(({ text }) => text.split("\n")[0]!));
     if (messages.some(({ text }) => text === "Start the orchard log.")) {
       return JSON.stringify({ topics: Array.from({ length: 24 }, (_, index) => ({
@@ -839,7 +844,7 @@ it("catches up in order when maintenance recovers with a limited input budget", 
       "Check the inventory.", "Label the crates.", "Send the invoice.", "The pears ship Friday.",
     ].entries()) {
       await send("outage-" + index, text + "\n" + "Orchard detail. ".repeat(260));
-      await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(index + 2));
+      await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(index + 3));
     }
     offline = false;
     await send("restore", "Publish the orchard log.");
@@ -884,7 +889,7 @@ it("keeps Alice's plan and topics out of Bob's tools and post-cut summary", asyn
 
     expect((await gateway.send("alice", "Set my plan.", { clientSendId: "alice-plan" })).status).toBe(202);
     expect((await gateway.send("alice", "Wait for my handoff.", { clientSendId: "alice-handoff" })).status).toBe(202);
-    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
     expect((await gateway.send("bob", "What are my topics and plan?", { clientSendId: "bob-memory" })).status).toBe(202);
     expect(toolValue(gateway, "bob-topics")).toEqual({ topics: [] });
     expect(toolValue(gateway, "bob-plan")).toEqual({ plan: { goals: [], nextSteps: [], updatedAt: null }, drift: [] });
@@ -1039,6 +1044,7 @@ it("serves each account's own memory with public references, plan, and context g
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }) => {
     const { messages } = JSON.parse(prompt);
+    if (!messages) return '{"topics":[]}';
     return JSON.stringify({ topics: messages.some(({ text }: { text: string }) => text === "Reserve the cedar rack.") ? [
       { kind: "open", title: "Cedar rack", note: "Wait for the delivery.", refs: [messages[0].id, "m_900001"] },
     ] : [] });
@@ -1086,7 +1092,7 @@ it("serves each account's own memory with public references, plan, and context g
     })).status).toBe(202);
     expect((await post("/api/agents/pilot/threads/" + thread.id + "/close", { generation: thread.generation })).status).toBe(200);
     expect((await get("alice")).topics).toContainEqual(expect.objectContaining({
-      id: "th_" + thread.id, kind: "digest", threadId: thread.id, refs: [], updatedAt: null,
+      id: "th_" + thread.id, kind: "digest", threadId: thread.id, refs: [], updatedAt: expect.any(Number),
     }));
     expect((await get("bob")).topics).toEqual([]);
     const digest = (await get("alice")).topics.find(({ kind }) => kind === "digest")!;
@@ -1141,6 +1147,7 @@ it("keeper batch line: logs net topic changes and the entry range per committed 
   const { gateway, onBatch, complete, log, turn } = await setup();
   complete
     .mockResolvedValueOnce(JSON.stringify({ topics: [{ kind: "open", title: "Loop " + canary, note: "Note " + canary }] }))
+    .mockResolvedValueOnce('{"topics":[]}')
     .mockResolvedValueOnce(JSON.stringify({ topics: [
       { id: "t_1", resolved: true, note: "Closed " + canary },
       { kind: "open", title: "Second", note: "More" },
@@ -1192,7 +1199,7 @@ it("keeper batch line: logs the clip width and dropped topic count when memory i
     await turn("Another turn.");
     await vi.waitFor(() => expect(batchLines(log)).toHaveLength(2));
     const second = parsed(log)[1];
-    expect(second).toMatchObject({ clipWidth: 8, topicsDropped: 7 });
+    expect(second).toMatchObject({ clipWidth: 8, topicsDropped: 14 });
   } finally {
     await gateway.close();
   }
@@ -1263,3 +1270,460 @@ it("keeper batch line: a refused batch and the next batch of one tick do not ove
     await gateway.close();
   }
 }, 30_000);
+
+async function storedMemoryDoc(gateway: Gateway, key = "user:local") {
+  const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+  try {
+    return await session.snapshot(MemoryDoc, key, BACKGROUND_CONTEXT);
+  } finally {
+    await session.close(BACKGROUND_CONTEXT);
+  }
+}
+
+const gatewayMemory = async (gateway: Gateway, user: "alice" | "bob" | "local" = "local") =>
+  (await gateway.request(user, memoryRoute)).json();
+
+function lanternCompletion(prompts: string[]) {
+  return async ({ prompt }: { prompt: string }) => {
+    prompts.push(prompt);
+    const parsed = JSON.parse(prompt);
+    if (!parsed.messages) return '{"topics":[],"drift":[]}';
+    const texts = parsed.messages.map((message: { text: string }) => message.text).join("\n");
+    if (texts.includes("Track the lantern")) {
+      return parsed.topics?.length
+        ? '{"topics":[{"id":"t_1","note":"Edited after lookback.","refs":[]}],"drift":[]}'
+        : '{"topics":[{"kind":"open","title":"Lantern inspection","note":"Pending.","refs":[]}]}';
+    }
+    return '{"topics":[],"drift":[]}';
+  };
+}
+
+it("manual keeper run: dry lookback proposes without saving and live applies the same change", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { turns: 1 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const prompts: string[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(lanternCompletion(prompts));
+  try {
+    gateway.script("Lantern noted.");
+    expect((await gateway.send("local", "Track the lantern inspection.", { clientSendId: "track" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({
+      topics: [{ id: "t_1", title: "Lantern inspection", note: "Pending." }],
+    }));
+    const before = await storedMemoryDoc(gateway);
+    expect(before?.through).not.toBeNull();
+
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-dry", args: { dryRun: true, lookbackHours: 24 } }, "Dry run done.");
+    expect((await gateway.send("local", "Dry run please.", { clientSendId: "dry" })).status).toBe(202);
+    const dry = toolValue(gateway, "keeper-dry") as { status: string; dryRun: boolean; changes: unknown; batches: Record<string, unknown>[] };
+    expect(dry).toMatchObject({
+      status: "ok", dryRun: true, model: expect.any(String),
+      changes: { added: [], edited: [{ id: "t_1", kind: "open", title: "Lantern inspection", note: "Edited after lookback." }] },
+    });
+    expect(dry.batches[0]).toMatchObject({ outcome: "committed", teamOutcomes: 0, memoryBytes: expect.any(Number), transcriptBytes: expect.any(Number) });
+    expect((dry.batches[0]?.transcriptBytes as number)).toBeGreaterThan(0);
+    expect(await gatewayMemory(gateway)).toMatchObject({ topics: [{ id: "t_1", note: "Pending." }] });
+    const afterDry = await storedMemoryDoc(gateway);
+    expect(afterDry?.topics).toEqual(before?.topics);
+    expect(afterDry?.teamDigestsThrough).toBe(before?.teamDigestsThrough);
+
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-live", args: { dryRun: false, lookbackHours: 24 } }, "Live run done.");
+    expect((await gateway.send("local", "Live run please.", { clientSendId: "live" })).status).toBe(202);
+    const live = toolValue(gateway, "keeper-live") as { status: string; dryRun: boolean; changes: unknown };
+    expect(live).toMatchObject({ status: "ok", dryRun: false, changes: dry.changes });
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({
+      topics: [{ id: "t_1", note: "Edited after lookback." }],
+    }));
+    const after = await storedMemoryDoc(gateway);
+    expect(Number(after?.through)).toBeGreaterThanOrEqual(Number(before?.through));
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("manual keeper run: lookback replays processed turns after a gateway restart", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { turns: 1 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const prompts: string[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(lanternCompletion(prompts));
+  try {
+    gateway.script("Lantern noted.", "Second note noted.");
+    expect((await gateway.send("local", "Track the lantern inspection.", { clientSendId: "track" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({ topics: [{ id: "t_1" }] }));
+    expect((await gateway.send("local", "Second lantern note.", { clientSendId: "second" })).status).toBe(202);
+    await vi.waitFor(async () => expect(complete.mock.calls.length).toBeGreaterThanOrEqual(2));
+    const before = await storedMemoryDoc(gateway);
+    await gateway.restart();
+
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-restart-dry", args: { dryRun: true, lookbackHours: 24 } }, "Dry run done.");
+    expect((await gateway.send("local", "Dry run after restart.", { clientSendId: "dry-restart" })).status).toBe(202);
+    const dry = toolValue(gateway, "keeper-restart-dry") as { status: string; batches: unknown[]; changes: { edited: unknown[] } };
+    expect(dry.status).toBe("ok");
+    expect(dry.batches.length).toBeGreaterThanOrEqual(1);
+    expect(dry.changes.edited).toEqual([{ id: "t_1", kind: "open", title: "Lantern inspection", note: "Edited after lookback." }]);
+    expect(prompts.some((prompt) => prompt.includes("Track the lantern"))).toBe(true);
+
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-restart-live", args: { dryRun: false, lookbackHours: 24 } }, "Live run done.");
+    expect((await gateway.send("local", "Live run after restart.", { clientSendId: "live-restart" })).status).toBe(202);
+    const live = toolValue(gateway, "keeper-restart-live") as { status: string };
+    expect(live.status).toBe("ok");
+    const after = await storedMemoryDoc(gateway);
+    expect(Number(after?.through)).toBeGreaterThanOrEqual(Number(before?.through));
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("manual keeper run: a live lookback on a fresh audience does not skip pre-window turns", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { turns: 99, idleMs: 60_000 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const prompts: string[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    prompts.push(prompt);
+    const parsed = JSON.parse(prompt);
+    if (!parsed.messages) return '{"topics":[],"drift":[]}';
+    const texts = parsed.messages.map((message: { text: string }) => message.text).join("\n");
+    return texts.includes("First turn topic") && !parsed.topics?.length
+      ? '{"topics":[{"kind":"open","title":"First loop","note":"From the first turn."}],"drift":[]}'
+      : '{"topics":[],"drift":[]}';
+  });
+  try {
+    gateway.script("First noted.");
+    expect((await gateway.send("local", "First turn topic please.", { clientSendId: "first-turn" })).status).toBe(202);
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    gateway.script("Second noted.");
+    expect((await gateway.send("local", "Second turn note.", { clientSendId: "second-turn" })).status).toBe(202);
+    expect((await storedMemoryDoc(gateway))?.through ?? null).toBeNull();
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-fresh", args: { dryRun: false, lookbackHours: 0.0005 } }, "Fresh run done.");
+    expect((await gateway.send("local", "Run the fresh keeper.", { clientSendId: "fresh" })).status).toBe(202);
+    const report = toolValue(gateway, "keeper-fresh") as { status: string; changes: { added: unknown[] } };
+    expect(report.status).toBe("ok");
+    expect(prompts.some((prompt) => prompt.includes("First turn topic"))).toBe(true);
+    expect(report.changes.added).toEqual([{ id: "t_1", kind: "open", title: "First loop", note: "From the first turn." }]);
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("manual keeper run: a live lookback still processes a pending source entry", async () => {
+  let channels!: ExtensionContext;
+  const gateway = await startDurableTestGateway({
+    keeper: { turns: 99, idleMs: 60_000 }, startChannels: (ctx) => { channels = ctx; },
+  });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const prompts: string[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    prompts.push(prompt);
+    const parsed = JSON.parse(prompt);
+    if (!parsed.messages) return '{"topics":[],"drift":[]}';
+    const texts = parsed.messages.map((message: { text: string }) => message.text).join("\n");
+    if (!texts.includes("Track the lantern") && !texts.includes("pear crates")) return '{"topics":[],"drift":[]}';
+    return parsed.topics?.length
+      ? '{"topics":[{"id":"t_1","note":"Edited after lookback.","refs":[]}],"drift":[]}'
+      : '{"topics":[{"kind":"open","title":"Lantern inspection","note":"Pending.","refs":[]}]}';
+  });
+  try {
+    gateway.script("Lantern noted.");
+    expect((await gateway.send("local", "Track the lantern inspection.", { clientSendId: "track" })).status).toBe(202);
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-seed", args: { dryRun: false } }, "Seed run done.");
+    expect((await gateway.send("local", "Seed the keeper now.", { clientSendId: "seed" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({
+      topics: [{ id: "t_1", title: "Lantern inspection", note: "Pending." }],
+    }));
+    const seeded = await storedMemoryDoc(gateway);
+    expect(seeded?.through).not.toBeNull();
+
+    gateway.script("» Counting pear crates\nThree pear crates are ready.");
+    const tick = await channels.runJobTick!({
+      agentId: "pilot", owner: "local", jobId: "orchard", jobName: "Orchard inventory",
+      tickTime: 1_790_000_000_000, prompt: "Count the pear crates.", signal: new AbortController().signal,
+    });
+    expect(tick).toMatchObject({ status: "done" });
+    const before = await storedMemoryDoc(gateway);
+    const sourceEntry = Object.entries(before?.sources ?? {}).find(([, source]) => source.through == null || source.through < source.last);
+    expect(sourceEntry).toBeDefined();
+    const sourceId = Number(sourceEntry![0]);
+    const sourceLast = sourceEntry![1].last;
+
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-lookback-source", args: { dryRun: false, lookbackHours: 24 } }, "Live lookback done.");
+    expect((await gateway.send("local", "Run the live lookback.", { clientSendId: "lookback-source" })).status).toBe(202);
+    const report = toolValue(gateway, "keeper-lookback-source") as {
+      status: string; changes: { edited: unknown[] };
+      batches: { sources: { id: number; through: number }[] }[];
+    };
+    expect(report.status).toBe("ok");
+    expect(report.batches.flatMap((batch) => batch.sources)).toContainEqual(
+      expect.objectContaining({ id: sourceId, through: sourceLast }),
+    );
+    expect(report.changes.edited).toEqual([{ id: "t_1", kind: "open", title: "Lantern inspection", note: "Edited after lookback." }]);
+    const after = await storedMemoryDoc(gateway);
+    expect(after?.sources?.[sourceId]?.through).toBe(sourceLast);
+    expect(Number(after?.through)).toBeGreaterThanOrEqual(Number(before?.through));
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({
+      topics: [{ id: "t_1", note: "Edited after lookback." }],
+    }));
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("manual keeper run: a run inside a turn does not read that turn and empty runs report no_work", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { turns: 1 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const prompts: string[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    prompts.push(prompt);
+    return '{"topics":[],"drift":[]}';
+  });
+  try {
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-empty", args: {} }, "Nothing to run.");
+    expect((await gateway.send("local", "Run the keeper.", { clientSendId: "empty" })).status).toBe(202);
+    expect(toolValue(gateway, "keeper-empty")).toMatchObject({ status: "no_work", dryRun: true, batches: [], changes: { added: [], resolved: [], dropped: [], edited: [] } });
+
+    gateway.script("Lantern noted.");
+    expect((await gateway.send("local", "Track the lantern.", { clientSendId: "track" })).status).toBe(202);
+    await vi.waitFor(() => expect(prompts.some((prompt) => prompt.includes("Track the lantern."))).toBe(true));
+
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-inside", args: { dryRun: false } }, "Inside run done.");
+    expect((await gateway.send("local", "Run inside turn.", { clientSendId: "inside" })).status).toBe(202);
+    expect(toolValue(gateway, "keeper-inside")).toMatchObject({ status: "no_work", dryRun: false, batches: [] });
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("manual keeper run: a live run while a tick is running reports busy", async () => {
+  const onBatch = vi.fn();
+  const gateway = await startDurableTestGateway({ keeper: { turns: 1, onBatch } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  let release!: (reply: string) => void;
+  const pending = new Promise<string>((resolve) => { release = resolve; });
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}')
+    .mockImplementationOnce(() => pending);
+  try {
+    gateway.script("Lantern noted.");
+    expect((await gateway.send("local", "Track the lantern.", { clientSendId: "track" })).status).toBe(202);
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-busy", args: { dryRun: false } }, "Busy run done.");
+    expect((await gateway.send("local", "Run the keeper now.", { clientSendId: "busy" })).status).toBe(202);
+    expect(toolValue(gateway, "keeper-busy")).toMatchObject({ status: "busy", dryRun: false });
+    release('{"topics":[{"kind":"open","title":"Lantern inspection","note":"Pending."}],"drift":[]}');
+    await vi.waitFor(() => expect(onBatch).toHaveBeenCalledWith("committed"));
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({ topics: [{ id: "t_1" }] }));
+  } finally {
+    release('{"topics":[]}');
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("manual keeper run: a live run cancels an armed tick timer and the automatic tick still runs after", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { idleMs: 1_500, turns: 99 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const prompts: string[] = [];
+  let active = 0;
+  let maxActive = 0;
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    active++;
+    maxActive = Math.max(maxActive, active);
+    try {
+      prompts.push(prompt);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      const parsed = JSON.parse(prompt);
+      if (parsed.messages && parsed.messages.some((message: { text: string }) => message.text.includes("Track the lantern")) && !parsed.topics?.length) {
+        return '{"topics":[{"kind":"open","title":"Lantern inspection","note":"Pending."}],"drift":[]}';
+      }
+      return '{"topics":[],"drift":[]}';
+    } finally {
+      active--;
+    }
+  });
+  try {
+    gateway.script("Lantern noted.");
+    expect((await gateway.send("local", "Track the lantern.", { clientSendId: "track" })).status).toBe(202);
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-timer", args: { dryRun: false } }, "Live run done.");
+    expect((await gateway.send("local", "Run the keeper live.", { clientSendId: "timer" })).status).toBe(202);
+    const report = toolValue(gateway, "keeper-timer") as { status: string; changes: { added: unknown[] } };
+    expect(report.status).toBe("ok");
+    expect(report.changes.added).toEqual([{ id: "t_1", kind: "open", title: "Lantern inspection", note: "Pending." }]);
+    await vi.waitFor(() => expect(prompts.some((prompt) => prompt.includes("Run the keeper live."))).toBe(true), { timeout: 8_000 });
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({ topics: [{ id: "t_1" }] }));
+    expect(maxActive).toBe(1);
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("hygiene: drops settled, status-only and aged loops, keeps commitments, and gates for 24 hours", async () => {
+  let nowMs = Date.parse("2026-12-01T12:00:00.000Z");
+  // Automatic ticks stay out (long idle, high turn threshold). Manual runs drive every pass.
+  const gateway = await startDurableTestGateway({ keeper: { turns: 99, idleMs: 60_000 }, now: () => nowMs });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  let hygieneArmed = false;
+  const hygienePrompts: string[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    const parsed = JSON.parse(prompt);
+    if (!parsed.messages) {
+      hygienePrompts.push(prompt);
+      if (!hygieneArmed) return '{"topics":[],"drift":[]}';
+      return JSON.stringify({ topics: [
+        { id: "t_1", dropped: true, note: "Settled by the decision." },
+        { id: "t_2", dropped: true, note: "Status fact." },
+        { id: "t_3", dropped: true, note: "Aged offer." },
+        { id: "t_5", dropped: true, note: "Drop the decision." },
+        { id: "t_4", resolved: true, note: "Resolve the commitment." },
+      ], drift: [] });
+    }
+    if (parsed.messages.some((message: { text: string }) => message.text.includes("Seed the loops")) && !parsed.topics?.length) {
+      return JSON.stringify({ topics: [
+        { kind: "open", title: "Settled loop", note: "The fix is still tracked here." },
+        { kind: "open", title: "Status fact", note: "The crew is on site today." },
+        { kind: "open", title: "Aged offer", note: "Want me to shape a bet?" },
+        { kind: "open", title: "Real commitment", note: "Send the report when ready." },
+        { kind: "decision", title: "Fix merged", note: "The fix merged." },
+      ], drift: [] });
+    }
+    return '{"topics":[],"drift":[]}';
+  });
+  try {
+    gateway.script("Loops noted.");
+    expect((await gateway.send("local", "Seed the loops.", { clientSendId: "seed" })).status).toBe(202);
+    gateway.script({ tool: "memory_keeper_run", id: "seed-live", args: { dryRun: false } }, "Seed run done.");
+    expect((await gateway.send("local", "Run the keeper live.", { clientSendId: "seed-live" })).status).toBe(202);
+    const seeded = toolValue(gateway, "seed-live") as { status: string; changes: { added: { id: string }[] } };
+    expect(seeded.status).toBe("ok");
+    expect(seeded.changes.added.map(({ id }) => id)).toEqual(["t_1", "t_2", "t_3", "t_4", "t_5"]);
+    expect(await gatewayMemory(gateway)).toMatchObject({
+      topics: expect.arrayContaining([
+        expect.objectContaining({ id: "t_4", kind: "open", title: "Real commitment" }),
+        expect.objectContaining({ id: "t_5", kind: "decision", title: "Fix merged" }),
+      ]),
+    });
+    expect((await storedMemoryDoc(gateway))?.hygieneAt).toBe(Date.parse("2026-12-01T12:00:00.000Z"));
+
+    nowMs += 15 * 24 * 3_600_000;
+    hygieneArmed = true;
+    const hygieneBeforeDry = hygienePrompts.length;
+    gateway.script({ tool: "memory_keeper_run", id: "hygiene-dry", args: { dryRun: true, hygiene: true } }, "Dry hygiene done.");
+    expect((await gateway.send("local", "Dry hygiene please.", { clientSendId: "hygiene-dry" })).status).toBe(202);
+    const dry = toolValue(gateway, "hygiene-dry") as { status: string; hygiene: { outcome: string }; changes: { dropped: { id: string }[] } };
+    expect(dry.status).toBe("ok");
+    expect(dry.hygiene).toEqual({ outcome: "committed" });
+    expect(dry.changes.dropped.map(({ id }) => id)).toEqual(["t_1", "t_2", "t_3"]);
+    const dryPrompt = hygienePrompts.slice(hygieneBeforeDry).find((prompt) => prompt.includes("2026-12-16"))!;
+    expect(JSON.parse(dryPrompt).now).toBe("2026-12-16T12:00:00.000Z");
+    expect(JSON.parse(dryPrompt).topics).toContainEqual(expect.objectContaining({ id: "t_3", updatedAt: "2026-12-01" }));
+    expect(await gatewayMemory(gateway)).toMatchObject({ topics: expect.arrayContaining([expect.objectContaining({ id: "t_1" }), expect.objectContaining({ id: "t_5" })]) });
+
+    gateway.script({ tool: "memory_keeper_run", id: "hygiene-live", args: { dryRun: false, hygiene: true } }, "Live hygiene done.");
+    expect((await gateway.send("local", "Live hygiene please.", { clientSendId: "hygiene-live" })).status).toBe(202);
+    const live = toolValue(gateway, "hygiene-live") as { changes: { dropped: { id: string }[] } };
+    expect(live.changes.dropped.map(({ id }) => id)).toEqual(["t_1", "t_2", "t_3"]);
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway)).toMatchObject({
+      topics: [{ id: "t_4", kind: "open", title: "Real commitment" }, { id: "t_5", kind: "decision", title: "Fix merged" }],
+    }));
+    expect((await storedMemoryDoc(gateway))?.hygieneAt).toBe(nowMs);
+
+    const hygieneBeforeGated = hygienePrompts.length;
+    gateway.script({ tool: "memory_keeper_run", id: "hygiene-gated", args: { dryRun: true } }, "Gated run done.");
+    expect((await gateway.send("local", "Gated hygiene please.", { clientSendId: "hygiene-gated" })).status).toBe(202);
+    const gated = toolValue(gateway, "hygiene-gated") as { hygiene?: { outcome: string } };
+    expect(gated.hygiene).toBeUndefined();
+    expect(hygienePrompts.length).toBe(hygieneBeforeGated);
+
+    nowMs += 25 * 3_600_000;
+    gateway.script({ tool: "memory_keeper_run", id: "hygiene-due", args: { dryRun: true } }, "Due hygiene done.");
+    expect((await gateway.send("local", "Due hygiene please.", { clientSendId: "hygiene-due" })).status).toBe(202);
+    const due = toolValue(gateway, "hygiene-due") as { status: string; hygiene: { outcome: string }; changes: { dropped: unknown[] } };
+    expect(due.status).toBe("ok");
+    expect(due.hygiene).toEqual({ outcome: "committed" });
+    expect(due.changes.dropped).toEqual([]);
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("legacy memory docs load unchanged and the memory API falls back to stored timestamps", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { turns: 1 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  try {
+    gateway.script("Main seeded.");
+    expect((await gateway.send("local", "Seed the main.", { clientSendId: "seed-main" })).status).toBe(202);
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    await gateway.restart(undefined, async () => {
+      const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+      try {
+        await session.commit(async (tx) => {
+          const doc = await tx.doc(MemoryDoc, "user:local", null);
+          doc.topics = [
+            { id: "t_1", kind: "open", title: "Legacy loop", note: "Seeded without timestamps.", refs: [] },
+            { id: "t_2", kind: "open", title: "Stamped loop", note: "Seeded with a stored date.", refs: [], createdAt: 111, updatedAt: 222 },
+          ];
+        }, BACKGROUND_CONTEXT);
+      } finally {
+        await session.close(BACKGROUND_CONTEXT);
+      }
+    });
+    const seeded = await gatewayMemory(gateway) as { topics: Record<string, unknown>[] };
+    expect(seeded.topics).toContainEqual(expect.objectContaining({ id: "t_1", updatedAt: null }));
+    expect(seeded.topics).toContainEqual(expect.objectContaining({ id: "t_2", updatedAt: 222 }));
+    for (const topic of seeded.topics) expect(topic).not.toHaveProperty("createdAt");
+
+    complete.mockResolvedValueOnce('{"topics":[{"id":"t_1","note":"Now stamped.","refs":[]}],"drift":[]}');
+    gateway.script("Loop updated.");
+    expect((await gateway.send("local", "Update the legacy loop.", { clientSendId: "update-legacy" })).status).toBe(202);
+    await vi.waitFor(async () => {
+      const memory = await gatewayMemory(gateway) as { topics: { id: string; updatedAt: number | null }[] };
+      expect(memory.topics.find(({ id }) => id === "t_1")?.updatedAt).toEqual(expect.any(Number));
+    });
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("manual keeper run: Alice's run never reads or changes Bob's memory", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, keeper: { turns: 1 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    const parsed = JSON.parse(prompt);
+    if (!parsed.messages) return '{"topics":[],"drift":[]}';
+    const texts = parsed.messages.map((message: { text: string }) => message.text).join("\n");
+    if (texts.includes("Alice lantern")) {
+      return parsed.topics?.length
+        ? '{"topics":[{"kind":"open","title":"Alice peek","note":"Seen only by Alice.","refs":[]}],"drift":[]}'
+        : '{"topics":[{"kind":"open","title":"Alice loop","note":"Alice only.","refs":[]}]}';
+    }
+    if (texts.includes("Bob lantern")) {
+      return '{"topics":[{"kind":"open","title":"Bob loop","note":"Bob only.","refs":[]}]}';
+    }
+    return '{"topics":[],"drift":[]}';
+  });
+  try {
+    gateway.script("Alice noted.");
+    expect((await gateway.send("alice", "Alice lantern please.", { clientSendId: "alice-track" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway, "alice")).toMatchObject({ topics: [{ title: "Alice loop" }] }));
+    gateway.script("Bob noted.");
+    expect((await gateway.send("bob", "Bob lantern please.", { clientSendId: "bob-track" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await gatewayMemory(gateway, "bob")).toMatchObject({ topics: [{ title: "Bob loop" }] }));
+
+    gateway.script({ tool: "memory_keeper_run", id: "keeper-alice", args: { dryRun: true, lookbackHours: 24 } }, "Alice dry run done.");
+    expect((await gateway.send("alice", "Alice dry run please.", { clientSendId: "alice-dry" })).status).toBe(202);
+    const report = toolValue(gateway, "keeper-alice") as { status: string; changes: { added: { title: string }[] } };
+    expect(report.status).toBe("ok");
+    expect(report.changes.added).toEqual([{ id: "t_2", kind: "open", title: "Alice peek", note: "Seen only by Alice." }]);
+    expect(JSON.stringify(report)).not.toContain("Bob loop");
+    expect(await gatewayMemory(gateway, "alice")).toMatchObject({ topics: [{ title: "Alice loop" }] });
+    expect(await gatewayMemory(gateway, "bob")).toMatchObject({ topics: [{ title: "Bob loop" }] });
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);

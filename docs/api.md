@@ -556,7 +556,9 @@ ineligible agents return 404. An empty memory returns 200 with empty lists.
   `title`, `note`, `refs`, and `updatedAt`. Resolvable references contain
   `id`, `role`, `sender` when present, `timestamp`, and a clipped `text` quote
   from the caller's public Main feed. The newest resolved reference supplies
-  `updatedAt`, or `null` when none resolve. A thread digest also has `threadId`.
+  `updatedAt`. When no reference resolves, the stored topic timestamp
+  supplies it, or `null` when the topic has none. A thread digest also has
+  `threadId`.
 - `plan` contains `goals`, `nextSteps`, and `updatedAt`.
 - `gauge` contains `inputTokens` from the active context since the latest
   seam and `ceilingTokens` from the Main model's compaction ceiling, or

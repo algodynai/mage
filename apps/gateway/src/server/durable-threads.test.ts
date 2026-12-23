@@ -944,6 +944,7 @@ it("updates memory on thread close and reads only new messages when the thread c
     .mockImplementationOnce(async ({ prompt }) => JSON.stringify({ topics: [
       { kind: "open", title: "Report timing", note: "Awaiting a date.", refs: [JSON.parse(prompt).messages[0].id] },
     ] }))
+    .mockResolvedValueOnce('{"topics":[]}')
     .mockImplementationOnce(async ({ prompt }) => JSON.stringify({ topics: [
       { id: "t_1", note: "Publish on Friday.", resolved: true, refs: JSON.parse(prompt).messages.map(({ id }: { id: string }) => id) },
     ] }))
@@ -958,7 +959,7 @@ it("updates memory on thread close and reads only new messages when the thread c
     await idle(gateway, thread.id);
     await close(gateway, thread);
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"], ["committed"]]));
-    const first = JSON.parse(complete.mock.calls[1]![0].prompt);
+    const first = JSON.parse(complete.mock.calls[2]![0].prompt);
     expect(first.messages).toMatchObject([
       { role: "user", text: "Pick the publication date.", source: expect.any(Number), sourceName: "Report thread" },
       { role: "assistant", text: "Publish on Friday.", source: expect.any(Number), sourceName: "Report thread" },
@@ -974,7 +975,7 @@ it("updates memory on thread close and reads only new messages when the thread c
     await idle(gateway, thread.id);
     await close(gateway, reopened);
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"], ["committed"], ["committed"]]));
-    const second = JSON.parse(complete.mock.calls[2]![0].prompt);
+    const second = JSON.parse(complete.mock.calls[3]![0].prompt);
     expect(second.messages).toMatchObject([
       { text: "Confirm Friday is still possible.", source: first.messages[0].source },
       { text: "Friday remains the plan.", source: first.messages[0].source },
@@ -988,7 +989,7 @@ it("updates memory on thread close and reads only new messages when the thread c
 it("retries a qualified thread's trailing message after a partial commit and restart", async () => {
   const onBatch = vi.fn();
   const gateway = await startDurableTestGateway({
-    fauxLimits: { contextWindow: 2_500, maxTokens: 300 }, keeper: { turns: 1, onBatch },
+    fauxLimits: { contextWindow: 2_800, maxTokens: 300 }, keeper: { turns: 1, onBatch },
   });
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete")

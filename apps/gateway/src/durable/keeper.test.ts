@@ -5,12 +5,17 @@ import type { DurableFeed } from "./feed.js";
 import { MemoryKeeper } from "./keeper.js";
 import { MaintenanceCompletion } from "../maintenance/completion.js";
 
+const configState = vi.hoisted(() => ({ maintenance: true, sdk: undefined as string | undefined }));
 vi.mock("../config/index.js", () => ({
-  loadConfig: () => ({ maintenance: { provider: "acme", model: "small" } }),
-  getAgent: () => undefined,
+  loadConfig: () => configState.maintenance ? { maintenance: { provider: "acme", model: "small" } } : {},
+  getAgent: () => configState.sdk ? { sdk: configState.sdk, model: { provider: "acme", model: "small" } } : undefined,
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  configState.maintenance = true;
+  configState.sdk = undefined;
+});
 
 it("keeper batch line: a room-readability failure after the batch is read logs one failed line with the attempted range", async () => {
   const memory = emptyMemory();
@@ -114,6 +119,8 @@ function teamDigestKeeper(key: string, memory: ReturnType<typeof emptyMemory>, r
 const openLoop = () => {
   const memory = emptyMemory();
   memory.topics = [{ id: "t1", kind: "open", title: "Nightly sync", note: "Waiting for it to finish.", refs: [] }];
+  // These tests cover team digests, not hygiene. A fresh hygieneAt keeps the daily pass out.
+  memory.hygieneAt = Date.now();
   return memory;
 };
 
@@ -155,6 +162,295 @@ it("team outcomes: a failed completion leaves the watermark unchanged", async ()
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(commits).toHaveLength(0);
     expect(memory.teamDigestsThrough).toBeUndefined();
+  } finally {
+    keeper.close();
+  }
+});
+
+const FIXED_NOW = Date.parse("2026-12-20T12:00:00.000Z");
+
+function promptKeeper(memory: ReturnType<typeof emptyMemory>) {
+  const commits: ReturnType<typeof emptyMemory>[] = [];
+  const harness = {
+    snapshot: async () => structuredClone(memory),
+    conversation: async () => ({}),
+    commit: async (fn: (tx: unknown) => Promise<void>) => {
+      const doc = structuredClone(memory);
+      await fn({ doc: async () => doc });
+      Object.assign(memory, doc);
+      commits.push(doc);
+    },
+  } as unknown as Harness;
+  const feed = {
+    async *memoryBatches() {
+      yield { through: 10, toolResults: [], messages: [
+        { id: "m_9", role: "user", text: "Anything new?" },
+        { id: "m_10", role: "assistant", text: "Still waiting." },
+      ] };
+    },
+  } as unknown as DurableFeed;
+  const keeper = new MemoryKeeper(harness, feed, { getModel: () => ({ contextWindow: 32_000, maxTokens: 4_000 }) } as never,
+    "pilot", { turns: 1, now: () => FIXED_NOW }, () => true);
+  keeper.noteTurn("user:u1", 1 as ConversationId, 10 as EntryId);
+  return { keeper, commits };
+}
+
+it("prompt: now and topic dates reach the model and offers are not open loops", async () => {
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const memory = emptyMemory();
+  memory.topics = [{ id: "t1", kind: "open", title: "Gate", note: "Waiting.", refs: [], createdAt: Date.parse("2026-11-01T00:00:00.000Z"), updatedAt: Date.parse("2026-12-01T00:00:00.000Z") }];
+  memory.hygieneAt = FIXED_NOW;
+  const { keeper, commits } = promptKeeper(memory);
+  try {
+    await vi.waitFor(() => expect(commits.length).toBeGreaterThan(0));
+    const call = complete.mock.calls[0]![0];
+    const prompt = JSON.parse(call.prompt);
+    expect(prompt.now).toBe("2026-12-20T12:00:00.000Z");
+    expect(prompt.topics).toEqual([{ id: "t1", kind: "open", title: "Gate", note: "Waiting.", refs: [], updatedAt: "2026-12-01" }]);
+    expect(call.system).toContain("unless the user accepts");
+  } finally {
+    keeper.close();
+  }
+});
+
+it("cursor clamp: a replayed batch never rewinds the stored main cursor", async () => {
+  vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const memory = emptyMemory();
+  memory.through = 8 as EntryId;
+  memory.hygieneAt = FIXED_NOW;
+  const harness = {
+    snapshot: async () => structuredClone(memory),
+    conversation: async () => ({}),
+    commit: async (fn: (tx: unknown) => Promise<void>) => {
+      const doc = structuredClone(memory);
+      doc.through = 12 as EntryId;
+      await fn({ doc: async () => doc });
+      Object.assign(memory, doc);
+    },
+  } as unknown as Harness;
+  const feed = {
+    async *memoryBatches() {
+      yield { through: 10, toolResults: [], messages: [
+        { id: "m_9", role: "user", text: "Anything new?" },
+        { id: "m_10", role: "assistant", text: "Still waiting." },
+      ] };
+    },
+  } as unknown as DurableFeed;
+  const keeper = new MemoryKeeper(harness, feed, { getModel: () => ({ contextWindow: 32_000, maxTokens: 4_000 }) } as never,
+    "pilot", { turns: 1, now: () => FIXED_NOW }, () => true);
+  keeper.noteTurn("user:u1", 1 as ConversationId, 10 as EntryId);
+  try {
+    await vi.waitFor(() => expect(memory.through).toBe(12 as EntryId));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(memory.through).toBe(12 as EntryId);
+  } finally {
+    keeper.close();
+  }
+});
+
+function manualKeeper(memory: ReturnType<typeof emptyMemory>, batches: unknown[][]) {
+  const commits: ReturnType<typeof emptyMemory>[] = [];
+  const harness = {
+    snapshot: async () => structuredClone(memory),
+    conversation: async () => ({}),
+    commit: async (fn: (tx: unknown) => Promise<void>) => {
+      const doc = structuredClone(memory);
+      await fn({ doc: async () => doc });
+      Object.assign(memory, doc);
+      commits.push(doc);
+    },
+  } as unknown as Harness;
+  const feed = {
+    async *memoryBatches() {
+      for (const messages of batches) yield { through: 10, toolResults: [], messages };
+    },
+  } as unknown as DurableFeed;
+  const keeper = new MemoryKeeper(harness, feed, { getModel: () => ({ contextWindow: 32_000, maxTokens: 4_000 }) } as never,
+    "pilot", { turns: 1, now: () => FIXED_NOW }, () => true);
+  return { keeper, commits, memory };
+}
+
+const turnMessages = (text: string) => [
+  { id: "m_9", role: "user", text },
+  { id: "m_10", role: "assistant", text: "Noted." },
+];
+
+it("dry run: proposed changes carry across batches and nothing is committed", async () => {
+  const first = turnMessages("x".repeat(9_000));
+  const second = turnMessages("y".repeat(9_000));
+  const complete = vi.spyOn(MaintenanceCompletion, "complete")
+    .mockResolvedValueOnce('{"topics":[{"kind":"open","title":"Gate","note":"Waiting."}],"drift":[]}')
+    .mockResolvedValueOnce('{"topics":[{"id":"t_1","note":"Still waiting."}],"drift":[]}')
+    .mockResolvedValueOnce('{"topics":[],"drift":[]}');
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const { keeper, commits, memory } = manualKeeper(emptyMemory(), [first, second]);
+  try {
+    const report = await keeper.runManual({
+      key: "user:u1", main: { id: 1 as ConversationId, last: 10 as EntryId }, pending: [], mode: "dry",
+    });
+    expect(report.status).toBe("ok");
+    expect(report.dryRun).toBe(true);
+    expect(report.batches).toHaveLength(2);
+    expect(report.changes.added).toEqual([{ id: "t_1", kind: "open", title: "Gate", note: "Still waiting." }]);
+    expect(commits).toHaveLength(0);
+    expect(memory.topics).toEqual([]);
+    expect(memory.through).toBeNull();
+    const secondPrompt = JSON.parse(complete.mock.calls[1]![0].prompt);
+    expect(secondPrompt.topics).toMatchObject([{ id: "t_1", title: "Gate", note: "Waiting." }]);
+  } finally {
+    keeper.close();
+  }
+});
+
+it("hygiene: only open-loop drops apply, decisions and new topics in the reply are ignored", async () => {
+  vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue(JSON.stringify({ topics: [
+    { id: "t1", dropped: true, note: "Settled by the decision." },
+    { id: "t2", dropped: true, note: "Drop the decision." },
+    { id: "t1", resolved: true, note: "Resolve instead." },
+    { kind: "open", title: "Sneaky", note: "New loop." },
+  ], drift: [{ note: "Drift." }] }));
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const memory = emptyMemory();
+  memory.topics = [
+    { id: "t1", kind: "open", title: "Old loop", note: "Settled later.", refs: [] },
+    { id: "t2", kind: "decision", title: "Fix merged", note: "The fix merged.", refs: [] },
+  ];
+  memory.hygieneAt = FIXED_NOW - 25 * 3_600_000;
+  const { keeper, memory: stored } = manualKeeper(memory, []);
+  try {
+    const report = await keeper.runManual({ key: "user:u1", pending: [], mode: "dry", hygieneForce: true });
+    expect(report.hygiene).toEqual({ outcome: "committed" });
+    expect(report.changes.dropped).toEqual([{ id: "t1", title: "Old loop" }]);
+    expect(report.changes.added).toEqual([]);
+    expect(stored.topics).toHaveLength(2);
+  } finally {
+    keeper.close();
+  }
+});
+
+it("hygiene: a live empty pass stamps hygieneAt and dates undated kept topics", async () => {
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const memory = emptyMemory();
+  memory.topics = [{ id: "t1", kind: "open", title: "Real loop", note: "Waiting on the user.", refs: [] }];
+  const { keeper, memory: stored } = manualKeeper(memory, []);
+  try {
+    const report = await keeper.runManual({ key: "user:u1", pending: [], mode: "live", hygieneForce: true });
+    expect(report.hygiene).toEqual({ outcome: "committed" });
+    expect(stored.hygieneAt).toBe(FIXED_NOW);
+    expect(stored.topics[0]).toMatchObject({ id: "t1", updatedAt: FIXED_NOW });
+    const prompt = JSON.parse(complete.mock.calls.at(-1)![0].prompt);
+    expect(prompt.now).toBe("2026-12-20T12:00:00.000Z");
+    expect(prompt.messages).toBeUndefined();
+  } finally {
+    keeper.close();
+  }
+});
+
+it("no work: nothing unread and hygiene not due returns no_work without a completion", async () => {
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  const memory = emptyMemory();
+  memory.topics = [{ id: "t1", kind: "open", title: "Real loop", note: "Waiting.", refs: [] }];
+  memory.hygieneAt = FIXED_NOW;
+  const { keeper } = manualKeeper(memory, []);
+  try {
+    const report = await keeper.runManual({ key: "user:u1", pending: [], mode: "dry" });
+    expect(report.status).toBe("no_work");
+    expect(complete).not.toHaveBeenCalled();
+  } finally {
+    keeper.close();
+  }
+});
+
+it("hygiene failure after a committed batch fails the run but keeps the batch report", async () => {
+  vi.spyOn(MaintenanceCompletion, "complete")
+    .mockResolvedValueOnce('{"topics":[],"drift":[]}')
+    .mockResolvedValueOnce("not json");
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const memory = emptyMemory();
+  memory.topics = [{ id: "t1", kind: "open", title: "Real loop", note: "Waiting.", refs: [] }];
+  const { keeper } = manualKeeper(memory, [turnMessages("Hello.")]);
+  try {
+    const report = await keeper.runManual({
+      key: "user:u1", main: { id: 1 as ConversationId, last: 10 as EntryId }, pending: [], mode: "dry", hygieneForce: true,
+    });
+    expect(report.status).toBe("failed");
+    expect(report.phase).toBe("result");
+    expect(report.failureKind).toBe("parse");
+    expect(report.hygiene).toEqual({ outcome: "failed", failureKind: "parse" });
+    expect(report.batches).toMatchObject([{ outcome: "committed" }]);
+  } finally {
+    keeper.close();
+  }
+});
+
+it("no work: a forced hygiene pass with no open loops still reports no_work", async () => {
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  const { keeper } = manualKeeper(emptyMemory(), []);
+  try {
+    const report = await keeper.runManual({ key: "user:u1", pending: [], mode: "dry", hygieneForce: true });
+    expect(report.status).toBe("no_work");
+    expect(report.hygiene).toBeUndefined();
+    expect(complete).not.toHaveBeenCalled();
+  } finally {
+    keeper.close();
+  }
+});
+
+it("unavailable: a non-Pi agent with no maintenance config reports unavailable", async () => {
+  configState.maintenance = false;
+  configState.sdk = "echo";
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  const { keeper } = manualKeeper(emptyMemory(), [turnMessages("Hello.")]);
+  try {
+    const report = await keeper.runManual({
+      key: "user:u1", main: { id: 1 as ConversationId, last: 10 as EntryId }, pending: [], mode: "dry",
+    });
+    expect(report.status).toBe("unavailable");
+    expect(complete).not.toHaveBeenCalled();
+  } finally {
+    keeper.close();
+  }
+});
+
+it("manual room run: a source the caller may no longer read is skipped without a completion", async () => {
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const memory = emptyMemory();
+  memory.sources = { 7: { through: 4 as EntryId, last: 10 as EntryId, name: "Thread" } };
+  memory.hygieneAt = FIXED_NOW;
+  const commits: ReturnType<typeof emptyMemory>[] = [];
+  const harness = {
+    snapshot: async () => structuredClone(memory),
+    conversation: async () => ({}),
+    commit: async (fn: (tx: unknown) => Promise<void>) => {
+      const doc = structuredClone(memory);
+      await fn({ doc: async () => doc });
+      Object.assign(memory, doc);
+      commits.push(doc);
+    },
+  } as unknown as Harness;
+  const feed = {
+    async *memoryBatches() {
+      yield { through: 10, toolResults: [], messages: [
+        { id: "m_8", role: "user", text: "Secret room thread.", source: 7, sourceName: "Thread" },
+        { id: "m_9", role: "assistant", text: "Hidden reply.", source: 7, sourceName: "Thread" },
+      ] };
+    },
+  } as unknown as DurableFeed;
+  const keeper = new MemoryKeeper(harness, feed, { getModel: () => ({ contextWindow: 32_000, maxTokens: 4_000 }) } as never,
+    "pilot", { turns: 1, now: () => FIXED_NOW }, () => false);
+  try {
+    const report = await keeper.runManual({
+      key: "room:r1", pending: [[7 as ConversationId, 10 as EntryId]], mode: "dry",
+    });
+    expect(report.status).toBe("ok");
+    expect(report.batches).toMatchObject([{ outcome: "skipped_empty", sources: [{ id: 7, from: 5, through: 10 }] }]);
+    expect(complete).not.toHaveBeenCalled();
+    expect(commits).toHaveLength(0);
+    expect(memory.sources?.[7]?.through).toBe(4 as EntryId);
   } finally {
     keeper.close();
   }

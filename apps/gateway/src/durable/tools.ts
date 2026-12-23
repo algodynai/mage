@@ -17,6 +17,7 @@ import { roomFileTools, roomNotesTool } from "../rooms/file-tools.js";
 import type { RuntimeTool } from "../runtime-tools/server.js";
 import type { RoomStore } from "../rooms/store.js";
 import { durableCoreTools, executeDurableCoreTool } from "./core-tools.js";
+import { memoryToolDefinitions } from "./memory-tools.js";
 import { durableExtensionEnv } from "./env.js";
 import { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { mainPrincipal } from "./principal.js";
@@ -45,6 +46,7 @@ export function createDurableTools(
   runHasNonHumanInput?: (id: ConversationId) => Promise<boolean>,
   reportConversationRef?: (id: ConversationId) => Promise<string | undefined>,
   containerEnvironment?: (id: ConversationId) => Promise<ContainerExecutionEnv | undefined>,
+  memoryTool?: (id: ConversationId, name: string, args: unknown) => Promise<unknown>,
 ) {
   async function authority(id: ConversationId) {
     const owner = ownerOf(id);
@@ -77,7 +79,7 @@ export function createDurableTools(
   async function describe(id: ConversationId) {
     const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared } = await authority(id);
     const descriptors = await getExtensionAgentTools(agent, config, runtime, principal.userId, { ...principal, env: durableExtensionEnv(agent, config) });
-    const names = new Set(["read", "write", "edit", "bash", "tool_search", "codemode", "topics_get", "topics_update", "plan_get", "plan_update", TURN_PLAN]);
+    const names = new Set(["read", "write", "edit", "bash", "tool_search", "codemode", "topics_get", "topics_update", "memory_keeper_run", "plan_get", "plan_update", TURN_PLAN]);
     const all: Array<Omit<ExtensionAgentTool, "execute"> & { extensionId: string; extensionDescription?: string; kind: "extension" | "core" | "room" }> = [
       ...(roomProject ? [...roomFileTools, roomNotesTool] : []).map((tool) => ({ ...tool, kind: "room" as const, extensionId: "roomFiles" })),
       ...descriptors.filter(({ extensionId }) =>
@@ -225,8 +227,23 @@ export function createDurableTools(
     const { principal } = await authority(id);
     const descriptors = await describe(id);
     const { tools: metadata } = createToolDeferralCatalog(descriptors.filter(({ kind }) => kind !== "room"));
+    // Memory tools run in the gateway, not through an extension descriptor. Background runs keep none.
+    const memoryTools: RuntimeTool[] = memoryTool && !isBackground(id) ? memoryToolDefinitions.map((def): RuntimeTool => ({
+      name: def.name, description: def.description, inputSchema: def.parameters, hidden: true,
+      async call(args, _callId, signal) {
+        const { block } = await checkCall(id);
+        if (block) throw new Error(block);
+        signal.throwIfAborted();
+        try {
+          const result = await memoryTool(id, def.name, args);
+          return { content: [{ type: "text", text: JSON.stringify(result) }] };
+        } catch (error) {
+          return { content: [{ type: "text", text: error instanceof Error ? error.message : "Memory tool failed." }], isError: true };
+        }
+      },
+    })) : [];
     return {
-      tools: descriptors.map((tool): RuntimeTool => {
+      tools: [...descriptors.map((tool): RuntimeTool => {
         const meta = metadata.get(tool.name);
         return {
           name: tool.name, description: tool.description, inputSchema: tool.parameters,
@@ -247,7 +264,7 @@ export function createDurableTools(
             return { content: output, isError };
           },
         };
-      }),
+      }), ...memoryTools],
       resultView: (callId: string) => getMcpAppView({ ...principal, agentId }, callId),
     };
   }

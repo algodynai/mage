@@ -11,11 +11,11 @@ const MAX_PLAN_ITEMS = 12;
 const MAX_PLAN_ITEM_CHARS = 250;
 
 const topicKind = z.enum(["open", "decision", "digest"]);
-type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[] };
+type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[]; createdAt?: number; updatedAt?: number };
 type Drift = { note: string; at: number; refs: string[] };
 type Plan = { goals: string[]; nextSteps: string[]; updatedAt: number | null };
 type MemorySource = { through: EntryId | null; last: EntryId; name: string; qualifiedThrough?: EntryId };
-type Memory = { topics: Topic[]; drift: Drift[]; plan: Plan; through: EntryId | null; sources?: Record<number, MemorySource>; teamDigestsThrough?: number };
+type Memory = { topics: Topic[]; drift: Drift[]; plan: Plan; through: EntryId | null; sources?: Record<number, MemorySource>; teamDigestsThrough?: number; hygieneAt?: number };
 function keepTopics(topics: Topic[], changed: ReadonlySet<string>): Topic[] {
   return topicKind.options.flatMap((kind) => topics.filter((topic) => topic.kind === kind)
     .sort((a, b) => Number(changed.has(b.id)) - Number(changed.has(a.id)))
@@ -70,7 +70,7 @@ export const topicEditParameters = {
   additionalProperties: false,
 } as const;
 
-export function editTopic(doc: Memory, input: unknown) {
+export function editTopic(doc: Memory, input: unknown, at: number) {
   const { id, action, note } = topicEdit.parse(input);
   const topic = doc.topics.find((item) => item.id === id);
   if (!topic) throw new Error(`Unknown memory topic: ${id}`);
@@ -79,6 +79,7 @@ export function editTopic(doc: Memory, input: unknown) {
   } else {
     if (topic.kind !== "open") throw new Error(`Memory topic ${id} is not open.`);
     topic.kind = "decision";
+    topic.updatedAt = at;
     if (note !== undefined) topic.note = note.slice(0, MAX_NOTE_CHARS);
     doc.topics = keepTopics([...doc.topics], new Set([id]));
   }
@@ -126,20 +127,26 @@ export function applyKeeperResult(
         editable.delete(existing.id);
         continue;
       }
-      topics.set(existing.id, {
+      const next: Topic = {
         id: existing.id,
         kind: existing.kind === "open" && change.resolved ? "decision" : change.kind ?? existing.kind,
         title: change.title?.slice(0, MAX_TITLE_CHARS) ?? existing.title,
         note: change.note.slice(0, MAX_NOTE_CHARS),
         refs: publicRefs(change.refs, existing.refs),
-      });
+        ...(existing.createdAt !== undefined && { createdAt: existing.createdAt }),
+      };
+      const topicChanged = next.kind !== existing.kind || next.title !== existing.title || next.note !== existing.note
+        || next.refs.length !== existing.refs.length || next.refs.some((ref, index) => ref !== existing.refs[index]);
+      const stamp = topicChanged ? at : existing.updatedAt;
+      if (stamp !== undefined) next.updatedAt = stamp;
+      topics.set(existing.id, next);
       changed.add(existing.id);
     } else {
       while (topics.has("t_" + sequence)) sequence++;
       const id = "t_" + sequence++;
       topics.set(id, {
         id, kind: change.kind, title: change.title.slice(0, MAX_TITLE_CHARS),
-        note: change.note.slice(0, MAX_NOTE_CHARS), refs: publicRefs(change.refs),
+        note: change.note.slice(0, MAX_NOTE_CHARS), refs: publicRefs(change.refs), createdAt: at, updatedAt: at,
       });
       changed.add(id);
     }
@@ -175,8 +182,10 @@ export function threadDigest(id: string, title: string, note: string): Topic {
   return { id: "th_" + id, kind: "digest", title: oneLine(title).slice(0, MAX_TITLE_CHARS), note: note.slice(0, MAX_NOTE_CHARS), refs: [] };
 }
 
-export function putThreadDigest(topics: readonly Topic[], digest: Topic) {
-  return keepTopics([...topics.filter(({ id }) => id !== digest.id), digest], new Set([digest.id]));
+export function putThreadDigest(topics: readonly Topic[], digest: Topic, at: number) {
+  const existing = topics.find(({ id }) => id === digest.id);
+  const stamped: Topic = { ...digest, createdAt: existing?.createdAt ?? at, updatedAt: at };
+  return keepTopics([...topics.filter(({ id }) => id !== digest.id), stamped], new Set([digest.id]));
 }
 
 function isThreadDigest({ id }: Topic) {

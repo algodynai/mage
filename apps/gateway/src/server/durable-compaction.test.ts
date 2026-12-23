@@ -127,6 +127,7 @@ it("continues a tool-heavy run after a native cut with complete retained tool pa
   keeper.mockImplementationOnce(async ({ prompt }) => JSON.stringify({
     topics: [{ kind: "open", title: "Greenhouse report", note: "Send the seedling inventory Friday.", refs: [JSON.parse(prompt).messages[0].id] }],
   }));
+  keeper.mockResolvedValueOnce('{"topics":[]}');
   keeper.mockImplementationOnce(async ({ prompt }) => JSON.stringify({
     topics: [{ id: JSON.parse(prompt).topics[0].id, note: "Inventory moved to Monday." }],
   }));
@@ -135,7 +136,7 @@ it("continues a tool-heavy run after a native cut with complete retained tool pa
     const opening = "Inspect the apple orchard. " + "apple ".repeat(100);
     gateway.script({ content: "The seedlings are ready. " + "sprout ".repeat(130), usage: { input: 200 } });
     expect((await gateway.send("local", previous, { clientSendId: "greenhouse" })).status).toBe(202);
-    await vi.waitFor(() => expect(keeper).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(keeper).toHaveBeenCalledTimes(2));
     const before: FeedWindow = await (await gateway.request("local", feed)).json();
     const socket = await gateway.socket();
     socket.send({ type: "subscribeFeed", agentId: "pilot" });
@@ -221,7 +222,7 @@ it("continues a tool-heavy run after a native cut with complete retained tool pa
       { content: "The orchard report is complete.", usage: { input: 220 } },
       { content: "The report is saved.", usage: { input: 240 } },
     );
-    await vi.waitFor(() => expect(keeper).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(keeper).toHaveBeenCalledTimes(3));
     expect((await gateway.send("local", "Give me the orchard report", { clientSendId: "orchard-report" })).status).toBe(202);
     expect((await gateway.send("local", "Confirm the report", { clientSendId: "orchard-confirm" })).status).toBe(202);
     expect(gateway.requests).toHaveLength(6);

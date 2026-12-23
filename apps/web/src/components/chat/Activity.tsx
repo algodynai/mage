@@ -75,8 +75,10 @@ function Marker(props: {
       <Icon name="exclamation-mark" size={11} role="img" aria-label="Error" />
     </span></Match>
     <Match when={props.state === "stopped"}><span class="yp-activity__stop" role="img" aria-label="Stopped" /></Match>
-    <Match when={props.state === "done"}><span class={props.summary ? undefined : "yp-activity__ok"}>
-      <Icon name="check" size={props.summary ? 16 : 12} role="img" aria-label="Completed" />
+    {/* No wrapper here: in an inline span the icon sits on the text baseline, below the label's centre. */}
+    <Match when={props.state === "done" && props.summary}><Icon name="check" size={16} role="img" aria-label="Completed" /></Match>
+    <Match when={props.state === "done"}><span class="yp-activity__ok">
+      <Icon name="check" size={12} role="img" aria-label="Completed" />
     </span></Match>
   </Switch>;
 }

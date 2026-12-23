@@ -25,6 +25,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - The chat no longer jumps when an agent starts to answer: your message and the "Thinking…" line keep their place from the moment you send.
+- The checkmark of the "Worked for…" line in chats and rooms is centered on its text.
 - Search in the sidebar keeps its size and its last hits while you type.
 - A focus of the window no longer blanks the app on a multi-user gateway.
 - Scrolling in a chat no longer jumps back when activity details load.

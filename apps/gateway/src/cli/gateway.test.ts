@@ -62,6 +62,12 @@ vi.mock("../config/hot-reload.js", () => ({
   startGatewayHotReload,
 }));
 
+const cleanup = { blocking: vi.fn(), background: vi.fn(async () => {}) };
+vi.mock("../agents/container.js", () => ({
+  cleanupOrphanScriptContainers: () => cleanup.blocking(),
+  cleanupOrphanScriptContainersInBackground: () => cleanup.background(),
+}));
+
 // Quota polling follows config reloads through config/index.js, which is mocked above.
 vi.mock("../model-quota/runtime.js", () => ({
   startModelQuotaPollers: vi.fn(),
@@ -189,6 +195,29 @@ describe("startGatewayCommand", () => {
 
     expect(order).toEqual(["singleAgent", "start:multiUser", "startServer"]);
     expect(setSingleAgentMode).toHaveBeenCalledWith("alpha");
+    await result.closeDurableHosts();
+  });
+
+  it.each([
+    { name: "without a sandbox agent, does not wait for Docker", sandbox: undefined, blocking: 0, background: 1 },
+    { name: "with a sandbox agent, cleans up before the scheduler starts", sandbox: { enabled: true }, blocking: 1, background: 0 },
+  ])("$name", async ({ sandbox, blocking, background }) => {
+    const config = { agents: [{ id: "alpha", sandbox }], gateway: { port: 4000 }, ui: { enabled: false } };
+    cleanup.background.mockReturnValue(new Promise(() => {}));
+    loadConfig.mockReturnValue(config);
+    resolveStartupConfig.mockResolvedValue(config);
+    prepareStartupConfig.mockResolvedValue({ resolvedConfig: config, summary: { loaded: [], skipped: [] } });
+    loadExtensions.mockResolvedValue([{
+      id: "scheduler", registerRoutes: vi.fn(),
+      start: vi.fn(async () => { expect(cleanup.blocking).toHaveBeenCalledTimes(blocking); }),
+    }]);
+    startServer.mockReturnValue({ listening: true, closeStores: async () => {} });
+
+    const { startGatewayCommand } = await import("./gateway.js");
+    const result = await startGatewayCommand({});
+
+    expect(cleanup.blocking).toHaveBeenCalledTimes(blocking);
+    expect(cleanup.background).toHaveBeenCalledTimes(background);
     await result.closeDurableHosts();
   });
 });

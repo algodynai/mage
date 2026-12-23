@@ -17,7 +17,7 @@ import {
   stopCurrentExtensions,
 } from "../extensions/registry.js";
 import { resetActiveTurns } from "../agents/active-turns.js";
-import { cleanupOrphanScriptContainers } from "../agents/container.js";
+import { cleanupOrphanScriptContainers, cleanupOrphanScriptContainersInBackground } from "../agents/container.js";
 import { bindExtensionContext, createExtensionContext } from "../extensions/context.js";
 import {
   prepareStartupConfig,
@@ -99,13 +99,16 @@ async function startLockedGateway(opts: GatewayCommandOptions, homeLock: HomeLoc
   };
   await initializeDashboardRegistry(runtimeConfig, CONFIG_DIR);
   resetActiveTurns();
-  // Recover containers from a previous gateway before the scheduler arms jobs.
-  try {
-    cleanupOrphanScriptContainers(CONFIG_DIR);
-  } catch (error) {
-    if (config.agents.some((agent) => agent.sandbox?.enabled)) {
+  if (config.agents.some((agent) => agent.sandbox?.enabled)) {
+    // Recover containers from a previous gateway before the scheduler arms jobs.
+    try {
+      cleanupOrphanScriptContainers(CONFIG_DIR);
+    } catch (error) {
       console.warn(`Could not clean up prior sandbox script containers: ${error instanceof Error ? error.message : String(error)}`);
     }
+  } else {
+    // Docker is optional here, so a failure is not worth a message.
+    void cleanupOrphanScriptContainersInBackground(CONFIG_DIR).catch(() => undefined);
   }
   const context = createExtensionContext(runtimeConfig);
   let server: ReturnType<typeof startServer> | undefined;

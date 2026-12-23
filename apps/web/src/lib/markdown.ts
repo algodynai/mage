@@ -1,4 +1,4 @@
-import { marked, type Tokens } from "marked";
+import { marked, type MarkedOptions, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 
 type RenderMarkdownOptions = {
@@ -90,10 +90,7 @@ function stripMarkdownMeta(
   return next;
 }
 
-export function renderMarkdown(
-  content: string,
-  options?: RenderMarkdownOptions
-): string {
+function markedOptions(options?: RenderMarkdownOptions): MarkedOptions & { async: false } {
   const renderer = new marked.Renderer();
 
   renderer.html = ({ text }: Tokens.HTML | Tokens.Tag) => escapeHtml(text);
@@ -147,18 +144,10 @@ export function renderMarkdown(
     return `<img src="${escapeHtml(src)}" alt="${alt}"${titleAttribute(title)}>`;
   };
 
-  const html = marked.parse(
-    stripMarkdownMeta(content, {
-      stripFrontmatter: options?.stripFrontmatter,
-      stripFirstHeading: options?.stripFirstHeading,
-    }),
-    {
-      breaks: options?.breaks ?? true,
-      async: false,
-      renderer,
-    }
-  ) as string;
+  return { ...marked.defaults, breaks: options?.breaks ?? true, async: false, renderer };
+}
 
+function sanitizeHtml(html: string): HTMLTemplateElement {
   const template = document.createElement("template");
   template.content.append(DOMPurify.sanitize(html, {
     ADD_ATTR: ["target", "rel"],
@@ -173,5 +162,49 @@ export function renderMarkdown(
   for (const link of template.content.querySelectorAll("a")) {
     if (!link.getAttribute("href")?.trim()) link.replaceWith(...link.childNodes);
   }
-  return template.innerHTML;
+  return template;
+}
+
+export function renderMarkdown(content: string, options?: RenderMarkdownOptions): string {
+  return sanitizeHtml(marked.parse(stripMarkdownMeta(content, options), markedOptions(options))).innerHTML;
+}
+
+const RENDERED_LIMIT = 4_000_000;
+const rendered = new Map<string, string>();
+let renderedSize = 0;
+
+/** Keeps the result, so that a message seen before costs nothing when its chat opens again. */
+export function renderMarkdownCached(content: string, options?: Omit<RenderMarkdownOptions, "rewriteHref">): string {
+  const key = JSON.stringify(options ?? {}) + content;
+  const known = rendered.get(key);
+  const html = known ?? renderMarkdown(content, options);
+  rendered.delete(key);
+  rendered.set(key, html);
+  if (known === undefined) renderedSize += key.length + html.length;
+  for (const [oldest, value] of rendered) {
+    if (renderedSize <= RENDERED_LIMIT) break;
+    rendered.delete(oldest);
+    renderedSize -= oldest.length + value.length;
+  }
+  return html;
+}
+
+export type MarkdownBlock = { source: string; html: string };
+
+/**
+ * One entry per top-level block. The full text is parsed every time, because a later line can change an earlier block
+ * (a reference link, a loose list). Only the slow part, sanitizing, is skipped for a block with the same markup.
+ * This is safe because the renderer escapes raw HTML: each block is complete markup.
+ */
+export function renderMarkdownBlocks(content: string, options?: RenderMarkdownOptions, previous: MarkdownBlock[] = []): MarkdownBlock[] {
+  const settings = markedOptions(options);
+  const blocks = marked.lexer(stripMarkdownMeta(content, options), settings).map((token, index) => {
+    const source = marked.parser([token], settings);
+    return previous[index]?.source === source ? previous[index] : { source, html: "" };
+  });
+  const changed = blocks.filter((block, index) => block !== previous[index] && block.source);
+  // One call for all changed blocks: each call has a high fixed cost.
+  const clean = sanitizeHtml(changed.map(({ source }) => `<div>${source}</div>`).join("")).content.children;
+  changed.forEach((block, index) => { block.html = clean[index].innerHTML; });
+  return blocks;
 }

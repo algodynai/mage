@@ -1,11 +1,11 @@
 import { Activity, type ActivityStep } from "./Activity";
 import { Icon } from "../ui/Icon";
-import { createSignal, createEffect, createContext, useContext, For, Show, on, Switch, Match } from "solid-js";
+import { createSignal, createEffect, createContext, createRenderEffect, useContext, For, Show, on, Switch, Match } from "solid-js";
 import type { FullToolResultMessage, ContentBlock, FileBlock, ModelMeta } from "../../api/types";
 import type { CompactStatus } from "./createChatSession";
 import { formatTimestamp } from "../../lib/format";
 import { extractBlockText } from "../../lib/history";
-import { renderMarkdown } from "../../lib/markdown";
+import { renderMarkdownBlocks, renderMarkdownCached, type MarkdownBlock } from "../../lib/markdown";
 import { formatFileSize, getFileIcon } from "../../lib/attachments";
 import { McpAppView } from "./McpAppView";
 import { CapturedFrameView } from "./FrameView";
@@ -302,13 +302,46 @@ export function ModelMetaDisplay(props: { meta: ModelMeta }) {
   );
 }
 
-export function AssistantText(props: { text: string; class: string; options?: Parameters<typeof renderMarkdown>[1] }) {
+type ShownBlock = MarkdownBlock & { nodes: ChildNode[] };
+
+/** Replaces only the blocks that changed, so a selection or a pressed copy button in the others survives. */
+function updateBlocks(element: HTMLElement, shown: ShownBlock[], next: MarkdownBlock[]): ShownBlock[] {
+  let cursor = element.firstChild;
+  const result = next.map((block, index): ShownBlock => {
+    const old = shown[index];
+    cursor = old?.nodes.length ? old.nodes.at(-1)!.nextSibling : cursor;
+    if (old?.html === block.html) return { ...block, nodes: old.nodes };
+    const template = document.createElement("template");
+    template.innerHTML = block.html;
+    const nodes = [...template.content.childNodes];
+    element.insertBefore(template.content, cursor);
+    old?.nodes.forEach((node) => node.remove());
+    return { ...block, nodes };
+  });
+  shown.slice(next.length).forEach(({ nodes }) => nodes.forEach((node) => node.remove()));
+  return result;
+}
+
+export function AssistantText(props: { text: string; class: string; options?: Parameters<typeof renderMarkdownCached>[1] }) {
   const readOnly = useContext(ChatReadOnlyContext);
-  return <div class={props.class} innerHTML={renderMarkdown(props.text, { ...props.options, filesAsText: readOnly })} />;
+  const follow = (element: HTMLElement) => {
+    let blocks: ShownBlock[] | undefined;
+    createRenderEffect(on(() => props.text, (text, previous) => {
+      const options = { ...props.options, filesAsText: readOnly };
+      if (previous === undefined) {
+        element.innerHTML = renderMarkdownCached(text, options);
+        return;
+      }
+      // Most messages never change. Split into blocks only when the text starts to grow.
+      if (!blocks) element.replaceChildren();
+      blocks = updateBlocks(element, blocks ?? [], renderMarkdownBlocks(text, options, blocks));
+    }));
+  };
+  return <div class={props.class} ref={follow} />;
 }
 
 export function renderUserMarkdown(text: string) {
-  return renderMarkdown(text, { copyCode: true, filesAsText: true });
+  return renderMarkdownCached(text, { copyCode: true, filesAsText: true });
 }
 
 export function UserText(props: { text: string }) {

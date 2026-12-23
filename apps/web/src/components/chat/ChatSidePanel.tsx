@@ -1,7 +1,46 @@
 import { createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { captureFeedScroll } from "./feed-scroll";
 
 export function canSplitPanel(rowWidth: number): boolean {
   return window.innerWidth > 768 && rowWidth >= 726;
+}
+
+/**
+ * While the panel edge moves, the parts of the transcript that are out of view keep their size, so a frame
+ * lays out and paints the visible part only. The result gives all of them their new size, around the row in view.
+ */
+function holdHiddenRows(container: HTMLElement): () => void {
+  const held = Array.from(container.querySelectorAll<HTMLElement>(".messages"), (scroller) => {
+    const view = scroller.getBoundingClientRect();
+    const hidden = (elements: Iterable<Element>): { element: HTMLElement; height: number }[] => [...elements].flatMap((element) => {
+      if (!(element instanceof HTMLElement)) return [];
+      const { top, bottom, height } = element.getBoundingClientRect();
+      if (bottom > view.top - 500 && top < view.bottom + 500) {
+        // One answer can be many screens long.
+        return element.matches(".markdown-content > *") ? [] : hidden(element.querySelectorAll(".markdown-content > *"));
+      }
+      const style = getComputedStyle(element);
+      const edges = [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth];
+      return [{ element, height: edges.reduce((rest, edge) => rest - (parseFloat(edge) || 0), height) }];
+    });
+    return { scroller, parts: hidden(scroller.children) };
+  });
+  for (const { parts } of held) for (const { element, height } of parts) {
+    element.style.contentVisibility = "auto";
+    element.style.containIntrinsicHeight = `${height}px`;
+  }
+  return () => {
+    for (const { scroller, parts } of held) {
+      const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 2;
+      const restore = captureFeedScroll(scroller);
+      for (const { element } of parts) {
+        element.style.contentVisibility = "";
+        element.style.containIntrinsicHeight = "";
+      }
+      if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+      else restore?.();
+    }
+  };
 }
 
 export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boolean; phoneStage?: boolean; label?: string; defaultWidth?: number; keepConversation?: boolean }) {
@@ -12,6 +51,13 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
   const [dragging, setDragging] = createSignal(false);
   const compactSplit = () => overlay() && props.keepConversation && !props.phoneStage;
   let resized = false;
+  let drag: { right: number; release: () => void } | undefined;
+  const endDrag = () => {
+    drag?.release();
+    drag = undefined;
+    setDragging(false);
+  };
+  onCleanup(endDrag);
   const clamp = (value: number) => Math.max(320, Math.min(value, available() - 406));
   const initial = () => props.defaultWidth ?? (available() - 6) / 2;
   onMount(() => {
@@ -35,10 +81,17 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
   }} style={{ width: compactSplit() ? "calc((100% - 6px) / 2)" : `${width()}px` }} aria-label={props.label ?? "App view"} tabIndex={-1}>
     <div role="separator" aria-label="Resize app view" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={Math.max(320, available() - 406)} aria-valuenow={Math.round(width())} tabIndex={0}
       class="chat-panel-resizer" classList={{ "chat-panel-resizer-dragging": dragging() }} title="Drag to resize, double-click to reset"
-      onPointerDown={(event) => { setDragging(true); event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }}
-      onPointerMove={(event) => { if (dragging()) { resized = true; setWidth(clamp(panel.parentElement!.getBoundingClientRect().right - event.clientX)); } }}
-      onPointerUp={(event) => { setDragging(false); event.currentTarget.releasePointerCapture(event.pointerId); }}
-      onLostPointerCapture={() => { setDragging(false); }}
+      onPointerDown={(event) => {
+        const row = panel.parentElement!;
+        endDrag();
+        drag = { right: row.getBoundingClientRect().right, release: holdHiddenRows(row) };
+        setDragging(true);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      }}
+      onPointerMove={(event) => { if (drag) { resized = true; setWidth(clamp(drag.right - event.clientX)); } }}
+      onPointerUp={(event) => { endDrag(); event.currentTarget.releasePointerCapture(event.pointerId); }}
+      onLostPointerCapture={endDrag}
       onDblClick={() => { resized = false; setWidth(clamp(initial())); }}
       onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

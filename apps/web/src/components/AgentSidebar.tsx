@@ -11,6 +11,7 @@ import {
   onMount,
   on,
 } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { Portal } from "solid-js/web";
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useDurableMode } from "../api/durable-mode";
@@ -108,9 +109,9 @@ export function AgentSidebar(props: AgentSidebarProps) {
     const top = topExtensions.latest;
     return top.extensions.length + top.mcp.length > 0;
   };
-  const [sessions, setSessions] = createSignal<SessionSummary[]>([], {
-    equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
-  });
+  // Each poll returns new objects. The keyed merge keeps the rows, and with them an open menu, focus and hover.
+  const [sessionStore, setSessionStore] = createStore<{ items: SessionSummary[] }>({ items: [] });
+  const sessions = () => sessionStore.items;
   const [projects, setProjects] = createSignal<ChatProject[]>([], { equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next) });
   const [collapsedProjects, setCollapsedProjects] = createSignal<string[]>(readCollapsedProjects());
   const [movingSession, setMovingSession] = createSignal<SessionSummary | null>(null);
@@ -227,7 +228,8 @@ export function AgentSidebar(props: AgentSidebarProps) {
       const res = await fetchAgentSessions({ strict: true });
       if (userId !== capabilities.user?.id || pollStopped) return;
       observeChatSessions(res.items, readsAtStart);
-      setSessions(res.items);
+      // The merge changes the objects that it keeps, and the read markers above hold parts of these.
+      setSessionStore("items", reconcile(structuredClone(res.items), { key: "sessionId" }));
     } catch (err) {
       if (err instanceof UnauthenticatedError) {
         pollStopped = true;
@@ -405,7 +407,7 @@ export function AgentSidebar(props: AgentSidebarProps) {
                 setSessionError("");
                 try {
                   await archiveAgentSession(session.agentId, session.sessionId, true);
-                  setSessions((prev) => prev.filter((s) => s.sessionId !== session.sessionId));
+                  setSessionStore("items", (items) => items.filter((item) => item.sessionId !== session.sessionId));
                   if (chatRouteSession(location.pathname, location.search).sessionId === session.sessionId) {
                     navigate(`/chat/${session.agentId}`);
                   }
@@ -702,7 +704,7 @@ export function AgentSidebar(props: AgentSidebarProps) {
             onConfirm={async () => {
               const selected = currentChat().agentId === sess().agentId && currentChat().sessionId === sess().sessionId;
               await deleteAgentSession(sess().agentId, sess().sessionId);
-              setSessions((items) =>
+              setSessionStore("items", (items) =>
                 items.filter((item) => item.sessionId !== sess().sessionId || item.agentId !== sess().agentId)
               );
               window.dispatchEvent(new Event("chat-projects-changed"));

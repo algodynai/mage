@@ -1787,6 +1787,28 @@ describe("AgentSidebar", () => {
     dispose();
   });
 
+  it("keeps the rows and an open menu when a poll brings new activity", async () => {
+    vi.useFakeTimers();
+    const chats = (lastActivity: number, title: string) => ({ items: [
+      { agentId: "a", sessionId: "one", title, lastActivity, pinned: null },
+      { agentId: "a", sessionId: "two", title: "Orchard", lastActivity: 10, pinned: null },
+    ] });
+    fetchAgentSessionsMock.mockResolvedValue(chats(20, "Nursery"));
+    const container = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <AgentSidebar collapsed={() => false} />, container);
+    await vi.advanceTimersByTimeAsync(1);
+    const rows = () => Array.from(container.querySelectorAll(".session-row-wrap"));
+    const before = rows();
+    await openSidebarMenu(container);
+    fetchAgentSessionsMock.mockResolvedValue(chats(30, "Nursery beds"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(container.textContent).toContain("Nursery beds");
+    expect(before).toHaveLength(2);
+    expect(rows()).toEqual(before);
+    expect(document.querySelector(".session-menu")).not.toBeNull();
+    dispose();
+  });
+
   it("opens projects deliberately from the first menu item and marks their row active", async () => {
     vi.useFakeTimers();
     fetchChatProjectsMock.mockResolvedValue({ items: [{ id: "p1", name: "Work", createdAt: 1, updatedAt: 1 }] });

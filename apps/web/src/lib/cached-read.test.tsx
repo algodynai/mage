@@ -1,0 +1,89 @@
+// @vitest-environment jsdom
+import { Suspense, createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, expect, it, vi } from "vitest";
+import { peekCached, putCached } from "../api/cache";
+import { createCachedRead, keepEqual } from "./cached-read";
+
+let dispose: (() => void) | undefined;
+afterEach(() => { dispose?.(); document.body.replaceChildren(); });
+
+function show(read: () => Promise<string>, key = () => "[\"page\"]") {
+  let state!: ReturnType<typeof createCachedRead<string>>;
+  dispose = render(() => {
+    const Page = () => {
+      state = createCachedRead(() => ({ key: key(), read }));
+      return <p>{state.data() ?? "skeleton"}{state.error() ? " failed" : ""}</p>;
+    };
+    return <Suspense fallback="page gone"><Page /></Suspense>;
+  }, document.body);
+  return state;
+}
+const text = () => document.body.textContent;
+
+it("shows the last answer in the first frame and keeps it after a failed refresh", async () => {
+  const answer = Promise.withResolvers<string>();
+  putCached("[\"page\"]", "old");
+  const state = show(() => answer.promise);
+  expect(text()).toBe("old");
+  answer.reject(new Error("offline"));
+  await vi.waitFor(() => expect(text()).toBe("old failed"));
+  await state.refetch(async () => "new");
+  expect(text()).toBe("new");
+});
+
+it("shows the page's own skeleton on the first read, not the Suspense fallback", async () => {
+  const answer = Promise.withResolvers<string>();
+  show(() => answer.promise);
+  expect(text()).toBe("skeleton");
+  answer.resolve("first");
+  await vi.waitFor(() => expect(text()).toBe("first"));
+});
+
+it("forgets data that the gateway refuses", async () => {
+  putCached("[\"page\"]", "private");
+  show(() => Promise.reject(Object.assign(new Error("Forbidden"), { status: 403 })));
+  await vi.waitFor(() => expect(text()).toBe("skeleton failed"));
+  expect(peekCached("[\"page\"]")).toBeUndefined();
+});
+
+it("keeps a change over an older read, and reads again after it", async () => {
+  const older = Promise.withResolvers<string>();
+  putCached("[\"page\"]", "off");
+  const read = vi.fn(() => older.promise);
+  const state = show(read);
+  await Promise.resolve();
+  state.mutate(() => "on");
+  expect(text()).toBe("on");
+  const newer = Promise.withResolvers<string>();
+  read.mockReturnValueOnce(newer.promise);
+  const done = state.refetch();
+  expect(read).toHaveBeenCalledTimes(2);
+  older.resolve("off");
+  await Promise.resolve();
+  expect(text()).toBe("on");
+  newer.resolve("on, confirmed");
+  await done;
+  expect(text()).toBe("on, confirmed");
+});
+
+it("never shows the data of one key under another key", async () => {
+  const [key, setKey] = createSignal("[\"a\"]");
+  putCached("[\"a\"]", "first room");
+  show(() => new Promise(() => {}), key);
+  expect(text()).toBe("first room");
+  setKey("[\"b\"]");
+  expect(text()).toBe("skeleton");
+  setKey("[\"a\"]");
+  expect(text()).toBe("first room");
+});
+
+it("reuses the rows that did not change", () => {
+  const before = { rows: [{ id: "a", tags: ["x"] }, { id: "b", tags: [] }] };
+  const same = keepEqual(before, structuredClone(before));
+  expect(same).toBe(before);
+  const after = keepEqual(before, { rows: [{ id: "b", tags: [] }, { id: "a", tags: ["y"] }] });
+  expect(after).toEqual({ rows: [{ id: "b", tags: [] }, { id: "a", tags: ["y"] }] });
+  expect(after.rows[0]).toBe(before.rows[1]);
+  expect(keepEqual({ a: 1, b: 2 }, { a: 1 })).toEqual({ a: 1 });
+});

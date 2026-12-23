@@ -89,7 +89,8 @@ export function DashboardListActions(props: {
           <button type="button" class="dashboard-action dashboard-action--pin"
             aria-label={props.dashboard.pinned ? "Unpin" : "Pin"}
             title={props.dashboard.pinned ? "Unpin" : "Pin"}
-            aria-pressed={!!props.dashboard.pinned} disabled={props.pinPending} onClick={props.onPin}>
+            aria-pressed={!!props.dashboard.pinned} aria-disabled={props.pinPending || undefined}
+            onClick={() => { if (!props.pinPending) props.onPin?.(); }}>
             <Icon name="pin" aria-hidden="true" />
           </button>
         </span>
@@ -160,8 +161,7 @@ export function DashboardListActions(props: {
         .dashboard-action--danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
         .dashboard-action--pin { justify-content: center; width: 40px; height: 40px; padding: 0; }
         .dashboard-action--pin[aria-pressed="true"] { color: var(--primary); background: var(--primary-bg); }
-        .dashboard-action--pin:active:not(:disabled) { background: var(--hover); }
-        .dashboard-action--pin:disabled { opacity: 0.5; cursor: wait; }
+        .dashboard-action--pin:active { background: var(--hover); }
         @container (max-width: 640px) {
           .dashboard-list-row__grid { grid-template-columns: minmax(0, 1fr) auto; }
           .dashboard-list-row__actions { grid-column: 1 / -1; flex-wrap: wrap; margin-left: -10px; }

@@ -1,5 +1,5 @@
 import { useLocation } from "@solidjs/router";
-import { createComputed, createSignal, onCleanup, runWithOwner, untrack } from "solid-js";
+import { createComputed, createSignal, getOwner, onCleanup, runWithOwner, untrack } from "solid-js";
 import { THIS_COMPUTER_GATEWAY, type ArtifactItem } from "@mage/shared/types";
 import { fetchAgents } from "../api/agents";
 import { apiFetch } from "../api/core";
@@ -120,6 +120,7 @@ export function createArtifactsList() {
   }
 
   function load(scope: GatewayName) {
+    const owner = getOwner();
     readNames(true);
     agentsRequest ??= fetchAgents().then(
       (result) => { setAgents(new Map(result.map((agent) => [agent.id, agent]))); },
@@ -141,7 +142,8 @@ export function createArtifactsList() {
       for (const gateway of wanted) {
         if (joined.has(gateway)) continue;
         joined.add(gateway);
-        if (!requests.has(gateway)) void refresh(gateway);
+        // A request started in this computation would end when the gateway names arrive and run it again (see apiFetch).
+        if (!requests.has(gateway)) runWithOwner(owner, () => void refresh(gateway));
       }
     });
     return { refresh: (gateway: GatewayName) => joined.has(gateway) ? refresh(gateway) : undefined };

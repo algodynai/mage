@@ -80,7 +80,7 @@ export function DashboardPageRow(props: {
       <Show when={!dashboard().legacy}>
         <Tooltip label={pinned() ? "Unpin" : "Pin to sidebar"}>
           <button type="button" class="dashboard-row-action dashboard-row-hover" aria-label={pinned() ? "Unpin" : "Pin"}
-            aria-pressed={pinned()} disabled={props.pinPending} onClick={() => props.onPin()}>
+            aria-pressed={pinned()} aria-disabled={props.pinPending || undefined} onClick={() => { if (!props.pinPending) props.onPin(); }}>
             <Icon name="pin" aria-hidden="true" />
           </button>
         </Tooltip>

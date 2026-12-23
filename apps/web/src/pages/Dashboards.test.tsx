@@ -112,7 +112,7 @@ it.each(["failure", "timeout"])("rolls back a pin on %s and lets another gateway
   pin("Local budget").click();
   expect(pinnedLink("Local budget")).toBeTruthy();
   expect(dashboard("Local budget")).toBeTruthy();
-  expect(pin("Local budget").disabled).toBe(true);
+  expect(pin("Local budget").getAttribute("aria-disabled")).toBe("true");
 
   await vi.advanceTimersByTimeAsync(1000);
   pin("Remote budget").click();
@@ -125,7 +125,7 @@ it.each(["failure", "timeout"])("rolls back a pin on %s and lets another gateway
   expect(pinnedLink("Local budget")).toBeNull();
   expect(pinnedLink("Remote budget")).toBeTruthy();
   expect(dashboard("Local budget")).toBeTruthy();
-  expect(pin("Local budget").disabled).toBe(false);
+  expect(pin("Local budget").getAttribute("aria-disabled")).toBeNull();
   expect(pin("Local budget").getAttribute("aria-pressed")).toBe("false");
 });
 
@@ -160,7 +160,7 @@ it("keeps a successful pin when an overlapping delete refresh returns an older s
   await vi.waitFor(() => expect(queryByRole(document.body, "alertdialog")).toBeNull());
   expect(dashboard("Other")).toBeUndefined();
   expect(pinnedLink("Own")).toBeTruthy();
-  expect(pin("Own").disabled).toBe(false);
+  expect(pin("Own").getAttribute("aria-disabled")).toBeNull();
   expect(pin("Own").getAttribute("aria-pressed")).toBe("true");
 });
 
@@ -233,7 +233,7 @@ it.each([
   pin("Remote budget").click();
   await vi.waitFor(() => {
     expect(pin("Remote budget").getAttribute("aria-label")).toBe(nextAction);
-    expect(pin("Remote budget").disabled).toBe(false);
+    expect(pin("Remote budget").getAttribute("aria-disabled")).toBeNull();
   });
 
   const callsBeforeNavigation = request.mock.calls.length;
@@ -937,4 +937,26 @@ it("shows the multi-user Claim dialog, keeps its busy label and error, and claim
   await vi.waitFor(() => expect(dashboard("Remote legacy").textContent).toContain("Owned by you"));
   expect(request.mock.calls.some(([url, init]) => url === `${remote}/legacy/claim` && init?.method === "POST")).toBe(true);
   expect(within(dashboard("Remote legacy")).getByRole("button", { name: "Pin" })).toBeTruthy();
+});
+
+it("shows the last rows, also of linked gateways, in the first frame of a return visit", async () => {
+  let slow = false;
+  vi.stubGlobal("fetch", vi.fn((input: string) => {
+    if (slow) return new Promise<Response>(() => {});
+    if (input === "/api/relay/gateways") return Promise.resolve(Response.json({ gateways: [{ name: "Mac-Studio" }] }));
+    if (input === "/api/dashboards") return Promise.resolve(Response.json({ owned: [row("Local budget", true)], shared: [] }));
+    if (input === "/api/relay/gateways/Mac-Studio/api/dashboards") {
+      return Promise.resolve(Response.json({ owned: [{ ...row("Team budget", true), agentId: "agent@Mac-Studio" }], shared: [] }));
+    }
+    return Promise.resolve(Response.json([]));
+  }));
+  const history = showPage();
+  await vi.waitFor(() => expect(titles()).toEqual(["Local budget", "Team budget"]));
+  history.set({ value: "/remote-gateways" });
+  await vi.waitFor(() => expect(root.textContent).toContain("Links"));
+  slow = true;
+  history.set({ value: "/dashboards" });
+  await vi.waitFor(() => expect(getByRole(root, "main")).toBeTruthy());
+  expect(titles()).toEqual(["Local budget", "Team budget"]);
+  expect(queryByRole(root, "status", { name: "Loading" })).toBeNull();
 });

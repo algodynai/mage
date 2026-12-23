@@ -347,7 +347,7 @@ it("copies the current values after a pin failure and can retry pinning", async 
     expect(writeText).toHaveBeenCalledWith(`http://localhost:4000/d/${ID}?account=Acme`);
     await main.findByText("Link copied");
     fireEvent.click(dashboardBar().getByRole("button", { name: "Unpin" }));
-    await waitFor(() => expect(dashboardBar().getByRole("button", { name: "Pin to sidebar" }).hasAttribute("disabled")).toBe(false));
+    await waitFor(() => expect(dashboardBar().getByRole("button", { name: "Pin to sidebar" }).hasAttribute("aria-disabled")).toBe(false));
     fireEvent.click(dashboardBar().getByRole("button", { name: "Pin to sidebar" }));
     await waitFor(() => expect(dashboardBar().getByRole("button", { name: "Unpin" }).getAttribute("aria-pressed")).toBe("true"));
     expect(pinMethods).toEqual(["DELETE", "DELETE", "PUT"]);

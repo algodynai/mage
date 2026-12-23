@@ -4,7 +4,7 @@
 
 Mage is a lightweight, self-hosted multi-agent gateway. It runs agents across web chat, messaging, CLI, scheduled jobs, and project orchestration while keeping configuration and runtime data local.
 
-This document is the cross-package map for coding agents. Use it to find ownership and understand invariants. `README.md` is the beginner self-hosting path, `docs/README.md` indexes advanced user guides, and package READMEs remain authoritative for exhaustive extension detail.
+This document is the cross-package map for coding agents. Use it to find ownership and understand invariants. `README.md` is the product overview and install path (keep it short; put feature details in `docs/using-mage.md`, linked gateways in `docs/linked-gateways.md` and setup errors in `docs/troubleshooting.md`), `docs/README.md` indexes advanced user guides, and package READMEs remain authoritative for exhaustive extension detail.
 
 Browser and gateway copy resolve `branding.name` through the browser-safe `@mage/shared/branding` export. Gateway renders use the current config, and the sandbox input carries the resolved name.
 

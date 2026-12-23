@@ -1,6 +1,7 @@
 {
   "name": "@mage/gateway",
   "version": "0.32.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
   "bin": {

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { findByRole, findByText, getByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
+import { peekCached } from "./api/cache";
+import { skillsQuery } from "./lib/page-reads";
 import { capabilities, resetCapabilitiesForTests } from "./lib/capabilities";
 import { setSidebarCollapsedPersistent } from "./lib/layout";
 
@@ -519,4 +521,18 @@ it("does not read the agent list again when another known agent opens", async ()
   window.dispatchEvent(new PopStateEvent("popstate"));
   await waitFor(() => expect(document.title).toContain("Second agent"));
   expect(reads()).toBe(before);
+});
+
+it("reads a page while the pointer is on its link, and opens it without another wait", async () => {
+  dispose = render(() => <App />, root);
+  await findByText(root, agent.name, { exact: true });
+  const skillsRequest = holdResponse("/api/skills");
+  const link = getByRole(root, "link", { name: "Skills" });
+  link.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+  await skillsRequest.requested;
+  skillsRequest.release(skills);
+  await waitFor(() => expect(peekCached(skillsQuery(undefined).key)).toEqual(skills));
+  holdResponse("/api/skills");
+  link.click();
+  expect(await findByRole(root, "heading", { name: "Your skills" })).toBeTruthy();
 });

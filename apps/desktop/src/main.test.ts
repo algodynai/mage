@@ -45,6 +45,10 @@ const desktop = vi.hoisted(() => ({
   quit: vi.fn(),
   relaunch: vi.fn(),
   normalBounds: vi.fn(() => ({ x: 120, y: 80, width: 1000, height: 700 })),
+  addSplash: vi.fn(),
+  removeSplash: vi.fn(),
+  closeSplash: vi.fn(),
+  background: vi.fn<(color: string) => void>(),
   probe: vi.fn(async () => "/usr/bin"),
   start: vi.fn<(hooks: StackHooks) => { ready: Promise<Stack>; stop: Stack["stop"] }>(),
 }));
@@ -71,15 +75,27 @@ vi.mock("electron", () => ({
     on = desktop.onWindowEvent;
     once = vi.fn();
     isDestroyed = () => false;
+    isFocused = () => true;
+    removeListener = vi.fn();
     getNormalBounds = desktop.normalBounds;
-    loadFile = desktop.loadFile;
+    getContentSize = () => [1000, 700];
+    setBackgroundColor = desktop.background;
+    contentView = { addChildView: desktop.addSplash, removeChildView: desktop.removeSplash };
     loadURL = desktop.loadURL;
     webContents = {
-      on: desktop.onNavigation, executeJavaScript: desktop.execute,
+      on: desktop.onNavigation, focus: vi.fn(),
       isDestroyed: () => false,
       send: desktop.ipcSend,
       ipc: { on: desktop.themeMessage, handle: desktop.ipcHandle },
       mainFrame: uiFrame, getURL: () => uiUrl,
+    };
+  },
+  WebContentsView: class {
+    setBounds = vi.fn();
+    setBackgroundColor = vi.fn();
+    webContents = {
+      once: vi.fn(), isDestroyed: () => false, close: desktop.closeSplash,
+      loadFile: desktop.loadFile, executeJavaScript: desktop.execute,
     };
   },
   nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), removeListener: vi.fn() },
@@ -183,7 +199,9 @@ it("uses a Chrome user agent only in OAuth child windows", async () => {
   expect(sendRequest(opener)).toEqual({ "User-Agent": desktopUA, Accept: "text/html" });
 });
 
-it("starts the splash before the packaged plan and waits for the page, stack, and fade", async () => {
+const FINISH = "window.mageSplash.finish().then(revealApp)";
+
+it("loads the app behind the splash, and ends the splash after the app has loaded", async () => {
   const page = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<Stack>();
   const fade = Promise.withResolvers<void>();
@@ -195,32 +213,50 @@ it("starts the splash before the packaged plan and waits for the page, stack, an
   await import("./main.js");
   await vi.waitFor(() => expect(desktop.start).toHaveBeenCalled());
   expect(desktop.loadFile).toHaveBeenCalledWith(expect.stringMatching(/splash\/splash\.html$/), { query: { mode: "splash" } });
-  const invocation = (fn: typeof desktop.loadFile | typeof desktop.probe | typeof desktop.start) => fn.mock.invocationCallOrder[0];
-  expect(invocation(desktop.loadFile)).toBeLessThan(invocation(desktop.probe));
-  expect(invocation(desktop.probe)).toBeLessThan(invocation(desktop.start));
-  expect(desktop.execute).not.toHaveBeenCalled();
+  const invocation = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder[0];
+  // The slow login shell runs while Electron starts.
+  expect(invocation(desktop.probe)).toBeLessThan(invocation(desktop.whenReady));
+  expect(invocation(desktop.loadFile)).toBeLessThan(invocation(desktop.start));
   expect(desktop.loadURL).not.toHaveBeenCalled();
   expect(setupItem().enabled).toBe(false);
-  page.resolve();
-  await Promise.resolve();
-  expect(desktop.execute).not.toHaveBeenCalled();
   ready.resolve(stack);
-  await vi.waitFor(() => expect(desktop.execute).toHaveBeenCalledWith("window.mageSplash.finish()"));
-  expect(desktop.loadURL).not.toHaveBeenCalled();
-  fade.resolve();
+  // The app does not wait for the splash page.
   await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
-  expect(setupItem().enabled).toBe(false);
+  page.resolve();
+  await new Promise(setImmediate);
+  expect(desktop.execute).not.toHaveBeenCalled();
   ui.resolve();
+  await vi.waitFor(() => expect(desktop.execute).toHaveBeenCalledWith(FINISH));
+  expect(desktop.removeSplash).not.toHaveBeenCalled();
+  expect(setupItem().enabled).toBe(false);
+  expect(desktop.background).toHaveBeenLastCalledWith("#000000");
+  fade.resolve();
   await vi.waitFor(() => expect(setupItem().enabled).toBe(true));
+  expect(desktop.removeSplash).toHaveBeenCalledTimes(1);
+  expect(desktop.closeSplash).toHaveBeenCalledTimes(1);
+  expect(desktop.background).toHaveBeenLastCalledWith("#0b0b0b");
   setupItem().click?.({} as never, undefined, {} as never);
   expect(desktop.loadURL).toHaveBeenLastCalledWith(`${uiUrl}/setup?restart=1`);
   expect(desktop.execute).toHaveBeenCalledTimes(1);
 });
 
-it("loads the UI if the fade fails", async () => {
+it("does not hold the wait loader until the app has loaded", async () => {
+  await fs.mkdir(path.dirname(preferencesFile()), { recursive: true });
+  await fs.writeFile(preferencesFile(), '{"splash":false}');
+  const ui = Promise.withResolvers<void>();
+  desktop.loadURL.mockReturnValue(ui.promise);
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.removeSplash).toHaveBeenCalledTimes(1));
+  expect(setupItem().enabled).toBe(false);
+  ui.resolve();
+  await vi.waitFor(() => expect(setupItem().enabled).toBe(true));
+});
+
+it("shows the UI if the fade fails", async () => {
   desktop.execute.mockRejectedValue(new Error());
   await import("./main.js");
-  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
+  await vi.waitFor(() => expect(desktop.removeSplash).toHaveBeenCalledTimes(1));
+  expect(desktop.loadURL.mock.calls).toEqual([[uiUrl]]);
 });
 
 it("shows a start error without waiting for the splash page", async () => {
@@ -229,6 +265,7 @@ it("shows a start error without waiting for the splash page", async () => {
   await import("./main.js");
   await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalled());
   expect(decodeURIComponent(desktop.loadURL.mock.calls[0][0])).toContain("Gateway stopped");
+  await vi.waitFor(() => expect(desktop.removeSplash).toHaveBeenCalledTimes(1));
   expect(desktop.execute).not.toHaveBeenCalled();
   expect(setupItem().enabled).toBe(false);
 });
@@ -241,51 +278,52 @@ it("keeps the error page if the stack crashes during the fade", async () => {
   desktop.start.mock.calls[0][0].onCrash("Gateway stopped");
   fade.reject(new Error());
   await new Promise(setImmediate);
-  expect(desktop.loadURL).toHaveBeenCalledTimes(1);
-  expect(decodeURIComponent(desktop.loadURL.mock.calls[0][0])).toContain("Gateway stopped");
+  expect(desktop.loadURL).toHaveBeenCalledTimes(2);
+  expect(decodeURIComponent(desktop.loadURL.mock.calls[1][0])).toContain("Gateway stopped");
+  expect(desktop.removeSplash).toHaveBeenCalledTimes(1);
   expect(setupItem().enabled).toBe(false);
 });
 
-it("does not load the UI from a pending fade after Restart", async () => {
+it("ignores the pending splash of the previous start after Restart", async () => {
   const oldFade = Promise.withResolvers<void>();
-  const newFade = Promise.withResolvers<void>();
-  desktop.execute.mockReturnValueOnce(oldFade.promise).mockReturnValueOnce(newFade.promise);
+  const newLoad = Promise.withResolvers<void>();
+  desktop.execute.mockReturnValueOnce(oldFade.promise);
   await import("./main.js");
   await vi.waitFor(() => expect(desktop.execute).toHaveBeenCalledTimes(1));
+  expect(takeWaitFirstScreen()).toBe(false);
+  desktop.loadURL.mockImplementationOnce(() => {
+    expect(takeWaitFirstScreen()).toBe(true);
+    expect(takeWaitFirstScreen()).toBe(false);
+    return newLoad.promise;
+  });
   const navigate = desktop.onNavigation.mock.calls.find(([name]) => name === "will-navigate")![1];
   navigate({ preventDefault: vi.fn() }, RESTART_URL);
-  await vi.waitFor(() => expect(desktop.execute).toHaveBeenCalledTimes(2));
+  // The new start replaces the old splash at once.
+  expect(desktop.removeSplash).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledTimes(2));
   expect(desktop.loadFile).toHaveBeenLastCalledWith(expect.any(String), { query: { mode: "wait" } });
 
   oldFade.resolve();
   await new Promise(setImmediate);
-  expect(desktop.loadURL).not.toHaveBeenCalled();
   expect(setupItem().enabled).toBe(false);
-
-  expect(takeWaitFirstScreen()).toBe(false);
-  desktop.loadURL.mockImplementationOnce(async () => {
-    expect(takeWaitFirstScreen()).toBe(true);
-    expect(takeWaitFirstScreen()).toBe(false);
-  });
-  newFade.resolve();
+  newLoad.resolve();
   await vi.waitFor(() => expect(setupItem().enabled).toBe(true));
-  expect(desktop.loadURL.mock.calls).toEqual([[uiUrl]]);
+  expect(desktop.loadURL.mock.calls).toEqual([[uiUrl], [uiUrl]]);
 });
 
-it("does not load the UI from a pending fade after the window closes", async () => {
-  const fade = Promise.withResolvers<void>();
-  desktop.execute.mockReturnValue(fade.promise);
+it("does not load the UI if the window closes while the stack starts", async () => {
+  const ready = Promise.withResolvers<Stack>();
+  desktop.start.mockReturnValue({ ready: ready.promise, stop });
   await import("./main.js");
-  await vi.waitFor(() => expect(desktop.execute).toHaveBeenCalled());
-  const close = desktop.onWindowEvent.mock.calls.find(([name]) => name === "closed")![1];
-  close();
-  fade.resolve();
+  await vi.waitFor(() => expect(desktop.start).toHaveBeenCalled());
+  for (const [name, listener] of desktop.onWindowEvent.mock.calls) if (name === "closed") listener();
+  ready.resolve(stack);
   await new Promise(setImmediate);
   expect(desktop.loadURL).not.toHaveBeenCalled();
   expect(setupItem().enabled).toBe(false);
 });
 
-it("does not load the UI from a pending fade during quit", async () => {
+it("does not finish the start from a pending fade during quit", async () => {
   const fade = Promise.withResolvers<void>();
   const shutdown = Promise.withResolvers<void>();
   desktop.execute.mockReturnValue(fade.promise);
@@ -296,7 +334,6 @@ it("does not load the UI from a pending fade during quit", async () => {
   quit({ preventDefault: vi.fn() });
   fade.resolve();
   await new Promise(setImmediate);
-  expect(desktop.loadURL).not.toHaveBeenCalled();
   expect(setupItem().enabled).toBe(false);
   shutdown.resolve();
   await vi.waitFor(() => expect(desktop.exit).toHaveBeenCalledWith(0));

@@ -8,6 +8,11 @@ export function startupColor(choice: ThemeChoice | undefined, systemDark: boolea
   return dark ? "#000000" : "#ffffff";
 }
 
+/** The `--canvas` colors of apps/web/index.html. The window shows this color at its edges during a fast resize. */
+function appColor(choice: ThemeChoice | undefined, systemDark: boolean): string {
+  return startupColor(choice, systemDark) === "#000000" ? "#0b0b0b" : "#f7f7f5";
+}
+
 export function isCurrentFrame(contents: WebContents, frame: WebFrameMain | null, origin: string | undefined): boolean {
   if (!origin || !frame || frame.detached || frame !== contents.mainFrame || frame.origin !== origin) return false;
   return URL.parse(frame.url)?.origin === origin && URL.parse(contents.getURL())?.origin === origin;
@@ -17,13 +22,22 @@ export function createDesktopTheme(userData: string, nativeTheme: NativeTheme) {
   let savedPreference = readThemePreference(userData);
   let preference = savedPreference;
   nativeTheme.themeSource = preference ?? "system";
-  const background = () => startupColor(preference, nativeTheme.shouldUseDarkColors);
+  let appShown = false;
+  let updateBackground = () => {};
+  const background = () => (appShown ? appColor : startupColor)(preference, nativeTheme.shouldUseDarkColors);
+  const show = (app: boolean) => {
+    appShown = app;
+    updateBackground();
+  };
 
   function attach(win: BrowserWindow, activeOrigin: () => string | undefined, takeWaitFirstScreen: () => boolean): void {
     const contents = win.webContents;
-    const updateBackground = () => win.setBackgroundColor(background());
+    updateBackground = () => win.setBackgroundColor(background());
     nativeTheme.on("updated", updateBackground);
-    win.once("closed", () => nativeTheme.removeListener("updated", updateBackground));
+    win.once("closed", () => {
+      nativeTheme.removeListener("updated", updateBackground);
+      updateBackground = () => {};
+    });
 
     let pendingNavigation = false;
     contents.on("did-start-navigation", (event) => {
@@ -64,5 +78,12 @@ export function createDesktopTheme(userData: string, nativeTheme: NativeTheme) {
     });
   }
 
-  return { attach, background };
+  return {
+    attach,
+    background,
+    /** Use the backdrop of the splash and the error page. */
+    showStartup: () => show(false),
+    /** Use the canvas of the app. */
+    showApp: () => show(true),
+  };
 }

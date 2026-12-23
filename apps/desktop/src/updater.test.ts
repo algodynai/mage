@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDesktopUpdater,
+  createLazyUpdateDriver,
   isSafeReturnPath,
   readActiveTurnsFile,
   type ActiveWorkEntry,
@@ -590,5 +591,29 @@ describe("createDesktopUpdater", () => {
       arrivalPending: false,
     });
     second.updater.stop();
+  });
+});
+
+describe("createLazyUpdateDriver", () => {
+  it("loads the driver at the first check, passes the handlers on, and tries again after a failed load", async () => {
+    const fake = createFakeDriver();
+    fake.check.mockResolvedValue({ version: "2.0.0" });
+    const load = vi.fn<() => Promise<UpdateDriver>>(async () => fake.driver);
+    load.mockRejectedValueOnce(new Error("No module"));
+    const driver = createLazyUpdateDriver(load);
+    const progress = vi.fn();
+    driver.on({ progress });
+    expect(load).not.toHaveBeenCalled();
+    driver.cancelDownload();
+    expect(() => driver.quitAndInstall()).toThrow();
+
+    await expect(driver.checkForUpdates()).rejects.toThrow("No module");
+    await expect(driver.checkForUpdates()).resolves.toEqual({ version: "2.0.0" });
+    await driver.downloadUpdate();
+    expect(load).toHaveBeenCalledTimes(2);
+    fake.handlers().progress?.({ transferred: 1, total: 2 });
+    expect(progress).toHaveBeenCalledTimes(1);
+    driver.quitAndInstall();
+    expect(fake.quitAndInstall).toHaveBeenCalledTimes(1);
   });
 });

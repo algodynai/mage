@@ -15,8 +15,14 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--paper);
 }
+
+/* The page sits in a transparent view above the app. At the end the backdrop fades and shows it. */
+html {
+  background: var(--paper);
+  transition: background-color .18s ease-out;
+}
+html.gone { background: transparent; }
 
 #c svg {
   position: fixed;

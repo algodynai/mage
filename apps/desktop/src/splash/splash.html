@@ -61,9 +61,18 @@
 <div id="drag-strip" aria-hidden="true"></div>
 <script>
 'use strict';
+// Runs after finish() in both modes. A timer and not transitionend, because a hidden window plays no transition.
+function revealApp() {
+  const root = document.documentElement;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) root.style.transition = 'none';
+  root.classList.add('gone');
+  return new Promise(resolve => setTimeout(resolve, root.style.transition ? 0 : 180));
+}
 if (new URLSearchParams(location.search).get('mode') === 'wait') {
   const R = 20, TURN = 2 * Math.PI * R;
-  const ROLL_AT = 0.25 + 3.45;
+  // A normal start is ready before this, so it shows no loader at all.
+  const REVEAL_MS = 800;
+  const ROLL_AT = REVEAL_MS / 1000 + 3.45;
   const LEAN = 0.025, PEEK = 0.3, WIND = 0.16;
   const easeIO = x => x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
   const smooth = x => x * x * (3 - 2 * x);
@@ -121,7 +130,7 @@ if (new URLSearchParams(location.search).get('mode') === 'wait') {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   document.getElementById('c').hidden = true;
   stage.hidden = false;
-  const reveal = setTimeout(() => stage.classList.add('revealed'), 250);
+  const reveal = setTimeout(() => stage.classList.add('revealed'), REVEAL_MS);
   function updateMotion() {
     if (motion.matches) {
       cancelAnimationFrame(roll.raf);

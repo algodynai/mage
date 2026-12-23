@@ -101,6 +101,7 @@ function openSplash(mode: "splash" | "wait", reducedMotion = false, AudioContext
     attr,
     /** x of the eyes' translate: 511.5 is looking straight ahead. */
     gaze: () => Number(/^translate\(([-\d.e]+) /.exec(attr("eyesInner", "transform") ?? "")?.[1]),
+    reveal: (): Promise<void> => dom.window.revealApp(),
     finish: (): Promise<void> => dom.window.mageSplash.finish(),
     stats: () => dom.window.mageSplash.stats(),
     frame: (now: number) => {
@@ -513,13 +514,13 @@ it("goes to the waiting loop, without replaying the intro, when the user turns r
   }
 });
 
-it("reveals the loader at 250 ms and waits for its exit", async () => {
+it("reveals the loader only after a normal start would be ready, at 800 ms, and waits for its exit", async () => {
   vi.useFakeTimers();
   const splash = openSplash("wait");
   try {
     const loader = getByRole(splash.page, "status", { name: "Loading" });
     expect(queryByRole(splash.page, "img", { name: "Mage" })).toBeNull();
-    vi.advanceTimersByTime(249);
+    vi.advanceTimersByTime(799);
     expect(loader.classList.contains("revealed")).toBe(false);
     vi.advanceTimersByTime(1);
     expect(loader.classList.contains("revealed")).toBe(true);
@@ -543,15 +544,15 @@ it("stops the roll and hides without a shrink when the user enables reduced moti
   vi.useFakeTimers();
   const splash = openSplash("wait");
   try {
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(800);
     const loader = getByRole(splash.page, "status", { name: "Loading" });
     const track = loader.querySelector<HTMLElement>(".track")!;
-    for (let now = 0; now <= 4500; now += 16) splash.frame(now);
+    for (let now = 0; now <= 5000; now += 16) splash.frame(now);
     expect(track.style.transform).toMatch(/^translateX\(/);
     splash.changeMotion(true);
     expect(splash.queued()).toBe(0);
     expect(track.style.transform).toBe("");
-    splash.frame(4600);
+    splash.frame(5100);
     expect(track.style.transform).toBe("");
     await splash.finish();
     expect(loader.hidden).toBe(true);
@@ -562,7 +563,7 @@ it("stops the roll and hides without a shrink when the user enables reduced moti
   }
 });
 
-it.each([[false, 249], [true, 250]] as const)("hides without an exit with reduced motion %s at %s ms", async (reducedMotion, ms) => {
+it.each([[false, 799], [true, 800]] as const)("hides without an exit with reduced motion %s at %s ms", async (reducedMotion, ms) => {
   vi.useFakeTimers();
   const splash = openSplash("wait", reducedMotion);
   try {
@@ -575,6 +576,26 @@ it.each([[false, 249], [true, 250]] as const)("hides without an exit with reduce
     expect(loader.hidden).toBe(true);
     expect(loader.classList.contains("revealed")).toBe(reducedMotion);
     expect(splash.getAnimations).not.toHaveBeenCalled();
+  } finally {
+    splash.close();
+    vi.useRealTimers();
+  }
+});
+
+it.each([[false, 180], [true, 0]] as const)("fades the backdrop to show the app, with reduced motion %s in %s ms", async (reducedMotion, ms) => {
+  vi.useFakeTimers();
+  const splash = openSplash("wait", reducedMotion);
+  try {
+    const root = splash.page.ownerDocument.documentElement;
+    expect(root.classList.contains("gone")).toBe(false);
+    const revealed = vi.fn();
+    void splash.reveal().then(revealed);
+    expect(root.classList.contains("gone")).toBe(true);
+    expect(root.style.transition).toBe(reducedMotion ? "none" : "");
+    if (ms) await vi.advanceTimersByTimeAsync(ms - 1);
+    if (ms) expect(revealed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(revealed).toHaveBeenCalledTimes(1);
   } finally {
     splash.close();
     vi.useRealTimers();

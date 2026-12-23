@@ -11,12 +11,12 @@ import { chromeUserAgent, decideNavigation, decideWindowOpen, isOAuthFrame, isPe
 import { LogBuffer } from "./log-buffer.js";
 import { createDevLaunchPlan, createPackagedLaunchPlan, type LaunchPlan, type LaunchPorts } from "./launch-plan.js";
 import { preparePackagedHome } from "./packaged-env.js";
-import { readEnv } from "@mage/shared/config-path";
 import { readSplashPreference, readWindowBounds, writeSplashPreference } from "./preferences.js";
 import { fallbackPath, probeShellPath } from "./shell-path.js";
+import { showSplash, type Splash, type SplashMode } from "./splash-view.js";
 import { startStack } from "./stack.js";
 import { createStackController } from "./stack-controller.js";
-import { createDesktopUpdater, createElectronUpdateDriver, readActiveTurnsFile, type DesktopUpdater, type UpdateDriver } from "./updater.js";
+import { createDesktopUpdater, createElectronUpdateDriver, createLazyUpdateDriver, readActiveTurnsFile, type DesktopUpdater, type UpdateDriver } from "./updater.js";
 import { fitWindowBounds, saveWindowBounds } from "./window-state.js";
 import { attachWindowButtons, windowButtonPosition } from "./window-buttons.js";
 
@@ -41,8 +41,8 @@ let setupMenuItem: MenuItem | null = null;
 let packagedHome: string | undefined;
 let updater: DesktopUpdater | undefined;
 const updateBridge = createDesktopUpdateBridge();
-const SPLASH_PATH = path.join(import.meta.dirname, "splash/splash.html");
-type SplashMode = "splash" | "wait";
+let theme: ReturnType<typeof createDesktopTheme> | undefined;
+let splash: Splash | undefined;
 
 function invalidateAttempt(): void {
   attempt++;
@@ -52,13 +52,18 @@ function invalidateAttempt(): void {
 /** A packaged app runs one instance. The dev app keeps its own rules, so two worktrees can run side by side. */
 const hasInstanceLock = !app.isPackaged || app.requestSingleInstanceLock();
 
+/** The login shell takes 150 ms or more, so it starts now and runs while Electron and the window start. */
+const shellPathProbe = app.isPackaged && hasInstanceLock
+  ? probeShellPath({ parentEnv: process.env }).catch(() => fallbackPath(process.env.PATH))
+  : undefined;
+
 /** Packaged only: seed the home and read the login shell PATH once. Later restarts reuse the plan. */
 let packagedReady: Promise<void> | null = null;
 function preparePackagedPlan(): Promise<void> {
   packagedReady ??= (async () => {
     const home = preparePackagedHome(process.env, app.getPath("appData"));
     packagedHome = home;
-    const shellPath = await probeShellPath({ parentEnv: process.env }).catch(() => fallbackPath(process.env.PATH));
+    const shellPath = await shellPathProbe ?? fallbackPath(process.env.PATH);
     createPlan = (ports) =>
       createPackagedLaunchPlan(ports, {
         execPath: process.execPath,
@@ -80,7 +85,9 @@ function openExternal(url: string): void {
 
 function showError(reason: string): void {
   invalidateAttempt();
-  void mainWindow?.loadURL(errorPageUrl(reason, log.tail())).catch(() => undefined);
+  theme?.showStartup();
+  const covering = splash;
+  void mainWindow?.loadURL(errorPageUrl(reason, log.tail())).catch(() => undefined).finally(() => covering?.remove());
 }
 
 const SECURE_WEB_PREFERENCES = {
@@ -92,7 +99,7 @@ const SECURE_WEB_PREFERENCES = {
   experimentalFeatures: false,
 } as const;
 
-async function createUpdater(userData: string): Promise<DesktopUpdater> {
+function createUpdater(userData: string): DesktopUpdater {
   // Packaged apps only check updates when the release build wrote app-update.yml.
   // Source runs opt in explicitly via MAGE_DESKTOP_UPDATE_FEED; packaged builds ignore that env var.
   const localFeedUrl = !app.isPackaged ? process.env.MAGE_DESKTOP_UPDATE_FEED?.trim() || undefined : undefined;
@@ -108,7 +115,7 @@ async function createUpdater(userData: string): Promise<DesktopUpdater> {
     quitAndInstall() {},
   };
   const driver = enabled
-    ? await createElectronUpdateDriver({
+    ? createLazyUpdateDriver(() => createElectronUpdateDriver({
         localFeedUrl,
         userData,
         nativeAutoUpdater,
@@ -117,7 +124,7 @@ async function createUpdater(userData: string): Promise<DesktopUpdater> {
           app.relaunch({ args: process.argv.slice(1) });
           app.quit();
         },
-      })
+      }))
     : noopDriver;
   return createDesktopUpdater({
     currentVersion: app.getVersion(),
@@ -144,14 +151,14 @@ async function createUpdater(userData: string): Promise<DesktopUpdater> {
   });
 }
 
-function createWindow(userData: string, theme: ReturnType<typeof createDesktopTheme>, desktopUpdater: DesktopUpdater): BrowserWindow {
+function createWindow(userData: string, desktopTheme: ReturnType<typeof createDesktopTheme>, desktopUpdater: DesktopUpdater): BrowserWindow {
   const start = fitWindowBounds(readWindowBounds(userData), screen.getAllDisplays(), screen.getPrimaryDisplay());
   const win = new BrowserWindow({
-    width: 1280, height: 860, ...start, titleBarStyle: "hiddenInset", trafficLightPosition: windowButtonPosition(1), backgroundColor: theme.background(),
+    width: 1280, height: 860, ...start, titleBarStyle: "hiddenInset", trafficLightPosition: windowButtonPosition(1), backgroundColor: desktopTheme.background(),
     webPreferences: { ...SECURE_WEB_PREFERENCES, preload: path.join(import.meta.dirname, "theme-preload.cjs") },
   });
   const activeOrigin = () => mainWindow === win && !quitting ? stackController.current()?.uiOrigin : undefined;
-  theme.attach(win, activeOrigin, () => {
+  desktopTheme.attach(win, activeOrigin, () => {
     const firstScreen = waitFirstScreen;
     waitFirstScreen = false;
     return firstScreen;
@@ -263,7 +270,9 @@ async function startAndLoad(mode: SplashMode): Promise<void> {
   const token = attempt;
   const isCurrent = () => token === attempt;
   try {
-    const pageLoaded = win.loadFile(SPLASH_PATH, { query: { mode } }).then(() => true, () => false);
+    splash?.remove();
+    const cover = splash = showSplash(win, mode, SECURE_WEB_PREFERENCES);
+    theme?.showStartup();
     if (devHome) {
       if (!createPlan) {
         const keyName = seedDevHome(devHome, process.env);
@@ -274,20 +283,21 @@ async function startAndLoad(mode: SplashMode): Promise<void> {
     }
     if (!isCurrent()) return;
     const stack = await stackController.restart();
-    if (await pageLoaded && isCurrent()) {
-      await win.webContents.executeJavaScript("window.mageSplash.finish()").catch(() => undefined);
-      if (isCurrent() && readEnv("SPLASH_STATS") === "1") {
-        const stats = await win.webContents.executeJavaScript("window.mageSplash.stats()").catch(() => null);
-        if (isCurrent() && stats) console.log("[desktop] splash stats", JSON.stringify(stats));
-      }
-    }
     if (!isCurrent()) return;
     waitFirstScreen = mode === "wait";
     const returnPath = updater?.takeReturnPath();
     const startUrl = returnPath ? new URL(returnPath, stack.uiUrl).href : stack.uiUrl;
-    await win.loadURL(startUrl);
-    if (isCurrent()) waitFirstScreen = false;
-    if (isCurrent() && setupMenuItem) setupMenuItem.enabled = true;
+    const appLoaded = win.loadURL(startUrl);
+    // The full splash ends over a loaded app. The wait loader leaves at once, and the app fades in on its own.
+    if (mode === "splash") {
+      await appLoaded;
+      if (!isCurrent()) return;
+    }
+    await Promise.all([appLoaded, cover.finish()]);
+    if (!isCurrent()) return;
+    waitFirstScreen = false;
+    theme?.showApp();
+    if (setupMenuItem) setupMenuItem.enabled = true;
   } catch (err) {
     if (isCurrent()) showError((err as Error).message);
   }
@@ -331,10 +341,11 @@ void app.whenReady().then(async () => {
   installPermissionHandlers();
   installOAuthUserAgent();
   const userData = app.getPath("userData");
-  updater = await createUpdater(userData);
-  mainWindow = createWindow(userData, createDesktopTheme(userData, nativeTheme), updater);
-  const splash = readSplashPreference(userData);
-  installMenu(userData, splash);
-  await startAndLoad(splash ? "splash" : "wait");
+  updater = createUpdater(userData);
+  theme = createDesktopTheme(userData, nativeTheme);
+  mainWindow = createWindow(userData, theme, updater);
+  const fullSplash = readSplashPreference(userData);
+  installMenu(userData, fullSplash);
+  await startAndLoad(fullSplash ? "splash" : "wait");
   void updater.start();
 });

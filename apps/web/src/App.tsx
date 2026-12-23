@@ -197,10 +197,10 @@ function Layout(props: { children?: JSX.Element }) {
         .desktop-window .setup-gate-error {
           padding: var(--desktop-titlebar-height) 24px 24px;
         }
-        /* Electron reads only a literal app-region value, not var(). */
-        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window *,
-        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window::before,
-        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window *::before {
+        /* Electron reads only a literal app-region value, not var().
+           Name each drag region: with a universal selector here, every DOM insertion restyles the whole app. */
+        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window :is(.shell-toolbar, .ui-access__brand),
+        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window::before {
           -webkit-app-region: no-drag !important;
         }
         .desktop-window:not(.desktop-wizard, :has(.left-nav-shell))::before {

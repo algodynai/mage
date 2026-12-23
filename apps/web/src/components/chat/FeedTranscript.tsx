@@ -1,7 +1,7 @@
 import { channelSurface, SurfaceLogo } from "./SurfaceLogo";
 import { Icon, type IconName } from "../ui/Icon";
 import { UserImageThumbnails, createUserImages, type UserAttachmentUrl } from "./UserImageThumbnails";
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { A } from "@solidjs/router";
 import { isNoReply } from "@mage/shared/no-reply";
 import type { FeedDetail, FeedItem, FeedLive, FeedPart, FeedToolCall, InTurnMode, TurnPlan } from "@mage/shared/types";
@@ -10,7 +10,7 @@ import { writeReplyClipboard } from "../../lib/clipboard";
 import { formatReplyClipboard } from "../../lib/reply-clipboard";
 import { CopyButton, createCopyFeedback } from "../CopyButton";
 import { AssistantText, McpAppToolRow, UserText } from "./ChatBlocks";
-import { Activity, type ActivityStep } from "./Activity";
+import { Activity, ActivityPlaceholder, type ActivityStep } from "./Activity";
 import { ThreadWorking } from "./ThreadWorking";
 import { activityCallState } from "@mage/shared/activity-summary";
 import type { AppViewCall, AppViews } from "./appViews";
@@ -701,10 +701,67 @@ function TurnChecklist(props: { plan: TurnPlan; settled: boolean; running: boole
   </div>;
 }
 
+const FIRST_ROWS = 6;
+const ROW_STEP = 4;
+const whenIdle = globalThis.requestIdleCallback ?? ((callback: () => void) => setTimeout(callback, 16));
+const cancelIdle = globalThis.cancelIdleCallback ?? clearTimeout;
+
+function scrollParent(element: HTMLElement | undefined): HTMLElement | undefined {
+  for (let parent = element?.parentElement; parent; parent = parent.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+}
+
+/** The keys to draw now. Rows that join above keep the visible text in place. */
+function createTailFirst(props: { enabled?: boolean; keys: string[]; showAll: boolean; row: (key: string) => HTMLElement | undefined }) {
+  // The first drawn key. Undefined before the first items; null when every row is drawn.
+  let oldest: string | null | undefined = props.enabled ? undefined : null;
+  const [step, nextStep] = createSignal(undefined, { equals: false });
+  const drawn = createMemo(() => {
+    step();
+    const { keys } = props;
+    if (oldest === undefined && keys.length) oldest = keys.at(-FIRST_ROWS) ?? null;
+    const from = oldest && !props.showAll ? keys.indexOf(oldest) : 0;
+    if (from > 0) return keys.slice(from);
+    if (keys.length) oldest = null;
+    return keys;
+  });
+  const drawOlder = () => {
+    const row = props.row(oldest!);
+    const scroller = scrollParent(row);
+    const top = row?.getBoundingClientRect().top;
+    oldest = props.keys[props.keys.indexOf(oldest!) - ROW_STEP] ?? null;
+    nextStep();
+    if (scroller) scroller.scrollTop += row!.getBoundingClientRect().top - top!;
+  };
+  let frame = 0;
+  let idle: ReturnType<typeof whenIdle> | undefined;
+  const schedule = () => {
+    idle = undefined;
+    if (oldest) drawOlder();
+    if (oldest) idle = whenIdle(schedule);
+  };
+  createEffect(on(drawn, () => {
+    if (!oldest || frame) return;
+    // The first frame must fill the view with a margin, also when the messages are short.
+    const scroller = scrollParent(props.row(oldest));
+    while (oldest && (!scroller || scroller.scrollHeight <= scroller.clientHeight * 2)) drawOlder();
+    // Idle time can come before the first paint; a frame callback cannot.
+    frame = requestAnimationFrame(() => { idle = whenIdle(schedule); });
+  }));
+  onCleanup(() => {
+    cancelAnimationFrame(frame);
+    if (idle !== undefined) cancelIdle(idle as number);
+  });
+  return drawn;
+}
+
 export function FeedTranscript(props: TranscriptProps & {
   feed: ReturnType<typeof createFeedWindow>;
   details: ReturnType<typeof createFeedDetails>;
   sending: boolean;
+  /** For a feed that opens at its bottom: draw the last rows in the first frame and the older ones when the browser is idle. */
+  tailFirst?: boolean;
   flashing?: string;
   /** Skip a repeated first day label when a thread's source already shows that day. */
   precedingTimestamp?: number;
@@ -824,13 +881,23 @@ export function FeedTranscript(props: TranscriptProps & {
     </Show>
   );
 
+  const rowElements = new Map<string, HTMLElement>();
+  const allKeys = createMemo(() => [...transcript().rows.keys()]);
+  const keys = createTailFirst({
+    enabled: props.tailFirst,
+    get keys() { return allKeys(); },
+    // A jump looks for its message in the page.
+    get showAll() { return !!props.feed.flash(); },
+    row: (key) => rowElements.get(key),
+  });
+
   return <>
     <Show when={props.feed.status() === "loading" && !props.feed.items().length}>
       <div class="feed-notice" role="status">Loading messages…</div>
     </Show>
     <Show when={props.feed.status() === "not-found"}><div class="feed-notice" role="status">Message not found.</div></Show>
     <Show when={props.feed.status() === "error"}><div class="feed-notice" role="alert">Could not load messages.</div></Show>
-    <For each={[...transcript().rows.keys()]}>{(key) => {
+    <For each={keys()}>{(key) => {
       const item = createMemo(() => transcript().rows.get(key));
       const isRunning = createMemo(() => transcript().active?.key === key);
       const activity = () => isRunning() ? live() ?? undefined : undefined;
@@ -838,10 +905,12 @@ export function FeedTranscript(props: TranscriptProps & {
       const disclosures = new Map<string, boolean>();
       const observe = (row: HTMLElement) => {
         visible.set(row, setNear);
+        rowElements.set(key, row);
         observer?.observe(row);
         onCleanup(() => {
           observer?.unobserve(row);
           visible.delete(row);
+          rowElements.delete(key);
         });
       };
       createEffect(() => {
@@ -1066,6 +1135,9 @@ export function FeedTranscript(props: TranscriptProps & {
               failedWithoutReply={failedWithoutReply()} timestamp={assistant()?.timestamp ?? timestamp} waiting={!!activity() && !text() && !assistant()?.toolCallCount} />
             <Show when={!orderedAnswer() && joined().head}>
               <AnswerMessage text={joined().head} footer={false} />
+            </Show>
+            <Show when={settled() && !detail() && (assistant()?.toolCallCount || assistant()?.hasTrace)}>
+              <ActivityPlaceholder stopped={assistant()?.stopped} />
             </Show>
             <Show when={text() || assistant()?.stopped || assistant()?.deliveries?.length || plan()}>
               <AnswerMessage text={joined().tail} timestamp={timedAssistant()?.timestamp} footer streaming={isRunning()} />

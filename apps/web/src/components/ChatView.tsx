@@ -1873,7 +1873,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             </Show>
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
-              feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
+              tailFirst feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}

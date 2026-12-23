@@ -29,12 +29,12 @@
 }
 
 @starting-style {
-  .yp-activity__label > span { opacity: 0; transform: translateX(6px); }
+  .yp-activity:not([data-settled]) .yp-activity__label > span { opacity: 0; transform: translateX(6px); }
 }
 .yp-activity__label > .is-out { opacity: 0; transform: translateX(-6px); transition-duration: var(--dur-1); }
 .yp-activity__label > .is-out::before { content: attr(data-label); }
 @starting-style {
-  .yp-activity__label > .is-out { opacity: 1; transform: none; }
+  .yp-activity:not([data-settled]) .yp-activity__label > .is-out { opacity: 1; transform: none; }
 }
 
 .yp-activity[data-state="run"] .yp-activity__label { color: var(--ink); }

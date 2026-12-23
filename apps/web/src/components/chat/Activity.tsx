@@ -102,6 +102,16 @@ function ToolWell(props: { step: ToolStep; failed: boolean }) {
   </div>;
 }
 
+/** Holds the place of an activity line until its steps load. */
+export function ActivityPlaceholder(props: { stopped?: boolean }) {
+  return <div class="yp-activity" data-settled="">
+    <div class="yp-activity__line">
+      <span class="yp-activity__glyph"><Marker summary state={props.stopped ? "stopped" : "done"} nova={() => null} /></span>
+      <span class="yp-activity__label"><span>{props.stopped ? "Stopped" : "Worked"}</span></span>
+    </div>
+  </div>;
+}
+
 export function Activity(props: ActivityProps) {
   const disclosures = props.disclosures ?? new Map<string, boolean>();
   const bind = (key: string, element: HTMLDetailsElement, opened: () => void) =>
@@ -136,6 +146,9 @@ export function Activity(props: ActivityProps) {
       failed && `${failed} failed`].filter(Boolean).join(" · ");
   });
   const [outgoing, setOutgoing] = createSignal<string>();
+  // A line that opens settled is history: its label must not slide in.
+  const [settledFromStart, setSettledFromStart] = createSignal(!props.running);
+  createEffect(on(label, () => setSettledFromStart(false), { defer: true }));
   createEffect(on(label, (_current, previous) => {
     if (!previous || !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) return;
     setOutgoing(previous);
@@ -200,7 +213,7 @@ export function Activity(props: ActivityProps) {
     </>;
   }
 
-  return <details class="yp-activity" data-state={props.running ? "run" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
+  return <details class="yp-activity" data-state={props.running ? "run" : undefined} data-settled={settledFromStart() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
     <summary class="yp-activity__line">
       <span class="yp-activity__glyph">
         <Show when={props.running} fallback={<Marker summary nova={nova}

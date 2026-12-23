@@ -64,6 +64,7 @@ function mount(load: (id: string, signal: AbortSignal) => Promise<FeedDetail>, m
     },
     openMap: () => appViews.open(viewKey(view)),
     addPendingSend: feed.addPendingSend,
+    flashMessage: feed.flashMessage,
   };
 }
 
@@ -924,4 +925,37 @@ it("keeps separately timed narration in order when live parts reset for the next
     { text: followup.text, reasoning: [], toolCalls: [second], parts: [followup, { type: "tool", call: second }] });
   expectOrder(getByText(root, opening.text), activityDisclosure(root, "Worked · 1 tool call"),
     getByText(root, followup.text), activityDisclosure(root, "Counting pears…"));
+});
+
+it("holds the place of the activity line until the detail loads", async () => {
+  const pending = Promise.withResolvers<FeedDetail>();
+  const { frame } = mount(() => pending.promise, "full");
+  frame([{ id: "m_2", role: "assistant", timestamp: started, text: "Forty pears.", toolCallCount: 1 }]);
+  expect(root.querySelectorAll(".yp-activity__line")).toHaveLength(1);
+  expect(getByText(root, "Worked")).toBeTruthy();
+  pending.resolve({ id: "m_2", timestamp: started, text: "Forty pears.", reasoning: [], toolCalls: [scan],
+    parts: [{ type: "tool", call: scan }, { type: "text", text: "Forty pears.", timestamp: started }] });
+  await waitFor(() => expect(getByText(root, "Worked · 1 tool call")).toBeTruthy());
+  expect(root.querySelectorAll(".yp-activity__line")).toHaveLength(1);
+});
+
+it("draws the last rows first and the older rows when idle, or at once for a jump", async () => {
+  let runIdle = () => {};
+  vi.stubGlobal("requestAnimationFrame", (callback: () => void) => { runIdle = callback; return 1; });
+  root.style.overflowY = "auto";
+  Object.defineProperties(root, { clientHeight: { value: 100 }, scrollHeight: { value: 1000 } });
+  const items = Array.from({ length: 30 }, (_, index): FeedItem =>
+    ({ id: `m_${index}`, role: "user", sender: "Ada", timestamp: started + index, text: `Message ${index}` }));
+  const drawn = () => [...root.querySelectorAll<HTMLElement>("[data-feed-message]")].map((row) => row.dataset.feedMessage);
+  mount(async () => { throw new Error("no detail"); }, "full", false, { tailFirst: true }).frame(items);
+  expect(drawn()).toEqual(items.slice(-6).map(({ id }) => id));
+  runIdle();
+  await waitFor(() => expect(drawn()).toEqual(items.map(({ id }) => id)));
+
+  dispose?.();
+  const second = mount(async () => { throw new Error("no detail"); }, "full", false, { tailFirst: true });
+  second.frame(items);
+  expect(drawn()).toHaveLength(6);
+  second.flashMessage("m_1");
+  expect(drawn()).toHaveLength(30);
 });

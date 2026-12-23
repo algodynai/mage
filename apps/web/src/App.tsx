@@ -15,7 +15,6 @@ import {
   onMount,
   type JSX,
 } from "solid-js";
-import { fetchAgents } from "./api";
 import { PageNavigationContext } from "./api/core";
 import { SettingsFrame } from "./components/SettingsFrame";
 import { adminGatewayFromSearch } from "./lib/settings-nav";
@@ -72,6 +71,7 @@ import {
   getExtensionHome,
   renderExtensionRoutes,
 } from "./lib/web-route-registry";
+import { knownAgents, loadAgents } from "./lib/agent-list";
 import { documentTitle } from "./lib/document-title";
 import { stripBase } from "./lib/path";
 import { sectionHome } from "./lib/sections";
@@ -115,7 +115,8 @@ function Layout(props: { children?: JSX.Element }) {
       (!capabilities.multiUser || Boolean(capabilities.user))
         ? chatAgentId()
         : null,
-    () => fetchAgents()
+    // The sidebar keeps the list current. Only an agent that is not in it yet needs a new read.
+    (id) => loadAgents(knownAgents()?.some((agent) => agent.id === id) ? 60_000 : 0)
   );
   const chatAgentName = createMemo(
     () => chatAgents()?.find((agent) => agent.id === chatAgentId())?.name

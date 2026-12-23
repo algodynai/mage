@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getByRole, queryByRole, within } from "@testing-library/dom";
-import { ErrorBoundary } from "solid-js";
+import { ErrorBoundary, Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { Route, Router } from "@solidjs/router";
 
@@ -29,7 +29,7 @@ const responseAt = Date.UTC(2026, 10, 29, 10);
 const idle: { running: boolean; lastResponseAt: number; lastResponseThread?: string | null; excerpt: string; unread: boolean } =
   { running: false, lastResponseAt: 0, lastResponseThread: null, excerpt: "", unread: false };
 let entries: Record<string, typeof idle & {
-  workingThread?: string; threadReply?: { thread: string; text: string; at: number };
+  focusThread?: string | null; workingThread?: string; threadReply?: { thread: string; text: string; at: number };
   lastMessageAt?: number; ownExcerpt?: true;
 }>;
 let reads: { agentId: string; seenAt: number }[];
@@ -690,4 +690,127 @@ it("waits for a pending focus save before looking up the same agent", async () =
   finishSave(Response.json({ ok: true }));
   await flush();
   expect(window.location.pathname + window.location.search).toBe("/chat/local?thread=orchard");
+});
+
+const focusRequests = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes("/me/agent-focus?")).length;
+
+/** Holds every GET of `path` until the returned function runs. */
+function hold(path: string) {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).split("?")[0] === path && !init?.method) await held;
+    return answer(input, init);
+  }));
+  return release;
+}
+
+it("opens the thread that the activity names without a lookup, also after a later tab change", async () => {
+  const { saveAgentFocus } = await import("../api/agent-focus");
+  entries = {
+    local: { ...idle, lastResponseAt: responseAt, lastResponseThread: "orchard", unread: true, focusThread: "orchard" },
+    new: { ...idle, focusThread: null },
+  };
+  const view = mount();
+  await flush();
+  const open = async (name: RegExp) => {
+    getByRole(view, "link", { name }).click();
+    await flush();
+    return window.location.pathname + window.location.search;
+  };
+  expect(await open(/^Local/)).toBe("/chat/local?thread=orchard");
+  expect(await open(/^New/)).toBe("/chat/new");
+
+  // The snapshot is older than this save. The unread reply still wins over it.
+  saveAgentFocus("local", "nursery");
+  expect(await open(/^Local/)).toBe("/chat/local?thread=orchard");
+  await open(/^New/);
+  entries = { ...entries, local: { ...entries.local, unread: false, focusThread: "nursery" } };
+  await vi.advanceTimersByTimeAsync(60_000);
+  saveAgentFocus("local", null);
+  expect(await open(/^Local/)).toBe("/chat/local");
+  expect(focusRequests()).toBe(0);
+});
+
+it("selects the clicked row at once and shares the lookup that the pointer started", async () => {
+  const release = hold("/api/me/agent-focus");
+  const view = mount();
+  await flush();
+  const link = getByRole(view, "link", { name: /^Local/ });
+  link.closest("[data-agent-id]")!.dispatchEvent(new MouseEvent("pointerenter"));
+  await vi.advanceTimersByTimeAsync(50);
+  expect(focusRequests()).toBe(1);
+  expect(link.getAttribute("aria-current")).toBeNull();
+  link.click();
+  expect(link.getAttribute("aria-current")).toBe("page");
+  expect(window.location.pathname).toBe("/");
+  release();
+  await flush();
+  expect(window.location.pathname).toBe("/chat/local");
+  expect(focusRequests()).toBe(1);
+});
+
+it("keeps the page and the focused field when the window regains focus", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  disposers.push(render(() => <Router><Route path="*" component={() =>
+    <Suspense fallback={<p>Loading app</p>}><input aria-label="Message" /><LeftNavShell /></Suspense>} /></Router>, host));
+  await flush();
+  const field = getByRole(host, "textbox", { name: "Message" });
+  field.focus();
+  const release = hold("/api/agents");
+  window.dispatchEvent(new Event("focus"));
+  await flush();
+  expect(host.textContent).not.toContain("Loading app");
+  expect(document.activeElement).toBe(field);
+  release();
+  await flush();
+  expect(getByRole(host, "link", { name: /^Local/ })).toBeTruthy();
+});
+
+it("shows the last agents and scroll position in the first frame of a return visit", async () => {
+  const first = mount();
+  await flush();
+  const list = (view: HTMLElement) => view.querySelector<HTMLElement>(".sessions-list")!;
+  list(first).scrollTop = 150;
+  list(first).dispatchEvent(new Event("scroll"));
+  disposers.pop()!();
+
+  const release = hold("/api/agents");
+  const second = mount();
+  await flush();
+  expect(getByRole(second, "link", { name: /^Local/ })).toBeTruthy();
+  expect(list(second).scrollTop).toBe(150);
+  disposers.pop()!();
+
+  setCapabilitiesForTests({ multiUser: true, user: { id: crypto.randomUUID() } });
+  const { setCacheViewer } = await import("../api/cache");
+  setCacheViewer("someone else");
+  const other = mount();
+  await flush();
+  expect(queryByRole(other, "link", { name: /^Local/ })).toBeNull();
+  release();
+  await flush();
+  setCacheViewer(undefined);
+});
+
+it("reserves the place of the empty rooms message when the last visit had no rooms", async () => {
+  const user = { id: crypto.randomUUID() };
+  setCapabilitiesForTests({ multiUser: true, user });
+  localStorage.setItem("mage:rooms-empty:" + user.id, "1");
+  const answer = globalThis.fetch;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).startsWith("/api/rooms")) return answer(input, init);
+    await held;
+    return new Response(null, { status: 503 });
+  }));
+  const view = mount();
+  await flush();
+  expect(view.textContent).toContain("No rooms yet");
+  release();
+  await flush();
+  // A failed read does not confirm that there are no rooms.
+  expect(view.textContent).not.toContain("No rooms yet");
 });

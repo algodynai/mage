@@ -359,7 +359,7 @@ describe("durable home", () => {
       saveAgentFocus("iris@studio", null);
       // A slow save must not hold up the sidebar's lookup for an unrelated agent.
       const lookedUpLocal = vi.fn();
-      void fetchAgentFocus("scout", AbortSignal.timeout(1_000)).then(lookedUpLocal, () => {});
+      void fetchAgentFocus("scout").then(lookedUpLocal, () => {});
       await vi.waitFor(() => expect(lookedUpLocal).toHaveBeenCalledWith(null));
       saveAgentFocus("scout", "orchard");
       renderHome();

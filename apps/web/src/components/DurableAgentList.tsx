@@ -1,19 +1,21 @@
 import { Icon, type IconName } from "./ui/Icon";
 import { Button, ButtonLink } from "./ui/Button";
 import { A, useBeforeLeave, useNavigate } from "@solidjs/router";
-import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { fetchAgents } from "../api";
-import { fetchAgentFocus } from "../api/agent-focus";
+import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { fetchAgentFocus, knownAgentFocus } from "../api/agent-focus";
 import { deleteAgent } from "../api/agents";
 import { fetchMainAgentPreference } from "../api/main-agent";
 import { useGatewayModes } from "../lib/account-teams";
 import { agentActivity, agentExitPhase, finishedAgentTurns } from "../lib/agent-activity";
+import { agentsChanged, knownAgents, loadAgents, setKnownAgents } from "../lib/agent-list";
+import { prefetchChat } from "../lib/chat-prefetch";
 import { registerNova } from "../lib/nova";
 import { gatewayInitials } from "../lib/gateway-initials";
 import { AgentAvatarFill } from "./AgentAvatarFill";
+import { peekCached, putCached } from "../api/cache";
 import { archiveRoom, deleteRoom, roomHref } from "../api/rooms";
-import { refreshRooms, removeSidebarRoom, roomsLoaded, sidebarRooms, watchSidebarRooms, type SidebarRoom } from "../lib/rooms";
-import { completePins, emptyLayout, readOrder, saverForViewer, setSidebarRoomPin, type SidebarGroup, type SidebarLayout } from "../lib/sidebar-order";
+import { refreshRooms, removeSidebarRoom, roomsExpectedEmpty, roomsLoaded, sidebarRooms, watchSidebarRooms, type SidebarRoom } from "../lib/rooms";
+import { completePins, readOrder, saverForViewer, setSidebarRoomPin, type SidebarGroup, type SidebarLayout } from "../lib/sidebar-order";
 import { roomPinKey, roomPinPrefix } from "../lib/sidebar-room-key";
 import { showToast } from "../lib/toast";
 import { createCanCreateAgent } from "../lib/can-create-agent";
@@ -22,6 +24,7 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 import "./DurableAgentList.css";
 import "./RemoteAgentMark.css";
 
+const scrollKey = "agents-scroll";
 const orderLoadError = "Agent order could not be loaded.";
 
 function SidebarEmptyRow(props: { icon?: IconName; role?: "alert"; text: string; children?: JSX.Element }) {
@@ -127,7 +130,7 @@ export function DurableAgentList(props: {
   };
   watchSidebarRooms(() => props.visible);
   const rooms = createMemo(() => new Map(sidebarRooms().map((room) => [roomHref(room), room])));
-  const showEmptyRooms = () => roomsLoaded() && rooms().size === 0;
+  const showEmptyRooms = () => (roomsLoaded() || roomsExpectedEmpty()) && rooms().size === 0;
   const unpinnedRoomPaths = () => [...rooms()].filter(([path, room]) => !room.pinned && (!roomsCollapsed() || path === props.selectedPath)).map(([path]) => path);
   const roomPins = createMemo(() => new Map(sidebarRooms().filter((room) => room.pinned).map((room) => [roomPinKey(room), room])));
 
@@ -215,32 +218,58 @@ export function DurableAgentList(props: {
     if (props.selectedPath === roomHref(target)) navigate("/", { replace: true });
     void refreshRooms();
   }
-  let focusLookup: AbortController | undefined;
-  useBeforeLeave(() => focusLookup?.abort());
-  onCleanup(() => focusLookup?.abort());
+  // The row shows as selected from the click on, before the page is ready to change.
+  const [opening, setOpening] = createSignal<string>();
+  let focusLookup: symbol | undefined;
+  const cancelOpening = () => {
+    focusLookup = undefined;
+    setOpening(undefined);
+  };
+  useBeforeLeave(cancelOpening);
+  onCleanup(cancelOpening);
 
-  async function openAgent(event: MouseEvent, id: string, linked?: { name: string; gateway?: string }) {
+  let dwell: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(dwell));
+  /** The pointer or the focus is on a row: read what a click on it needs. */
+  function prefetchAgent(id: string) {
+    clearTimeout(dwell);
+    if (id === props.selectedId) return;
+    const thread = knownAgentFocus(id);
+    if (thread !== undefined) prefetchChat(id, thread ?? undefined);
+    else void fetchAgentFocus(id).then((found) => prefetchChat(id, found ?? undefined), () => undefined);
+  }
+
+  function openAgent(event: MouseEvent, id: string, linked?: { name: string; gateway?: string }) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    focusLookup?.abort();
+    cancelOpening();
     if (id === props.selectedId) {
       props.onSelect?.();
       return;
     }
 
     event.preventDefault();
-    const lookup = new AbortController();
-    focusLookup = lookup;
     const deadline = Date.now() + 2_000;
-    const thread = await fetchAgentFocus(id, lookup.signal).catch(() => null);
-    if (lookup.signal.aborted) return;
-    focusLookup = undefined;
-    const query = thread ? "?" + new URLSearchParams({ thread }) : "";
-    // Give Main a brief detail attempt even if focus used the whole deadline.
-    const state = !thread && linked
-      ? { linkedMain: { id, name: linked.name, deadline: Math.max(deadline, Date.now() + 100), gateway: linked.gateway } }
-      : undefined;
-    navigate(`/chat/${encodeURIComponent(id)}${query}`, { state });
-    props.onSelect?.();
+    const go = (thread: string | null) => {
+      const query = thread ? "?" + new URLSearchParams({ thread }) : "";
+      // Give Main a brief detail attempt even if focus used the whole deadline.
+      const state = !thread && linked
+        ? { linkedMain: { id, name: linked.name, deadline: Math.max(deadline, Date.now() + 100), gateway: linked.gateway } }
+        : undefined;
+      navigate(`/chat/${encodeURIComponent(id)}${query}`, { state });
+      props.onSelect?.();
+    };
+    const known = knownAgentFocus(id);
+    if (known !== undefined) {
+      go(known);
+      return;
+    }
+    const lookup = focusLookup = Symbol();
+    setOpening(id);
+    void fetchAgentFocus(id).catch(() => null).then((thread) => {
+      if (focusLookup !== lookup) return;
+      go(thread);
+      cancelOpening();
+    });
   }
 
   const saves = saverForViewer();
@@ -248,32 +277,33 @@ export function DurableAgentList(props: {
   const [error, setError] = createSignal("");
   const [saveError, setSaveError] = createSignal(initialSave.failed?.error ?? "");
   const [announcement, setAnnouncement] = createSignal(initialSave.message);
-  const [agentsLoaded, setAgentsLoaded] = createSignal(false);
+  const [agentsLoaded, setAgentsLoaded] = createSignal(knownAgents() !== undefined);
   const [agentsLoadFailed, setAgentsLoadFailed] = createSignal(false);
   const hintId = createUniqueId();
   const [agents, { refetch, mutate }] = createResource(async () => {
     try {
-      const items = await fetchAgents();
-      if (Array.isArray(items)) {
-        setAgentsLoaded(true);
-        setAgentsLoadFailed(false);
-        return items;
-      }
+      const items = await loadAgents();
+      setAgentsLoaded(true);
+      setAgentsLoadFailed(false);
+      return items;
     } catch { /* Show the read failure and retry on focus. */ }
     setAgentsLoadFailed(true);
     return [];
-  }, { initialValue: [] });
+  }, { initialValue: knownAgents() ?? [] });
+  // `latest`: a read of the pending resource would replace the whole app with its loading fallback.
+  const agentList = () => agents.latest;
   createEffect(on(finishedAgentTurns, (finished) => {
     if (!finished.length) return;
-    const names = new Map(agents.latest.map(({ id, name }) => [id, name]));
+    const names = new Map(agentList().map(({ id, name }) => [id, name]));
     props.announceFinish(finished.map(({ id, unread }) =>
       (names.get(id) ?? id) + " finished." + (unread && props.readingId !== id ? " New message." : "")
     ).join(" "));
   }, { defer: true }));
-  const [layout, setLayout] = createSignal(initialSave.pending ? initialSave.layout : emptyLayout);
+  const [layout, setLayout] = createSignal(initialSave.layout);
   const [mainAgent, { refetch: refreshMainAgent }] = createResource(
-    () => agents().some((agent) => agent.canDelete && !agent.gateway),
+    () => agentList().some((agent) => agent.canDelete && !agent.gateway),
     () => fetchMainAgentPreference().catch(() => null),
+    { initialValue: null },
   );
   const [deletion, setDeletion] = createSignal<AgentDeletion>();
   const deletionBusy = () => deletion()?.phase === "deleting" || deletion()?.phase === "leaving";
@@ -310,7 +340,7 @@ export function DurableAgentList(props: {
   void refreshOrder();
 
   const displayed = createMemo(() => {
-    const remaining = new Map(agents().map((agent) => [agent.id, agent]));
+    const remaining = new Map(agentList().map((agent) => [agent.id, agent]));
     const ordered = [];
     for (const id of layout().agentIds) {
       const agent = remaining.get(id);
@@ -323,7 +353,7 @@ export function DurableAgentList(props: {
     equals: (before, after) => before.length === after.length && before.every((agent, index) => agent === after[index]),
   });
   const displayedIds = createMemo(() => displayed().map(({ id }) => id));
-  const agentsById = createMemo(() => new Map(agents().map((agent) => [agent.id, agent])));
+  const agentsById = createMemo(() => new Map(agentList().map((agent) => [agent.id, agent])));
   const orderedPins = createMemo(() => completePins(layout().pinned));
   const pinned = createMemo(() => new Set(orderedPins()));
 
@@ -367,17 +397,23 @@ export function DurableAgentList(props: {
   };
 
   const refreshAgents = () => { if (!deletionBusy()) void refetch(); };
+  const onAgentsChanged = () => {
+    agentsChanged();
+    refreshAgents();
+  };
   const onMainAgentChanged = () => { void refreshMainAgent(); };
   const onFocus = () => { refreshAgents(); void refreshOrder(); onMainAgentChanged(); };
   window.addEventListener("focus", onFocus);
-  window.addEventListener("chat-projects-changed", refreshAgents);
+  window.addEventListener("chat-projects-changed", onAgentsChanged);
   window.addEventListener("main-agent-changed", onMainAgentChanged);
   onCleanup(() => {
     orderRead++;
     window.removeEventListener("focus", onFocus);
-    window.removeEventListener("chat-projects-changed", refreshAgents);
+    window.removeEventListener("chat-projects-changed", onAgentsChanged);
     window.removeEventListener("main-agent-changed", onMainAgentChanged);
   });
+
+  onMount(() => { list.scrollTop = peekCached<number>(scrollKey) ?? 0; });
 
   const rows = () => Array.from(list.querySelectorAll<HTMLElement>("[data-agent-id]"));
   const snapshot = () => {
@@ -436,6 +472,7 @@ export function DurableAgentList(props: {
       groups: current.groups.map((group) => ({ ...group, agentIds: remaining(group.agentIds) })),
     };
     mutate((items) => items.filter((agent) => agent.id !== id));
+    setKnownAgents(agentList());
     saves.acceptRead(afterDelete);
     setLayout(afterDelete);
     setDeletion(undefined);
@@ -922,7 +959,7 @@ export function DurableAgentList(props: {
     const agent = () => agentsById().get(id);
     const name = () => agent()?.name ?? id;
     const gateway = () => agent()?.gateway;
-    const protectedMain = () => !gateway() && mainAgent()?.mainAgentId === id;
+    const protectedMain = () => !gateway() && mainAgent.latest?.mainAgentId === id;
     const gatewayTitle = () => {
       const host = gateway();
       return host ? `Runs on ${host} (linked gateway)` : undefined;
@@ -945,7 +982,7 @@ export function DurableAgentList(props: {
       if (activity?.excerpt) return activity.ownExcerpt ? { who: "You:", tail: " " + activity.excerpt } : { text: activity.excerpt };
       return { text: agent()?.role?.trim() || agent()?.description || "" };
     });
-    const selected = () => props.selectedId === id;
+    const selected = () => (opening() ?? props.selectedId) === id;
     let link!: HTMLAnchorElement;
     let openTileMenu: (() => void) | undefined;
     let held: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -960,8 +997,14 @@ export function DurableAgentList(props: {
           "durable-pinned-tile": tile, unread: unread(), closing: closing(), released: exit()?.closing === false,
           "confirming-delete": confirming(id),
         }}
+        onPointerEnter={() => {
+          clearTimeout(dwell);
+          dwell = setTimeout(() => prefetchAgent(id), 50);
+        }}
+        onPointerLeave={() => clearTimeout(dwell)}
         onPointerDown={(event) => {
           if (confirming(id) || deletionBusy() || (event.target as Element).closest(".session-actions")) return;
+          prefetchAgent(id);
           if (event.pointerType === "touch") {
             if (!tile || !event.isPrimary) return;
             cancelHold();
@@ -983,6 +1026,7 @@ export function DurableAgentList(props: {
           aria-current={selected() ? "page" : undefined}
           title={tile ? [name(), [subtitle().text, subtitle().where, subtitle().tail].filter(Boolean).join(" "), timestamp() ? props.relativeTime(timestamp(), props.now) : ""].filter(Boolean).join(" · ") : name()}
           draggable={false}
+          onFocus={() => prefetchAgent(id)}
           onClick={(event) => {
             if (heldMenu || confirming(id)) {
               heldMenu = false;
@@ -990,7 +1034,7 @@ export function DurableAgentList(props: {
               event.stopPropagation();
               return;
             }
-            void openAgent(event, id, agent()?.gateway ? { name: name(), gateway: agent()?.gateway } : undefined);
+            openAgent(event, id, agent()?.gateway ? { name: name(), gateway: agent()?.gateway } : undefined);
           }}
           onContextMenu={(event) => {
             if (!tile || confirming(id)) return;
@@ -1189,7 +1233,8 @@ export function DurableAgentList(props: {
         </div>
       </Show>
       <div class="sessions-list" classList={{ "is-dragging": dragging() }}
-        role="list" aria-describedby={hintId} aria-busy={pendingSaves() > 0} ref={list}>
+        role="list" aria-describedby={hintId} aria-busy={pendingSaves() > 0} ref={list}
+        onScroll={() => putCached(scrollKey, list.scrollTop)}>
         <Show when={shownPins().length > 0}>
           <section class="durable-pinned-shelf" aria-label="Pinned" ref={pinShelf}>
             <For each={shownPins()}>{(id, index) => <>
@@ -1253,7 +1298,7 @@ export function DurableAgentList(props: {
               <Button size="sm" icon="rotate-cw" onClick={refreshAgents}>Try again</Button>
             </SidebarEmptyRow>
           </Show>
-          <Show when={!agentsLoadFailed() && agentsLoaded() && agents().length === 0}>
+          <Show when={!agentsLoadFailed() && agentsLoaded() && agentList().length === 0}>
             <SidebarEmptyRow text="No agents yet. An agent has its own memory, tools and chat.">
               <Show when={canCreateAgent()}>
                 <ButtonLink size="sm" icon="plus" href="/agents/new">New agent</ButtonLink>
@@ -1278,7 +1323,7 @@ export function DurableAgentList(props: {
           onCancel={() => setDeletingRoom(undefined)} onConfirm={() => confirmRoomDeletion(target())} />
       }</Show>
       <Show when={creatingRoom()}>
-        <NewRoomDialog agents={agents.latest} onClose={() => setCreatingRoom(false)} onCreate={(room) => {
+        <NewRoomDialog agents={agentList()} onClose={() => setCreatingRoom(false)} onCreate={(room) => {
           setCreatingRoom(false);
           void refreshRooms();
           navigate(roomHref(room));

@@ -1,7 +1,7 @@
 import { platformName } from "@mage/shared/branding";
 import type { CapabilitiesResponse } from "../api/types";
 import { fetchCapabilities } from "../api";
-import { setCacheViewer } from "../api/cache";
+import { clearCached, setCacheViewer } from "../api/cache";
 import { batch, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 
@@ -96,6 +96,7 @@ export function resetCapabilitiesForTests(): void {
   setCapabilities({ ...defaultCapabilities, gatewayLink: undefined });
   setCapabilitiesReady(false);
   setCapabilitiesFailed(false);
+  clearCached();
   loadPromise = null;
   queuedReload = null;
 }

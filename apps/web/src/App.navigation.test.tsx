@@ -503,3 +503,20 @@ it("toggles the sidebar with ⌘B on a Chats screen and does nothing on a screen
   pressCmdB();
   expect(stored()).toBe("true");
 });
+
+it("does not read the agent list again when another known agent opens", async () => {
+  const answer = globalThis.fetch;
+  const second = { ...agent, id: "second", name: "Second agent" };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === "/api/agents" ? Response.json([agent, second])
+      : String(input) === "/api/agents/second" ? Response.json(second) : answer(input, init)));
+  history.replaceState({}, "", "/chat/demo");
+  dispose = render(() => <App />, root);
+  await waitFor(() => expect(document.title).toContain("Demo agent"));
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([path]) => String(path) === "/api/agents").length;
+  const before = reads();
+  history.pushState({}, "", "/chat/second");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await waitFor(() => expect(document.title).toContain("Second agent"));
+  expect(reads()).toBe(before);
+});

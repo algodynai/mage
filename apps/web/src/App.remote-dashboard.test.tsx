@@ -207,7 +207,7 @@ it("follows list and pinned links in the same tab, and returns to the remembered
   const sidebar = within(getByRole(root, "navigation", { name: "Dashboards" }));
   const current = await waitFor(() => sidebar.getByRole("link", { name: "Local report", current: "page" }));
   expect(current.getAttribute("target")).toBeNull();
-  expect(sidebar.getByRole("link", { name: "Linked report" }).getAttribute("aria-current")).toBeNull();
+  expect((await sidebar.findByRole("link", { name: "Linked report" })).getAttribute("aria-current")).toBeNull();
   const back = dashboardBar().getByRole("link", { name: "Your dashboards" });
   expect(back.getAttribute("href")).toBe("/dashboards?gateway=_local");
   fireEvent.click(back);

@@ -959,3 +959,15 @@ it("draws the last rows first and the older rows when idle, or at once for a jum
   second.flashMessage("m_1");
   expect(drawn()).toHaveLength(30);
 });
+
+it("draws short rows only until they fill the first view", () => {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  root.style.overflowY = "auto";
+  const drawn = () => [...root.querySelectorAll<HTMLElement>("[data-feed-message]")].map((row) => row.dataset.feedMessage);
+  // The height follows the rows that are in the page, as in a browser: 18 rows pass three views.
+  Object.defineProperties(root, { clientHeight: { value: 100 }, scrollHeight: { get: () => drawn().length * 21 } });
+  const items = Array.from({ length: 30 }, (_, index): FeedItem =>
+    ({ id: `m_${index}`, role: "user", sender: "Ada", timestamp: started + index, text: `Message ${index}` }));
+  mount(async () => { throw new Error("no detail"); }, "full", false, { tailFirst: true }).frame(items);
+  expect(drawn()).toEqual(items.slice(-18).map(({ id }) => id));
+});

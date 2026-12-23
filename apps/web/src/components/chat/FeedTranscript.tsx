@@ -746,7 +746,12 @@ function createTailFirst(props: { enabled?: boolean; held?: () => boolean; keys:
     if (!oldest || frame) return;
     // The first frame must fill the view with a margin, also when the messages are short.
     const scroller = scrollParent(props.row(oldest));
-    while (oldest && (!scroller || scroller.scrollHeight <= scroller.clientHeight * 2)) drawOlder();
+    // Solid adds the rows after this effect, and then runs it again: only then is the new height known.
+    // Three views: at the end of a shorter list, the chat is near enough to the top to read older messages.
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight * 3) {
+      drawOlder();
+      return;
+    }
     // Idle time can come before the first paint; a frame callback cannot.
     frame = requestAnimationFrame(() => { idle = whenIdle(schedule); });
   }));

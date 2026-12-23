@@ -64,13 +64,22 @@ describe("releaseOptions", () => {
     expect(env).toEqual({ ...input, MAGE_SIGNING_TEAM: "TESTTEAMID" });
   });
 
+  it("preserves an explicit APPLE_KEYCHAIN for the keychain profile", () => {
+    vi.mocked(execFileSync).mockReturnValue(`  1) ${fingerprint} "Developer ID Application: Test (TESTTEAMID)"\n`);
+    const keychain = "/Users/example/Library/Keychains/signing.keychain-db";
+    const { env } = releaseOptions({ ...input, APPLE_KEYCHAIN: `  ${keychain}  ` });
+    expect(env.APPLE_KEYCHAIN).toBe(keychain);
+  });
+
   it("configures the gateway version, arm64 zip target, and GitHub release feed without putting the DMG in the feed", () => {
     vi.mocked(execFileSync).mockReturnValue(`  1) ${fingerprint} "Developer ID Application: Test (TESTTEAMID)"\n`);
     const { args } = releaseOptions(input, "0.42.3");
     expect(args).toContain("-c.extraMetadata.version=0.42.3");
     expect(args).toContain("-c.dmg.writeUpdateInfo=false");
-    expect(args).toContain("-c.mac.target.2.target=zip");
-    expect(args).toContain("-c.mac.target.2.arch=arm64");
+    const macIdx = args.indexOf("--mac");
+    expect(macIdx).toBeGreaterThanOrEqual(0);
+    expect(args.slice(macIdx, macIdx + 5)).toEqual(["--mac", "dir", "dmg", "zip", "--arm64"]);
+    expect(args.some((arg) => arg.startsWith("-c.mac.target."))).toBe(false);
     expect(args).toContain("-c.publish.provider=github");
     expect(args).toContain("-c.publish.owner=algodynai");
     expect(args).toContain("-c.publish.repo=mage");
@@ -123,5 +132,25 @@ describe("stapleRelease", () => {
     expect(execFileSync).toHaveBeenCalledWith("xcrun", ["notarytool", "submit", dmg,
       "--keychain-profile", input.APPLE_KEYCHAIN_PROFILE, "--wait", "--output-format", "json"], expect.any(Object));
     expect(execFileSync).not.toHaveBeenCalledWith("xcrun", ["stapler", "staple", dmg], expect.anything());
+  });
+
+  it("passes --keychain to notarytool submit when APPLE_KEYCHAIN is set", () => {
+    const keychain = "/Users/example/Library/Keychains/signing.keychain-db";
+    const env = { ...input, APPLE_KEYCHAIN: keychain, MAGE_SIGNING_TEAM: "TESTTEAMID" };
+    const dmg = path.join(directory, "Mage-0.0.0-arm64.dmg");
+    vi.mocked(execFileSync)
+      .mockReturnValueOnce("")
+      .mockReturnValueOnce("")
+      .mockReturnValueOnce(JSON.stringify({ status: "Accepted", id: "ok-id" }))
+      .mockReturnValueOnce("")
+      .mockReturnValueOnce("");
+
+    stapleRelease(directory, "0.0.0", env);
+    expect(execFileSync).toHaveBeenCalledWith("xcrun", [
+      "notarytool", "submit", dmg,
+      "--keychain-profile", input.APPLE_KEYCHAIN_PROFILE,
+      "--keychain", keychain,
+      "--wait", "--output-format", "json",
+    ], expect.any(Object));
   });
 });

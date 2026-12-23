@@ -34,8 +34,11 @@ export function releaseOptions(sourceEnv, version) {
   if (!identity) throw new Error("Install the Developer ID Application identity in the keychain.");
 
   const env = { ...sourceEnv, APPLE_KEYCHAIN_PROFILE: profile, MAGE_SIGNING_TEAM: identity[1] };
+  const keychain = sourceEnv.APPLE_KEYCHAIN?.trim();
+  if (keychain) env.APPLE_KEYCHAIN = keychain;
+  else delete env.APPLE_KEYCHAIN;
   for (const name of Object.keys(env)) {
-    if (["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_API_ISSUER", "APPLE_TEAM_ID", "APPLE_KEYCHAIN"].includes(name)
+    if (["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_API_ISSUER", "APPLE_TEAM_ID"].includes(name)
       || name.startsWith("APPLE_API_KEY") || name.startsWith("CSC_")) delete env[name];
   }
   return {
@@ -51,12 +54,7 @@ export function releaseOptions(sourceEnv, version) {
       "-c.mac.entitlements=entitlements/mac-release.plist",
       "-c.mac.entitlementsInherit=entitlements/mac-release.plist",
       "-c.mac.preAutoEntitlements=false",
-      "-c.mac.target.0.target=dir",
-      "-c.mac.target.0.arch=arm64",
-      "-c.mac.target.1.target=dmg",
-      "-c.mac.target.1.arch=arm64",
-      "-c.mac.target.2.target=zip",
-      "-c.mac.target.2.arch=arm64",
+      "--mac", "dir", "dmg", "zip", "--arm64",
       "-c.dmg.sign=true",
       "-c.dmg.writeUpdateInfo=false",
       "-c.publish.provider=github",
@@ -78,8 +76,10 @@ export function stapleRelease(releaseDir, version, env) {
   execFileSync("xcrun", ["stapler", "validate", app], { stdio: "inherit", env });
   execFileSync("codesign", ["--verify", "--strict", "-R", developerIdRequirement(readEnv("SIGNING_TEAM", env)), dmg], { env });
   fs.rmSync(`${dmg}.blockmap`, { force: true });
-  const result = JSON.parse(execFileSync("xcrun", ["notarytool", "submit", dmg,
-    "--keychain-profile", env.APPLE_KEYCHAIN_PROFILE, "--wait", "--output-format", "json"], { encoding: "utf8", env }));
+  const keychain = env.APPLE_KEYCHAIN?.trim();
+  const submitArgs = ["notarytool", "submit", dmg, "--keychain-profile", env.APPLE_KEYCHAIN_PROFILE,
+    ...(keychain ? ["--keychain", keychain] : []), "--wait", "--output-format", "json"];
+  const result = JSON.parse(execFileSync("xcrun", submitArgs, { encoding: "utf8", env }));
   console.log(`DMG notarization: ${result.status} (${result.id})`);
   if (result.status !== "Accepted") throw new Error("The notary service did not accept the DMG.");
   execFileSync("xcrun", ["stapler", "staple", dmg], { stdio: "inherit", env });

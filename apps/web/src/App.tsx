@@ -13,9 +13,12 @@ import {
   createResource,
   onCleanup,
   onMount,
+  untrack,
   type JSX,
 } from "solid-js";
 import { PageNavigationContext } from "./api/core";
+import { getDurableMode } from "./api/durable-mode";
+import { prefetchChat } from "./lib/chat-prefetch";
 import { SettingsFrame } from "./components/SettingsFrame";
 import { adminGatewayFromSearch } from "./lib/settings-nav";
 import { useSectionGateways } from "./lib/section-gateway";
@@ -124,6 +127,18 @@ function Layout(props: { children?: JSX.Element }) {
   // The gateway of the chat agent comes from the resolved agent list, never from its ID suffix.
   const chatGateway = createMemo(() => chatAgents()?.find((agent) => agent.id === chatAgentId())?.gateway);
   useScheduleAlerts(() => !isLoginPage(), chatAgentId, chatGateway);
+
+  // The first page can be a chat. Read what it needs while the page is still on its way.
+  let opened = false;
+  createEffect(() => {
+    if (opened || !capabilitiesReady() || (capabilities.multiUser && !capabilities.user)) return;
+    opened = true;
+    const agentId = untrack(chatAgentId);
+    const query = new URLSearchParams(untrack(() => location.search));
+    if (!agentId || query.has("session") || query.has("run")) return;
+    void getDurableMode().catch(() => undefined);
+    prefetchChat(agentId, query.get("thread") || undefined);
+  });
 
   onMount(() => {
     void loadCapabilities().catch(() => undefined);

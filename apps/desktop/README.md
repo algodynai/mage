@@ -2,6 +2,8 @@
 
 On Apple Silicon, `pnpm --filter @mage/desktop dist` builds an ad-hoc-signed `Mage.app` and DMG in `apps/desktop/release`. It does not use a Developer ID certificate or the notary service.
 
+The build packs the gateway in `Contents/Resources/gateway.asar`. macOS copies, checks, and deletes each app file while the app is closed for an update, so one archive makes the restart much shorter than 33,000 loose files. Native files and the built-in skills stay on disk in `gateway.asar.unpacked`. The build stops if a native file is only in the archive. To list the archive, run `pnpm --filter @mage/desktop exec asar list <app>/Contents/Resources/gateway.asar`.
+
 ## Upgrade from Yoplai.app
 
 Quit Yoplai.app before launching Mage.app. On first launch, Mage moves `~/Library/Application Support/Yoplai/home` to `~/Library/Application Support/Mage/home` if the old home has a config and the Mage home is empty or absent. A symlink at the old location preserves absolute paths saved in agents and chats. A running Yoplai process or a non-empty Mage home without a config blocks the move and shows an error with both paths.
@@ -34,9 +36,9 @@ pnpm --filter @mage/desktop dist:release
 
 Find `Mage.app`, the disk image (DMG), the Apple Silicon ZIP (`Mage-X.Y.Z-arm64-mac.zip`), and `latest-mac.yml` in `apps/desktop/release/signed`.
 The release build sets the desktop app version from `apps/gateway/package.json` so the app, artifact names, notarization step, and update feed stay in sync. It writes the GitHub releases update feed config (`algodynai/mage`, latest non-prerelease) into the app bundle and lists the ZIP (not the stapled DMG) in `latest-mac.yml`. Ad-hoc `dist` builds set `publish: null`, write no update feed config, and show no update UI.
-The release command signs the app and DMG, submits them to Apple, and staples their tickets. It also runs `scripts/packaged-check.mjs` on the signed app: SQLite, offline OCR, text extraction, canvas assets and catalog install through the UI port.
+The release command signs the app and DMG, submits them to Apple, and staples their tickets. It also runs `scripts/packaged-check.mjs` on the signed app: SQLite, built-in skills, image resize, offline OCR, text extraction, canvas assets and catalog install through the UI port.
 
-To run the check by hand, use `node apps/desktop/scripts/packaged-check.mjs <app> [reference-app]`. Add a reference app only to compare startup timings.
+To run the check by hand, use `node apps/desktop/scripts/packaged-check.mjs <app> [reference-app]`. Add a reference app only to compare startup timings. The reference app must also have `gateway.asar`.
 
 ## Publish a release
 

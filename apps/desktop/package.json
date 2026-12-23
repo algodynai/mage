@@ -16,6 +16,7 @@
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {
+    "@electron/asar": "^4.3.4",
     "@electron/rebuild": "^4.2.1",
     "electron": "^45.0.0",
     "electron-builder": "^26.18.0"

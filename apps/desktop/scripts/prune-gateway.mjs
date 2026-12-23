@@ -10,28 +10,6 @@ const sqliteBinaries = [
 const sqliteBuildDirs = ["deps", "src", "build/Release/obj.target", "build/Release/obj"];
 const otherPlatform = /^(?:(?:linux|linuxmusl|win32)(?:-(?:arm64|x64))?|darwin-x64)(?:\.node)?$/;
 const typeScript = /\.(?:ts|mts|cts)$/;
-const flatSlot = /^(?:@[a-z0-9._-]+\+)?[a-z0-9._-]+@(?:\d+\.\d+\.\d+(?:[-+][a-z0-9.+-]+)?|file\+[a-z0-9.+-]+|https\+\+\+[a-z0-9.+-]+)(?:_patch_hash=[a-f0-9]+)?(?:_[a-z0-9@._+-]+)?$/i;
-
-export function checkGatewayStoreLayout(stage) {
-  const modules = path.join(stage, "node_modules");
-  const store = path.join(modules, ".pnpm");
-  for (const dir of [modules, store]) {
-    if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error(`Expected a directory at ${dir}.`);
-    }
-  }
-  for (const entry of fs.readdirSync(store, { withFileTypes: true })) {
-    if (entry.name === "lock.yaml" && entry.isFile()) continue;
-    if (entry.isDirectory()) {
-      if (entry.name === "node_modules") continue;
-      if (flatSlot.test(entry.name)) {
-        const children = fs.readdirSync(path.join(store, entry.name), { withFileTypes: true });
-        if (children.length === 1 && children[0].name === "node_modules" && children[0].isDirectory()) continue;
-      }
-    }
-    throw new Error(`Unknown pnpm store entry: ${path.join(store, entry.name)}`);
-  }
-}
 
 function inside(root, file) {
   const relative = path.relative(root, file);
@@ -46,23 +24,25 @@ function* walk(dir) {
   }
 }
 
-function scanLinks(stage) {
-  const root = fs.realpathSync(stage);
-  const modules = path.join(root, "node_modules");
-  if (!fs.lstatSync(modules).isDirectory()) throw new Error("Expected a node_modules directory.");
-  const targets = new Set();
+/** The package links of pnpm do not work inside the gateway archive, so node_modules must be a flat folder. */
+export function checkFlatModules(stage) {
+  const modules = path.join(stage, "node_modules");
+  if (!fs.lstatSync(modules, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Expected a directory at ${modules}.`);
   for (const { entry, file } of walk(modules)) {
     if (!entry.isSymbolicLink()) continue;
-    let target;
-    try {
-      target = fs.realpathSync(file);
-    } catch (cause) {
-      throw new Error(`Cannot resolve the link: ${file}`, { cause });
-    }
-    if (!inside(root, target)) throw new Error(`The link points outside the gateway: ${file}`);
-    targets.add(target);
+    throw new Error(`The gateway node_modules folder must be flat, but it has a link: ${file}`);
   }
-  return targets;
+}
+
+/** Remove the command shims and the install records of pnpm. The gateway uses neither, and the shims are links. */
+export function removeInstallFiles(stage) {
+  const modules = path.join(stage, "node_modules");
+  for (const name of fs.readdirSync(modules)) {
+    if (name.startsWith(".")) fs.rmSync(path.join(modules, name), { recursive: true, force: true });
+  }
+  for (const name of fs.readdirSync(modules, { recursive: true })) {
+    if (name.endsWith(`node_modules${path.sep}.bin`)) fs.rmSync(path.join(modules, name), { recursive: true, force: true });
+  }
 }
 
 function protectedFile(parts) {
@@ -99,11 +79,10 @@ function shouldPrune(phase, pkg, parts) {
 
 export function pruneGateway(stage, phase) {
   if (phase !== "before-rebuild" && phase !== "after-rebuild") throw new Error(`Unknown prune phase: ${phase}`);
-  const targets = scanLinks(stage);
-  const modules = path.join(fs.realpathSync(stage), "node_modules");
+  const modules = path.join(stage, "node_modules");
   const packages = new Map();
   for (const { entry, file } of walk(modules)) {
-    if (!entry.isFile() || targets.has(file)) continue;
+    if (!entry.isFile()) continue;
     // A manifest inside a package does not change the package name.
     const parts = file.split(path.sep);
     const start = parts.lastIndexOf("node_modules") + 1;
@@ -136,7 +115,7 @@ function requireFile(file) {
 }
 
 export function checkGateway(stage) {
-  scanLinks(stage);
+  checkFlatModules(stage);
   const modules = path.join(stage, "node_modules");
   const sqlite = path.join(modules, "better-sqlite3");
   const binary = sqliteBinaries.find((file) => fs.existsSync(path.join(sqlite, file)));

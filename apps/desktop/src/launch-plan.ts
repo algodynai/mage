@@ -125,7 +125,7 @@ export function createPackagedLaunchPlan(ports: LaunchPorts, context: PackagedCo
         name: "gateway",
         command: context.execPath,
         args: [
-          path.join(context.resourcesPath, "gateway", "dist", "cli", "index.js"),
+          path.join(context.resourcesPath, "gateway.asar", "dist", "cli", "index.js"),
           "gateway", "--host", LOOPBACK_HOST, "--port", String(ports.gatewayPort),
         ],
         cwd: context.home,

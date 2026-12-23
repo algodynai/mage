@@ -1,7 +1,7 @@
 // Build the packaged macOS app: Mage.app and a .dmg in apps/desktop/release.
 // Steps: repo build, desktop build, web build with an empty home, gateway deploy stage
 // (the workspace state file is restored after it),
-// native module rebuild for the Electron version, electron-builder.
+// native module rebuild for the Electron version, gateway archive, electron-builder.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,7 +9,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { checkBuilderEnv, readGatewayVersion, releaseOptions, stapleRelease } from "./mac-release.mjs";
-import { checkGateway, checkGatewayStoreLayout, pruneGateway, reportGatewaySize } from "./prune-gateway.mjs";
+import { checkArchive, GATEWAY_ARCHIVE, packGateway } from "./pack-gateway.mjs";
+import { checkGateway, pruneGateway, removeInstallFiles, reportGatewaySize } from "./prune-gateway.mjs";
 
 const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(desktopDir, "../..");
@@ -35,9 +36,9 @@ function cleanWebBuildEnv(emptyHome) {
   return env;
 }
 
-/** Remove what the gateway does not load: its TypeScript source, evals, test builds, and source maps. */
+/** Remove what the gateway does not load: its TypeScript source, evals, tests, install files, and source maps. */
 function pruneStage(stage) {
-  for (const name of ["src", "evals", "tsconfig.json", "tsconfig.tsbuildinfo"]) {
+  for (const name of ["src", "evals", "test", "tsconfig.json", "tsconfig.tsbuildinfo", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) {
     fs.rmSync(path.join(stage, name), { recursive: true, force: true });
   }
   const walk = (dir) => {
@@ -84,15 +85,16 @@ try {
   // Deploy from the shared lockfile, so the app gets the locked and patched versions.
   // A legacy deploy resolves the ranges again and fails once a newer version leaves a patch unused.
   // The copy option prevents the second store copy on macOS with pnpm 12.3.4.
+  // The hoisted linker makes a flat node_modules folder. The default links do not work inside the gateway archive.
   run("pnpm", [
     "--filter", "@mage/gateway", "deploy", "--prod",
-    "--config.inject-workspace-packages=true", "--config.package-import-method=copy", stageDir,
+    "--config.inject-workspace-packages=true", "--config.package-import-method=copy",
+    "--config.node-linker=hoisted", stageDir,
   ]);
 } finally {
   if (workspaceState) fs.writeFileSync(workspaceStateFile, workspaceState);
 }
 
-checkGatewayStoreLayout(stageDir);
 pruneStage(stageDir);
 pruneGateway(stageDir, "before-rebuild");
 
@@ -101,9 +103,11 @@ run("pnpm", [
   "--force", "--module-dir", stageDir, "--version", electronVersion, "--arch", ARCH,
 ]);
 
+removeInstallFiles(stageDir);
 pruneGateway(stageDir, "after-rebuild");
 checkGateway(stageDir);
 reportGatewaySize(stageDir);
+await packGateway(stageDir, path.join(buildDir, GATEWAY_ARCHIVE));
 
 const builderArgs = ["--filter", "@mage/desktop", "exec", "electron-builder", "--config", "electron-builder.yml"];
 if (release) checkBuilderEnv(desktopDir);
@@ -111,7 +115,7 @@ run("pnpm", [...builderArgs, ...(release?.args ?? [])], { cwd: desktopDir });
 
 const releaseDir = path.join(desktopDir, release ? "release/signed" : "release");
 const appPath = path.join(releaseDir, "mac-arm64", "Mage.app");
-checkGateway(path.join(appPath, "Contents", "Resources", "gateway"));
+checkArchive(stageDir, path.join(appPath, "Contents", "Resources", GATEWAY_ARCHIVE));
 if (release) {
   run("node", [path.join(desktopDir, "scripts/packaged-check.mjs"), appPath], { cwd: desktopDir });
   stapleRelease(releaseDir, releaseVersion, release.env);

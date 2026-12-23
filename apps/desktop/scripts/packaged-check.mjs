@@ -11,11 +11,32 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL, URLSearchParams } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
+import { extractFile } from "@electron/asar";
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
+/** A gray PNG that is wide enough to need a resize. */
+function widePng(width, height) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    size.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.alloc((width + 1) * height))), chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 async function checkRuntime(mode, resources) {
-  const gateway = path.join(resources, "gateway");
+  const gateway = path.join(resources, "gateway.asar");
   const load = (file) => import(pathToFileURL(path.join(gateway, "dist", file)).href);
   if (mode === "ocr") {
     assert.deepEqual(await fs.readdir(process.env.TMPDIR), []);
@@ -43,6 +64,24 @@ async function checkRuntime(mode, resources) {
   ]);
   for (const { id, load: loadExtension } of bundled) assert.equal((await loadExtension()).id, id);
   console.log(`PASS extensions: ${bundled.map(({ id }) => id).join(", ")}`);
+
+  // An agent reads the skills from its shell, and other programs cannot read inside the archive.
+  const { getBuiltInSkillsDir } = await load("sdk/pi/skills.js");
+  const skills = execFileSync("/bin/ls", [getBuiltInSkillsDir()], { encoding: "utf8" }).trim().split("\n");
+  for (const name of ["dashboard", "skill-creator"]) {
+    assert.ok(skills.includes(name), `The built-in skill ${name} is missing.`);
+    const text = execFileSync("/bin/cat", [path.join(getBuiltInSkillsDir(), name, "SKILL.md")], { encoding: "utf8" });
+    assert.match(text, new RegExp(`^name: ${name}$`, "m"));
+  }
+  console.log("PASS built-in skills from another program");
+
+  // Both image paths start a worker thread and read WebAssembly from the archive.
+  const pi = path.join(gateway, "node_modules", "@earendil-works");
+  const { resizeImage } = await import(pathToFileURL(path.join(pi, "pi-coding-agent", "dist", "index.js")).href);
+  assert.equal((await resizeImage(widePng(4000, 10), "image/png"))?.wasResized, true);
+  const { createNodePhotonImages } = await import(pathToFileURL(path.join(pi, "pi-durable", "dist", "images", "node.js")).href);
+  assert.ok(await createNodePhotonImages());
+  console.log("PASS image resize");
 
   const { extractText } = await load("media/extract.js");
   for (const [ext, mime] of [
@@ -201,7 +240,7 @@ async function checkPackages(app, reference) {
     };
     await withGateway(app, true, async (base) => {
       for (const [name, file] of [["echarts", "echarts/dist/echarts.min.js"], ["marked", "marked/lib/marked.umd.js"], ["purify", "dompurify/dist/purify.min.js"]]) {
-        const expected = await fs.readFile(path.join(resourcesPath, "gateway", "node_modules", file));
+        const expected = extractFile(path.join(resourcesPath, "gateway.asar"), path.join("node_modules", file));
         const actual = await request(base, `/d-assets/v3/${name}.js`, 200);
         assert.ok(expected.length > 0 && actual.equals(expected), name);
       }

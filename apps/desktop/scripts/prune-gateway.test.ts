@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkGateway, checkGatewayStoreLayout, pruneGateway } from "./prune-gateway.mjs";
+import { checkGateway, pruneGateway, removeInstallFiles } from "./prune-gateway.mjs";
 
 let stage: string;
 let modules: string;
@@ -39,54 +39,35 @@ function prune() {
   pruneGateway(stage, "after-rebuild");
 }
 
-it("keeps scoped hoists, sibling peers, ancestor dependencies, shims, and metadata", () => {
-  const consumer = ".pnpm/consumer@1.0.0/node_modules/consumer";
-  const peer = ".pnpm/peer@1.0.0/node_modules/peer";
-  const helper = ".pnpm/@scope+helper@1.0.0/node_modules/@scope/helper";
-  for (const [dir, name] of [[consumer, "consumer"], [peer, "peer"], [helper, "@scope/helper"]]) pkg(dir, name);
-  write(`${consumer}/index.js`, 'module.exports = require("peer") + require("@scope/helper");');
-  write(`${peer}/index.js`, "module.exports = 40;");
-  write(`${helper}/index.js`, "module.exports = 2;");
-  write(`${helper}/index.js.map`);
-  write(".bin/consumer");
-  write(".pnpm/lock.yaml");
-  link("consumer", consumer);
-  link(".pnpm/consumer@1.0.0/node_modules/peer", `../../peer@1.0.0/node_modules/peer`);
-  link(".pnpm/node_modules/@scope/helper", "../../@scope+helper@1.0.0/node_modules/@scope/helper");
+it("keeps nested versions and metadata of a flat install", () => {
+  pkg("consumer");
+  pkg("helper", "helper", "2.0.0");
+  pkg("consumer/node_modules/helper", "helper", "1.0.0");
+  write("consumer/index.js", 'module.exports = require("helper");');
+  write("helper/index.js", "module.exports = 2;");
+  write("consumer/node_modules/helper/index.js", "module.exports = 1;");
+  write("consumer/node_modules/helper/index.js.map");
 
-  checkGatewayStoreLayout(stage);
   prune();
-  expect(createRequire(path.join(stage, "package.json"))("consumer")).toBe(42);
-  expect(exists(`${helper}/index.js.map`)).toBe(false);
-  expect(exists(".bin/consumer")).toBe(true);
-  expect(exists(".pnpm/lock.yaml")).toBe(true);
+  const load = createRequire(path.join(stage, "package.json"));
+  expect(load("consumer")).toBe(1);
+  expect(load("helper")).toBe(2);
+  expect(exists("consumer/node_modules/helper/index.js.map")).toBe(false);
 });
 
-it("rejects a hashed slot beside an unknown slot before any file removal", () => {
-  const hashed = ".pnpm/@/sample/1.0.0/hash/node_modules/sample";
-  const unknown = ".pnpm/unknown-slot/node_modules/sample";
-  const flat = ".pnpm/sample@1.0.0/node_modules/sample";
-  const dirs = [hashed, unknown, flat];
-  for (const dir of dirs) {
-    pkg(dir, "sample");
-    write(`${dir}/index.js.map`);
-  }
+it("removes command shims and pnpm records, and keeps packages", () => {
+  pkg("sample");
+  write("sample/index.js");
+  write("sample/.config/keep.json");
+  write(".modules.yaml");
+  write(".pnpm/lock.yaml");
+  link(".bin/sample", "../sample/index.js");
+  link("sample/node_modules/.bin/nested", "../../index.js");
 
-  expect(() => checkGatewayStoreLayout(stage)).toThrow(`Unknown pnpm store entry: ${path.join(modules, ".pnpm", "@")}`);
-  for (const dir of dirs) {
-    expect(exists(`${dir}/package.json`)).toBe(true);
-    expect(fs.readFileSync(path.join(modules, dir, "index.js.map"), "utf8")).toBe("fixture");
-  }
+  removeInstallFiles(stage);
+  for (const file of [".modules.yaml", ".pnpm", ".bin", "sample/node_modules/.bin"]) expect(exists(file), file).toBe(false);
+  for (const file of ["sample/package.json", "sample/index.js", "sample/.config/keep.json"]) expect(exists(file), file).toBe(true);
 });
-
-it.each(["unknown-slot/node_modules/file", "sample@1.0.0/unexpected/file", "unknown.yaml"])(
-  "rejects the unknown store entry %s",
-  (file) => {
-    write(`.pnpm/${file}`);
-    expect(() => checkGatewayStoreLayout(stage)).toThrow("Unknown pnpm store entry:");
-    expect(exists(`.pnpm/${file}`)).toBe(true);
-  },
-);
 
 it("removes other-platform native files before the rebuild and keeps arm64 files", () => {
   pkg("better-sqlite3", "better-sqlite3", "13.2.0");
@@ -141,7 +122,7 @@ const assets = [
   "@tesseract.js-data/eng/4.0.0/eng.traineddata.gz", "@tesseract.js-data/fra/4.0.0/fra.traineddata.gz",
   "mupdf/dist/mupdf-wasm.js", "mupdf/dist/mupdf-wasm.wasm",
 ];
-const core = ".pnpm/tesseract.js@1.0.0/node_modules/tesseract.js-core";
+const core = "tesseract.js-core";
 const cores = ["", "-simd", "-relaxedsimd"].flatMap((simd) => ["", "-lstm"].flatMap((lstm) =>
   ["js", "wasm", "wasm.js"].map((ext) => `${core}/tesseract-core${simd}${lstm}.${ext}`),
 ));
@@ -149,11 +130,9 @@ const binaries = ["build/Debug/better_sqlite3.node", "build/Release/better_sqlit
 
 describe("gateway guards", () => {
   beforeEach(() => {
-    const tess = ".pnpm/tesseract.js@1.0.0/node_modules/tesseract.js";
-    pkg(tess, "tesseract.js");
-    write(`${tess}/index.js`);
-    link("tesseract.js", tess);
-    pkg(core, "tesseract.js-core");
+    pkg("tesseract.js");
+    write("tesseract.js/index.js");
+    pkg(core);
     for (const file of [...assets, ...cores]) write(file);
   });
 
@@ -183,17 +162,9 @@ describe("gateway guards", () => {
     expect(() => checkGateway(stage)).toThrow(file);
   });
 
-  it("rejects a broken link before any file removal", () => {
-    pkg("sample");
-    write("sample/index.js.map");
-    link("sample/broken", "missing");
-    expect(() => checkGateway(stage)).toThrow(/Cannot resolve the link/);
-    expect(prune).toThrow(/Cannot resolve the link/);
-    expect(exists("sample/index.js.map")).toBe(true);
-  });
-
-  it("rejects a link outside the gateway", () => {
-    link("outside", os.tmpdir());
-    expect(() => checkGateway(stage)).toThrow(/outside the gateway/);
+  it("rejects a link, because it does not work inside the archive", () => {
+    write(binaries[2]);
+    link("linked", "marked");
+    expect(() => checkGateway(stage)).toThrow(/must be flat/);
   });
 });

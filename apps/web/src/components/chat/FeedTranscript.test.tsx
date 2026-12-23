@@ -971,3 +971,21 @@ it("draws short rows only until they fill the first view", () => {
   mount(async () => { throw new Error("no detail"); }, "full", false, { tailFirst: true }).frame(items);
   expect(drawn()).toEqual(items.slice(-18).map(({ id }) => id));
 });
+
+it("keeps the feed in place when a sent message is stored and its turn goes live", () => {
+  const { frame, addPendingSend } = mount(async () => { throw new Error("no detail"); }, "simple", false, { showUserActions: true });
+  frame([]);
+  // What gives the feed its height: each row, its parts, and the working line inside its answer row.
+  const layout = () => [...root.querySelectorAll(".feed-row")].map((row) => [
+    row.classList.contains("direct-feed-row"), row.classList.contains("feed-user-row"),
+    [...row.children].filter((part) => !part.matches(".feed-day")).map((part) => part.classList[0]),
+  ]);
+  addPendingSend("Count the pears");
+  const pending = layout();
+  expect(pending).toEqual([[true, true, ["message", "feed-user-actions"]], [true, false, ["yp-activity"]]]);
+  frame([{ id: "m_count", role: "user", sender: "Owner", text: "Count the pears", timestamp: Date.now(), surface: "web" }],
+    { runId: "count", text: "", reasoning: [], toolCalls: [] });
+  expect(layout()).toEqual(pending);
+  // The live line replaces the waiting one, so its label must not fade in again.
+  expect(root.querySelector(".yp-activity")!.hasAttribute("data-settled")).toBe(true);
+});

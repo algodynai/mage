@@ -146,9 +146,9 @@ export function Activity(props: ActivityProps) {
       failed && `${failed} failed`].filter(Boolean).join(" · ");
   });
   const [outgoing, setOutgoing] = createSignal<string>();
-  // A line that opens settled is history: its label must not slide in.
-  const [settledFromStart, setSettledFromStart] = createSignal(!props.running);
-  createEffect(on(label, () => setSettledFromStart(false), { defer: true }));
+  // Only a label that changes slides in. The first one is history, or replaces the same line of an earlier frame.
+  const [firstLabel, setFirstLabel] = createSignal(true);
+  createEffect(on(label, () => setFirstLabel(false), { defer: true }));
   createEffect(on(label, (_current, previous) => {
     if (!previous || !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) return;
     setOutgoing(previous);
@@ -213,7 +213,7 @@ export function Activity(props: ActivityProps) {
     </>;
   }
 
-  return <details class="yp-activity" data-state={props.running ? "run" : undefined} data-settled={settledFromStart() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
+  return <details class="yp-activity" data-state={props.running ? "run" : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
     <summary class="yp-activity__line">
       <span class="yp-activity__glyph">
         <Show when={props.running} fallback={<Marker summary nova={nova}

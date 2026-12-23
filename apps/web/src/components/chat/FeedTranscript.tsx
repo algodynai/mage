@@ -1194,10 +1194,20 @@ export function FeedTranscript(props: TranscriptProps & {
             <Show when={send.inTurn}><div class="feed-user-submission">
               <SubmissionLabel mode={send.inTurn} agentName={props.agentName} live standalone />
             </div></Show>
+            {/* The stored row keeps this space, so the echo must not move the feed. */}
+            <div class="feed-user-actions">
+              <FeedTime timestamp={send.timestamp} />
+              <Show when={props.showUserActions}>
+                <CopyButton label="Copy message" copy={() => writeReplyClipboard(formatReplyClipboard([send.text]))} />
+              </Show>
+            </div>
           </div>
         </Show>
       </>}</For>
-      <Show when={showWorking()}><Activity steps={[]} mode={props.mode} running /></Show>
+      {/* The same row as a live answer, so the first live frame takes its place without a jump. */}
+      <Show when={showWorking()}>
+        <div class="feed-row" classList={{ "direct-feed-row": direct() }}><Activity steps={[]} mode={props.mode} running /></div>
+      </Show>
     </Show>
   </>;
 }

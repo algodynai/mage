@@ -3668,7 +3668,7 @@ describe("ChatView abort handling", () => {
     }
   });
 
-  it("can send and stop in linked Main when the device flag arrives during classic history", async () => {
+  it("can send and stop in linked Main when the device flag arrives late", async () => {
     const agentId = "cedar@desk";
     const account = { multiUser: true, user: { id: "linked-cold-open" } };
     setCapabilitiesForTests(account);
@@ -3690,7 +3690,9 @@ describe("ChatView abort handling", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const { container } = renderView();
-    await waitFor(() => expect(fetchFullHistoryMock).toHaveBeenCalledWith(agentId, "main", undefined, { limit: 100 }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/me/durable-mode", expect.anything()));
+    await tick();
+    expect(fetchFullHistoryMock).not.toHaveBeenCalled();
     expect(queryByRole(container, "tab", { name: "Main" })).toBeNull();
     flag.resolve(Response.json({ enabled: true }));
     await waitFor(() => expect(queryByText(container, "Orchard request 1")).not.toBeNull());
@@ -3698,8 +3700,6 @@ describe("ChatView abort handling", () => {
       sessionId: "classic-main",
       messages: [{ role: "assistant", content: [{ type: "text", text: "Stale classic reply" }], timestamp: 1 }],
     });
-    await tick();
-    expect(queryByText(container, "Stale classic reply")).toBeNull();
     const composer = getByRole(container, "textbox") as HTMLTextAreaElement;
     composer.value = "Check the nursery";
     fireEvent.input(composer);

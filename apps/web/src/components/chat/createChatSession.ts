@@ -107,6 +107,8 @@ type ChatSessionInput = {
   onRemoteReset: () => Promise<void>;
   preservePrependScroll: (prepend: () => void) => void;
   durableMainEnabled: Accessor<boolean>;
+  /** It is not known yet whether this is a Durable chat, so no history is read. */
+  durableMainPending?: Accessor<boolean>;
   draftActive?: Accessor<boolean>;
   durableLive?: Accessor<{ runId?: string } | null | undefined>;
   durableThreadId?: Accessor<string | undefined>;
@@ -830,8 +832,8 @@ export function createChatSession(input: ChatSessionInput) {
   // Do not track isStreaming here: reloading on stream end can wipe optimistic
   // user/error messages for failed runs before history is persisted.
   createEffect(
-    on([agent, viewMode, explicitSessionId, durableSession, () => input.draftActive?.()], ([currentAgent, mode, , durable, draft], previous) => {
-      if (!currentAgent) return;
+    on([agent, viewMode, explicitSessionId, durableSession, () => input.draftActive?.(), () => input.durableMainPending?.()], ([currentAgent, mode, , durable, draft, pending], previous) => {
+      if (!currentAgent || pending) return;
       const nextSession = currentSession();
       const followsReset = pendingResetSession === nextSession;
       if (

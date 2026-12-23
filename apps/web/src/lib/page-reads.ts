@@ -17,13 +17,14 @@ import { fetchSubagentsSettings } from "../api/subagents-settings";
 import { fetchTeamlessUsers, fetchTeams } from "../api/teams";
 import { fetchAdminTopExtensions } from "../api/top-extensions";
 import { fetchWebhookCalls } from "../api/webhooks";
+import { agentsKey } from "./agent-list";
 import { listArchivedRooms } from "./rooms";
 import type { CachedQuery } from "./cached-read";
 
 /** The GET reads that a page shows from its first frame, shared by the page and by the preload of its links. */
 const query = <T>(gateway: GatewayName, path: string[], read: () => Promise<T>): CachedQuery<T> => ({ key: gatewayKey(gateway, ...path), read });
 
-export const agentsQuery = () => query(undefined, ["agents"], fetchAgents);
+export const agentsQuery = () => ({ key: agentsKey, read: fetchAgents });
 export const mainAgentQuery = () => query(undefined, ["main-agent"], fetchMainAgentPreference);
 export const sessionsQuery = () => query(undefined, ["sessions"], async () => (await fetchAgentSessions({ strict: true })).items);
 export const archivedSessionsQuery = () => query(undefined, ["archived-sessions"],

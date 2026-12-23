@@ -23,7 +23,7 @@ import { RemoteAgentMark } from "./RemoteAgentMark";
 import { useIsPhone } from "../lib/viewport";
 import { Tooltip } from "./ui/Tooltip";
 import { ContextUsageRing } from "./chat/ContextUsageRing";
-import { durableModeSettled, durableModeVersion, getDurableMode, pendingDurableModeSave, useDurableMode } from "../api/durable-mode";
+import { durableModePending, durableModeSettled, durableModeVersion, getDurableMode, pendingDurableModeSave, useDurableMode } from "../api/durable-mode";
 import { saveAgentFocus } from "../api/agent-focus";
 import { dropMemoryTopic, fetchMemory, sendThreadMessage } from "../api/durable";
 import { AgentGatewayUnavailableError, fetchAgentDashboards, type AgentDashboard } from "../api/agents";
@@ -39,6 +39,7 @@ import { watchThreadFeed } from "./chat/thread-feed";
 import "./chat/DurableShell.css";
 import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed, type FeedSelector } from "../api/feed";
 import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
+import { settled } from "../lib/cached-read";
 import { agentKey, chatFeedKey, PREFETCH_AGE } from "../lib/chat-prefetch";
 import { createFeedWindow, FEED_PAGE_SIZE } from "./chat/feed-window";
 import { FeedTranscript, createFeedDetails, feedAppViewCalls } from "./chat/FeedTranscript";
@@ -388,7 +389,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     try { return { id, data: await fetchMemory(id), fetchedAt: Date.now(), error: false }; }
     catch { return { id, data: undefined, fetchedAt: undefined, error: true }; }
   });
-  const memory = () => memoryRead.latest?.id === params.agentId ? memoryRead.latest : undefined;
+  // Only answered reads: the composer shows the memory ring, and a pending read would hold back the whole chat.
+  const memory = () => settled(memoryRead)?.id === params.agentId ? settled(memoryRead) : undefined;
   const memoryUse = () => memoryFraction(memory()?.data?.gauge);
   const memoryRing = () => <span class="memory-ring" aria-hidden="true"
     classList={{ "memory-full": memoryUse() >= 0.7 }}
@@ -606,7 +608,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     () => [params.agentId, explicitSessionId()] as const,
     ([agentId]) => fetchAgentSuggestions(agentId).catch(() => [])
   );
-  // Reading the pending resource would hold the switch to this chat until the cards arrive.
   const shownSuggestions = () => suggestions.state === "ready" ? suggestions.latest : [];
 
   // Get project ID from query params or session
@@ -630,15 +631,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
   const sessionProjectId = createMemo(() => {
     const sid = explicitSessionId();
-    if (!sid || !allSessions()) return undefined;
-    const session = allSessions()?.items.find(s => s.sessionId === sid);
+    if (!sid || !settled(allSessions)) return undefined;
+    const session = settled(allSessions)?.items.find(s => s.sessionId === sid);
     return session?.projectId ?? undefined;
   });
 
   const isSessionArchived = createMemo(() => {
     const sid = explicitSessionId();
-    if (!sid || !allSessions()) return false;
-    const session = allSessions()?.items.find(s => s.agentId === params.agentId && s.sessionId === sid);
+    if (!sid || !settled(allSessions)) return false;
+    const session = settled(allSessions)?.items.find(s => s.agentId === params.agentId && s.sessionId === sid);
     return session?.archived != null;
   });
 
@@ -812,6 +813,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
   const session = createChatSession({
     durableMainEnabled: durableMain,
+    durableMainPending: () => agent()?.durable === true && durableModePending(),
     draftActive: threads.draftActive,
     durableLive: () => feed()?.live(),
     durableThreadId: threadId,
@@ -921,7 +923,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     return params.agentId;
   }, () => fetchAgentModels(chatGateway()).catch(() => []));
   const subagentModelName = (run: SubagentRun) =>
-    [...(subagentModels.latest ?? []), ...(setup?.models() ?? [])].find((model) =>
+    [...(settled(subagentModels) || []), ...(setup?.models() ?? [])].find((model) =>
       model.provider === run.provider && model.model === run.model
     )?.name;
   const missingModel = () => {
@@ -1777,7 +1779,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         agentId={params.agentId}
         sessionId={session.appSessionId()}
         projectId={projectId()}
-        projectName={project()?.name}
+        projectName={settled(project)?.name}
         beforePick={panels.close}
         onPick={startFreshChat}
         onNewChat={shell() ? undefined : () => startFreshChat(params.agentId)}

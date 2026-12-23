@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { clearCached } from "./api/cache";
 import { queryByRole } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { within } from "@testing-library/dom";

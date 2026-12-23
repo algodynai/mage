@@ -1,8 +1,11 @@
 import { fetchAgents } from "../api";
 import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
+import { gatewayKey } from "../api/gateway";
 import type { Agent } from "../api/types";
 
-const key = "agents";
+/** Shared with the pages that list agents. */
+export const agentsKey = gatewayKey(undefined, "agents");
+const key = agentsKey;
 
 async function readAgents(): Promise<Agent[]> {
   const agents = await fetchAgents();

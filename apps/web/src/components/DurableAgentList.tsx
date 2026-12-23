@@ -1056,7 +1056,7 @@ export function DurableAgentList(props: {
           }}
         >
           <span class="durable-agent-avatar" title={gatewayTitle()}>
-            <span class="session-avatar"><AgentAvatarFill avatar={agent()?.avatar} agentId={id} draggable={false} /></span>
+            <span class="session-avatar"><AgentAvatarFill avatar={agent()?.avatar} agentId={id} draggable={false} state={active() ? "working" : "idle"} /></span>
             <Show when={working()}>
               <span class="durable-agent-energy" aria-hidden="true">
                 <canvas ref={(canvas) => onCleanup(registerNova(canvas, list))} />

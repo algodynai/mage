@@ -34,6 +34,18 @@ describe("ribbon avatars", () => {
     expect(image("iris", true)).toBe(image("pom", true));
   });
 
+  it("starts to move from the still image", () => {
+    for (const shape of ribbonShapes) {
+      const choice = { shape, mood: "calm", color: "mint" } as const;
+      const still = drawRibbonAvatar(choice, { still: true });
+      const moving = decodeURIComponent(ribbonAvatarUrl(choice, { agentId: "iris" }));
+      const starts = [...moving.matchAll(/#(ag-[\w-]+)\{animation:([\w-]+) [^}]*\}@keyframes \2\{0%\{d:path\("([^"]+)"\)/g)];
+      expect(starts).toHaveLength(6);
+      for (const [, id, , path] of starts) expect(still).toContain(`<path id="${id}" d="${path}"`);
+      expect(moving).not.toMatch(/animation:[^;}]* -[\d.]+m?s infinite/);
+    }
+  });
+
   it("rejects malformed or unknown choices", () => {
     for (const value of ["ribbon:v2:round:calm:mint", "ribbon:v1:round:calm:green", "ribbon:v1:round:calm:mint:extra"]) {
       expect(decodeRibbonAvatar(value)).toBeUndefined();

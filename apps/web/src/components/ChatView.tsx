@@ -1834,7 +1834,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <div class="hero" aria-hidden={linked() ? !heroShown() : undefined}>
           <div class="hero-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
-              label={agent()?.avatar ? agent()?.name : undefined} state={agentWorking() ? "working" : "idle"} />
+              label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={agentWorking() ? "working" : "idle"} />
           </div>
           <h1 class="hero-one-liner">{heroOneLiner()}</h1>
         </div>

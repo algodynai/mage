@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/dom";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { within } from "@testing-library/dom";
 import { AgentAvatarFill } from "./AgentAvatarFill";
@@ -40,7 +41,7 @@ describe("AgentAvatarFill", () => {
 
   it("renders a saved choice instead of the default for a linked agent", () => {
     const root = mount("ribbon:v1:round:happy:coral", "iris@ridge");
-    expect(avatarImage(root)?.getAttribute("src")).toBe(ribbonAvatarUrl({ shape: "round", mood: "happy", color: "coral" }, { agentId: "iris@ridge" }));
+    expect(avatarImage(root)?.getAttribute("src")).toBe(ribbonAvatarUrl({ shape: "round", mood: "happy", color: "coral" }, { still: true }));
   });
 
   it("falls back to the default image when the avatar image fails to load", () => {
@@ -55,5 +56,56 @@ describe("AgentAvatarFill", () => {
     const root = mount("🦊", "alpha");
     expect(root.textContent).toBe("🦊");
     expect(avatarImage(root)).toBeNull();
+  });
+
+  it("moves only while the agent works or the pointer is on its control", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const [state, setState] = createSignal<"idle" | "working">("idle");
+    dispose = render(() => <button><AgentAvatarFill agentId="alpha" state={state()} /></button>, root);
+    const image = root.querySelector("img")!;
+    const moves = () => decodeURIComponent(image.src).includes("@keyframes lift");
+    expect(moves()).toBe(false);
+    setState("working");
+    expect(moves()).toBe(true);
+    setState("idle");
+    expect(moves()).toBe(false);
+    root.querySelector("button")!.dispatchEvent(new Event("pointerenter"));
+    expect(moves()).toBe(true);
+    root.querySelector("button")!.dispatchEvent(new Event("pointerleave"));
+    expect(moves()).toBe(false);
+    expect(root.querySelector("img")).toBe(image);
+  });
+
+  it("keeps idle motion in the large avatar, but not in a hidden page", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <AgentAvatarFill agentId="alpha" idleMotion />, root);
+    const moves = () => decodeURIComponent(root.querySelector("img")!.src).includes("@keyframes lift");
+    expect(moves()).toBe(true);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(moves()).toBe(false);
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(moves()).toBe(true);
+  });
+
+  it("stops a working avatar that is scrolled out of view", () => {
+    let report: (entries: { isIntersecting: boolean }[]) => void = () => {};
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof report) { report = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <AgentAvatarFill agentId="alpha" state="working" />, root);
+    const moves = () => decodeURIComponent(root.querySelector("img")!.src).includes("@keyframes lift");
+    report([{ isIntersecting: false }]);
+    expect(moves()).toBe(false);
+    report([{ isIntersecting: true }]);
+    expect(moves()).toBe(true);
+    vi.unstubAllGlobals();
   });
 });

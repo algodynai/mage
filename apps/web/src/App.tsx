@@ -78,6 +78,7 @@ import { sectionHome } from "./lib/sections";
 import { hasStaffRole } from "./lib/roles";
 import { ToastHost } from "./lib/toast";
 import { UpdateCard } from "./components/UpdateCard";
+import { ExtensionUpdatesList } from "./components/ExtensionUpdatesList";
 import { releaseCatalogChanged } from "./api/release-catalog";
 import { isDesktopWindow } from "./lib/desktop-window";
 import { SetupGate } from "./desktop-setup/SetupGate";
@@ -173,6 +174,7 @@ function Layout(props: { children?: JSX.Element }) {
           <TurnNotifier enabled={!isLoginPage()} />
         </div>
         <ToastHost />
+        <ExtensionUpdatesList pathname={location.pathname} />
         <UpdateCard />
       </Show>
       <style>{`

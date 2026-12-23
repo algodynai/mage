@@ -4,6 +4,10 @@ if (process.isMainFrame && location.protocol === "http:") {
   contextBridge.exposeInMainWorld("mageDesktopFolder", {
     choose: () => ipcRenderer.invoke("desktop-folder"),
   });
+  contextBridge.exposeInMainWorld("mageDesktopExtensionUpdates", {
+    getDismissed: () => ipcRenderer.invoke("desktop-extension-updates", "get"),
+    setDismissed: (dismissed: unknown) => ipcRenderer.invoke("desktop-extension-updates", "set", dismissed),
+  });
   contextBridge.exposeInMainWorld("mageDesktopTheme", {
     load: (choice: unknown) => ipcRenderer.sendSync("desktop-theme", "load", choice),
     takeWaitFirstScreen: () => ipcRenderer.sendSync("desktop-theme", "wait-first-screen") === true,

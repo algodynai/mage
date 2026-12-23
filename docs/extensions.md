@@ -90,6 +90,15 @@ Runtime extensions become available to all eligible agents after installation.
 Enable other extensions on each agent that needs them. In multi-user mode,
 you need permission to manage the agent to enable an extension for the team.
 
+Catalog updates refuse to stop an installed extension while a working local
+agent uses it (directly, through a loaded dependent extension, through a runtime
+it provides, or through MCP with `mcp.json` servers). Callers receive HTTP `409`
+with `code: "in_use"` and `inUseBy`, unless `?now=1` is passed to skip the wait.
+The check covers legacy streaming sessions (including background runs), live
+Durable runs (excluding queued inputs and sleeping timers), and running
+subagents with an `agentId`. Extension installs never count as an agent using
+an extension.
+
 See [Configuration](configuration.md#extension-catalog) and the
 [catalog API](api.md#extension-catalog).
 

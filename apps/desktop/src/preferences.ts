@@ -3,6 +3,7 @@ import path from "node:path";
 
 const FILE_NAME = "desktop-preferences.json";
 const WINDOW_BOUNDS_KEY = "windowBounds";
+const DISMISSED_EXTENSION_UPDATES_KEY = "dismissedExtensionUpdates";
 
 export interface WindowBounds {
   x: number;
@@ -27,7 +28,15 @@ function readPreferences(userData: string): Record<string, unknown> {
   return {};
 }
 
-function writePreferences(userData: string, patch: { splash?: boolean; theme?: ThemeChoice; [WINDOW_BOUNDS_KEY]?: WindowBounds }): void {
+function writePreferences(
+  userData: string,
+  patch: {
+    splash?: boolean;
+    theme?: ThemeChoice;
+    [WINDOW_BOUNDS_KEY]?: WindowBounds;
+    [DISMISSED_EXTENSION_UPDATES_KEY]?: Record<string, string>;
+  },
+): void {
   const data = { ...readPreferences(userData), ...patch };
   fs.mkdirSync(userData, { recursive: true });
   fs.writeFileSync(path.join(userData, FILE_NAME), `${JSON.stringify(data)}\n`);
@@ -61,4 +70,32 @@ export function readWindowBounds(userData: string): WindowBounds | undefined {
 
 export function writeWindowBounds(userData: string, bounds: WindowBounds): void {
   writePreferences(userData, { [WINDOW_BOUNDS_KEY]: bounds });
+}
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SHA256_HEX = /^[0-9a-f]{64}$/i;
+
+export function sanitizeDismissedExtensionUpdates(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [id, sha256] of Object.entries(value)) {
+    if (
+      typeof id === "string" &&
+      id.length > 0 &&
+      !FORBIDDEN_KEYS.has(id) &&
+      typeof sha256 === "string" &&
+      SHA256_HEX.test(sha256)
+    ) {
+      result[id] = sha256.toLowerCase();
+    }
+  }
+  return result;
+}
+
+export function readDismissedExtensionUpdates(userData: string): Record<string, string> {
+  return sanitizeDismissedExtensionUpdates(readPreferences(userData)[DISMISSED_EXTENSION_UPDATES_KEY]);
+}
+
+export function writeDismissedExtensionUpdates(userData: string, dismissed: Record<string, string>): void {
+  writePreferences(userData, { [DISMISSED_EXTENSION_UPDATES_KEY]: sanitizeDismissedExtensionUpdates(dismissed) });
 }

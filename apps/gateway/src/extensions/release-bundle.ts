@@ -67,23 +67,37 @@ async function readStagedExtensionId(indexPath: string, key: string): Promise<st
   }
 }
 
+export class BundleDownloadError extends Error {}
+export class BundleStageError extends Error {}
+
 export async function stageReleaseBundle(entry: ReleaseCatalogEntry, directory: string): Promise<void> {
-  const response = await fetchCatalogAsset(entry.url);
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`The download returned HTTP ${response.status}.`);
+  let bytes: Buffer;
+  try {
+    const response = await fetchCatalogAsset(entry.url);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new BundleDownloadError(`The download returned HTTP ${response.status}.`);
+    }
+    bytes = await readCatalogBytes(response, entry.size);
+    if (bytes.length !== entry.size) throw new BundleDownloadError("The download size does not match the catalog.");
+    if (createHash("sha256").update(bytes).digest("hex") !== entry.sha256) {
+      throw new BundleDownloadError("The download digest does not match the catalog.");
+    }
+  } catch (error) {
+    if (error instanceof BundleDownloadError) throw error;
+    throw new BundleDownloadError(error instanceof Error ? error.message : "Could not download the extension bundle.", { cause: error });
   }
-  const bytes = await readCatalogBytes(response, entry.size);
-  if (bytes.length !== entry.size) throw new Error("The download size does not match the catalog.");
-  if (createHash("sha256").update(bytes).digest("hex") !== entry.sha256) {
-    throw new Error("The download digest does not match the catalog.");
+  try {
+    await extractReleaseBundle(bytes, directory);
+    const manifest = JSON.parse(await fs.readFile(path.join(directory, "manifest.json"), "utf8"));
+    if (manifest?.id !== entry.id || manifest.version !== entry.version) {
+      throw new BundleStageError("The manifest ID or version does not match the catalog.");
+    }
+    await fs.writeFile(path.join(directory, "package.json"), '{"type":"module"}');
+    const id = await readStagedExtensionId(path.join(directory, "index.js"), entry.sha256);
+    if (id !== entry.id) throw new BundleStageError("The extension ID does not match the catalog.");
+  } catch (error) {
+    if (error instanceof BundleStageError) throw error;
+    throw new BundleStageError(error instanceof Error ? error.message : "The extension check failed.", { cause: error });
   }
-  await extractReleaseBundle(bytes, directory);
-  const manifest = JSON.parse(await fs.readFile(path.join(directory, "manifest.json"), "utf8"));
-  if (manifest?.id !== entry.id || manifest.version !== entry.version) {
-    throw new Error("The manifest ID or version does not match the catalog.");
-  }
-  await fs.writeFile(path.join(directory, "package.json"), '{"type":"module"}');
-  const id = await readStagedExtensionId(path.join(directory, "index.js"), entry.sha256);
-  if (id !== entry.id) throw new Error("The extension ID does not match the catalog.");
 }

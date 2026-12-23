@@ -353,6 +353,10 @@ export async function startDurableTestGateway({
       const agent = loadConfig().agents.find((agent) => agent.id === "pilot")!;
       return (await server.durableWeb.host(agent)).conversationIdFor(users.get(user)!.id);
     },
+    async host() {
+      const agent = loadConfig().agents.find((agent) => agent.id === "pilot")!;
+      return server.durableWeb.host(agent);
+    },
     async subscribe(user: TestUser, selector: Pick<SendOptions, "sessionKey" | "sessionId"> = {}) {
       const observer = await socket(user);
       observer.send({ type: "subscribe", agentId: "pilot", sessionKey: "main", ...selector });

@@ -445,8 +445,14 @@ api.use(`${extensionCatalogPath}/*`, async (c, next) => {
 });
 
 function extensionCatalogError(c: Context, error: unknown) {
-  if (error instanceof CatalogOperationError) return c.json({ error: error.message }, error.status);
-  if (error instanceof ExtensionOperationBusyError) return c.json({ error: error.message }, 409);
+  if (error instanceof CatalogOperationError) {
+    return c.json({
+      error: error.message,
+      ...(error.code ? { code: error.code } : {}),
+      ...(error.inUseBy ? { inUseBy: error.inUseBy } : {}),
+    }, error.status);
+  }
+  if (error instanceof ExtensionOperationBusyError) return c.json({ error: error.message, code: "busy" }, 409);
   return c.json({ error: error instanceof Error ? error.message : "The extension operation failed." }, 409);
 }
 
@@ -492,7 +498,7 @@ api.post(`${extensionCatalogPath}/:id/install`, async (c) => {
   try {
     const actor = await getAuditActor(c);
     const actorUserId = actor.actorUserId ?? "local";
-    const { entry, action, previousSha256 } = await installFromCatalog(loadConfig(), c.req.param("id"), actorUserId);
+    const { entry, action, previousSha256 } = await installFromCatalog(loadConfig(), c.req.param("id"), actorUserId, { now: c.req.query("now") === "1" });
     recordSettingsChange({ ...actor, actorUserId, action, targetType: "extension", targetId: entry.id,
       changes: [{ field: "sha256", before: previousSha256, after: entry.sha256 }] });
     return c.json(catalogRowToWire(entry));

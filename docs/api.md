@@ -244,7 +244,7 @@ legacy integers from 1 to 10. The capabilities, creation permissions, and agent 
 | ------ | ---- | -------------- |
 | GET | `/api/admin/extension-catalog` | Catalog list |
 | POST | `/api/admin/extension-catalog/refresh` | Catalog list after a refresh |
-| POST | `/api/admin/extension-catalog/:id/install` | Catalog row after an install or update |
+| POST | `/api/admin/extension-catalog/:id/install` | Catalog row after an install or update (`?now=1` skips the in-use check) |
 | DELETE | `/api/admin/extension-catalog/:id` | `{ ok: true }` |
 | GET | `/api/admin/extension-catalog/:id/runtime` | `{ override, runtimes: [{ id, displayName, status }] }` |
 | PUT | `/api/admin/extension-catalog/:id/runtime` | `{ override }` |
@@ -259,6 +259,9 @@ The catalog list returns `{ source, fetchedAt, stale, error?, entries }`.
 `source` is the catalog URL. `fetchedAt` is an ISO timestamp or `null`.
 Each row includes `id`, `usedByAgents`, and `state`: `available`, `installed`,
 `update`, `manual`, or `incompatible`. A row can also include `installedVersion`.
+Installed rows include `inUseBy: [{ id, name }]` while working local agents use
+the extension (directly, through a dependent extension, through a runtime it
+provides, or through MCP with `mcp.json`); the field is absent when idle.
 `runtime: true` identifies an installed extension with a loaded runtime.
 Catalog metadata includes `name`, `tagline`, `description`, `category`, `version`,
 `minMage`, `url`, `size`, `sha256`, and optional `iconUrl` and `docsUrl`.
@@ -275,10 +278,16 @@ return only local entries and set `fetchedAt` to `null`.
 | `400` | The runtime path is missing or invalid. |
 | `403` | The caller is not a superadmin in multi-user mode, or the write has an untrusted `Origin`. |
 | `404` | The catalog is disabled, or the extension ID is unknown. |
-| `409` | The gateway is busy with another extension change, or the operation fails. |
+| `409` | The gateway is busy, the installed extension is in use, or the operation fails. |
 | `502` | The install has no usable catalog. |
 
-Errors return `{ error: "<message>" }`. If a write supplies an `Origin` header,
+Errors return `{ error: "<message>", code?, inUseBy? }`. Optional `code` is
+`busy` (another extension change holds the lock), `in_use` (a working agent uses
+the installed extension; checked before download and before stopping the old
+version unless `?now=1` is passed), `download` (catalog/bundle fetch, size, or
+digest failure), `start` (staged check or start failed and the old version is
+back), or `off` (a previously loaded extension is no longer loaded after
+recovery; `off` wins over other codes). If a write supplies an `Origin` header,
 it must match an allowed origin.
 
 For a linked gateway, add `/api/relay/gateways/:name` before the full route.

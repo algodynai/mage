@@ -6,7 +6,9 @@ export function ToastNotification(props: {
   message: string;
   variant?: ToastVariant;
   onClose?: () => void;
+  onBottomChange?: (bottom: number) => void;
 }) {
+  let root: HTMLDivElement | undefined;
   const variant = () => props.variant ?? "info";
   const tone = () => {
     switch (variant()) {
@@ -23,12 +25,25 @@ export function ToastNotification(props: {
   };
 
   onMount(() => {
+    const measure = () => {
+      if (!root) return;
+      const rect = root.getBoundingClientRect();
+      props.onBottomChange?.(rect.bottom);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" && root ? new ResizeObserver(measure) : undefined;
+    if (observer && root) observer.observe(root);
     const timer = setTimeout(() => props.onClose?.(), 3000);
-    onCleanup(() => clearTimeout(timer));
+    onCleanup(() => {
+      observer?.disconnect();
+      clearTimeout(timer);
+      props.onBottomChange?.(0);
+    });
   });
 
   return (
     <div
+      ref={root}
       data-testid={`toast-${variant()}`}
       style={{
         position: "fixed",

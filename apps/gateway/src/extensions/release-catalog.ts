@@ -6,15 +6,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   discoverExternalExtensions, extensionIdSchema, readInstallRecord,
-  type GatewayConfig, type InstallRecord, type ReleaseCatalogEntry, type ReleaseCatalogRow, type ReleaseCatalogView,
+  type GatewayConfig, type InstallRecord, type ReleaseCatalogAgentRef, type ReleaseCatalogEntry,
+  type ReleaseCatalogErrorCode, type ReleaseCatalogRow, type ReleaseCatalogView,
 } from "@mage/shared";
 import {
   getExternalExtensionsPath, getLoadedExtensions, reconcileExternal, reservedExtensionIds, withExtensionMutation,
 } from "./registry.js";
 import { MAX_ICON_BYTES } from "./catalog.js";
 import { catalogUrl, defaultCatalogUrl, fetchCatalogAsset, fetchReleaseCatalog, readCatalogBytes } from "./release-catalog-fetch.js";
-import { stageReleaseBundle } from "./release-bundle.js";
+import { BundleDownloadError, BundleStageError, stageReleaseBundle } from "./release-bundle.js";
 import { isRuntimeExtension } from "./runtime.js";
+import { getExtensionUsers } from "./usage.js";
 
 const { version: gatewayVersion } = createRequire(import.meta.url)("../../package.json") as { version: string };
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -48,7 +50,17 @@ function compareVersions(left: string, right: string): number {
 }
 
 export class CatalogOperationError extends Error {
-  constructor(readonly status: 404 | 409 | 502, message: string) { super(message); }
+  readonly code?: ReleaseCatalogErrorCode;
+  readonly inUseBy?: ReleaseCatalogAgentRef[];
+  constructor(
+    readonly status: 404 | 409 | 502,
+    message: string,
+    options?: { code?: ReleaseCatalogErrorCode; inUseBy?: ReleaseCatalogAgentRef[] },
+  ) {
+    super(message);
+    this.code = options?.code;
+    this.inUseBy = options?.inUseBy;
+  }
 }
 
 async function lstat(directory: string) {
@@ -93,7 +105,12 @@ function row(config: GatewayConfig, id: string, entry?: ReleaseCatalogEntry, ins
     : entry && compareVersions(entry.minMage, gatewayVersion) > 0 ? "incompatible"
     : installed ? "update" : "available";
   const runtime = installed && !manual && getLoadedExtensions().some((extension) => extension.id === id && isRuntimeExtension(extension));
-  return { ...entry, id, state, installedVersion: installed?.version, usedByAgents, ...(runtime ? { runtime: true } : {}) };
+  const inUseBy = installed ? getExtensionUsers(config, id) : [];
+  return {
+    ...entry, id, state, installedVersion: installed?.version, usedByAgents,
+    ...(runtime ? { runtime: true } : {}),
+    ...(inUseBy.length > 0 ? { inUseBy } : {}),
+  };
 }
 
 async function loadCatalogIcon(iconUrl: string): Promise<string | undefined> {
@@ -210,32 +227,63 @@ function prepareFileChange(id: string, target: string, trash: string, previous: 
   };
 }
 
-export function installFromCatalog(config: GatewayConfig, id: string, actor: string) {
+export function installFromCatalog(config: GatewayConfig, id: string, actor: string, options: { now?: boolean } = {}) {
   return withExtensionMutation(async () => {
     checkId(id);
     const endWork = beginActiveWork({ kind: "extensionInstall", id, label: id, startedAt: new Date().toISOString() });
     try {
       const root = getExternalExtensionsPath(config);
+      const target = path.join(root, id);
+      const previousBeforeDownload = await checkTarget(target);
+      if (previousBeforeDownload && !options.now) {
+        const inUseBy = getExtensionUsers(config, id);
+        if (inUseBy.length > 0) {
+          throw new CatalogOperationError(409, `Extension ${id} is in use.`, { code: "in_use", inUseBy });
+        }
+      }
       const result = await fetchReleaseCatalog(root, config.extensionCatalog?.url ?? defaultCatalogUrl);
       const entry = result.catalog?.extensions.find((item) => item.id === id);
-      if (!result.catalog) throw new CatalogOperationError(502, "Catalog not reachable.");
+      if (!result.catalog) throw new CatalogOperationError(502, "Catalog not reachable.", { code: "download" });
       if (!entry) throw new CatalogOperationError(404, "Extension not found in the catalog.");
       if (compareVersions(entry.minMage, gatewayVersion) > 0) {
         throw new CatalogOperationError(409, `This extension needs ${platformName(config.branding)} ${entry.minMage}.`);
       }
-      const target = path.join(root, id);
-      await checkTarget(target);
       await checkCollision(root, id);
       const staging = await fs.mkdtemp(path.join(await makeWorkFolder(root, ".staging"), `${id}-`));
       const install: InstallRecord = { id, version: entry.version, sha256: entry.sha256, url: entry.url,
         release: result.catalog.release, installedAt: new Date().toISOString(), installedBy: actor };
       try {
-        await stageReleaseBundle(entry, staging);
+        try {
+          await stageReleaseBundle(entry, staging);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "The extension operation failed.";
+          if (error instanceof BundleDownloadError) throw new CatalogOperationError(409, message, { code: "download" });
+          if (error instanceof BundleStageError) throw new CatalogOperationError(409, message, { code: "start" });
+          throw error;
+        }
         await fs.writeFile(path.join(staging, ".install.json"), JSON.stringify(install), { flag: "wx", mode: 0o600 });
         await checkCollision(root, id);
         const trash = path.join(await makeWorkFolder(root, ".trash"), `${id}-${randomUUID()}`);
         const previous = await checkTarget(target);
-        await reconcileExternal(config, { requiredExternalId: id, fileChange: prepareFileChange(id, target, trash, previous, staging) });
+        if (previous && !options.now) {
+          const inUseBy = getExtensionUsers(config, id);
+          if (inUseBy.length > 0) {
+            throw new CatalogOperationError(409, `Extension ${id} is in use.`, { code: "in_use", inUseBy });
+          }
+        }
+        const wasLoaded = getLoadedExtensions().some((extension) => extension.id === id);
+        try {
+          await reconcileExternal(config, { requiredExternalId: id, fileChange: prepareFileChange(id, target, trash, previous, staging) });
+        } catch (error) {
+          const isLoadedAfter = getLoadedExtensions().some((extension) => extension.id === id);
+          if (wasLoaded && !isLoadedAfter) {
+            const message = error instanceof Error ? error.message : "The extension operation failed.";
+            throw new CatalogOperationError(409, message, { code: "off" });
+          }
+          if (error instanceof CatalogOperationError) throw error;
+          const message = error instanceof Error ? error.message : "The extension operation failed.";
+          throw new CatalogOperationError(409, message, { code: "start" });
+        }
         return { entry: row(config, id, entry, install), action: previous ? "extension.update" : "extension.install", previousSha256: previous?.sha256 ?? null };
       } finally {
         await cleanFolder(staging);

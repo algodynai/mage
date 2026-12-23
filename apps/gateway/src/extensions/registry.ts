@@ -618,6 +618,25 @@ interface ExtensionFileChange {
   discardBackup(): Promise<void>;
 }
 
+/** The extension ID plus every loaded extension that directly or transitively depends on it. */
+export function affectedExtensionIds(
+  extensionId: string,
+  loaded: readonly Extension[] = extensionRuntime.getLoadedExtensions()
+): Set<string> {
+  const affected = new Set([extensionId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const extension of loaded) {
+      if (!affected.has(extension.id) && extension.dependencies.some((dependency) => affected.has(dependency))) {
+        affected.add(extension.id);
+        changed = true;
+      }
+    }
+  }
+  return affected;
+}
+
 // Callers hold the extension mutation lock for the whole transition.
 export async function reconcileExternal(
   config: GatewayConfig,
@@ -640,10 +659,7 @@ export async function reconcileExternal(
   try {
     if (fileChange) {
       if (!start) throw new Error("The gateway cannot load extensions at runtime.");
-      const affected = new Set([fileChange.id]);
-      for (const extension of current) {
-        if (extension.dependencies.some((dependency) => affected.has(dependency))) affected.add(extension.id);
-      }
+      const affected = affectedExtensionIds(fileChange.id, current);
       for (const extension of current.slice().reverse()) {
         if (affected.has(extension.id)) await stop(extension);
       }

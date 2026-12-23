@@ -2,6 +2,7 @@
 
 .durable-thread-bar {
   position: relative;
+  z-index: 6;
   container-type: inline-size;
   display: flex;
   align-items: stretch;

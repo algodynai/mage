@@ -10,6 +10,7 @@ import { readOAuthResult } from "../lib/oauth-return";
 import { McpOAuthStep, MCP_OAUTH_APP_STYLES } from "./McpOAuthApp";
 import { Button } from "./ui/Button";
 import { ToastNotification, type ToastVariant } from "./ui/Toast";
+import { reportToastBottom } from "../lib/toast";
 import "./AddCustomExtension.css";
 
 const DUPLICATE_MCP_MESSAGE = "This MCP server has already been added.";
@@ -381,7 +382,20 @@ export function AddCustomExtension(props: {
     </Show>
     <Show when={!addOpen() ? addFlowFailure() : undefined}>{(message) => <p role="alert" class="mcp-ext-error">{message()}</p>}</Show>
     <Show when={mcpAddedToast()}>
-      {(toast) => <ToastNotification message={toast().message} variant={toast().variant} onClose={() => setMcpAddedToast(undefined)} />}
+      {(toast) => {
+        const key = Symbol("mcp-added-toast");
+        return (
+          <ToastNotification
+            message={toast().message}
+            variant={toast().variant}
+            onBottomChange={(bottom) => reportToastBottom(key, bottom)}
+            onClose={() => {
+              reportToastBottom(key, 0);
+              setMcpAddedToast(undefined);
+            }}
+          />
+        );
+      }}
     </Show>
     <Show when={addOpen() && props.agentId && props.list?.canConfigureTeam !== false}>
       <Show when={props.popup} fallback={dialog()}>

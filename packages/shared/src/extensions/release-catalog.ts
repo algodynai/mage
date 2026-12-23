@@ -29,6 +29,8 @@ export const releaseCatalogEntrySchema = z.preprocess((entry) => {
 }));
 
 export type ReleaseCatalogEntry = z.infer<typeof releaseCatalogEntrySchema>;
+export type ReleaseCatalogAgentRef = { id: string; name: string };
+export type ReleaseCatalogErrorCode = "busy" | "in_use" | "download" | "start" | "off";
 export type ReleaseCatalogRow = Partial<Omit<ReleaseCatalogEntry, "id">> & {
   id: string;
   state: "available" | "installed" | "update" | "manual" | "incompatible";
@@ -36,6 +38,7 @@ export type ReleaseCatalogRow = Partial<Omit<ReleaseCatalogEntry, "id">> & {
   runtime?: true;
   iconDataUri?: string;
   usedByAgents: number;
+  inUseBy?: ReleaseCatalogAgentRef[];
 };
 
 export type ReleaseCatalogRuntime = {

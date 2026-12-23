@@ -35,9 +35,10 @@ function latch() {
 
 type GatewayOptions = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
 
-async function startGateway({ multiUser = false, maxActiveRuns, noProfiles = false, extraYaml = "", fixtureExtensions = [], ...options }: {
+async function startGateway({ multiUser = false, maxActiveRuns, noProfiles = false, profiles, extraYaml = "", fixtureExtensions = [], ...options }: {
   maxActiveRuns?: number;
   noProfiles?: boolean;
+  profiles?: Array<Record<string, string>>;
 } & Pick<GatewayOptions, "multiUser" | "extraYaml" | "enableDurableMode" | "customModel" | "startChannels" | "fixtureExtensions" | "additionalAgents"> = {}) {
   return startDurableTestGateway({
     ...options,
@@ -48,7 +49,7 @@ async function startGateway({ multiUser = false, maxActiveRuns, noProfiles = fal
         enabled: true, autoApprove: true, emailAndPassword: { enabled: true },
         sessionSecret: "fixture-session-secret-for-durable-tests",
       } }),
-      subagents: { maxActiveRuns, profiles: noProfiles ? [] : [
+      subagents: { maxActiveRuns, profiles: noProfiles ? [] : profiles ?? [
       { name: "Counter", cli: "codex" },
       { name: "Researcher", runtime: "pi-sdk", provider: "orchard", model: "small" },
     ] } } },
@@ -611,6 +612,77 @@ it("rejects unknown targets without creating runs and hides the tool when the ag
     expect(gateway.prompt(-1)).not.toContain("Subagent tool");
   } finally {
     await gateway.close();
+  }
+});
+
+it("starts a subagent on a model that exists only in models-store.json", async () => {
+  const child = await startScriptedChild(() => "Refreshed reply.");
+  const gateway = await startGateway({ profiles: [
+    { name: "Counter", cli: "codex" },
+    { name: "Researcher", runtime: "pi-sdk", provider: "orchard", model: "small" },
+    { name: "Refreshed", runtime: "pi-sdk", provider: "groq", model: "llama-fixture-99" },
+  ] });
+  const catalogUrls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  try {
+    const authPath = path.join(gateway.home, "auth.json");
+    let auth: Record<string, unknown> = {};
+    try {
+      auth = JSON.parse(await fs.readFile(authPath, "utf8")) as Record<string, unknown>;
+    } catch { /* start with an empty store */ }
+    auth.groq = { type: "api_key", key: "fixture-groq-key" };
+    await fs.writeFile(authPath, JSON.stringify(auth));
+    const envPath = path.join(gateway.home, "agents", "pilot", ".env");
+    let agentEnv = "";
+    try {
+      agentEnv = await fs.readFile(envPath, "utf8");
+    } catch { /* start with an empty env file */ }
+    await fs.writeFile(envPath, agentEnv + "GROQ_API_KEY=fixture-groq-key\n");
+    const now = Date.now();
+    await fs.writeFile(path.join(gateway.home, "models-store.json"), JSON.stringify({
+      groq: {
+        checkedAt: now,
+        lastModified: now,
+        models: [{
+          id: "llama-fixture-99", name: "Fixture Llama 99", api: "openai-completions",
+          provider: "groq", baseUrl: child.baseUrl, type: "chat",
+          reasoning: false, input: ["text"], contextWindow: 128_000, maxTokens: 16_384,
+          cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0 },
+        }],
+      },
+    }));
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      catalogUrls.push(input instanceof Request ? input.url : String(input));
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    gateway.script({ tool: "subagent", args: { action: "models", provider: "groq", query: "fixture" } }, "Listed.");
+    expect((await gateway.send("local", "List the refreshed models.", { clientSendId: "list-refreshed" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect((await gateway.history("local", "?view=full")).messages).toContainEqual(expect.objectContaining({
+      role: "toolResult", toolName: "subagent", isError: false,
+      content: [{ type: "text", text: expect.stringContaining('"model":"llama-fixture-99"') }],
+    }));
+    gateway.script([
+      { tool: "subagent", args: { action: "start", profile: "Refreshed", label: "Profile run", prompt: "Count from the profile." } },
+      { tool: "subagent", args: { action: "start", provider: "groq", model: "llama-fixture-99", label: "Explicit run", prompt: "Count from the provider and model." } },
+    ], "Started both runs.");
+    expect((await gateway.send("local", "Start both runs.", { clientSendId: "start-refreshed" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const response = await gateway.request("local", "/api/agents/pilot/subagents?conversation=main");
+    const { items } = await response.json() as { items: Record<string, unknown>[] };
+    expect(items).toHaveLength(2);
+    expect(items).toContainEqual(expect.objectContaining({
+      label: "Profile run", runtime: "pi-sdk", provider: "groq", model: "llama-fixture-99", status: "done", output: "Refreshed reply.",
+    }));
+    expect(items).toContainEqual(expect.objectContaining({
+      label: "Explicit run", runtime: "pi-sdk", provider: "groq", model: "llama-fixture-99", status: "done", output: "Refreshed reply.",
+    }));
+    expect(child.calls).toHaveLength(2);
+    expect(catalogUrls.filter((url) => url.includes("pi.dev"))).toEqual([]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await gateway.close();
+    await child.close();
   }
 });
 

@@ -60,6 +60,7 @@ export const preparePiSubagent: PreparePiSubagent = async ({ agentId, provider, 
     primaryModel: modelId,
     mode: primary && agent.auth?.mode !== "proxy" ? agent.auth?.mode : undefined,
   });
+  await runtime.refresh({ allowNetwork: false, providers: [provider] });
   const model = runtime.getModel(provider, modelId);
   if (!model) {
     const hint = !runtime.getProvider(provider) && cliRuntimeById(provider)

@@ -20,7 +20,7 @@ Pi ships a built-in model catalog and can merge newer provider catalogs from a l
 mage models refresh
 ```
 
-The command writes `$MAGE_HOME/models-store.json`. Restart the gateway after refreshing so Durable Main loads the cached catalog when its host opens.
+The command writes `$MAGE_HOME/models-store.json`. Restart the gateway after refreshing so Durable Main loads the cached catalog when its host opens. Subagents read the refreshed catalog at each launch.
 
 ## Custom providers
 

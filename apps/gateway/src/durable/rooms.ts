@@ -91,7 +91,7 @@ type RoomHost = {
   configure(conversation: Conversation, useStoredInstructions?: boolean): Promise<(tx: Tx) => Promise<void>>;
   restore(conversation: Conversation, mirror: boolean): Promise<void>;
   answer(conversation: Conversation, id: EntryId): Promise<{ text: string; toolCalls?: number; hasTrace?: true } | undefined>;
-  failure(conversation: Conversation, id: SubmissionId, result: Extract<SettledSubmissionRecord, { status: "unanswered" }>): Promise<unknown>;
+  failure(conversation: Conversation, id: SubmissionId, result: Extract<SettledSubmissionRecord, { status: "unanswered" }>): Promise<string>;
   enqueue(tx: Tx, conversationId: ConversationId, id: SubmissionId, routes: RoomDeliveryRoute[]): Promise<void>;
   beforeFanout?(scope: Omit<RoomDelivery, "lastSeq">, signal: AbortSignal): void | Promise<void>;
   beforeCommit?(delivery: RoomDelivery, signal: AbortSignal): void | Promise<void>;
@@ -942,8 +942,22 @@ export class RoomConversations {
         }
         if (record.status === "unanswered") {
           if (report) await this.publishReportCard(room, conversation, { id: record.id, report, cardRefused });
+          if (record.reason !== "aborted") {
+            const text = await this.host.failure(conversation, record.id, record);
+            if (mentionIds.length) {
+              if (!this.current(room) || this.shutdown.signal.aborted) return;
+              // The row goes first: its append changes the mentions to replied.
+              try {
+                await this.store.appendFromAgent(room.roomId, this.agentId, `agent-failure:${this.agentId}:${conversation.id}:${record.id}`,
+                  { id: this.agentId, name: this.host.name() }, text,
+                  { kind: "agent", agentId: this.agentId, replyTo: mentionIds }, room.threadId);
+              } catch (error) {
+                logError("Could not post the room failure row", error,
+                  { roomId: room.roomId, agentId: this.agentId, submissionId: record.id });
+              }
+            }
+          }
           this.store.updateSubmissionMentions(room.roomId, this.agentId, record.id, "ended", room.threadId, record.reason === "aborted" ? stoppedRunId : undefined);
-          if (record.reason !== "aborted") await this.host.failure(conversation, record.id, record);
           finished.add(record.id);
           continue;
         }

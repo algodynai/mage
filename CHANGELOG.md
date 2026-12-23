@@ -29,6 +29,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - A subagent now starts on a model from the refreshed catalog (`models-store.json`) without a gateway restart. Before, the launch reported "Model not found" for a model that the `models` action listed.
+- A room or thread shows why a mentioned agent did not answer. A failed turn now posts one failure message from the agent in reply to the mention, also for an agent from a linked gateway. A stopped turn posts nothing.
+- Durable chats and rooms name an exhausted provider quota, and Mage sends the quota notice to the administrator channel. Before, they showed a general error.
 - The chat no longer jumps when an agent starts to answer: your message and the "Thinking…" line keep their place from the moment you send.
 - The checkmark of the "Worked for…" line in chats and rooms is centered on its text.
 - Search in the sidebar keeps its size and its last hits while you type.

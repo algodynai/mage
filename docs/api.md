@@ -1004,8 +1004,10 @@ have `id`, `text`, and `timestamp` (Unix milliseconds). Member messages have
 `role: "user"`, the display name in `sender`, the author ID in `senderId`, and
 `surface: "web"`. An item can include `mentions: [{ agentId, state, replyId?, runId? }]`.
 `received` means queued or waiting for delivery. `working` means placed in a run.
-`replied` includes the public answer ID. `ended` covers stop, failure, cancellation
-and agent removal. An ended mention for a stopped local run includes its `runId`.
+`replied` includes the ID of the public answer or failure row. A failed run posts
+one `role: "assistant"` row from the agent, with the failure text and `replyTo`.
+`ended` covers stop, cancellation and agent removal. It also covers a failed run if
+the room refuses the failure row. An ended mention for a stopped local run includes its `runId`.
 Public agent answers appear once with `role: "assistant"`,
 the agent name in `sender`, `toolCallCount` (the answer's tool calls, 0 for
 answers stored before it was recorded), optional `hasTrace: true` when public thinking

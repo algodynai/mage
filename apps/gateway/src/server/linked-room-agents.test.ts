@@ -197,6 +197,31 @@ it("answers in the thread feed, not the room feed, for an agent from a linked ga
   }
 }, 30_000);
 
+it("shows the failure row of a borrowed agent in the host room", async () => {
+  const { hub, desktop } = await linkedGateways();
+  try {
+    await offered(desktop);
+    const creation = await desktop.request("/api/rooms", json("POST", { name: "Orchard quota", agentIds: ["iris@ridge"] }));
+    const { id } = await creation.json() as { id: string };
+    const room = "/api/rooms/" + id;
+    await vi.waitFor(async () => expect((await (await desktop.request(room)).json()).agents).toHaveLength(1));
+    hub.script({ errorMessage: "insufficient_quota fixture" });
+
+    const asked = await (await desktop.request(room + "/messages", json("POST", { clientSendId: "no-quota", message: "@iris check the plums." }))).json() as { id: string };
+    await vi.waitFor(async () => {
+      const { items } = await (await desktop.request(room + "/feed")).json() as FeedWindow;
+      expect(items).toMatchObject([
+        { id: asked.id, mentions: [{ agentId: "iris@ridge", state: "replied" }] },
+        { role: "assistant", sender: "Iris", replyTo: [asked.id],
+          text: "The AI service quota for this workspace is exhausted. Your administrator has been notified." },
+      ]);
+    }, { timeout: 20_000, interval: 200 });
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 45_000);
+
 it("gives a borrowed agent host history, instructions, files and notes", async () => {
   const { hub, desktop } = await linkedGateways();
   try {

@@ -73,7 +73,7 @@ const frames = z.discriminatedUnion("op", [
     op: z.literal("room_append"), ...binding, ...threadScope, producerId: z.string().max(512), text: z.string(),
     author: z.object({ id: z.string().max(512), name: z.string().max(512) }),
     metadata: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("agent"), agentId: rawAgent, ref, replyTo: z.array(z.string()).optional(), report: z.literal(true).optional() }),
+      z.object({ kind: z.literal("agent"), agentId: rawAgent, ref: ref.optional(), replyTo: z.array(z.string()).optional(), report: z.literal(true).optional() }),
       z.object({ kind: z.literal("subagent"), agentId: rawAgent, completion }),
       z.object({ kind: z.literal("digest") }),
     ]),

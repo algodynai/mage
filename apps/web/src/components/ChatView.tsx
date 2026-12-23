@@ -108,6 +108,7 @@ import {
 import { createChatAttachmentRuntime, type PendingFile } from "../lib/chat-runtime";
 import { impersonationStatus } from "./ImpersonationBanner";
 import { SuggestionCards } from "./SuggestionCards";
+import { reducedMotion } from "./viewer/stage";
 import { showToast } from "../lib/toast";
 import { ChatSettingsMenu } from "./ChatSettingsMenu";
 import { Button } from "./ui/Button";
@@ -1041,8 +1042,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   createEffect(on(session.compactStatuses, () => scrollToBottom(true), { defer: true }));
 
   // Empty-chat hero state. `heroEmpty` is true when the chat has no content;
-  // `heroPhase` tracks hero -> exiting -> off so the composer can slide from
-  // its centered hero position to the docked position once, smoothly.
+  // the hero leaves in one step, and after a send the composer slides from its
+  // centered position to the docked one.
   const heroEmpty = createMemo(
     () =>
       threads.draftActive() || (!loading() &&
@@ -1051,40 +1052,26 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       (feed() ? historyLoaded()?.empty === true : simpleMessages().length === 0 && fullMessages().length === 0) &&
       pendingQueuedMessages().length === 0)
   );
-  const [hero, setHero] = createSignal<{ scope: string; phase: "hero" | "exiting" }>();
-  const heroPhase = () => {
-    const shown = hero();
-    // A linked chat shows its own empty state only after its transcript loads.
-    return shown && (!linked() || shown.scope === currentSession()) ? shown.phase : "off";
-  };
-  const [heroGone, setHeroGone] = createSignal(false);
-  let heroExitTimer: number | undefined;
+  const [heroScope, setHeroScope] = createSignal<string>();
+  // A linked chat shows its own empty state only after its transcript loads.
+  const heroShown = () => heroScope() !== undefined && (!linked() || heroScope() === currentSession());
+  /** Where the composer was when the user sent from the hero. Unset when a navigation ends the hero. */
+  let heroSendTop: number | undefined;
   createEffect(() => {
-    const empty = heroEmpty();
-    if (empty) {
-      if (heroExitTimer !== undefined) {
-        window.clearTimeout(heroExitTimer);
-        heroExitTimer = undefined;
-      }
-      setHeroGone(false);
-      setHero({ scope: currentSession(), phase: "hero" });
+    if (heroEmpty()) {
+      setHeroScope(currentSession());
       return;
     }
-    const phase = heroPhase();
-    if (phase === "off") setHero(undefined);
-    if (phase === "hero") {
-      setHero({ scope: currentSession(), phase: "exiting" });
-      heroExitTimer = window.setTimeout(() => {
-        heroExitTimer = undefined;
-        if (!heroEmpty()) {
-          setHeroGone(true);
-          setHero(undefined);
-        }
-      }, 450);
-    }
-  });
-  onCleanup(() => {
-    if (heroExitTimer !== undefined) window.clearTimeout(heroExitTimer);
+    setHeroScope(undefined);
+    const from = heroSendTop;
+    heroSendTop = undefined;
+    if (from === undefined || reducedMotion()) return;
+    // After this effect the composer is docked. Move it back with a transform, so the slide costs one layout.
+    queueMicrotask(() => {
+      const offset = from - (composerZoneRef?.getBoundingClientRect().top ?? from);
+      if (offset) composerZoneRef?.animate([{ transform: `translateY(${offset}px)` }, { transform: "none" }],
+        { duration: 200, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    });
   });
   const [heroOneLiner, setHeroOneLiner] = createSignal(HERO_ONE_LINERS[0]);
   createEffect(() => {
@@ -1487,6 +1474,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       return;
     }
 
+    heroSendTop = heroShown() ? composerZoneRef?.getBoundingClientRect().top : undefined;
     const message = annotations.compose(text);
     const selectedThread = threadId();
     if (selectedThread || draft) {
@@ -1825,8 +1813,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       class="chat-view"
       onClick={handleCodeCopy}
       classList={{
-        "hero-mode": heroPhase() !== "off",
-        "hero-sent": heroPhase() === "exiting" || heroPhase() === "off",
+        "hero-mode": heroShown(),
+        "hero-sent": !heroShown(),
       }}
     >
       <div class="chat-main" inert={isPhone() && (viewsCovered() || appViews.tabs().length > 0)}>
@@ -1843,7 +1831,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
       <div class="chat-body" role="region" aria-label="Chat transcript">
         <div class="hero-spacer hero-spacer-top" />
-        <div class="hero hero-collapsible" classList={{ gone: heroGone() }} aria-hidden={linked() ? heroPhase() === "off" : undefined}>
+        <div class="hero" aria-hidden={linked() ? !heroShown() : undefined}>
           <div class="hero-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
               label={agent()?.avatar ? agent()?.name : undefined} state={agentWorking() ? "working" : "idle"} />
@@ -2053,8 +2041,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </div>
 
         <div
-          class="suggestion-slot hero-collapsible"
-          classList={{ gone: heroGone() }}
+          class="suggestion-slot"
         >
           <Show when={shownSuggestions().length > 0}>
             <SuggestionCards

@@ -4205,6 +4205,37 @@ describe("ChatView abort handling", () => {
     expect(queryByText(container, "Could not load threads.")).toBeNull();
   });
 
+  it("slides the composer from the empty chat after a send, and leaves the empty chat at once on navigation", async () => {
+    let sent = false;
+    const { container, composer, post } = await renderAttachmentThread(() =>
+      Response.json(feedWindow(sent || routeState.thread === "kiln" ? [feedMessage(1)] : [])));
+    post.mockImplementation(() => {
+      sent = true;
+      return Response.json({ status: "accepted", submissionId: 1 }, { status: 202 });
+    });
+    const view = container.querySelector<HTMLElement>(".chat-view")!;
+    const zone = container.querySelector<HTMLElement>(".composer-zone")!;
+    const empty = () => view.classList.contains("hero-mode");
+    zone.getBoundingClientRect = () => new DOMRect(0, empty() ? 300 : 700, 600, 100);
+    const animate = vi.fn();
+    zone.animate = animate;
+    await waitFor(() => expect(empty()).toBe(true));
+
+    fireEvent.click(getByRole(container, "tab", { name: "Kiln" }));
+    await waitFor(() => expect(empty()).toBe(false));
+    expect(view.classList.contains("hero-sent")).toBe(true);
+    await waitFor(() => expect(queryByText(container, "Orchard request 1")).not.toBeNull());
+    expect(animate).not.toHaveBeenCalled();
+
+    fireEvent.click(getByRole(container, "tab", { name: "Glaze" }));
+    await waitFor(() => expect(empty()).toBe(true));
+    fireEvent.input(composer, { target: { value: "Check the kiln." } });
+    fireEvent.click(getByRole(container, "button", { name: "Send message" }));
+    await waitFor(() => expect(animate).toHaveBeenCalledTimes(1));
+    expect(empty()).toBe(false);
+    expect(animate.mock.calls[0][0]).toEqual([{ transform: "translateY(-400px)" }, { transform: "none" }]);
+  });
+
   it("ignores an upload failure from a discarded draft", async () => {
     const { container, composer } = await renderAttachmentThread();
     const button = (name: string) => getByRole(container, "button", { name });

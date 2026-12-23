@@ -470,3 +470,138 @@ it("retries on busy and reconciles a lost response against the catalog sha256", 
   await vi.waitFor(() => expect(within(card).getByRole("heading", { name: "Extensions updated" })).toBeTruthy());
   expect(mcpAttempts).toBe(2);
 });
+
+it("keeps keyboard focus on Update now across wait polls when inUseBy is unchanged", async () => {
+  vi.useFakeTimers();
+  let catalogReads = 0;
+
+  request.mockImplementation(async (url, init) => {
+    if (url === "/api/admin/extension-catalog" && init?.method === "GET") {
+      catalogReads++;
+      return catalogResponse([mcp({ inUseBy: [{ id: "pif", name: "Pif" }] })]);
+    }
+    if (url === "/api/admin/extension-catalog/mcp/install" && init?.method === "POST") {
+      return Response.json({ error: "in use", code: "in_use", inUseBy: [{ id: "pif", name: "Pif" }] }, { status: 409 });
+    }
+    throw new Error(`Unexpected ${url}`);
+  });
+
+  dispose = render(() => <ExtensionUpdatesList />, document.body);
+  const card = await vi.waitFor(() => getByRole(document.body, "status", { name: "Extension updates" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Update MCP" }));
+  const updateNow = await vi.waitFor(() => within(card).getByRole("button", { name: "Update now MCP" }));
+  updateNow.focus();
+  expect(document.activeElement).toBe(updateNow);
+
+  const readsBeforePoll = catalogReads;
+  await vi.advanceTimersByTimeAsync(3_500);
+  await vi.waitFor(() => expect(catalogReads).toBeGreaterThan(readsBeforePoll));
+  expect(updateNow.isConnected).toBe(true);
+  expect(document.activeElement).toBe(updateNow);
+});
+
+it("shows a newer version after dismissing a running update that succeeds", async () => {
+  let releaseInstall!: () => void;
+  const installGate = new Promise<void>((r) => { releaseInstall = r; });
+  let catalogVersion: "old" | "new" = "old";
+
+  request.mockImplementation(async (url, init) => {
+    if (url === "/api/admin/extension-catalog" && init?.method === "GET") {
+      return catalogResponse([
+        catalogVersion === "new"
+          ? mcp({ version: "0.3.4", installedVersion: "0.3.3", sha256: "d".repeat(64) })
+          : mcp(),
+      ]);
+    }
+    if (url === "/api/admin/extension-catalog/mcp/install" && init?.method === "POST") {
+      await installGate;
+      return Response.json({ ...mcp(), state: "installed", installedVersion: "0.3.3" });
+    }
+    throw new Error(`Unexpected ${url}`);
+  });
+
+  dispose = render(() => <ExtensionUpdatesList />, document.body);
+  const card = await vi.waitFor(() => getByRole(document.body, "status", { name: "Extension updates" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Update MCP" }));
+  await vi.waitFor(() => expect(within(card).getByText("Updating…")).toBeTruthy());
+
+  // Dismiss while running, then let the install succeed.
+  fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+  await vi.waitFor(() => expect(queryByRole(document.body, "status", { name: "Extension updates" })).toBeNull());
+  releaseInstall();
+  await new Promise((r) => setTimeout(r, 30));
+  expect(queryByRole(document.body, "status", { name: "Extension updates" })).toBeNull();
+
+  // Same extension ID returns with a stale old sha256: stays hidden.
+  window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: null }));
+  await new Promise((r) => setTimeout(r, 30));
+  expect(queryByRole(document.body, "status", { name: "Extension updates" })).toBeNull();
+
+  // Same extension ID returns with a newer sha256: list must reappear with only that version.
+  catalogVersion = "new";
+  window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: null }));
+  const reopened = await vi.waitFor(() => getByRole(document.body, "status", { name: "Extension updates" }));
+  expect(within(reopened).getByText("0.3.4")).toBeTruthy();
+  expect(within(reopened).getByRole("button", { name: "Update MCP" })).toBeTruthy();
+});
+
+it("keeps a card dismissed if dismissed while a lost-response catalog check is in flight", async () => {
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>((r) => { releaseCheck = r; });
+  let catalogReads = 0;
+
+  request.mockImplementation(async (url, init) => {
+    if (url === "/api/admin/extension-catalog" && init?.method === "GET") {
+      catalogReads++;
+      if (catalogReads === 1) return catalogResponse([mcp()]);
+      await checkGate;
+      return catalogResponse([{ ...mcp(), state: "installed", installedVersion: "0.3.3" }]);
+    }
+    if (url === "/api/admin/extension-catalog/mcp/install" && init?.method === "POST") {
+      throw new TypeError("Failed to fetch");
+    }
+    throw new Error(`Unexpected ${url}`);
+  });
+
+  dispose = render(() => <ExtensionUpdatesList />, document.body);
+  const card = await vi.waitFor(() => getByRole(document.body, "status", { name: "Extension updates" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Update MCP" }));
+  await vi.waitFor(() => expect(catalogReads).toBe(2));
+
+  // Dismiss while the lost-response reconciliation GET is still in flight.
+  fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+  await vi.waitFor(() => expect(queryByRole(document.body, "status", { name: "Extension updates" })).toBeNull());
+  releaseCheck();
+  await new Promise((r) => setTimeout(r, 40));
+  expect(queryByRole(document.body, "status", { name: "Extension updates" })).toBeNull();
+});
+
+it("transitions a visible updated row back to available when a newer sha256 arrives", async () => {
+  let version: "old" | "new" = "old";
+  request.mockImplementation(async (url, init) => {
+    if (url === "/api/admin/extension-catalog" && init?.method === "GET") {
+      return catalogResponse([
+        version === "new"
+          ? mcp({ version: "0.3.5", installedVersion: "0.3.3", sha256: "e".repeat(64) })
+          : mcp(),
+      ]);
+    }
+    if (url === "/api/admin/extension-catalog/mcp/install" && init?.method === "POST") {
+      return Response.json({ ...mcp(), state: "installed", installedVersion: "0.3.3" });
+    }
+    throw new Error(`Unexpected ${url}`);
+  });
+
+  dispose = render(() => <ExtensionUpdatesList />, document.body);
+  const visible = await vi.waitFor(() => getByRole(document.body, "status", { name: "Extension updates" }));
+  fireEvent.click(within(visible).getByRole("button", { name: "Update MCP" }));
+  await vi.waitFor(() => expect(within(visible).getByRole("heading", { name: "Extension updated" })).toBeTruthy());
+
+  version = "new";
+  window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: null }));
+  await vi.waitFor(() => {
+    expect(within(visible).getByRole("heading", { name: "1 extension update" })).toBeTruthy();
+    expect(within(visible).getByText("0.3.5")).toBeTruthy();
+    expect(within(visible).getByRole("button", { name: "Update MCP" })).toBeTruthy();
+  });
+});

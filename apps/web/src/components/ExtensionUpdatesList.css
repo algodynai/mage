@@ -10,6 +10,7 @@
   box-shadow: inset 0 0 0 1px var(--line), var(--elev-3);
   font: 400 var(--type-sm)/var(--leading-sm) var(--font);
   color: var(--ink-muted);
+  -webkit-font-smoothing: antialiased;
 }
 
 .extension-updates--in {

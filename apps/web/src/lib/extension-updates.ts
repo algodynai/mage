@@ -205,12 +205,36 @@ function ensureWaitPolling(state: GatewayState): void {
   }, WAIT_POLL_INTERVAL_MS);
 }
 
+function sameInUseBy(a?: ReleaseCatalogAgentRef[], b?: ReleaseCatalogAgentRef[]): boolean {
+  const al = a ?? [];
+  const bl = b ?? [];
+  if (al.length !== bl.length) return false;
+  for (let i = 0; i < al.length; i++) {
+    if (al[i]!.id !== bl[i]!.id || al[i]!.name !== bl[i]!.name) return false;
+  }
+  return true;
+}
+
+function sameRowData(a: ExtensionUpdateRow, b: ExtensionUpdateRow): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.version === b.version &&
+    a.installedVersion === b.installedVersion &&
+    a.sha256 === b.sha256 &&
+    a.iconDataUri === b.iconDataUri &&
+    a.status === b.status &&
+    sameInUseBy(a.inUseBy, b.inUseBy)
+  );
+}
+
 function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void {
   const state = getOrCreateState(gateway);
   const local = gateway === undefined;
   const dismissedMap = local ? dismissed() : {};
   const byId = new Map(view.entries.map((entry) => [entry.id, entry]));
   const resumeIds: string[] = [];
+  let changed = false;
 
   for (const [id, existing] of Object.entries({ ...state.rows })) {
     const entry = byId.get(id);
@@ -218,12 +242,32 @@ function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void 
       // Failed and unknown-outcome rows stay until a retry, status check, or dismiss.
       if (entry?.iconDataUri && !existing.iconDataUri) {
         state.rows[id] = { ...existing, iconDataUri: entry.iconDataUri };
+        changed = true;
       }
       continue;
     }
-    if (existing.status === "updated" || existing.status === "queued" || existing.status === "updating") {
+    if (existing.status === "updated") {
+      if (
+        entry?.state === "update" &&
+        entry.version &&
+        entry.sha256 &&
+        entry.sha256 !== existing.sha256 &&
+        !(local && dismissedMap[id] === entry.sha256)
+      ) {
+        state.rows[id] = { ...rowFromCatalog(entry), status: "available" };
+        changed = true;
+        continue;
+      }
       if (entry?.iconDataUri && !existing.iconDataUri) {
         state.rows[id] = { ...existing, iconDataUri: entry.iconDataUri };
+        changed = true;
+      }
+      continue;
+    }
+    if (existing.status === "queued" || existing.status === "updating") {
+      if (entry?.iconDataUri && !existing.iconDataUri) {
+        state.rows[id] = { ...existing, iconDataUri: entry.iconDataUri };
+        changed = true;
       }
       continue;
     }
@@ -231,13 +275,18 @@ function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void 
       if (!entry || entry.state !== "update") {
         delete state.rows[id];
         state.rowOrder = state.rowOrder.filter((key) => key !== id);
+        changed = true;
         continue;
       }
       const nextUsers = entry.inUseBy ?? [];
       if (nextUsers.length === 0) {
         resumeIds.push(id);
       } else {
-        state.rows[id] = { ...rowFromCatalog(entry, existing), status: "waiting", inUseBy: nextUsers };
+        const nextRow: ExtensionUpdateRow = { ...rowFromCatalog(entry, existing), status: "waiting", inUseBy: nextUsers };
+        if (!sameRowData(existing, nextRow)) {
+          state.rows[id] = nextRow;
+          changed = true;
+        }
       }
       continue;
     }
@@ -245,9 +294,14 @@ function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void 
     if (!entry || entry.state !== "update" || (local && entry.sha256 && dismissedMap[id] === entry.sha256)) {
       delete state.rows[id];
       state.rowOrder = state.rowOrder.filter((key) => key !== id);
+      changed = true;
       continue;
     }
-    state.rows[id] = { ...rowFromCatalog(entry, existing), status: "available" };
+    const nextRow: ExtensionUpdateRow = { ...rowFromCatalog(entry, existing), status: "available" };
+    if (!sameRowData(existing, nextRow)) {
+      state.rows[id] = nextRow;
+      changed = true;
+    }
   }
 
   for (const entry of view.entries) {
@@ -256,10 +310,11 @@ function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void 
     if (local && dismissedMap[entry.id] === entry.sha256) continue;
     state.rows[entry.id] = { ...rowFromCatalog(entry), status: "available" };
     ensureOrder(state, entry.id);
+    changed = true;
   }
 
   stopWaitPollingIfIdle(state);
-  bump();
+  if (changed) bump();
   for (const id of resumeIds) {
     enqueueExtensionUpdate(gateway, id, { now: false });
   }
@@ -278,6 +333,29 @@ function unDismiss(id: string): void {
   const next = { ...current };
   delete next[id];
   persistDismissed(next);
+}
+
+function finishUpdatedRow(
+  state: GatewayState,
+  id: string,
+  patch: Partial<Pick<ExtensionUpdateRow, "installedVersion" | "iconDataUri" | "inUseBy">>,
+): void {
+  const current = state.rows[id];
+  if (!current) return;
+  if (current.hiddenByDismiss) {
+    delete state.rows[id];
+    state.rowOrder = state.rowOrder.filter((key) => key !== id);
+    return;
+  }
+  state.rows[id] = {
+    ...current,
+    installedVersion: patch.installedVersion ?? current.version,
+    iconDataUri: patch.iconDataUri ?? current.iconDataUri,
+    ...(patch.inUseBy !== undefined ? { inUseBy: patch.inUseBy } : {}),
+    status: "updated",
+    failureCode: undefined,
+    failureMessage: undefined,
+  };
 }
 
 function drainQueue(state: GatewayState): void {
@@ -304,18 +382,11 @@ function drainQueue(state: GatewayState): void {
   void (async () => {
     try {
       const updated = await changeReleaseCatalog(gateway, nextItem.id, false, { now: nextItem.now });
-      const current = state.rows[nextItem.id];
-      if (current) {
-        state.rows[nextItem.id] = {
-          ...current,
-          installedVersion: updated?.installedVersion ?? current.version,
-          iconDataUri: updated?.iconDataUri ?? current.iconDataUri,
-          inUseBy: updated?.inUseBy,
-          status: "updated",
-          failureCode: undefined,
-          failureMessage: undefined,
-        };
-      }
+      finishUpdatedRow(state, nextItem.id, {
+        installedVersion: updated?.installedVersion,
+        iconDataUri: updated?.iconDataUri,
+        inUseBy: updated?.inUseBy,
+      });
       state.running = null;
       emitLocalCatalogChanged(gateway);
       bump();
@@ -368,13 +439,9 @@ function drainQueue(state: GatewayState): void {
           const fresh = await fetchReleaseCatalog(gateway);
           const match = fresh?.entries.find((entry) => entry.id === nextItem.id);
           if (match && match.state === "installed" && (!targetSha || match.sha256 === targetSha)) {
-            if (current) {
-              state.rows[nextItem.id] = {
-                ...current,
-                installedVersion: match.installedVersion ?? current.version,
-                status: "updated",
-              };
-            }
+            finishUpdatedRow(state, nextItem.id, {
+              installedVersion: match.installedVersion,
+            });
             emitLocalCatalogChanged(gateway);
             bump();
             drainQueue(state);
@@ -383,10 +450,11 @@ function drainQueue(state: GatewayState): void {
         } catch {
           // Fall through to unknown (linked) or generic failure (local).
         }
-        if (current) {
+        const latest = state.rows[nextItem.id];
+        if (latest) {
           if (gateway !== undefined) {
             state.rows[nextItem.id] = {
-              ...current,
+              ...latest,
               status: "unknown",
               failureCode: undefined,
               failureMessage: undefined,
@@ -394,7 +462,7 @@ function drainQueue(state: GatewayState): void {
             };
           } else {
             const failure: ExtensionUpdateRow = {
-              ...current,
+              ...latest,
               status: "failed",
               failureCode: undefined,
               hiddenByDismiss: false,

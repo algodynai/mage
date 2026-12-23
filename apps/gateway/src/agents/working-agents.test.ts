@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness } from "@earendil-works/pi-durable";
-import { GatewayConfigSchema, type AgentRuntime } from "@mage/shared";
+import { GatewayConfigSchema, type AgentRuntime, type ExtensionContext } from "@mage/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
@@ -130,6 +130,99 @@ describe("working agents", () => {
     } finally {
       releaseRun();
       open.mockRestore();
+      await gateway.close();
+    }
+  });
+
+  it("counts a live Durable webhook child", async () => {
+    let ctx!: ExtensionContext;
+    let releaseRun!: () => void;
+    const runGate = new Promise<void>((resolve) => { releaseRun = resolve; });
+    const run = vi.fn<AgentRuntime["run"]>(async ({ onEvent }) => {
+      onEvent({ type: "text", data: "webhook running" });
+      await runGate;
+      return { text: "webhook done" };
+    });
+    const gateway = await startDurableTestGateway({
+      extraYaml: "sdk: echo",
+      fixtureExtensions: [runtimeFixture(run)],
+      startChannels(context) { ctx = context; },
+    });
+    try {
+      const { getWorkingAgents } = await import("./working-agents.js");
+      const { loadConfig } = await import("../config/index.js");
+
+      const admitted = await ctx.submitWebhookInput!({
+        agentId: "pilot",
+        owner: "local",
+        name: "dispatch",
+        text: "Check the webhook payload",
+        requestId: "wh-live-1",
+      });
+      expect(admitted.status).toBe("admitted");
+      if (admitted.status !== "admitted") throw new Error("Webhook was not admitted");
+
+      await vi.waitFor(() => expect(getWorkingAgents(loadConfig())).toEqual([{ id: "pilot", name: "pilot" }]));
+      releaseRun();
+      await expect(admitted.settled).resolves.toBe("done");
+      await vi.waitFor(() => expect(getWorkingAgents(loadConfig())).toEqual([]));
+    } finally {
+      releaseRun();
+      await gateway.close();
+    }
+  });
+
+  it("counts a live chat with Natural conversations on (Durable)", async () => {
+    let releaseRun!: () => void;
+    const runGate = new Promise<void>((resolve) => { releaseRun = resolve; });
+    const run = vi.fn<AgentRuntime["run"]>(async ({ onEvent }) => {
+      onEvent({ type: "text", data: "thinking" });
+      await runGate;
+      return { text: "durable reply" };
+    });
+    const gateway = await startDurableTestGateway({
+      enableDurableMode: true,
+      extraYaml: "sdk: echo",
+      fixtureExtensions: [runtimeFixture(run)],
+    });
+    try {
+      const { getWorkingAgents } = await import("./working-agents.js");
+      const { loadConfig } = await import("../config/index.js");
+
+      const res = await gateway.postMessage("local", "hello durable chat", { clientSendId: "durable-chat-1" });
+      expect(res.status).toBe(202);
+      await vi.waitFor(() => expect(getWorkingAgents(loadConfig())).toEqual([{ id: "pilot", name: "pilot" }]));
+
+      releaseRun();
+      await gateway.waitForIdle("local");
+      await vi.waitFor(() => expect(getWorkingAgents(loadConfig())).toEqual([]));
+    } finally {
+      releaseRun();
+      await gateway.close();
+    }
+  });
+
+  it("counts a live chat with Natural conversations off (legacy)", async () => {
+    let releaseRun!: () => void;
+    const runGate = new Promise<void>((resolve) => { releaseRun = resolve; });
+    const gateway = await startDurableTestGateway({
+      enableDurableMode: false,
+      legacyAnswer: "legacy reply",
+      legacyGate: () => runGate,
+    });
+    try {
+      const { getWorkingAgents } = await import("./working-agents.js");
+      const { loadConfig } = await import("../config/index.js");
+
+      const sending = gateway.postMessage("local", "hello legacy chat");
+      await vi.waitFor(() => expect(getWorkingAgents(loadConfig())).toEqual([{ id: "pilot", name: "pilot" }]));
+
+      releaseRun();
+      const res = await sending;
+      expect(res.ok).toBe(true);
+      await vi.waitFor(() => expect(getWorkingAgents(loadConfig())).toEqual([]));
+    } finally {
+      releaseRun();
       await gateway.close();
     }
   });

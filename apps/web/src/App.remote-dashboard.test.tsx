@@ -207,7 +207,7 @@ it("follows list and pinned links in the same tab, and returns to the remembered
   const sidebar = within(getByRole(root, "navigation", { name: "Dashboards" }));
   const current = await waitFor(() => sidebar.getByRole("link", { name: "Local report", current: "page" }));
   expect(current.getAttribute("target")).toBeNull();
-  expect(sidebar.getByRole("link", { name: "Linked report" }).getAttribute("aria-current")).toBeNull();
+  expect((await sidebar.findByRole("link", { name: "Linked report" })).getAttribute("aria-current")).toBeNull();
   const back = dashboardBar().getByRole("link", { name: "Your dashboards" });
   expect(back.getAttribute("href")).toBe("/dashboards?gateway=_local");
   fireEvent.click(back);
@@ -347,7 +347,7 @@ it("copies the current values after a pin failure and can retry pinning", async 
     expect(writeText).toHaveBeenCalledWith(`http://localhost:4000/d/${ID}?account=Acme`);
     await main.findByText("Link copied");
     fireEvent.click(dashboardBar().getByRole("button", { name: "Unpin" }));
-    await waitFor(() => expect(dashboardBar().getByRole("button", { name: "Pin to sidebar" }).hasAttribute("disabled")).toBe(false));
+    await waitFor(() => expect(dashboardBar().getByRole("button", { name: "Pin to sidebar" }).hasAttribute("aria-disabled")).toBe(false));
     fireEvent.click(dashboardBar().getByRole("button", { name: "Pin to sidebar" }));
     await waitFor(() => expect(dashboardBar().getByRole("button", { name: "Unpin" }).getAttribute("aria-pressed")).toBe("true"));
     expect(pinMethods).toEqual(["DELETE", "DELETE", "PUT"]);

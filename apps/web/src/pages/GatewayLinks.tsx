@@ -1,13 +1,15 @@
-import { For, Match, Show, Switch, createResource, createSignal } from "solid-js";
+import { For, Match, Show, Switch, createSignal } from "solid-js";
 import type { GatewayLinkStatus, GatewayLinkSummary } from "@mage/shared";
-import { GatewayLinkApiError, describeGatewayLinkError, fetchGatewayLinks, revokeGatewayLink } from "../api/gateway-link";
+import { GatewayLinkApiError, describeGatewayLinkError, revokeGatewayLink } from "../api/gateway-link";
 import { ListRow, ListRows, SettingsPage } from "../components/settings";
 import { Button } from "../components/ui/Button";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Notice } from "../components/ui/Notice";
 import { Skeleton } from "../components/ui/Skeleton";
+import { createCachedRead } from "../lib/cached-read";
 import { capabilities } from "../lib/capabilities";
+import { gatewayLinksQuery } from "../lib/page-reads";
 import { formatShortDate } from "../lib/short-date";
 import "./GatewayLinks.css";
 
@@ -39,24 +41,19 @@ const metaText = (link: GatewayLinkSummary) => {
 /** Devices that a user linked to this remote, with a revoke control for each link that can still work. */
 export function GatewayLinks() {
   // A gateway with no multi-user sign-in has no links to read, so the source is off and no request goes out.
-  const [links, { refetch }] = createResource(() => (capabilities.multiUser ? true : undefined), () => fetchGatewayLinks());
+  const links = createCachedRead(() => capabilities.multiUser && gatewayLinksQuery());
   const [confirming, setConfirming] = createSignal<GatewayLinkSummary>();
   const [pending, setPending] = createSignal<string>();
   const [error, setError] = createSignal<string>();
-
-  const reread = async () => {
-    try {
-      await refetch();
-    } catch { /* The resource error shows the failed read. */ }
-  };
 
   const revoke = async (link: GatewayLinkSummary) => {
     setPending(link.id);
     setError("");
     try {
       await revokeGatewayLink(link.id);
+      links.mutate((rows) => rows?.map((row) => row.id === link.id ? { ...row, status: "revoked" } : row));
       setConfirming(undefined);
-      await reread();
+      void links.refetch();
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -73,17 +70,17 @@ export function GatewayLinks() {
   return (
     <SettingsPage account title="Linked devices"
       lead="Computers you linked to this gateway to use its agents from there. Revoke one to stop its key at once.">
+      <Show when={links.error() && (links.data() || !links.loading())}>
+        <Notice onAction={() => void links.refetch()}>Couldn’t load your linked devices.</Notice>
+      </Show>
       <Switch>
         <Match when={!capabilities.multiUser}>
           <Notice>Device links need a gateway with multi-user sign-in. This gateway has none.</Notice>
         </Match>
-        <Match when={links.loading}>
+        <Match when={links.loading() && !links.data()}>
           <Skeleton rows={2} label="Loading linked devices" />
         </Match>
-        <Match when={links.error}>
-          <Notice onAction={() => void reread()}>Couldn’t load your linked devices.</Notice>
-        </Match>
-        <Match when={links()}>
+        <Match when={links.data()}>
           {(rows) => (
             <Show when={rows().length > 0} fallback={
               <EmptyState icon="laptop" title="No linked devices">

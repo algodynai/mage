@@ -20,12 +20,12 @@
   flex-direction: column; padding: 0; border: 0; border-radius: var(--r-lg); overflow: hidden; text-align: left;
   background: var(--raised); box-shadow: 0 0 0 1px var(--line), var(--elev-3);
   transform-origin: top center; opacity: 0; transform: translateY(-4px);
-  transition: opacity 90ms ease-in, transform 90ms ease-in, display 90ms allow-discrete, overlay 90ms allow-discrete;
+  transition: opacity var(--dur-1) ease-in, transform var(--dur-1) ease-in, display var(--dur-1) allow-discrete, overlay var(--dur-1) allow-discrete;
   -webkit-app-region: no-drag;
 }
 .search-picker-panel[data-side="above"] { top: auto; bottom: var(--picker-edge); transform: translateY(4px); transform-origin: bottom center; }
 .search-picker-panel[data-open="false"] { display: none; pointer-events: none; }
-.search-picker-panel[data-open="true"] { display: flex; opacity: 1; transform: translateY(0); transition-duration: 140ms; transition-timing-function: ease-out; }
+.search-picker-panel[data-open="true"] { display: flex; opacity: 1; transform: translateY(0); transition-duration: var(--dur-2); transition-timing-function: var(--ease); }
 @starting-style {
   .search-picker-panel[data-open="true"] { opacity: 0; transform: translateY(-4px); }
   .search-picker-panel[data-open="true"][data-side="above"] { transform: translateY(4px); }
@@ -52,11 +52,10 @@
 .search-picker-row.search-picker-active { background: var(--selected); }
 .search-picker-check { margin-inline-start: auto; }
 .search-picker-empty { padding: 8px 14px 12px; color: var(--ink-muted); font: 400 14px/20px var(--font); }
-.search-picker-child { padding-inline-start: 26px; animation: search-picker-expand 140ms ease-out both; }
+.search-picker-child { padding-inline-start: 26px; animation: search-picker-expand var(--dur-2) var(--ease) both; }
 @keyframes search-picker-expand { from { opacity: 0; transform: translateY(-3px); } }
 .search-picker-row:active, .search-picker-trigger:active:not(:disabled) { transform: scale(.98); }
 @media (prefers-reduced-motion: reduce) {
-  .search-picker-panel, .search-picker-panel[data-open="true"], .search-picker-child { transition: none; animation: none; }
   .search-picker-row:active, .search-picker-trigger:active:not(:disabled) { transform: none; }
 }
 

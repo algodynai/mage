@@ -1,6 +1,5 @@
 import { useNavigate } from "@solidjs/router";
-import { For, Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup } from "solid-js";
-import { fetchModelQuota, type ModelQuota } from "../../api/model-quota";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup } from "solid-js";
 import { QuotaProviderMark } from "../../components/QuotaRings";
 import { SettingsPage } from "../../components/settings/SettingsPage";
 import { Button } from "../../components/ui/Button";
@@ -10,13 +9,14 @@ import { Notice } from "../../components/ui/Notice";
 import { ProgressBar } from "../../components/ui/ProgressBar";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { StatusWord } from "../../components/ui/StatusWord";
+import { createCachedRead } from "../../lib/cached-read";
 import { capabilities } from "../../lib/capabilities";
+import { quotaQuery } from "../../lib/page-reads";
 import { quotaTabs, type QuotaTabWindow } from "../../lib/quota-tabs";
 import { isSuperadmin } from "../../lib/roles";
 import "./Quota.css";
 
 const POLL_INTERVAL_MS = 20_000;
-const REQUEST_TIMEOUT_MS = 30_000;
 const LEAD = "Subscription usage for the logins on this computer. Claude updates after each call. ChatGPT can lag 5 to 10 minutes.";
 const FLAG_LABEL = { limit: "Limit reached", error: "Usage unavailable", stale: "Stale" } as const;
 const BAR_TONE = { calm: "normal", warn: "warning", crit: "critical" } as const;
@@ -60,32 +60,16 @@ function QuotaEmpty(props: { pollingEnabled: boolean }) {
 
 export default function Quota() {
   const permitted = () => !capabilities.multiUser || isSuperadmin(capabilities.user?.role);
-  let activeRequest: AbortController | undefined;
-  let requestDeadline: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => { activeRequest?.abort(); clearTimeout(requestDeadline); });
-  const [result, { refetch }] = createResource(permitted, async (_, { value }): Promise<{ data?: ModelQuota; error?: true }> => {
-    const controller = new AbortController();
-    activeRequest = controller;
-    let deadline: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<never>((_, reject) => {
-      deadline = setTimeout(() => { controller.abort(); reject(new Error("Quota request timed out.")); }, REQUEST_TIMEOUT_MS);
-    });
-    requestDeadline = deadline!;
-    try { return { data: await Promise.race([fetchModelQuota(controller.signal), timeout]) }; }
-    catch { return { data: value?.data, error: true }; }
-    finally { clearTimeout(deadline!); if (activeRequest === controller) activeRequest = undefined; }
-  });
-  // Reading an unresolved resource inside Suspense would hide the page skeleton.
-  const latest = () => result.state === "pending" ? undefined : result.latest;
-  const data = () => latest()?.data;
+  const quota = createCachedRead(() => permitted() && quotaQuery());
+  const data = quota.data;
   createEffect(() => {
     if (!permitted()) return;
-    const timer = setInterval(() => { if (!result.loading) void refetch(); }, POLL_INTERVAL_MS);
+    const timer = setInterval(() => { if (!quota.loading()) void quota.refetch(); }, POLL_INTERVAL_MS);
     onCleanup(() => clearInterval(timer));
   });
   const tabs = createMemo(() => {
-    const quota = data();
-    return quota ? quotaTabs(quota, quota.generatedAt) : [];
+    const readings = data();
+    return readings ? quotaTabs(readings, readings.generatedAt) : [];
   });
   const [selectedKey, setSelectedKey] = createSignal<string>();
   const selected = () => tabs().find((tab) => tab.key === selectedKey()) ?? tabs()[0];
@@ -115,12 +99,12 @@ export default function Quota() {
 
   return <SettingsPage title="Quota" lead={LEAD} account>
     <Show when={permitted()} fallback={<p class="quota-permission" role="alert">Superadmin access required.</p>}>
-      <Show when={latest()?.error}>
-        <Notice busy={result.loading} onAction={() => void refetch()}>
+      <Show when={quota.error()}>
+        <Notice busy={quota.loading()} onAction={() => void quota.refetch()}>
           {data() ? "Couldn’t refresh usage. Showing the last readings." : "Couldn’t load usage."}
         </Notice>
       </Show>
-      <Show when={result.loading && !latest()}><Skeleton rows={3} label="Loading quota" /></Show>
+      <Show when={quota.loading() && !data() && !quota.error()}><Skeleton rows={3} label="Loading quota" /></Show>
       <Show when={data()?.logins.length === 0}><QuotaEmpty pollingEnabled={data()!.pollingEnabled} /></Show>
       <Show when={selected()}>{(active) => <>
         <div class="quota-tabs" role="tablist" aria-label="Logins">

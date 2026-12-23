@@ -723,6 +723,33 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
   };
 }
 
+/** Loads the real driver at the first check, so the window does not wait for electron-updater. */
+export function createLazyUpdateDriver(load: () => Promise<UpdateDriver>): UpdateDriver {
+  const handlers: UpdateDriverEvents[] = [];
+  let driver: UpdateDriver | undefined;
+  let loading: Promise<UpdateDriver> | undefined;
+  const ready = () => loading ??= load().then((loaded) => {
+    for (const entry of handlers) loaded.on(entry);
+    return driver = loaded;
+  }).catch((error: unknown) => {
+    loading = undefined;
+    throw error;
+  });
+  return {
+    on(entry) {
+      handlers.push(entry);
+      driver?.on(entry);
+    },
+    checkForUpdates: async () => (await ready()).checkForUpdates(),
+    downloadUpdate: async () => (await ready()).downloadUpdate(),
+    cancelDownload: () => driver?.cancelDownload(),
+    quitAndInstall() {
+      if (!driver) throw new Error("The updater is not loaded");
+      driver.quitAndInstall();
+    },
+  };
+}
+
 /** Real electron-updater driver adapter. Only loaded when updater is enabled. */
 export async function createElectronUpdateDriver(opts: {
   localFeedUrl?: string;

@@ -196,7 +196,6 @@ export function CreateProjectModal(props: CreateProjectModalProps) {
           font: inherit;
           font-size: 13px;
           cursor: pointer;
-          transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
         }
         .create-project-dropzone:hover:not(:disabled),
         .create-project-dropzone--dragging {
@@ -239,7 +238,6 @@ export function CreateProjectModal(props: CreateProjectModalProps) {
           height: 20px;
           border-radius: 50%;
           cursor: pointer;
-          transition: background 160ms ease, color 160ms ease;
         }
         .create-project-file-remove:hover:not(:disabled) {
           background: var(--raised);

@@ -1,6 +1,7 @@
-import { createMemo, createResource, type Accessor } from "solid-js";
-import { fetchAgents } from "../api";
+import { createMemo, type Accessor } from "solid-js";
 import type { GatewayName } from "../api/gateway";
+import { createCachedRead } from "./cached-read";
+import { agentsQuery } from "./page-reads";
 
 /**
  * The gateway that one agent route belongs to. The page resolves it once from the
@@ -14,21 +15,13 @@ export type AgentTarget =
   | { state: "missing"; agentId: string };
 
 export function useAgentTarget(agentId: Accessor<string>): { target: Accessor<AgentTarget>; retry: () => void } {
-  const [resolved, { refetch }] = createResource(
-    () => (agentId().includes("@") ? agentId() : null),
-    async (id): Promise<Exclude<AgentTarget, { state: "loading" }>> => {
-      let agents;
-      try { agents = await fetchAgents(); }
-      catch { return { state: "missing", agentId: id }; }
-      const agent = agents.find((candidate) => candidate.id === id);
-      return agent ? { state: "ready", agentId: id, gateway: agent.gateway } : { state: "missing", agentId: id };
-    }
-  );
+  const agents = createCachedRead(() => agentId().includes("@") && agentsQuery());
   const target = createMemo<AgentTarget>(() => {
     const id = agentId();
     if (!id.includes("@")) return { state: "ready", agentId: id, gateway: undefined };
-    const result = resolved.state === "ready" || resolved.state === "refreshing" ? resolved() : undefined;
-    return result?.agentId === id ? result : { state: "loading" };
-  }, { state: "loading" });
-  return { target, retry: () => void refetch() };
+    const agent = agents.data()?.find((candidate) => candidate.id === id);
+    if (agent) return { state: "ready", agentId: id, gateway: agent.gateway };
+    return agents.loading() ? { state: "loading" } : { state: "missing", agentId: id };
+  }, { state: "loading" }, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  return { target, retry: () => void agents.refetch() };
 }

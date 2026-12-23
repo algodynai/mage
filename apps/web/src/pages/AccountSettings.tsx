@@ -1,7 +1,7 @@
 import { A } from "@solidjs/router";
-import { Match, Show, Switch as Choose, createResource, createSignal, onMount } from "solid-js";
+import { Match, Show, Switch as Choose, createMemo, createResource, createSignal } from "solid-js";
 import { getDurableMode, saveDurableMode } from "../api/durable-mode";
-import { fetchModelQuota, saveModelQuotaSettings, type ModelQuotaSettings, type QuotaDisplay } from "../api/model-quota";
+import { saveModelQuotaSettings, type ModelQuotaSettings, type QuotaDisplay } from "../api/model-quota";
 import { gatewayLinksRevision } from "../api/relay-link";
 import { canUseFullView, detailLevel, setDetailLevel } from "../lib/detail-level";
 import { showToast } from "../lib/toast";
@@ -11,8 +11,11 @@ import { Notice } from "../components/ui/Notice";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { Skeleton } from "../components/ui/Skeleton";
 import { Switch } from "../components/ui/Switch";
+import { createCachedRead } from "../lib/cached-read";
 import { capabilities, capabilitiesReady, configuredPlatformName } from "../lib/capabilities";
 import { useGatewayDirectory } from "../lib/gateway-choice";
+import { quotaQuery } from "../lib/page-reads";
+import { isSuperadmin } from "../lib/roles";
 import { adminHref, settingsHome } from "../lib/settings-nav";
 import { LocalProfileSettings } from "./LocalProfileSettings";
 
@@ -21,39 +24,34 @@ const displayOptions = [{ value: "used", label: "Used" }, { value: "left", label
 
 /** Gateway-wide usage rings: on/off, and whether rings and bars show the share used or left. */
 function UsageLimitsSetting() {
-  const [setting, setSetting] = createSignal<ModelQuotaSettings>();
+  // Hidden when the setting can't be read, e.g. for a non-superadmin.
+  const quota = createCachedRead(quotaQuery);
+  // The choice on screen while its save runs. Without it, the gateway's last answer shows, so a failed save rolls back.
+  const [choice, setChoice] = createSignal<ModelQuotaSettings>();
+  const setting = createMemo<ModelQuotaSettings | undefined>(() => {
+    const data = quota.data();
+    return choice() ?? (data && { pollingEnabled: data.pollingEnabled, display: data.display ?? "used" });
+  });
+  const readable = () => !capabilities.multiUser || isSuperadmin(capabilities.user?.role);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal(false);
   // A change made while a save is in flight is sent once it finishes, not dropped.
   let queued: { enabled?: boolean; display?: QuotaDisplay } | undefined;
-  // What the gateway last confirmed; a failed save rolls back to this, not to the optimistic state.
-  let confirmed: ModelQuotaSettings | undefined;
-
-  onMount(() => {
-    // Hidden when the setting can't be read, e.g. for a non-superadmin.
-    fetchModelQuota().then(
-      (quota) => {
-        confirmed = { pollingEnabled: quota.pollingEnabled, display: quota.display ?? "used" };
-        setSetting(confirmed);
-      },
-      () => setSetting(undefined),
-    );
-  });
 
   async function save(change: { enabled?: boolean; display?: QuotaDisplay }) {
     const previous = setting();
     if (!previous) return;
-    setSetting({ pollingEnabled: change.enabled ?? previous.pollingEnabled, display: change.display ?? previous.display });
+    setChoice({ pollingEnabled: change.enabled ?? previous.pollingEnabled, display: change.display ?? previous.display });
     if (saving()) { queued = { ...queued, ...change }; return; }
     setSaving(true);
     setError(false);
     try {
-      confirmed = await saveModelQuotaSettings(change);
-      if (!queued) setSetting(confirmed);
+      const saved = await saveModelQuotaSettings(change);
+      quota.mutate((data) => data && { ...data, ...saved });
     } catch {
-      if (!queued) setSetting(confirmed ?? previous);
       setError(true);
     } finally {
+      if (!queued) setChoice(undefined);
       setSaving(false);
     }
     const next = queued;
@@ -64,7 +62,11 @@ function UsageLimitsSetting() {
   const quotaHref = () => capabilities.multiUser ? adminHref("quota") : `${settingsHome}/quota`;
 
   return (
-    <Show when={setting()}>
+    <Show when={setting()} fallback={
+      <Show when={readable() && quota.loading() && !quota.error()}>
+        <SettingsSection title="Usage limits"><Skeleton rows={2} /></SettingsSection>
+      </Show>
+    }>
       {(current) => (
         <SettingsSection title="Usage limits">
           <Show when={error()}><Notice>Could not save. Try again.</Notice></Show>

@@ -6,6 +6,7 @@ import { Suspense, type JSX } from "solid-js";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
 import { createFakeGateways, relayPrefix, type FakeAnswer } from "./remote-gateway.fixture";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./lib/capabilities";
+import { clearCached } from "./api/cache";
 import { ICON_REFRESH_TIMEOUT_MS } from "./api/mcp-servers";
 import { useScheduleAlerts } from "./lib/schedule-alerts";
 import { ScheduleAlertDot } from "./components/ScheduleAlertDot";
@@ -204,12 +205,12 @@ describe("global extension administration", () => {
     await vi.waitFor(() => expect(text()).toContain("The remote gateway is offline."));
     await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
     // Every switch stays off while the read of the same gateway is pending.
-    expect(featured("Ext notion")?.disabled).toBe(true);
+    expect(featured("Ext notion")?.getAttribute("aria-disabled")).toBe("true");
     featured("Ext notion")!.click();
     await tick();
     expect(puts).toHaveLength(1);
     releaseRead!();
-    await vi.waitFor(() => expect(featured("Ext notion")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(featured("Ext notion")?.hasAttribute("aria-disabled")).toBe(false));
     // The fresh snapshot holds the first change, so the second write keeps it.
     expect(featured("Ext exa")?.getAttribute("aria-checked")).toBe("true");
     featured("Ext notion")!.click();
@@ -413,6 +414,7 @@ describe("MCP catalog administration", () => {
     await vi.waitFor(() => expect(text()).toContain("The remote gateway is offline."));
     dispose?.();
     container.replaceChildren();
+    clearCached(); // A new page load.
     const before = gateways.requests.length;
     mount("/admin/mcp-servers?gateway=ghost");
     await vi.waitFor(() => expect(text()).toContain('The gateway "ghost" is not linked.'));

@@ -1,7 +1,6 @@
-import { For, Show, createComputed, createMemo, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createComputed, createSignal, onCleanup } from "solid-js";
 import {
   addMcpCatalogServer,
-  fetchMcpCatalog,
   mcpDisplayName,
   removeMcpCatalogServer,
   iconRefreshOutcome,
@@ -11,7 +10,6 @@ import {
 } from "../../api/mcp-servers";
 import { McpIcon } from "../../components/McpExtensionCard";
 import { Button } from "../../components/ui/Button";
-import { gatewayKey } from "../../api/gateway";
 import { McpServerDialog, unknownServerList, type McpServerDraft } from "./McpServerDialog";
 import { ListGroupLabel, ListRow, ListRows } from "../../components/settings";
 import { ActionMenu } from "../../components/ui/ActionMenu";
@@ -22,7 +20,8 @@ import { Notice } from "../../components/ui/Notice";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { adminHref } from "../../lib/settings-nav";
 import { ExtensionSettings, useExtensionSettings } from "./ExtensionSettings";
-import { createResourceKey } from "../../lib/resource-key";
+import { createCachedRead } from "../../lib/cached-read";
+import { mcpCatalogQuery } from "../../lib/page-reads";
 
 const message = (cause: unknown, fallback: string) => (cause instanceof Error && cause.message ? cause.message : fallback);
 
@@ -32,17 +31,8 @@ export default function AdminMcpServersPage() {
   const mcpOn = () => capabilityKnown() && requester().isExtensionEnabled("mcp");
   const mcpOff = () => capabilityKnown() && !requester().isExtensionEnabled("mcp");
   const [busy, setBusy] = createSignal(false);
-  const [result, { mutate, refetch }] = createResource(
-    createResourceKey(() => mcpOn() && (!settings.visibility() || busy()) ? { gateway: gateway() } : null),
-    async (key): Promise<{ key: string; servers: McpCatalogServer[] }> => ({ key: gatewayKey(key.gateway), servers: await fetchMcpCatalog(key.gateway) })
-  );
-  // The catalog of another gateway is never current data. Server names repeat across gateways.
-  const servers = createMemo<McpCatalogServer[] | undefined>(() => {
-    if (!choice.ready() || !mcpOn() || result.state === "unresolved" || result.state === "pending" || result.error) return undefined;
-    // `latest` keeps the last data while a read runs, and it does not suspend the page.
-    const value = result.latest;
-    return value?.key === gatewayKey(gateway()) ? value.servers : undefined;
-  });
+  const result = createCachedRead(() => choice.ready() && mcpOn() && (!settings.visibility() || busy()) && mcpCatalogQuery(gateway()));
+  const { data: servers, mutate } = result;
   const [error, setError] = createSignal<string>();
   const [addOpen, setAddOpen] = createSignal(false);
   const [editing, setEditing] = createSignal<McpCatalogServer>();
@@ -80,8 +70,8 @@ export default function AdminMcpServersPage() {
   /** Reads the list of the exact gateway again. A failed read keeps the unknown state. */
   const settleList = async (live: () => boolean) => {
     if (!live()) return;
-    try { await refetch(); } catch { /* The error state of the resource tells the result. */ }
-    if (live()) setListUnknown(Boolean(result.error));
+    await result.refetch();
+    if (live()) setListUnknown(Boolean(result.error()));
   };
   const retryRead = async () => {
     const mine = visit;
@@ -103,7 +93,7 @@ export default function AdminMcpServersPage() {
     try {
       const outcome = await refreshMcpCatalogIcon(key, host);
       if (!live()) return;
-      mutate((value) => value && value.key === gatewayKey(host) ? { ...value, servers: value.servers.map((item) => item.name === key ? { ...item, iconUrl: outcome.server.iconUrl } : item) } : value);
+      mutate((list) => list?.map((item) => item.name === key ? { ...item, iconUrl: outcome.server.iconUrl } : item));
       setIconResults((results) => ({ ...results, [key]: iconRefreshOutcome(outcome, "This server needs sign-in; its own icon is captured the next time an agent connects.") }));
     } catch (cause) {
       // Any failed answer leaves the outcome uncertain: the browser deadline, the relay answer
@@ -144,13 +134,13 @@ export default function AdminMcpServersPage() {
   const saveEdit = (server: McpCatalogServer, draft: McpServerDraft) => run(async (host, live) => {
     const saved = await updateMcpCatalogServer(server.name, { displayName: draft.displayName, description: draft.description }, host);
     if (!live()) return;
-    mutate((value) => value && value.key === gatewayKey(host) ? { ...value, servers: value.servers.map((item) => (item.name === server.name ? { ...item, displayName: saved.displayName, description: saved.description } : item)) } : value);
+    mutate((list) => list?.map((item) => item.name === server.name ? { ...item, displayName: saved.displayName, description: saved.description } : item));
     setEditing(undefined);
   }, "Failed to save MCP server.");
   const remove = (server: McpCatalogServer) => run(async (host, live) => {
     await removeMcpCatalogServer(server.name, host);
     if (!live()) return;
-    mutate((value) => value && value.key === gatewayKey(host) ? { ...value, servers: value.servers.filter((item) => item.name !== server.name) } : value);
+    mutate((list) => list?.filter((item) => item.name !== server.name));
     setConfirming(undefined);
   }, "Failed to remove MCP server.");
 
@@ -176,14 +166,14 @@ export default function AdminMcpServersPage() {
         </Show>
         <Show when={!dialogOpen()}>
           <Show when={!removeTarget() && error()}>{(errorText) => <Notice>{errorText()}</Notice>}</Show>
-          <Show when={listUnknown()} fallback={<Show when={choice.ready() && result.error}>
-            <Notice onAction={() => void retryRead()} busy={busy()}>{message(result.error, "Failed to load MCP servers.")}</Notice>
+          <Show when={listUnknown()} fallback={<Show when={choice.ready() && result.error()}>
+            <Notice onAction={() => void retryRead()} busy={busy()}>{message(result.error(), "Failed to load MCP servers.")}</Notice>
           </Show>}>
             <Notice actionLabel="Read list" busy={busy()} onAction={() => void retryRead()}>{unknownServerList}</Notice>
           </Show>
         </Show>
         <Show when={!listUnknown() && servers()} fallback={
-          <Show when={!listUnknown() && (choice.selection().state === "loading" || choice.ready() && result.loading)}>
+          <Show when={!listUnknown() && (choice.selection().state === "loading" || choice.ready() && result.loading())}>
             <Skeleton rows={2} label="Loading MCP servers" />
           </Show>
         }>
@@ -194,7 +184,7 @@ export default function AdminMcpServersPage() {
               </EmptyState>
             }>
               <ListGroupLabel count={list().length}>Shared servers</ListGroupLabel>
-              <ListRows label="Shared servers" busy={result.loading}>
+              <ListRows label="Shared servers" busy={result.loading()}>
                 <For each={list()}>{(server) => {
                   const feedback = () => iconResults()[server.name];
                   return <ListRow label={serverLabel(server)} name={serverLabel(server)} tile={<McpIcon src={server.iconUrl} plug />}

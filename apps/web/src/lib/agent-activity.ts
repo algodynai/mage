@@ -16,6 +16,8 @@ type Activity = {
   threadReply?: { thread: string; text: string; at: number };
   lastMessageAt?: number;
   ownExcerpt?: true;
+  /** The conversation that a click on the agent opens, null for Main. Older gateways omit it. */
+  focusThread?: string | null;
 };
 type Activities = Record<string, Activity>;
 
@@ -28,6 +30,9 @@ export { finishedAgentTurns };
 export const hasUnreadAgent = (readingId?: string) => Object.entries(snapshot()).some(([id, entry]) =>
   id !== readingId && !entry.running && entry.unread);
 export const agentActivity = (id: string) => Object.hasOwn(snapshot(), id) ? snapshot()[id] : undefined;
+let snapshotReadAt = 0;
+/** When the read behind the current snapshot started. A change after that moment is not in it. */
+export const agentActivityReadAt = () => snapshotReadAt;
 let saveRead: ((id: string, entry: Activity) => void) | undefined;
 
 /** Acknowledge the newest reply only when the displayed conversation owns and shows it. */
@@ -83,6 +88,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
       return;
     }
     fetching = true;
+    const readAt = performance.now();
     try {
       const result = await apiFetch(API_BASE + "/me/agent-activity", { signal: signal() });
       if (!result.ok) return;
@@ -98,6 +104,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
       batch(() => {
         updateExits(next);
         previous = next;
+        snapshotReadAt = readAt;
         setSnapshot(next);
         if (finished.length) setFinishedAgentTurns(finished);
       });

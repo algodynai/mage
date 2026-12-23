@@ -55,7 +55,7 @@ it("pauses and resumes a job by PATCH with monitoring off", async () => {
   const control = await panel.findByRole("switch", { name: "Run Bank sync on schedule", checked: true });
   fireEvent.click(control);
   await panel.findByText("Paused");
-  await waitFor(() => expect(control.hasAttribute("disabled")).toBe(false));
+  await waitFor(() => expect(control.hasAttribute("aria-disabled")).toBe(false));
   expect(control.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(control);
   await panel.findByRole("switch", { name: "Run Bank sync on schedule", checked: true });

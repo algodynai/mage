@@ -99,7 +99,6 @@
   color: var(--ink-muted);
   cursor: pointer;
   opacity: 0;
-  transition: background .14s var(--ease), color .14s;
 }
 .catalog-star:hover { background: var(--hover); color: var(--ink); }
 .catalog-star:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 0; }

@@ -2,12 +2,13 @@ import {
   For,
   Show,
   createMemo,
-  createResource,
   createSignal,
   type Accessor,
 } from "solid-js";
-import { fetchUsers, startImpersonation, updateUser, type AdminUser } from "../../api/admin";
+import { startImpersonation, updateUser, type AdminUser } from "../../api/admin";
 import type { GatewayName } from "../../api/gateway";
+import { createCachedRead } from "../../lib/cached-read";
+import { usersQuery } from "../../lib/page-reads";
 import type { Requester } from "../../lib/requester";
 import { AdminGatewayVisit, useAdminGateway } from "./AdminGatewayVisit";
 import { ListRow, ListRows, SettingsPage, SettingsSection } from "../../components/settings";
@@ -74,17 +75,13 @@ export default function AdminUsersPage() {
 }
 
 function UsersDirectory(props: { gateway: GatewayName; requester: Accessor<Requester> }) {
-  const [users, { refetch }] = createResource(() => fetchUsers(props.gateway));
+  const users = createCachedRead(() => usersQuery(props.gateway));
   const [pendingUserId, setPendingUserId] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const isSuperadmin = () => props.requester().isSuperadmin;
 
-  const data = () => {
-    if (users.state !== "ready" && users.state !== "refreshing") return undefined;
-    return users.error ? undefined : users();
-  };
   const sortedUsers = createMemo(() =>
-    [...(data() ?? [])].sort((left, right) => {
+    [...(users.data() ?? [])].sort((left, right) => {
       const leftTime = left.createdAt ? Date.parse(left.createdAt) : 0;
       const rightTime = right.createdAt ? Date.parse(right.createdAt) : 0;
       return rightTime - leftTime;
@@ -107,12 +104,16 @@ function UsersDirectory(props: { gateway: GatewayName; requester: Accessor<Reque
   }
 
   async function handleUpdate(user: AdminUser, payload: { approved?: boolean; role?: string }) {
+    const show = (change: Partial<AdminUser>) =>
+      users.mutate((list) => list?.map((entry) => entry.id === user.id ? { ...entry, ...change } : entry));
     setPendingUserId(user.id);
     setError(null);
+    show(payload);
     try {
       await updateUser(user.id, payload, props.gateway);
-      await refetch();
+      void users.refetch();
     } catch (cause) {
+      show({ approved: user.approved, role: user.role });
       if (payload.role !== undefined) {
         const who = user.name || user.email || "this user";
         setError(`Couldn’t change ${who}’s role.`);
@@ -193,13 +194,13 @@ function UsersDirectory(props: { gateway: GatewayName; requester: Accessor<Reque
         <Notice actionLabel="Dismiss" actionIcon={false} onAction={() => setError(null)}>{message()}</Notice>
       </div>}
     </Show>
-    <Show when={users.error}>
-      <Notice busy={users.loading} onAction={() => void refetch()}>Couldn’t load the users.</Notice>
+    <Show when={users.error()}>
+      <Notice busy={users.loading()} onAction={() => void users.refetch()}>Couldn’t load the users.</Notice>
     </Show>
-    <Show when={!users.error && users.loading && !data()}>
+    <Show when={users.loading() && !users.error() && !users.data()}>
       <Skeleton rows={4} />
     </Show>
-    <Show when={!users.error && data()}>
+    <Show when={users.data()}>
       <Show when={sortedUsers().length > 0} fallback={<p class="settings-note">No users found.</p>}>
         <div class="users-directory">
           <Show when={waiting().length > 0}>

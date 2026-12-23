@@ -34,6 +34,8 @@ type Snapshot = {
   query: string;
   theme: "light" | "dark" | null;
   meta: DashboardEmbedMeta;
+  /** Address that served the page. It differs from the linked URL after a confirmed host move. Edits go to it. */
+  pageUrl: string;
   createdAt: number;
   expiresAt: number;
   bytes?: Buffer;
@@ -102,6 +104,7 @@ export type NewSnapshot = {
   theme: "light" | "dark" | null;
   meta: DashboardEmbedMeta;
   bytes: Buffer;
+  pageUrl: string;
 };
 
 export type StoredSnapshot = { handle: string; instance: string; expiresAt: number };
@@ -139,6 +142,7 @@ export type ResolvedSnapshot = {
   instance: string;
   dashboardId: string;
   meta: DashboardEmbedMeta;
+  pageUrl: string;
   expiresAt: number;
   /** `ready` while the bytes wait for delivery. `delivered` after the first delivery claimed them. */
   state: "ready" | "delivered";
@@ -157,6 +161,7 @@ export function resolveDashboardViewSnapshot(handle: string, now = Date.now()): 
     instance: snapshot.instance,
     dashboardId: snapshot.dashboardId,
     meta: snapshot.meta,
+    pageUrl: snapshot.pageUrl,
     expiresAt: snapshot.expiresAt,
     state: snapshot.bytes ? "ready" : "delivered",
   };

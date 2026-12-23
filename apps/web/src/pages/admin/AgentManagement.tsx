@@ -1,14 +1,16 @@
 import { Icon } from "../../components/ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
 import "./AgentManagement.css";
-import { Show, createResource, createSignal, createUniqueId } from "solid-js";
-import { fetchCliRuntimes, fetchManagementMode, saveCliRuntimes, saveManagementMode, WarningRequired, type ManagementMode, type ManagementModeSetting } from "../../api/agent-management";
+import { Show, createSignal, createUniqueId } from "solid-js";
+import { saveCliRuntimes, saveManagementMode, WarningRequired, type ManagementMode, type ManagementModeSetting } from "../../api/agent-management";
 import { SubagentsSettings } from "../../components/SubagentsSettings";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { SettingRow, SettingsPage, SettingsSection } from "../../components/settings";
+import { createCachedRead } from "../../lib/cached-read";
+import { cliRuntimesQuery, managementModeQuery } from "../../lib/page-reads";
 import type { GatewayName } from "../../api/gateway";
 import { AdminGatewayVisit, useAdminGateway } from "./AdminGatewayVisit";
 
@@ -139,33 +141,33 @@ export default function AgentManagement() {
 }
 
 function ManagementSettings(props: { gateway: GatewayName }) {
-  const [setting, { mutate, refetch }] = createResource(() => fetchManagementMode(props.gateway));
-  const [cli, { mutate: mutateCli, refetch: refetchCli }] = createResource(() => fetchCliRuntimes(props.gateway));
+  const setting = createCachedRead(() => managementModeQuery(props.gateway));
+  const cli = createCachedRead(() => cliRuntimesQuery(props.gateway));
   const place = () => props.gateway ?? "the gateway's server";
   return <>
     <SettingsSection title="Permissions">
-      <Show when={setting.loading}><Skeleton rows={3} label="Loading" /></Show>
-      <Show when={setting.error}>
-        <Notice onAction={() => void refetch()}>Couldn't load agent management.</Notice>
+      <Show when={setting.loading() && !setting.data()}><Skeleton rows={3} label="Loading" /></Show>
+      <Show when={setting.error()}>
+        <Notice onAction={() => void setting.refetch()}>Couldn't load agent management.</Notice>
       </Show>
-      <Show when={setting.state === "ready" ? setting() : undefined}>
+      <Show when={setting.data()}>
         {(current) => <PermissionRow title="Who can create and edit agents" description={`Applies to the Agents page and agent settings on ${place()}.`}
           levelLines={agentLevelLines} configKey="agentManagement" setting={current()}
-          save={async (level) => { mutate(await saveManagementMode(level, props.gateway)); }} />}
+          save={async (level) => { const saved = await saveManagementMode(level, props.gateway); setting.mutate(() => saved); }} />}
       </Show>
-      <Show when={cli.error}>
-        <Notice onAction={() => void refetchCli()}>Couldn't load who can use the server's CLIs.</Notice>
+      <Show when={cli.error()}>
+        <Notice onAction={() => void cli.refetch()}>Couldn't load who can use the server's CLIs.</Notice>
       </Show>
-      <Show when={cli.state === "ready" ? cli() : undefined}>
+      <Show when={cli.data()}>
         {(current) => <PermissionRow title="Who can use the server's CLIs"
           description={`Agents can run on coding CLIs installed on ${place()}, such as Claude Code or Codex, with full access and no sandbox.`}
           levelLines={cliLevelLines} configKey="cliRuntimes.multiUser" setting={current()} cliGatewayLabel={place()}
-          save={async (level, warningAccepted) => { mutateCli(await saveCliRuntimes(level, props.gateway, warningAccepted)); }} />}
+          save={async (level, warningAccepted) => { const saved = await saveCliRuntimes(level, props.gateway, warningAccepted); cli.mutate(() => saved); }} />}
       </Show>
     </SettingsSection>
     <SettingsSection title="Subagents" help={`Models agents on ${place()} can hand work to.`}>
       <div class="agent-management-subagents-body">
-        <SubagentsSettings gateway={props.gateway} place={place()} embedded cliMode={cli.error ? undefined : cli.latest?.mode} />
+        <SubagentsSettings gateway={props.gateway} place={place()} embedded cliMode={cli.data()?.mode} />
       </div>
     </SettingsSection>
   </>;

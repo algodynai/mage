@@ -71,6 +71,11 @@ Use the 4 px grid (`--space-1`–`--space-5` are 4, 8, 12, 16 and 24 px).
 Radii are 3, 5, 7 and 10 px, plus `--r-full` for pills. Animate transform and
 opacity only with `--ease` or `--snappy`.
 
+Durations are `--dur-1` (80 ms: exits and press feedback), `--dur-2` (140 ms: menus,
+chevrons and reveals) and `--dur-3` (200 ms: drawers, panels and other large
+surfaces). They are 0 ms with reduced motion. A hover highlight has no
+transition. Change layout in one step; do not animate width, height or margins.
+
 ## Screen changes
 
 - Match the mockup with app tokens and existing components. Restyle or extend components to match.

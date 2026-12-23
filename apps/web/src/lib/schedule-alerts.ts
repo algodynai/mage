@@ -1,7 +1,7 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { ScheduleAlert } from "@mage/shared/types";
 import { fetchScheduleAlerts } from "../api/schedules";
-import { fetchGatewayList } from "../api/gateway";
+import { fetchGatewayList, forgetGatewayList } from "../api/gateway";
 import { capabilities, capabilitiesReady, isExtensionEnabled } from "./capabilities";
 import { onOAuthReturn } from "./oauth-popup";
 
@@ -116,7 +116,7 @@ export function useScheduleAlerts(enabled: Accessor<boolean>, chatAgentId: Acces
       if (current()) refreshAll();
     };
     void readList();
-    onCleanup(onOAuthReturn(() => { void readList(); }));
+    onCleanup(onOAuthReturn(() => { forgetGatewayList(); void readList(); }));
     onCleanup(() => { live = false; });
   });
   onCleanup(() => {

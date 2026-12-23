@@ -32,7 +32,6 @@ function SidebarSlot(props: {
   collapsed: boolean;
   collapseWidth?: boolean;
   peek?: PeekPhase;
-  instantDock?: boolean;
   pendingLocation: SectionSidebarProps["pendingLocation"];
   onSelect: () => void;
 }) {
@@ -46,7 +45,6 @@ function SidebarSlot(props: {
         "agent-sidebar-peek": !!props.peek,
         "agent-sidebar-peek-opening": props.peek === "opening",
         "agent-sidebar-peek-closing": props.peek === "closing",
-        "agent-sidebar-instant": props.instantDock,
       }}
       inert={hidden()}
       aria-hidden={hidden() || undefined}
@@ -119,13 +117,11 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
   };
   const overlaySlot = () => peekedSection() === section().id ? currentSlot : otherSlot;
   const peekPhase = (): PeekPhase => closingSection() ? "closing" : peek()?.slideIn ? "opening" : "open";
-  const [instantDock, setInstantDock] = createSignal(false);
   const peekEnabled = () => !isMobile() && !zenMode() && sidebarCollapsed();
   const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let openTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   let closingTimer: ReturnType<typeof setTimeout> | undefined;
-  let dockTimer: ReturnType<typeof setTimeout> | undefined;
 
   const railIconAt = (target: EventTarget | null) => {
     const icon = target instanceof Element ? target.closest<HTMLElement>(".nav-rail .nav-rail-button") : null;
@@ -179,11 +175,6 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
     if (!enabled) {
       const peeked = peekedSection();
       const docking = !!peeked && !sidebarCollapsed() && !isMobile() && !zenMode();
-      if (docking && peeked === section().id) {
-        setInstantDock(true);
-        clearTimeout(dockTimer);
-        dockTimer = setTimeout(() => setInstantDock(false), 250);
-      }
       closePeek();
       clearTimeout(closingTimer);
       setClosingSection(undefined);
@@ -241,7 +232,6 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
   onCleanup(() => {
     setSidebarPeekDockable(false);
     clearTimeout(closingTimer);
-    clearTimeout(dockTimer);
   });
 
   createEffect(on([() => location.pathname, () => location.search], closeDrawer, { defer: true }));
@@ -320,7 +310,6 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
                   collapsed={sidebarCollapsed()}
                   collapseWidth={!isMobile() && sidebarCollapsed()}
                   peek={overlaySection() === section().id ? peekPhase() : undefined}
-                  instantDock={instantDock()}
                   pendingLocation={props.pendingLocation}
                   onSelect={selectSidebarItem}
                 />
@@ -464,10 +453,11 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
           flex: none;
           width: var(--agent-sidebar-width);
           overflow: clip;
-          transition: width 200ms ease-out;
         }
+        /* The width changes in one step, because each step reflows the page. Only the content moves. */
         .agent-sidebar-slot.agent-sidebar-hidden { width: 0; }
-        .agent-sidebar-slot.agent-sidebar-instant { transition: none; }
+        .agent-sidebar-slot:not(.agent-sidebar-peek) > * { transition: transform var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease); }
+        .agent-sidebar-slot.agent-sidebar-hidden:not(.agent-sidebar-peek) > * { transform: translateX(-16px); opacity: 0; }
         .agent-sidebar-slot.agent-sidebar-peek {
           position: absolute;
           inset: 0 auto 0 var(--nav-rail-width);
@@ -476,7 +466,6 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
           overflow: visible;
           background: var(--canvas);
           box-shadow: 1px 0 0 var(--line), var(--elev-3);
-          transition: none;
         }
         .agent-sidebar-slot.agent-sidebar-peek-opening {
           animation: agent-sidebar-peek-in 75ms ease-out;
@@ -532,12 +521,14 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
         .page-loading {
           margin: 16px;
           color: var(--ink-muted);
+          animation: ui-appear var(--dur-2) linear 250ms backwards;
         }
         .sidebar-scrim {
           position: absolute;
           inset: 0;
           z-index: 39;
           background: var(--scrim);
+          animation: ui-appear var(--dur-2) linear;
         }
         @media (max-width: 768px) {
           .shell-toolbar { padding-inline: 6px; }
@@ -549,7 +540,7 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
             z-index: 40;
             width: calc(56px + var(--agent-sidebar-width));
             box-shadow: var(--elev-3);
-            transition: transform 200ms ease-out, visibility 200ms;
+            transition: transform var(--dur-3) var(--ease), visibility var(--dur-3);
           }
           .left-nav-drawer.drawer-rail-only { width: 56px; }
           .left-nav-drawer.drawer-closed {
@@ -558,7 +549,6 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
           }
         }
         @media (prefers-reduced-motion: reduce) {
-          .left-nav-drawer, .agent-sidebar-slot { transition: none; }
           .agent-sidebar-slot.agent-sidebar-peek { animation: none; }
         }
         @media (max-width: 480px) {

@@ -15,6 +15,7 @@ import { FrameView, type FrameControls } from "../components/chat/FrameView";
 import type { DashboardFrame } from "../components/chat/appViews";
 import { dashboardGatewayLabel, useDashboardList, type LocatedDashboard } from "../lib/dashboard-list";
 import { dashboardHref, dashboardScope, scopeForGateway } from "../lib/dashboard-scope";
+import { keepEqual } from "../lib/cached-read";
 import { decodeRouteParam, withBase } from "../lib/path";
 import { cleanDashboardQuery, remoteDashboardPath } from "../lib/remote-dashboard";
 import { useSectionGateways } from "../lib/section-gateway";
@@ -64,10 +65,12 @@ export function Dashboard() {
   const dashboard = () => row()?.dashboard;
   const shared = () => !!dashboard() && !owns();
   const title = () => dashboard()?.title ?? "Dashboard";
-  const target = createMemo<DashboardFrame>(() => ({ kind: "dashboard", id: id(), title: title(), gateway: gateway(), query: query() }));
+  // A list refresh with the same dashboard keeps the target, so the frame does not load again.
+  const target = createMemo<DashboardFrame>((previous) =>
+    keepEqual(previous, { kind: "dashboard", id: id(), title: title(), gateway: gateway(), query: query() }));
   const host = () => list().hosts.find((host) => host.gateway === gateway());
-  const waiting = () => (!dashboard() && host() !== undefined && (!host()?.state || host()?.state === "loading")) ||
-    (gateway() !== undefined && state.names().state === "loading");
+  const waiting = () => !dashboard() && ((host() !== undefined && (!host()?.state || host()?.state === "loading")) ||
+    (gateway() !== undefined && state.names().state === "loading"));
   const targets = () => {
     const row = dashboard();
     return row && rowTargets(row, gateway());
@@ -148,7 +151,7 @@ export function Dashboard() {
           <Show when={row()}>{(current) =>
             <Tooltip label={pinLabel()} placement="bottom">
               <Button variant="ghost" classList={{ "dashboard-toolbar-icon": true, "dashboard-toolbar-wide": true }}
-                aria-label={pinLabel()} aria-pressed={!!current().dashboard.pinned} disabled={state.pinPending(current())}
+                aria-label={pinLabel()} aria-pressed={!!current().dashboard.pinned} aria-disabled={state.pinPending(current()) || undefined}
                 onClick={() => void togglePin(current())}>
                 <Icon name="pin" aria-hidden="true" />
               </Button>
@@ -189,7 +192,7 @@ export function Dashboard() {
         {header()}
         <DashboardLoading title={title()} />
       </Match>
-      <Match when={host()?.state === "failed"}>
+      <Match when={!dashboard() && host()?.state === "failed"}>
         {header()}
         {error(() => void refresh(gateway()))}
       </Match>

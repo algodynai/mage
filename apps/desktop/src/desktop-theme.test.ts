@@ -111,3 +111,21 @@ it("applies the saved choice before paint and updates the window in System mode"
   native.emit("updated");
   expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#ffffff");
 }));
+
+it("uses the app canvas behind the app and the startup color behind the splash", () => withProfile((userData) => {
+  const { theme, native, win } = harness(userData);
+  theme.showApp();
+  expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#0b0b0b");
+  native.shouldUseDarkColors = false;
+  native.emit("updated");
+  expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#f7f7f5");
+  const web = fs.readFileSync("apps/web/index.html", "utf8");
+  expect([...web.matchAll(/--canvas: (#\w+)/g)].map(([, color]) => color)).toEqual(["#f7f7f5", "#0b0b0b"]);
+  theme.showStartup();
+  expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#ffffff");
+  // A closed window accepts no color.
+  win.emit("closed");
+  win.setBackgroundColor.mockClear();
+  theme.showApp();
+  expect(win.setBackgroundColor).not.toHaveBeenCalled();
+}));

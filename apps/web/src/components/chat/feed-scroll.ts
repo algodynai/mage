@@ -9,13 +9,17 @@ export function captureFeedScroll(container: HTMLElement): (() => void) | undefi
   const visible = rows.findIndex((row) => row.getBoundingClientRect().bottom > top);
   if (visible < 0) return;
   const offset = rows[visible].getBoundingClientRect().top - top;
+  const start = container.scrollTop;
   const ids = rows.map((row) => row.dataset.feedMessage);
   return () => {
     const byId = new Map(messageRows(container).map((row) => [row.dataset.feedMessage, row]));
     for (let distance = 0; distance < ids.length; distance++) {
       const row = byId.get(ids[visible + distance]) ?? byId.get(ids[visible - distance]);
       if (row) {
-        container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top - offset;
+        // Keep a scroll that the reader made after the capture. At the end, the browser may have cut the position itself.
+        const atEnd = container.scrollTop >= container.scrollHeight - container.clientHeight - 1;
+        const scrolled = atEnd ? 0 : container.scrollTop - start;
+        container.scrollTop += scrolled + row.getBoundingClientRect().top - container.getBoundingClientRect().top - offset;
         return;
       }
     }

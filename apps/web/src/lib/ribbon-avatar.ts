@@ -67,7 +67,13 @@ export function drawRibbonAvatar(choice: RibbonAvatar, options: { state?: Ribbon
   }
   svg = svg.replace(/<style>@media\(max-width:64px\)[\s\S]*?<\/style>/, "");
   if (!tile) svg = svg.replace('width="460" height="340" viewBox="15 2 420 311"', 'width="400" height="400" viewBox="25 -44 400 400"');
-  if (still) svg = svg.replace(/<style>@media\(prefers-reduced-motion[\s\S]*?<\/style>/, "");
+  if (still) {
+    // Hold the first animated frame, so that motion can start and stop without a jump.
+    for (const [, id, , path] of svg.matchAll(/#([\w-]+)\{animation:([\w-]+) [^}]*\}@keyframes \2\{0%\{d:(path\("[^"]+"\))/g)) {
+      svg = svg.replace(new RegExp(`(<path id="${id}" d=)"[^"]+"`), `$1${path.slice(5, -1)}`);
+    }
+    svg = svg.replace(/<style>@media\(prefers-reduced-motion[\s\S]*?<\/style>/, "").replace('<g id="ag-float">', '<g id="ag-float" transform="translate(0 6)">');
+  }
   const tones = palettes[color];
   palettes.periwinkle.slice(1).forEach((value, index) => { svg = svg.replaceAll(`#${value}`, `#${tones[index + 1]}`); });
 
@@ -81,7 +87,7 @@ export function drawRibbonAvatar(choice: RibbonAvatar, options: { state?: Ribbon
   if (mood === "curious") style += '#arch{translate:0 -9px}.side0{scale:1.22}.side1{scale:.86}#smile{animation:none;d:path("M305 158 Q316 150 318 161 Q316 172 305 165Z");fill:#31304f}';
   if (mood === "focused") style += '#brows{translate:0 7px}#arch{animation:none;d:path("M257 87 Q268 90 284 94")}#brows path+path{d:path("M338 94 Q352 91 362 86")}.eye{scale:1 .74}#smile{animation:none;d:path("M300 158 Q312 161 324 158")}';
   if (state === "asleep") style += '#look *,#look,#ag-turn{animation:none!important}#ag-float,#ag-shadow-shape{animation-duration:8s}#brows{display:none}#smile{d:path("M303 158 Q311 164 322 158");fill:none}';
-  if (state === "working" && !still) style += '@media(prefers-reduced-motion:no-preference){.eye{animation:scan 1.65s infinite}#ag-turn>path{animation-duration:8s}@keyframes scan{0%,100%{transform:translate(-9px,5px)}86%{transform:translate(8px,5px)}}}';
+  if (state === "working" && !still) style += '@media(prefers-reduced-motion:no-preference){.eye{animation:settle .3s ease-out,scan 1.65s .3s infinite}#ag-turn>path{animation-duration:8s}@keyframes settle{to{transform:translate(-9px,5px)}}@keyframes scan{0%,100%{transform:translate(-9px,5px)}86%{transform:translate(8px,5px)}}}';
   if (!tile) style += '@media(max-width:32px){#brows,#smile,#ag-shadow-shape,circle{display:none}.blink .eye{scale:1.45 1.25}}';
   return svg.replace("</svg>", `<style>${style}</style></svg>`);
 }
@@ -95,17 +101,16 @@ import.meta.hot?.dispose(() => motionPreference?.removeEventListener("change", u
 const imageCache = new Map<string, string>();
 export function ribbonAvatarUrl(choice: RibbonAvatar, options: Parameters<typeof drawRibbonAvatar>[1] & { agentId?: string } = {}): string {
   const still = options.still || reduceMotion();
-  const timing = !still && options.agentId ? agentHash(options.agentId) % 1300 : 0;
+  const timing = !still && options.agentId ? 1 + agentHash(options.agentId) % 13 : 0;
   const key = `${timing}:${encodeRibbonAvatar(choice)}:${options.state ?? "idle"}:${still}:${!!options.tile}`;
   let url = imageCache.get(key);
   if (!url) {
     let svg = drawRibbonAvatar(choice, { ...options, still });
     if (timing) {
-      // Shift the whole animation together so the eyes, folds and shadow stay aligned.
-      const pace = 1 + ((timing % 13) - 6) / 100;
-      svg = svg.replace(/(animation:[\w-]+ )([\d.]+)s ([\w-]+)(?: (-?[\d.]+)s)? infinite/g,
-        (_, name, duration, easing, delay = 0) =>
-          `${name}${Math.round(duration * pace * 1000)}ms ${easing} ${delay * 1000 - timing * 10}ms infinite`);
+      // Each agent gets its own pace. All parts start at zero: the first frame is the still image.
+      const pace = 1 + (timing - 7) / 100;
+      svg = svg.replace(/(animation:[\w-]+ )([\d.]+)s ([\w-]+)(?: -?[\d.]+s)? infinite/g,
+        (_, name, duration, easing) => `${name}${Math.round(duration * pace * 1000)}ms ${easing} infinite`);
     }
     url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
     imageCache.set(key, url);

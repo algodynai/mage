@@ -33,6 +33,7 @@ import { DurableWeb } from "../durable/web.js";
 import type { DurableHostOptions } from "../durable/host.js";
 import { WsBroker, type WsBrokerAuthAdapter } from "./ws-broker.js";
 import { accessLogger } from "./access-log.js";
+import { compressJson } from "./compress-json.js";
 import { allowedCorsOrigins } from "./origins.js";
 import { relayConfigurationHttp, relayHttp } from "../relay/http.js";
 import { GATEWAY_LIST_PATH } from "../relay/configuration.js";
@@ -102,6 +103,7 @@ app.use("*", (c, next) => {
   return ownsDashboardViewPath(pathname) || ownsExtensionViewRequest(c, pathname) || ownsLinkPath(pathname) || pathname === "/api/desktop-setup" || pathname === "/api/model-access" || pathname.startsWith("/api/model-access/") ? next() : globalCors(c, next);
 });
 app.use("*", accessLogger());
+app.use("/api/*", compressJson());
 // The mounts match every path so encoded and mixed-case viewer targets get local refusals.
 app.use("*", dashboardViewHttp());
 app.use("*", extensionViewHttp());

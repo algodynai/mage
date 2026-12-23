@@ -1,26 +1,26 @@
 import { Icon, type IconName } from "../components/ui/Icon";
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { RemoteAgentMark } from "../components/RemoteAgentMark";
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
-import { fetchAgents, fetchAgentSessions, startNewChat } from "../api";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { startNewChat } from "../api";
 import {
   deleteChatProjectFile,
-  fetchChatProjectFiles,
   uploadChatProjectFile,
   deleteChatProject,
-  fetchChatProject,
   renameChatProject,
   updateChatProjectInstructions,
-  fetchChatProjectReferences,
   deleteChatProjectReference,
-  fetchChatProjectNotes,
   updateChatProjectNotes,
 } from "../api/chat-projects";
 import { Modal } from "../components/ui/Modal";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Button } from "../components/ui/Button";
+import { Skeleton } from "../components/ui/Skeleton";
 import { renderMarkdown } from "../lib/markdown";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import { dropCached } from "../api/cache";
+import { createCachedRead } from "../lib/cached-read";
+import { agentsQuery, projectFilesQuery, projectNotesQuery, projectQuery, projectReferencesQuery, sessionsQuery } from "../lib/page-reads";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -59,31 +59,27 @@ const IS_MAC =
 export function ChatProject() {
   const params = useParams();
   const navigate = useNavigate();
-  const [project, { refetch }] = createResource(() => params.id, fetchChatProject);
-  const [files, { refetch: refetchFiles }] = createResource(() => params.id, fetchChatProjectFiles);
-  const [references, { refetch: refetchReferences }] = createResource(() => params.id, fetchChatProjectReferences);
-  const [notes, { refetch: refetchNotes }] = createResource(() => params.id, fetchChatProjectNotes);
+  const project = createCachedRead(() => params.id ? projectQuery(params.id) : undefined, { holdPage: true });
+  const files = createCachedRead(() => params.id ? projectFilesQuery(params.id) : undefined);
+  const references = createCachedRead(() => params.id ? projectReferencesQuery(params.id) : undefined);
+  const notes = createCachedRead(() => params.id ? projectNotesQuery(params.id) : undefined);
+  const sessions = createCachedRead(sessionsQuery);
+  const agents = createCachedRead(agentsQuery);
   const [uploading, setUploading] = createSignal(false);
-  // Reading an errored Solid resource throws; route all render-time reads through these.
-  const projectData = () => (project.error ? undefined : project());
-  const fileItems = () => (files.error ? [] : files()?.items ?? []);
-  const referenceItems = () => (references.error ? [] : references()?.items ?? []);
-  const notesData = () => (notes.error ? undefined : notes());
-  const sessionItems = () => (sessions.error ? [] : sessions() ?? []);
-  const agentItems = () => (agents.error ? [] : agents() ?? []);
+  const projectData = project.data;
+  const fileItems = () => files.data() ?? [];
+  const referenceItems = () => references.data() ?? [];
+  const notesData = notes.data;
+  const sessionItems = () => sessions.data() ?? [];
+  const agentItems = () => agents.data() ?? [];
   const [uploadingName, setUploadingName] = createSignal("");
   const [dragging, setDragging] = createSignal(false);
-  const [sessions, { refetch: refetchSessions }] = createResource(
-    () => params.id,
-    async () => (await fetchAgentSessions()).items
-  );
   const refresh = () => {
-    void refetch();
-    void refetchSessions();
+    void project.refetch();
+    void sessions.refetch();
   };
   window.addEventListener("chat-projects-changed", refresh);
   onCleanup(() => window.removeEventListener("chat-projects-changed", refresh));
-  const [agents] = createResource(fetchAgents);
   const [choosingAgent, setChoosingAgent] = createSignal(false);
   const [editing, setEditing] = createSignal<"instructions" | "notes" | null>(null);
   const [draft, setDraft] = createSignal("");
@@ -155,18 +151,25 @@ export function ChatProject() {
   const saveRename = async () => {
     if (!editingTitle()) return;
     const trimmed = titleInput().trim();
-    if (!projectData()) return;
-    if (!trimmed || trimmed === projectData()!.name) {
+    const current = projectData();
+    if (!current) return;
+    if (!trimmed || trimmed === current.name) {
       cancelRename();
       return;
     }
     setEditingTitle(false);
     setError("");
+    project.mutate((value) => value && ({ ...value, name: trimmed }));
     try {
-      await renameChatProject(projectData()!.id, trimmed);
-      await refetch();
+      await renameChatProject(current.id, trimmed);
       changed();
     } catch {
+      // The user can be on another project by now.
+      if (params.id !== current.id) {
+        dropCached(projectQuery(current.id).key);
+        return;
+      }
+      project.mutate((value) => value && ({ ...value, name: current.name }));
       setEditingTitle(true);
       setError("Unable to rename project. Try again.");
     }
@@ -197,11 +200,15 @@ export function ChatProject() {
     try {
       if (kind === "instructions") {
         await updateChatProjectInstructions(current.id, draft());
-        await refetch();
+        if (params.id === current.id) project.mutate((value) => value && ({ ...value, instructions: draft() }));
+        else dropCached(projectQuery(current.id).key);
         changed();
       } else {
         await updateChatProjectNotes(current.id, draft());
-        await refetchNotes();
+        if (params.id === current.id) {
+          notes.mutate((value) => value && ({ ...value, text: draft() }));
+          void notes.refetch();
+        } else dropCached(projectNotesQuery(current.id).key);
       }
       setEditing(null);
     } catch {
@@ -232,7 +239,7 @@ export function ChatProject() {
     setError("");
     try {
       await uploadChatProjectFile(projectData()!.id, file);
-      await refetchFiles();
+      await files.refetch();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to upload file. Try again.");
     } finally {
@@ -263,7 +270,8 @@ export function ChatProject() {
     setError("");
     try {
       await deleteChatProjectFile(projectData()!.id, fileId);
-      await refetchFiles();
+      files.mutate((items) => items?.filter((file) => file.id !== fileId));
+      void files.refetch();
       setDeletingFile(null);
     } catch {
       setError("Unable to delete file. Try again.");
@@ -275,7 +283,8 @@ export function ChatProject() {
     setError("");
     try {
       await deleteChatProjectReference(projectData()!.id, refId);
-      await refetchReferences();
+      references.mutate((items) => items?.filter((reference) => reference.id !== refId));
+      void references.refetch();
       setDeletingReference(null);
     } catch {
       setError("Unable to remove reference. Try again.");
@@ -300,17 +309,18 @@ export function ChatProject() {
           {error()}
         </div>
       </Show>
-      <Show when={project.error}>
+      <Show when={project.error() && !projectData()}>
         <div class="project-not-found">
           <p>Project not found.</p>
           <A href="/agents">Back to agents</A>
         </div>
       </Show>
-      <Show when={!project.error && sessions.error}>
+      <Show when={projectData() ? project.error() || sessions.error() : !project.error() && sessions.error()}>
         <div class="project-error" role="alert">
           Unable to load project. Try again.
         </div>
       </Show>
+      <Show when={project.loading() && !projectData() && !project.error()}><Skeleton rows={4} label="Loading project" /></Show>
       <Show when={projectData()}>{(item) => (
         <>
           <header class="project-header">
@@ -346,11 +356,11 @@ export function ChatProject() {
               </Show>
             </div>
             <div class="project-meta">
-              <Show when={!sessions.loading && !sessions.error} fallback="—">
+              <Show when={sessions.data()} fallback="—">
                 {chats().length} {chats().length === 1 ? "chat" : "chats"}
               </Show>
               {" · "}
-              <Show when={!files.loading && !files.error} fallback="—">
+              <Show when={files.data()} fallback="—">
                 {fileItems().length} {fileItems().length === 1 ? "file" : "files"}
               </Show>
             </div>
@@ -402,21 +412,21 @@ export function ChatProject() {
           <div class="project-body">
             <section class="project-main" aria-labelledby="chats-heading">
               <h2 id="chats-heading" class="project-section-label">Chats</h2>
-              <Show when={sessions.loading}>
+              <Show when={sessions.loading() && !sessions.data()}>
                 <p class="project-loading">Loading</p>
               </Show>
-              <Show when={sessions.error}>
+              <Show when={sessions.error()}>
                 <div class="project-inline-error" role="alert">
                   Unable to load chats. Try again.
-                  <Button variant="ghost" onClick={() => void refetchSessions()}>
+                  <Button variant="ghost" onClick={() => void sessions.refetch()}>
                     Retry
                   </Button>
                 </div>
               </Show>
               <Show
-                when={!sessions.loading && !sessions.error && chats().length > 0}
+                when={chats().length > 0}
                 fallback={
-                  <Show when={!sessions.loading && !sessions.error}>
+                  <Show when={sessions.data()}>
                     <div class="project-empty-state">
                     <Icon name="folder-open" aria-hidden="true" />
                     <p>No chats yet</p>
@@ -508,10 +518,10 @@ export function ChatProject() {
                   <Show when={uploading()}>
                     <div class="project-file-uploading">Uploading {uploadingName()}…</div>
                   </Show>
-                  <Show when={files.error}>
+                  <Show when={files.error()}>
                     <p role="alert">Unable to load files. Try again.</p>
                   </Show>
-                  <Show when={!files.loading && !files.error && (fileItems().length) === 0 && !uploading()}>
+                  <Show when={files.data()?.length === 0 && !uploading()}>
                     <p class="project-empty-hint">No files yet. Upload sources every chat in this project should know.</p>
                   </Show>
                   <Show when={(fileItems().length) > 0}>
@@ -551,13 +561,13 @@ export function ChatProject() {
                   <h2 id="references-heading" class="project-card-label">References</h2>
                 </div>
                 <div class="project-card-body">
-                  <Show when={references.error}>
+                  <Show when={references.error()}>
                     <p role="alert">Unable to load references. Try again.</p>
-                    <Button variant="ghost" onClick={() => void refetchReferences()}>
+                    <Button variant="ghost" onClick={() => void references.refetch()}>
                       Retry
                     </Button>
                   </Show>
-                  <Show when={!references.loading && !references.error && (referenceItems().length) === 0}>
+                  <Show when={references.data()?.length === 0}>
                     <p class="project-empty-hint">Agents add references here when they find useful company knowledge.</p>
                   </Show>
                   <Show when={(referenceItems().length) > 0}>
@@ -589,22 +599,22 @@ export function ChatProject() {
                     <h2 id="notes-heading" class="project-card-label">Notes</h2>
                     <span class="project-card-hint">Agents append here; you can edit.</span>
                   </div>
-                  <Show when={!notes.error}>
+                  <Show when={notesData() || !notes.error()}>
                     <span class="project-card-edit">
-                      <Button variant="ghost" icon="pen" disabled={notes.loading} onClick={() => openEditor("notes")}>
+                      <Button variant="ghost" icon="pen" disabled={!notesData()} onClick={() => openEditor("notes")}>
                         {notesData()?.text?.trim() ? "Edit" : "Add"}
                       </Button>
                     </span>
                   </Show>
                 </div>
                 <div class="project-card-body">
-                  <Show when={notes.error}>
+                  <Show when={notes.error()}>
                     <p role="alert">Unable to load notes. Try again.</p>
-                    <Button variant="ghost" onClick={() => void refetchNotes()}>
+                    <Button variant="ghost" onClick={() => void notes.refetch()}>
                       Retry
                     </Button>
                   </Show>
-                  <Show when={!notes.error}>
+                  <Show when={notesData() || !notes.error()}>
                     <Show
                       when={notesData()?.text?.trim()}
                       fallback={<p class="project-card-empty">No notes yet.</p>}
@@ -662,13 +672,13 @@ export function ChatProject() {
           }
         >
           <div class="agent-picker-subtitle">Who do you want to talk to?</div>
-          <Show when={agents.loading}>
+          <Show when={agents.loading() && !agents.data()}>
             <p class="agent-picker-loading">Loading agents</p>
           </Show>
-          <Show when={agents.error}>
+          <Show when={agents.error()}>
             <p role="alert">Unable to load agents. Try again.</p>
           </Show>
-          <Show when={!agents.loading && !agents.error && agentItems().length === 0}>
+          <Show when={agents.data()?.length === 0}>
             <p class="agent-picker-empty">No agents available.</p>
           </Show>
           <div class="agent-picker-list">
@@ -813,7 +823,6 @@ export function ChatProject() {
           font-size: 14px;
           color: var(--ink-faint);
           opacity: 0;
-          transition: opacity 150ms;
         }
 
         .project-title-input {
@@ -880,7 +889,6 @@ export function ChatProject() {
           font-family: inherit;
           text-align: left;
           cursor: pointer;
-          transition: background 150ms;
         }
 
         .project-menu-item:hover {
@@ -928,7 +936,6 @@ export function ChatProject() {
           background: transparent;
           color: var(--ink);
           text-decoration: none;
-          transition: background 150ms;
         }
 
         .project-chat-row:hover {
@@ -1040,7 +1047,6 @@ export function ChatProject() {
           display: flex;
           flex-direction: column;
           gap: 8px;
-          transition: border 150ms, background 150ms;
         }
 
         .project-card-body--dragging {
@@ -1079,7 +1085,6 @@ export function ChatProject() {
           padding: 8px 10px;
           border-radius: 6px;
           background: transparent;
-          transition: background 150ms;
         }
 
         .project-file-row {
@@ -1160,7 +1165,6 @@ export function ChatProject() {
           color: var(--ink-faint);
           cursor: pointer;
           opacity: 0;
-          transition: opacity 150ms, background 150ms;
           flex-shrink: 0;
         }
 
@@ -1185,7 +1189,6 @@ export function ChatProject() {
 
         .project-card-edit {
           opacity: 0;
-          transition: opacity 150ms;
         }
 
         .project-card-edit .ui-button {
@@ -1361,7 +1364,6 @@ export function ChatProject() {
           font-family: inherit;
           text-align: left;
           cursor: pointer;
-          transition: background 150ms;
         }
 
         .agent-picker-row:hover {

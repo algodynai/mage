@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { batch, createEffect, createSignal, onCleanup, runWithOwner, untrack } from "solid-js";
 import { fetchGatewayList, type GatewayName } from "../api/gateway";
 import { listRooms, type RoomListRow, type RoomRef } from "../api/rooms";
 import { capabilities } from "./capabilities";
@@ -10,6 +10,16 @@ const [snapshot, setSnapshot] = createSignal<{
 }>();
 const [loadedOwner, setLoadedOwner] = createSignal<string>();
 let revision = 0;
+
+// The empty state stands above the agents. Its place must be right from the first frame,
+// long before every linked gateway has answered, or the agents move under the pointer.
+const emptyKey = (account: string) => `mage:rooms-empty:${account}`;
+const [firstReadDone, setFirstReadDone] = createSignal<string>();
+/** The last visit found no rooms, and this visit does not know better yet. */
+export const roomsExpectedEmpty = () => {
+  const account = owner();
+  return account !== undefined && firstReadDone() !== account && localStorage.getItem(emptyKey(account)) === "1";
+};
 let reading: { owner: string; done: Promise<void>; next?: Promise<void> } | undefined;
 
 export const roomsLoaded = () => {
@@ -56,7 +66,8 @@ async function readLists(account: string) {
     }
   };
   const [defaultLoaded, discoveryLoaded] = await Promise.all([publish(undefined), (async () => {
-    const links = await fetchGatewayList(AbortSignal.timeout(10_000)).catch(() => undefined);
+    // This list outlives the page that asked for it, so the end of that page must not fail the read.
+    const links = await runWithOwner(null, () => fetchGatewayList(AbortSignal.timeout(10_000)))!.catch(() => undefined);
     const previous = snapshot();
     const known = previous?.owner === account ? [...previous.lists.keys()].filter((name) => name !== undefined) : [];
     const names = links?.state === "ready" ? links.names : links ? [] : known;
@@ -73,7 +84,12 @@ async function readLists(account: string) {
     return links !== undefined;
   })()]);
   if (owner() === account && request === revision) {
-    setLoadedOwner(defaultLoaded && discoveryLoaded ? account : undefined);
+    const loaded = defaultLoaded && discoveryLoaded;
+    if (loaded) localStorage.setItem(emptyKey(account), sidebarRooms().length ? "0" : "1");
+    batch(() => {
+      setLoadedOwner(loaded ? account : undefined);
+      setFirstReadDone(account);
+    });
   }
 }
 

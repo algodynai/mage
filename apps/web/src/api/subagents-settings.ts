@@ -1,6 +1,6 @@
 import { withRuntimeIcons, type ModelList } from "../desktop-setup/api";
 import type { SubagentRuntimeCli, SubagentRuntimeProfile } from "@mage/shared/types";
-import { apiFetch } from "./core";
+import { apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
 export type SubagentsSettingsData = {
@@ -13,7 +13,7 @@ export type SubagentsSettingsData = {
 
 export async function fetchSubagentsSettings(gateway?: GatewayName): Promise<SubagentsSettingsData> {
   const response = await apiFetch(gatewayApiPath(gateway, "/api/admin/subagents"), { signal: AbortSignal.timeout(8_000) });
-  if (!response.ok) throw new Error("Could not load subagent settings.");
+  if (!response.ok) throw httpError(response, "Could not load subagent settings.");
   return response.json();
 }
 

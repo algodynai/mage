@@ -43,7 +43,7 @@ describe("DashboardListRow ownership label", () => {
     expect(toggle().getAttribute("aria-label")).toBe("Unpin");
     expect(toggle().getAttribute("aria-pressed")).toBe("true");
     setPending(true);
-    expect(toggle().disabled).toBe(true);
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
     toggle().click();
     expect(onPin).toHaveBeenCalledOnce();
     dispose();

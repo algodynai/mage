@@ -792,8 +792,12 @@ describe("AgentSidebar", () => {
       agentPointer(alpha, "pointerdown", 24);
       agentPointer(alpha, "pointermove", 206);
       expect(sidebar().getByText("Drop here to pin")).toBeTruthy();
+      // The cursor comes from one cover, not from a class on <html> that restyles every element.
+      expect(document.querySelectorAll(".durable-agent-drag-cursor")).toHaveLength(1);
+      expect(document.documentElement.className).toBe("");
       agentPointer(alpha, "pointerup", 206);
       expect(sidebar().queryByText("Drop here to pin")).toBeNull();
+      expect(document.querySelector(".durable-agent-drag-cursor")).toBeNull();
       await vi.waitFor(() => expect(layoutWrites.at(-1)?.groups).toEqual([
         { id: "research", name: "Research", agentIds: ["alpha"] },
       ]));
@@ -1784,6 +1788,28 @@ describe("AgentSidebar", () => {
     container.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click();
     await vi.advanceTimersByTimeAsync(1);
     expect(moveChatToProjectMock).toHaveBeenCalledWith("a", "pin", "p1");
+    dispose();
+  });
+
+  it("keeps the rows and an open menu when a poll brings new activity", async () => {
+    vi.useFakeTimers();
+    const chats = (lastActivity: number, title: string) => ({ items: [
+      { agentId: "a", sessionId: "one", title, lastActivity, pinned: null },
+      { agentId: "a", sessionId: "two", title: "Orchard", lastActivity: 10, pinned: null },
+    ] });
+    fetchAgentSessionsMock.mockResolvedValue(chats(20, "Nursery"));
+    const container = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <AgentSidebar collapsed={() => false} />, container);
+    await vi.advanceTimersByTimeAsync(1);
+    const rows = () => Array.from(container.querySelectorAll(".session-row-wrap"));
+    const before = rows();
+    await openSidebarMenu(container);
+    fetchAgentSessionsMock.mockResolvedValue(chats(30, "Nursery beds"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(container.textContent).toContain("Nursery beds");
+    expect(before).toHaveLength(2);
+    expect(rows()).toEqual(before);
+    expect(document.querySelector(".session-menu")).not.toBeNull();
     dispose();
   });
 

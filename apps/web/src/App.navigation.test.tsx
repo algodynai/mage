@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { findByRole, findByText, getByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
+import { peekCached } from "./api/cache";
+import { skillsQuery } from "./lib/page-reads";
 import { capabilities, resetCapabilitiesForTests } from "./lib/capabilities";
 import { setSidebarCollapsedPersistent } from "./lib/layout";
 
@@ -241,7 +243,7 @@ it("shows the Users skeleton while the lazy Administration page loads users", as
   }
 });
 
-it("holds Agents while an agent card opens the chat and then swaps the header toolbar", async () => {
+it("opens the chat of a listed agent before its detail arrives and swaps the header toolbar", async () => {
   multiUser = true;
   const chat = holdResponse("/api/agents/demo");
   dispose = render(() => <App />, root);
@@ -249,13 +251,10 @@ it("holds Agents while an agent card opens the chat and then swaps the header to
   const header = getByRole(root, "button", { name: "Toggle sidebar" }).closest("header")!;
 
   try {
-    card.click();
-    await chat.requested;
-    expect(card.isConnected).toBe(true);
     expect(within(header).queryByRole("heading", { name: "Agents" }), "the page, not the top bar, names Agents").toBeNull();
     expect(getByRole(root, "heading", { name: "Agents", level: 1 })).toBeTruthy();
-
-    chat.release(agent);
+    card.click();
+    await chat.requested;
     await findByRole(root, "region", { name: "Chat transcript" });
     expect(card.isConnected).toBe(false);
     expect(getByRole(root, "button", { name: "Toggle sidebar" }).closest("header")).toBe(header);
@@ -448,7 +447,6 @@ it("keeps navigation available when opening a chat fails", async () => {
   try {
     card.click();
     await chat.requested;
-    expect(card.isConnected).toBe(true);
     chat.release({}, 404);
 
     const alert = await findByRole(root, "alert");
@@ -506,4 +504,35 @@ it("toggles the sidebar with ⌘B on a Chats screen and does nothing on a screen
   setSidebarCollapsedPersistent(true);
   pressCmdB();
   expect(stored()).toBe("true");
+});
+
+it("does not read the agent list again when another known agent opens", async () => {
+  const answer = globalThis.fetch;
+  const second = { ...agent, id: "second", name: "Second agent" };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === "/api/agents" ? Response.json([agent, second])
+      : String(input) === "/api/agents/second" ? Response.json(second) : answer(input, init)));
+  history.replaceState({}, "", "/chat/demo");
+  dispose = render(() => <App />, root);
+  await waitFor(() => expect(document.title).toContain("Demo agent"));
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([path]) => String(path) === "/api/agents").length;
+  const before = reads();
+  history.pushState({}, "", "/chat/second");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await waitFor(() => expect(document.title).toContain("Second agent"));
+  expect(reads()).toBe(before);
+});
+
+it("reads a page while the pointer is on its link, and opens it without another wait", async () => {
+  dispose = render(() => <App />, root);
+  await findByText(root, agent.name, { exact: true });
+  const skillsRequest = holdResponse("/api/skills");
+  const link = getByRole(root, "link", { name: "Skills" });
+  link.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+  await skillsRequest.requested;
+  skillsRequest.release(skills);
+  await waitFor(() => expect(peekCached(skillsQuery(undefined).key)).toEqual(skills));
+  holdResponse("/api/skills");
+  link.click();
+  expect(await findByRole(root, "heading", { name: "Your skills" })).toBeTruthy();
 });

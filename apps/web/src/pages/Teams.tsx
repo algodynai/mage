@@ -5,13 +5,11 @@ import { teamIconName, teamIconOptions } from "../components/TeamIcon";
 import {
   setTeamMembers,
   addTeamMember,
-  fetchTeamlessUsers,
   createTeam,
   deleteTeam,
   fetchDeleteTeamPreview,
   fetchTeamAgents,
   fetchTeamMembers,
-  fetchTeams,
   removeForkFromTeam,
   updateTeam,
   type Team,
@@ -35,6 +33,8 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { StatusWord } from "../components/ui/StatusWord";
 import { TeamTile } from "../components/ui/TeamTile";
 import { ListRow, ListRows, SettingsSection } from "../components/settings";
+import { createCachedRead, settled } from "../lib/cached-read";
+import { teamlessQuery, teamsQuery } from "../lib/page-reads";
 import { teamRemovalWarning } from "../lib/team-removal";
 import { TEAM_COLOR_OPTIONS, teamHue } from "../lib/team-color";
 import { useRequester, type Requester } from "../lib/requester";
@@ -54,7 +54,7 @@ function TeamModal(props: {
   gateway?: GatewayName;
   team: Team | null;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (draft: TeamDraft) => void;
 }) {
   const [name, setName] = createSignal(props.team?.name ?? "");
   const [description, setDescription] = createSignal(
@@ -94,7 +94,7 @@ function TeamModal(props: {
       } else {
         await createTeam(draft, props.gateway);
       }
-      props.onSaved();
+      props.onSaved(draft);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Failed to save team.";
       if (message.startsWith("A team named")) setDuplicateName(trimmedName);
@@ -224,10 +224,10 @@ function DeleteTeamDialog(props: {
   const [members] = createResource(() => props.team.id, (id) => fetchTeamMembers(id, props.gateway));
   const [preview] = createResource(() => props.team.id, (id) => fetchDeleteTeamPreview(id, props.gateway));
   const [users] = createResource(() => fetchUsers(props.gateway));
-  const memberCount = createMemo(() => members.error ? 0 : members()?.members.length ?? 0);
+  const memberCount = createMemo(() => settled(members)?.members.length ?? 0);
   const teamlessUserNames = createMemo(() => {
-    const directory = new Map((users.error ? [] : users() ?? []).map((user) => [user.id, user]));
-    return (preview.error ? [] : preview()?.teamlessUsers ?? []).map((userId) =>
+    const directory = new Map((settled(users) ?? []).map((user) => [user.id, user]));
+    return (settled(preview)?.teamlessUsers ?? []).map((userId) =>
       userLabel(userId, directory)
     );
   });
@@ -324,7 +324,7 @@ export function TeamDetail(props: {
   );
   const [agentList] = createResource(() => !props.membersOnly, () => props.gateway === undefined ? fetchAgents() : fetchGatewayAgents(props.gateway));
   // Fork records already carry the raw ID. Only the linked catalog adds a gateway suffix.
-  const agentDetails = (id: string) => (agentList.error ? undefined : agentList())?.find((agent) => rawAgentId(agent.id, props.gateway) === id);
+  const agentDetails = (id: string) => settled(agentList)?.find((agent) => rawAgentId(agent.id, props.gateway) === id);
   const [agentBusy, setAgentBusy] = createSignal(false);
   const [removeTarget, setRemoveTarget] = createSignal<{ agentId: string; name: string; lastTeam: boolean; public: boolean } | null>(null);
 
@@ -362,7 +362,7 @@ export function TeamDetail(props: {
   // Re-sync the draft from the server whenever `members` resolves (initial
   // load, or after a Save's refetch).
   createEffect(() => {
-    const data = members();
+    const data = settled(members);
     if (!data) return;
     setDraftAll(data.allUsers);
     // Under All users, `members` is the expanded full directory; seed the
@@ -373,14 +373,14 @@ export function TeamDetail(props: {
 
   const directory = createMemo(() => {
     const map = new Map<string, AdminUser>();
-    for (const user of users.error ? [] : users() ?? []) map.set(user.id, user);
+    for (const user of settled(users) ?? []) map.set(user.id, user);
     return map;
   });
 
   const draftIdSet = createMemo(() => new Set(draftIds()));
 
   const addableUsers = createMemo(() =>
-    (users.error ? [] : users() ?? [])
+    (settled(users) ?? [])
       .filter((user) => !draftIdSet().has(user.id))
       .sort((a, b) =>
         userLabel(a.id, directory()).localeCompare(
@@ -393,7 +393,7 @@ export function TeamDetail(props: {
   // server-side; ids just added to the draft fall back to userLabel below.
   const memberProfileById = createMemo(() => {
     const map = new Map<string, TeamMemberProfile>();
-    for (const m of members()?.members ?? []) map.set(m.id, m);
+    for (const m of settled(members)?.members ?? []) map.set(m.id, m);
     return map;
   });
 
@@ -408,31 +408,33 @@ export function TeamDetail(props: {
           const profile = memberProfileById().get(id);
           return profile ? fromProfile(profile) : fromDirectory(id);
         })
-      : members()?.allUsers
-        ? (members()?.members ?? []).map(fromProfile)
+      : settled(members)?.allUsers
+        ? (settled(members)?.members ?? []).map(fromProfile)
         // Staged, unsaved all-users: show the full directory so the admin can
         // see who they're about to include.
-        : (users.error ? [] : users() ?? []).map((u) => fromDirectory(u.id));
+        : (settled(users) ?? []).map((u) => fromDirectory(u.id));
     return list.sort((a, b) => a.name.localeCompare(b.name));
   });
 
   const dirty = createMemo(() => {
-    const serverAll = members()?.allUsers ?? false;
+    const serverAll = settled(members)?.allUsers ?? false;
     if (draftAll() !== serverAll) return true;
     if (draftAll()) return false;
-    const serverIds = new Set((members()?.members ?? []).map((m) => m.id));
+    const serverIds = new Set((settled(members)?.members ?? []).map((m) => m.id));
     const draft = draftIdSet();
     if (draft.size !== serverIds.size) return true;
     for (const id of draft) if (!serverIds.has(id)) return true;
     return false;
   });
 
-  const stagedList = () => !draftAll() && members()?.allUsers === false;
-  const savedMemberIds = createMemo(() => new Set((members()?.members ?? []).map((m) => m.id)));
+  const stagedList = () => !draftAll() && settled(members)?.allUsers === false;
+  // Changes start from the saved roster, so nothing can be edited or saved before it is there.
+  const locked = () => busy() || !settled(members);
+  const savedMemberIds = createMemo(() => new Set((settled(members)?.members ?? []).map((m) => m.id)));
   const removedNames = createMemo(() => {
     if (!stagedList()) return [];
     const draft = draftIdSet();
-    return (members()?.members ?? []).filter((m) => !draft.has(m.id)).map(memberProfileLabel);
+    return (settled(members)?.members ?? []).filter((m) => !draft.has(m.id)).map(memberProfileLabel);
   });
 
   // Closing with staged member changes asks first, so a stray click does not drop them.
@@ -483,7 +485,6 @@ export function TeamDetail(props: {
         draftAll() ? { mode: "all" } : { mode: "list", userIds: draftIds() },
         props.gateway
       );
-      await refetchMembers();
       props.onMembersChanged();
       props.onClose();
     } catch (cause) {
@@ -531,8 +532,8 @@ export function TeamDetail(props: {
             <div class="team-detail__add">
               <UserPicker
                 value={selectedUser()}
-                disabled={busy() || users.loading || addableUsers().length === 0}
-                placeholder={!users.loading && addableUsers().length === 0 ? "All users are already in this team" : undefined}
+                disabled={locked() || users.loading || addableUsers().length === 0}
+                placeholder={settled(members) && !users.loading && addableUsers().length === 0 ? "All users are already in this team" : undefined}
                 onChange={setSelectedUser}
                 onEnter={handleAdd}
                 users={addableUsers().map((user) => ({
@@ -563,9 +564,12 @@ export function TeamDetail(props: {
             <h3 id="team-detail-members" class="team-detail__section-title">
               Members <span class="team-detail__count">{displayedMembers().length}</span>
             </h3>
+            <Show when={members.error}>
+              <Notice onAction={() => void refetchMembers()}>Couldn’t load the members.</Notice>
+            </Show>
             <Show
-              when={!members.loading}
-              fallback={<p class="team-detail__empty">Loading members…</p>}
+              when={settled(members)}
+              fallback={<Show when={members.loading}><p class="team-detail__empty">Loading members…</p></Show>}
             >
               <Show
                 when={displayedMembers().length > 0}
@@ -614,7 +618,7 @@ export function TeamDetail(props: {
               <input
                 type="checkbox"
                 checked={draftAll()}
-                disabled={busy() || !props.isAdmin}
+                disabled={locked() || !props.isAdmin}
                 onChange={(event) => setDraftAll(event.currentTarget.checked)}
               />
               <span class="team-detail__text">
@@ -627,18 +631,18 @@ export function TeamDetail(props: {
           <Show when={!props.membersOnly}>
             <section class="team-detail__section" aria-labelledby="team-detail-agents">
               <h3 id="team-detail-agents" class="team-detail__section-title">
-                Agents <span class="team-detail__count">{agents()?.length ?? 0}</span>
+                Agents <span class="team-detail__count">{settled(agents)?.length ?? 0}</span>
               </h3>
               <Show
-                when={!agents.loading}
-                fallback={<p class="team-detail__empty">Loading agents…</p>}
+                when={settled(agents)}
+                fallback={<p class="team-detail__empty">{agents.error ? "Couldn’t load the agents." : "Loading agents…"}</p>}
               >
                 <Show
-                  when={(agents()?.length ?? 0) > 0}
+                  when={(settled(agents)?.length ?? 0) > 0}
                   fallback={<p class="team-detail__empty">No agents assigned.</p>}
                 >
                   <ul class="team-detail__list">
-                    <For each={agents()}>
+                    <For each={settled(agents)}>
                       {(fork) => {
                         const agent = () => agentDetails(fork.forkAgentId);
                         const name = () => agent()?.name ?? fork.forkAgentId;
@@ -695,7 +699,7 @@ export function TeamDetail(props: {
             {dirty() ? "Cancel" : "Close"}
           </Button>
           <Show when={props.isAdmin}>
-            <Button variant="primary" size="md" disabled={busy() || !dirty()} onClick={() => void handleSave()}>
+            <Button variant="primary" size="md" disabled={locked() || !dirty()} onClick={() => void handleSave()}>
               {busy() ? "Saving…" : "Save"}
             </Button>
           </Show>
@@ -839,9 +843,11 @@ function TeamRow(props: {
   );
 }
 
+const teamlessError = (cause: unknown) => cause instanceof Error ? cause.message : "Failed to load users.";
+
 export function Teams(props: { gateway?: GatewayName; requester?: Accessor<Requester> }) {
   const requester = props.requester ?? useRequester(() => props.gateway);
-  const [teams, { refetch }] = createResource(() => fetchTeams(props.gateway));
+  const teams = createCachedRead(() => teamsQuery(props.gateway));
   const [modalTeam, setModalTeam] = createSignal<Team | null | undefined>(
     undefined
   );
@@ -851,32 +857,29 @@ export function Teams(props: { gateway?: GatewayName; requester?: Accessor<Reque
   // Only superadmins create/delete teams; admins manage teams they belong to.
   const isSuperadmin = () => !requester().unknown && requester().isSuperadmin;
   const isStaff = () => !requester().unknown && requester().isStaff;
-  const [teamless, { refetch: refetchTeamless, mutate: mutateTeamless }] = createResource(
-    isStaff,
-    () => fetchTeamlessUsers(props.gateway)
-  );
-  const teamlessUsers = () => teamless.error ? [] : [...(teamless() ?? [])].sort((left, right) => memberProfileLabel(left).localeCompare(memberProfileLabel(right)));
+  const teamless = createCachedRead(() => isStaff() && teamlessQuery(props.gateway));
+  const teamlessUsers = () => [...(teamless.data() ?? [])].sort((left, right) => memberProfileLabel(left).localeCompare(memberProfileLabel(right)));
   const membershipChanged = () => {
-    void refetch();
-    void refetchTeamless();
+    void teams.refetch();
+    void teamless.refetch();
   };
 
-  const teamsValue = () => teams.loading || teams.error ? undefined : teams();
   const sortedTeams = createMemo(() =>
-    [...(teamsValue() ?? [])].sort((left, right) =>
+    [...(teams.data() ?? [])].sort((left, right) =>
       left.name.localeCompare(right.name)
     )
   );
-  const teamsLoaded = () => teamsValue() !== undefined;
 
   const closeModal = () => setModalTeam(undefined);
-  const onSaved = () => {
+  const onSaved = (draft: TeamDraft) => {
+    const id = modalTeam()?.id;
+    teams.mutate((list) => list?.map((team) => team.id === id ? { ...team, ...draft, color: draft.color ?? "", icon: draft.icon ?? "" } : team));
     closeModal();
-    void refetch();
+    void teams.refetch();
   };
 
   const noTeamHelp = () => {
-    if (teamless.error || teamless.loading || teamlessUsers().length === 0) return undefined;
+    if (teamlessUsers().length === 0) return undefined;
     return <>They chat only with public agents until they join a team.<Show when={!isSuperadmin()}>{" You can add people to the teams you’re in."}</Show></>;
   };
 
@@ -888,68 +891,62 @@ export function Teams(props: { gateway?: GatewayName; requester?: Accessor<Reque
         actions={isSuperadmin() ? <Button variant="primary" size="md" icon="plus" onClick={() => setModalTeam(null)}>New team</Button> : undefined}
       />
 
-      <Show when={!teams.loading} fallback={<Skeleton rows={3} />}>
+      <Show when={teams.error()}>
+        <Notice onAction={() => void teams.refetch()}>Couldn’t load the teams.</Notice>
+      </Show>
+      <Show when={teams.data()} fallback={<Show when={teams.loading()}><Skeleton rows={3} /></Show>}>
         <Show
-          when={teams.error}
+          when={sortedTeams().length > 0}
           fallback={
-            <Show
-              when={sortedTeams().length > 0}
-              fallback={
-                <EmptyState
-                  icon="users"
-                  title="No teams yet"
-                  action={isSuperadmin() ? { label: "New team", icon: "plus", size: "md", onClick: () => setModalTeam(null) } : undefined}
-                >
-                  {isSuperadmin() ? "Create a team, add people, then assign agents to it from the Agents page." : "Only a superadmin can create teams."}
-                </EmptyState>
-              }
+            <EmptyState
+              icon="users"
+              title="No teams yet"
+              action={isSuperadmin() ? { label: "New team", icon: "plus", size: "md", onClick: () => setModalTeam(null) } : undefined}
             >
-              <div class="teams-list">
-                <ListRows>
-                  <For each={sortedTeams()}>
-                    {(team) => (
-                      <TeamRow
-                        team={team}
-                        isSuperadmin={isSuperadmin()}
-                        onOpenMembers={() => setDetailTeam(team)}
-                        onEdit={() => setModalTeam(team)}
-                        onDelete={() => setDeleteTarget(team)}
-                      />
-                    )}
-                  </For>
-                </ListRows>
-              </div>
-            </Show>
+              {isSuperadmin() ? "Create a team, add people, then assign agents to it from the Agents page." : "Only a superadmin can create teams."}
+            </EmptyState>
           }
         >
-          <Notice onAction={() => void refetch()}>Couldn’t load the teams.</Notice>
+          <div class="teams-list">
+            <ListRows>
+              <For each={sortedTeams()}>
+                {(team) => (
+                  <TeamRow
+                    team={team}
+                    isSuperadmin={isSuperadmin()}
+                    onOpenMembers={() => setDetailTeam(team)}
+                    onEdit={() => setModalTeam(team)}
+                    onDelete={() => setDeleteTarget(team)}
+                  />
+                )}
+              </For>
+            </ListRows>
+          </div>
         </Show>
       </Show>
 
-      <Show when={isStaff() && teamsLoaded()}>
+      <Show when={isStaff() && teams.data()}>
         <SettingsSection title="No team" count={teamlessUsers().length} help={noTeamHelp()}>
-          <Show
-            when={!teamless.error}
-            fallback={<Notice>{teamless.error instanceof Error ? teamless.error.message : "Failed to load users."}</Notice>}
-          >
-            <Show when={!teamless.loading} fallback={<p class="settings-note" role="status">Loading users…</p>}>
-              <Show when={teamlessUsers().length > 0} fallback={<p class="teamless-none">Everyone is in a team.</p>}>
-                <ListRows>
-                  <For each={teamlessUsers()}>
-                    {(user) => (
-                      <TeamlessUserRow
-                        gateway={props.gateway}
-                        user={user}
-                        teams={sortedTeams().filter((team) => team.canManage)}
-                        onAdded={(id) => {
-                          mutateTeamless((users) => users?.filter((user) => user.id !== id));
-                          void refetch();
-                        }}
-                      />
-                    )}
-                  </For>
-                </ListRows>
-              </Show>
+          <Show when={teamless.error()}>
+            {(cause) => <Notice>{teamlessError(cause())}</Notice>}
+          </Show>
+          <Show when={teamless.data()} fallback={<Show when={teamless.loading()}><p class="settings-note" role="status">Loading users…</p></Show>}>
+            <Show when={teamlessUsers().length > 0} fallback={<p class="teamless-none">Everyone is in a team.</p>}>
+              <ListRows>
+                <For each={teamlessUsers()}>
+                  {(user) => (
+                    <TeamlessUserRow
+                      gateway={props.gateway}
+                      user={user}
+                      teams={sortedTeams().filter((team) => team.canManage)}
+                      onAdded={(id) => {
+                        teamless.mutate((users) => users?.filter((user) => user.id !== id));
+                        void teams.refetch();
+                      }}
+                    />
+                  )}
+                </For>
+              </ListRows>
             </Show>
           </Show>
         </SettingsSection>
@@ -971,6 +968,8 @@ export function Teams(props: { gateway?: GatewayName; requester?: Accessor<Reque
             team={team()}
             onClose={() => setDeleteTarget(null)}
             onDeleted={() => {
+              const { id } = team();
+              teams.mutate((list) => list?.filter((entry) => entry.id !== id));
               setDeleteTarget(null);
               membershipChanged();
             }}

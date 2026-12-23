@@ -105,8 +105,8 @@ export function MemoryPanel(props: {
     setDrop({ ...pending, phase: "done" });
     animation = setTimeout(() => {
       setDrop({ ...pending, phase: "collapsing" });
-      animation = setTimeout(finish, 240);
-    }, 750);
+      animation = setTimeout(finish, 140);
+    }, 250);
   }
   onCleanup(() => { disposed = true; clearTimeout(animation); });
   createEffect(() => {

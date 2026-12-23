@@ -1,6 +1,7 @@
 import { platformName } from "@mage/shared/branding";
 import type { CapabilitiesResponse } from "../api/types";
 import { fetchCapabilities } from "../api";
+import { clearCached, setCacheViewer } from "../api/cache";
 import { batch, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 
@@ -33,6 +34,7 @@ export async function loadCapabilities(): Promise<CapabilitiesResponse> {
       loadPromise = null;
     })
     .then((data) => {
+      setCacheViewer(data.multiUser ? data.user?.id ?? "" : "local");
       // A store merge keeps a field that the new answer omits. Clear optional values explicitly.
       setCapabilities({
         ...data,
@@ -94,6 +96,7 @@ export function resetCapabilitiesForTests(): void {
   setCapabilities({ ...defaultCapabilities, gatewayLink: undefined });
   setCapabilitiesReady(false);
   setCapabilitiesFailed(false);
+  clearCached();
   loadPromise = null;
   queuedReload = null;
 }

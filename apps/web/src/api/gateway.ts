@@ -1,5 +1,6 @@
 import { addGatewaySuffix, splitGatewaySuffix } from "@mage/shared/agent-id-wire";
 import type { CapabilitiesResponse } from "./types";
+import { dropCached, loadCached } from "./cache";
 import { apiFetch } from "./core";
 
 /**
@@ -49,12 +50,33 @@ export async function fetchGatewayCapabilities(gateway: string, signal?: AbortSi
 /** The configured gateway links. `unavailable` means that the local relay is off, as in local multi-user mode. */
 export type GatewayList = { state: "ready"; names: string[] } | { state: "unavailable" };
 
+const GATEWAY_LIST = "relay-gateways";
+/** One page start asks for the list 4 or 5 times. Long enough to join those reads, too short to notice. */
+const GATEWAY_LIST_MAX_AGE_MS = 2_000;
+
+/** Call after a link is added or removed, and before a read that must be newer than the last one. */
+export function forgetGatewayList(): void {
+  dropCached(GATEWAY_LIST);
+}
+
 /**
  * Reads the redacted list of configured gateway names. It holds no URL or token. A link with no visible
  * agent or a gateway that is offline still appears. A failed read throws: it is not an empty list.
+ * Callers share one request, so `signal` ends only the wait of its own caller.
  */
-export async function fetchGatewayList(signal?: AbortSignal): Promise<GatewayList> {
-  const response = await apiFetch("/api/relay/gateways", { signal });
+export function fetchGatewayList(signal?: AbortSignal): Promise<GatewayList> {
+  const list = loadCached(GATEWAY_LIST, readGatewayList, GATEWAY_LIST_MAX_AGE_MS);
+  if (!signal) return list;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    signal.addEventListener("abort", abort, { once: true });
+    list.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+async function readGatewayList(): Promise<GatewayList> {
+  const response = await apiFetch("/api/relay/gateways", { signal: AbortSignal.timeout(15_000) });
   // A disabled relay answers 403. A gateway that does not know the route answers 404. Both mean no linked gateways.
   if (response.status === 403 || response.status === 404) return { state: "unavailable" };
   if (!response.ok) throw new Error(`Failed to read linked gateways (${response.status})`);

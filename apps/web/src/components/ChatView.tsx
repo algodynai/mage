@@ -23,7 +23,7 @@ import { RemoteAgentMark } from "./RemoteAgentMark";
 import { useIsPhone } from "../lib/viewport";
 import { Tooltip } from "./ui/Tooltip";
 import { ContextUsageRing } from "./chat/ContextUsageRing";
-import { durableModeSettled, durableModeVersion, getDurableMode, useDurableMode } from "../api/durable-mode";
+import { durableModePending, durableModeSettled, durableModeVersion, getDurableMode, pendingDurableModeSave, useDurableMode } from "../api/durable-mode";
 import { saveAgentFocus } from "../api/agent-focus";
 import { dropMemoryTopic, fetchMemory, sendThreadMessage } from "../api/durable";
 import { AgentGatewayUnavailableError, fetchAgentDashboards, type AgentDashboard } from "../api/agents";
@@ -37,7 +37,10 @@ import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
 import { DurableThreadTabs, createDurableThreads } from "./chat/DurableThreadTabs";
 import { watchThreadFeed } from "./chat/thread-feed";
 import "./chat/DurableShell.css";
-import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed } from "../api/feed";
+import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed, type FeedSelector } from "../api/feed";
+import { dropCached, dropCachedKey, loadCached, peekCached, putCached } from "../api/cache";
+import { isRefusal, settled } from "../lib/cached-read";
+import { agentKey, chatFeedKey, PREFETCH_AGE } from "../lib/chat-prefetch";
 import { createFeedWindow, FEED_PAGE_SIZE } from "./chat/feed-window";
 import { FeedTranscript, createFeedDetails, feedAppViewCalls } from "./chat/FeedTranscript";
 import { isExtensionFrameView } from "./chat/chat-history";
@@ -96,7 +99,6 @@ import type {
 import {
   capabilities,
   configuredPlatformName,
-  loadCapabilities,
 } from "../lib/capabilities";
 import {
   attachmentToFileBlock,
@@ -106,6 +108,7 @@ import {
 import { createChatAttachmentRuntime, type PendingFile } from "../lib/chat-runtime";
 import { impersonationStatus } from "./ImpersonationBanner";
 import { SuggestionCards } from "./SuggestionCards";
+import { reducedMotion } from "./viewer/stage";
 import { showToast } from "../lib/toast";
 import { ChatSettingsMenu } from "./ChatSettingsMenu";
 import { Button } from "./ui/Button";
@@ -170,7 +173,15 @@ export function ChatView() {
     const target = location.state?.linkedMain;
     return target?.id === params.agentId ? target : undefined;
   };
-  const [agent, { mutate: setAgent, refetch: refetchAgent }] = createResource<Agent, string>(() => params.agentId, (id, { refetching }) => {
+  const [agent, { mutate: setAgent, refetch: refetchAgent }] = createResource<Agent, string, Error | true>(() => params.agentId, (id, { refetching }) => {
+    if (refetching instanceof Error) throw refetching;
+    // A plain value does not hold the route transition, so a known agent opens in the same frame.
+    const known = refetching || pendingDurableModeSave() ? undefined : peekCached<Agent>(agentKey(id));
+    if (!known) return readAgent(id, refetching);
+    void revalidateAgent(id, known);
+    return known;
+  });
+  function readAgent(id: string, refetching = false): Promise<Agent> {
     const target = linkedMain();
     if (!target) return fetchAgent(id);
     // Spend the rest of the sidebar click's budget on the first detail request.
@@ -180,7 +191,19 @@ export function ChatView() {
       if (signal.aborted) throw new AgentGatewayUnavailableError("Failed to fetch agent");
       throw error;
     });
-  });
+  }
+  async function revalidateAgent(id: string, known: Agent) {
+    const fresh = await readAgent(id).catch((error) => error instanceof Error ? error : new Error("Failed to fetch agent"));
+    if (closed || params.agentId !== id || agent.latest !== known) return;
+    if (fresh instanceof Error) {
+      // The gateway can be down for a moment. The open chat and its draft stay.
+      if (isRefusal(fresh) || fresh instanceof AgentGatewayUnavailableError) void refetchAgent(fresh);
+      return;
+    }
+    if (JSON.stringify(fresh) !== JSON.stringify(known)) setAgent(fresh);
+  }
+  let closed = false;
+  onCleanup(() => { closed = true; });
   createEffect(on(durableModeVersion, () => { void refetchAgent(); }, { defer: true }));
   const [searchParams] = useSearchParams();
   const unavailable = createMemo(() => {
@@ -370,7 +393,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     try { return { id, data: await fetchMemory(id), fetchedAt: Date.now(), error: false }; }
     catch { return { id, data: undefined, fetchedAt: undefined, error: true }; }
   });
-  const memory = () => memoryRead.latest?.id === params.agentId ? memoryRead.latest : undefined;
+  // Only answered reads: the composer shows the memory ring, and a pending read would hold back the whole chat.
+  const memory = () => settled(memoryRead)?.id === params.agentId ? settled(memoryRead) : undefined;
   const memoryUse = () => memoryFraction(memory()?.data?.gauge);
   const memoryRing = () => <span class="memory-ring" aria-hidden="true"
     classList={{ "memory-full": memoryUse() >= 0.7 }}
@@ -588,6 +612,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     () => [params.agentId, explicitSessionId()] as const,
     ([agentId]) => fetchAgentSuggestions(agentId).catch(() => [])
   );
+  const shownSuggestions = () => suggestions.state === "ready" ? suggestions.latest : [];
 
   // Get project ID from query params or session
   const currentProjectId = createMemo(() => {
@@ -610,15 +635,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
   const sessionProjectId = createMemo(() => {
     const sid = explicitSessionId();
-    if (!sid || !allSessions()) return undefined;
-    const session = allSessions()?.items.find(s => s.sessionId === sid);
+    if (!sid || !settled(allSessions)) return undefined;
+    const session = settled(allSessions)?.items.find(s => s.sessionId === sid);
     return session?.projectId ?? undefined;
   });
 
   const isSessionArchived = createMemo(() => {
     const sid = explicitSessionId();
-    if (!sid || !allSessions()) return false;
-    const session = allSessions()?.items.find(s => s.agentId === params.agentId && s.sessionId === sid);
+    if (!sid || !settled(allSessions)) return false;
+    const session = settled(allSessions)?.items.find(s => s.agentId === params.agentId && s.sessionId === sid);
     return session?.archived != null;
   });
 
@@ -736,9 +761,25 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const feedChat = createMemo(on([feedScope, threadId], ([agentId, thread]) => {
     if (!agentId) return;
     const requests = new AbortController();
-    const read = (selector = {}) => fetchFeedWindow(agentId, selector, FEED_PAGE_SIZE,
-      AbortSignal.any([requests.signal, AbortSignal.timeout(15_000)]), thread);
-    const feed = createFeedWindow(read, preserveFeedScroll);
+    const cacheKey = chatFeedKey(agentId, thread);
+    // A refusal covers the whole agent, so its other threads go too. Any other end is about this feed only.
+    let forbidden = false;
+    const forget = () => forbidden ? dropCached(chatFeedKey(agentId)) : dropCachedKey(cacheKey);
+    const readNow = (selector: FeedSelector = {}) => fetchFeedWindow(agentId, selector, FEED_PAGE_SIZE,
+      AbortSignal.any([requests.signal, AbortSignal.timeout(15_000)]), thread).catch((error) => {
+      if (error?.status === 403) forbidden = true;
+      if (error?.status === 403 || error?.status === 404) forget();
+      throw error;
+    });
+    // The first tail read can use the one that a pointer on the sidebar row started. The live
+    // subscription then reads or sends the tail again, so an answer some seconds old is safe here.
+    let first = true;
+    const read = (selector: FeedSelector = {}) => {
+      const opening = first && Object.keys(selector).length === 0;
+      first = false;
+      return opening ? loadCached(cacheKey, () => readNow(), PREFETCH_AGE) : readNow(selector);
+    };
+    const feed = createFeedWindow(read, preserveFeedScroll, peekCached(cacheKey));
     const details = createFeedDetails((id, signal) => fetchFeedDetail(agentId, id, signal, thread), preserveFeedScroll);
     const subagents = createChatSubagents(agentId, thread ? `thread:${thread}` : "main", (run) => void jumpToSubagentReport(run), panels.close);
     const scope = currentSession();
@@ -753,6 +794,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       if (offlineNotice) setDurableSendNotice((notice) => notice === offlineNotice ? undefined : notice);
     }) : undefined;
     const stop = thread ? undefined : subscribeToFeed(agentId, FEED_PAGE_SIZE, (frame) => {
+      if (frame.type === "feed_end" && frame.reason === "forbidden") forbidden = true;
       feed.onFrame(frame);
       if (frame.type === "feed_snapshot") void subagents.refresh();
       if (agentId === jobsAgentId()) {
@@ -766,6 +808,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       void subagents.refresh();
     }, subagents.changed);
     onCleanup(() => {
+      const tail = feed.tail();
+      if (forbidden || feed.lost()) forget();
+      else if (tail) putCached(cacheKey, tail);
       feed.dispose();
       requests.abort();
       watch?.stop();
@@ -777,6 +822,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
   const session = createChatSession({
     durableMainEnabled: durableMain,
+    durableMainPending: () => agent()?.durable === true && durableModePending(),
     draftActive: threads.draftActive,
     durableLive: () => feed()?.live(),
     durableThreadId: threadId,
@@ -886,7 +932,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     return params.agentId;
   }, () => fetchAgentModels(chatGateway()).catch(() => []));
   const subagentModelName = (run: SubagentRun) =>
-    [...(subagentModels.latest ?? []), ...(setup?.models() ?? [])].find((model) =>
+    [...(settled(subagentModels) || []), ...(setup?.models() ?? [])].find((model) =>
       model.provider === run.provider && model.model === run.model
     )?.name;
   const missingModel = () => {
@@ -1006,8 +1052,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   createEffect(on(session.compactStatuses, () => scrollToBottom(true), { defer: true }));
 
   // Empty-chat hero state. `heroEmpty` is true when the chat has no content;
-  // `heroPhase` tracks hero -> exiting -> off so the composer can slide from
-  // its centered hero position to the docked position once, smoothly.
+  // the hero leaves in one step, and after a send the composer slides from its
+  // centered position to the docked one.
   const heroEmpty = createMemo(
     () =>
       threads.draftActive() || (!loading() &&
@@ -1016,40 +1062,26 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       (feed() ? historyLoaded()?.empty === true : simpleMessages().length === 0 && fullMessages().length === 0) &&
       pendingQueuedMessages().length === 0)
   );
-  const [hero, setHero] = createSignal<{ scope: string; phase: "hero" | "exiting" }>();
-  const heroPhase = () => {
-    const shown = hero();
-    // A linked chat shows its own empty state only after its transcript loads.
-    return shown && (!linked() || shown.scope === currentSession()) ? shown.phase : "off";
-  };
-  const [heroGone, setHeroGone] = createSignal(false);
-  let heroExitTimer: number | undefined;
+  const [heroScope, setHeroScope] = createSignal<string>();
+  // A linked chat shows its own empty state only after its transcript loads.
+  const heroShown = () => heroScope() !== undefined && (!linked() || heroScope() === currentSession());
+  /** Where the composer was when the user sent from the hero. Unset when a navigation ends the hero. */
+  let heroSendTop: number | undefined;
   createEffect(() => {
-    const empty = heroEmpty();
-    if (empty) {
-      if (heroExitTimer !== undefined) {
-        window.clearTimeout(heroExitTimer);
-        heroExitTimer = undefined;
-      }
-      setHeroGone(false);
-      setHero({ scope: currentSession(), phase: "hero" });
+    if (heroEmpty()) {
+      setHeroScope(currentSession());
       return;
     }
-    const phase = heroPhase();
-    if (phase === "off") setHero(undefined);
-    if (phase === "hero") {
-      setHero({ scope: currentSession(), phase: "exiting" });
-      heroExitTimer = window.setTimeout(() => {
-        heroExitTimer = undefined;
-        if (!heroEmpty()) {
-          setHeroGone(true);
-          setHero(undefined);
-        }
-      }, 450);
-    }
-  });
-  onCleanup(() => {
-    if (heroExitTimer !== undefined) window.clearTimeout(heroExitTimer);
+    setHeroScope(undefined);
+    const from = heroSendTop;
+    heroSendTop = undefined;
+    if (from === undefined || reducedMotion()) return;
+    // After this effect the composer is docked. Move it back with a transform, so the slide costs one layout.
+    queueMicrotask(() => {
+      const offset = from - (composerZoneRef?.getBoundingClientRect().top ?? from);
+      if (offset) composerZoneRef?.animate([{ transform: `translateY(${offset}px)` }, { transform: "none" }],
+        { duration: 200, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    });
   });
   const [heroOneLiner, setHeroOneLiner] = createSignal(HERO_ONE_LINERS[0]);
   createEffect(() => {
@@ -1066,7 +1098,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   let fileInputRef: HTMLInputElement | undefined;
 
 
-  onMount(() => { void loadCapabilities().catch(() => undefined); });
 
   const [autoScrollPinned, setAutoScrollPinned] = createSignal(true);
   const SCROLL_THRESHOLD = 40;
@@ -1093,10 +1124,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const atBottom = checkIsAtBottom();
     setAutoScrollPinned(atBottom && !window?.detached());
     if (!window || !messagesContainerRef) return;
-    if (messagesContainerRef.scrollTop <= SCROLL_THRESHOLD && window.hasBefore()) {
-      void window.loadBefore();
-    } else if (atBottom && window.hasAfter()) {
+    // Read older messages before the reader arrives at them. In a short window, the end is also near the top.
+    if (atBottom && window.hasAfter()) {
       void window.loadAfter();
+    } else if (messagesContainerRef.scrollTop <= messagesContainerRef.clientHeight * 2 && window.hasBefore()) {
+      void window.loadBefore();
     }
   };
 
@@ -1451,6 +1483,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       return;
     }
 
+    heroSendTop = heroShown() ? composerZoneRef?.getBoundingClientRect().top : undefined;
     const message = annotations.compose(text);
     const selectedThread = threadId();
     if (selectedThread || draft) {
@@ -1755,7 +1788,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         agentId={params.agentId}
         sessionId={session.appSessionId()}
         projectId={projectId()}
-        projectName={project()?.name}
+        projectName={settled(project)?.name}
         beforePick={panels.close}
         onPick={startFreshChat}
         onNewChat={shell() ? undefined : () => startFreshChat(params.agentId)}
@@ -1789,8 +1822,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       class="chat-view"
       onClick={handleCodeCopy}
       classList={{
-        "hero-mode": heroPhase() !== "off",
-        "hero-sent": heroPhase() === "exiting" || heroPhase() === "off",
+        "hero-mode": heroShown(),
+        "hero-sent": !heroShown(),
       }}
     >
       <div class="chat-main" inert={isPhone() && (viewsCovered() || appViews.tabs().length > 0)}>
@@ -1807,10 +1840,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
       <div class="chat-body" role="region" aria-label="Chat transcript">
         <div class="hero-spacer hero-spacer-top" />
-        <div class="hero hero-collapsible" classList={{ gone: heroGone() }} aria-hidden={linked() ? heroPhase() === "off" : undefined}>
+        <div class="hero" aria-hidden={linked() ? !heroShown() : undefined}>
           <div class="hero-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
-              label={agent()?.avatar ? agent()?.name : undefined} state={agentWorking() ? "working" : "idle"} />
+              label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={agentWorking() ? "working" : "idle"} />
           </div>
           <h1 class="hero-one-liner">{heroOneLiner()}</h1>
         </div>
@@ -1823,7 +1856,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             handleUserScrollIntent();
             const current = feed();
             if (!current) return;
-            if (event.deltaY < 0 && event.currentTarget.scrollTop <= SCROLL_THRESHOLD) void current.loadBefore();
+            if (event.deltaY < 0 && event.currentTarget.scrollTop <= event.currentTarget.clientHeight * 2) void current.loadBefore();
             if (event.deltaY > 0 && checkIsAtBottom()) void current.loadAfter();
           }}
           onTouchMove={handleUserScrollIntent}
@@ -1849,7 +1882,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             </Show>
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
-              feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
+              tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
@@ -2017,12 +2050,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </div>
 
         <div
-          class="suggestion-slot hero-collapsible"
-          classList={{ gone: heroGone() }}
+          class="suggestion-slot"
         >
-          <Show when={(suggestions() ?? []).length > 0}>
+          <Show when={shownSuggestions().length > 0}>
             <SuggestionCards
-              suggestions={suggestions() ?? []}
+              suggestions={shownSuggestions()}
               onSelect={prefillSuggestion}
             />
           </Show>

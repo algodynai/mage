@@ -3,6 +3,7 @@ import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
 import { findByRole, fireEvent, getByRole, queryByRole } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
+import { PageNavigationContext } from "../api/core";
 import { Artifacts } from "./Artifacts";
 
 it("keeps local artifacts reachable while a linked computer is down, then merges its results on Retry", async () => {
@@ -160,5 +161,58 @@ it("uses the phone chips and returns from a preview to the same list", async () 
     dispose();
     network.mockRestore();
     matchMedia.mockRestore();
+  }
+});
+
+it("keeps the rows that still match while the user types a search", async () => {
+  const history = createMemoryHistory();
+  history.set({ value: "/artifacts" });
+  const file = (id: string, title: string) => ({
+    kind: "room-file", id, title, createdAt: Date.now(), roomId: "studio", roomName: "Studio",
+    fileId: id, filename: id + ".txt", size: 12, mimeType: "text/plain",
+  });
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/api/relay/gateways") return Response.json({ gateways: [] });
+    if (path === "/api/artifacts?limit=200") return Response.json({ items: [file("one", "Meeting notes"), file("two", "Budget")], nextCursor: null });
+    return Response.json([]);
+  });
+  const dispose = render(() => <MemoryRouter history={history}><Route path="/artifacts" component={Artifacts} /></MemoryRouter>, document.body);
+  try {
+    const row = await findByRole(document.body, "button", { name: "Preview Meeting notes" });
+    fireEvent.input(getByRole(document.body, "searchbox"), { target: { value: "meet" } });
+    expect(queryByRole(document.body, "button", { name: "Preview Budget" })).toBeNull();
+    expect(getByRole(document.body, "button", { name: "Preview Meeting notes" })).toBe(row);
+  } finally {
+    dispose();
+    network.mockRestore();
+  }
+});
+
+it("keeps the local request of a navigation alive when the gateway names arrive first", async () => {
+  const history = createMemoryHistory();
+  history.set({ value: "/artifacts" });
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const path = String(input);
+    if (path === "/api/relay/gateways") return Promise.resolve(Response.json({ gateways: [{ name: "east" }] }));
+    if (path === "/api/artifacts?limit=200") return new Promise((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      setTimeout(() => resolve(Response.json({ items: [{
+        kind: "room-file", id: "one", title: "Meeting notes", createdAt: 10, roomId: "studio", roomName: "Studio",
+        fileId: "one", filename: "one.txt", size: 12, mimeType: "text/plain",
+      }], nextCursor: null })), 20);
+    });
+    if (path === "/api/agents") return Promise.resolve(Response.json([]));
+    return Promise.resolve(Response.json({ items: [], nextCursor: null }));
+  });
+  const dispose = render(() => <MemoryRouter history={history}><Route path="/artifacts" component={() =>
+    <PageNavigationContext.Provider value={() => true}><Artifacts /></PageNavigationContext.Provider>
+  } /></MemoryRouter>, document.body);
+  try {
+    expect(await findByRole(document.body, "button", { name: "Preview Meeting notes" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Couldn't reach");
+  } finally {
+    dispose();
+    network.mockRestore();
   }
 });

@@ -2,7 +2,9 @@ import { Icon } from "./ui/Icon";
 import { For, Index, Show, createResource, createSignal, createUniqueId } from "solid-js";
 import type { ManagementMode } from "../api/agent-management";
 import type { GatewayName } from "../api/gateway";
-import { fetchSubagentModels, fetchSubagentsSettings, removeSubagentProfile, saveBuiltinModels, type SubagentsSettingsData } from "../api/subagents-settings";
+import { fetchSubagentModels, removeSubagentProfile, saveBuiltinModels } from "../api/subagents-settings";
+import { createCachedRead } from "../lib/cached-read";
+import { subagentsQuery } from "../lib/page-reads";
 import { resolveModelChoice } from "../desktop-setup/api";
 import { ModelSourceIcon } from "../desktop-setup/ModelSourceIcon";
 import { reasoningLabel } from "./agent-management/ModelField";
@@ -19,15 +21,8 @@ import { Switch } from "./ui/Switch";
 import "./SubagentsSettings.css";
 
 export function SubagentsSettings(props: { gateway?: GatewayName; place: string; embedded?: boolean; cliMode?: ManagementMode }) {
-  let switchRevision = 0;
-  const [settings, { mutate, refetch }] = createResource<SubagentsSettingsData>(async (): Promise<SubagentsSettingsData> => {
-    const revision = switchRevision;
-    const data = await fetchSubagentsSettings(props.gateway);
-    // A profile refresh may have started before the latest switch write committed.
-    if (revision !== switchRevision && settings.latest) return { ...data, builtinModels: settings.latest.builtinModels };
-    return data;
-  });
-  const loaded = () => settings.state === "pending" || settings.error ? undefined : settings.latest;
+  const settings = createCachedRead(() => subagentsQuery(props.gateway));
+  const loaded = settings.data;
   const [models, { refetch: refetchModels }] = createResource(
     () => loaded()?.available ? props.cliMode ?? "default" : false,
     () => fetchSubagentModels(props.gateway),
@@ -50,8 +45,9 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
     setSwitchError(false);
     try {
       await saveBuiltinModels(enabled, props.gateway);
-      switchRevision += 1;
-      mutate((current) => current && { ...current, builtinModels: enabled });
+      settings.mutate((current) => current && { ...current, builtinModels: enabled });
+      // The change replaced a refresh that was still on its way, for example the one after a profile save.
+      void settings.refetch();
     } catch {
       setSwitchError(true);
     } finally {
@@ -61,25 +57,26 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
 
   function profileSaved() {
     setEditing(undefined);
-    void refetch();
+    void settings.refetch();
   }
 
   async function remove(name: string) {
     setRemoveError("");
     try {
       await removeSubagentProfile(name, props.gateway);
+      settings.mutate((current) => current && { ...current, profiles: current.profiles.filter((profile) => profile.name !== name) });
       setRemoving(undefined);
       addButton?.focus();
-      void refetch();
+      void settings.refetch();
     } catch {
       setRemoveError("Couldn't remove the profile. Try again.");
     }
   }
 
   return <div class="subagents-settings">
-    <Show when={settings.state === "pending"}><Skeleton rows={3} label="Loading subagent settings" /></Show>
-    <Show when={settings.error}>
-      <Notice onAction={() => void refetch()} busy={settings.loading}>Couldn’t load the subagent settings.</Notice>
+    <Show when={settings.loading() && !loaded() && !settings.error()}><Skeleton rows={3} label="Loading subagent settings" /></Show>
+    <Show when={settings.error()}>
+      <Notice onAction={() => void settings.refetch()} busy={settings.loading()}>Couldn’t load the subagent settings.</Notice>
     </Show>
     <Show when={loaded()?.available === false}>
       <EmptyState icon="git-fork" title={`Subagents are off on ${props.place}`}>

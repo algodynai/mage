@@ -1,4 +1,4 @@
-import { apiFetch } from "./core";
+import { apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
 export type RuntimeStatus = {
@@ -19,6 +19,6 @@ export async function fetchRuntimeStatuses(refresh = false, gateway?: GatewayNam
   const response = await apiFetch(`${gatewayApiPath(gateway, "/api/runtimes/status")}${query}`, {
     signal: AbortSignal.timeout(15_000),
   });
-  if (!response.ok) throw new Error("Could not check CLIs");
+  if (!response.ok) throw httpError(response, "Could not check CLIs");
   return response.json();
 }

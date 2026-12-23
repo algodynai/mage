@@ -1,17 +1,19 @@
 import { useIsPhone } from "../../lib/viewport";
 import { Icon } from "../ui/Icon";
-import { createEffect, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { FeedWindow, RoomRunStatus } from "@mage/shared/types";
 import type { ChatProjectFile } from "../../api/chat-projects";
 import type { DashboardShare } from "../../api/dashboards";
 import {
-  addRoomAgent, deleteRoom, deleteRoomFile, fetchRoomMessage, fetchRoomText, leaveRoom, removeRoomAgent, roomHref, saveRoomSharing,
+  addRoomAgent, deleteRoom, deleteRoomFile, fetchRoomMessage, leaveRoom, removeRoomAgent, roomHref, saveRoomSharing,
   roomAgentLabel, saveRoomText, type RoomDetail, type RoomRef, type RoomScope,
 } from "../../api/rooms";
 import { registerNova } from "../../lib/nova";
 import { refreshRooms, sidebarRooms } from "../../lib/rooms";
 import { setSidebarRoomPin } from "../../lib/sidebar-order";
 import { showToast } from "../../lib/toast";
+import { createCachedRead } from "../../lib/cached-read";
+import { roomTextQuery } from "../../lib/page-reads";
 import { withBase } from "../../lib/path";
 import { createBorrowableRoomAgents, type createRoomDirectory, type RoomAgentProfile } from "../../lib/room-agents";
 import { createScrollReveal } from "../../lib/scroll-reveal";
@@ -125,14 +127,13 @@ const leads: Record<TextSection, string> = {
 };
 
 function RoomText(props: { room: RoomRef; section: TextSection; editable: boolean; editInitially?: boolean; onEditOpened?: () => void }) {
-  const [document, { mutate, refetch }] = createResource(() => fetchRoomText(props.room, props.section));
+  const document = createCachedRead(() => roomTextQuery(props.room, props.section));
   const [draft, setDraft] = createSignal<string>();
   const editing = () => draft() !== undefined;
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal("");
   const title = props.section === "notes" ? "Notes" : "Instructions";
-  // Keep the panel interactive while the first document loads.
-  const loaded = () => document.state === "pending" || document.error ? undefined : document.latest;
+  const loaded = document.data;
   function edit() {
     setError("");
     setDraft((current) => current ?? loaded()?.text ?? "");
@@ -150,7 +151,8 @@ function RoomText(props: { room: RoomRef; section: TextSection; editable: boolea
     setSaving(true);
     setError("");
     try {
-      mutate(await saveRoomText(props.room, props.section, text));
+      const saved = await saveRoomText(props.room, props.section, text);
+      document.mutate(() => saved);
       setDraft(undefined);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save " + props.section + ".");
@@ -165,9 +167,9 @@ function RoomText(props: { room: RoomRef; section: TextSection; editable: boolea
       </Show>
     </Show>
   }>
-    <Show when={document.loading && !loaded()}><p class="room-panel-empty" role="status">Loading {props.section}…</p></Show>
-    <Show when={document.error}>
-      <p class="room-panel-empty" role="alert">Could not load {props.section}. <button type="button" class="room-panel-link" onClick={() => void refetch()}>Retry</button></p>
+    <Show when={document.loading() && !loaded()}><p class="room-panel-empty" role="status">Loading {props.section}…</p></Show>
+    <Show when={document.error()}>
+      <p class="room-panel-empty" role="alert">Could not load {props.section}. <button type="button" class="room-panel-link" onClick={() => void document.refetch()}>Retry</button></p>
     </Show>
     <Show when={loaded()}>
       <Show when={props.editable && editing()} fallback={

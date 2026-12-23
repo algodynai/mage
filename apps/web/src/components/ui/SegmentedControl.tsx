@@ -18,6 +18,8 @@ export function SegmentedControl<T extends string>(props: {
   locked?: boolean;
   /** The option being saved: shows a spinner there, sets `aria-busy` and ignores picks. */
   busy?: T;
+  /** Another control of the same list is being saved: ignores picks, but keeps its look and its focus. */
+  held?: boolean;
   /** Icon options show only their icon; the label becomes the button's accessible name and title. */
   iconOnly?: boolean;
   /** Only left and right change the value; up, down, Home and End bubble to an enclosing menu. */
@@ -27,7 +29,7 @@ export function SegmentedControl<T extends string>(props: {
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
 }) {
-  const off = () => !!(props.disabled || props.locked || props.busy !== undefined);
+  const off = () => !!(props.disabled || props.locked || props.held || props.busy !== undefined);
 
   function onKeyDown(event: KeyboardEvent, index: number) {
     if (props.horizontalOnly && event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -52,12 +54,12 @@ export function SegmentedControl<T extends string>(props: {
     aria-busy={props.busy !== undefined ? true : undefined}
     onMouseDown={(event) => { if (props.busy !== undefined) event.preventDefault(); }}>
     <For each={props.options}>{(option, index) =>
-      <button type="button" role="radio" disabled={props.disabled || props.locked}
+      <button type="button" role="radio" disabled={props.disabled || props.locked} aria-disabled={props.held || undefined}
         aria-label={props.iconOnly && option.icon ? option.label : undefined}
         title={props.iconOnly && option.icon ? option.label : undefined}
         aria-checked={props.value === option.value} tabIndex={props.value === option.value ? 0 : -1}
         onClick={(event) => {
-          if (props.disabled || props.locked || props.busy !== undefined) return;
+          if (off()) return;
           event.currentTarget.focus();
           if (props.value !== option.value) props.onChange(option.value);
         }}

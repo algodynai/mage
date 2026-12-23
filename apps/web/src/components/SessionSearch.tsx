@@ -9,6 +9,7 @@ import {
   For,
   onCleanup,
   onMount,
+  on,
   Show,
   type Accessor,
 } from "solid-js";
@@ -84,28 +85,23 @@ type DurableRun = {
 };
 
 async function searchDurableChats(query: string, signal: AbortSignal, run: DurableRun) {
-  const readAgents = async <T,>(suffix = ""): Promise<T> => {
-    const response = await apiFetch(`${API_BASE}/agents${suffix}`, { signal });
-    if (!response.ok) throw new Error("Unable to read agents");
-    return response.json();
-  };
-  const agents = await readAgents<Agent[]>();
+  const response = await apiFetch(`${API_BASE}/agents`, { signal });
+  if (!response.ok) throw new Error("Unable to read agents");
+  const agents: Agent[] = await response.json();
   run.agents(agents);
-  const local = agents.filter(({ id, gateway }) => !gateway && !id.includes("@"));
+  const local = agents.filter(({ id, gateway, durable }) => durable && !gateway && !id.includes("@"));
   const pending = new Set(local.map(({ id }) => id));
   const capped = new Set<string>();
   run.pending([...pending]);
-  await Promise.allSettled(local.map(async ({ id }) => {
+  await Promise.allSettled(local.map(async ({ id, name, avatar }) => {
     try {
-      const agent = await readAgents<Agent>(`/${encodeURIComponent(id)}`);
-      if (!agent.durable || signal.aborted) return;
       const hits = await searchFeed(id, query, signal);
       if (hits.length === FEED_SEARCH_LIMIT) {
         capped.add(id);
         run.capped([...capped]);
       }
       run.hits(hits.map((hit) => ({
-        ...hit, agentId: id, agentName: agent.name, avatar: agent.avatar,
+        ...hit, agentId: id, agentName: name, avatar,
       })));
     } finally {
       pending.delete(id);
@@ -119,6 +115,8 @@ function SearchPalette(props: { onClose: () => void }) {
   const listId = createUniqueId();
   const [query, setQuery] = createSignal("");
   const [items, setItems] = createSignal<SearchHit[]>([]);
+  // The hits of the previous query stay, dimmed, until this one has an answer. Otherwise the dialog collapses on each letter.
+  const [stale, setStale] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal(false);
   const [selected, setSelected] = createSignal(0);
@@ -181,13 +179,10 @@ function SearchPalette(props: { onClose: () => void }) {
       navigate(`${chat}#m=${encodeURIComponent(item.id)}`, { state: { feedSearch: Date.now() } });
     }
   };
-  createEffect(() => {
-    const value = query().trim();
-    retry();
+  createEffect(on([() => query().trim(), retry], ([value]) => {
     batch(() => {
-      setItems([]);
-      setSelected(0);
-      setAgents([]);
+      if (!value) setItems([]);
+      setStale(items().length > 0);
       setPending([]);
       setCapped([]);
       setError(false);
@@ -208,7 +203,9 @@ function SearchPalette(props: { onClose: () => void }) {
           ...sessionHits.filter((hit) => !isOlderChat(hit)),
           ...sessionHits.filter(isOlderChat),
         ];
+        if (stale() && !next.length) return;
         batch(() => {
+          setStale(false);
           setItems(next);
           setSelected(movedSelection ? Math.max(0, next.indexOf(selectedHit)) : 0);
         });
@@ -229,7 +226,11 @@ function SearchPalette(props: { onClose: () => void }) {
         }),
       ]).then(([legacy, durable]) => {
         if (!current) return;
-        setLoading(false);
+        batch(() => {
+          if (stale()) setItems([]);
+          setStale(false);
+          setLoading(false);
+        });
         if (!items().length && (legacy.status === "rejected" || durable.status === "rejected")) {
           setError(true);
         }
@@ -240,7 +241,11 @@ function SearchPalette(props: { onClose: () => void }) {
       clearTimeout(timer);
       controller.abort();
     });
-  });
+  }));
+  const searchStatus = () => <>
+    <Icon name="loader-circle" size={12} aria-hidden="true" />
+    <span>{stillSearching()}</span>
+  </>;
   const renderOption = (item: SearchHit, index: Accessor<number>) => {
     const time = searchTime("sessionId" in item ? item.lastActivity : item.timestamp);
     return (
@@ -302,6 +307,10 @@ function SearchPalette(props: { onClose: () => void }) {
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (!items().length) return;
+              if (stale()) {
+                if (event.key === "Enter") event.preventDefault();
+                return;
+              }
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 movedSelection = true;
@@ -342,22 +351,21 @@ function SearchPalette(props: { onClose: () => void }) {
             <Button variant="ghost" size="sm" onClick={() => setRetry((count) => count + 1)}>Try again</Button>
           </div>
         </Show>
-        <Show
-          when={query().trim() && !error() && (loading() || !items().length)}
-        >
+        <Show when={query().trim() && !error() && !items().length}>
           <div class="session-search-state" role="status">
             <Show
               when={loading()}
               fallback={`No chat mentions “${query().trim()}”. Try fewer or different words.`}
             >
-              <Icon name="loader-circle" size={12} aria-hidden="true" />
-              {stillSearching()}
+              {searchStatus()}
             </Show>
           </div>
         </Show>
         <Show when={items().length}>
           <div
             class="session-search-results"
+            classList={{ "session-search-stale": stale() }}
+            aria-busy={stale()}
             id={listId}
             role="listbox"
             aria-label="Matching chats"
@@ -376,9 +384,12 @@ function SearchPalette(props: { onClose: () => void }) {
             </Show>
           </div>
           <div class="session-search-footer">
-            <span class="session-search-hint"><kbd class="session-search-key">↑</kbd><kbd class="session-search-key">↓</kbd> Move</span>
-            <span class="session-search-hint"><kbd class="session-search-key">↵</kbd> Open</span>
-            <span class="session-search-hint"><kbd class="session-search-key">esc</kbd> Close</span>
+            {/* In the footer, so that the hits above do not move when a search starts or ends. */}
+            <Show when={!loading()} fallback={<div class="session-search-progress" role="status">{searchStatus()}</div>}>
+              <span class="session-search-hint"><kbd class="session-search-key">↑</kbd><kbd class="session-search-key">↓</kbd> Move</span>
+              <span class="session-search-hint"><kbd class="session-search-key">↵</kbd> Open</span>
+              <span class="session-search-hint"><kbd class="session-search-key">esc</kbd> Close</span>
+            </Show>
             <Show when={cappedName()}>
               {(name) => (
                 <span class="session-search-capped">
@@ -434,7 +445,9 @@ function SearchPalette(props: { onClose: () => void }) {
         box-shadow: inset 0 1px 0 var(--line); scrollbar-width: thin;
         scrollbar-color: var(--ink-faint) transparent;
       }
-      .session-search-state + .session-search-results { box-shadow: none; }
+      .session-search-results > * { transition: opacity 120ms ease; }
+      /* The delay hides the change when the answer comes quickly. */
+      .session-search-stale > * { opacity: .55; transition-delay: 120ms; }
       .session-search-group-head { display: flex; align-items: baseline; gap: 8px; padding: 14px 12px 4px; }
       .session-search-group-title { margin: 0; color: var(--ink-muted); font-size: 12px; line-height: 16px; font-weight: 600; }
       .session-search-group-head span { color: var(--ink-faint); font-size: 12px; line-height: 16px; }
@@ -471,13 +484,16 @@ function SearchPalette(props: { onClose: () => void }) {
         box-shadow: inset 0 1px 0 var(--line); color: var(--ink-faint); font-size: 12px; line-height: 16px;
       }
       .session-search-hint { display: inline-flex; align-items: center; gap: 4px; }
+      .session-search-progress { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: 20px; }
+      .session-search-progress > svg { flex: none; }
+      .session-search-progress > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .session-search-capped { margin-left: auto; }
       @media (max-width: 480px) {
         .session-search .ui-modal-overlay { padding: 0; align-items: stretch; }
         .session-search .ui-modal { width: 100%; max-height: none; border-radius: 0; }
         .session-search-results { flex: 1; max-height: none; }
         .session-search-esc, .session-search-hint { display: none; }
-        .session-search-footer:not(:has(.session-search-capped)) { display: none; }
+        .session-search-footer:not(:has(.session-search-capped, .session-search-progress)) { display: none; }
         .session-search-capped { margin-left: 0; }
       }
       .desktop-window .session-search .ui-modal-overlay {

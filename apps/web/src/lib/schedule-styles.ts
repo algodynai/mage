@@ -10,7 +10,7 @@ export const SCHEDULES_STYLES = `
   margin: 0; padding: 0; list-style: none; overflow: hidden;
   border: 1px solid var(--line-control); border-radius: 14px; background: var(--surface);
 }
-.schedule { display: flex; align-items: center; gap: 14px; padding: 14px 18px; transition: background-color .15s ease; }
+.schedule { display: flex; align-items: center; gap: 14px; padding: 14px 18px; }
 .schedule + .schedule { border-top: 1px solid var(--line); }
 .schedule:hover { background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
 .schedule-mark {
@@ -55,7 +55,6 @@ export const SCHEDULES_STYLES = `
 .schedule-mode-switch button {
   display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 7px; border: 0; border-radius: 7px;
   background: transparent; color: var(--ink-muted); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
-  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
 .schedule-mode-switch button:hover:not(:disabled):not([aria-checked="true"]) { color: var(--ink); }
 .schedule-mode-switch button[aria-checked="true"] {
@@ -76,14 +75,13 @@ export const SCHEDULES_STYLES = `
 .schedule-switch {
   position: relative; width: 36px; height: 22px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;
   background: color-mix(in srgb, var(--ink-muted) 28%, transparent);
-  transition: background-color .2s ease;
 }
 .schedule-switch[aria-checked="true"] { background: var(--ink); }
 .schedule-switch-thumb {
   position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
   display: grid; place-items: center; background: var(--surface); color: var(--ink-muted);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--scrim) 55%, transparent);
-  transition: transform .2s cubic-bezier(.3, .7, .4, 1);
+  transition: transform var(--dur-2) var(--ease);
 }
 .schedule-switch[aria-checked="true"] .schedule-switch-thumb { background: var(--on-ink); color: var(--ink); transform: translateX(14px); }
 .schedule-switch-thumb svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
@@ -93,7 +91,6 @@ export const SCHEDULES_STYLES = `
 .schedule-delete {
   flex: 0 0 auto; display: grid; place-items: center; width: 30px; height: 30px; margin-left: -4px; padding: 0;
   border: 0; border-radius: 8px; background: transparent; color: var(--ink-muted); cursor: pointer;
-  transition: background-color .15s ease, color .15s ease;
 }
 .schedule-delete svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .schedule-delete:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
@@ -101,19 +98,18 @@ export const SCHEDULES_STYLES = `
 .schedule-delete:disabled { cursor: not-allowed; opacity: .35; }
 .schedule-dialog-backdrop {
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px;
-  background: var(--scrim); animation: schedule-fade .15s ease;
+  background: var(--scrim); animation: schedule-fade var(--dur-2) var(--ease);
 }
 .schedule-dialog {
   width: min(420px, 100%); padding: 22px 22px 18px; border-radius: 14px;
   background: var(--surface); border: 1px solid var(--line-control);
-  box-shadow: 0 18px 48px color-mix(in srgb, var(--scrim) 70%, transparent); animation: schedule-pop .18s cubic-bezier(.3, .7, .4, 1);
+  box-shadow: 0 18px 48px color-mix(in srgb, var(--scrim) 70%, transparent); animation: schedule-pop var(--dur-2) var(--ease);
 }
 .schedule-dialog h3 { margin: 0 0 8px; color: var(--ink); font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .schedule-dialog p { margin: 0 0 14px; color: var(--ink-muted); font-size: 13px; line-height: 1.55; }
 .schedule-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .schedule-dialog-actions button {
   padding: 7px 14px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
-  transition: background-color .15s ease, filter .15s ease;
 }
 .schedule-dialog-actions button:focus-visible { outline: 2px solid color-mix(in srgb, var(--focus-ring) 55%, transparent); outline-offset: 2px; }
 .schedule-dialog-actions button:disabled { cursor: progress; opacity: .7; }
@@ -129,9 +125,5 @@ export const SCHEDULES_STYLES = `
   .schedule-mode { flex-direction: row; align-items: center; margin-left: 48px; }
   .schedule-toggle { flex-direction: row; padding-left: 0; border-left: 0; margin-left: auto; }
   .schedule-delete { margin-left: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .schedule, .schedule-mode-switch button, .schedule-switch, .schedule-switch-thumb, .schedule-delete { transition: none; }
-  .schedule-dialog-backdrop, .schedule-dialog { animation: none; }
 }
 `;

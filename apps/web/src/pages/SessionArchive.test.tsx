@@ -86,7 +86,7 @@ describe("SessionArchive", () => {
     });
     dispose = render(() => <SessionArchive />, root);
     await tick();
-    expect(fetchAgentSessionsMock).toHaveBeenCalledWith({ includeArchived: true });
+    expect(fetchAgentSessionsMock).toHaveBeenCalledWith({ includeArchived: true, strict: true });
     expect(root.textContent).toContain("Archived chat");
     expect(root.textContent).toContain("Another archived");
     expect(root.textContent).toContain("alpha");
@@ -263,5 +263,26 @@ describe("SessionArchive", () => {
     expect(updatedRows.length).toBe(2);
     expect(root.textContent).toContain("First archived");
     expect(root.textContent).toContain("Second archived");
+  });
+
+  it("removes a chat at once on Restore, puts it back on failure, and keeps the list during a refresh", async () => {
+    const chat = (sessionId: string, title: string) => ({ agentId: "alpha", sessionId, title, lastActivity: 1, archived: 1, pinned: null });
+    fetchAgentSessionsMock.mockResolvedValue({ items: [chat("s1", "First"), chat("s2", "Second")] });
+    dispose = render(() => <SessionArchive />, root);
+    await tick();
+    const titles = () => Array.from(root.querySelectorAll(".archive-session-title"), (item) => item.textContent);
+    const save = Promise.withResolvers<void>();
+    archiveAgentSessionMock.mockReturnValueOnce(save.promise);
+    [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Restore")!.click();
+    expect(titles()).toEqual(["Second"]);
+    save.reject(new Error("offline"));
+    await tick();
+    expect(titles()).toEqual(["First", "Second"]);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("offline");
+
+    fetchAgentSessionsMock.mockReturnValueOnce(new Promise(() => {}));
+    window.dispatchEvent(new Event("chat-projects-changed"));
+    expect(titles()).toEqual(["First", "Second"]);
+    expect(root.querySelector('[role="status"]')).toBeNull();
   });
 });

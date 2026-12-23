@@ -1,4 +1,4 @@
-import { apiFetch as fetch } from "./core";
+import { apiFetch as fetch, httpError } from "./core";
 import { gatewayApiPath, gatewayKey, type GatewayName } from "./gateway";
 import { refusalMessage } from "./oauth";
 import { readOAuthClientRequired, type McpOAuthApp } from "./mcp-oauth-client";
@@ -199,7 +199,7 @@ async function withIconDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Pr
 /** Remote refusals show as plain text. The local text of the response stays as it was. */
 async function catalogRequest<T>(path: string, init: RequestInit | undefined, failure: string, gateway?: GatewayName): Promise<T> {
   const response = await fetch(gatewayApiPath(gateway, `/api/mcp/catalog${path}`), init);
-  if (!response.ok) throw new Error(gateway === undefined ? (await response.text()) || failure : await refusalMessage(response, failure));
+  if (!response.ok) throw httpError(response, gateway === undefined ? (await response.text()) || failure : await refusalMessage(response, failure));
   return response.json();
 }
 const jsonPost = (body: unknown): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

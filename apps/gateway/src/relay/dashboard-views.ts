@@ -17,6 +17,7 @@ import {
   claimDashboardViewBytes,
   claimDashboardViewShell,
   hasDashboardViewRoom,
+  linkFingerprint,
   releaseDashboardViewSnapshot,
   resolveDashboardViewSnapshot,
   storeDashboardViewSnapshot,
@@ -46,6 +47,10 @@ export const dashboardViewLimits = {
   /** Prepare and read requests that can wait for a body at the same time. This is not the stored snapshot cap. */
   createPending: 16,
   capabilitiesBytes: 64 * 1024,
+  /** The dashboard list that names the public address of a moved gateway. */
+  listBytes: 4 * 1024 * 1024,
+  /** Time that a confirmed move stays known, so the next page skips the redirect. */
+  movedMs: 10 * 60 * 1000,
   deadlineMs: 30_000,
   concurrencyPerGateway: 8,
 };
@@ -270,11 +275,55 @@ async function classifyUnmarkedNotFound(gateway: RemoteGateway, fail: Fail, sign
   return enabled ? fail(404, "not_found") : fail(404, "canvas_disabled");
 }
 
-type CheckedRemotePage = { meta: DashboardEmbedMeta; bytes: Buffer };
+/** Confirmed page addresses of moved gateways, by link fingerprint. A changed link never finds an old entry. */
+const movedPages = new Map<string, { url: string; expiresAt: number }>();
+
+function knownPageUrl(gateway: RemoteGateway): string | undefined {
+  const now = Date.now();
+  for (const [key, entry] of movedPages) if (entry.expiresAt <= now) movedPages.delete(key);
+  return movedPages.get(linkFingerprint(gateway))?.url;
+}
+
+export function resetMovedDashboardPagesForTests(): void {
+  movedPages.clear();
+}
+
+/**
+ * Finds the page address of a gateway that moved to a new host name. After a
+ * rename, a proxy can keep `/api` on the old name and redirect only the pages.
+ *
+ * A redirect alone never moves the bearer: any open redirect could then collect
+ * it. The linked gateway must also name the same address in the `link` fields
+ * of its own dashboard list, read from the linked URL with the linked bearer.
+ * The redirect must be permanent, keep the exact path and query, and not leave HTTPS.
+ */
+async function confirmMovedPageUrl(gateway: RemoteGateway, status: number, location: string, pagePath: string, signal: AbortSignal): Promise<string | undefined> {
+  if (status !== 301 && status !== 308) return undefined;
+  let target: URL;
+  try { target = new URL(location); } catch { return undefined; }
+  const linked = new URL(gateway.url);
+  if (target.origin === linked.origin || target.username || target.password || target.hash) return undefined;
+  if (target.protocol !== "https:" && !(target.protocol === "http:" && linked.protocol === "http:")) return undefined;
+
+  const response = await fetchRemoteExact(gateway, "/api/dashboards", { method: "GET", headers: { accept: "application/json" }, signal, bearer: true });
+  if (response.status !== 200) { discard(response.body); return undefined; }
+  const list = await readJsonRecord(response, dashboardViewLimits.listBytes, signal);
+  for (const row of [list?.owned, list?.shared, list?.unclaimed].flatMap((rows): unknown[] => (Array.isArray(rows) ? rows : []))) {
+    if (!isRecord(row) || typeof row.id !== "string" || typeof row.link !== "string" || !row.link.endsWith(`/d/${row.id}`)) continue;
+    const url = row.link.slice(0, -`/d/${row.id}`.length);
+    try {
+      if (new URL(`${url}${pagePath}`).href === target.href) return url;
+    } catch { /* A link that is not a URL names no address. */ }
+  }
+  return undefined;
+}
+
+type CheckedRemotePage = { meta: DashboardEmbedMeta; bytes: Buffer; pageUrl: string };
 
 /**
  * One bounded remote read of `GET /d/:id/embed`. It returns the checked
  * metadata and the counted bytes, or the typed local error for the result.
+ * `pageUrl` is the linked URL, or the confirmed address of a moved gateway.
  */
 async function readRemoteDashboard(
   gateway: RemoteGateway,
@@ -284,7 +333,34 @@ async function readRemoteDashboard(
   fail: Fail,
   signal: AbortSignal
 ): Promise<CheckedRemotePage | Response> {
-  const response = await fetchRemoteExact(gateway, `/d/${id}/embed${query}`, {
+  const known = knownPageUrl(gateway);
+  if (known) {
+    const page = await readRemotePage(gateway, known, id, query, theme, fail, signal).catch((error: unknown) => {
+      if (signal.aborted) {
+        // The address can hang until the time limit. The next open must try the linked URL.
+        movedPages.delete(linkFingerprint(gateway));
+        throw error;
+      }
+      return undefined;
+    });
+    if (page && "meta" in page) return page;
+    // The address can be out of date. The linked URL decides again.
+    movedPages.delete(linkFingerprint(gateway));
+  }
+  return readRemotePage(gateway, gateway.url, id, query, theme, fail, signal);
+}
+
+async function readRemotePage(
+  gateway: RemoteGateway,
+  pageUrl: string,
+  id: string,
+  query: string,
+  theme: "light" | "dark" | null,
+  fail: Fail,
+  signal: AbortSignal
+): Promise<CheckedRemotePage | Response> {
+  const pagePath = `/d/${id}/embed${query}`;
+  const response = await fetchRemoteExact({ ...gateway, url: pageUrl }, pagePath, {
     method: "GET",
     headers: { accept: "text/html", ...(theme ? { [DASHBOARD_EMBED_HEADERS.theme]: theme } : {}) },
     signal,
@@ -295,8 +371,14 @@ async function readRemoteDashboard(
     const location = response.headers.get("location") ?? "";
     discard(response.body);
     let login = false;
-    try { login = new URL(location, gateway.url).pathname.replace(/\/+$/, "").endsWith("/login"); } catch { /* An unparsable location is not a login page. */ }
-    return login ? fail(401, "remote_unauthorized") : fail(502, "invalid_remote_response");
+    try { login = new URL(location, pageUrl).pathname.replace(/\/+$/, "").endsWith("/login"); } catch { /* An unparsable location is not a login page. */ }
+    if (login) return fail(401, "remote_unauthorized");
+    // Only the linked URL can name a new address, so a second move is refused.
+    const moved = pageUrl === gateway.url ? await confirmMovedPageUrl(gateway, response.status, location, pagePath, signal) : undefined;
+    if (!moved) return fail(502, "invalid_remote_response");
+    const page = await readRemotePage(gateway, moved, id, query, theme, fail, signal);
+    if ("meta" in page) movedPages.set(linkFingerprint(gateway), { url: moved, expiresAt: Date.now() + dashboardViewLimits.movedMs });
+    return page;
   }
   if (response.status === 401) { discard(response.body); return fail(401, "remote_unauthorized"); }
   // A forbidden answer comes before the version check, like an unauthorized one. It is never an update prompt.
@@ -332,7 +414,7 @@ async function readRemoteDashboard(
     return fail(502, "remote_response_too_large");
   }
   // Keep the counted bytes as they are. A text decode would replace each invalid byte with three bytes.
-  return { meta, bytes: await readBounded(response.body, dashboardViewLimits.htmlBytes, signal) };
+  return { meta, bytes: await readBounded(response.body, dashboardViewLimits.htmlBytes, signal), pageUrl };
 }
 
 const EditRequestSchema = z.object({ token: z.string().min(1).max(4096) }).passthrough();
@@ -366,7 +448,7 @@ async function writeDashboard(request: Request, op: "edit" | "add", resolved: Re
       let valid = false;
       try { valid = EditRequestSchema.safeParse(JSON.parse(bytes.toString("utf8"))).success; } catch { /* Invalid JSON is refused below. */ }
       if (!valid) return fail(400, "invalid_edit_request");
-      const response = await fetchRemoteExact(gateway, `/d/${id}/${op}`, {
+      const response = await fetchRemoteExact({ ...gateway, url: resolved.pageUrl }, `/d/${id}/${op}`, {
         method: "POST",
         headers: { "content-type": "text/plain;charset=UTF-8", accept: "application/json" },
         body: new Uint8Array(bytes),
@@ -465,7 +547,7 @@ async function prepareView(request: Request): Promise<Response> {
     release();
   }
   if (!("meta" in page)) return page;
-  const stored = storeDashboardViewSnapshot(gateway, origin, { dashboardId: input.dashboardId, query, theme, meta: page.meta, bytes: page.bytes });
+  const stored = storeDashboardViewSnapshot(gateway, origin, { dashboardId: input.dashboardId, query, theme, meta: page.meta, bytes: page.bytes, pageUrl: page.pageUrl });
   if (stored === "count") return fail(429, "too_many_dashboard_views", {}, { "Retry-After": "60" });
   if (stored === "bytes") return fail(429, "dashboard_view_storage_full", {}, { "Retry-After": "60" });
   return localJson(201, {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { clearCached } from "../api/cache";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
@@ -94,6 +95,7 @@ describe("Chat section", () => {
     expect(await page.findByText("One ongoing conversation per agent, here and on linked gateways. Mage manages context and memory for you.")).toBeTruthy();
     dispose();
     root.replaceChildren();
+    clearCached();
     serve((url) => url === "/api/relay/gateways" ? Response.json({ gateways: [] }) : undefined);
     const alone = mount();
     expect(await alone.findByText("One ongoing conversation per agent. Mage manages context and memory for you.")).toBeTruthy();
@@ -232,7 +234,7 @@ describe("Archived rooms section", () => {
     fireEvent.click((await rowOf(page, "Vineyard")).getByRole("button", { name: "Restore" }));
     await waitFor(() => expect(page.queryByText("Vineyard")).toBeNull());
     expect(calls).toEqual(["DELETE /api/relay/gateways/Studio/api/rooms/vineyard/archive"]);
-    expect(refreshRoomsMock).toHaveBeenCalled();
+    await waitFor(() => expect(refreshRoomsMock).toHaveBeenCalled());
     expect(showToastMock).toHaveBeenCalledWith("Room restored", "success");
     expect(page.getByText("Orchard")).toBeTruthy();
   });

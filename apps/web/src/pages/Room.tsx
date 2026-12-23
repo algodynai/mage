@@ -3,10 +3,11 @@ import { Icon, type IconName } from "../components/ui/Icon";
 import { Navigate, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import type { FeedItem, FeedWindow } from "@mage/shared/types";
+import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
 import { getDurableMode, useDurableMode } from "../api/durable-mode";
 import { subscribeToRoomFeed } from "../api/feed";
 import { archiveRoom, fetchRoom, fetchRoomFeed, fetchRoomFiles, fetchRoomMessage, fetchRoomRecipients, markRoomRead, postRoomMessage,
-  roomAgentMention, roomFileHref, roomHref, saveRoomSharing, uploadRoomFile, type RoomRef, type RoomScope, type RoomThread } from "../api/rooms";
+  roomAgentMention, roomFileHref, roomHref, saveRoomSharing, uploadRoomFile, type RoomDetail, type RoomRef, type RoomScope, type RoomThread } from "../api/rooms";
 import { RoomMessageContent, type RoomRunSelection } from "../components/rooms/MentionPill";
 import { RoomAgentAvatar, RoomFaces, RoomPersonAvatar } from "../components/rooms/RoomAgentAvatar";
 import { isSingleUser, useRequester } from "../lib/requester";
@@ -35,6 +36,8 @@ import { Button } from "../components/ui/Button";
 import { refreshRooms, removeSidebarRoom, sidebarRooms } from "../lib/rooms";
 import { createRoomDirectory, type RoomAgentProfile } from "../lib/room-agents";
 import { showToast } from "../lib/toast";
+import { keepEqual } from "../lib/cached-read";
+import { roomQuery } from "../lib/page-reads";
 import { documentTitle } from "../lib/document-title";
 import { capabilities } from "../lib/capabilities";
 import { detailLevel } from "../lib/detail-level";
@@ -55,7 +58,7 @@ export function RoomRoute() {
     } catch { return "error"; }
   });
   const room = createMemo<RoomRef>(() => ({ id: decodeRouteParam(params.roomId), gateway: params.gateway ? decodeRouteParam(params.gateway) : undefined }));
-  return <Show when={mode()} fallback={<p role="status">Loading room…</p>}>
+  return <Show when={mode()} fallback={<p class="page-loading" role="status">Loading room…</p>}>
     <Show when={mode() === "ready"} fallback={<div role="alert">Could not check Natural conversations. <Button onClick={() => void refetch()}>Retry</Button></div>}>
       <Show when={durable()} fallback={<Navigate href="/" />}>
         <Show when={room()} keyed>{(ref) => <RoomView room={ref} />}</Show>
@@ -86,7 +89,11 @@ function RoomView(props: { room: RoomRef }) {
   const viewerId = () => requester().multiUser ? requester().user?.id : "local";
   const lifetime = new AbortController();
   const signal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]);
-  const [detail, setDetail] = createSignal<Awaited<ReturnType<typeof fetchRoom>>>();
+  const roomRow = createMemo(() => sidebarRooms().find((item) => item.id === room.id && item.gateway === room.gateway));
+  const cached = roomQuery(room);
+  // A return visit starts with the last known room. Its role comes from the sidebar list, so an old copy gives no owner controls.
+  const known = peekCached<RoomDetail>(cached.key);
+  const [detail, setDetail] = createSignal<RoomDetail | undefined>(known && { ...known, role: untrack(roomRow)?.role ?? "read" });
   const [detailError, setDetailError] = createSignal("");
   const directory = createRoomDirectory(() => room.gateway);
   const profiles = createMemo(() => detail()?.agents.map(directory.profile) ?? []);
@@ -300,6 +307,7 @@ function RoomView(props: { room: RoomRef }) {
   function leaveView() {
     lost = true;
 
+    dropCached(cached.key);
     removeSidebarRoom(room);
     const current = roomHref(room);
     const first = [...document.querySelectorAll<HTMLAnchorElement>(".durable-agent-list a.session-row")]
@@ -315,9 +323,11 @@ function RoomView(props: { room: RoomRef }) {
     const request = ++read;
     setDetailError("");
     try {
-      const result = await fetchRoom(room, signal());
+      // The first read can use the preload of the room's link. A later one can follow a write, so it must be new.
+      const result = await (request === 1 ? loadCached(cached.key, cached.read) : fetchRoom(room, signal()));
       if (request !== read || lifetime.signal.aborted || lost) return false;
-      setDetail(result);
+      putCached(cached.key, result);
+      setDetail((previous) => keepEqual(previous, result));
       if (recovering) {
         recovering = false;
         setAttempt((value) => value + 1);
@@ -336,7 +346,6 @@ function RoomView(props: { room: RoomRef }) {
     }
   }
 
-  const roomRow = createMemo(() => sidebarRooms().find((item) => item.id === room.id && item.gateway === room.gateway));
   createEffect(on(() => roomRow()?.role, (role, previous) => {
     if (!lost && (role || previous) && detail() && role !== detail()?.role) void loadDetail();
   }, { defer: true }));
@@ -375,7 +384,7 @@ function RoomView(props: { room: RoomRef }) {
         </Show>
         <h1 classList={{ "room-toolbar-heading-in-thread": !!activeThread() }}>
           <span class="room-toolbar-hash" aria-hidden="true">#</span>
-          <span class="room-toolbar-name">{detail()?.name ?? "Room"}</span>
+          <span class="room-toolbar-name">{detail()?.name ?? roomRow()?.name ?? "Room"}</span>
           <Show when={room.gateway}>{(gateway) => <span class="room-toolbar-gateway">{"@" + gateway()}</span>}</Show>
           <Show when={activeThread()}>{(thread) => <>
             <span class="room-toolbar-chevron"><Icon name="chevron-right" size={14} aria-hidden="true" /></span>
@@ -412,7 +421,7 @@ function RoomView(props: { room: RoomRef }) {
     <Show when={detailError()}>
       <div class="room-error" role="alert">{detailError()} <Button onClick={() => void loadDetail()}>Retry</Button></div>
     </Show>
-    <Show when={detail()} fallback={<Show when={!detailError()}><p role="status">Loading room…</p></Show>}>
+    <Show when={detail()} fallback={<Show when={!detailError()}><p class="page-loading" role="status">Loading room…</p></Show>}>
       {(context) => <div class="chat-view hero-sent room-view">
         <main class="chat-main" ref={setChatColumn}>
           <DurableThreadTabs threads={barThreads} />
@@ -422,6 +431,7 @@ function RoomView(props: { room: RoomRef }) {
             const threadId = untrack(() => { const current = pane(); return current === "room" || current === "draft" ? undefined : current; });
             const paneName = untrack(pane);
             const scope: RoomScope = { ...room, threadId };
+            const feedKey = `room-feed:${JSON.stringify([room.gateway, room.id, threadId])}`;
             const draft = unsent.get(paneName) ?? newDraft();
             unsent.set(paneName, draft);
             registerRoomDraft(paneName, draft);
@@ -498,7 +508,13 @@ function RoomView(props: { room: RoomRef }) {
               });
             }
             const feed = createFeedWindow((selector) =>
-              fetchRoomFeed(scope, selector, FEED_PAGE_SIZE, AbortSignal.any([signal(), feedLifetime.signal])), preserveScroll);
+              fetchRoomFeed(scope, selector, FEED_PAGE_SIZE, AbortSignal.any([signal(), feedLifetime.signal])), preserveScroll,
+              peekCached(feedKey));
+            onCleanup(() => {
+              const tail = feed.tail();
+              if (feed.lost()) dropCached(feedKey);
+              else if (tail) putCached(feedKey, tail);
+            });
             createEffect(on(feed.flash, (anchor) => {
               if (!anchor) return;
               cancelAnimationFrame(scrollFrame);

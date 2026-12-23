@@ -11,6 +11,7 @@ import { Icon } from "../components/ui/Icon";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useArtifactsList, type LocatedArtifact } from "../lib/artifacts-list";
 import { artifactsHref, artifactsScope } from "../lib/artifacts-scope";
+import { keepEqual } from "../lib/cached-read";
 import { missingGatewayText, type GatewaySelection } from "../lib/gateway-choice";
 import { useSectionGateways } from "../lib/section-gateway";
 import { useIsPhone } from "../lib/viewport";
@@ -38,14 +39,15 @@ export function Artifacts() {
     setVisit(list.load(name));
   }));
 
-  const results = createMemo(() => list.read(gateway()));
+  // A refresh keeps the objects of unchanged rows, so their buttons keep focus and the preview does not load again.
+  const results = createMemo<ReturnType<typeof list.read>>((previous) => keepEqual(previous, list.read(gateway())));
   const visible = createMemo(() => list.filter(results().items, scope(), query()).items);
   const selected = createMemo(() => visible().find((row) => row.key === picked()) ?? (phone() ? undefined : visible()[0]));
   const showingPhonePreview = () => phone() && !!selected();
   const empty = () => results().complete && !results().items.length;
   const grouped = createMemo(() => {
     const now = new Date();
-    return { now, groups: [...groupArtifacts(visible(), (row) => row.item.createdAt, now)] };
+    return { now, groups: groupArtifacts(visible(), (row) => row.item.createdAt, now) };
   });
   const missing = createMemo<Extract<GatewaySelection, { state: "missing" }> | undefined>(() => {
     const directory = list.directory();
@@ -134,9 +136,10 @@ export function Artifacts() {
           </div>
         </Match>
         <Match when={true}>
-          <For each={grouped().groups}>{([group, rows]) => <section class="artifact-group" aria-label={group}>
+          {/* Keyed by name: a search or a refresh then keeps the sections and the rows that stay. */}
+          <For each={[...grouped().groups.keys()]}>{(group) => <section class="artifact-group" aria-label={group}>
             <h3>{group}</h3>
-            <ul><For each={rows}>{(row) =>
+            <ul><For each={grouped().groups.get(group) ?? []}>{(row) =>
               <ArtifactListRow item={row.item} fileHref={artifactFileHref(row)} selected={selected()?.key === row.key}
                 label={`Preview ${row.item.title}`} time={artifactDate(row.item.createdAt, grouped().now).row}
                 subtitle={<><ArtifactSource row={row} source={list.describe(row)} />

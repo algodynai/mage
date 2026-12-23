@@ -1,5 +1,5 @@
 import type { CreateScheduleRequest, ScheduleAlert, ScheduleJob as StoredScheduleJob, ScheduleRun, ScheduleRunTrace } from "@mage/shared/types";
-import { API_BASE, apiFetch } from "./core";
+import { API_BASE, apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
 export type ScheduleJob = StoredScheduleJob & { createdByDisplayName?: string; ownerDisplayName?: string; state?: { nextRunAtMs?: number; lastStatus?: "ok" | "error"; lastRunAtMs?: number; runningForMs?: number } };
@@ -42,7 +42,7 @@ export async function fetchScheduleRuns(agentId: string, jobId: string, gateway?
       gatewayApiPath(gateway, `${API_BASE}/schedules/${encodeURIComponent(agentId)}/${encodeURIComponent(jobId)}/runs`),
       { signal: controller.signal }
     );
-    if (!res.ok) throw new Error("Failed to load run history.");
+    if (!res.ok) throw httpError(res, "Failed to load run history.");
     const data: { runs: ScheduleRun[] } = await res.json();
     return data.runs;
   } catch (error) {
@@ -58,7 +58,7 @@ export async function fetchSchedules(agentId: string, gateway?: GatewayName): Pr
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
     const res = await apiFetch(gatewayApiPath(gateway, `${API_BASE}/schedules?agent=${encodeURIComponent(agentId)}`), { signal: controller.signal });
-    if (!res.ok) throw new Error("Failed to fetch scheduled jobs");
+    if (!res.ok) throw httpError(res, "Failed to fetch scheduled jobs");
     return await res.json();
   } catch (error) {
     if (controller.signal.aborted) throw new Error("Loading scheduled jobs timed out. Try again.");

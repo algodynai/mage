@@ -14,7 +14,6 @@
   color: var(--ink-muted);
   font: 500 13px/18px var(--font);
   cursor: pointer;
-  transition: background-color 140ms var(--ease), color 140ms;
 }
 
 .ui-segmented button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
@@ -34,10 +33,6 @@
 .ui-segmented[aria-busy="true"] button { cursor: progress; }
 .ui-segmented button:has(> .icon-spinning) { padding-inline: 5.5px; }
 .ui-segmented .icon-spinning { width: 11px; height: 11px; color: var(--ink-muted); }
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-segmented button { transition: none; }
-}
 
 @media (max-width: 768px) {
   .ui-segmented button:has(> .icon-spinning) { padding-inline: 0; gap: 3px; }

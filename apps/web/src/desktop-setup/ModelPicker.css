@@ -139,7 +139,7 @@
     transform-origin: bottom center;
   }
   .model-picker-panel::backdrop { background: var(--scrim); }
-  .search-picker-panel.model-picker-panel[data-open="true"] { transition-duration: 220ms; }
+  .search-picker-panel.model-picker-panel[data-open="true"] { transition-duration: var(--dur-3); }
   @starting-style {
     .search-picker-panel.model-picker-panel[data-open="true"] { opacity: 1; transform: translateY(100%); }
   }

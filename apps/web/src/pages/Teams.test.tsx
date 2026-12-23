@@ -38,6 +38,7 @@ vi.mock("@solidjs/router", () => ({
   },
 }));
 
+import { clearCached } from "../api/cache";
 import { Teams } from "./Teams";
 
 const team: Team = {
@@ -97,6 +98,7 @@ describe("team organization", () => {
 
   it("draws legacy and current team icons and falls back for unknown values", async () => {
     dispose();
+    clearCached();
     mocks.fetchTeams.mockResolvedValue([
       { ...team, icon: "fa-solid fa-rocket" },
       { ...team, id: "current", name: "Current", icon: "star" },
@@ -175,6 +177,7 @@ describe("team organization", () => {
 
   it("shows photos and initials in the No team directory", async () => {
     dispose();
+    clearCached();
     mocks.fetchTeams.mockResolvedValue([]);
     mocks.fetchTeamlessUsers.mockResolvedValue([
       { id: "ada", name: "Ada Lovelace", email: "ada@example.test", image: "https://lh3.googleusercontent.com/ada", approved: true, role: "user" },
@@ -215,6 +218,7 @@ describe("team organization", () => {
 
   it("disables placement with a hint for staff who manage no teams", async () => {
     dispose();
+    clearCached();
     mocks.fetchTeams.mockResolvedValue([{ ...team, canManage: false }]);
     mocks.useSession.mockReturnValue(() => ({ data: { user: { role: "admin" } } }));
     dispose = render(() => <Teams />, container);
@@ -227,6 +231,7 @@ describe("team organization", () => {
 
   it("keeps teams usable when the No team directory fails to load", async () => {
     dispose();
+    clearCached();
     mocks.fetchTeamlessUsers.mockRejectedValue(new Error("Directory offline"));
     dispose = render(() => <ErrorBoundary fallback={<p>Page failed</p>}><Teams /></ErrorBoundary>, container);
     await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("Directory offline"));
@@ -430,8 +435,23 @@ describe("team organization", () => {
     expect(dialog()).not.toBeNull();
   });
 
+  it("keeps the page while the members dialog loads, and blocks edits until the roster is there", async () => {
+    dispose();
+    dispose = render(() => <Suspense fallback="page gone"><Teams /></Suspense>, container);
+    const members = Promise.withResolvers<unknown>();
+    mocks.fetchTeamMembers.mockReturnValue(members.promise);
+    await openMembers("Research");
+    expect(container.textContent).not.toContain("page gone");
+    expect(dialog().textContent).toContain("Loading members…");
+    expect(dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(true);
+    members.reject(new Error("offline"));
+    await vi.waitFor(() => expect(dialog().textContent).toContain("Couldn’t load the members."));
+    expect(button(dialog(), "Save")!.disabled).toBe(true);
+  });
+
   it("shows the read-only note and locks the controls for a viewer outside the team", async () => {
     dispose();
+    clearCached();
     mocks.fetchTeams.mockResolvedValue([{ ...team, canManage: false }]);
     mocks.useSession.mockReturnValue(() => ({ data: { user: { role: "admin" } } }));
     dispose = render(() => <Teams />, container);
@@ -475,6 +495,7 @@ describe("team organization", () => {
 
   it("hides the No team directory from regular users", async () => {
     dispose();
+    clearCached();
     mocks.fetchTeamlessUsers.mockClear();
     mocks.useSession.mockReturnValue(() => ({ data: { user: { role: "user" } } }));
     dispose = render(() => <Teams />, container);
@@ -761,6 +782,7 @@ describe("team dialog forms", () => {
 
   it("shows the read-only members dialog without search or save", async () => {
     dispose?.();
+    clearCached();
     container.replaceChildren();
     mocks.fetchTeams.mockResolvedValue([{ ...team, canManage: false }]);
     mocks.useSession.mockReturnValue(() => ({ data: { user: { role: "admin" } } }));

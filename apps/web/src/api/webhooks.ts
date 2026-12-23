@@ -65,7 +65,7 @@ async function request<T>(
     const res = await apiFetch(path, { ...init, signal: controller.signal });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; field?: WebhookField };
-      throw new WebhookRequestError(data.error || failure, data.field);
+      throw Object.assign(new WebhookRequestError(data.error || failure, data.field), { status: res.status });
     }
     return await res.json();
   } catch (cause) {

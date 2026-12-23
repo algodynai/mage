@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it } from "vitest";
-import { renderMarkdown } from "./markdown";
+import DOMPurify from "dompurify";
+import { describe, expect, it, vi } from "vitest";
+import { renderMarkdown, renderMarkdownBlocks, renderMarkdownCached } from "./markdown";
 
 describe("renderMarkdown", () => {
   it("renders links with stripped or empty destinations as plain text", () => {
@@ -174,5 +175,27 @@ describe("renderMarkdown", () => {
 
     expect(container.querySelector("script")).toBeNull();
     expect(container.textContent).toContain('<script>alert("xss")</script>');
+  });
+});
+
+describe("rendered markdown cache", () => {
+  it("parses the same text and options once", () => {
+    const sanitize = vi.spyOn(DOMPurify, "sanitize");
+    const text = "Cached **once** " + Date.now();
+    const first = renderMarkdownCached(text, { copyCode: true });
+    expect(renderMarkdownCached(text, { copyCode: true })).toBe(first);
+    expect(sanitize).toHaveBeenCalledTimes(1);
+    expect(first).toBe(renderMarkdown(text, { copyCode: true }));
+    renderMarkdownCached(text, { filesAsText: true });
+    expect(sanitize).toHaveBeenCalledTimes(3);
+    sanitize.mockRestore();
+  });
+
+  it("does not sanitize when no block changed", () => {
+    const blocks = renderMarkdownBlocks("One\n\nTwo");
+    const sanitize = vi.spyOn(DOMPurify, "sanitize");
+    expect(renderMarkdownBlocks("One\n\nTwo\n", undefined, blocks).map(({ html }) => html)).toEqual(blocks.map(({ html }) => html));
+    expect(sanitize).not.toHaveBeenCalled();
+    sanitize.mockRestore();
   });
 });

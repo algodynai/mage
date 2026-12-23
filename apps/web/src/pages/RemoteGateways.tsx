@@ -1,7 +1,6 @@
-import { For, Match, Show, Switch, createEffect, createResource, createSignal, createUniqueId, onCleanup } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createSignal, createUniqueId, onCleanup } from "solid-js";
 import {
   disconnectLink,
-  fetchLinkRows,
   openConsentPage,
   type LinkConnectionState,
   type LinkKeyState,
@@ -17,7 +16,9 @@ import { Modal } from "../components/ui/Modal";
 import { Notice } from "../components/ui/Notice";
 import { Skeleton } from "../components/ui/Skeleton";
 import { StatusWord } from "../components/ui/StatusWord";
+import { createCachedRead } from "../lib/cached-read";
 import { capabilities } from "../lib/capabilities";
+import { linkedGatewaysQuery } from "../lib/page-reads";
 import { createGatewayLinkFlow, hostOf, relayLinkErrorText } from "../lib/gateway-link-flow";
 import { formatShortDate } from "../lib/short-date";
 import "./RemoteGateways.css";
@@ -73,9 +74,10 @@ const keyMeta = (row: LinkRow) => {
 /** The saved remote gateways of this computer, and the dialog to link, link again, and disconnect. */
 export function RemoteGateways() {
   // One metadata read at a time: the first page read and a later refetch share the read that is pending.
+  const { key, read } = linkedGatewaysQuery();
   let metadataRead: Promise<LinkRow[]> | undefined;
-  const readMetadata = () => (metadataRead ??= fetchLinkRows().finally(() => { metadataRead = undefined; }));
-  const [rows, { refetch }] = createResource(() => true, readMetadata);
+  const readMetadata = () => (metadataRead ??= read().finally(() => { metadataRead = undefined; }));
+  const rows = createCachedRead(() => ({ key, read: readMetadata }));
   const [dialogOpen, setDialogOpen] = createSignal(false);
   const [dialogMode, setDialogMode] = createSignal<"form" | "waiting">("form");
   const [cancelling, setCancelling] = createSignal(false);
@@ -106,8 +108,8 @@ export function RemoteGateways() {
   const readRows = (): Promise<void> => {
     if (unmounted) return Promise.resolve();
     pendingRead ??= (async () => {
-      try { await refetch(); } catch { /* The error state of the resource tells the result. */ }
-      finally { pendingRead = undefined; }
+      await rows.refetch();
+      pendingRead = undefined;
     })();
     return pendingRead;
   };
@@ -128,7 +130,7 @@ export function RemoteGateways() {
         await readRows();
         if (unmounted || cycle !== refreshCycle) return;
         tries += 1;
-        const list = rows.error ? undefined : rows.latest;
+        const list = rows.error() ? undefined : rows.data();
         if ((list && settled(list)) || tries >= REFRESH_TRIES) {
           setWatching([]);
           return;
@@ -141,7 +143,7 @@ export function RemoteGateways() {
   // On page load, a row that is `connecting` starts a cycle.
   let loadChecked = false;
   createEffect(() => {
-    const list = rows.error ? undefined : rows.latest;
+    const list = rows.loading() || rows.error() ? undefined : rows.data();
     if (!list || loadChecked) return;
     loadChecked = true;
     startRefresh(list.filter((row) => row.connection === "connecting").map((row) => row.name));
@@ -192,9 +194,10 @@ export function RemoteGateways() {
       await disconnectLink(row.name, localOnly);
       setFailedDisconnect(undefined);
       setNotice(localOnly ? `Removed ${row.name} from this computer. The remote key stays valid until it is revoked or it expires.` : `Disconnected ${row.name}.`);
+      rows.mutate((list) => list?.filter((item) => item.name !== row.name));
       // A pending snapshot can predate this disconnect, even if it arrives later.
       if (metadataRead) await metadataRead.catch(() => undefined);
-      if (!unmounted) await refetch();
+      if (!unmounted) await rows.refetch();
     } catch (cause) {
       setError(relayLinkErrorText(cause));
       if (row.kind === "browser" && !localOnly) setFailedDisconnect(row.name);
@@ -240,14 +243,14 @@ export function RemoteGateways() {
       <Show when={!dialogOpen() && flow.error()}>{(text) => <Notice>{text()}</Notice>}</Show>
       <Show when={error()}>{(text) => <Notice>{text()}</Notice>}</Show>
 
+      <Show when={rows.error() && (rows.data() || !rows.loading())}>
+        <Notice onAction={() => void readRows()}>{relayLinkErrorText(rows.error())}</Notice>
+      </Show>
       <Switch>
-        <Match when={rows.loading}>
+        <Match when={rows.loading() && !rows.data()}>
           <Skeleton rows={1} label="Loading linked gateways" />
         </Match>
-        <Match when={rows.error}>
-          <Notice onAction={() => void readRows()}>{relayLinkErrorText(rows.error)}</Notice>
-        </Match>
-        <Match when={rows()}>
+        <Match when={rows.data()}>
           {(list) => (
             <Show when={list().length > 0} fallback={
               <EmptyState icon="server" title="No linked gateway"

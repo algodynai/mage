@@ -79,4 +79,7 @@ export function durableModeSettled(): boolean {
   return Boolean(owner && (mode()?.owner === owner || settledOwner() === owner));
 }
 
+/** The first read of the setting is on its way. It always ends, well or badly. */
+export const durableModePending = () => Boolean(account()) && !durableModeSettled();
+
 export { durableModeVersion };

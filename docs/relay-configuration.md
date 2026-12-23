@@ -635,6 +635,7 @@ Every error body is local JSON `{error, ...}`, with no remote HTML, bearer, edit
 | 404 with the embed marker | `404 not_found`, or `404 canvas_disabled` |
 | 404 without the marker | The gateway reads remote `/api/capabilities` and checks `dashboardEmbed`. It needs `version`, `assetVersion`, `policyVersion` (numbers and text as in the marker) and a boolean `enabled`. No `dashboardEmbed` gives `409 remote_update_required` (`reason: missing_capability`). An unsupported `version`, `assetVersion`, or `policyVersion` gives `409 remote_update_required` with `reason` `embed_version`, `asset_version`, or `policy_version`. A field of the wrong type gives `502 invalid_remote_response`. `enabled: false` gives `404 canvas_disabled`. Otherwise `404 not_found`. |
 | 200 without the marker, or an unsupported version | `409 remote_update_required` with `reason` `missing_embed_marker`, `embed_version`, `asset_version`, or `policy_version` |
+| A redirect to the confirmed address of a moved gateway | The answer of that address |
 | Other redirect, other status, bad metadata, metadata for another ID, wrong content type | `502 invalid_remote_response` |
 | Page over 5 MiB after decompression | `502 remote_response_too_large` |
 | No answer, or a stalled body, for 30 seconds | `504 remote_timeout` with `Retry-After: 5` |
@@ -643,9 +644,23 @@ Every error body is local JSON `{error, ...}`, with no remote HTML, bearer, edit
 | Client disconnect | The remote call aborts, the slot is free, status 499 with no body |
 
 The gateway calls only `GET <linked url>/d/<id>/embed` with `Authorization: Bearer <linked bearer>`, `Accept: text/html`, and `X-Yoplai-Embed-Theme: light|dark` when the body names a theme.
-It sends no cookie, `Origin`, `Referer`, forwarded header, or local identity header. It never follows a redirect.
+It sends no cookie, `Origin`, `Referer`, forwarded header, or local identity header. It follows no redirect, except to the confirmed address of a moved gateway.
 Each prepare repeats the remote read checks. A snapshot is not an authorization cache. The gateway caches no capability state.
 The HTML body is the exact byte sequence that the gateway counted. The gateway does not decode it as text, so invalid UTF-8 cannot grow past the limit.
+
+### Moved gateways
+
+After a rename, a proxy can keep `/api` and `/ws` on the old host name and redirect only the pages. The link still works, but every `/d/` read gets a redirect.
+The gateway sends the bearer to the new address only when all of these are true:
+
+- The status is 301 or 308.
+- The target is another origin with the exact path and query of the request, and no credentials or fragment.
+- The target uses HTTPS. HTTP is allowed only when the linked URL also uses HTTP.
+- The linked gateway names the same address in a `link` field of `GET <linked url>/api/dashboards`, read with the linked bearer.
+
+A redirect alone never moves the bearer, so an open redirect on the remote cannot collect it. A second move is refused.
+The gateway keeps the confirmed address in memory for ten minutes, by link fingerprint, and drops it when a read there fails. The snapshot keeps the address, and its edit and add routes use it.
+The stored link does not change. Extension views do not follow a move.
 
 ### Shell and frame responses
 
@@ -694,7 +709,7 @@ Other proxy errors keep their request URL.
 ### Edit and add
 
 `POST /api/relay/dashboard-views/:handle/edit` and `.../add` need a delivered snapshot (`409 dashboard_view_not_delivered` before), `Origin: null`, `Content-Type: text/plain`, and a JSON body of at most 256 KiB
-with a string `token`. The path holds no dashboard ID. The gateway forwards the exact bytes to `POST <linked url>/d/<snapshot dashboard>/edit|add` with no bearer, cookie, or browser header.
+with a string `token`. The path holds no dashboard ID. The gateway forwards the exact bytes to `POST <page address>/d/<snapshot dashboard>/edit|add` with no bearer, cookie, or browser header.
 The remote checks the signed edit token, the current access, and the declared fields and rows. Guarded reader edits still work. Only writers can add.
 The gateway returns the remote JSON object with status 200, 400, 401, 403, 404, or 503. It returns `502 invalid_remote_response` for a redirect,
 another status, HTML, or a JSON value that is not an object with a boolean `ok`. It returns `502 remote_response_too_large` for an answer over 256 KiB.

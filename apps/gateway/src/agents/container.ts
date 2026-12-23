@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { getAgentDataDir, readEnv, resolveHomeDir, sanitizePathSegment } from "@mage/shared";
 import type {
   AgentConfig,
@@ -662,12 +663,22 @@ function scriptHomeLabel(homeDir: string): string {
   return homeLabel(SCRIPT_HOME_LABEL, resolveHostPath(homeDir));
 }
 
+const scriptContainerQuery = (homeDir: string) => ["ps", "-a", "-q", "--filter", `label=${scriptHomeLabel(homeDir)}`];
+
 /** Reap script containers left created or stopped by a previous gateway process. */
 export function cleanupOrphanScriptContainers(homeDir = resolveHomeDir()): void {
-  const ids = execFileSync("docker", ["ps", "-a", "-q", "--filter", `label=${scriptHomeLabel(homeDir)}`], {
+  const ids = execFileSync("docker", scriptContainerQuery(homeDir), {
     encoding: "utf8", timeout: 5000,
   }).trim().split("\n").filter(Boolean);
   if (ids.length) execFileSync("docker", ["rm", "-f", ...ids], { stdio: "ignore", timeout: 5000 });
+}
+
+/** The same cleanup for a gateway with no sandbox agent: a slow or stuck Docker must not hold up its start. */
+export async function cleanupOrphanScriptContainersInBackground(homeDir = resolveHomeDir()): Promise<void> {
+  const docker = promisify(execFile);
+  const { stdout } = await docker("docker", scriptContainerQuery(homeDir), { encoding: "utf8", timeout: 5000 });
+  const ids = stdout.trim().split("\n").filter(Boolean);
+  if (ids.length) await docker("docker", ["rm", "-f", ...ids], { timeout: 5000 });
 }
 
 /**

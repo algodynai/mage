@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
+vi.mock("node:child_process", () => ({ execFile: vi.fn(), execFileSync: vi.fn() }));
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   AgentConfigSchema,
   GlobalSandboxConfigSchema,
@@ -16,6 +16,7 @@ import {
   buildVolumeMounts,
   cleanupOrphanContainers,
   cleanupOrphanIpcNamespaces,
+  cleanupOrphanScriptContainersInBackground,
   ensureAgentImage,
   filterSecretEnvVars,
   getAgentImageHash,
@@ -924,4 +925,19 @@ describe("cleanupOrphanContainers", () => {
     expect(docker.removed).toEqual(["a1", "a2", "b1"]);
     expect(docker.queries.flat()).not.toContain("name=mage-agent-");
   });
+});
+
+it("removes the script containers of a previous gateway without a synchronous Docker call", async () => {
+  const calls: string[][] = [];
+  vi.mocked(execFileSync).mockClear();
+  vi.mocked(execFile).mockImplementation(((_file: string, args: string[], options: { timeout: number }, done: (error: null, result: { stdout: string }) => void) => {
+    expect(options.timeout).toBe(5000);
+    calls.push(args);
+    done(null, { stdout: args[0] === "ps" ? "s1\ns2\n" : "" });
+  }) as never);
+
+  await cleanupOrphanScriptContainersInBackground(tmpDir());
+
+  expect(calls).toEqual([["ps", "-a", "-q", "--filter", expect.stringMatching(/^label=/)], ["rm", "-f", "s1", "s2"]]);
+  expect(execFileSync).not.toHaveBeenCalled();
 });

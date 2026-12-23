@@ -1,4 +1,4 @@
-import { Navigate, Router, Route, useIsRouting, useLocation, type RouteSectionProps } from "@solidjs/router";
+import { Navigate, Router, Route, useIsRouting, useLocation, usePreloadRoute, type RouteSectionProps } from "@solidjs/router";
 import {
   ErrorBoundary,
   Show,
@@ -13,10 +13,13 @@ import {
   createResource,
   onCleanup,
   onMount,
+  untrack,
+  type Component,
   type JSX,
 } from "solid-js";
-import { fetchAgents } from "./api";
 import { PageNavigationContext } from "./api/core";
+import { getDurableMode } from "./api/durable-mode";
+import { prefetchChat } from "./lib/chat-prefetch";
 import { SettingsFrame } from "./components/SettingsFrame";
 import { adminGatewayFromSearch } from "./lib/settings-nav";
 import { useSectionGateways } from "./lib/section-gateway";
@@ -72,7 +75,11 @@ import {
   getExtensionHome,
   renderExtensionRoutes,
 } from "./lib/web-route-registry";
+import { knownAgents, loadAgents } from "./lib/agent-list";
 import { documentTitle } from "./lib/document-title";
+import {
+  preloadAgents, preloadArchive, preloadDashboards, preloadProject, preloadRoom, preloadSettings, preloadSkills,
+} from "./lib/page-preloads";
 import { stripBase } from "./lib/path";
 import { sectionHome } from "./lib/sections";
 import { hasStaffRole } from "./lib/roles";
@@ -115,7 +122,8 @@ function Layout(props: { children?: JSX.Element }) {
       (!capabilities.multiUser || Boolean(capabilities.user))
         ? chatAgentId()
         : null,
-    () => fetchAgents()
+    // The sidebar keeps the list current. Only an agent that is not in it yet needs a new read.
+    (id) => loadAgents(knownAgents()?.some((agent) => agent.id === id) ? 60_000 : 0)
   );
   const chatAgentName = createMemo(
     () => chatAgents()?.find((agent) => agent.id === chatAgentId())?.name
@@ -123,6 +131,18 @@ function Layout(props: { children?: JSX.Element }) {
   // The gateway of the chat agent comes from the resolved agent list, never from its ID suffix.
   const chatGateway = createMemo(() => chatAgents()?.find((agent) => agent.id === chatAgentId())?.gateway);
   useScheduleAlerts(() => !isLoginPage(), chatAgentId, chatGateway);
+
+  // The first page can be a chat. Read what it needs while the page is still on its way.
+  let opened = false;
+  createEffect(() => {
+    if (opened || !capabilitiesReady() || (capabilities.multiUser && !capabilities.user)) return;
+    opened = true;
+    const agentId = untrack(chatAgentId);
+    const query = new URLSearchParams(untrack(() => location.search));
+    if (!agentId || query.has("session") || query.has("run")) return;
+    void getDurableMode().catch(() => undefined);
+    prefetchChat(agentId, query.get("thread") || undefined);
+  });
 
   onMount(() => {
     void loadCapabilities().catch(() => undefined);
@@ -133,6 +153,22 @@ function Layout(props: { children?: JSX.Element }) {
     };
     window.addEventListener(releaseCatalogChanged, refreshCapabilities);
     onCleanup(() => window.removeEventListener(releaseCatalogChanged, refreshCapabilities));
+  });
+
+  // The router preloads a link under the mouse. Its focus and touch handlers do nothing: they expect a mouse button.
+  const preloadRoute = usePreloadRoute();
+  onMount(() => {
+    const preload = (event: Event) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (link && !link.target && link.origin === window.location.origin) preloadRoute(new URL(link.href), { preloadData: true });
+    };
+    const options = { passive: true };
+    document.addEventListener("focusin", preload, options);
+    document.addEventListener("touchstart", preload, options);
+    onCleanup(() => {
+      document.removeEventListener("focusin", preload);
+      document.removeEventListener("touchstart", preload);
+    });
   });
 
   createEffect(() => {
@@ -196,10 +232,10 @@ function Layout(props: { children?: JSX.Element }) {
         .desktop-window .setup-gate-error {
           padding: var(--desktop-titlebar-height) 24px 24px;
         }
-        /* Electron reads only a literal app-region value, not var(). */
-        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window *,
-        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window::before,
-        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window *::before {
+        /* Electron reads only a literal app-region value, not var().
+           Name each drag region: with a universal selector here, every DOM insertion restyles the whole app. */
+        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window :is(.shell-toolbar, .ui-access__brand),
+        body:is(.driver-active, :has([role="dialog"], [role="alertdialog"], dialog[open], .chat-side-panel-overlay, .session-menu)) .desktop-window::before {
           -webkit-app-region: no-drag !important;
         }
         .desktop-window:not(.desktop-wizard, :has(.left-nav-shell))::before {
@@ -291,6 +327,15 @@ function AppFrame(props: RouteSectionProps) {
   );
 }
 
+type PageComponent = Component & { preload?: () => unknown };
+
+/** A settings route behind its guard. The router preloads the chunk of a route component only when it sees `preload` on it. */
+function settingsPage(Guard: Component<{ page: string; component: Component }>, page: string, component: PageComponent) {
+  return Object.assign(() => <Guard page={page} component={component} />, { preload: () => component.preload?.() });
+}
+
+const AdminQuotaRoute: PageComponent = Object.assign(() => <QuotaPage local={LazyAdminQuotaPage} />, { preload: () => LazyAdminQuotaPage.preload() });
+
 function PageNotFound() {
   return (
     <EmptyState variant="page" icon="map-pin-off" title="Page not found"
@@ -344,11 +389,11 @@ export default function App() {
       <Route path="/gateway-link" component={() => <GuardedRoute><GatewayLink /></GuardedRoute>} />
       <Route path="/" component={AppFrame}>
         <Route path="/" component={HomeRoute} />
-        <Route path="/agents" component={AgentsRoute} />
-        <Route path="/dashboards" component={Dashboards} />
+        <Route path="/agents" component={AgentsRoute} preload={preloadAgents} />
+        <Route path="/dashboards" component={Dashboards} preload={preloadDashboards} />
         <Route path="/artifacts" component={Artifacts} />
-        <Route path={["/dashboards/:id", "/remote-dashboards/:gateway/:id"]} component={Dashboard} />
-        <Route path={["/skills", "/skills/:id"]} component={Skills} />
+        <Route path={["/dashboards/:id", "/remote-dashboards/:gateway/:id"]} component={Dashboard} preload={preloadDashboards} />
+        <Route path={["/skills", "/skills/:id"]} component={Skills} preload={preloadSkills} />
         <Route path="/teams" component={TeamsRoute} />
         <Route path="/agents/new" component={NewAgent} />
         <Route path="/agents/:agentId/edit" component={EditAgentRedirect} />
@@ -360,34 +405,34 @@ export default function App() {
           path={["/agents/:agentId/extensions/:extensionId", "/agents/:agentId/extensions/:extensionId/config"]}
           component={() => <ExtensionDetails />}
         />
-        <Route path={["/rooms/:roomId", "/rooms/:gateway/:roomId"]} component={RoomRoute} />
-        <Route path="/p/:id" component={ChatProject} />
+        <Route path={["/rooms/:roomId", "/rooms/:gateway/:roomId"]} component={RoomRoute} preload={preloadRoom} />
+        <Route path="/p/:id" component={ChatProject} preload={preloadProject} />
         <Route path={["/board", "/board/*rest", "/projects", "/projects/*rest", "/slices/*rest"]} component={RemovedFeature} />
         <Route path="/shared/:token" component={SharedChat} />
         <Route path="/chat/:agentId/:view?" component={ChatView} />
         {renderExtensionRoutes()}
-        <Route path="/archive" component={SessionArchive} />
+        <Route path="/archive" component={SessionArchive} preload={preloadArchive} />
         <Route path="/settings" component={SettingsFrame}>
           <Route path="/" component={SettingsIndexRoute} />
-          <Route path="/general" component={AccountSettings} />
+          <Route path="/general" component={AccountSettings} preload={preloadSettings("general")} />
           <Route path="/teams" component={AccountTeams} />
           <Route path="/pairings" component={AccountConnections} />
-          <Route path="/linked-gateways" component={RemoteGateways} />
-          <Route path="/linked-devices" component={GatewayLinks} />
-          <Route path="/local-clis" component={() => <ConfigurationRoute page="local-clis" component={LocalClis} />} />
-          <Route path="/extensions/:tab?" component={() => <ConfigurationRoute page="extensions" component={LazyAdminExtensionsPage} />} />
-          <Route path="/mcp-servers/:tab?" component={() => <ConfigurationRoute page="mcp-servers" component={LazyAdminMcpServersPage} />} />
-          <Route path="/skills" component={() => <ConfigurationRoute page="skills" component={LazyLocalSkillsPage} />} />
-          <Route path="/subagents" component={() => <ConfigurationRoute page="subagents" component={LazySubagentsPage} />} />
-          <Route path="/quota" component={() => <ConfigurationRoute page="quota" component={LazyAdminQuotaPage} />} />
-          <Route path="/admin/users" component={() => <AdministrationRoute page="users" component={LazyAdminUsersPage} />} />
-          <Route path="/admin/teams" component={() => <AdministrationRoute page="teams" component={LazyAdminTeamsPage} />} />
-          <Route path="/admin/agent-management" component={() => <AdministrationRoute page="agent-management" component={LazyAgentManagementPage} />} />
-          <Route path="/admin/server-clis" component={() => <AdministrationRoute page="server-clis" component={ServerClisPage} />} />
-          <Route path="/admin/extensions/:tab?" component={() => <AdministrationRoute page="extensions" component={LazyAdminExtensionsPage} />} />
-          <Route path="/admin/mcp-servers/:tab?" component={() => <AdministrationRoute page="mcp-servers" component={LazyAdminMcpServersPage} />} />
-          <Route path="/admin/skills" component={() => <AdministrationRoute page="skills" component={LazyAdminSkillsPage} />} />
-          <Route path="/admin/quota" component={() => <AdministrationRoute page="quota" component={() => <QuotaPage local={LazyAdminQuotaPage} />} />} />
+          <Route path="/linked-gateways" component={RemoteGateways} preload={preloadSettings("linked-gateways")} />
+          <Route path="/linked-devices" component={GatewayLinks} preload={preloadSettings("linked-devices")} />
+          <Route path="/local-clis" component={settingsPage(ConfigurationRoute, "local-clis", LocalClis)} preload={preloadSettings("local-clis")} />
+          <Route path="/extensions/:tab?" component={settingsPage(ConfigurationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
+          <Route path="/mcp-servers/:tab?" component={settingsPage(ConfigurationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />
+          <Route path="/skills" component={settingsPage(ConfigurationRoute, "skills", LazyLocalSkillsPage)} preload={preloadSettings("skills")} />
+          <Route path="/subagents" component={settingsPage(ConfigurationRoute, "subagents", LazySubagentsPage)} preload={preloadSettings("subagents")} />
+          <Route path="/quota" component={settingsPage(ConfigurationRoute, "quota", LazyAdminQuotaPage)} preload={preloadSettings("quota")} />
+          <Route path="/admin/users" component={settingsPage(AdministrationRoute, "users", LazyAdminUsersPage)} preload={preloadSettings("users")} />
+          <Route path="/admin/teams" component={settingsPage(AdministrationRoute, "teams", LazyAdminTeamsPage)} preload={preloadSettings("teams")} />
+          <Route path="/admin/agent-management" component={settingsPage(AdministrationRoute, "agent-management", LazyAgentManagementPage)} preload={preloadSettings("agent-management")} />
+          <Route path="/admin/server-clis" component={settingsPage(AdministrationRoute, "server-clis", ServerClisPage)} preload={preloadSettings("server-clis")} />
+          <Route path="/admin/extensions/:tab?" component={settingsPage(AdministrationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
+          <Route path="/admin/mcp-servers/:tab?" component={settingsPage(AdministrationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />
+          <Route path="/admin/skills" component={settingsPage(AdministrationRoute, "skills", LazyAdminSkillsPage)} preload={preloadSettings("skills")} />
+          <Route path="/admin/quota" component={settingsPage(AdministrationRoute, "quota", AdminQuotaRoute)} preload={preloadSettings("quota")} />
         </Route>
         {/* Old settings URLs keep working. */}
         <Route path="/admin" component={() => <Navigate href="/settings" />} />

@@ -27,4 +27,18 @@ describe("waitForReady", () => {
       waitForReady(["a"], { timeoutMs: 1000, intervalMs: 5, probe: async () => false, shouldAbort: () => true })
     ).rejects.toThrow(/aborted/);
   });
+
+  it("notices a ready URL within 50 ms by default", async () => {
+    const started = Date.now();
+    let readyAt = 0;
+    await waitForReady(["a"], {
+      timeoutMs: 1000,
+      probe: async () => {
+        if (Date.now() - started < 60) return false;
+        readyAt ||= started + 60;
+        return true;
+      },
+    });
+    expect(Date.now() - readyAt).toBeLessThan(50);
+  });
 });

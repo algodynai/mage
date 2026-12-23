@@ -3,11 +3,9 @@ import { existsSync } from "node:fs";
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readEnv } from "@mage/shared";
-import mammoth from "mammoth";
-import { PDFParse, PasswordException } from "pdf-parse";
-import XLSX from "xlsx";
 import { isRawTextMimeType } from "./text-types.js";
 
+// The PDF, Word and Excel parsers take about 165 ms to load, so each one loads on first use and not at gateway start.
 const SPREADSHEET_MIME_TYPES = new Set([
   "application/vnd.ms-excel",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -61,12 +59,13 @@ export async function extractTextDetails(
     mimeType ===
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
+    const { default: mammoth } = await import("mammoth");
     const result = await mammoth.extractRawText({ path: filePath });
     return { text: result.value };
   }
 
   if (SPREADSHEET_MIME_TYPES.has(mimeType)) {
-    return { text: extractSpreadsheetText(filePath) };
+    return { text: await extractSpreadsheetText(filePath) };
   }
 
   return { text: null };
@@ -79,6 +78,8 @@ export async function extractPdfBuffer(buffer: Buffer, signal?: AbortSignal): Pr
 export async function extractPdfBufferDetails(buffer: Buffer, signal?: AbortSignal): Promise<{ text: string; note?: string }> {
   signal?.throwIfAborted();
   if (buffer.length > MAX_PDF_BYTES) throw new ExtractionError("File too large for text extraction (max 25 MB)");
+  const { PDFParse, PasswordException } = await import("pdf-parse");
+  signal?.throwIfAborted();
   const parser = new PDFParse({ data: new Uint8Array(buffer) });
 
   try {
@@ -260,7 +261,8 @@ function acquireOcrSlot(bytes: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function extractSpreadsheetText(filePath: string): string {
+async function extractSpreadsheetText(filePath: string): Promise<string> {
+  const { default: XLSX } = await import("xlsx");
   const workbook = XLSX.readFile(filePath);
 
   return workbook.SheetNames.map((sheetName) => {

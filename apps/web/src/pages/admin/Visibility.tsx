@@ -1,14 +1,16 @@
-import { For, Show, batch, createComputed, createMemo, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { createStore } from "solid-js/store";
 import { releaseCatalogChanged } from "../../api/release-catalog";
+import { dropCached } from "../../api/cache";
 import { gatewayKey, type GatewayName } from "../../api/gateway";
-import { fetchAdminTopExtensions, saveTopExtensions, type AdminTopExtensions, type TopExtensions } from "../../api/top-extensions";
+import { saveTopExtensions, type AdminTopExtensions, type TopExtensions } from "../../api/top-extensions";
 import { ListGroupLabel, ListRow, ListRows } from "../../components/settings";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl, type SegmentedOption } from "../../components/ui/SegmentedControl";
 import { Skeleton } from "../../components/ui/Skeleton";
-import { createResourceKey } from "../../lib/resource-key";
+import { createCachedRead } from "../../lib/cached-read";
+import { visibilityQuery } from "../../lib/page-reads";
 
 export type VisibilityKind = "extensions" | "mcp";
 type VisibilityOption = "Standard" | "Featured" | "Hidden";
@@ -36,19 +38,13 @@ function useVisibility(scope: Scope) {
   };
   window.addEventListener(releaseCatalogChanged, catalogChanged);
   onCleanup(() => window.removeEventListener(releaseCatalogChanged, catalogChanged));
-  const [loaded, { mutate, refetch }] = createResource(
-    createResourceKey(() => scope.allowed && !otherWrite() && (scope.enabled || ownsWrite())
-      ? { gateway: scope.gateway, revision: String(revision()) } : null),
-    async ({ gateway }) => ({ key: gatewayKey(gateway), data: await fetchAdminTopExtensions(gateway) })
-  );
-  const data = createMemo(() => {
-    if (loaded.error || !scope.enabled || loaded.state === "unresolved" || loaded.state === "pending") return undefined;
-    const value = loaded.latest;
-    return value?.key === gatewayKey(scope.gateway) ? value.data : undefined;
-  });
+  const loaded = createCachedRead(() => scope.allowed && !otherWrite() && (scope.enabled || ownsWrite()) && visibilityQuery(scope.gateway));
+  createEffect(on(revision, () => void loaded.refetch(), { defer: true }));
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [unknown, setUnknown] = createSignal(false);
+  // After an uncertain write the shown flags can be wrong, so they go away until a read works.
+  const data = () => scope.enabled && !unknown() ? loaded.data() : undefined;
   let visit = 0;
   createComputed(() => {
     void scope.visitKey;
@@ -60,20 +56,20 @@ function useVisibility(scope: Scope) {
     setUnknown(false);
   });
   onCleanup(() => { visit++; });
-  const loading = () => otherWrite() || loaded.loading;
-  const disabled = () => pending() || unknown() || loading() || !scope.enabled;
+  const loading = () => otherWrite() || loaded.loading();
+  const disabled = () => unknown() || otherWrite() || !scope.enabled;
   const kind = () => scope.kind;
   const selected = (value: string): VisibilityOption =>
     data()?.system[kind()].includes(value) ? "Hidden" : data()?.[kind()].includes(value) ? "Featured" : "Standard";
 
   async function settleRead(live: () => boolean) {
-    try { await refetch(); } catch { /* The resource exposes the read failure. */ }
-    if (live()) setUnknown(Boolean(loaded.error));
+    await loaded.refetch();
+    if (live()) setUnknown(Boolean(loaded.error()));
   }
 
   async function save(value: string, option: VisibilityOption) {
     const current = data();
-    if (!current || disabled() || selected(value) === option) return;
+    if (!current || pending() || disabled() || selected(value) === option) return;
     const host = scope.gateway;
     const mine = visit;
     const live = () => visit === mine;
@@ -93,13 +89,16 @@ function useVisibility(scope: Scope) {
       setActiveWrite(key, lock);
       setPending(true);
       setError(undefined);
+      loaded.mutate(() => ({ ...current, ...next }));
     });
     try {
       const saved = await saveTopExtensions(next, host);
-      if (live()) mutate({ key: gatewayKey(host), data: { ...current, ...saved } });
+      if (live()) loaded.mutate(() => ({ ...current, ...saved }));
     } catch (cause) {
       // A write can commit before its reply fails. Read this visit's gateway before unlocking.
-      if (live()) {
+      if (!live()) dropCached(visibilityQuery(host).key);
+      else {
+        loaded.mutate(() => current);
         setError(cause instanceof Error ? cause.message : "Save failed.");
         if (scope.allowed) await settleRead(live);
       }
@@ -125,6 +124,8 @@ function useVisibility(scope: Scope) {
   return { loaded, loading, data, error, unknown, pending, disabled, selected, save, retryRead };
 }
 
+const failureText = (cause: unknown) => cause instanceof Error ? cause.message : "Failed to load.";
+
 function mcpSource(server: AdminTopExtensions["candidates"]["mcp"][number]) {
   const source = server.source;
   if (!source) return;
@@ -139,7 +140,7 @@ export function Visibility(props: Scope) {
   const control = (key: string, name: string) => (
     <SegmentedControl label={`Visibility of ${name}`} options={visibilityOptions}
       value={view.selected(key)} onChange={(option) => void view.save(key, option)}
-      disabled={view.disabled()} stretch />
+      disabled={view.disabled()} held={view.pending()} stretch />
   );
   const extensionGroup = (title: string, builtIn: boolean) => {
     const rows = createMemo(() => extensions().filter((entry) => (entry.builtIn !== false) === builtIn));
@@ -167,8 +168,8 @@ export function Visibility(props: Scope) {
           Couldn’t read the flags after the error. The change may have gone through. Read them again before you change anything.
         </Notice>
       </Show>
-      <Show when={view.loaded.error}>
-        {(error) => <Notice>{error() instanceof Error ? error().message : "Failed to load."}</Notice>}
+      <Show when={view.loaded.error()}>
+        {(error) => <Notice>{failureText(error())}</Notice>}
       </Show>
       <Show when={view.data()} fallback={<Show when={view.loading()}><Skeleton rows={props.kind === "extensions" ? 4 : 3} /></Show>}>
         {(data) => (

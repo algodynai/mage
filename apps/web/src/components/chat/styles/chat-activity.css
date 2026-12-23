@@ -3,7 +3,6 @@
   min-width: 0;
   width: min(78ch, 100%);
   container-type: inline-size;
-  interpolate-size: allow-keywords;
   font: 400 14px/22px var(--font);
   color: var(--ink-muted);
 }
@@ -26,32 +25,42 @@
 .yp-activity__label { display: grid; min-width: 0; }
 .yp-activity__label > span {
   grid-area: 1 / 1;
-  transition: opacity 160ms ease-out, transform 180ms ease-out;
+  transition: opacity var(--dur-2) ease-out, transform var(--dur-2) ease-out;
 }
 
 @starting-style {
-  .yp-activity__label > span { opacity: 0; transform: translateX(6px); }
+  .yp-activity:not([data-settled]) .yp-activity__label > span { opacity: 0; transform: translateX(6px); }
 }
-.yp-activity__label > .is-out { opacity: 0; transform: translateX(-6px); transition-duration: 100ms; }
+.yp-activity__label > .is-out { opacity: 0; transform: translateX(-6px); transition-duration: var(--dur-1); }
 .yp-activity__label > .is-out::before { content: attr(data-label); }
 @starting-style {
-  .yp-activity__label > .is-out { opacity: 1; transform: none; }
+  .yp-activity:not([data-settled]) .yp-activity__label > .is-out { opacity: 1; transform: none; }
 }
 
 .yp-activity[data-state="run"] .yp-activity__label { color: var(--ink); }
 .yp-activity .yp-thinking__text {
-  background: linear-gradient(90deg, var(--ink) 40%, var(--ink-faint) 50%, var(--ink) 60%) 0 0 / 250% 100%;
-  background-clip: text;
-  color: transparent;
+  position: relative;
+  /* The band ends far past the text. It must not make the chat scroll sideways. */
+  overflow-x: clip;
+}
+/* A band of the ground colour passes over the text and dims it. Only its transform moves, so the
+   compositor runs the sweep; a moving text background would repaint for the whole turn. */
+.yp-activity .yp-thinking__text::after {
+  content: "";
+  position: absolute;
+  inset: 0 50% 0 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 44%, transparent), transparent);
+  transform: translateX(-100%);
+  pointer-events: none;
   animation: activity-sweep 1.8s linear infinite;
 }
-@keyframes activity-sweep { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes activity-sweep { to { transform: translateX(650%); } }
 
 .yp-activity__chev {
   flex: none;
   opacity: 0;
   color: var(--ink-faint);
-  transition: rotate 160ms ease-out, opacity 120ms ease-out;
+  transition: rotate var(--dur-2) ease-out;
 }
 .yp-activity summary:is(:hover, :focus-visible) > .yp-activity__chev,
 .yp-activity[open] > summary > .yp-activity__chev,
@@ -221,15 +230,12 @@
 
 @supports selector(::details-content) {
   .yp-activity::details-content, .yp-activity details::details-content {
-    block-size: 0;
     opacity: 0;
     transform: translateY(-4px);
     overflow: clip;
-    transition: block-size 220ms ease-out, opacity 160ms ease-out,
-      transform 180ms ease-out, content-visibility 220ms allow-discrete;
+    transition: opacity var(--dur-2) ease-out, transform var(--dur-2) ease-out;
   }
   .yp-activity[open]::details-content, .yp-activity details[open]::details-content {
-    block-size: auto;
     opacity: 1;
     transform: none;
   }
@@ -245,7 +251,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .yp-activity .yp-thinking__text { animation: none; color: var(--ink); background: none; }
+  .yp-activity .yp-thinking__text::after { display: none; }
   .yp-activity__pulse::after, .yp-activity .is-out { display: none; }
   .yp-activity *, .yp-activity::details-content, .yp-activity details::details-content { transition: none; }
 }

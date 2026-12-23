@@ -161,11 +161,10 @@ const CREDENTIAL_SCOPE_TABS_STYLES = `
   margin-bottom: -1px; padding: 10px 12px 11px 11px;
   border: 1px solid transparent; border-bottom: 0; border-radius: 11px 11px 0 0;
   background: transparent; color: var(--ink-muted); font: inherit; text-align: left; cursor: pointer;
-  transition: background-color .16s ease, color .16s ease, border-color .16s ease;
 }
 .cred-tab::before {
   content: ""; position: absolute; left: 12px; right: 12px; top: -1px; height: 2px; border-radius: 0 0 2px 2px;
-  background: var(--cred-accent); transform: scaleX(0); transition: transform .22s cubic-bezier(.2,.7,.2,1);
+  background: var(--cred-accent); transform: scaleX(0); transition: transform var(--dur-2) var(--ease);
 }
 .cred-tab:hover:not(:disabled):not([aria-selected="true"]) {
   color: var(--ink); background: color-mix(in srgb, var(--ink) 4%, transparent);
@@ -180,7 +179,6 @@ const CREDENTIAL_SCOPE_TABS_STYLES = `
   flex: 0 0 auto; width: 30px; height: 30px; padding: 6px; border-radius: 9px;
   fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round;
   background: color-mix(in srgb, var(--ink-muted) 10%, transparent);
-  transition: background-color .16s ease, color .16s ease;
 }
 .cred-tab[aria-selected="true"] .cred-tab-icon {
   color: var(--cred-accent); background: color-mix(in srgb, var(--cred-accent) 12%, transparent);
@@ -202,8 +200,5 @@ ${STATUS_PILL_STYLES}.cred-tab:disabled .cred-tab-status { opacity: .8; }
   .cred-tab-label { flex-wrap: wrap; white-space: normal; }
   .cred-tab-caption { white-space: normal; }
   .cred-tabs[data-active="personal"] .cred-tabs-panel { border-top-left-radius: var(--cred-radius); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cred-tab, .cred-tab::before, .cred-tab-icon { transition: none; }
 }
 `;

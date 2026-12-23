@@ -1,14 +1,15 @@
 import { createCanCreateAgent } from "../lib/can-create-agent";
 import { setupRepairHref } from "../desktop-setup/repair";
-import { createEffect, createMemo, createResource, createSignal, For, Match, Show, Switch, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, onCleanup } from "solid-js";
 import { RemoteAgentMark } from "../components/RemoteAgentMark";
 import { A, useNavigate } from "@solidjs/router";
-import { fetchAgents } from "../api";
 import type { Agent } from "../api/types";
 import { startNewChat } from "../api/chat";
 import { capabilities } from "../lib/capabilities";
 import { subscribeToRealtime } from "../api/realtime-client";
-import { fetchMainAgentPreference, saveMainAgentPreference } from "../api/main-agent";
+import { saveMainAgentPreference } from "../api/main-agent";
+import { createCachedRead } from "../lib/cached-read";
+import { agentsQuery, mainAgentQuery } from "../lib/page-reads";
 import { showToast } from "../lib/toast";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -23,31 +24,40 @@ import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import "./AgentCatalog.css";
 
 export function AgentCatalog() {
-  const [mainAgent, { mutate: setMainAgent }] = createResource(() => fetchMainAgentPreference().catch(() => null));
+  const mainAgent = createCachedRead(mainAgentQuery);
   const [savingMain, setSavingMain] = createSignal<string | null>(null);
   const navigate = useNavigate();
   const [pendingMain, setPendingMain] = createSignal<{ agentId: string; name: string } | null>(null);
   const [mainAgentError, setMainAgentError] = createSignal("");
   const canCreate = createCanCreateAgent();
-  const [agents, { refetch: refetchAgents }] = createResource(fetchAgents);
-  // Read the list only once it is there: reading a pending resource would swap the whole page for the shell's "Loading…" and hide the skeleton.
-  const loadedAgents = () => agents.state === "ready" || agents.state === "refreshing" ? agents() : undefined;
+  const agents = createCachedRead(agentsQuery);
+  // The main agent is the first row, so the first list waits a moment for that answer.
+  const [waited, setWaited] = createSignal(!!agents.data());
+  const waiting = setTimeout(() => setWaited(true), 400);
+  onCleanup(() => clearTimeout(waiting));
+  const loadedAgents = () => waited() || mainAgent.data() || mainAgent.error() ? agents.data() : undefined;
   createEffect(() => {
     if (typeof window === "undefined") return;
-    const unsubscribe = subscribeToRealtime({ interests: [{ type: "project" }], onEvent: (event) => { if (event.type === "agent_changed" && event.projectId === "membership") void refetchAgents(); } });
+    const unsubscribe = subscribeToRealtime({ interests: [{ type: "project" }], onEvent: (event) => { if (event.type === "agent_changed" && event.projectId === "membership") void agents.refetch(); } });
     onCleanup(unsubscribe);
   });
-  // Never read the preference while it loads (see loadedAgents). Rows show without a star until it arrives.
-  const preference = () => mainAgent.state === "ready" || mainAgent.state === "refreshing" ? mainAgent() : undefined;
-  const isMainCard = (agentId: string) => preference()?.accessible === true && preference()?.mainAgentId === agentId;
+  const isMainCard = (agentId: string) => mainAgent.data()?.accessible === true && mainAgent.data()?.mainAgentId === agentId;
+  // Set when the rows showed before the answer about the main agent. A row must not move under the pointer after that.
+  const [picked, setPicked] = createSignal(false);
+  const orderFixed = createMemo((fixed: boolean) => !picked() && (fixed || (!!loadedAgents() && !mainAgent.data())), false);
   // Main agent first; Array.sort is stable so the rest keep their order.
-  const sortedAgents = createMemo(() => [...(loadedAgents() ?? [])].sort((a, b) => Number(isMainCard(b.id)) - Number(isMainCard(a.id))));
+  const sortedAgents = createMemo(() => {
+    const list = loadedAgents() ?? [];
+    return orderFixed() ? list : [...list].sort((a, b) => Number(isMainCard(b.id)) - Number(isMainCard(a.id)));
+  });
   const makeMainAgent = async (agentId: string, name: string) => {
     if (savingMain()) return;
     setSavingMain(agentId);
     setMainAgentError("");
     try {
-      setMainAgent(await saveMainAgentPreference({ mainAgentId: agentId }));
+      const saved = await saveMainAgentPreference({ mainAgentId: agentId });
+      mainAgent.mutate(() => saved);
+      setPicked(true);
       showToast(`${name} is your main agent`, "success");
       setPendingMain(null);
     } catch (error) {
@@ -57,11 +67,10 @@ export function AgentCatalog() {
     }
   };
 
-  // Exactly one of: skeleton, error notice, empty variant, rows. An empty list waits for the create check so no wrong variant flashes.
+  // Exactly one of: skeleton, error notice, empty variant, rows. A failed refresh keeps the rows, with a notice above them. An empty list waits for the create check so no wrong variant flashes.
   const view = () => {
-    if (agents.error) return "error";
     const list = loadedAgents();
-    if (list === undefined) return "loading";
+    if (list === undefined) return agents.error() ? "error" : "loading";
     if (list.length > 0) return "rows";
     return canCreate() === undefined ? "loading" : "empty";
   };
@@ -88,12 +97,12 @@ export function AgentCatalog() {
         />
       )}</Show>
 
+      <Show when={agents.error()}>
+        <Notice onAction={() => void agents.refetch()}>Couldn’t load your agents.</Notice>
+      </Show>
       <Switch>
         <Match when={view() === "loading"}>
           <Skeleton avatar rows={6} label="Loading agents" class="catalog-skeleton" />
-        </Match>
-        <Match when={view() === "error"}>
-          <Notice onAction={() => void refetchAgents()}>Couldn’t load your agents.</Notice>
         </Match>
         <Match when={view() === "empty"}>
           <EmptyAgents canCreate={canCreate() === true} />

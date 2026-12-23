@@ -8,7 +8,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json" },
     signal: init?.signal ?? AbortSignal.timeout(10000),
   });
-  if (!response.ok) throw new Error("Unable to update projects. Try again.");
+  if (!response.ok) throw Object.assign(new Error("Unable to update projects. Try again."), { status: response.status });
   return response.json();
 }
 

@@ -22,6 +22,8 @@ export function SlackPairingsSection(props: {
 }) {
   const gateway = props.gateway;
   const { rows: pairings, removeError, pending, locked, unavailable, unknown, loading, retry, remove } = createOwnerRows<SlackPairing>({
+    gateway,
+    name: "slack-pairings",
     ownerId: props.ownerId,
     uncertainRemove: gateway !== undefined,
     list: () => fetchSlackPairings(gateway),

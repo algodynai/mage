@@ -1,5 +1,7 @@
 import { createSignal } from "solid-js";
 import { apiFetch } from "./core";
+import { clearCached } from "./cache";
+import { gatewayKey } from "./gateway";
 
 /** The browser link routes of the local gateway. No answer holds a key, a code, or a state. */
 const BASE = "/api/relay/link";
@@ -8,6 +10,9 @@ const [gatewayLinksRevision, setGatewayLinksRevision] = createSignal(0);
 export { gatewayLinksRevision };
 
 function linksChanged() {
+  // The same name can now belong to another gateway or account, so its old answers must go.
+  // The list of links itself stays on the settings page while it is read again.
+  clearCached(gatewayKey(undefined, "linked-gateways"));
   setGatewayLinksRevision((revision) => revision + 1);
 }
 

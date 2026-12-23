@@ -415,6 +415,9 @@ Entries also include these optional fields when applicable:
   when it is newer than the last Main message. Inherited fork history is excluded.
 - `lastMessageAt` is the timestamp of the latest Main message or displayed thread reply.
 - `ownExcerpt: true` marks a user-authored Main excerpt. The excerpt omits `You: `.
+- `focusThread` is the thread that opens with the agent, or `null` for Main: the same answer as `GET /api/me/agent-focus?agentId=`.
+  It is absent if a linked gateway does not send `focus`.
+- `focus: { thread, replies }` replaces `focusThread` with `?local=1`. The gateway that asks applies its own read marks.
 
 Trusted requests include linked agents with qualified IDs. Older peers may omit
 the optional fields. Peers can request `?local=1` to limit the result to their own agents.

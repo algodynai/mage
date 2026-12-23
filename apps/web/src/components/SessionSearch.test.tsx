@@ -216,9 +216,10 @@ describe("session search", () => {
     fetchMock.mockImplementation(async (input) => {
       switch (String(input)) {
         case "/api/agents/sessions/search?q=pears": return Response.json({ items: [] });
-        case "/api/agents": return Response.json([{ id: "orchard" }, { id: "market" }, { id: "other@remote" }]);
-        case "/api/agents/orchard": return Response.json({ id: "orchard", name: "Orchard", durable: true });
-        case "/api/agents/market": return Response.json({ id: "market", name: "Market", durable: true });
+        case "/api/agents": return Response.json([
+          { id: "orchard", name: "Orchard", durable: true }, { id: "market", name: "Market", durable: true },
+          { id: "classic", name: "Classic" }, { id: "other@remote", durable: true },
+        ]);
         case "/api/agents/orchard/feed/search?q=pears&limit=20":
           return Response.json({ hits: [{ id: "m_3", role: "user", snippet: "Count pears", timestamp: 100 }] });
         case "/api/agents/market/feed/search?q=pears&limit=20":
@@ -483,11 +484,9 @@ it("names the agents still searching while some hits are already shown, and fall
   fetchMock.mockImplementation((request) => {
     const url = String(request);
     if (url === "/api/agents") return Promise.resolve(Response.json([
-      { id: "pif", name: "Pif" }, { id: "ray", name: "Ray" }, { id: "trevor", name: "Trevor" },
+      { id: "pif", name: "Pif", durable: true }, { id: "ray", name: "Ray", durable: true }, { id: "trevor", name: "Trevor", durable: true },
     ]));
     if (url.startsWith("/api/agents/sessions/search")) return Promise.resolve(Response.json({ items: [] }));
-    const detail = /^\/api\/agents\/(\w+)$/.exec(url);
-    if (detail) return Promise.resolve(Response.json({ id: detail[1], name: detail[1], durable: true }));
     const search = /^\/api\/agents\/(\w+)\/feed\/search/.exec(url);
     return new Promise((resolve) => { answers[search![1]] = resolve; });
   });
@@ -514,9 +513,8 @@ it("says Searching… with hits when only the session search is pending", async 
   vi.useFakeTimers();
   fetchMock.mockImplementation((request) => {
     const url = String(request);
-    if (url === "/api/agents") return Promise.resolve(Response.json([{ id: "pif", name: "Pif" }]));
+    if (url === "/api/agents") return Promise.resolve(Response.json([{ id: "pif", name: "Pif", durable: true }]));
     if (url.startsWith("/api/agents/sessions/search")) return new Promise(() => {});
-    if (url === "/api/agents/pif") return Promise.resolve(Response.json({ id: "pif", name: "Pif", durable: true }));
     return Promise.resolve(Response.json({ hits: [{ id: "m_1", role: "user", snippet: "Revolut main", timestamp: 100 }] }));
   });
   mount();
@@ -532,8 +530,7 @@ it("stays silent about a failed source when the other one has hits", async () =>
   fetchMock.mockImplementation(async (request) => {
     const url = String(request);
     if (url.startsWith("/api/agents/sessions/search")) return new Response(null, { status: 500 });
-    if (url === "/api/agents") return Response.json([{ id: "pif", name: "Pif" }]);
-    if (url === "/api/agents/pif") return Response.json({ id: "pif", name: "Pif", durable: true });
+    if (url === "/api/agents") return Response.json([{ id: "pif", name: "Pif", durable: true }]);
     return Response.json({ hits: [{ id: "m_1", role: "user", snippet: "Revolut main", timestamp: 100 }] });
   });
   mount();
@@ -550,9 +547,7 @@ it("tells the user when an agent's search returned its full 20 matches", async (
   fetchMock.mockImplementation(async (request) => {
     const url = String(request);
     if (url.startsWith("/api/agents/sessions/search")) return Response.json({ items: [] });
-    if (url === "/api/agents") return Response.json([{ id: "ray", name: "Ray" }, { id: "pif", name: "Pif" }]);
-    if (url === "/api/agents/pif") return Response.json({ id: "pif", name: "Pif", durable: true });
-    if (url === "/api/agents/ray") return Response.json({ id: "ray", name: "Ray", durable: true });
+    if (url === "/api/agents") return Response.json([{ id: "ray", name: "Ray", durable: true }, { id: "pif", name: "Pif", durable: true }]);
     return Response.json({ hits: hits(url.includes("/pif/") ? 20 : 19) });
   });
   mount();
@@ -601,8 +596,7 @@ it("walks current results and Older chats in order and opens the exact legacy an
           { agentId: "bench", sessionId: "live", title: "Live tiles" },
           { agentId: "orchard", sessionId: "tile#plan%23", title: "Old samples", legacy: true, messageIndex: 0 },
         ] });
-      case "/api/agents": return Response.json([{ id: "orchard", name: "Orchard" }]);
-      case "/api/agents/orchard": return Response.json({ id: "orchard", name: "Orchard", durable: true });
+      case "/api/agents": return Response.json([{ id: "orchard", name: "Orchard", durable: true }]);
       case "/api/agents/orchard/feed/search?q=tiles&limit=20":
         return Response.json({ hits: [{ id: "m_3", role: "user", snippet: "Today's tiles", timestamp: 100 }] });
       default: throw new Error("Unexpected request");
@@ -649,4 +643,45 @@ it("walks current results and Older chats in order and opens the exact legacy an
   options()[1].click();
   await vi.advanceTimersByTimeAsync(0);
   expect(location.pathname + location.search + location.hash).toBe("/chat/remote%40studio?session=remote");
+});
+
+it("keeps the previous hits while the query changes, and does not open them with Enter", async () => {
+  vi.useFakeTimers();
+  const answers = new Map<string, (response: Response) => void>();
+  fetchMock.mockImplementation((request) => {
+    const url = String(request);
+    if (url === "/api/agents") return Promise.resolve(Response.json([]));
+    return new Promise((resolve) => { answers.set(new URL(url, "http://x").searchParams.get("q")!, resolve); });
+  });
+  const answer = async (query: string, titles: string[]) => {
+    answers.get(query)!(Response.json({ items: titles.map((title) => ({ agentId: "sage", sessionId: title, title })) }));
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const titles = () => Array.from(container.querySelectorAll('[role="option"] .session-search-title'), (title) => title.textContent);
+  const list = () => container.querySelector('[role="listbox"]');
+  mount();
+  key("k");
+  typeQuery("pear");
+  await vi.advanceTimersByTimeAsync(200);
+  await answer("pear", ["Pear notes", "Pear pie"]);
+
+  typeQuery("pears");
+  expect(titles()).toEqual(["Pear notes", "Pear pie"]);
+  expect(list()?.getAttribute("aria-busy")).toBe("true");
+  input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(titles()).toEqual(["Pear notes", "Pear pie"]);
+  await answer("pears", ["Pears in May"]);
+  expect(titles()).toEqual(["Pears in May"]);
+  expect(list()?.getAttribute("aria-busy")).toBe("false");
+
+  typeQuery("pears x");
+  await vi.advanceTimersByTimeAsync(200);
+  await answer("pears x", []);
+  expect(list()).toBeNull();
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("No chat mentions “pears x”");
+
+  typeQuery("");
+  expect(container.querySelector('[role="status"]')).toBeNull();
 });

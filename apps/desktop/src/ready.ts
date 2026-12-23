@@ -19,7 +19,7 @@ async function httpOk(url: string): Promise<boolean> {
 /** Poll every URL until all answer OK. Throw on timeout or abort. */
 export async function waitForReady(urls: string[], options: WaitForReadyOptions): Promise<void> {
   const probe = options.probe ?? httpOk;
-  const intervalMs = options.intervalMs ?? 250;
+  const intervalMs = options.intervalMs ?? 25;
   const deadline = Date.now() + options.timeoutMs;
   const pending = new Set(urls);
   while (pending.size > 0) {

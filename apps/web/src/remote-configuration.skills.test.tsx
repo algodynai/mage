@@ -8,6 +8,7 @@ import { Show, Suspense, type JSX } from "solid-js";
 import { MemoryRouter, Route, createMemoryHistory, useLocation } from "@solidjs/router";
 import { createFakeGateways, relayPrefix, type FakeAnswer } from "./remote-gateway.fixture";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./lib/capabilities";
+import { clearCached } from "./api/cache";
 import { encodeSkillId as wire } from "@mage/shared/skill-id-wire";
 import { Skills } from "./pages/Skills";
 import { sectionSidebars } from "./components/SectionSidebars";
@@ -332,6 +333,7 @@ describe("skills of a chosen gateway", () => {
     expect(log().some((line) => line.includes("/ghost/") || line.endsWith("/api/admin/skills"))).toBe(false);
     dispose?.();
     container.replaceChildren();
+    clearCached(); // A new page load.
     gateways.on("GET", "/api/relay/gateways", { status: 403, json: { error: "relay_unavailable" } });
     mount("/skills?gateway=east");
     await vi.waitFor(() => expect(text()).toContain("Linked gateways are not available on this gateway."));
@@ -694,7 +696,7 @@ describe("skill administration of a chosen gateway", () => {
     await vi.waitFor(() => expect(within(container).getByRole("switch", { name: "Mark Agent Tool as system" })).toBeTruthy());
     within(container).getByRole("switch", { name: "Mark Agent Tool as system" }).click();
     await vi.waitFor(() => expect(writes().find((request) => request.url === `${east}/api/skill-ids/${wire(id)}/system`)?.body).toEqual({ system: true }));
-    await vi.waitFor(() => expect((within(container).getByRole("switch", { name: "Mark Agent Tool as system" }) as HTMLButtonElement).disabled).toBe(false));
+    await vi.waitFor(() => expect(within(container).getByRole("switch", { name: "Mark Agent Tool as system" }).hasAttribute("aria-disabled")).toBe(false));
     labelled("Make Agent Tool a default skill")!.click();
     await vi.waitFor(() => expect(log()).toContain(`GET ${east}/api/skill-ids/${wire(id)}/default`));
     await vi.waitFor(() => expect(document.body.textContent).toContain("Make Agent Tool a default skill?"));
@@ -1096,7 +1098,7 @@ describe("nested skill IDs through the alias", () => {
     expect(link("East Nested")?.getAttribute("href")).toBe(`/skills/${encodedNested}?gateway=east`);
     labelled("Mark East Nested as system")!.click();
     await vi.waitFor(() => expect(writes().find((request) => request.url === `${east}/api/skill-ids/${wire(nestedId)}/system`)?.body).toEqual({ system: true }));
-    await vi.waitFor(() => expect((labelled("Mark East Nested as system") as HTMLInputElement).disabled).toBe(false));
+    await vi.waitFor(() => expect(labelled("Mark East Nested as system")!.hasAttribute("aria-disabled")).toBe(false));
     labelled("Make East Nested a default skill")!.click();
     await vi.waitFor(() => expect(log()).toContain(`GET ${east}/api/skill-ids/${wire(nestedId)}/default`));
     await tick();

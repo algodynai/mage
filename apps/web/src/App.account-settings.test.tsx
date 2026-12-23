@@ -237,7 +237,7 @@ it("shows gateways that missed a Durable mode change and clears the note after a
 
   save = saveNormally;
   control.click();
-  await waitFor(() => expect(control.disabled).toBe(false));
+  await waitFor(() => expect(control.getAttribute("aria-disabled")).toBeNull());
   expect(control.getAttribute("aria-checked")).toBe("false");
   expect(queryByText(root, /Not updated on/)).toBeNull();
 });
@@ -245,10 +245,10 @@ it("shows gateways that missed a Durable mode change and clears the note after a
 it("loads the setting, saves changes and reverts a failed save with an error toast", async () => {
   mount("/settings/general");
   const control = await findByRole<HTMLButtonElement>(root, "switch", { name: "Natural conversations" });
-  await waitFor(() => expect(control.disabled).toBe(false));
+  await waitFor(() => expect(control.getAttribute("aria-disabled")).toBeNull());
   expect(control.getAttribute("aria-checked")).toBe("false");
   control.click();
-  await waitFor(() => expect(control.disabled).toBe(false));
+  await waitFor(() => expect(control.getAttribute("aria-disabled")).toBeNull());
   expect(control.getAttribute("aria-checked")).toBe("true");
   expect(enabled).toBe(true);
 
@@ -257,7 +257,7 @@ it("loads the setting, saves changes and reverts a failed save with an error toa
   expect(control.getAttribute("aria-checked")).toBe("false");
   expect(await findByText(root, "Could not save Natural conversations. Try again.")).toBeTruthy();
   expect(control.getAttribute("aria-checked")).toBe("true");
-  expect(control.disabled).toBe(false);
+  expect(control.getAttribute("aria-disabled")).toBeNull();
   getByRole(root, "button", { name: "×" }).click();
 });
 
@@ -267,7 +267,7 @@ it("reverts a stalled save when it times out and accepts another change", async 
   vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
   mount("/settings/general");
   const control = await findByRole<HTMLButtonElement>(root, "switch", { name: "Natural conversations" });
-  await waitFor(() => expect(control.disabled).toBe(false));
+  await waitFor(() => expect(control.getAttribute("aria-disabled")).toBeNull());
   expect(control.getAttribute("aria-checked")).toBe("true");
 
   const recover = save;
@@ -275,14 +275,14 @@ it("reverts a stalled save when it times out and accepts another change", async 
     signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
   control.click();
-  expect(control.disabled).toBe(true);
+  expect(control.getAttribute("aria-disabled")).toBe("true");
   deadline.abort(new DOMException("Timed out", "TimeoutError"));
   expect(await findByText(root, "Could not save Natural conversations. Try again.")).toBeTruthy();
   await waitFor(() => expect(control.getAttribute("aria-checked")).toBe("true"));
 
   save = recover;
   control.click();
-  await waitFor(() => expect(control.disabled).toBe(false));
+  await waitFor(() => expect(control.getAttribute("aria-disabled")).toBeNull());
   expect(control.getAttribute("aria-checked")).toBe("false");
   expect(enabled).toBe(false);
   getByRole(root, "button", { name: "×" }).click();

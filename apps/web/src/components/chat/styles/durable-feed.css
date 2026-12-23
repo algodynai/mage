@@ -21,16 +21,10 @@
 .feed-user-actions,
 .feed-reply-actions {
   opacity: 0;
-  transition: opacity 120ms ease-out;
 }
 
 .feed-row:is(:hover, :focus-within) :is(.feed-user-actions, .feed-reply-actions) {
   opacity: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .feed-user-actions,
-  .feed-reply-actions { transition: none; }
 }
 
 .feed-branch-button {

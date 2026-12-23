@@ -47,21 +47,11 @@
 
         .hero-spacer {
           flex: 1 1 0;
-          transition: flex-grow 0.38s cubic-bezier(0.3, 1, 0.4, 1), flex-basis 0.38s cubic-bezier(0.3, 1, 0.4, 1);
         }
-        .chat-view.hero-mode:not(.hero-sent) .hero-spacer-top { flex: 0 1 min(18vh, 160px); }
+        .chat-view.hero-mode .hero-spacer-top { flex: 0 1 min(18vh, 160px); }
         .chat-view.hero-sent .hero-spacer-top { flex-grow: 1; }
         .chat-view.hero-sent .hero-spacer-bottom { flex-grow: 0; }
 
-        .hero-collapsible {
-          transition: opacity 0.24s ease-out, transform 0.38s cubic-bezier(0.3, 1, 0.4, 1);
-        }
-        .chat-view.hero-sent .hero-collapsible {
-          opacity: 0;
-          transform: translateY(14px) scale(0.985);
-          pointer-events: none;
-        }
-        .hero-collapsible.gone { display: none; }
         .chat-view:not(.hero-mode) .hero,
         .chat-view:not(.hero-mode) .suggestion-slot { display: none; }
 
@@ -84,7 +74,7 @@
           justify-content: center;
           overflow: hidden;
           margin-bottom: 16px;
-          animation: hero-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+          animation: hero-in var(--dur-3) var(--ease) both;
         }
 
         .hero-avatar .avatar-emoji { font-size: 32px; line-height: 1; }
@@ -96,7 +86,7 @@
           letter-spacing: -0.01em;
           text-align: center;
           text-wrap: balance;
-          animation: hero-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
+          animation: hero-in var(--dur-3) var(--ease) both;
         }
 
         @keyframes hero-in {
@@ -156,7 +146,6 @@
           flex: none;
           color: var(--ink-faint);
           opacity: 0;
-          transition: opacity 0.14s;
         }
 
         .suggestion-card:hover .suggestion-card-icon,
@@ -170,7 +159,7 @@
 
         @media (max-width: 760px) {
           .hero { padding: 0 12px; }
-          .chat-view.hero-mode:not(.hero-sent) .hero-spacer-top { flex-basis: 12vh; }
+          .chat-view.hero-mode .hero-spacer-top { flex-basis: 12vh; }
           .hero-one-liner { font: 600 20px/26px var(--font); margin-bottom: 20px; }
           .suggestion-slot { top: calc(100% + 6px); left: 12px; right: 12px; }
           .suggestion-cards { grid-template-columns: 1fr; gap: 0; }
@@ -196,7 +185,6 @@
           scroll-padding-block: 30px;
           opacity: 0;
           pointer-events: none;
-          transition: opacity 0.3s ease 0.15s;
         }
         .chat-view.hero-sent .messages {
           opacity: 1;
@@ -230,7 +218,7 @@
           word-wrap: break-word;
           font-size: 16px;
           letter-spacing: -0.01em;
-          animation: message-in 0.22s ease-out;
+          animation: message-in var(--dur-2) ease-out;
         }
 
         @keyframes message-in {
@@ -514,7 +502,7 @@
           font-size: 9px;
           width: 10px;
           text-align: center;
-          transition: transform 0.15s ease;
+          transition: transform var(--dur-2) var(--ease);
           color: var(--ink-faint);
         }
 
@@ -626,7 +614,6 @@
           text-decoration: underline;
           text-decoration-color: color-mix(in srgb, var(--primary) 32%, transparent);
           text-underline-offset: 2px;
-          transition: text-decoration-color 0.15s ease;
         }
 
         .markdown-content a:hover {
@@ -1128,7 +1115,7 @@
         }
 
         @media (prefers-reduced-motion: no-preference) {
-          .feed-subagent-chevron { transition: transform 150ms var(--ease); }
+          .feed-subagent-chevron { transition: transform var(--dur-2) var(--ease); }
           .feed-subagent-toggle[aria-expanded="true"] .feed-subagent-chevron { transform: rotate(90deg); }
         }
 
@@ -1255,7 +1242,7 @@
           opacity: 0;
           pointer-events: none;
           transform: translate(-50%, 4px);
-          transition: opacity .15s ease-out, transform .2s ease-out;
+          transition: opacity var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
         }
 
         .feed-refresh-tip.below { inset-block: 28px auto; }
@@ -1274,15 +1261,14 @@
           transform: translate(-50%, 0);
         }
 
-        @media (prefers-reduced-motion: reduce) {
-          .feed-refresh-tip { transition: none; }
-        }
-
         .feed-notice {
           color: var(--ink-muted);
           font-size: 14px;
           text-align: center;
         }
+
+        /* A fast load shows no text. */
+        .feed-notice[role="status"] { animation: ui-appear var(--dur-2) linear 250ms backwards; }
 
         .feed-flash {
           border-radius: var(--radius-md);

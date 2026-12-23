@@ -1,9 +1,11 @@
 import { useLocation } from "@solidjs/router";
 import { batch, createComputed, createSignal, getOwner, onCleanup, runWithOwner, type Accessor } from "solid-js";
 import { fetchAgents } from "../api/agents";
+import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
 import { deleteDashboard, fetchDashboards, setDashboardPinned, type DashboardRow } from "../api/dashboards";
-import { fetchGatewayList, gatewayKey, type GatewayList, type GatewayName } from "../api/gateway";
+import { fetchGatewayList, forgetGatewayList, gatewayKey, type GatewayList, type GatewayName } from "../api/gateway";
 import type { Agent } from "../api/types";
+import { isRefusal, type CachedQuery } from "./cached-read";
 import { dashboardGatewayValue, type DashboardScope } from "./dashboard-scope";
 
 type GatewayNames = GatewayList | { state: "loading" | "failed" };
@@ -18,6 +20,14 @@ type ScopeData = {
 };
 const rowKey = ({ gateway, dashboard }: LocatedDashboard) => gatewayKey(gateway, dashboard.id);
 
+/** The last good response of a gateway. The page and the sidebar show it while a visit reloads or a gateway is down. */
+export const dashboardsQuery = (gateway: GatewayName): CachedQuery<DashboardResponse> =>
+  ({ key: gatewayKey(gateway, "dashboards"), read: () => fetchDashboards(gateway) });
+const lastGood = {
+  get: (gateway: GatewayName) => peekCached<DashboardResponse>(dashboardsQuery(gateway).key),
+  set: (gateway: GatewayName, data: DashboardResponse) => putCached(dashboardsQuery(gateway).key, data),
+};
+
 export function dashboardGatewayLabel(gateway: GatewayName) {
   return gateway ?? "This computer";
 }
@@ -28,12 +38,11 @@ function createDashboardList() {
   const [agents, setAgents] = createSignal<Agent[]>([]);
   const [lists, setLists] = createSignal(new Map<GatewayName, ScopeData>());
   const [pendingPins, setPendingPins] = createSignal(new Set<string>());
-  // The last good response per gateway. Only the sidebar reads it, so counts and pins hold while a visit reloads or a gateway is down.
-  const lastGood = new Map<GatewayName, DashboardResponse>();
   let namesVersion = 0;
 
   function readGatewayNames(refresh = false) {
     if (!refresh && namesVersion > 0) return;
+    if (refresh) forgetGatewayList();
     const version = ++namesVersion;
     setNames({ state: "loading" });
     // The configured names are shared for the router, including after a page unmounts.
@@ -43,7 +52,7 @@ function createDashboardList() {
       .then((result) => {
         if (version !== namesVersion) return;
         batch(() => {
-          setKnownNames(result.state === "ready" ? result.names : result.state === "unavailable" ? [] : undefined);
+          if (result.state !== "failed") setKnownNames(result.state === "ready" ? result.names : []);
           setNames(result);
         });
       });
@@ -61,7 +70,9 @@ function createDashboardList() {
     const data = lists().get(dashboardGatewayValue(scope));
     const entries = data?.entries();
     const pins = data?.pins();
-    const visibleGateways = new Set(gateways(scope));
+    // The known names hold while the list is read again and after a failed read, so linked rows stay in place.
+    const state = names().state;
+    const visibleGateways = new Set(gateways(scope, state === "loading" || state === "failed" ? knownNames() : undefined));
     const hosts = [...visibleGateways].map((gateway) => ({ gateway, ...entries?.get(gateway) }));
     const rows = { owned: [] as LocatedDashboard[], shared: [] as LocatedDashboard[] };
     const pinned: LocatedDashboard[] = [];
@@ -70,17 +81,17 @@ function createDashboardList() {
     const sidebarGateways = gateways(scope, discovered ?? []);
     let knownEveryHost = sidebarGateways.length > 0 && (scope.kind === "local" || discovered !== undefined);
     for (const gateway of sidebarGateways) {
-      const data = visibleGateways.has(gateway) ? entries?.get(gateway)?.data : undefined;
-      const fallback = data ?? lastGood.get(gateway);
-      if (!fallback) knownEveryHost = false;
+      const visible = visibleGateways.has(gateway);
+      const data = (visible ? entries?.get(gateway)?.data : undefined) ?? lastGood.get(gateway);
+      if (!data) knownEveryHost = false;
       for (const view of ["owned", "shared"] as const) {
         const dashboards = view === "owned"
-          ? [...fallback?.owned ?? [], ...fallback?.unclaimed ?? []]
-          : fallback?.shared ?? [];
+          ? [...data?.owned ?? [], ...data?.unclaimed ?? []]
+          : data?.shared ?? [];
         for (const dashboard of dashboards) {
           const pin = pins?.get(gatewayKey(gateway, dashboard.id));
           const row = { gateway, dashboard: pin === undefined ? dashboard : { ...dashboard, pinned: pin } };
-          if (data) {
+          if (visible) {
             rows[view].push(row);
             if (row.dashboard.pinned) pinned.push(row);
           }
@@ -146,12 +157,11 @@ function createDashboardList() {
     }
 
     function forget(row: LocatedDashboard) {
-      const entry = entries().get(row.gateway);
-      if (!entry?.data) return;
       deleted.add(rowKey(row));
       const good = lastGood.get(row.gateway);
       if (good) lastGood.set(row.gateway, withoutDeleted(good, row.gateway));
-      setEntry(row.gateway, { ...entry, data: withoutDeleted(entry.data, row.gateway) });
+      const entry = entries().get(row.gateway);
+      if (entry?.data) setEntry(row.gateway, { ...entry, data: withoutDeleted(entry.data, row.gateway) });
     }
 
     async function refresh(gateway: GatewayName) {
@@ -162,14 +172,18 @@ function createDashboardList() {
       const data = previous?.data && withoutDeleted(previous.data, gateway);
       setEntry(gateway, { state: "loading", data, retrying: previous?.state === "failed" });
       try {
-        const result = await fetchDashboards(gateway);
+        const { key, read } = dashboardsQuery(gateway);
+        // The first read of a visit can use the preload of its link. A later one follows a write, so it must be new.
+        const result = await (previous ? read() : loadCached(key, read));
         if (active && requests.get(gateway) === request) {
           const fresh = withoutDeleted(result, gateway);
           lastGood.set(gateway, fresh);
           setEntry(gateway, { state: "ready", data: fresh });
         }
-      } catch {
-        if (active && requests.get(gateway) === request) setEntry(gateway, { state: "failed", data });
+      } catch (cause) {
+        const refused = isRefusal(cause);
+        if (refused) dropCached(dashboardsQuery(gateway).key);
+        if (active && requests.get(gateway) === request) setEntry(gateway, { state: "failed", data: refused ? undefined : data });
       }
     }
 

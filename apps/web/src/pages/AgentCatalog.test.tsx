@@ -442,3 +442,31 @@ describe("AgentCatalog empty list", () => {
     expect(queryByRole(container, "status")).toBeNull();
   });
 });
+
+describe("AgentCatalog order", () => {
+  const names = () => within(container).getAllByRole("link").map((link) => link.getAttribute("aria-label"));
+
+  it("does not move a row after it shows, and starts the next visit with the last list", async () => {
+    vi.useFakeTimers();
+    try {
+      const main = Promise.withResolvers<unknown>();
+      fetchAgentsMock.mockResolvedValue([agent("alpha"), agent("gamma")]);
+      fetchMainAgentPreferenceMock.mockReturnValueOnce(main.promise);
+      dispose = render(() => <AgentCatalog />, container);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(within(container).queryAllByRole("link")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(names()).toEqual(["Chat with alpha", "Chat with gamma"]);
+      main.resolve({ mainAgentId: "gamma", accessible: true, pickerDismissedAt: null });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(container.querySelector('[aria-label="gamma is your main agent"]')).not.toBeNull();
+      expect(names()).toEqual(["Chat with alpha", "Chat with gamma"]);
+
+      dispose();
+      fetchAgentsMock.mockReturnValue(new Promise(() => {}));
+      fetchMainAgentPreferenceMock.mockReturnValue(new Promise(() => {}));
+      dispose = render(() => <AgentCatalog />, container);
+      expect(names()).toEqual(["Chat with gamma", "Chat with alpha"]);
+    } finally { vi.useRealTimers(); }
+  });
+});

@@ -315,7 +315,7 @@ describe("core sign-in of a remote agent", () => {
     capabilities = { status: 200, json: remoteCapabilities };
     button("Retry")!.click();
     await vi.waitFor(() => expect(button("Connect Google")).toBeDefined());
-    expect(text()).not.toContain("Could not read who you are");
+    await vi.waitFor(() => expect(text()).not.toContain("Could not read who you are"));
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 

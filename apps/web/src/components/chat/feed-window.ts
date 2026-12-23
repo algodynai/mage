@@ -27,7 +27,21 @@ function upsert(items: FeedItem[], updated: FeedItem[]): FeedItem[] {
   return [...byId.values()];
 }
 
-export function createFeedWindow(read: (selector: FeedSelector) => Promise<FeedWindow>, beforeChange?: () => void) {
+/** Keeps the row objects that did not change, so their rows and Markdown do not render again. */
+function reuseItems(next: FeedItem[], previous: FeedItem[]): FeedItem[] {
+  const known = new Map(previous.map((item) => [item.id, item]));
+  return next.map((item) => {
+    const old = known.get(item.id);
+    return old && old !== item && JSON.stringify(old) === JSON.stringify(item) ? old : item;
+  });
+}
+
+/** `seed` is the last tail of an earlier visit. It shows at once, and the first read replaces it. */
+export function createFeedWindow(
+  read: (selector: FeedSelector) => Promise<FeedWindow>,
+  beforeChange?: () => void,
+  seed?: FeedWindow,
+) {
   const [view, setView] = createSignal(empty);
   const [roomStatus, setRoomStatus] = createSignal<Pick<FeedWindow, "roomRuns" | "roomQueued">>({});
   const [live, setLive] = createSignal<FeedWindow["live"]>(null);
@@ -36,7 +50,8 @@ export function createFeedWindow(read: (selector: FeedSelector) => Promise<FeedW
   const [newCount, setNewCount] = createSignal(0);
   const [pendingSends, setPendingSends] = createSignal<PendingSend[]>([]);
   const echoAlternatives = new WeakMap<PendingSend, PendingSend[]>();
-  let tail: FeedWindow | undefined;
+  // The run of an earlier visit may have ended since then.
+  let tail: FeedWindow | undefined = seed && { ...seed, live: null };
   let receivedSnapshot = false;
   const [lost, setLost] = createSignal(false);
   let ended = false;
@@ -122,7 +137,7 @@ export function createFeedWindow(read: (selector: FeedSelector) => Promise<FeedW
       setNewCount(0);
     }
     beforeChange?.();
-    setView(window);
+    setView({ ...window, items: reuseItems(window.items, view().items) });
   };
 
   const reconcileTail = (window: FeedWindow, live: FeedWindow["live"]) => {
@@ -312,6 +327,8 @@ export function createFeedWindow(read: (selector: FeedSelector) => Promise<FeedW
 
   return {
     items: () => view().items,
+    /** The newest page, for the seed of the next visit. */
+    tail: () => tail,
     hasBefore: () => view().hasBefore,
     hasAfter: () => view().hasAfter,
     detached: () => view().hasAfter,

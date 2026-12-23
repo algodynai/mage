@@ -54,6 +54,10 @@ if (dom) {
   // first dynamic import can exceed Testing Library's 1000 ms default.
   const { configure } = await import("@testing-library/dom");
   configure({ asyncUtilTimeout: 5_000 });
+
+  // The web read cache lives for the page. Each test starts without the answers of the previous one.
+  const { afterEach } = await import("vitest");
+  afterEach(async () => (await import("./apps/web/src/api/cache.js")).clearCached());
 }
 
 const hasUsableLocalStorage =

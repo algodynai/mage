@@ -180,3 +180,23 @@ it("predicts a pending label only during a live turn and applies admission corre
   pending();
   expect(feed.pendingSends()).toEqual([]);
 });
+
+it("shows the tail of an earlier visit at once and keeps its unchanged rows", async () => {
+  let finish!: (window: FeedWindow) => void;
+  const read = vi.fn(() => new Promise<FeedWindow>((resolve) => { finish = resolve; }));
+  const run = { text: "Counting", tools: [] } as unknown as FeedWindow["live"];
+  const feed = createFeedWindow(read, undefined, { ...windowOf([user("m_8"), answer]), live: run });
+  const opened = feed.openTail();
+  expect(feed.status()).toBe("ready");
+  expect(ids(feed.items())).toEqual(["m_8", "m_9"]);
+  // That run can be over by now.
+  expect(feed.live()).toBeNull();
+
+  const before = feed.items();
+  finish(windowOf([{ ...user("m_8") }, { ...answer, text: "Five pears" }, user("m_10")]));
+  await opened;
+  expect(feed.items().map((item) => "text" in item && item.text)).toEqual(["Count the pears", "Five pears", "Count the pears"]);
+  expect(feed.items()[0]).toBe(before[0]);
+  expect(feed.items()[1]).not.toBe(before[1]);
+  expect(ids(feed.tail()!.items)).toEqual(["m_8", "m_9", "m_10"]);
+});

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { peekCached, putCached } from "./cache";
+import { gatewayKey } from "./gateway";
 import { RelayLinkApiError, cancelLink, disconnectLink, fetchLinkRows, fetchLinkStatus, startLink } from "./relay-link";
 
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
@@ -21,6 +23,16 @@ describe("relay link client", () => {
     expect(lastCall()).toMatchObject({ url: "/api/relay/link/start", body: { remote: "https://remote.example.test", name: "work" } });
     await startLink("https://remote.example.test");
     expect(lastCall().body).toEqual({ remote: "https://remote.example.test" });
+  });
+
+  it("forgets the answers of the old links, but keeps the list on the settings page", async () => {
+    const list = gatewayKey(undefined, "linked-gateways");
+    putCached(list, ["work"]);
+    putCached("agent:main@work", "old account");
+    fetchMock.mockResolvedValue(json(200, { status: "linked", name: "work" }));
+    await startLink("https://remote.example.test", "work");
+    expect(peekCached("agent:main@work")).toBeUndefined();
+    expect(peekCached(list)).toEqual(["work"]);
   });
 
   it("returns a linked answer for a remote that needs no sign-in", async () => {

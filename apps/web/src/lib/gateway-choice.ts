@@ -1,6 +1,8 @@
 import { createMemo, createResource, createSignal, type Accessor } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
-import { fetchGatewayList, type GatewayList } from "../api/gateway";
+import { peekCached, putCached } from "../api/cache";
+import { fetchGatewayList, gatewayKey, type GatewayList } from "../api/gateway";
+import { gatewayLinksRevision } from "../api/relay-link";
 
 /**
  * The gateway that a global page works on. The choice stays in the address (`?gateway=<name>`), so links,
@@ -25,15 +27,24 @@ export function retryGatewayDiscovery() {
   setDiscoveryAttempt((attempt) => attempt + 1);
 }
 
+/** A link that was added or removed starts a new list. */
+const knownList = () => gatewayKey(undefined, "gateway-list", String(gatewayLinksRevision()));
+
 export function useGatewayDirectory(enabled: Accessor<boolean> = () => true, revision: Accessor<number> = () => 0) {
   const [list] = createResource<GatewayList | { state: "failed" }, number>(
     () => enabled() ? discoveryAttempt() * 1_000_000 + revision() : false,
     async () => {
-      try { return await fetchGatewayList(AbortSignal.timeout(10_000)); }
-      catch { return { state: "failed" }; }
+      const key = knownList();
+      try {
+        const answer = await fetchGatewayList(AbortSignal.timeout(10_000));
+        putCached(key, answer);
+        return answer;
+      } catch { return { state: "failed" }; }
     }
   );
-  return () => enabled() && (list.state === "ready" || list.state === "refreshing") ? list() : undefined;
+  // A new page starts with the last known list, so a linked gateway needs no request before its content shows.
+  return () => !enabled() ? undefined
+    : list.state === "ready" || list.state === "refreshing" ? list.latest : peekCached<GatewayList>(knownList());
 }
 
 export function useGatewayChoice() {

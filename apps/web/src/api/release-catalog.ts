@@ -1,4 +1,4 @@
-import type { ReleaseCatalogRow, ReleaseCatalogRuntime, ReleaseCatalogView } from "@mage/shared";
+import type { ReleaseCatalogAgentRef, ReleaseCatalogErrorCode, ReleaseCatalogRow, ReleaseCatalogRuntime, ReleaseCatalogView } from "@mage/shared";
 import { apiFetch } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 import { refusalMessage } from "./oauth";
@@ -7,6 +7,33 @@ const path = "/api/admin/extension-catalog";
 
 type WireCatalogRow = ReleaseCatalogRow & { minYoplai?: string };
 type WireCatalogView = Omit<ReleaseCatalogView, "entries"> & { entries: WireCatalogRow[] };
+
+export class ReleaseCatalogError extends Error {
+  readonly code?: ReleaseCatalogErrorCode;
+  readonly inUseBy?: ReleaseCatalogAgentRef[];
+  constructor(message: string, options?: { code?: ReleaseCatalogErrorCode; inUseBy?: ReleaseCatalogAgentRef[] }) {
+    super(message);
+    this.code = options?.code;
+    this.inUseBy = options?.inUseBy;
+  }
+}
+
+/** A call whose result is unknown: a dropped connection, or a relay 502 after a timeout or unreadable reply. */
+export const lostCatalogResponse = (error: unknown) => error instanceof TypeError ||
+  (error instanceof Error && (error.message === "gateway_offline" || error.message === "invalid_remote_response"));
+
+function isErrorCode(value: unknown): value is ReleaseCatalogErrorCode {
+  return value === "busy" || value === "in_use" || value === "download" || value === "start" || value === "off";
+}
+
+function parseInUseBy(value: unknown): ReleaseCatalogAgentRef[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const refs = value.filter((item): item is ReleaseCatalogAgentRef =>
+    typeof item === "object" && item !== null &&
+    typeof (item as { id?: unknown }).id === "string" &&
+    typeof (item as { name?: unknown }).name === "string");
+  return refs.length > 0 ? refs : undefined;
+}
 
 function catalogRowFromWire({ minYoplai, ...row }: WireCatalogRow): ReleaseCatalogRow {
   // A linked gateway can still return the older version field.
@@ -21,12 +48,22 @@ export async function fetchReleaseCatalog(gateway: GatewayName, refresh = false)
   return { ...view, entries: view.entries.map(catalogRowFromWire) };
 }
 
-export async function changeReleaseCatalog(gateway: GatewayName, id: string, remove: boolean): Promise<ReleaseCatalogRow | undefined> {
-  const target = `${path}/${encodeURIComponent(id)}${remove ? "" : "/install"}`;
+export async function changeReleaseCatalog(
+  gateway: GatewayName,
+  id: string,
+  remove: boolean,
+  options?: { now?: boolean },
+): Promise<ReleaseCatalogRow | undefined> {
+  const query = !remove && options?.now ? "?now=1" : "";
+  const target = `${path}/${encodeURIComponent(id)}${remove ? "" : "/install"}${query}`;
   const response = await apiFetch(gatewayApiPath(gateway, target), { method: remove ? "DELETE" : "POST" });
   if (!response.ok) {
-    const body: { error?: unknown } | undefined = await response.json().catch(() => undefined);
-    throw new Error(typeof body?.error === "string" && body.error.trim() ? body.error : "The extension operation failed.");
+    const body: { error?: unknown; code?: unknown; inUseBy?: unknown } | undefined = await response.json().catch(() => undefined);
+    const message = typeof body?.error === "string" && body.error.trim() ? body.error : "The extension operation failed.";
+    throw new ReleaseCatalogError(message, {
+      code: isErrorCode(body?.code) ? body.code : undefined,
+      inUseBy: parseInUseBy(body?.inUseBy),
+    });
   }
   if (!remove) return catalogRowFromWire(await response.json());
 }

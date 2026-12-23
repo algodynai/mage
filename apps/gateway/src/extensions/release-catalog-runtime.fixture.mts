@@ -108,7 +108,7 @@ const call = async (method: string, url: string, status: number, headers?: Heade
   assert.equal(response.status, status, text);
   return text;
 };
-const install = (status = 200, id = "sample") => call("POST", `${collection}/${id}/install`, status);
+const install = (status = 200, id = "sample", query = "") => call("POST", `${collection}/${id}/install${query}`, status);
 const remove = (status = 200, id = "sample") => call("DELETE", `${collection}/${id}`, status);
 const refresh = () => call("POST", `${collection}/refresh`, 200);
 const answer = (status = 200) => call("GET", "/api/sample", status);
@@ -408,7 +408,7 @@ switch (mode) {
     } else {
       fixture = fixtureRelease(base, "2.0.0", { runtimeId: "echo" });
       await refresh();
-      await install();
+      await install(200, "sample", "?now=1");
     }
 
     const joined = await runAgent({ ...params, message: removing ? "release" : "follow up" });
@@ -840,7 +840,7 @@ switch (mode) {
       { ...next.entry, size: bundle.length, sha256: createHash("sha256").update(bundle).digest("hex") },
     ] } };
     await refresh();
-    assert.deepEqual(JSON.parse(await install(409)), { error: "The extension check timed out." });
+    assert.deepEqual(JSON.parse(await install(409)), { error: "The extension check timed out.", code: "start" });
     assert.deepEqual(await fs.readdir(path.join(root, ".staging")), []);
     assert.deepEqual(await snapshot(target), firstFiles);
     assert.equal(await answer(), "1.0.0");
@@ -893,6 +893,155 @@ switch (mode) {
     await remove(200, "mail");
     assert.deepEqual(getOAuthProvider("google"), provider);
     assert.ok(getExtensionRuntime().isEnabled("drive"));
+    break;
+  }
+  case "in-use": {
+    const { beginActiveWork } = await import("../agents/active-turns.js");
+    const rowFor = async (id = "sample") => {
+      const body = JSON.parse(await call("GET", collection, 200)) as { entries: Array<{ id: string; inUseBy?: Array<{ id: string; name: string }> }> };
+      const found = body.entries.find((item) => item.id === id);
+      assert.ok(found);
+      return found;
+    };
+
+    // Idle agent: inUseBy is absent.
+    setLoadedConfig({ ...config, agents: [{ ...config.agents[0], extensions: { sample: { enabled: true } } }] });
+    assert.equal("inUseBy" in (await rowFor("sample")), false);
+
+    // Working agent using sample directly: GET reports inUseBy, POST blocks before download, ?now=1 bypasses.
+    fixture = fixtureRelease(base, "2.0.0");
+    await refresh();
+    let endWork = beginActiveWork({ kind: "script", agentId: "fixture", startedAt: new Date().toISOString() });
+    try {
+      assert.deepEqual((await rowFor("sample")).inUseBy, [{ id: "fixture", name: "Fixture" }]);
+      let downloadedBeforeBlock = false;
+      downloaded = () => { downloadedBeforeBlock = true; };
+      const blocked = JSON.parse(await install(409, "sample"));
+      assert.equal(blocked.code, "in_use");
+      assert.deepEqual(blocked.inUseBy, [{ id: "fixture", name: "Fixture" }]);
+      assert.equal(downloadedBeforeBlock, false);
+      assert.equal(await answer(), "1.0.0");
+      downloaded = undefined;
+
+      // ?now=1 skips the check and updates in place.
+      await install(200, "sample", "?now=1");
+      assert.equal(await answer(), "2.0.0");
+    } finally {
+      downloaded = undefined;
+      endWork();
+    }
+
+    // Dependent extension being used by a working agent blocks updating sample.
+    setLoadedConfig({ ...config, agents: [{ ...config.agents[0], extensions: { dependent: { enabled: true } } }] });
+    fixture = fixtureRelease(base, "1.0.0", { id: "dependent", dependencies: ["sample"] });
+    await refresh();
+    await install(200, "dependent");
+    assert.ok(hooks.includes("dependent start 1.0.0 1.0.0"));
+    fixture = fixtureRelease(base, "3.0.0");
+    await refresh();
+    endWork = beginActiveWork({ kind: "script", agentId: "fixture", startedAt: new Date().toISOString() });
+    try {
+      const blockedDep = JSON.parse(await install(409, "sample"));
+      assert.equal(blockedDep.code, "in_use");
+      assert.deepEqual(blockedDep.inUseBy, [{ id: "fixture", name: "Fixture" }]);
+      assert.equal(await answer(), "2.0.0");
+    } finally {
+      endWork();
+    }
+
+    // Agent starts working *during* the download: second check rejects without stopping old version.
+    const releaseDownload = gate();
+    const downloadStarted = gate();
+    pauseBundle = releaseDownload.promise;
+    downloaded = downloadStarted.resolve;
+    const hooksBefore = hooks.length;
+    const pendingInstall = install(409, "sample");
+    await downloadStarted.promise;
+    endWork = beginActiveWork({ kind: "script", agentId: "fixture", startedAt: new Date().toISOString() });
+    releaseDownload.resolve();
+    try {
+      const blockedMid = JSON.parse(await pendingInstall);
+      assert.equal(blockedMid.code, "in_use");
+      assert.deepEqual(blockedMid.inUseBy, [{ id: "fixture", name: "Fixture" }]);
+      assert.equal(hooks.length, hooksBefore);
+      assert.equal(await answer(), "2.0.0");
+    } finally {
+      pauseBundle = undefined;
+      downloaded = undefined;
+      endWork();
+    }
+
+    // Runtime extension being used by a working agent blocks updating it.
+    fixture = fixtureRelease(base, "1.0.0", { id: "other", runtimeId: "echo" });
+    await refresh();
+    await install(200, "other");
+    setLoadedConfig({ ...config, agents: [{ ...config.agents[0], sdk: "echo" }] });
+    fixture = fixtureRelease(base, "2.0.0", { id: "other", runtimeId: "echo" });
+    await refresh();
+    endWork = beginActiveWork({ kind: "script", agentId: "fixture", startedAt: new Date().toISOString() });
+    try {
+      const blockedRt = JSON.parse(await install(409, "other"));
+      assert.equal(blockedRt.code, "in_use");
+      assert.deepEqual(blockedRt.inUseBy, [{ id: "fixture", name: "Fixture" }]);
+    } finally {
+      endWork();
+    }
+
+    // Download failure (digest mismatch & offline bundle) reports code: "download".
+    const nextSample = fixtureRelease(base, "4.0.0");
+    fixture = { ...nextSample, catalog: { ...nextSample.catalog, extensions: [{ ...nextSample.entry, sha256: "0".repeat(64) }] } };
+    await refresh();
+    assert.equal(JSON.parse(await install(409, "sample")).code, "download");
+    fixture = nextSample;
+    await refresh();
+    catalogOffline = true;
+    try {
+      assert.equal(JSON.parse(await install(409, "sample")).code, "download");
+    } finally {
+      catalogOffline = false;
+    }
+
+    // Start failure with old version restored reports code: "start".
+    fixture = fixtureRelease(base, "4.0.0", { failStart: true });
+    await refresh();
+    assert.equal(JSON.parse(await install(409, "sample")).code, "start");
+    assert.equal(await answer(), "2.0.0");
+
+    // Failed restore leaving a previously loaded extension unloaded reports code: "off" (wins over "start").
+    const rename = fs.rename;
+    fs.rename = async (from, to) => {
+      if (String(from).startsWith(path.join(root, ".trash") + path.sep) && to === target) throw new Error("Backup rename failed.");
+      return rename(from, to);
+    };
+    try {
+      assert.equal(JSON.parse(await install(409, "sample")).code, "off");
+    } finally {
+      fs.rename = rename;
+    }
+
+    // Unloaded extension failing to install (config check) is NOT "off" (reports "start").
+    setLoadedConfig({ ...config, extensions: { ...config.extensions, inactive: {} } });
+    fixture = fixtureRelease(base, "1.0.0", { id: "inactive", failConfig: true });
+    await refresh();
+    assert.equal(JSON.parse(await install(409, "inactive")).code, "start");
+
+    // Lock held by another extension change reports code: "busy".
+    const releaseBusy = gate();
+    const busyStarted = gate();
+    pauseBundle = releaseBusy.promise;
+    downloaded = busyStarted.resolve;
+    fixture = fixtureRelease(base, "2.0.0", { id: "other", runtimeId: "echo" });
+    await refresh();
+    const holder = install(200, "other");
+    await busyStarted.promise;
+    try {
+      assert.equal(JSON.parse(await install(409, "other")).code, "busy");
+    } finally {
+      pauseBundle = undefined;
+      downloaded = undefined;
+      releaseBusy.resolve();
+      await holder;
+    }
     break;
   }
   default: throw new Error("Unknown test case.");

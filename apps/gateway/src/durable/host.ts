@@ -1966,7 +1966,7 @@ export class DurableHost {
           const seen = new Set<string>();
           const items: import("@mage/shared").ActiveWorkItem[] = [];
           for (const submission of inspection.submissions) {
-            if (submission.type === "write") continue;
+            if (submission.type === "write" || submission.status !== "placed") continue;
             const id = `submission:${submission.id}`;
             seen.add(id);
             let startedAt = this.activeWorkStartedAt.get(id);

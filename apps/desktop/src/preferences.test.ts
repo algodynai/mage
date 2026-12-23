@@ -2,7 +2,16 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { readSplashPreference, readThemePreference, readWindowBounds, writeSplashPreference, writeThemePreference, writeWindowBounds } from "./preferences.js";
+import {
+  readDismissedExtensionUpdates,
+  readSplashPreference,
+  readThemePreference,
+  readWindowBounds,
+  writeDismissedExtensionUpdates,
+  writeSplashPreference,
+  writeThemePreference,
+  writeWindowBounds,
+} from "./preferences.js";
 
 it.each([[null, true], ["{", true], ['{"splash":0}', true], ['{"splash":true}', true], ['{"splash":false}', false]])(
   "reads splash preference %s as %s", async (content, enabled) => {
@@ -67,4 +76,38 @@ it.each([
   withUserData(async (userData) => {
     await fs.writeFile(path.join(userData, "desktop-preferences.json"), content);
     expect(readWindowBounds(userData)).toBeUndefined();
+  }));
+
+it("round trips dismissed extension updates and keeps other preferences", () =>
+  withUserData(async (userData) => {
+    expect(readDismissedExtensionUpdates(userData)).toEqual({});
+    await fs.writeFile(path.join(userData, "desktop-preferences.json"), '{"splash":false,"theme":"dark"}');
+    const dismissed = { mcp: "a".repeat(64), exa: "b".repeat(64) };
+    writeDismissedExtensionUpdates(userData, dismissed);
+    expect(readDismissedExtensionUpdates(userData)).toEqual(dismissed);
+    expect(readSplashPreference(userData)).toBe(false);
+    expect(readThemePreference(userData)).toBe("dark");
+    writeSplashPreference(userData, true);
+    expect(readDismissedExtensionUpdates(userData)).toEqual(dismissed);
+  }));
+
+it("drops malformed entries when reading or writing dismissed extension updates", () =>
+  withUserData(async (userData) => {
+    const valid = "a".repeat(64);
+    await fs.writeFile(
+      path.join(userData, "desktop-preferences.json"),
+      JSON.stringify({
+        dismissedExtensionUpdates: {
+          mcp: valid,
+          badNum: 123,
+          empty: "",
+          badNull: null,
+          shortHex: "abc123",
+          constructor: valid,
+        },
+      }),
+    );
+    expect(readDismissedExtensionUpdates(userData)).toEqual({ mcp: valid });
+    await fs.writeFile(path.join(userData, "desktop-preferences.json"), '{"dismissedExtensionUpdates":["mcp"]}');
+    expect(readDismissedExtensionUpdates(userData)).toEqual({});
   }));

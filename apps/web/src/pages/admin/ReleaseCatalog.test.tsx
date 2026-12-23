@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { ReleaseCatalog } from "./ReleaseCatalog";
 import { releaseCatalogChanged } from "../../api/release-catalog";
 import { apiFetch } from "../../api/core";
+import { resetExtensionUpdatesForTests } from "../../lib/extension-updates";
 import type { ReleaseCatalogRow } from "@mage/shared";
 
 vi.mock("../../api/core", () => ({ apiFetch: vi.fn() }));
@@ -14,7 +15,7 @@ const available: ReleaseCatalogRow = { id: "sample", name: "Sample", description
 const other: ReleaseCatalogRow = { id: "other", name: "Other", category: "search", usedByAgents: 0, state: "manual" };
 const catalog = (sample: ReleaseCatalogRow) => Response.json({ source: "fixture", fetchedAt: null, stale: false, entries: [sample, other] });
 let dispose: (() => void) | undefined;
-afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.resetAllMocks(); });
+afterEach(() => { dispose?.(); document.body.replaceChildren(); resetExtensionUpdatesForTests(); vi.resetAllMocks(); });
 
 it("shows the required version sent by an older linked gateway", async () => {
   request.mockResolvedValueOnce(Response.json({
@@ -245,4 +246,119 @@ it("shows usage counts only where relevant and limits the actions for a hand-man
   expect(runtime.queryByRole("menuitem", { name: "Documentation" })).toBeNull();
   expect(within(scope.getByRole("listitem", { name: "Unused" })).queryByText(/used by/i)).toBeNull();
   expect(within(scope.getByRole("listitem", { name: "Sample" })).getByText(/Used by 2 agents/)).toBeTruthy();
+});
+
+it("waits on in_use in Settings, keeps waiting across unmount, and supports Update now", async () => {
+  let busy = true;
+  let installed = false;
+  const calls: string[] = [];
+  const updateRow = (): ReleaseCatalogRow => installed
+    ? { ...available, state: "installed", installedVersion: "0.3.3", version: "0.3.3", sha256: "a".repeat(64) }
+    : {
+        ...available,
+        state: "update",
+        version: "0.3.3",
+        installedVersion: "0.3.2",
+        sha256: "a".repeat(64),
+        ...(busy ? { inUseBy: [{ id: "pif", name: "Pif" }] } : {}),
+      };
+
+  request.mockImplementation(async (target, init) => {
+    if (target === path && init?.method === "GET") return catalog(updateRow());
+    if (target === `${path}/sample/install` && init?.method === "POST") {
+      calls.push("install");
+      return Response.json({ error: "in use", code: "in_use", inUseBy: [{ id: "pif", name: "Pif" }] }, { status: 409 });
+    }
+    if (target === `${path}/sample/install?now=1` && init?.method === "POST") {
+      calls.push("install?now=1");
+      installed = true;
+      busy = false;
+      return Response.json(updateRow());
+    }
+    throw new Error(`Unexpected request: ${target}`);
+  });
+
+  dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} />, document.body);
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Update to 0.3.3" })).toBeTruthy());
+
+  fireEvent.click(card().getByRole("button", { name: "Update to 0.3.3" }));
+  await vi.waitFor(() => {
+    expect(card().getByText("Updates when Pif finishes.")).toBeTruthy();
+    expect(card().getByRole("button", { name: "Update now" })).toBeTruthy();
+  });
+
+  // Unmount and remount: the wait continues from the shared store.
+  dispose();
+  document.body.replaceChildren();
+  dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} />, document.body);
+  await vi.waitFor(() => {
+    expect(card().getByText("Updates when Pif finishes.")).toBeTruthy();
+    expect(card().getByRole("button", { name: "Update now" })).toBeTruthy();
+  });
+
+  fireEvent.click(card().getByRole("button", { name: "Update now" }));
+  await vi.waitFor(() => expect(card().getByText("Updated")).toBeTruthy());
+  expect(calls).toEqual(["install", "install?now=1"]);
+});
+
+it("refreshes an open Extensions page when releaseCatalogChanged fires for its gateway", async () => {
+  let installed = false;
+  request.mockImplementation(async (target, init) => {
+    if (target === path && init?.method === "GET") {
+      return catalog(installed
+        ? { ...available, state: "installed", installedVersion: "0.3.3", version: "0.3.3", sha256: "a".repeat(64) }
+        : { ...available, state: "update", version: "0.3.3", installedVersion: "0.3.2", sha256: "a".repeat(64) });
+    }
+    throw new Error(`Unexpected request: ${target}`);
+  });
+
+  dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} />, document.body);
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Update to 0.3.3" })).toBeTruthy());
+
+  installed = true;
+  window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: "east" }));
+  await vi.waitFor(() => expect(card().queryByRole("button", { name: "Update to 0.3.3" })).toBeNull());
+});
+
+it("keeps Outcome unknown on a linked gateway when an update response is lost and status cannot be confirmed", async () => {
+  const updateRow = (): ReleaseCatalogRow => ({
+    ...available,
+    state: "update",
+    version: "0.3.3",
+    installedVersion: "0.3.2",
+    sha256: "a".repeat(64),
+  });
+  let installs = 0;
+  let reads = 0;
+  request.mockImplementation(async (target, init) => {
+    if (target === path && init?.method === "GET") {
+      reads++;
+      if (reads === 2) throw new TypeError("still offline");
+      return catalog(reads >= 3
+        ? { ...available, state: "installed", installedVersion: "0.3.3", version: "0.3.3", sha256: "a".repeat(64) }
+        : updateRow());
+    }
+    if (target === `${path}/sample/install` && init?.method === "POST") {
+      installs++;
+      throw new TypeError("Failed to fetch");
+    }
+    throw new Error(`Unexpected request: ${target}`);
+  });
+
+  dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} />, document.body);
+  const card = () => within(getByRole(document.body, "listitem", { name: "Sample" }));
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Update to 0.3.3" })).toBeTruthy());
+
+  fireEvent.click(card().getByRole("button", { name: "Update to 0.3.3" }));
+  await vi.waitFor(() => {
+    expect(card().getByRole("alert").textContent).toContain("unknown");
+    expect(card().getByRole("button", { name: "Check current status" })).toBeTruthy();
+  });
+  expect(installs).toBe(1);
+
+  fireEvent.click(card().getByRole("button", { name: "Check current status" }));
+  await vi.waitFor(() => expect(card().getByRole("button", { name: "Actions for Sample" })).toBeTruthy());
+  expect(installs).toBe(1);
 });

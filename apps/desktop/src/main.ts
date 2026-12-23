@@ -3,6 +3,7 @@ import path from "node:path";
 import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell, type MenuItem, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { createDesktopTheme } from "./desktop-theme.js";
 import { attachDesktopFolderPicker } from "./desktop-folder.js";
+import { attachDesktopExtensionUpdates } from "./desktop-extension-updates.js";
 import { createDesktopUpdateBridge } from "./desktop-update.js";
 import { createDevHome, seedDevHome } from "./dev-home.js";
 import { errorPageUrl } from "./error-page.js";
@@ -156,6 +157,7 @@ function createWindow(userData: string, theme: ReturnType<typeof createDesktopTh
     return firstScreen;
   });
   attachDesktopFolderPicker(win, activeOrigin, (window, options) => dialog.showOpenDialog(window, options));
+  attachDesktopExtensionUpdates(win, userData, activeOrigin);
   updateBridge.attach(win, activeOrigin, desktopUpdater);
   attachWindowButtons(win);
   // Child windows (OAuth) must reach identity providers, so only the main window is pinned.

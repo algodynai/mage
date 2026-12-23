@@ -2,8 +2,9 @@ import { Icon } from "../../components/ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
 import { For, Match, Show, Switch, createComputed, createMemo, createResource, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
 import type { ReleaseCatalogRow, ReleaseCatalogView } from "@mage/shared";
-import { changeReleaseCatalog, fetchCatalogRuntime, fetchReleaseCatalog, releaseCatalogChanged, saveCatalogRuntimePath } from "../../api/release-catalog";
+import { changeReleaseCatalog, fetchCatalogRuntime, fetchReleaseCatalog, lostCatalogResponse, releaseCatalogChanged, saveCatalogRuntimePath } from "../../api/release-catalog";
 import { gatewayKey, type GatewayName } from "../../api/gateway";
+import { clearUnknownExtensionUpdate, enqueueExtensionUpdate, extensionUpdateRow, formatWaitingMessage } from "../../lib/extension-updates";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { TextField } from "../../components/ui/Field";
@@ -25,9 +26,15 @@ const badge = (entry: ReleaseCatalogRow) => ({ available: "Available", installed
 const label = (entry: ReleaseCatalogRow) => entry.name ?? entry.id;
 const usage = (entry: ReleaseCatalogRow) => entry.usedByAgents === 0 ? "Not used by any agent" : `Used by ${entry.usedByAgents} ${entry.usedByAgents === 1 ? "agent" : "agents"}`;
 
-/** A linked-gateway call whose result is unknown: a dropped connection, or the relay 502 after a timeout or unreadable reply. */
-const lostResponse = (error: unknown) => error instanceof TypeError ||
-  (error instanceof Error && (error.message === "gateway_offline" || error.message === "invalid_remote_response"));
+let ownCatalogEventDepth = 0;
+function emitCatalogChanged(gateway: GatewayName) {
+  ownCatalogEventDepth++;
+  try {
+    window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: gateway }));
+  } finally {
+    ownCatalogEventDepth--;
+  }
+}
 
 function RuntimePath(props: { gateway: GatewayName; id: string; canWrite: boolean }) {
   const [value, setValue] = createSignal("");
@@ -66,7 +73,7 @@ function RuntimePath(props: { gateway: GatewayName; id: string; canWrite: boolea
     try {
       await saveCatalogRuntimePath(props.gateway, props.id, path);
       // A new path changes which CLI lists the models: model lists elsewhere must reread.
-      window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: props.gateway }));
+      emitCatalogChanged(props.gateway);
       if (controller.signal.aborted) return;
       setValue(path ?? "");
       await refetch();
@@ -140,6 +147,19 @@ export function ReleaseCatalog(props: {
     setUpdated({});
   });
   onCleanup(() => { visit++; });
+  createComputed(() => {
+    const target = props.gateway;
+    if (!props.ready) return;
+    const onCatalogChange = (event: Event) => {
+      if (!(event instanceof CustomEvent) || ownCatalogEventDepth > 0) return;
+      const expected = target === undefined ? null : target;
+      if (event.detail !== expected) return;
+      props.onChange?.();
+      void refetch();
+    };
+    window.addEventListener(releaseCatalogChanged, onCatalogChange);
+    onCleanup(() => window.removeEventListener(releaseCatalogChanged, onCatalogChange));
+  });
   const categories = createMemo(() => Array.from(new Set(data()?.entries.flatMap((entry) => entry.category ? [entry.category] : []))).sort());
   const entries = createMemo(() => data()?.entries.filter((entry) =>
     (!category() || entry.category === category()) &&
@@ -153,18 +173,19 @@ export function ReleaseCatalog(props: {
     setErrors((all) => ({ ...all, [item.id]: undefined }));
     setUpdated((all) => ({ ...all, [item.id]: false }));
     try {
-      if (unknownRows()[item.id]) {
+      if (unknownRows()[item.id] || extensionUpdateRow(gateway, item.id)?.status === "unknown") {
         const fresh = await fetchReleaseCatalog(gateway);
         if (mine !== visit) return;
         if (!fresh) throw new Error("Could not read the current catalog.");
         setUnknownRows((all) => ({ ...all, [item.id]: false }));
+        clearUnknownExtensionUpdate(gateway, item.id);
         mutate({ key: gatewayKey(gateway), data: fresh });
-        window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: gateway }));
+        emitCatalogChanged(gateway);
         props.onChange?.();
         return;
       }
       const entry = await changeReleaseCatalog(gateway, item.id, remove);
-      window.dispatchEvent(new CustomEvent(releaseCatalogChanged, { detail: gateway }));
+      emitCatalogChanged(gateway);
       if (mine !== visit) return;
       if (!remove && item.state === "update") setUpdated((all) => ({ ...all, [item.id]: true }));
       const previous = data();
@@ -179,7 +200,7 @@ export function ReleaseCatalog(props: {
       await refetch();
     } catch (error) {
       if (mine !== visit) return;
-      if (gateway !== undefined && !remove && lostResponse(error)) {
+      if (gateway !== undefined && !remove && lostCatalogResponse(error)) {
         setUnknownRows((all) => ({ ...all, [item.id]: true }));
       } else {
         setErrors((all) => ({ ...all, [item.id]: error instanceof Error ? error.message : "The extension operation failed." }));
@@ -195,8 +216,12 @@ export function ReleaseCatalog(props: {
       return url && /^https?:\/\//i.test(url) && URL.canParse(url) ? url : undefined;
     };
     const canRemove = () => !!entry.installedVersion && entry.state !== "manual";
-    const waiting = () => pending()[entry.id];
-    const unknown = () => unknownRows()[entry.id];
+    const storeRow = () => extensionUpdateRow(props.gateway, entry.id);
+    const waiting = () => pending()[entry.id] || storeRow()?.status === "updating" || storeRow()?.status === "queued";
+    const waitingForAgents = () => storeRow()?.status === "waiting";
+    const unknown = () => unknownRows()[entry.id] || storeRow()?.status === "unknown";
+    const rowError = () => errors()[entry.id] ?? (storeRow()?.status === "failed" ? storeRow()?.failureMessage : undefined);
+    const showUpdated = () => justUpdated(entry) || (storeRow()?.status === "updated" && entry.state === "installed");
     const rowMeta = () => [
       !entry.runtime && (isInstalled(entry) || entry.usedByAgents > 0) ? usage(entry) : undefined,
       entry.category?.replace(/^./, (letter) => letter.toUpperCase()),
@@ -205,8 +230,19 @@ export function ReleaseCatalog(props: {
     const warning = () => entry.state === "update" ? `${entry.version} available` : entry.state === "incompatible" ? badge(entry) : undefined;
     const action = () => (
       <Button size="sm" variant={entry.state === "update" ? "primary" : "secondary"}
-        disabled={waiting()} onClick={() => void change(entry, false)}>
-        {entry.state === "update" ? `Update to ${entry.version}` : "Install"}
+        disabled={waiting()} onClick={() => {
+          if (entry.state === "update") {
+            if (!props.ready || !props.canWrite || waiting()) return;
+            setErrors((all) => ({ ...all, [entry.id]: undefined }));
+            enqueueExtensionUpdate(props.gateway, entry.id, {
+              entry,
+              now: waitingForAgents(),
+            });
+            return;
+          }
+          void change(entry, false);
+        }}>
+        {entry.state === "update" ? (waitingForAgents() ? "Update now" : `Update to ${entry.version}`) : "Install"}
       </Button>
     );
     const menuItems = () => {
@@ -216,7 +252,7 @@ export function ReleaseCatalog(props: {
       if (canRemove()) items.push({ label: "Remove", icon: "trash-2", danger: true, onSelect: () => setConfirm(entry.id) });
       return items;
     };
-    const hasExtra = () => selected() === entry.id || waiting() || unknown() || !!errors()[entry.id] || props.canWrite && entry.state === "update" && phone();
+    const hasExtra = () => selected() === entry.id || waiting() || waitingForAgents() || unknown() || !!rowError() || props.canWrite && entry.state === "update" && phone();
     return <ListRow label={label(entry)}
       name={<>
         <button type="button" class="release-catalog-title" aria-expanded={selected() === entry.id}
@@ -239,7 +275,7 @@ export function ReleaseCatalog(props: {
             <Button size="sm" disabled={waiting()} onClick={() => void change(entry, false)}>Check current status</Button>
           </Match>
           <Match when={true}>
-            <Show when={justUpdated(entry)}><StatusWord tone="ok" icon="check">Updated</StatusWord></Show>
+            <Show when={showUpdated()}><StatusWord tone="ok" icon="check">Updated</StatusWord></Show>
             <Show when={entry.state === "available" || entry.state === "update" && !phone()}>{action()}</Show>
             <Show when={isInstalled(entry) && menuItems().length}>
               <ActionMenu label={`Actions for ${label(entry)}`} class="settings-row-menu-trigger"
@@ -259,9 +295,10 @@ export function ReleaseCatalog(props: {
             </Show>
           </div>
         </Show>
-        <Show when={waiting()}><div role="status">Operation in progress.</div></Show>
+        <Show when={waitingForAgents()}><div role="status">{formatWaitingMessage(storeRow()?.inUseBy)}</div></Show>
+        <Show when={waiting()}><div role="status">{storeRow()?.status === "queued" ? "Next" : "Operation in progress."}</div></Show>
         <Show when={unknown()}><div role="alert" class="top-error">The result is unknown because the response was lost. Check the current status before retrying.</div></Show>
-        <Show when={errors()[entry.id]}>{(error) => <div role="alert" class="top-error">{error()}</div>}</Show>
+        <Show when={rowError()}>{(error) => <div role="alert" class="top-error">{error()}</div>}</Show>
       </> : undefined}
     />;
   }

@@ -67,7 +67,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function enabledForAgent(agent: AgentConfig, extensionId: string): boolean {
+export function enabledForAgent(agent: AgentConfig, extensionId: string): boolean {
   const extensions = agent.extensions as Record<string, unknown> | undefined;
   const value = extensions?.[extensionId];
   return isRecord(value) && value.enabled !== false;

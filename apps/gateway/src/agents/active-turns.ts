@@ -28,16 +28,21 @@ let sessionTurns: ActiveTurnEntry[] = [];
 const extensionWork = new Map<string, ActiveWorkItem[]>();
 const trackedWork = new Map<symbol, ActiveTurnEntry>();
 
+/** Current in-memory list of active work entries, matching the state file. */
+export function getActiveTurns(): ActiveTurnEntry[] {
+  return [
+    ...sessionTurns,
+    ...[...extensionWork.values()].flat(),
+    ...trackedWork.values(),
+  ];
+}
+
 function write(): void {
   const file = activeTurnsPath();
   const body: ActiveTurnsFile = {
     pid: process.pid,
     updatedAt: new Date().toISOString(),
-    turns: [
-      ...sessionTurns,
-      ...[...extensionWork.values()].flat(),
-      ...trackedWork.values(),
-    ],
+    turns: getActiveTurns(),
   };
   const tmp = `${file}.${process.pid}.tmp`;
   try {

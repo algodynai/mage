@@ -1,33 +1,26 @@
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { createSignal, For, onCleanup, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import {
-  fetchAgentSessions,
   archiveAgentSession,
   deleteAgentSession,
 } from "../api";
 import type { SessionSummary } from "../api/types";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { relativeTime } from "../lib/relative-time";
+import { createCachedRead } from "../lib/cached-read";
+import { archivedSessionsQuery } from "../lib/page-reads";
 import { showToast } from "../lib/toast";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
 
 export function SessionArchive() {
   const navigate = useNavigate();
-  const [archive, { mutate, refetch }] = createResource(async (): Promise<{ sessions: SessionSummary[]; error?: string }> => {
-    try {
-      const response = await fetchAgentSessions({ includeArchived: true });
-      return { sessions: response.items.filter((session) => session.archived !== null) };
-    } catch (cause) {
-      return { sessions: [], error: cause instanceof Error ? cause.message : "Failed to load archived sessions" };
-    }
-  });
+  const archive = createCachedRead(archivedSessionsQuery, { holdPage: true });
   const [actionError, setError] = createSignal<string>();
-  const error = () => actionError() ?? archive.latest?.error;
-  const sessions = () => archive.latest?.sessions ?? [];
-  const removeSession = (id: string) => mutate((current) => current && {
-    ...current,
-    sessions: current.sessions.filter((session) => session.sessionId !== id),
-  });
+  const error = () => {
+    const cause = archive.error();
+    return actionError() ?? (cause ? cause instanceof Error ? cause.message : "Failed to load archived sessions" : undefined);
+  };
+  const removeSession = (id: string) => archive.mutate((sessions) => sessions?.filter((session) => session.sessionId !== id));
   const [deletingSession, setDeletingSession] = createSignal<SessionSummary>();
   const [currentTime, setCurrentTime] = createSignal(Date.now());
 
@@ -37,18 +30,20 @@ export function SessionArchive() {
 
   const onSessionsChanged = () => {
     setError(undefined);
-    void refetch();
+    void archive.refetch();
   };
   window.addEventListener("chat-projects-changed", onSessionsChanged);
   onCleanup(() => window.removeEventListener("chat-projects-changed", onSessionsChanged));
 
   const restore = async (session: SessionSummary) => {
     setError(undefined);
+    const index = archive.data()?.indexOf(session) ?? 0;
+    removeSession(session.sessionId);
     try {
       await archiveAgentSession(session.agentId, session.sessionId, false);
-      removeSession(session.sessionId);
       showToast("Chat restored", "success");
     } catch (cause) {
+      archive.mutate((sessions) => sessions?.some((row) => row.sessionId === session.sessionId) ? sessions : sessions?.toSpliced(index, 0, session));
       setError(
         cause instanceof Error ? cause.message : "Failed to restore session"
       );
@@ -187,17 +182,17 @@ export function SessionArchive() {
             </div>
           )}
         </Show>
-        <Show when={archive.loading}>
+        <Show when={archive.loading() && !archive.data()}>
           <p role="status" class="archive-empty">
             Loading archived chats…
           </p>
         </Show>
-        <Show when={!archive.loading && sessions().length === 0}>
+        <Show when={archive.data()?.length === 0}>
           <p class="archive-empty">No archived chats.</p>
         </Show>
-        <Show when={!archive.loading && sessions().length > 0}>
+        <Show when={archive.data()?.length}>
           <ul class="archive-session-list">
-            <For each={sessions()}>
+            <For each={archive.data()}>
               {(session) => {
                 const title = () =>
                   session.title || session.firstUserMessage || session.sessionId;

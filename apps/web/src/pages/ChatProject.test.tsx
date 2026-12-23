@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { within } from "@testing-library/dom";
 
@@ -274,7 +275,7 @@ describe("ChatProject", () => {
   it("renders 'Project not found.' and link to /agents when fetchChatProject rejects (404) without throwing", async () => {
     dispose?.();
     container.remove();
-    fetchProject.mockRejectedValueOnce(new Error("Not found"));
+    fetchProject.mockRejectedValueOnce(Object.assign(new Error("Not found"), { status: 404 }));
     container = document.createElement("div");
     document.body.append(container);
     
@@ -289,5 +290,31 @@ describe("ChatProject", () => {
     const link = container.querySelector('a[href="/agents"]');
     expect(link).toBeTruthy();
     expect(link?.textContent).toContain("Back to agents");
+  });
+
+  it("keeps the page and its nodes while a change event refreshes it, and shows a new name at once", async () => {
+    dispose?.();
+    dispose = render(() => <Suspense fallback="page gone"><ChatProject /></Suspense>, container);
+    await tick();
+    const header = container.querySelector("header");
+    const files = container.querySelector("#files-heading");
+    fetchProject.mockReturnValueOnce(new Promise(() => {}));
+    fetchSessions.mockReturnValueOnce(new Promise(() => {}));
+    window.dispatchEvent(new Event("chat-projects-changed"));
+    expect(container.textContent).not.toContain("page gone");
+    expect(container.querySelector("header")).toBe(header);
+    expect(container.querySelector("#files-heading")).toBe(files);
+
+    const save = Promise.withResolvers<void>();
+    renameProject.mockReturnValueOnce(save.promise);
+    container.querySelector<HTMLElement>(".project-title-button")!.click();
+    const input = container.querySelector<HTMLInputElement>("input.project-title-input")!;
+    input.value = "Essays";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(container.querySelector("h1")?.textContent).toContain("Essays");
+    save.reject(new Error("offline"));
+    await tick();
+    expect(container.textContent).toContain("Unable to rename project.");
   });
 });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { clearCached } from "../api/cache";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, getByRole, getByText, queryByRole, queryByText } from "@testing-library/dom";
 import { render } from "solid-js/web";
@@ -195,7 +196,7 @@ describe("Skill page", () => {
     };
     await mount();
     await vi.waitFor(() => expect(root.querySelector(".skill-props")?.textContent).toContain("Everyone can view"));
-    dispose?.(); root.replaceChildren();
+    dispose?.(); root.replaceChildren(); clearCached();
     respond = (path, init) => {
       if (path === "/api/skills/s1" && (init?.method ?? "GET") === "GET") return Response.json(skill({ shares: [{ kind: "user", id: "audrey", mode: "write" }] }));
       if (path === "/api/skills/recipients" && (init?.method ?? "GET") === "GET") return Response.json({ users: [{ id: "audrey", name: "Audrey", email: "audrey@example.test" }] });
@@ -266,7 +267,7 @@ describe("Skill page", () => {
     await mount();
     expect(queryByRole(root, "button", { name: "More for meeting-notes" })).toBeNull();
     expect(queryByRole(root, "button", { name: "Share" })).toBeNull();
-    dispose?.(); root.replaceChildren();
+    dispose?.(); root.replaceChildren(); clearCached();
     respond = (path, init) => {
       if (path === "/api/skills/s1" && (init?.method ?? "GET") === "GET") return Response.json(skill({ canManage: false, ownerName: "Audrey", mode: "write" }));
     };
@@ -280,19 +281,19 @@ describe("Skill page", () => {
   it("links back to the list a skill belongs to", async () => {
     await mount();
     expect(getByRole(root, "link", { name: "Your skills" }).getAttribute("href")).toBe("/skills");
-    dispose?.(); root.replaceChildren();
+    dispose?.(); root.replaceChildren(); clearCached();
     respond = (path, init) => {
       if (path === "/api/skills/s1" && (init?.method ?? "GET") === "GET") return Response.json(skill({ canManage: false, canWrite: false }));
     };
     await mount();
     expect(getByRole(root, "link", { name: "Shared with me" }).getAttribute("href")).toBe("/skills?view=shared");
-    dispose?.(); root.replaceChildren();
+    dispose?.(); root.replaceChildren(); clearCached();
     respond = (path, init) => {
       if (path === "/api/skills/s1" && (init?.method ?? "GET") === "GET") return Response.json(skill({ kind: "agent", agentId: "jony", agentName: "Jony", name: "workspace-notes", canWrite: false, canManage: false }));
     };
     await mount("workspace-notes");
     expect(getByRole(root, "link", { name: "Jony" }).getAttribute("href")).toBe("/skills?view=agents&agent=jony");
-    dispose?.(); root.replaceChildren();
+    dispose?.(); root.replaceChildren(); clearCached();
     respond = (path, init) => {
       if (path === "/api/skills/s1" && (init?.method ?? "GET") === "GET") return Response.json(skill({ kind: "builtin", locked: true, canWrite: false, canManage: false }));
     };

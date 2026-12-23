@@ -1,8 +1,8 @@
 import { Icon } from "../components/ui/Icon";
-import { For, Show, Suspense, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, useContext } from "solid-js";
+import { For, Show, Suspense, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
 import { isPiSdk } from "@mage/shared/types";
-import { fetchSkills, fetchSkill, fetchSkillVersions, uploadSkill, fetchSkillRecipients, saveSkillShares, deleteSkill, skillPath, skillsPath, skillsCategory, skillsCategoryPath, SkillRequestError, type SkillRow, type SkillShare } from "../api/skills";
+import { fetchSkills, fetchSkillVersions, uploadSkill, fetchSkillRecipients, saveSkillShares, deleteSkill, skillPath, skillsPath, skillsCategory, skillsCategoryPath, SkillRequestError, type SkillRow, type SkillShare } from "../api/skills";
 import { rawAgentId, type GatewayName } from "../api/gateway";
 import { missingGatewayText, useGatewayChoice } from "../lib/gateway-choice";
 import { useRequester } from "../lib/requester";
@@ -13,14 +13,12 @@ import { DashboardAccessDialog } from "../components/DashboardAccessDialog";
 import { SkillImportDialog } from "../components/SkillImportDialog";
 import { SkillVersionsDialog } from "../components/SkillVersionsDialog";
 import { fetchMainAgentOptions } from "../api/main-agent";
-import { fetchAgents } from "../api/agents";
 import { startNewChat } from "../api/chat";
 import type { Agent } from "../api/types";
 import { Modal } from "../components/ui/Modal";
 import { findSkillAgent, groupAgentSkills, skillAgentWireId, useSkillsSidebarState, type SkillAddAction } from "../lib/skills-sidebar";
 import { SkillAgentAvatar } from "../components/SkillAgentAvatar";
 import { createSkillAddMenu } from "../components/SkillAddMenu";
-import { PageNavigationContext } from "../api/core";
 import { fetchAgentSettings } from "../api/agent-management";
 import { ActionMenu } from "../components/ui/ActionMenu";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -32,6 +30,8 @@ import { SkillPage } from "./SkillPage";
 import { createSkillAgents } from "../lib/skill-agents";
 import { deleteSkillBody } from "../lib/skill-page";
 import "./SkillsList.css";
+import { createCachedRead } from "../lib/cached-read";
+import { agentsQuery, skillQuery, skillsQuery } from "../lib/page-reads";
 import { useSectionGateways } from "../lib/section-gateway";
 
 const CREATE_SKILL_PROMPT = "Help me create a skill. Let's start with you interviewing me to understand what the skill should do.";
@@ -87,16 +87,13 @@ function SkillsView(props: { gateway?: GatewayName; id?: string; gateways?: read
   const view = () => category().view;
   const agentId = () => { const selected = category(); return selected.view === "agents" ? selected.agent : undefined; };
   const selectedAgent = () => findSkillAgent(agentGroups(), agentId(), gateway);
-  const [skills, { refetch: refetchList }] = createResource(() => !params.id, () => fetchSkills(gateway));
-  const [detail, { refetch: refetchDetail }] = createResource(() => params.id, (id) => fetchSkill(id, gateway));
-  const preparingPage = useContext(PageNavigationContext);
-  const listData = () => {
-    // Let the shell keep the previous route while it prepares this one. On a
-    // direct load, show the list skeleton without suspending the whole page.
-    if (skills.state === "pending" && preparingPage?.()) return skills.latest;
-    return skills.state === "ready" || skills.state === "refreshing" ? skills.latest : undefined;
-  };
-  const detailData = () => detail.error ? undefined : detail.latest;
+  const skills = createCachedRead(() => !params.id && skillsQuery(gateway), { holdPage: true });
+  const detail = createCachedRead(() => params.id ? skillQuery(gateway, params.id) : undefined, { holdPage: true });
+  // After an uncertain write the remote may hold the change although the answer failed. The old data goes away and every
+  // control stays off until a read of the same gateway works, so no later write starts from an old list.
+  const [unknown, setUnknown] = createSignal(false);
+  const listData = () => unknown() ? undefined : skills.data();
+  const detailData = () => unknown() ? undefined : detail.data();
   const agentsState = createSkillAgents({ enabled: () => detailData()?.kind === "user", skillId: () => skillId, gateway });
   const [versionsTick, setVersionsTick] = createSignal(0);
   const versionsEligible = () => { const current = detailData(); return current && current.kind === "user" && current.canWrite ? current : undefined; };
@@ -108,13 +105,8 @@ function SkillsView(props: { gateway?: GatewayName; id?: string; gateways?: read
     return list ? list.versions.length + 1 : undefined;
   };
   const agentGroups = createMemo(() => groupAgentSkills(listData()?.agent ?? []));
-  const [agents] = createResource(
-    async () => {
-      const result = await fetchAgents().catch(() => undefined);
-      return Array.isArray(result) ? result : undefined;
-    },
-  );
-  const agentDirectory = () => agents.state === "ready" ? agents.latest : undefined;
+  const agents = createCachedRead(agentsQuery);
+  const agentDirectory = () => { const list = agents.data(); return Array.isArray(list) ? list : undefined; };
   const agentWireId = () => {
     const id = agentId();
     return id && !skillId ? skillAgentWireId(id, gateway) : undefined;
@@ -150,25 +142,22 @@ function SkillsView(props: { gateway?: GatewayName; id?: string; gateways?: read
     if (directory) sidebar.publishAgents(directory);
   });
   if (skillId) onCleanup(() => sidebar.clearDetail(gateway, skillId));
-  const refetch = () => Promise.all([refetchList(), refetchDetail()]);
+  const refetch = () => Promise.all([skills.refetch(), detail.refetch()]);
   // A read that failed because the peer has no alias gets the upgrade message. Other read failures keep the generic text.
   const readFailure = () => {
-    const failure = detail.error ?? skills.error;
+    const failure = detail.error() ?? skills.error();
     return failure instanceof SkillRequestError && failure.code === "remote_skill_route_unsupported" ? failure.message : undefined;
   };
-  // After an uncertain write the remote may hold the change although the answer failed. Every control stays off until a
-  // read of the same gateway works, so no later write starts from an old list.
-  const [unknown, setUnknown] = createSignal(false);
   const settle = async () => {
-    try { await refetch(); } catch { /* The error state of the resources tells the result. */ }
-    if (!disposed) setUnknown(Boolean(skills.error || detail.error));
+    await refetch();
+    if (!disposed) setUnknown(Boolean(skills.error() || detail.error()));
   };
   // Reads the shares of one skill from its own gateway. The share dialog uses it to recover after a failed save.
   const reloadShares = async (id: string): Promise<SkillShare[]> => {
     const list = await fetchSkills(gateway);
     const row = [...list.mine, ...list.sharedWithMe].find((item) => item.id === id);
     if (!row) throw new Error("The skill is not in the list.");
-    if (!disposed) void refetch().catch(() => undefined);
+    if (!disposed) void refetch();
     return row.shares ?? [];
   };
   const retry = async () => {
@@ -183,7 +172,7 @@ function SkillsView(props: { gateway?: GatewayName; id?: string; gateways?: read
     const refresh = () => {
       if (refreshing || disposed || unknown()) return;
       refreshing = true;
-      void refetch().catch(() => undefined).finally(() => { refreshing = false; });
+      void refetch().finally(() => { refreshing = false; });
     };
     const timer = window.setInterval(refresh, 4_000);
     const focus = () => { refresh(); if (agentWireId()) void refetchSettings(); agentsState.focus(); };
@@ -419,17 +408,17 @@ function SkillsView(props: { gateway?: GatewayName; id?: string; gateways?: read
       // The remote can delete before its answer fails. Read the same gateway before another write.
       if (failed && !disposed) await settle();
     }} />}</Show>
-    <Show when={!skillId && (skills.error || categoryRows().length || agentLibrary().length)}>
+    <Show when={!skillId && (skills.error() || categoryRows().length || agentLibrary().length)}>
       <div class="skills-search"><Icon name="search" aria-hidden="true" />
         <input ref={searchInput} type="search" aria-label="Search skills" placeholder="Search skills" value={search()} onInput={(event) => setSearch(event.currentTarget.value)} />
         <Show when={search()}><Button variant="ghost" aria-label="Clear search" icon="x" onClick={clearSearch}>{null}</Button></Show>
       </div>
     </Show>
-    <Show when={skills.error || detail.error || error() || unknown()}>
+    <Show when={skills.error() || detail.error() || error() || unknown()}>
       <Notice busy={!!busy()} onAction={() => void retry()}>{error() || readFailure() || (skillId ? "Unable to load skills." : `Couldn’t load skills from ${gateway ?? "this computer"}.`)}</Notice>
     </Show>
-    <Show when={skills.state === "pending"}><Skeleton /></Show>
-    <Show when={detail.state === "pending"}><p class="skills-notice" role="status">Loading skills…</p></Show>
+    <Show when={skills.loading() && !skills.data() && !skills.error()}><Skeleton /></Show>
+    <Show when={detail.loading() && !detail.data() && !detail.error()}><p class="skills-notice" role="status">Loading skills…</p></Show>
     <Show when={params.id ? detailData() : undefined}>{(row) => <SkillPage skill={row()} gateway={gateway} agentsState={agentsState}
       directory={() => directory()} multiUser={multiUser()} linkedGateways={(props.gateways ?? []).length > 0}
       recipients={() => recipientDirectory()} versionCount={() => detailVersionCount()} unknown={unknown()}

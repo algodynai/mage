@@ -201,6 +201,8 @@ describe("main agent home", () => {
     await vi.advanceTimersByTimeAsync(10_001);
     expect(container.querySelector("h1")?.textContent).toBe("Agents");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("took too long");
+    // The list waits a moment for the main agent, which is its first row.
+    await vi.advanceTimersByTimeAsync(400);
     expect(Array.from(container.querySelectorAll("a")).map((link) => link.getAttribute("href"))).toContain("/chat/sage");
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     hangPreference = false;

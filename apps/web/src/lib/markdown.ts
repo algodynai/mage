@@ -203,6 +203,7 @@ export function renderMarkdownBlocks(content: string, options?: RenderMarkdownOp
     return previous[index]?.source === source ? previous[index] : { source, html: "" };
   });
   const changed = blocks.filter((block, index) => block !== previous[index] && block.source);
+  if (!changed.length) return blocks;
   // One call for all changed blocks: each call has a high fixed cost.
   const clean = sanitizeHtml(changed.map(({ source }) => `<div>${source}</div>`).join("")).content.children;
   changed.forEach((block, index) => { block.html = clean[index].innerHTML; });

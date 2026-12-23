@@ -38,7 +38,7 @@ import { DurableThreadTabs, createDurableThreads } from "./chat/DurableThreadTab
 import { watchThreadFeed } from "./chat/thread-feed";
 import "./chat/DurableShell.css";
 import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed, type FeedSelector } from "../api/feed";
-import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
+import { dropCached, dropCachedKey, loadCached, peekCached, putCached } from "../api/cache";
 import { isRefusal, settled } from "../lib/cached-read";
 import { agentKey, chatFeedKey, PREFETCH_AGE } from "../lib/chat-prefetch";
 import { createFeedWindow, FEED_PAGE_SIZE } from "./chat/feed-window";
@@ -762,9 +762,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     if (!agentId) return;
     const requests = new AbortController();
     const cacheKey = chatFeedKey(agentId, thread);
+    // A refusal covers the whole agent, so its other threads go too. Any other end is about this feed only.
+    let forbidden = false;
+    const forget = () => forbidden ? dropCached(chatFeedKey(agentId)) : dropCachedKey(cacheKey);
     const readNow = (selector: FeedSelector = {}) => fetchFeedWindow(agentId, selector, FEED_PAGE_SIZE,
       AbortSignal.any([requests.signal, AbortSignal.timeout(15_000)]), thread).catch((error) => {
-      if (error?.status === 403 || error?.status === 404) dropCached(cacheKey);
+      if (error?.status === 403) forbidden = true;
+      if (error?.status === 403 || error?.status === 404) forget();
       throw error;
     });
     // The first tail read can use the one that a pointer on the sidebar row started. The live
@@ -790,6 +794,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       if (offlineNotice) setDurableSendNotice((notice) => notice === offlineNotice ? undefined : notice);
     }) : undefined;
     const stop = thread ? undefined : subscribeToFeed(agentId, FEED_PAGE_SIZE, (frame) => {
+      if (frame.type === "feed_end" && frame.reason === "forbidden") forbidden = true;
       feed.onFrame(frame);
       if (frame.type === "feed_snapshot") void subagents.refresh();
       if (agentId === jobsAgentId()) {
@@ -804,7 +809,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }, subagents.changed);
     onCleanup(() => {
       const tail = feed.tail();
-      if (feed.lost()) dropCached(cacheKey);
+      if (forbidden || feed.lost()) forget();
       else if (tail) putCached(cacheKey, tail);
       feed.dispose();
       requests.abort();

@@ -1,5 +1,5 @@
 import { createMemo, createResource, onCleanup, runWithOwner, useContext, type Accessor, type Resource } from "solid-js";
-import { dropCached, loadCached, peekCached, prefetchCached, putCached, watchCached } from "../api/cache";
+import { dropCachedKey, loadCached, peekCached, prefetchCached, putCached, watchCached } from "../api/cache";
 import { PageNavigationContext } from "../api/core";
 
 /** One GET read: its cache key (from `gatewayKey`) and the request. */
@@ -71,7 +71,7 @@ export function createCachedRead<T>(source: Accessor<CachedQuery<T> | undefined 
       for (let tries = 0; run === current && peekCached(key) === undefined && tries < 2; tries++) await untilClosed(key, read);
     } catch (cause) {
       // A newer read of the same key can already have a good answer.
-      if (isRefusal(cause) && (run === current || current.key !== key)) dropCached(key);
+      if (isRefusal(cause) && (run === current || current.key !== key)) dropCachedKey(key);
       if (run === current) failedOver = peekCached<T>(key);
       throw cause;
     }
@@ -108,7 +108,7 @@ export function createCachedRead<T>(source: Accessor<CachedQuery<T> | undefined 
       const key = query()?.key;
       if (key === undefined) return;
       const known = peekCached<T>(key);
-      if (known === undefined) dropCached(key);
+      if (known === undefined) dropCachedKey(key);
       else putCached(key, known);
       await refetch(read ?? true);
     },

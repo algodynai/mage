@@ -90,6 +90,17 @@ function inLane<Key, Result>(lanes: Map<Key, Promise<void>>, key: Key, operation
   return result;
 }
 
+/** When the newest reply of Main and of each open thread started, also while its run goes on. */
+function responseTimes({ mainActivity, threadActivities }: {
+  mainActivity: { lastResponseAt: number };
+  threadActivities: { id: string; activity: { lastResponseAt: number } }[];
+}) {
+  return {
+    main: mainActivity.lastResponseAt,
+    threads: Object.fromEntries(threadActivities.map(({ id, activity }) => [id, activity.lastResponseAt])),
+  };
+}
+
 function primaryModel(agent: AgentConfig) {
   return { provider: isPiSdk(agent.sdk) ? agent.model.provider : agent.sdk, modelId: agent.model.model };
 }
@@ -2535,11 +2546,7 @@ export class DurableHost {
 
   async conversationReplies(owner: string) {
     const activity = await this.conversationActivity(owner);
-    if (!activity) return;
-    return {
-      main: activity.mainActivity.lastResponseAt,
-      threads: Object.fromEntries(activity.threadActivities.map(({ id, activity }) => [id, activity.lastResponseAt])),
-    };
+    return activity && responseTimes(activity);
   }
 
   async activity(owner: string) {
@@ -2579,6 +2586,7 @@ export class DurableHost {
         main: mainActivity.replyDoneAt ?? 0,
         threads: Object.fromEntries(threadActivities.map(({ id, activity }) => [id, activity.replyDoneAt ?? 0])),
       },
+      responses: responseTimes(conversations),
       excerpt: mainActivity.excerpt,
       ...(mainActivity.ownExcerpt && { ownExcerpt: true as const }),
       ...(workingThread !== undefined && { workingThread }),

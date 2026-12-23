@@ -60,6 +60,8 @@ const activitySchema = z.object({
   threadReply: z.object({ thread: z.string(), text: z.string(), at: timestamp }).optional(),
   lastMessageAt: timestamp.optional(),
   ownExcerpt: z.literal(true).optional(),
+  // Older gateways omit it. The browser then asks for the focus of that agent when it opens it.
+  focus: linkedFocusSchema.optional().catch(undefined),
 });
 
 async function remoteActivity() {
@@ -119,18 +121,32 @@ export function createAgentActivityRoutes(deps: {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
     if (!await durableModeEnabledFor(userId)) return c.json({ agents: {} });
-    const read = await agentReadState(deps.dataDir, userId);
+    const [read, saved] = await Promise.all([agentReadState(deps.dataDir, userId), agentFocusState(deps.dataDir, userId)]);
     const web = (c.env as { durableWeb: DurableWeb }).durableWeb;
+    const forLink = c.req.query("local") === "1";
     const local = (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible);
     const trusted = isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"));
     const [entries, remote] = await Promise.all([
-      Promise.all(local.map(async (agent) => [agent.id, await web.activity(agent, userId ?? "local")] as const)),
-      trusted && c.req.query("local") !== "1" ? remoteActivity() : [],
+      Promise.all(local.map(async (agent) => {
+        const activity = await web.activity(agent, userId ?? "local");
+        if (!activity) return [agent.id, undefined] as const;
+        const { responses, ...entry } = activity;
+        const thread = Object.hasOwn(saved, agent.id) ? saved[agent.id].thread : null;
+        return [agent.id, { ...entry, focus: { thread: openSavedThread(responses, thread), replies: responses } }] as const;
+      })),
+      trusted && !forLink ? remoteActivity() : [],
     ]);
-    const agents = Object.fromEntries([...entries, ...remote].flatMap(([id, activity]) => activity ? [[id, {
-      ...activity,
-      unread: !activity.running && activity.lastResponseAt > agentSeenAt(read, id),
-    }]] : []));
+    const agents = Object.fromEntries([...entries, ...remote].flatMap(([id, activity]) => {
+      if (!activity) return [];
+      const { focus, ...entry } = activity;
+      const seenAt = agentSeenAt(read, id);
+      return [[id, {
+        ...entry,
+        unread: !entry.running && entry.lastResponseAt > seenAt,
+        // The gateway that asks over a link applies its own read marks to `focus`.
+        ...(focus && (forLink ? { focus } : { focusThread: selectFocus(focus.replies, seenAt, focus.thread) })),
+      }]];
+    }));
     return c.json({ agents });
   });
   routes.put("/me/agent-read", async (c) => {

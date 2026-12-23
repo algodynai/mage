@@ -45,6 +45,64 @@ it("preserves sidebar fields from linked gateways and still accepts older peers"
   }
 }, 15_000);
 
+it("names the thread to open for local and linked agents, and shares its inputs only over a link", async () => {
+  const gateway = await startDurableTestGateway();
+  const at = 4_102_444_800_000;
+  const idle = { running: false, lastResponseAt: at, excerpt: "" };
+  const agents = {
+    unseen: { ...idle, focus: { thread: "orchard", replies: { main: 0, threads: { orchard: 0, nursery: at } } } },
+    seen: { ...idle, lastResponseAt: 1, focus: { thread: "orchard", replies: { main: 0, threads: { orchard: 0, nursery: 1 } } } },
+    older: idle,
+    broken: { ...idle, focus: { thread: 7 } },
+  };
+  const peer = createServer((request, response) => {
+    if (request.url === route + "?local=1") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ agents }));
+    } else response.writeHead(404).end();
+  });
+  const send = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const read = async (query = "") => (await (await gateway.request("local", route + query)).json()).agents;
+  const focusOf = async (id: string) => (await (await gateway.request("local", "/api/me/agent-focus?agentId=" + id)).json()).thread;
+  try {
+    const create = async (title: string) =>
+      (await (await gateway.request("local", "/api/agents/pilot/threads", send("POST", { title }))).json()).id as string;
+    const orchard = await create("Orchard");
+    const nursery = await create("Nursery");
+    await gateway.request("local", "/api/me/agent-focus", send("PUT", { agentId: "pilot", thread: orchard }));
+    expect((await read()).pilot.focusThread).toBe(orchard);
+    gateway.script("The nursery has three beds.");
+    await gateway.send("local", "Check the nursery.", { sessionId: "thread:" + nursery, clientSendId: "nursery" });
+    const { pilot } = await read();
+    expect(pilot.focusThread).toBe(nursery);
+    expect(await focusOf("pilot")).toBe(nursery);
+    expect(pilot).not.toHaveProperty("focus");
+    expect((await read("?local=1")).pilot).toMatchObject({
+      focus: { thread: orchard, replies: { main: 0, threads: { [orchard]: 0, [nursery]: pilot.lastResponseAt } } },
+    });
+    // A read reply no longer decides, although its run ended after the reply started.
+    await gateway.request("local", "/api/me/agent-read", send("PUT", { agentId: "pilot", seenAt: pilot.lastResponseAt }));
+    expect((await read()).pilot.focusThread).toBe(orchard);
+
+    await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
+    const { getRemoteGatewayStore } = await import("../relay/state.js");
+    const links = getRemoteGatewayStore();
+    links.save({ name: "studio", url: "http://127.0.0.1:" + (peer.address() as AddressInfo).port });
+    try {
+      const linked = await read();
+      expect(linked["unseen@studio"].focusThread).toBe("nursery");
+      expect(linked["seen@studio"].focusThread).toBe("orchard");
+      expect(linked["older@studio"]).not.toHaveProperty("focusThread");
+      expect(linked["broken@studio"]).not.toHaveProperty("focusThread");
+    } finally {
+      links.remove("studio");
+    }
+  } finally {
+    await new Promise<void>((resolve) => peer.close(() => resolve()));
+    await gateway.close();
+  }
+}, 15_000);
+
 it("counts a stored Main reply as unread only once its turn settles", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -103,13 +161,13 @@ it("shows live Main and its reply to the owner, and keeps the read mark across r
   try {
     expect((await gateway.request("local", route)).status).toBe(401);
     expect((await mark(0)).status).toBe(200);
-    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, excerpt: "", unread: false });
+    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, excerpt: "", unread: false, focusThread: null });
     gateway.script({ tool: "bash", id: "count", args: { command: "sleep 0.8; echo 2" } }, "Two   basil plants.\nWater daily.");
     const send = gateway.send("alice", "Count the basil plants", { clientSendId: "count-basil" });
     await vi.waitFor(async () => expect(await activity()).toMatchObject({ running: true, working: { main: true, threads: [] } }));
     expect((await send).status).toBe(202);
     const result = await activity();
-    expect(result).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: expect.any(Number), lastResponseThread: null, replies: { main: expect.any(Number), threads: {} }, lastMessageAt: expect.any(Number), excerpt: "Two basil plants. Water daily.", unread: true });
+    expect(result).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: expect.any(Number), lastResponseThread: null, replies: { main: expect.any(Number), threads: {} }, lastMessageAt: expect.any(Number), excerpt: "Two basil plants. Water daily.", unread: true, focusThread: null });
     expect(result.lastResponseAt).toBeGreaterThan(0);
     expect(result.replies.main).toBeGreaterThanOrEqual(result.lastResponseAt);
     expect((await mark(result.lastResponseAt)).status).toBe(200);
@@ -117,7 +175,7 @@ it("shows live Main and its reply to the owner, and keeps the read mark across r
     await gateway.restart();
     expect(await activity()).toEqual({ ...result, unread: false });
     expect(await (await gateway.request("bob", route)).json()).toEqual({
-      agents: { pilot: { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, excerpt: "", unread: false } },
+      agents: { pilot: { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, excerpt: "", unread: false, focusThread: null } },
     });
   } finally {
     await gateway.close();
@@ -305,6 +363,7 @@ it("finds the last reply behind unanswered inputs and leaves pre-upgrade replies
       replies: { main: initial.replies.main, threads: {} },
       lastMessageAt: expect.any(Number),
       unread: false,
+      focusThread: null,
     });
   } finally {
     await gateway.close();
@@ -338,7 +397,7 @@ it("keeps background jobs out of sidebar activity even past the message budget",
   const answer = new Promise<string>((resolve) => { release = resolve; });
   try {
     const activity = async () => (await (await gateway.request("local", route)).json()).agents.pilot;
-    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, excerpt: "", lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, unread: false });
+    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, excerpt: "", lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, unread: false, focusThread: null });
     gateway.script("The green crates are empty.", () => answer, ...Array<string>(200).fill("Three pear crates."));
     expect((await gateway.send("local", "Check the green crates.", { clientSendId: "green-crates" })).status).toBe(202);
     const before = await activity();

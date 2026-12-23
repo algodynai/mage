@@ -29,6 +29,9 @@ Breaking changes are marked **⚠ BREAKING**.
 - Scrolling in a chat no longer jumps back when activity details load.
 - Switches and pins keep the keyboard focus while they save.
 - Dashboards of a linked gateway load again after that gateway moves to a new host name and its old name redirects pages. Before, they failed with "The linked gateway sent an answer that failed the checks." The linked credential goes to the new address only when the linked gateway names that address itself.
+### Fixed
+
+- The Mac app icon fills its tile in the Dock again: macOS 26 no longer shrinks it onto a grey plate.
 
 ## v0.32.0 — Signed Mac app with in-app updates
 

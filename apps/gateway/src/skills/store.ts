@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { getBuiltInSkillsDir } from "../sdk/pi/skills.js";
 import { writeJsonAtomic } from "../util/atomic-write.js";
 import { serializeByKey } from "../util/serialize.js";
 import { ingestSkill, readSkillMetadata } from "./ingest.js";
@@ -74,7 +74,7 @@ export class SkillStore {
     }
     return result.sort((a, b) => a.name.localeCompare(b.name));
   }
-  async builtins(): Promise<SkillDirectory[]> { return this.scan(this.options.builtinsDir ?? fileURLToPath(new URL("./", import.meta.url)), "builtin"); }
+  async builtins(): Promise<SkillDirectory[]> { return this.scan(this.options.builtinsDir ?? getBuiltInSkillsDir(), "builtin"); }
   async defaults(): Promise<SkillDirectory[]> {
     const skills = await this.scan(path.join(this.root, "default"), "default");
     const valid: SkillDirectory[] = [];

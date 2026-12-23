@@ -1,0 +1,98 @@
+import { getOwner, onCleanup, runWithOwner } from "solid-js";
+
+/**
+ * Last-known answers of GET reads, in memory only.
+ *
+ * A page shows `peekCached` at once and brings it up to date with `loadCached`, so a return visit
+ * never waits for the network. A write must call `putCached` or `dropCached`: that also stops an
+ * older read that is still in flight from putting its answer back.
+ */
+type Entry = { value?: unknown; at: number; version: number; flight?: Promise<unknown> };
+
+const LIMIT = 200;
+const entries = new Map<string, Entry>();
+
+let viewer: string | undefined;
+
+/** Two people can use one tab after a sign-out. A new viewer starts with an empty cache. */
+export function setCacheViewer(id: string | undefined): void {
+  if (viewer !== id) clearCached();
+  viewer = id;
+}
+
+function entryFor(key: string): Entry {
+  const entry = entries.get(key) ?? { at: 0, version: 0 };
+  entries.delete(key);
+  entries.set(key, entry);
+  for (const [oldest, { flight }] of entries) {
+    if (entries.size <= LIMIT) break;
+    if (!flight) entries.delete(oldest);
+  }
+  return entry;
+}
+
+export function peekCached<T>(key: string): T | undefined {
+  return entries.get(key)?.value as T | undefined;
+}
+
+/**
+ * Reads `key`, and shares the request with every caller that asks at the same time.
+ * An answer younger than `maxAge` milliseconds is used without a request.
+ */
+export function loadCached<T>(key: string, read: () => Promise<T>, maxAge = 0): Promise<T> {
+  const entry = entryFor(key);
+  if (entry.value !== undefined && maxAge > 0 && Date.now() - entry.at < maxAge) {
+    return Promise.resolve(entry.value as T);
+  }
+  if (!entry.flight) {
+    const { version } = entry;
+    // Without an owner the read outlives the page that started it (see apiFetch).
+    const flight = Promise.resolve(runWithOwner(null, read) as Promise<T>).then((value) => {
+      if (entry.version === version) {
+        entry.value = value;
+        entry.at = Date.now();
+      }
+      return value;
+    }).finally(() => {
+      if (entry.flight === flight) entry.flight = undefined;
+    });
+    entry.flight = flight;
+  }
+  return untilDisposed(entry.flight as Promise<T>);
+}
+
+/** A disposed page must settle its reads, or they hold up the transition to the next page. */
+function untilDisposed<T>(flight: Promise<T>): Promise<T> {
+  if (!getOwner()) return flight;
+  return new Promise<T>((resolve, reject) => {
+    onCleanup(() => reject(new DOMException("The page was closed", "AbortError")));
+    flight.then(resolve, reject);
+  });
+}
+
+/** Starts a read that a later `loadCached` or `peekCached` can use. Failures stay silent. */
+export function prefetchCached<T>(key: string, read: () => Promise<T>, maxAge = 5_000): void {
+  void runWithOwner(null, () => loadCached(key, read, maxAge))?.catch(() => undefined);
+}
+
+export function putCached<T>(key: string, value: T): void {
+  const entry = entryFor(key);
+  entry.value = value;
+  entry.at = Date.now();
+  entry.version += 1;
+  entry.flight = undefined;
+}
+
+/** Forgets every key that starts with `prefix`. */
+export function dropCached(prefix: string): void {
+  for (const [key, entry] of entries) {
+    if (!key.startsWith(prefix)) continue;
+    entry.version += 1;
+    entries.delete(key);
+  }
+}
+
+export function clearCached(): void {
+  for (const entry of entries.values()) entry.version += 1;
+  entries.clear();
+}

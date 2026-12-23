@@ -61,14 +61,18 @@ export function createCachedRead<T>(source: Accessor<CachedQuery<T> | undefined 
   });
   /** The answer on screen when the last read failed. */
   let failedOver: T | undefined;
+  // Solid ignores the end of a replaced read. Its side effects must not touch the current one either.
+  let current: { key: string } | undefined;
   const [resource, { refetch }] = createResource(query, async ({ key, read }, info: { refetching: unknown }) => {
+    const run = current = { key };
     try {
       await untilClosed(key, typeof info.refetching === "function" ? info.refetching as () => Promise<T> : read);
       // A write elsewhere can drop the answer on its way. Without an older one, the page would stay empty.
-      for (let tries = 0; peekCached(key) === undefined && tries < 2; tries++) await untilClosed(key, read);
+      for (let tries = 0; run === current && peekCached(key) === undefined && tries < 2; tries++) await untilClosed(key, read);
     } catch (cause) {
-      if (isRefusal(cause)) dropCached(key);
-      failedOver = peekCached<T>(key);
+      // A newer read of the same key can already have a good answer.
+      if (isRefusal(cause) && (run === current || current.key !== key)) dropCached(key);
+      if (run === current) failedOver = peekCached<T>(key);
       throw cause;
     }
   });

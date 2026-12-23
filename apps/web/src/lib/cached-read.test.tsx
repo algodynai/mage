@@ -120,3 +120,32 @@ it("does not read again for a closed page", async () => {
   await new Promise((done) => setTimeout(done));
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it("ignores the late failure of a read that another key replaced", async () => {
+  const [key, setKey] = createSignal("[\"old key\"]");
+  const old = Promise.withResolvers<string>();
+  const next = Promise.withResolvers<string>();
+  putCached("[\"new key\"]", "second room");
+  const read = vi.fn(() => next.promise);
+  read.mockReturnValueOnce(old.promise);
+  const state = show(read, key);
+  setKey("[\"new key\"]");
+  next.reject(new Error("offline"));
+  await vi.waitFor(() => expect(text()).toBe("second room failed"));
+  putCached("[\"old key\"]", "first room");
+  old.reject(new Error("offline"));
+  await new Promise((done) => setTimeout(done));
+  expect(state.error()).toBeInstanceOf(Error);
+});
+
+it("keeps a newer answer when the read that it replaced is refused", async () => {
+  const old = Promise.withResolvers<string>();
+  const read = vi.fn(() => old.promise);
+  const state = show(read, () => "[\"twice\"]");
+  await Promise.resolve();
+  await state.refetch(async () => "good");
+  old.reject(Object.assign(new Error("Forbidden"), { status: 403 }));
+  await new Promise((done) => setTimeout(done));
+  expect(peekCached("[\"twice\"]")).toBe("good");
+  expect(text()).toBe("good");
+});

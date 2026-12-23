@@ -109,6 +109,14 @@ export function putCached<T>(key: string, value: T): void {
   store(key, entry, value);
 }
 
+/** Forgets one key. Agent IDs have no end mark, so the prefix `agent:main` also matches `agent:main@studio`. */
+export function dropCachedKey(key: string): void {
+  const entry = entries.get(key);
+  if (!entry) return;
+  entry.version += 1;
+  entries.delete(key);
+}
+
 /** Forgets every key that starts with `prefix`. */
 export function dropCached(prefix: string): void {
   for (const [key, entry] of entries) {

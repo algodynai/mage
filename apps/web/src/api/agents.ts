@@ -6,7 +6,7 @@ import type {
 } from "./types";
 import type { Suggestion, WsActiveTurnSnapshot } from "@mage/shared/types";
 import { API_BASE, apiFetch as fetch, waitForSave, httpError } from "./core";
-import { dropCached, putCached } from "./cache";
+import { dropCached, dropCachedKey, putCached } from "./cache";
 import type { DashboardRow } from "./dashboards";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 import { pendingDurableModeSave } from "./durable-mode";
@@ -40,7 +40,7 @@ export async function deleteAgent(agentId: string): Promise<void> {
   });
   if (response.ok || response.status === 404) {
     // A new agent can get the same ID.
-    dropCached(agentKey(agentId));
+    dropCachedKey(agentKey(agentId));
     dropCached(chatFeedKey(agentId));
     return;
   }
@@ -65,7 +65,7 @@ export async function fetchAgent(agentId: string, signal?: AbortSignal): Promise
     }
   }
   if (!res?.ok) {
-    if (res?.status === 403 || res?.status === 404) dropCached(agentKey(agentId));
+    if (res?.status === 403 || res?.status === 404) dropCachedKey(agentKey(agentId));
     throw res ? httpError(res, "Failed to fetch agent") : new Error("Failed to fetch agent");
   }
   const agent: Agent = await res.json();

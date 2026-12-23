@@ -1,6 +1,6 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, test, vi } from "vitest";
-import { clearCached, dropCached, loadCached, peekCached, prefetchCached, putCached, setCacheViewer } from "./cache";
+import { clearCached, dropCached, dropCachedKey, loadCached, peekCached, prefetchCached, putCached, setCacheViewer } from "./cache";
 
 afterEach(clearCached);
 
@@ -73,4 +73,12 @@ test("a new viewer starts with an empty cache", () => {
   expect(peekCached("a")).toBe("private");
   setCacheViewer("grace");
   expect(peekCached("a")).toBeUndefined();
+});
+
+test("forgets one agent without its namesakes", () => {
+  putCached("agent:main", "local");
+  putCached("agent:main@studio", "linked");
+  dropCachedKey("agent:main");
+  expect(peekCached("agent:main")).toBeUndefined();
+  expect(peekCached("agent:main@studio")).toBe("linked");
 });

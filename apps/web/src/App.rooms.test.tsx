@@ -1392,3 +1392,27 @@ it("reopens a stopped run from its ended mention on a fresh room load", async ()
   fireEvent.click(summary);
   expect(panel.getByText("read_ledger")).toBeTruthy();
 });
+
+it("names a room from the sidebar before its detail arrives, and opens a known room without waiting", async () => {
+  history.replaceState({}, "", "/");
+  let detail: Promise<Response> | undefined;
+  routes((url) => url === path ? detail : undefined);
+  const first = Promise.withResolvers<Response>();
+  detail = first.promise;
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const open = async () => fireEvent.click(await page.findByRole("link", { name: /Orchard/ }));
+  await open();
+  expect(await page.findByRole("heading", { name: /Orchard/, level: 1 })).toBeTruthy();
+  expect(page.getByText("Loading room…")).toBeTruthy();
+  first.resolve(Response.json(room));
+  await page.findByRole("combobox", { name: "Message" });
+
+  history.pushState({}, "", "/archive");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await page.findByRole("heading", { name: "Archive" });
+  detail = new Promise(() => {});
+  history.back();
+  await page.findByRole("combobox", { name: "Message" });
+  expect(page.queryByText("Loading room…")).toBeNull();
+});

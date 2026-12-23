@@ -639,3 +639,67 @@ it("shows a renamed title in the tab and in the closed-thread search", async () 
     expect.stringContaining("Firing log"), expect.stringContaining("New thread"),
   ]);
 });
+
+it("closes and renames a tab before the server answers, and restores only the tab that failed", async () => {
+  const saved = [{ ...first, order: 1, closed: false }, { ...openKiln, order: 2 }];
+  const answers = new Map<string, (response: Response) => void>();
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => init?.method === "POST"
+    ? new Promise<Response>((resolve) => { answers.set(path.split("/").slice(-2).join("/"), resolve); })
+    : Promise.resolve(Response.json(saved)));
+  dispose = render(() => {
+    const [active, select] = createSignal<string | undefined>("glaze");
+    return <DurableThreadTabs agentId="studio" threads={createDurableThreads(() => "studio", active, select)} />;
+  }, document.body);
+  const names = () => getAllByRole(document.body, "tab").map((tab) => tab.textContent?.trim());
+  await vi.waitFor(() => expect(names()).toEqual(["Main", "Matte glaze", "Kiln schedule"]));
+
+  const close = getByRole(document.body, "button", { name: "Close Matte glaze" });
+  close.focus();
+  close.click();
+  expect(names()).toEqual(["Main", "Kiln schedule"]);
+  expect(document.activeElement).toBe(getByRole(document.body, "tab", { name: "Main", selected: true }));
+
+  fireEvent.dblClick(getByRole(document.body, "tab", { name: "Kiln schedule" }));
+  fireEvent.input(editor()!, { target: { value: "Firing log" } });
+  fireEvent.keyDown(editor()!, { key: "Enter" });
+  expect(names()).toEqual(["Main", "Firing log"]);
+
+  await vi.waitFor(() => expect(answers.size).toBe(2));
+  answers.get("glaze/close")!(new Response(null, { status: 503 }));
+  await vi.waitFor(() => expect(names()).toEqual(["Main", "Matte glaze", "Firing log"]));
+  expect(getByRole(document.body, "alert").textContent).toBeTruthy();
+  saved[1] = { ...saved[1]!, title: "Firing log" };
+  answers.get("kiln/rename")!(Response.json(saved[1]));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(names()).toEqual(["Main", "Matte glaze", "Firing log"]);
+});
+
+it("reopens a thread only after its close has reached the server", async () => {
+  let saved = [{ ...first, order: 1, closed: false }];
+  const posts: string[] = [];
+  let finishClose!: () => void;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (init?.method !== "POST") return Response.json(saved);
+    const action = path.split("/").at(-1)!;
+    posts.push(action);
+    if (action === "close") await new Promise<void>((resolve) => { finishClose = resolve; });
+    saved = [{ ...saved[0]!, closed: action === "close" }];
+    return Response.json(saved[0]);
+  });
+  let threads!: ReturnType<typeof createDurableThreads>;
+  dispose = render(() => {
+    const [active, select] = createSignal<string>();
+    threads = createDurableThreads(() => "studio", active, select);
+    return <DurableThreadTabs agentId="studio" threads={threads} />;
+  }, document.body);
+  await vi.waitFor(() => expect(threads.openTabs()).toHaveLength(1));
+  void threads.close(threads.items()[0]!);
+  const opened = threads.open("glaze");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(posts).toEqual(["close"]);
+  finishClose();
+  await opened;
+  expect(posts[0]).toBe("close");
+  expect(posts).toHaveLength(2);
+  expect(threads.openTabs().map(({ id }) => id)).toEqual(["glaze"]);
+});

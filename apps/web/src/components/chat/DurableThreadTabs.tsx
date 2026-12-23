@@ -1,6 +1,7 @@
 import { Icon } from "../ui/Icon";
-import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, Show, type Accessor } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, Show, type Accessor } from "solid-js";
 import { agentActivity } from "../../lib/agent-activity";
+import { prefetchChat } from "../../lib/chat-prefetch";
 import { durableUnread, markDurableSeen, seedDurableSeen } from "../../lib/durable-activity";
 import { impersonationStatus } from "../ImpersonationBanner";
 import { ThreadWorking } from "./ThreadWorking";
@@ -50,10 +51,18 @@ export function createDurableThreads(
   const settled = () => read()?.agentId === agentId();
   /** The list is a real read, so an ID missing from it is really gone. */
   const known = () => settled() && !read()?.unknown;
-  const items = () => {
+  // Edits that the tabs show before the server confirms them. A failed edit is removed, which restores the row.
+  const [edits, setEdits] = createSignal<ReadonlyMap<string, Partial<ThreadRow>>>(new Map());
+  // The last edit per thread. A later action on that thread must reach the server after it.
+  const writes = new Map<string, Promise<unknown>>();
+  const rows = () => {
     const result = read();
     return result?.agentId === agentId() ? result?.items ?? [] : [];
   };
+  const items = createMemo(() => {
+    const pending = edits();
+    return pending.size ? rows().map((row) => ({ ...row, ...pending.get(row.id) })) : rows();
+  });
   const error = () => {
     const result = read();
     return actionError() || (result?.agentId === agentId() && result?.loadFailed ? "Could not load threads." : "");
@@ -113,7 +122,7 @@ export function createDurableThreads(
       if (agentId() === id) {
         mutate({
           agentId: id,
-          items: [...items().filter((item) => item.id !== thread.id), thread],
+          items: [...rows().filter((item) => item.id !== thread.id), thread],
         });
         next?.(thread);
       }
@@ -127,6 +136,46 @@ export function createDurableThreads(
       if (agentId() === id) void refetch();
       setBusy(false);
     }
+  }
+
+  async function editNow(thread: ThreadRow, edit: Partial<ThreadRow>, action: (id: string) => Promise<ThreadRow>, next?: () => void, undo?: () => void) {
+    const id = agentId();
+    if (!id || busy() || impersonationStatus()?.active) return;
+    batch(() => {
+      setError("");
+      setEdits((current) => new Map(current).set(thread.id, { ...current.get(thread.id), ...edit }));
+      next?.();
+    });
+    const before = writes.get(thread.id);
+    const write = (async () => {
+      await before;
+      return action(id);
+    })();
+    const settled = write.catch(() => undefined);
+    writes.set(thread.id, settled);
+    let saved: ThreadRow | undefined;
+    let failure: unknown;
+    try { saved = await write; }
+    catch (error) { failure = error; }
+    const last = writes.get(thread.id) === settled;
+    if (last) writes.delete(thread.id);
+    batch(() => {
+      if (saved && agentId() === id) {
+        mutate({ agentId: id, items: rows().map((item) => item.id === saved.id ? saved : item) });
+      }
+      if (last) setEdits((current) => {
+        const rest = new Map(current);
+        rest.delete(thread.id);
+        return rest;
+      });
+      if (failure && agentId() === id) {
+        setError(failure instanceof Error ? failure.message : "The thread could not be updated.");
+        undo?.();
+      }
+    });
+    // An older read must not bring the previous row back.
+    if (agentId() === id) void refetch();
+    return saved;
   }
 
   return {
@@ -152,24 +201,32 @@ export function createDurableThreads(
       ids.splice(index, 0, ...ids.splice(from, 1));
       const slots = new Map(ids.map((id, order) => [id, order]));
       setSavingOrder(true);
-      mutate({ agentId: agent, items: items().map((item) => item.closed ? item : { ...item, order: slots.get(item.id)! }) });
+      mutate({ agentId: agent, items: rows().map((item) => ({ ...item, order: slots.get(item.id) ?? item.order })) });
       await api.reorder(agent, ids).catch(() => undefined);
       if (agentId() === agent) void refetch({ quiet: true });
       setSavingOrder(false);
     },
     start: (messageId: string) => change((id) => api.start(id, messageId), (thread) => select(thread.id)),
     createFromDraft: (onError: (message: string) => void) => change((id) => api.start(id), undefined, onError),
-    rename(thread: ThreadRow, title: string) { return change((id) => api.rename!(id, thread.id, title)); },
-    close(thread: ThreadRow) { return change((id) => api.close(id, thread), () => { if (active() === thread.id) select(); }); },
+    rename(thread: ThreadRow, title: string) { return editNow(thread, { title }, (id) => api.rename!(id, thread.id, title)); },
+    close(thread: ThreadRow) {
+      const wasActive = active() === thread.id;
+      const leave = () => { if (active() === thread.id) select(); };
+      // The server refuses to close a thread with a live run, so wait for its answer.
+      if (working(thread.id)) return change((id) => api.close(id, thread), leave);
+      return editNow(thread, { closed: true }, (id) => api.close(id, thread), leave,
+        () => { if (wasActive && !active() && !draftActive()) select(thread.id); });
+    },
     async remove(thread: ThreadRow, beforeRemove?: () => Promise<void>) {
       const id = agentId();
       if (!id || !api.remove || busy() || impersonationStatus()?.active) return false;
       setBusy(true);
       try {
+        await writes.get(thread.id);
         await api.remove(id, thread.id);
         if (agentId() === id) await beforeRemove?.();
         if (agentId() !== id) return false;
-        mutate({ agentId: id, items: items().filter((item) => item.id !== thread.id) });
+        mutate({ agentId: id, items: rows().filter((item) => item.id !== thread.id) });
         void refetch();
         onRemoved?.(thread.id);
         return true;
@@ -180,7 +237,10 @@ export function createDurableThreads(
     open(id: string, onMissing?: () => void) {
       const thread = items().find((item) => item.id === id);
       if (!onMissing && thread && !thread.closed) select(id);
-      else return change((agent) => api.reopen(agent, id), () => select(id), setError, onMissing);
+      else return change(async (agent) => {
+        await writes.get(id);
+        return api.reopen(agent, id);
+      }, () => select(id), setError, onMissing);
     },
   };
 }
@@ -595,12 +655,30 @@ export function DurableThreadTabs(props: {
     setDropIndex(undefined);
   }
 
+  let dwell: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(dwell));
+  /** The pointer or the focus is on a tab: read what a click on it needs. */
+  function prefetchTab(event: Event, delay = 0) {
+    clearTimeout(dwell);
+    const tab = event.target instanceof Element ? event.target.closest('[role="tab"]') : null;
+    const agent = props.agentId;
+    if (!agent || !tab || tab.id === mainId + draftId || tab.getAttribute("aria-selected") === "true") return;
+    const read = () => prefetchChat(agent, tab.id.slice(mainId.length) || undefined);
+    if (delay) dwell = setTimeout(read, delay);
+    else read();
+  }
+
   async function closeTab(thread: ThreadRow, button: HTMLButtonElement) {
     const hadFocus = document.activeElement === button;
-    await threads.close(thread);
-    if (hadFocus && !button.isConnected && document.activeElement === document.body) {
-      document.getElementById(mainId + (threads.active() ?? ""))?.focus();
-    }
+    const closing = threads.close(thread);
+    // The route may still name the closed thread, whose tab is gone. Main is next then.
+    const refocus = () => {
+      if (!hadFocus || button.isConnected || document.activeElement !== document.body) return;
+      (document.getElementById(mainId + (threads.active() ?? "")) ?? document.getElementById(mainId))?.focus();
+    };
+    refocus();
+    await closing;
+    refocus();
   }
 
   function startRename(id: string) {
@@ -651,6 +729,8 @@ export function DurableThreadTabs(props: {
   return <>
     <div class="durable-thread-bar" classList={{ "durable-thread-bar-menu-all": threads.allThreadsInMenu }}>
       <div class="durable-thread-tabs" role="tablist" aria-label={threads.tablistLabel}
+        onPointerOver={(event) => prefetchTab(event, 50)} onPointerLeave={() => clearTimeout(dwell)}
+        onPointerDown={prefetchTab} onFocusIn={prefetchTab}
         onDragLeave={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropIndex(undefined);
         }}>

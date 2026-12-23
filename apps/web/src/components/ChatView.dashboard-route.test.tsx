@@ -274,7 +274,7 @@ it("starts an empty thread, reports a busy close, and reopens the thread from th
   const close = () => getByRole(root, "button", { name: "Close Maple crate" }).click();
   close();
   await vi.waitFor(() => expect(getByText(root, "Stop the thread before closing it")).toBeTruthy());
-  expect(location.search).toBe("?thread=crate");
+  await vi.waitFor(() => expect(location.search).toBe("?thread=crate"));
   running = false;
   close();
   await vi.waitFor(() => expect(location.search).toBe(""));

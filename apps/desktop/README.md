@@ -25,17 +25,56 @@ xcrun notarytool store-credentials mage-notary --apple-id '<Apple Account>' --te
 Get the SHA-1 fingerprint of the Developer ID Application certificate with `security find-identity -v -p codesigning`.
 Set `MAGE_MAC_IDENTITY` to that fingerprint.
 Set `APPLE_KEYCHAIN_PROFILE` to the profile name.
+If the notarytool profile lives in a separate keychain (instead of your login keychain), set `APPLE_KEYCHAIN` to that keychain's path and unlock it first.
 If `apps/desktop/electron-builder.env` exists, move it before you build a release.
 
 ```sh
 pnpm --filter @mage/desktop dist:release
 ```
 
-Find `Mage.app`, the disk image (DMG), the Apple Silicon ZIP, and `latest-mac.yml` in `apps/desktop/release/signed`.
+Find `Mage.app`, the disk image (DMG), the Apple Silicon ZIP (`Mage-X.Y.Z-arm64-mac.zip`), and `latest-mac.yml` in `apps/desktop/release/signed`.
 The release build sets the desktop app version from `apps/gateway/package.json` so the app, artifact names, notarization step, and update feed stay in sync. It writes the GitHub releases update feed config (`algodynai/mage`, latest non-prerelease) into the app bundle and lists the ZIP (not the stapled DMG) in `latest-mac.yml`. Ad-hoc `dist` builds set `publish: null`, write no update feed config, and show no update UI.
 The release command signs the app and DMG, submits them to Apple, and staples their tickets. It also runs `scripts/packaged-check.mjs` on the signed app: SQLite, offline OCR, text extraction, canvas assets and catalog install through the UI port.
 
 To run the check by hand, use `node apps/desktop/scripts/packaged-check.mjs <app> [reference-app]`. Add a reference app only to compare startup timings.
+
+## Publish a release
+
+Every normal release requires a Mac with the Developer ID Application certificate, the `notarytool` profile, and a logged-in `gh` CLI. Bump `apps/gateway/package.json` and cut the `## vX.Y.Z` section in `CHANGELOG.md` first, then run:
+
+```sh
+MAGE_MAC_IDENTITY=<sha1> APPLE_KEYCHAIN_PROFILE=mage-notary just release X.Y.Z "Title"
+```
+
+`just release` runs five steps in order:
+
+1. Checks that `CHANGELOG.md` has a non-empty `## vX.Y.Z` section.
+2. Runs `pnpm --filter @mage/desktop dist:release`. A missing certificate or profile stops here before creating any tag.
+3. Checks that `Mage-X.Y.Z-arm64-mac.zip`, `Mage-X.Y.Z-arm64.dmg`, and `latest-mac.yml` exist and that `latest-mac.yml` names `X.Y.Z`.
+4. Creates and pushes the annotated tag `vX.Y.Z`. If the tag already exists on `HEAD`, it reuses it.
+5. Runs `gh release create` with all three files and `--latest`. Because `gh` uploads files to a draft before publishing, the release only becomes `latest` once all three files are attached.
+
+**Why all three files matter:** `electron-updater` reads `latest-mac.yml` from the GitHub release marked `latest`. After the first signed release, a `latest` release without `latest-mac.yml` and `Mage-X.Y.Z-arm64-mac.zip` breaks update checks for every installed app.
+
+**Retry after a failed upload:** run the same `just release X.Y.Z "Title"` command again. It reuses the existing tag on `HEAD` and re-runs `gh release create`.
+
+**Urgent release without a signed build:** create the GitHub release by hand with `--latest=false` so installed apps keep reading the previous release that has update files:
+
+```sh
+gh release create vX.Y.Z --title "vX.Y.Z — Title" --notes-file notes.md --latest=false
+```
+
+**First signed release:** users install the first signed release by hand one last time (older builds have no updater). The release after it is the first one that updates inside the app.
+
+**Check after each release:** open the released `Mage.app`, open the gear menu, choose **Check for updates**, and expect **Mage is up to date**. For the first signed release, this is the first proof that the packaged app reads the live GitHub feed.
+
+## Repeat the signed A to B update test
+
+1. In a separate test worktree (never commit these changes), point the `publish` config in `apps/desktop/scripts/mac-release.mjs` to `provider: generic` and `url: http://127.0.0.1:<port>`.
+2. Build version A (`apps/gateway/package.json` = `X.Y.Z`) and version B (`X.Y.(Z+1)`) with the same Developer ID certificate via `dist:release`. For a fast certificate-only loop before notarizing, temporarily set `-c.mac.notarize=false` and skip `stapleRelease`.
+3. Serve B's `Mage-<B>-arm64-mac.zip` and `latest-mac.yml` on `http://127.0.0.1:<port>` (rate-limit for progress and network-cut checks).
+4. Install A in `/Applications`, launch it with `env -u MAGE_HOME -u YOPLAI_HOME` (so A and B share `~/Library/Application Support/Mage/home`), and exercise: Move and restart from the mounted DMG, update A to B from the card, Restart now with an agent running (Natural conversations off and on), normal quit with a downloaded update, network cut, corrupt ZIP (same `latest-mac.yml`), ad-hoc re-signed B (updated size/SHA-512), and failed install (delete the prepared bundle in `~/Library/Caches/ai.mage.desktop.ShipIt/update.*` before restart).
+5. On the notarized B ZIP, extract `Mage.app` and confirm `xcrun stapler validate Mage.app` passes. Remove the test app and test home afterward.
 
 ## Test the updater from source
 

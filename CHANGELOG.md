@@ -9,6 +9,9 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Changed
+- `just release X.Y.Z "Title"` now builds and signs the macOS desktop app, verifies `Mage-X.Y.Z-arm64-mac.zip`, `Mage-X.Y.Z-arm64.dmg`, and `latest-mac.yml` match version `X.Y.Z` before tagging (reusing an existing tag on `HEAD` on retry), and publishes all three files with the GitHub release; `dist:release` now passes macOS targets with `--mac dir dmg zip --arm64` and honors an explicit `APPLE_KEYCHAIN` for `notarytool`. ([ALG-1118](https://linear.app/algodyn/issue/ALG-1118))
+
 ### Added
 - The desktop update card plays a 3.7-second arrival animation once per new version (with comet trails, accent veil, stardust, Nova orb reveal, and edge light) when the window is visible, focused, and not blocked by the Connect your tools modal; it respects reduced motion, falls back cleanly without WebGL, and persists the played version in Electron `userData`. ([ALG-1117](https://linear.app/algodyn/issue/ALG-1117))
 - The signed desktop app checks GitHub releases for new versions, shows an update card beside the gear and a row in the gear menu, downloads and verifies updates in the background, waits for running local agents, scripts, subagents, workers, Durable runs, and extension installs before restarting (with a "Restart now" option), restores the window bounds, page, and unsent chat/thread/room message text after the restart, offers moving to Applications when launched from a disk image, and produces the arm64 ZIP and `latest-mac.yml` feed in `dist:release` using the gateway package version. ([ALG-1084](https://linear.app/algodyn/issue/ALG-1084))

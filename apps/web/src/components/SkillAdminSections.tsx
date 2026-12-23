@@ -101,7 +101,7 @@ export function SkillAdminSections(props: {
                 aria-label={`Make ${row.name} a default skill`} onClick={() => props.onMakeDefault(row)}>Make default</Button>
               <Show when={props.onSystem}>{(onSystem) =>
                 <span class="skill-system-switch" title="Hide it from the Skills page. The agent still uses it.">
-                  <Switch checked={row.system === true} disabled={props.locked} aria-label={`Mark ${row.name} as system`} onChange={(next) => onSystem()(row, next)} />
+                  <Switch checked={row.system === true} busy={props.locked} aria-label={`Mark ${row.name} as system`} onChange={(next) => onSystem()(row, next)} />
                   <span aria-hidden="true">System</span>
                 </span>}</Show>
             </>} />} />

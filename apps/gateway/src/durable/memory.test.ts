@@ -79,7 +79,7 @@ it("accepts but does not store resolved flags on new topics", () => {
   const merged = apply(emptyMemory(), reply, new Set(reply.topics.flatMap(({ refs }) => refs)));
   expect(merged.topics).toEqual([2, 4, 0, 1, 3].map((index) => {
     const { kind, title, note, refs } = reply.topics[index]!;
-    return { id: `t_${index + 1}`, kind, title, note, refs };
+    return { id: `t_${index + 1}`, kind, title, note, refs, createdAt: 200, updatedAt: 200 };
   }));
 });
 
@@ -139,7 +139,7 @@ it.each(kinds)("a full %s group does not evict the other kinds", (kind) => {
   const result = apply(doc, { topics: [{ kind, title: "Extra", note: "New." }] }, new Set());
   expect(result.topics).toEqual(kinds.flatMap((group) => {
     const stored = doc.topics.filter((t) => t.kind === group);
-    return group === kind ? [{ id: "t_1", kind, title: "Extra", note: "New.", refs: [] }, ...stored.slice(0, -1)] : stored;
+    return group === kind ? [{ id: "t_1", kind, title: "Extra", note: "New.", refs: [], createdAt: 200, updatedAt: 200 }, ...stored.slice(0, -1)] : stored;
   }));
 });
 
@@ -157,7 +157,7 @@ it("within a full kind, changed items win and the oldest unchanged one is evicte
 
 it("resolving an open loop into a decision with editTopic keeps it at full open and decision caps", () => {
   const doc = fullMemory();
-  editTopic(doc, { action: "resolve", id: "open-11", note: "Settled." });
+  editTopic(doc, { action: "resolve", id: "open-11", note: "Settled." }, 200);
   expect(countKinds(doc.topics)).toEqual({ open: 11, decision: 12, digest: 8 });
   expect(doc.topics.find(({ kind }) => kind === "decision")).toMatchObject({ id: "open-11", note: "Settled." });
   expect(doc.topics.some(({ id }) => id === "decision-11")).toBe(false);
@@ -178,7 +178,7 @@ it("resolving an open loop through the keeper survives while open loops are at c
 it("a thread digest survives while open loops are at cap and keeps its group order", () => {
   const { topics } = fullMemory();
   const digest = threadDigest("new", "Gate planning", "Recheck.");
-  expect(putThreadDigest(topics, digest)).toEqual([...topics.slice(0, 24), digest, ...topics.slice(24, -1)]);
+  expect(putThreadDigest(topics, digest, 200)).toEqual([...topics.slice(0, 24), { ...digest, createdAt: 200, updatedAt: 200 }, ...topics.slice(24, -1)]);
 });
 
 it("trims a legacy 32-loop document to the open cap on the next keeper apply but not on a direct drop", () => {
@@ -188,7 +188,7 @@ it("trims a legacy 32-loop document to the open cap on the next keeper apply but
   const legacy = { ...emptyMemory(), topics };
   expect(apply(legacy, { topics: [] }, new Set()).topics).toEqual(topics.slice(0, 12));
 
-  editTopic(legacy, { action: "drop", id: "loop-0" });
+  editTopic(legacy, { action: "drop", id: "loop-0" }, 200);
   expect(legacy.topics).toEqual(topics.slice(1));
 });
 
@@ -207,8 +207,34 @@ it("checks the full topic shown to the keeper before accepting a change to its i
     { id: "th_gate", dropped: true, note: "The gate arrived." },
   ] }), new Set(), 200, shown);
   expect(result.topics).toEqual([
-    replacement, omitted, { id: "t_2", kind: "decision", title: "Storage", note: "Use the west shed.", refs: [] }, digest,
+    replacement, omitted, { id: "t_2", kind: "decision", title: "Storage", note: "Use the west shed.", refs: [], updatedAt: 200 }, digest,
   ]);
+});
+
+it("stamps createdAt and updatedAt on new topics and refreshes updatedAt only on a real change", () => {
+  const doc = {
+    ...emptyMemory(),
+    topics: [{ id: "t_1", kind: "open" as const, title: "Gate", note: "Waiting.", refs: [], createdAt: 100, updatedAt: 100 }],
+  };
+  const unchanged = apply(doc, { topics: [{ id: "t_1", note: "Waiting.", refs: [] }] }, new Set());
+  expect(unchanged.topics).toEqual([{ id: "t_1", kind: "open", title: "Gate", note: "Waiting.", refs: [], createdAt: 100, updatedAt: 100 }]);
+  const changed = apply(doc, { topics: [{ id: "t_1", note: "Still waiting.", refs: [] }] }, new Set());
+  expect(changed.topics).toEqual([{ id: "t_1", kind: "open", title: "Gate", note: "Still waiting.", refs: [], createdAt: 100, updatedAt: 200 }]);
+});
+
+it("stamps updatedAt when editTopic resolves a loop", () => {
+  const doc = {
+    ...emptyMemory(),
+    topics: [{ id: "t_1", kind: "open" as const, title: "Gate", note: "Waiting.", refs: [], createdAt: 100, updatedAt: 100 }],
+  };
+  editTopic(doc, { action: "resolve", id: "t_1", note: "Done." }, 300);
+  expect(doc.topics).toEqual([{ id: "t_1", kind: "decision", title: "Gate", note: "Done.", refs: [], createdAt: 100, updatedAt: 300 }]);
+});
+
+it("keeps createdAt when a thread digest replaces an earlier digest", () => {
+  const first = putThreadDigest([], threadDigest("g", "Gate", "First."), 100);
+  const second = putThreadDigest(first, threadDigest("g", "Gate", "Second."), 300);
+  expect(second).toEqual([{ id: "th_g", kind: "digest", title: "Gate", note: "Second.", refs: [], createdAt: 100, updatedAt: 300 }]);
 });
 
 it("loads an old memory without a team digest watermark and keeps it out of the prompt view", async () => {

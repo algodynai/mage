@@ -2423,3 +2423,165 @@ it("delivers only the final reply to a channel when the turn streamed narration 
     await gateway.close();
   }
 });
+
+it("runtime memory tools: a Durable CLI agent lists and uses topics tools and the keeper run", async () => {
+  const seen: { names?: string[]; hidden?: boolean; get?: unknown; drop?: unknown; bad?: unknown; run?: unknown } = {};
+  const gateway = await startDurableTestGateway({
+    extraYaml: "sdk: echo",
+    extraConfig: { maintenance: { provider: "faux", model: "fixture" } },
+    keeper: { turns: 1 },
+    fixtureExtensions: [runtimeFixture(async ({ host, message, onEvent, onHistoryEvent }) => {
+      onHistoryEvent({ type: "user", text: message, timestamp: Date.now() });
+      const mcp = await host.mcp?.();
+      if (!mcp) throw new Error("Runtime has no MCP endpoint");
+      const list = await (await runtimeMcpRequest(mcp, "tools/list")).json();
+      seen.names = list.result.tools.map((tool: { name: string }) => tool.name);
+      if (message.includes("Use memory tools")) {
+        const call = async (name: string, args: object) => (await runtimeMcpRequest(mcp, "tools/call", { name, arguments: args })).json();
+        seen.hidden = mcp.resolveTool("topics_get", "call-1", "call")?.hidden;
+        seen.get = (await call("topics_get", {})).result;
+        seen.drop = (await call("topics_update", { id: "t_1", action: "drop" })).result;
+        seen.bad = (await call("topics_update", { id: "missing", action: "drop" })).result;
+        seen.run = (await call("memory_keeper_run", { dryRun: true })).result;
+      }
+      const text = "Memory tools checked.";
+      onEvent({ type: "text", data: text });
+      onHistoryEvent({ type: "assistant_text", text, timestamp: Date.now() });
+      return { text };
+    })],
+  });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const complete = vi.spyOn(MaintenanceCompletion, "complete")
+    .mockResolvedValueOnce('{"topics":[{"kind":"open","title":"Lantern inspection","note":"Pending."}],"drift":[]}')
+    .mockResolvedValue('{"topics":[],"drift":[]}');
+  try {
+    expect((await gateway.postMessage("local", "Seed the lantern loop.", { clientSendId: "seed-loop" })).status).toBe(202);
+    await vi.waitFor(async () => {
+      const memory = await (await gateway.request("local", "/api/agents/pilot/memory")).json();
+      expect(memory.topics).toMatchObject([{ id: "t_1", title: "Lantern inspection" }]);
+    });
+    expect((await gateway.postMessage("local", "Use memory tools now.", { clientSendId: "use-memory" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(seen.names).toEqual(expect.arrayContaining(["topics_get", "topics_update", "memory_keeper_run"]));
+    expect(seen.hidden).toBe(true);
+    expect(seen.get).toMatchObject({ content: [{ type: "text", text: expect.stringContaining("Lantern inspection") }] });
+    expect(seen.drop).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"action":"drop"') }] });
+    expect(seen.bad).toMatchObject({ isError: true });
+    expect(seen.run).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"status":"no_work"') }] });
+    const memory = await (await gateway.request("local", "/api/agents/pilot/memory")).json();
+    expect(memory.topics).toEqual([]);
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("runtime memory tools: a Durable CLI agent acts only on its own audience", async () => {
+  const seen: Record<string, { get?: unknown; drop?: unknown; run?: unknown }> = { alice: {}, bob: {} };
+  const gateway = await startDurableTestGateway({
+    multiUser: true,
+    extraYaml: "sdk: echo",
+    extraConfig: { maintenance: { provider: "faux", model: "fixture" } },
+    keeper: { turns: 1 },
+    fixtureExtensions: [runtimeFixture(async ({ host, message, onEvent, onHistoryEvent }) => {
+      onHistoryEvent({ type: "user", text: message, timestamp: Date.now() });
+      const mcp = await host.mcp?.();
+      if (!mcp) throw new Error("Runtime has no MCP endpoint");
+      const call = async (name: string, args: object) => (await runtimeMcpRequest(mcp, "tools/call", { name, arguments: args })).json();
+      if (message.includes("Bob use memory tools")) {
+        seen.bob!.get = (await call("topics_get", {})).result;
+        seen.bob!.run = (await call("memory_keeper_run", { dryRun: true })).result;
+        seen.bob!.drop = (await call("topics_update", { id: "t_1", action: "drop" })).result;
+      }
+      if (message.includes("Alice use memory tools")) {
+        seen.alice!.get = (await call("topics_get", {})).result;
+        seen.alice!.run = (await call("memory_keeper_run", { dryRun: true })).result;
+      }
+      const text = "Memory tools checked.";
+      onEvent({ type: "text", data: text });
+      onHistoryEvent({ type: "assistant_text", text, timestamp: Date.now() });
+      return { text };
+    })],
+  });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    const parsed = JSON.parse(prompt);
+    if (!parsed.messages) return '{"topics":[],"drift":[]}';
+    const texts = parsed.messages.map((message: { text: string }) => message.text).join("\n");
+    if (texts.includes("Alice seed")) return '{"topics":[{"kind":"open","title":"Lantern inspection","note":"Alice note."}],"drift":[]}';
+    if (texts.includes("Bob seed")) return '{"topics":[{"kind":"open","title":"Lantern inspection","note":"Bob note."}],"drift":[]}';
+    return '{"topics":[],"drift":[]}';
+  });
+  const memory = async (user: "alice" | "bob") => (await gateway.request(user, "/api/agents/pilot/memory")).json();
+  try {
+    expect((await gateway.postMessage("alice", "Alice seed the lantern loop.", { clientSendId: "alice-seed" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await memory("alice")).toMatchObject({ topics: [{ id: "t_1", note: "Alice note." }] }));
+    expect((await gateway.postMessage("bob", "Bob seed the lantern loop.", { clientSendId: "bob-seed" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await memory("bob")).toMatchObject({ topics: [{ id: "t_1", note: "Bob note." }] }));
+
+    expect((await gateway.postMessage("bob", "Bob use memory tools now.", { clientSendId: "bob-use" })).status).toBe(202);
+    await gateway.waitForIdle("bob");
+    expect((await gateway.postMessage("alice", "Alice use memory tools now.", { clientSendId: "alice-use" })).status).toBe(202);
+    await gateway.waitForIdle("alice");
+
+    expect(seen.bob!.get).toMatchObject({ content: [{ type: "text", text: expect.stringContaining("Bob note.") }] });
+    expect(JSON.stringify(seen.bob!.get)).not.toContain("Alice note.");
+    expect(seen.bob!.run).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"status":"no_work"') }] });
+    expect(seen.bob!.drop).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"action":"drop"') }] });
+    expect(seen.alice!.get).toMatchObject({ content: [{ type: "text", text: expect.stringContaining("Alice note.") }] });
+    expect(JSON.stringify(seen.alice!.get)).not.toContain("Bob note.");
+    expect(await memory("bob")).toMatchObject({ topics: [] });
+    expect(await memory("alice")).toMatchObject({ topics: [{ id: "t_1", note: "Alice note." }] });
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("runtime memory tools: background runs have none and an unconfigured CLI keeper reports unavailable", async () => {
+  let ctx: ExtensionContext | undefined;
+  const namesBySession = new Map<string, string[]>();
+  const runs: Record<string, unknown> = {};
+  const gateway = await startDurableTestGateway({
+    extraYaml: "sdk: echo",
+    startChannels(context) { ctx = context; },
+    fixtureExtensions: [runtimeFixture(async ({ host, message, sessionId, onEvent, onHistoryEvent }) => {
+      onHistoryEvent({ type: "user", text: message, timestamp: Date.now() });
+      const mcp = await host.mcp?.();
+      if (!mcp) throw new Error("Runtime has no MCP endpoint");
+      const list = await (await runtimeMcpRequest(mcp, "tools/list")).json();
+      namesBySession.set(sessionId, list.result.tools.map((tool: { name: string }) => tool.name));
+      if (message.includes("Check the keeper")) {
+        runs.main = (await (await runtimeMcpRequest(mcp, "tools/call", {
+          name: "memory_keeper_run", arguments: { dryRun: true },
+        })).json()).result;
+      }
+      const text = "Checked.";
+      onEvent({ type: "text", data: text });
+      onHistoryEvent({ type: "assistant_text", text, timestamp: Date.now() });
+      return { text };
+    })],
+  });
+  try {
+    expect((await gateway.postMessage("local", "Hello first.", { clientSendId: "hello-first" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect((await gateway.postMessage("local", "Check the keeper.", { clientSendId: "check-keeper" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(namesBySession.get("durable-main")).toEqual(expect.arrayContaining(["topics_get", "topics_update", "memory_keeper_run"]));
+    expect(runs.main).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"status":"unavailable"') }] });
+    const tickTime = 1_790_000_000_000;
+    await ctx!.runJobTick!({
+      agentId: "pilot", owner: "local", jobId: "orchard", jobName: "Orchard inventory",
+      tickTime, prompt: "Count the pear crates.", signal: new AbortController().signal,
+    });
+    const jobNames = [...namesBySession.entries()].filter(([sessionId]) => sessionId !== "durable-main");
+    expect(jobNames.length).toBeGreaterThanOrEqual(1);
+    for (const [, names] of jobNames) {
+      expect(names).not.toContain("topics_get");
+      expect(names).not.toContain("topics_update");
+      expect(names).not.toContain("memory_keeper_run");
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);

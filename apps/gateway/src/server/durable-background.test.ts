@@ -1204,7 +1204,7 @@ it.each([true, false])("resumes a first webhook keeper pass exactly once (digest
     expect((await gateway.hook("dispatch", headers, "Inventory report received.")).status).toBe(200);
     await gateway.restart();
     await new Promise((resolve) => setTimeout(resolve, idleMs + 80));
-    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(2);
     expect(gateway.callCount()).toBe(1);
     expect(await (await gateway.request("local", "/api/agents/pilot/memory")).json()).toMatchObject({
       topics: [{ id: "t_1", title: "Orchard follow-up" }],
@@ -1251,6 +1251,7 @@ it("drops a loop from a settled job without another Main turn", async () => {
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete")
     .mockResolvedValueOnce('{"topics":[{"kind":"open","title":"Pear count","note":"Inventory is pending."}]}')
+    .mockResolvedValueOnce('{"topics":[],"drift":[]}')
     .mockResolvedValueOnce('{"topics":[{"id":"t_1","note":"Inventory completed.","dropped":true}]}');
   try {
     gateway.script("Main opened the pear records.", "Three crates accounted for.");
@@ -1258,8 +1259,8 @@ it("drops a loop from a settled job without another Main turn", async () => {
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"]]));
     expect(await ctx.runJobTick!(tick)).toMatchObject({ status: "done" });
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"], ["committed"]]));
-    expect(complete).toHaveBeenCalledTimes(2);
-    const batch = JSON.parse(complete.mock.calls[1]![0].prompt);
+    expect(complete).toHaveBeenCalledTimes(3);
+    const batch = JSON.parse(complete.mock.calls[2]![0].prompt);
     expect(batch.messages).toMatchObject([
       { role: "user", text: "Count the pear crates.", source: expect.any(Number), sourceName: "Orchard inventory" },
       { role: "assistant", text: "Three crates accounted for.", source: expect.any(Number), sourceName: "Orchard inventory" },
@@ -1327,7 +1328,7 @@ it("packs Main with two deliveries of the same webhook and keeps only readable r
       await vi.waitFor(async () => expect(await read()).toContainEqual(expect.objectContaining({ text: "" + answer })));
     }
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"], ["committed"]]));
-    const batch = JSON.parse(complete.mock.calls[1]![0].prompt);
+    const batch = JSON.parse(complete.mock.calls[2]![0].prompt);
     expect(batch.messages).toMatchObject([
       { id: route, text: "The south gate is clear for loading." }, { text: "The loading route is clear." },
       { text: "Body=North marked Done.", sourceName: "dispatch" }, { text: "North checked.", sourceName: "dispatch" },
@@ -1460,7 +1461,7 @@ it.each([
   let ctx!: ExtensionContext;
   const onBatch = vi.fn();
   const gateway = await startDurableTestGateway({
-    fauxLimits: { contextWindow: 2_500, maxTokens: 300 },
+    fauxLimits: { contextWindow: 2_800, maxTokens: 300 },
     keeper: { turns: 1, onBatch },
     startChannels(context) { ctx = context; },
   });
@@ -1511,7 +1512,7 @@ describe("team digests pulled by an active user's keeper (ALG-944)", () => {
       await vi.waitFor(() => expect(onBatch).toHaveBeenCalledTimes(2));
       await run(teamTick);
       await vi.waitFor(() => expect(onBatch).toHaveBeenCalledTimes(3));
-      expect(userCalls(complete)).toHaveLength(2);
+      expect(userCalls(complete)).toHaveLength(4);
 
       await gateway.send("bob", "Bob asks for news?", { clientSendId: "b2" });
       await vi.waitFor(() => expect(onBatch).toHaveBeenCalledTimes(4));
@@ -1600,7 +1601,7 @@ describe("team digests pulled by an active user's keeper (ALG-944)", () => {
       for (let i = 0; i < 50; i++) await run({ ...teamTick, tickTime: teamTick.tickTime + i * 60_000 });
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(userTicks()).toBe(before);
-      expect(userCalls(complete)).toHaveLength(1);
+      expect(userCalls(complete)).toHaveLength(2);
     } finally {
       complete.mockRestore();
       await gateway.close();

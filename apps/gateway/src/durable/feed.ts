@@ -202,6 +202,25 @@ export class DurableFeed {
     if (through !== undefined) yield { ...batch, through };
   }
 
+  /** First turn-group start (the same split `memoryTurns` uses) with a model timestamp at or after `cutoffMs`. */
+  async lookbackStart(conversation: Conversation, cutoffMs: number, max: EntryId): Promise<EntryId | undefined> {
+    const query = { order: "ascending" as const, maxEntryId: max };
+    let cursor: Cursor | undefined;
+    let groupStarted = false;
+    do {
+      const page = await conversation.entries(query, 200, cursor, context);
+      for (const entry of page.items) {
+        if (!groupStarted || feedBoundary(entry)) {
+          const timestamp = entry.model?.find((message) => typeof message.timestamp === "number")?.timestamp;
+          if (timestamp !== undefined && timestamp >= cutoffMs) return entry.id;
+          groupStarted = true;
+        }
+      }
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return undefined;
+  }
+
   async read(conversation: Conversation, window?: { limit: number; id?: EntryId }, observation?: FeedObservation, legacy?: LegacyNoteKey) {
     // Watch entries supply a high-water mark only. Page the transcript at that
     // revision so a stored answer and its earlier partial cannot coexist.

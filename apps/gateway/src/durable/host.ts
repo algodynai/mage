@@ -56,7 +56,7 @@ import { buildRuntimeSystemPrompt } from "../sdk/system-prompt.js";
 import { turnPlanTools } from "./turn-plan.js";
 import { MemoryKeeper, type KeeperOptions, type TeamOutcomes } from "./keeper.js";
 import { packTeamOutcomes } from "./team-outcomes.js";
-import { createMemoryTools } from "./memory-tools.js";
+import { createMemoryTools, runMemoryTool, type KeeperRunArgs, type MemoryAccess } from "./memory-tools.js";
 import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, threadDigest } from "./memory.js";
 import { durableHistoryIds, durableSessionHistory, type ReadableConversation } from "./session-history.js";
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
@@ -288,7 +288,8 @@ export class DurableHost {
       if (owner === undefined) return;
       return getMcpAppView({ agentId: agent.id, sessionId: this.sessionRef(conversation.id), userId: owner === "local" ? undefined : owner }, callId);
     }, this.deliveries, storage, ({ id }) => this.liveRuntimeTools.get(id));
-    this.keeper = new MemoryKeeper(harness, this.feed, models, agent.id, options.keeper ?? {}, (key, id) =>
+    this.keeper = new MemoryKeeper(harness, this.feed, models, agent.id,
+      { ...options.keeper, now: options.keeper?.now ?? (() => this.now()) }, (key, id) =>
       this.threadIds.has(id) && this.rooms?.sessionRef(id) === key && this.rooms.mayRun(id) === true,
       (owner, since, maxBytes) => this.readTeamOutcomes(owner, since, maxBytes));
     if (roomStore) this.rooms = new RoomConversations(harness, roomStore, agent.id, {
@@ -407,7 +408,10 @@ export class DurableHost {
     const storage = await openNodeSqliteStorage(store);
     const registry = createRegistry();
     const owners = new Map<ConversationId, string>();
-    const memoryTools = createMemoryTools((id) => host?.memoryKey(id));
+    const memoryTools = createMemoryTools((id) => host?.memoryKey(id), async (id, args) => {
+      if (!host) throw new Error("Durable host is not open.");
+      return host.runMemoryKeeper(id, args);
+    });
     const conversationContainer = (id: ConversationId, { agent, config, principal, roomProject }: Awaited<ReturnType<ReturnType<typeof createDurableTools>["authority"]>>) =>
       containerPool.environment(id, agent, config, {
         conversationFiles: principal.conversationFiles.hostPath,
@@ -427,6 +431,9 @@ export class DurableHost {
       async (id) => host?.reportConversationRef(id), async (id): Promise<ContainerExecutionEnv | undefined> => {
         const access = await tools.authority(id);
         if (access.agent.sandbox?.enabled) return conversationContainer(id, access);
+      }, async (id, name, args) => {
+        if (!host) throw new Error("Durable host is not open.");
+        return host.memoryToolCall(id, name, args);
       });
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
@@ -844,7 +851,7 @@ export class DurableHost {
       if (Object.values(threads).some((child) => child.parent?.id === parent.id && child.digestedGeneration !== child.generation)) return false;
       await main.admit(tx, threadNote(`thread-note:${id}`, { threadKey: id, title: digest.title, note: digest.note, surface: parent.ingress.surface }));
       const memory = await tx.doc(MemoryDoc, "user:" + owner, null);
-      memory.topics = putThreadDigest(memory.topics, digest);
+      memory.topics = putThreadDigest(memory.topics, digest, this.now());
       stored.archived = true;
       return true;
     }, context);
@@ -1443,7 +1450,7 @@ export class DurableHost {
         if (stored.digestedGeneration === thread.generation) return;
         stored.digestedGeneration = thread.generation;
         const memory = await tx.doc(MemoryDoc, key, null);
-        if (!thread.roomId) memory.topics = putThreadDigest(memory.topics, digest);
+        if (!thread.roomId) memory.topics = putThreadDigest(memory.topics, digest, this.now());
         if (thread.parent) {
           const parent = (await tx.doc(MainMap)).parents?.[thread.parent.key];
           if (parent?.id !== thread.parent.id) return;
@@ -2495,7 +2502,7 @@ export class DurableHost {
     const ref = agent && primaryModel(agent);
     const model = ref?.provider && this.models.getModel(ref.provider, ref.modelId);
     return {
-      topics: topics.map(({ refs: ids, ...topic }) => {
+      topics: topics.map(({ refs: ids, createdAt: _createdAt, updatedAt: storedUpdatedAt, ...topic }) => {
         const refs = ids.flatMap((id) => {
           const message = messages.get(id);
           if (!message) return [];
@@ -2508,7 +2515,7 @@ export class DurableHost {
         const threadId = topic.kind === "digest" && topic.id.startsWith("th_") ? topic.id.slice(3) : undefined;
         return {
           ...topic, refs,
-          updatedAt: refs.length ? Math.max(...refs.map(({ timestamp }) => timestamp)) : null,
+          updatedAt: refs.length ? Math.max(...refs.map(({ timestamp }) => timestamp)) : storedUpdatedAt ?? null,
           ...(threadId !== undefined && Object.hasOwn(threads, threadId) ? { threadId } : {}),
         };
       }),
@@ -2527,9 +2534,63 @@ export class DurableHost {
       const topic = doc.topics.find((item) => item.id === id);
       if (topic?.title !== title) return "stale" as const;
       if (topic.kind !== "open") return "not_open" as const;
-      editTopic(doc, { id, action: "drop" });
+      editTopic(doc, { id, action: "drop" }, this.now());
       return "dropped" as const;
     }, context);
+  }
+
+  /** Runs the keeper for one calling conversation's audience, from durable state. */
+  async runMemoryKeeper(conversationId: ConversationId, args: Required<KeeperRunArgs>) {
+    const key = this.memoryKey(conversationId);
+    if (key === undefined) throw new Error("Memory audience is unavailable.");
+    const stored = await this.harness.snapshot(MemoryDoc, key, context) ?? emptyMemory();
+    const noted = this.keeper.peekMain(key);
+    let mainId: ConversationId | undefined = noted?.id;
+    if (mainId === undefined) {
+      if (key.startsWith("user:")) mainId = await this.mainId(key.slice("user:".length));
+      else if (key.startsWith("shared:")) mainId = Number(key.slice("shared:".length)) as ConversationId;
+      else if (key.startsWith("room:") && !this.threadIds.has(conversationId)
+        && !this.childKeys.has(conversationId) && !this.rooms?.isThread(conversationId)) mainId = conversationId;
+    }
+    const boundary: EntryId | undefined = noted?.last ?? stored.through ?? undefined;
+    const main = mainId !== undefined && boundary !== undefined ? { id: mainId, last: boundary } : undefined;
+    // The stored unread ranges `resume` schedules, plus the in-memory queue.
+    const pending = new Map<ConversationId, EntryId>();
+    for (const [sid, source] of Object.entries(stored.sources ?? {})) {
+      if (source.through === null || source.through < source.last) {
+        pending.set(Number(sid) as ConversationId, source.last);
+      }
+    }
+    for (const [sid, last] of this.keeper.peekSources(key)) {
+      const current = pending.get(sid);
+      if (current === undefined || last > current) pending.set(sid, last);
+    }
+    let mainFrom: EntryId | undefined;
+    if (main && args.lookbackHours > 0) {
+      const conversation = await this.harness.conversation(main.id, context);
+      if (conversation) {
+        const start = await this.feed.lookbackStart(conversation, this.now() - args.lookbackHours * 3_600_000, main.last);
+        if (start !== undefined) {
+          mainFrom = Math.min(start, (stored.through ?? 0) + 1) as EntryId;
+        }
+      }
+    }
+    return this.keeper.runManual({
+      key, main, pending: [...pending].sort(([a], [b]) => a - b), mainFrom,
+      mode: args.dryRun ? "dry" : "live", hygieneForce: args.hygiene,
+    });
+  }
+
+  /** Runs one shared memory tool (Pi extension and CLI bridge) under the caller's audience. */
+  async memoryToolCall(id: ConversationId, name: string, args: unknown) {
+    const access: MemoryAccess = {
+      audienceOf: (conversationId) => this.memoryKey(conversationId),
+      read: async (key) => (await this.harness.snapshot(MemoryDoc, key, context)) ?? emptyMemory(),
+      edit: async (key, input, at) => this.harness.commit(async (tx) => editTopic(await tx.doc(MemoryDoc, key, null), input, at), context),
+      keeperRun: (conversationId, runArgs) => this.runMemoryKeeper(conversationId, runArgs),
+      now: () => this.now(),
+    };
+    return runMemoryTool(access, id, name, args);
   }
 
   /**

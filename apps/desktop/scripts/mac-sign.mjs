@@ -10,7 +10,7 @@ const MACH_O_MAGIC = new Set([
   0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca,
 ]);
 
-function* machOFiles(dir) {
+export function* machOFiles(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) yield* machOFiles(file);

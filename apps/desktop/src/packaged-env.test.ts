@@ -79,7 +79,7 @@ describe("packaged env", () => {
     expect(plan.children[0]).toMatchObject({
       name: "gateway",
       command: "/App/Contents/MacOS/Mage",
-      args: ["/App/Contents/Resources/gateway/dist/cli/index.js", "gateway", "--host", "127.0.0.1", "--port", "4002"],
+      args: ["/App/Contents/Resources/gateway.asar/dist/cli/index.js", "gateway", "--host", "127.0.0.1", "--port", "4002"],
       cwd: "/home/mage",
     });
   });

@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const resources = process.argv[2] ?? path.resolve(path.dirname(process.execPath), "..", "Resources");
-const gatewayDir = path.join(resources, "gateway");
+const gatewayDir = path.join(resources, "gateway.asar");
 const gatewayRequire = createRequire(path.join(gatewayDir, "package.json"));
 const gatewayImport = (relative) => import(pathToFileURL(path.join(gatewayDir, relative)).href);
 

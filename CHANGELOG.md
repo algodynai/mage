@@ -10,6 +10,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Changed
+- The desktop app restarts faster after an update: the gateway ships as one archive (`gateway.asar`) instead of about 33,000 files, which cuts the macOS install step from about 12 s to under 1 s. The first update from an older version still has to remove the old files, which takes about 2 s. ([ALG-1119](https://linear.app/algodyn/issue/ALG-1119))
 - `just release X.Y.Z "Title"` now builds and signs the macOS desktop app, verifies `Mage-X.Y.Z-arm64-mac.zip`, `Mage-X.Y.Z-arm64.dmg`, and `latest-mac.yml` match version `X.Y.Z` before tagging (reusing an existing tag on `HEAD` on retry), and publishes all three files with the GitHub release; `dist:release` now passes macOS targets with `--mac dir dmg zip --arm64` and honors an explicit `APPLE_KEYCHAIN` for `notarytool`. ([ALG-1118](https://linear.app/algodyn/issue/ALG-1118))
 
 ### Added

@@ -3,7 +3,7 @@ productName: Mage
 electronLanguages: [en, fr]
 directories:
   output: release
-# Only the compiled shell goes in the asar. The gateway, the web UI, and the templates sit outside it.
+# Only the compiled shell goes in app.asar. The after-pack hook adds the gateway in its own archive.
 files:
   - dist/**/*
   - package.json
@@ -14,8 +14,6 @@ files:
 npmRebuild: false
 afterPack: scripts/after-pack.mjs
 extraResources:
-  - from: build/gateway
-    to: gateway
   - from: build/web
     to: web
   - from: ../../docs/templates

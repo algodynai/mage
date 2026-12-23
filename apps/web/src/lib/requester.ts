@@ -1,5 +1,8 @@
 import { batch, createMemo, createResource, useContext, type Accessor } from "solid-js";
 import { createStore } from "solid-js/store";
+import { dropCached, peekCached, putCached } from "../api/cache";
+import { gatewayLinksRevision } from "../api/relay-link";
+import type { CapabilitiesResponse } from "../api/types";
 import { PageNavigationContext } from "../api/core";
 import { useSession } from "../auth/client";
 import { capabilities, capabilitiesFailed, capabilitiesReady, loadCapabilities } from "./capabilities";
@@ -37,6 +40,9 @@ export function isSingleUser(requester: Pick<Requester, "ready" | "unknown" | "m
 // Retrying a gateway also refreshes other visible requesters, such as the sidebar.
 const [remoteAttempts, setRemoteAttempts] = createStore<Record<string, number | undefined>>({});
 
+/** A link that was replaced can have another owner, so it starts without known rights. */
+const knownCapabilities = (name: string) => gatewayKey(name, "capabilities", String(gatewayLinksRevision()));
+
 export function useRequester(gateway: Accessor<GatewayName>, linkRevision: Accessor<number> = () => 0): Accessor<Requester> {
   const session = useSession();
   const insideAppFrame = useContext(PageNavigationContext) !== undefined;
@@ -46,7 +52,10 @@ export function useRequester(gateway: Accessor<GatewayName>, linkRevision: Acces
       return name === undefined ? null : { name, attempt: remoteAttempts[gatewayKey(name)], revision: linkRevision() };
     },
     async ({ name, revision }) => {
+      const key = knownCapabilities(name);
       const caps = await fetchGatewayCapabilities(name, AbortSignal.timeout(10_000)).catch(() => undefined);
+      if (caps) putCached(key, caps);
+      else dropCached(key);
       return { gateway: name, revision, caps };
     }
   );
@@ -71,10 +80,12 @@ export function useRequester(gateway: Accessor<GatewayName>, linkRevision: Acces
         isSuperadmin: isSuperadmin(role),
       };
     }
-    const result = remote.state === "ready" || remote.state === "refreshing" ? remote() : undefined;
+    const result = remote.state === "ready" || remote.state === "refreshing" ? remote.latest : undefined;
     // A replacement may keep the name and change the bearer owner.
-    const loaded = result?.gateway === name && result.revision === linkRevision();
-    const caps = loaded ? result.caps : undefined;
+    const answered = result?.gateway === name && result.revision === linkRevision();
+    // Until the answer of this page, the last known rights shape the page. The gateway checks each request itself.
+    const caps = answered ? result.caps : peekCached<CapabilitiesResponse>(knownCapabilities(name));
+    const loaded = answered || caps !== undefined;
     const role = caps?.user?.role;
     return {
       gateway: name,

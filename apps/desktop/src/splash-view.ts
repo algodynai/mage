@@ -12,6 +12,12 @@ export interface Splash {
   remove(): void;
 }
 
+/** The app below the splash has the keyboard focus. Keys must not type or send there, but the window shortcuts work. */
+function blockHiddenInput(event: Electron.Event, input: Electron.Input): void {
+  if ((input.meta || input.control) && ["q", "w", "h", "m"].includes(input.key.toLowerCase())) return;
+  event.preventDefault();
+}
+
 /**
  * Shows the splash in its own view above the window's page, so the app can load and settle behind it.
  * The view is transparent: the splash page draws the backdrop and fades it out at the end.
@@ -34,6 +40,7 @@ export function showSplash(win: BrowserWindow, mode: SplashMode, webPreferences:
     win.removeListener("closed", remove);
     if (!win.isDestroyed()) {
       win.contentView.removeChildView(view);
+      win.webContents.removeListener("before-input-event", blockHiddenInput);
       // A click on the splash took the keyboard focus from the app. On macOS focus() also raises the window,
       // so do not call it while the user works in another app.
       if (win.isFocused()) win.webContents.focus();
@@ -47,6 +54,7 @@ export function showSplash(win: BrowserWindow, mode: SplashMode, webPreferences:
   win.once("closed", remove);
   contents.once("render-process-gone", remove);
   win.contentView.addChildView(view);
+  win.webContents.on("before-input-event", blockHiddenInput);
   const loaded = contents.loadFile(SPLASH_PATH, { query: { mode } }).then(() => true, () => false);
 
   async function play(): Promise<void> {

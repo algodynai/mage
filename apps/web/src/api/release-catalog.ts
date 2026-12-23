@@ -1,5 +1,5 @@
 import type { ReleaseCatalogAgentRef, ReleaseCatalogErrorCode, ReleaseCatalogRow, ReleaseCatalogRuntime, ReleaseCatalogView } from "@mage/shared";
-import { apiFetch } from "./core";
+import { apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 import { refusalMessage } from "./oauth";
 
@@ -43,7 +43,7 @@ function catalogRowFromWire({ minYoplai, ...row }: WireCatalogRow): ReleaseCatal
 export async function fetchReleaseCatalog(gateway: GatewayName, refresh = false): Promise<ReleaseCatalogView | undefined> {
   const response = await apiFetch(gatewayApiPath(gateway, refresh ? `${path}/refresh` : path), { method: refresh ? "POST" : "GET" });
   if (response.status === 404) return undefined;
-  if (!response.ok) throw new Error(await refusalMessage(response, "Could not read the catalog."));
+  if (!response.ok) throw httpError(response, await refusalMessage(response, "Could not read the catalog."));
   const view: WireCatalogView = await response.json();
   return { ...view, entries: view.entries.map(catalogRowFromWire) };
 }

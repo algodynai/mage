@@ -713,7 +713,7 @@ function scrollParent(element: HTMLElement | undefined): HTMLElement | undefined
 }
 
 /** The keys to draw now. Rows that join above keep the visible text in place. */
-function createTailFirst(props: { enabled?: boolean; keys: string[]; showAll: boolean; row: (key: string) => HTMLElement | undefined }) {
+function createTailFirst(props: { enabled?: boolean; held?: () => boolean; keys: string[]; showAll: boolean; row: (key: string) => HTMLElement | undefined }) {
   // The first drawn key. Undefined before the first items; null when every row is drawn.
   let oldest: string | null | undefined = props.enabled ? undefined : null;
   const [step, nextStep] = createSignal(undefined, { equals: false });
@@ -738,7 +738,8 @@ function createTailFirst(props: { enabled?: boolean; keys: string[]; showAll: bo
   let idle: ReturnType<typeof whenIdle> | undefined;
   const schedule = () => {
     idle = undefined;
-    if (oldest) drawOlder();
+    // A pending scroll restore measured the old layout. It would count the new rows as a scroll of the reader.
+    if (oldest && !props.held?.()) drawOlder();
     if (oldest) idle = whenIdle(schedule);
   };
   createEffect(on(drawn, () => {
@@ -762,6 +763,8 @@ export function FeedTranscript(props: TranscriptProps & {
   sending: boolean;
   /** For a feed that opens at its bottom: draw the last rows in the first frame and the older ones when the browser is idle. */
   tailFirst?: boolean;
+  /** The parent is about to restore the scroll position. */
+  scrollHeld?: () => boolean;
   flashing?: string;
   /** Skip a repeated first day label when a thread's source already shows that day. */
   precedingTimestamp?: number;
@@ -885,6 +888,7 @@ export function FeedTranscript(props: TranscriptProps & {
   const allKeys = createMemo(() => [...transcript().rows.keys()]);
   const keys = createTailFirst({
     enabled: props.tailFirst,
+    held: () => !!props.scrollHeld?.(),
     get keys() { return allKeys(); },
     // A jump looks for its message in the page.
     get showAll() { return !!props.feed.flash(); },

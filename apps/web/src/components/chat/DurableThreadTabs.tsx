@@ -23,6 +23,10 @@ export function createDurableThreads(
     if (agent !== previous[0]) setDraft(undefined);
     else setDraft((current) => current?.selected ? { ...current, from: undefined, selected: !thread } : current);
   }));
+  // The page can close before the gateway answers. A late failure must not move the page that replaced it.
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
+  const live = (id: string) => !disposed && agentId() === id;
   function select(id?: string) {
     if (id === active()) setDraft((current) => current?.selected ? { ...current, selected: false } : current);
     return selectThread(id);
@@ -119,7 +123,7 @@ export function createDurableThreads(
     setBusy(true);
     try {
       const thread = await action(id);
-      if (agentId() === id) {
+      if (live(id)) {
         mutate({
           agentId: id,
           items: [...rows().filter((item) => item.id !== thread.id), thread],
@@ -128,12 +132,12 @@ export function createDurableThreads(
       }
       return thread;
     } catch (error) {
-      if (agentId() === id) {
+      if (live(id)) {
         if (error instanceof Error && "status" in error && error.status === 404) onMissing?.();
         onError(error instanceof Error ? error.message : "The thread could not be updated.");
       }
     } finally {
-      if (agentId() === id) void refetch();
+      if (live(id)) void refetch();
       setBusy(false);
     }
   }
@@ -160,7 +164,7 @@ export function createDurableThreads(
     const last = writes.get(thread.id) === settled;
     if (last) writes.delete(thread.id);
     batch(() => {
-      if (saved && agentId() === id) {
+      if (saved && live(id)) {
         mutate({ agentId: id, items: rows().map((item) => item.id === saved.id ? saved : item) });
       }
       if (last) setEdits((current) => {
@@ -168,13 +172,13 @@ export function createDurableThreads(
         rest.delete(thread.id);
         return rest;
       });
-      if (failure && agentId() === id) {
+      if (failure && live(id)) {
         setError(failure instanceof Error ? failure.message : "The thread could not be updated.");
         undo?.();
       }
     });
     // An older read must not bring the previous row back.
-    if (agentId() === id) void refetch();
+    if (live(id)) void refetch();
     return saved;
   }
 
@@ -203,7 +207,7 @@ export function createDurableThreads(
       setSavingOrder(true);
       mutate({ agentId: agent, items: rows().map((item) => ({ ...item, order: slots.get(item.id) ?? item.order })) });
       await api.reorder(agent, ids).catch(() => undefined);
-      if (agentId() === agent) void refetch({ quiet: true });
+      if (live(agent)) void refetch({ quiet: true });
       setSavingOrder(false);
     },
     start: (messageId: string) => change((id) => api.start(id, messageId), (thread) => select(thread.id)),
@@ -224,8 +228,8 @@ export function createDurableThreads(
       try {
         await writes.get(thread.id);
         await api.remove(id, thread.id);
-        if (agentId() === id) await beforeRemove?.();
-        if (agentId() !== id) return false;
+        if (live(id)) await beforeRemove?.();
+        if (!live(id)) return false;
         mutate({ agentId: id, items: rows().filter((item) => item.id !== thread.id) });
         void refetch();
         onRemoved?.(thread.id);

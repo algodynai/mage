@@ -4,6 +4,11 @@ export const API_BASE = "/api";
 
 export const PageNavigationContext = createContext<Accessor<boolean>>();
 
+/** The failure of a request. Its `status` tells a page that lost access from a gateway that is down. */
+export function httpError(response: Response, message: string): Error & { status: number } {
+  return Object.assign(new Error(message), { status: response.status });
+}
+
 export function waitForSave(saved: Promise<void>, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     signal.throwIfAborted();

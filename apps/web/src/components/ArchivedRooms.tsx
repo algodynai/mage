@@ -40,8 +40,13 @@ export function ArchivedRooms() {
   const removeRow = (room: SidebarRoom) =>
     archive.mutate((current) => current && { ...current, rooms: current.rooms.filter((row) => !sameRoom(row, room)) });
 
+  // A change replaces a refresh that is still on its way, so read again after the last one.
+  let changes = 0;
+  const changeDone = () => { if (!--changes) void archive.refetch(); };
+
   async function restore(room: SidebarRoom) {
     setActionError(undefined);
+    changes++;
     const index = rooms().indexOf(room);
     removeRow(room);
     try {
@@ -52,6 +57,8 @@ export function ArchivedRooms() {
       archive.mutate((current) => current && (current.rooms.some((row) => sameRoom(row, room)) ? current
         : { ...current, rooms: current.rooms.toSpliced(index, 0, room) }));
       setActionError(cause instanceof Error ? cause.message : "Could not restore the room.");
+    } finally {
+      changeDone();
     }
   }
 
@@ -59,6 +66,7 @@ export function ArchivedRooms() {
     const room = deleting();
     if (!room) return;
     setActionError(undefined);
+    changes++;
     try {
       await deleteRoom(room);
       removeRow(room);
@@ -68,6 +76,7 @@ export function ArchivedRooms() {
       setActionError(cause instanceof Error ? cause.message : "Could not delete the room.");
     } finally {
       setDeleting(undefined);
+      changeDone();
     }
   }
 

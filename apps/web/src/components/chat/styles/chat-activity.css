@@ -40,6 +40,8 @@
 .yp-activity[data-state="run"] .yp-activity__label { color: var(--ink); }
 .yp-activity .yp-thinking__text {
   position: relative;
+  /* The band ends far past the text. It must not make the chat scroll sideways. */
+  overflow-x: clip;
 }
 /* A band of the ground colour passes over the text and dims it. Only its transform moves, so the
    compositor runs the sweep; a moving text background would repaint for the whole turn. */

@@ -46,6 +46,8 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
     try {
       await saveBuiltinModels(enabled, props.gateway);
       settings.mutate((current) => current && { ...current, builtinModels: enabled });
+      // The change replaced a refresh that was still on its way, for example the one after a profile save.
+      void settings.refetch();
     } catch {
       setSwitchError(true);
     } finally {

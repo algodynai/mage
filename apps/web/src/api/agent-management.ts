@@ -1,7 +1,7 @@
 import type { RibbonAvatar } from "@mage/shared/ribbon-avatar";
 import type { ModelSource, ThinkLevel } from "@mage/shared/types";
 import { withRuntimeIcons, type Model, type ModelList } from "../desktop-setup/api";
-import { apiFetch } from "./core";
+import { apiFetch, httpError } from "./core";
 import { fetchGatewayList, gatewayApiPath, type GatewayName } from "./gateway";
 
 export type ModelChoice = Pick<Model, "provider" | "model"> & { source?: ModelSource; runtime?: string };
@@ -52,7 +52,7 @@ async function request<T>(path: string, gateway?: GatewayName, init?: RequestIni
   const data = await response.json().catch(() => null);
   if (response.status === 409 && data?.error === "warning_required") throw new WarningRequired("warning_required");
   if (!response.ok || !data) {
-    throw new Error(data?.message ?? (response.status === 403 ? "You do not have permission to make this change." : "The request failed. Try again."));
+    throw httpError(response, data?.message ?? (response.status === 403 ? "You do not have permission to make this change." : "The request failed. Try again."));
   }
   return data;
 }

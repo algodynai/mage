@@ -39,7 +39,7 @@ import { watchThreadFeed } from "./chat/thread-feed";
 import "./chat/DurableShell.css";
 import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed, type FeedSelector } from "../api/feed";
 import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
-import { settled } from "../lib/cached-read";
+import { isRefusal, settled } from "../lib/cached-read";
 import { agentKey, chatFeedKey, PREFETCH_AGE } from "../lib/chat-prefetch";
 import { createFeedWindow, FEED_PAGE_SIZE } from "./chat/feed-window";
 import { FeedTranscript, createFeedDetails, feedAppViewCalls } from "./chat/FeedTranscript";
@@ -195,8 +195,12 @@ export function ChatView() {
   async function revalidateAgent(id: string, known: Agent) {
     const fresh = await readAgent(id).catch((error) => error instanceof Error ? error : new Error("Failed to fetch agent"));
     if (closed || params.agentId !== id || agent.latest !== known) return;
-    if (fresh instanceof Error) void refetchAgent(fresh);
-    else if (JSON.stringify(fresh) !== JSON.stringify(known)) setAgent(fresh);
+    if (fresh instanceof Error) {
+      // The gateway can be down for a moment. The open chat and its draft stay.
+      if (isRefusal(fresh) || fresh instanceof AgentGatewayUnavailableError) void refetchAgent(fresh);
+      return;
+    }
+    if (JSON.stringify(fresh) !== JSON.stringify(known)) setAgent(fresh);
   }
   let closed = false;
   onCleanup(() => { closed = true; });
@@ -1115,11 +1119,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const atBottom = checkIsAtBottom();
     setAutoScrollPinned(atBottom && !window?.detached());
     if (!window || !messagesContainerRef) return;
-    // Read older messages before the reader arrives at them.
-    if (messagesContainerRef.scrollTop <= messagesContainerRef.clientHeight * 2 && window.hasBefore()) {
-      void window.loadBefore();
-    } else if (atBottom && window.hasAfter()) {
+    // Read older messages before the reader arrives at them. In a short window, the end is also near the top.
+    if (atBottom && window.hasAfter()) {
       void window.loadAfter();
+    } else if (messagesContainerRef.scrollTop <= messagesContainerRef.clientHeight * 2 && window.hasBefore()) {
+      void window.loadBefore();
     }
   };
 
@@ -1873,7 +1877,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             </Show>
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
-              tailFirst feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
+              tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}

@@ -5,7 +5,7 @@ import type {
   FullHistoryMessage,
 } from "./types";
 import type { Suggestion, WsActiveTurnSnapshot } from "@mage/shared/types";
-import { API_BASE, apiFetch as fetch, waitForSave } from "./core";
+import { API_BASE, apiFetch as fetch, waitForSave, httpError } from "./core";
 import { dropCached, putCached } from "./cache";
 import type { DashboardRow } from "./dashboards";
 import { gatewayApiPath, type GatewayName } from "./gateway";
@@ -15,13 +15,16 @@ import { getOwner, runWithOwner } from "solid-js";
 /** Cache key of the last known detail of an agent. */
 export const agentKey = (id: string) => `agent:${id}`;
 
+/** Cache key of the newest page of a chat. The Main key is a prefix of the keys of its threads. */
+export const chatFeedKey = (agentId: string, thread?: string) => `feed:${agentId}\n${thread ?? ""}`;
+
 export function fetchAgents(): Promise<Agent[]> {
   return fetchGatewayAgents(undefined);
 }
 
 export async function fetchGatewayAgents(gateway: GatewayName): Promise<Agent[]> {
   const res = await fetch(gatewayApiPath(gateway, `${API_BASE}/agents`));
-  if (!res.ok) throw new Error("Failed to fetch agents");
+  if (!res.ok) throw httpError(res, "Failed to fetch agents");
   const agents: Agent[] = await res.json();
   // A local row holds the fields that a chat needs to open. The row of a linked agent may not.
   if (gateway === undefined && Array.isArray(agents)) {
@@ -35,7 +38,12 @@ export async function deleteAgent(agentId: string): Promise<void> {
     method: "DELETE",
     signal: AbortSignal.timeout(35_000),
   });
-  if (response.ok || response.status === 404) return;
+  if (response.ok || response.status === 404) {
+    // A new agent can get the same ID.
+    dropCached(agentKey(agentId));
+    dropCached(chatFeedKey(agentId));
+    return;
+  }
   const detail = await response.json().catch(() => null);
   throw new Error(typeof detail?.message === "string" ? detail.message : "");
 }
@@ -58,7 +66,7 @@ export async function fetchAgent(agentId: string, signal?: AbortSignal): Promise
   }
   if (!res?.ok) {
     if (res?.status === 403 || res?.status === 404) dropCached(agentKey(agentId));
-    throw new Error("Failed to fetch agent");
+    throw res ? httpError(res, "Failed to fetch agent") : new Error("Failed to fetch agent");
   }
   const agent: Agent = await res.json();
   putCached(agentKey(agentId), agent);

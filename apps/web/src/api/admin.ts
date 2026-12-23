@@ -1,4 +1,4 @@
-import { apiFetch } from "./core";
+import { apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
 export type AdminUser = {
@@ -25,11 +25,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const error = await res
       .json()
       .catch(() => ({ error: `Request failed (${res.status})` }));
-    throw new Error(
-      typeof error?.error === "string"
-        ? error.error
-        : `Request failed (${res.status})`
-    );
+    throw httpError(res, typeof error?.error === "string" ? error.error : `Request failed (${res.status})`);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

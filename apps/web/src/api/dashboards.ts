@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch } from "./core";
+import { API_BASE, apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
 export type DashboardShare =
@@ -30,7 +30,7 @@ export type DashboardRecipient = { id: string; name: string; email: string; imag
 
 async function request<T>(path: string, init?: RequestInit, gateway?: GatewayName): Promise<T> {
   const response = await apiFetch(gatewayApiPath(gateway, `${API_BASE}/dashboards${path}`), { signal: AbortSignal.timeout(15_000), ...init });
-  if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
+  if (!response.ok) throw httpError(response, `Dashboard request failed (${response.status})`);
   return response.json();
 }
 

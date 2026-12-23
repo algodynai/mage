@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch as fetch } from "./core";
+import { API_BASE, apiFetch as fetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 import { refusalMessage } from "./oauth";
 
@@ -17,15 +17,15 @@ export const EMPTY_TOP_EXTENSIONS: TopExtensions = { extensions: [], mcp: [], sy
 /** Global Top and system flags; any signed-in user may read them. */
 export async function fetchTopExtensions(gateway?: GatewayName, signal?: AbortSignal): Promise<TopExtensions> {
   const res = await fetch(gatewayApiPath(gateway, `${API_BASE}/top-extensions`), signal && { signal });
-  if (!res.ok) throw new Error("Failed to fetch top extensions");
+  if (!res.ok) throw httpError(res, "Failed to fetch top extensions");
   return res.json() as Promise<TopExtensions>;
 }
 
 /** Same lists plus every flaggable candidate; superadmin only. */
 export async function fetchAdminTopExtensions(gateway?: GatewayName): Promise<AdminTopExtensions> {
   const res = await fetch(gatewayApiPath(gateway, `${API_BASE}/admin/top-extensions`));
-  if (res.status === 403) throw new Error("Only the superadmin can manage top extensions.");
-  if (!res.ok) throw new Error(await refusalMessage(res, "Failed to fetch top extensions"));
+  if (res.status === 403) throw httpError(res, "Only the superadmin can manage top extensions.");
+  if (!res.ok) throw httpError(res, await refusalMessage(res, "Failed to fetch top extensions"));
   return res.json() as Promise<AdminTopExtensions>;
 }
 

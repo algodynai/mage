@@ -18,6 +18,7 @@ import { Button } from "../components/ui/Button";
 import { Skeleton } from "../components/ui/Skeleton";
 import { renderMarkdown } from "../lib/markdown";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import { dropCached } from "../api/cache";
 import { createCachedRead } from "../lib/cached-read";
 import { agentsQuery, projectFilesQuery, projectNotesQuery, projectQuery, projectReferencesQuery, sessionsQuery } from "../lib/page-reads";
 
@@ -163,6 +164,11 @@ export function ChatProject() {
       await renameChatProject(current.id, trimmed);
       changed();
     } catch {
+      // The user can be on another project by now.
+      if (params.id !== current.id) {
+        dropCached(projectQuery(current.id).key);
+        return;
+      }
       project.mutate((value) => value && ({ ...value, name: current.name }));
       setEditingTitle(true);
       setError("Unable to rename project. Try again.");
@@ -194,12 +200,15 @@ export function ChatProject() {
     try {
       if (kind === "instructions") {
         await updateChatProjectInstructions(current.id, draft());
-        project.mutate((value) => value && ({ ...value, instructions: draft() }));
+        if (params.id === current.id) project.mutate((value) => value && ({ ...value, instructions: draft() }));
+        else dropCached(projectQuery(current.id).key);
         changed();
       } else {
         await updateChatProjectNotes(current.id, draft());
-        notes.mutate((value) => value && ({ ...value, text: draft() }));
-        void notes.refetch();
+        if (params.id === current.id) {
+          notes.mutate((value) => value && ({ ...value, text: draft() }));
+          void notes.refetch();
+        } else dropCached(projectNotesQuery(current.id).key);
       }
       setEditing(null);
     } catch {

@@ -336,7 +336,11 @@ async function readRemoteDashboard(
   const known = knownPageUrl(gateway);
   if (known) {
     const page = await readRemotePage(gateway, known, id, query, theme, fail, signal).catch((error: unknown) => {
-      if (signal.aborted) throw error;
+      if (signal.aborted) {
+        // The address can hang until the time limit. The next open must try the linked URL.
+        movedPages.delete(linkFingerprint(gateway));
+        throw error;
+      }
       return undefined;
     });
     if (page && "meta" in page) return page;

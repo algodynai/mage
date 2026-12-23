@@ -11,11 +11,13 @@ import { ToolbarOnlyShell } from "./ChatView.test-shell";
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 const agents = { quince: "Quince", medlar: "Medlar" };
 let held: Set<string>;
+let failed: Set<string>;
 let requests: string[];
 let dispose: (() => void) | undefined;
 
 beforeEach(() => {
   held = new Set();
+  failed = new Set();
   requests = [];
   setCapabilitiesForTests({ multiUser: false });
   vi.stubGlobal("scrollTo", vi.fn());
@@ -26,6 +28,7 @@ beforeEach(() => {
     const { pathname } = new URL(String(input), location.origin);
     requests.push(pathname);
     const [, id, part] = pathname.match(/^\/api\/agents\/(\w+)(?:\/(.+))?$/) ?? [];
+    if (failed.has(pathname)) return Promise.resolve(new Response(null, { status: 503 }));
     if (held.has(pathname)) return new Promise<Response>(() => {});
     if (pathname === "/api/me/durable-mode") return Promise.resolve(json({ enabled: true }));
     if (id && !part) return Promise.resolve(json({ id, name: agents[id as keyof typeof agents], durable: true, queueMode: "steer", sdk: "pi" }));
@@ -67,6 +70,19 @@ it("shows a chat that was open before without waiting for the gateway", async ()
   expect(view.textContent).not.toContain("Notes from medlar");
   // It still asks for news about the agent. The live subscription does that for the messages.
   expect(requests).toContain("/api/agents/quince");
+});
+
+it("keeps a known chat and its draft when the refresh of the agent fails for a moment", async () => {
+  const view = open("/chat/quince");
+  await waitFor(() => expect(view.textContent).toContain("Notes from quince"));
+  getByRole(view, "link", { name: "Open Medlar" }).click();
+  await waitFor(() => expect(view.textContent).toContain("Notes from medlar"));
+  failed = new Set(["/api/agents/quince"]);
+  requests = [];
+  getByRole(view, "link", { name: "Open Quince" }).click();
+  await waitFor(() => expect(requests).toContain("/api/agents/quince"));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(view.textContent).toContain("Notes from quince");
 });
 
 it("opens a prefetched chat with no second feed request", async () => {

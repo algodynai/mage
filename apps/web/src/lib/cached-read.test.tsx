@@ -2,7 +2,7 @@
 import { Suspense, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
-import { peekCached, putCached } from "../api/cache";
+import { dropCached, peekCached, putCached } from "../api/cache";
 import { createCachedRead, keepEqual } from "./cached-read";
 
 let dispose: (() => void) | undefined;
@@ -86,4 +86,37 @@ it("reuses the rows that did not change", () => {
   expect(after).toEqual({ rows: [{ id: "b", tags: [] }, { id: "a", tags: ["y"] }] });
   expect(after.rows[0]).toBe(before.rows[1]);
   expect(keepEqual({ a: 1, b: 2 }, { a: 1 })).toEqual({ a: 1 });
+});
+
+it("shows the answer of another reader, and ends its own failure", async () => {
+  const state = show(() => Promise.reject(new Error("offline")), () => "[\"shared\"]");
+  await vi.waitFor(() => expect(text()).toBe("skeleton failed"));
+  putCached("[\"shared\"]", "from the sidebar");
+  expect(text()).toBe("from the sidebar");
+  await state.refetch();
+  expect(text()).toBe("from the sidebar failed");
+  state.mutate(() => "edited");
+  expect(text()).toBe("edited failed");
+});
+
+it("reads again when a write elsewhere drops the first answer on its way", async () => {
+  const first = Promise.withResolvers<string>();
+  const read = vi.fn(() => Promise.resolve("new"));
+  read.mockReturnValueOnce(first.promise);
+  show(read, () => "[\"dropped\"]");
+  dropCached("[\"dropped\"]");
+  first.resolve("old");
+  await vi.waitFor(() => expect(text()).toBe("new"));
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("does not read again for a closed page", async () => {
+  const answer = Promise.withResolvers<string>();
+  const read = vi.fn(() => answer.promise);
+  show(read, () => "[\"closed\"]");
+  dispose!();
+  dropCached("[\"closed\"]");
+  answer.resolve("late");
+  await new Promise((done) => setTimeout(done));
+  expect(read).toHaveBeenCalledTimes(1);
 });

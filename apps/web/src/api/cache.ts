@@ -1,4 +1,4 @@
-import { getOwner, onCleanup, runWithOwner } from "solid-js";
+import { createSignal, getOwner, onCleanup, runWithOwner } from "solid-js";
 
 /**
  * Last-known answers of GET reads, in memory only.
@@ -36,6 +36,35 @@ export function peekCached<T>(key: string): T | undefined {
   return entries.get(key)?.value as T | undefined;
 }
 
+const watchers = new Map<string, { track: () => void; changed: () => void; count: number }>();
+
+/**
+ * `peekCached` for a computation: it runs again when anybody stores another answer. A dropped answer does
+ * not run it, so a page keeps its content until the new answer arrives.
+ */
+export function watchCached<T>(key: string): T | undefined {
+  let watcher = watchers.get(key);
+  if (!watcher) {
+    const [track, changed] = createSignal(undefined, { equals: false });
+    watchers.set(key, watcher = { track, changed, count: 0 });
+  }
+  const current = watcher;
+  current.track();
+  current.count += 1;
+  onCleanup(() => {
+    current.count -= 1;
+    if (!current.count && watchers.get(key) === current) watchers.delete(key);
+  });
+  return peekCached(key);
+}
+
+function store(key: string, entry: Entry, value: unknown): void {
+  const same = entry.value === value;
+  entry.value = value;
+  entry.at = Date.now();
+  if (!same) watchers.get(key)?.changed();
+}
+
 /**
  * Reads `key`, and shares the request with every caller that asks at the same time.
  * An answer younger than `maxAge` milliseconds is used without a request.
@@ -49,10 +78,7 @@ export function loadCached<T>(key: string, read: () => Promise<T>, maxAge = 0): 
     const { version } = entry;
     // Without an owner the read outlives the page that started it (see apiFetch).
     const flight = Promise.resolve(runWithOwner(null, read) as Promise<T>).then((value) => {
-      if (entry.version === version) {
-        entry.value = value;
-        entry.at = Date.now();
-      }
+      if (entry.version === version) store(key, entry, value);
       return value;
     }).finally(() => {
       if (entry.flight === flight) entry.flight = undefined;
@@ -78,10 +104,9 @@ export function prefetchCached<T>(key: string, read: () => Promise<T>, maxAge = 
 
 export function putCached<T>(key: string, value: T): void {
   const entry = entryFor(key);
-  entry.value = value;
-  entry.at = Date.now();
   entry.version += 1;
   entry.flight = undefined;
+  store(key, entry, value);
 }
 
 /** Forgets every key that starts with `prefix`. */
@@ -93,7 +118,11 @@ export function dropCached(prefix: string): void {
   }
 }
 
-export function clearCached(): void {
-  for (const entry of entries.values()) entry.version += 1;
-  entries.clear();
+/** Forgets every answer, except the one of `keep`. */
+export function clearCached(keep?: string): void {
+  for (const [key, entry] of entries) {
+    if (key === keep) continue;
+    entry.version += 1;
+    entries.delete(key);
+  }
 }

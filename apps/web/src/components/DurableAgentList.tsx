@@ -235,7 +235,8 @@ export function DurableAgentList(props: {
   function prefetchAgent(id: string) {
     clearTimeout(dwell);
     if (id === props.selectedId) return;
-    const thread = knownAgentFocus(id);
+    const linked = agentList().some((agent) => agent.id === id && agent.gateway);
+    const thread = linked ? undefined : knownAgentFocus(id);
     if (thread !== undefined) prefetchChat(id, thread ?? undefined);
     else void fetchAgentFocus(id).then((found) => prefetchChat(id, found ?? undefined), () => undefined);
   }
@@ -259,7 +260,8 @@ export function DurableAgentList(props: {
       navigate(`/chat/${encodeURIComponent(id)}${query}`, { state });
       props.onSelect?.();
     };
-    const known = knownAgentFocus(id);
+    // The activity of a linked agent can be a minute old, so its gateway must answer. The pointer already asked it.
+    const known = linked ? undefined : knownAgentFocus(id);
     if (known !== undefined) {
       go(known);
       return;

@@ -674,6 +674,29 @@ it("closes and renames a tab before the server answers, and restores only the ta
   expect(names()).toEqual(["Main", "Matte glaze", "Firing log"]);
 });
 
+it("leaves the next page alone when a close fails after its own page closed", async () => {
+  let fail!: () => void;
+  vi.stubGlobal("fetch", (_path: string, init?: RequestInit) => init?.method === "POST"
+    ? new Promise<Response>((resolve) => { fail = () => resolve(new Response(null, { status: 409 })); })
+    : Promise.resolve(Response.json([{ ...first, order: 1, closed: false }])));
+  const select = vi.fn();
+  let threads!: ReturnType<typeof createDurableThreads>;
+  dispose = render(() => {
+    const [active, setActive] = createSignal<string | undefined>("glaze");
+    threads = createDurableThreads(() => "studio", active, (id) => { select(id); setActive(id); });
+    return null;
+  }, document.body);
+  await vi.waitFor(() => expect(threads.openTabs()).toHaveLength(1));
+  const closing = threads.close(threads.items()[0]!);
+  await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+  expect(select.mock.calls).toEqual([[undefined]]);
+  dispose();
+  dispose = undefined;
+  fail();
+  await closing;
+  expect(select).toHaveBeenCalledTimes(1);
+});
+
 it("reopens a thread only after its close has reached the server", async () => {
   let saved = [{ ...first, order: 1, closed: false }];
   const posts: string[] = [];

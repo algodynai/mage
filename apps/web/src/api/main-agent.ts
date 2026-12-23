@@ -1,5 +1,5 @@
 import { eligibleMainAgents, type MainAgentState } from "@mage/shared/main-agent";
-import { API_BASE, apiFetch } from "./core";
+import { API_BASE, apiFetch, httpError } from "./core";
 import type { Agent } from "./types";
 
 async function withDeadline<T>(action: "load" | "save", operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -18,7 +18,7 @@ async function withDeadline<T>(action: "load" | "save", operation: (signal: Abor
 
 async function request<T>(path: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await apiFetch(`${API_BASE}${path}`, { ...init, signal });
-  if (!response.ok) throw new Error("Main agent request failed");
+  if (!response.ok) throw httpError(response, "Main agent request failed");
   return response.json();
 }
 

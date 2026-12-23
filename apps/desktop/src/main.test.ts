@@ -37,6 +37,7 @@ const desktop = vi.hoisted(() => ({
   themeMessage: vi.fn<(name: string, listener: (event: { senderFrame: unknown; returnValue?: unknown }, action: string) => void) => void>(),
   ipcHandle: vi.fn<(name: string, listener: (event: { senderFrame: unknown }, action: string) => unknown) => void>(),
   ipcSend: vi.fn(),
+  offNavigation: vi.fn(),
   onNavigation: vi.fn<(name: string, listener: (event: { preventDefault(): void }, url: string) => void) => void>(),
   onWindowEvent: vi.fn<(name: string, listener: () => void) => void>(),
   onAppEvent: vi.fn<(name: string, listener: (event: { preventDefault(): void }, contents?: PopupOpener) => void) => void>(),
@@ -83,7 +84,7 @@ vi.mock("electron", () => ({
     contentView = { addChildView: desktop.addSplash, removeChildView: desktop.removeSplash };
     loadURL = desktop.loadURL;
     webContents = {
-      on: desktop.onNavigation, focus: vi.fn(),
+      on: desktop.onNavigation, removeListener: desktop.offNavigation, focus: vi.fn(),
       isDestroyed: () => false,
       send: desktop.ipcSend,
       ipc: { on: desktop.themeMessage, handle: desktop.ipcHandle },
@@ -230,10 +231,20 @@ it("loads the app behind the splash, and ends the splash after the app has loade
   expect(desktop.removeSplash).not.toHaveBeenCalled();
   expect(setupItem().enabled).toBe(false);
   expect(desktop.background).toHaveBeenLastCalledWith("#000000");
+  // The app below the splash has the focus. It must not get the keys.
+  const block = desktop.onNavigation.mock.calls.find(([name]) => name === "before-input-event")![1] as unknown as
+    (event: { preventDefault(): void }, input: { key: string; meta?: boolean }) => void;
+  const preventDefault = vi.fn();
+  block({ preventDefault }, { key: "q", meta: true });
+  expect(preventDefault).not.toHaveBeenCalled();
+  block({ preventDefault }, { key: "Enter" });
+  expect(preventDefault).toHaveBeenCalledTimes(1);
+  expect(desktop.offNavigation).not.toHaveBeenCalled();
   fade.resolve();
   await vi.waitFor(() => expect(setupItem().enabled).toBe(true));
   expect(desktop.removeSplash).toHaveBeenCalledTimes(1);
   expect(desktop.closeSplash).toHaveBeenCalledTimes(1);
+  expect(desktop.offNavigation).toHaveBeenCalledWith("before-input-event", block);
   expect(desktop.background).toHaveBeenLastCalledWith("#0b0b0b");
   setupItem().click?.({} as never, undefined, {} as never);
   expect(desktop.loadURL).toHaveBeenLastCalledWith(`${uiUrl}/setup?restart=1`);

@@ -1256,6 +1256,19 @@ describe("prepare: remote results", () => {
       expect(calls.map((call) => call.url)).toEqual([`/d/${ID}/embed`, "/api/dashboards"]);
     });
 
+    it("tries the linked URL again after the new address hangs until the time limit", async () => {
+      await open();
+      const hang = moved.listeners("request");
+      moved.removeAllListeners("request");
+      moved.on("request", () => undefined);
+      views.dashboardViewLimits.deadlineMs = 150;
+      expect((await prepare()).status).toBe(504);
+      handler = defaultHandler;
+      expect((await prepare()).status).toBe(201);
+      moved.removeAllListeners("request");
+      for (const listener of hang) moved.on("request", listener as http.RequestListener);
+    });
+
     it.each<[string, () => void]>([
       ["the gateway names another address", () => { listed = () => ({ owned: [{ id: SIBLING, link: `${remoteUrl}/d/${SIBLING}` }], shared: [] }); }],
       ["the gateway names no address", () => { listed = () => ({ owned: [], shared: [] }); }],

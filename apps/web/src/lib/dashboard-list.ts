@@ -1,11 +1,11 @@
 import { useLocation } from "@solidjs/router";
 import { batch, createComputed, createSignal, getOwner, onCleanup, runWithOwner, type Accessor } from "solid-js";
 import { fetchAgents } from "../api/agents";
-import { loadCached, peekCached, putCached } from "../api/cache";
+import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
 import { deleteDashboard, fetchDashboards, setDashboardPinned, type DashboardRow } from "../api/dashboards";
 import { fetchGatewayList, forgetGatewayList, gatewayKey, type GatewayList, type GatewayName } from "../api/gateway";
 import type { Agent } from "../api/types";
-import type { CachedQuery } from "./cached-read";
+import { isRefusal, type CachedQuery } from "./cached-read";
 import { dashboardGatewayValue, type DashboardScope } from "./dashboard-scope";
 
 type GatewayNames = GatewayList | { state: "loading" | "failed" };
@@ -180,8 +180,10 @@ function createDashboardList() {
           lastGood.set(gateway, fresh);
           setEntry(gateway, { state: "ready", data: fresh });
         }
-      } catch {
-        if (active && requests.get(gateway) === request) setEntry(gateway, { state: "failed", data });
+      } catch (cause) {
+        const refused = isRefusal(cause);
+        if (refused) dropCached(dashboardsQuery(gateway).key);
+        if (active && requests.get(gateway) === request) setEntry(gateway, { state: "failed", data: refused ? undefined : data });
       }
     }
 

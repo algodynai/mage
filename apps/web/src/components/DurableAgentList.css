@@ -540,10 +540,13 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 
 
 
-html.durable-agent-grabbing,
-html.durable-agent-grabbing * {
-  cursor: grabbing !important;
+/* Covers the window during a drag to set the cursor. A rule for every element would restyle the whole page. */
+.durable-agent-drag-cursor {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
 }
+.durable-agent-drag-cursor, .is-source, .is-source * { cursor: grabbing !important; }
 
 .durable-agent-list .is-dragging :is(.durable-agent-row, .durable-room-row.durable-pinned-tile) {
   transition: transform var(--t-shift) var(--ease-shift);

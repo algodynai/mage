@@ -88,6 +88,7 @@ type Press = {
 
 type Drag = {
   card: HTMLElement;
+  cover: HTMLElement;
   origin: DOMRect;
   left: number;
   top: number;
@@ -836,12 +837,14 @@ export function DurableAgentList(props: {
     card.setAttribute("aria-hidden", "true");
     card.inert = true;
     Object.assign(card.style, { top: `${origin.top}px`, left: `${origin.left}px`, width: `${origin.width}px` });
-    document.body.append(card);
-    drag = { card, origin, left: origin.left, top: origin.top, frame: 0 };
+    const cover = document.createElement("div");
+    cover.className = "durable-agent-drag-cursor";
+    cover.addEventListener("wheel", (event) => { list.scrollTop += event.deltaY; positionDrag(); }, { passive: true });
+    document.body.append(cover, card);
+    drag = { card, cover, origin, left: origin.left, top: origin.top, frame: 0 };
     suppressClick = true;
     row.setPointerCapture(pointerId);
     row.classList.add("is-source");
-    document.documentElement.classList.add("durable-agent-grabbing");
     setDragging(true);
     positionDrag();
     drag.frame = requestAnimationFrame(autoScroll);
@@ -851,14 +854,14 @@ export function DurableAgentList(props: {
     const down = press;
     press = undefined;
     if (!drag || !down) return;
-    const { card, frame } = drag;
+    const { card, cover, frame } = drag;
     drag = undefined;
     clearTimeout(spring);
     cancelAnimationFrame(frame);
     if (down.row.hasPointerCapture?.(down.pointerId)) down.row.releasePointerCapture(down.pointerId);
     card.remove();
+    cover.remove();
     down.row.classList.remove("is-source");
-    document.documentElement.classList.remove("durable-agent-grabbing");
     setDrop(undefined);
     setDragging(false);
   }

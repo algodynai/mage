@@ -792,8 +792,12 @@ describe("AgentSidebar", () => {
       agentPointer(alpha, "pointerdown", 24);
       agentPointer(alpha, "pointermove", 206);
       expect(sidebar().getByText("Drop here to pin")).toBeTruthy();
+      // The cursor comes from one cover, not from a class on <html> that restyles every element.
+      expect(document.querySelectorAll(".durable-agent-drag-cursor")).toHaveLength(1);
+      expect(document.documentElement.className).toBe("");
       agentPointer(alpha, "pointerup", 206);
       expect(sidebar().queryByText("Drop here to pin")).toBeNull();
+      expect(document.querySelector(".durable-agent-drag-cursor")).toBeNull();
       await vi.waitFor(() => expect(layoutWrites.at(-1)?.groups).toEqual([
         { id: "research", name: "Research", agentIds: ["alpha"] },
       ]));

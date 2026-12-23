@@ -78,7 +78,7 @@ type ChannelMention = { agentId: string; delivery: RoomDeliveryRoute; message: C
 
 type RoomAuthor =
   | { kind: "user"; attachments?: RoomMessageAttachment[]; mentions?: string[]; surface?: ChannelSurface; channel?: ChannelMention }
-  | { kind: "agent"; agentId: string; ref: NonNullable<RoomMessage["ref"]>; replyTo?: string[]; report?: true }
+  | { kind: "agent"; agentId: string; ref?: NonNullable<RoomMessage["ref"]>; replyTo?: string[]; report?: true }
   | { kind: "subagent"; agentId: string; completion: SubagentCompletion }
   | { kind: "digest" };
 
@@ -987,7 +987,7 @@ export class RoomStore {
         agentId: metadata.kind === "agent" || metadata.kind === "subagent" ? metadata.agentId : null,
         attachments: metadata.kind === "user" && metadata.attachments?.length ? JSON.stringify(metadata.attachments) : null,
         completion: metadata.kind === "subagent" ? JSON.stringify(metadata.completion) : null,
-        ref: metadata.kind === "agent" ? JSON.stringify(metadata.ref) : null,
+        ref: metadata.kind === "agent" && metadata.ref ? JSON.stringify(metadata.ref) : null,
         mentions: JSON.stringify(metadata.kind === "user"
           ? metadata.mentions ?? roomMentions(text, this.memberships(roomId).filter((member) => this.present(member) &&
               (member.peer || !member.agentId.includes("@"))).map(({ agentId }) => agentId)) : []),

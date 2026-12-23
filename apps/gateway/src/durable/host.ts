@@ -30,6 +30,7 @@ import { readToolLabels } from "../maintenance/tool-labels.js";
 import { historyPage } from "../history/page.js";
 import { reportExtensionWork } from "../agents/active-turns.js";
 import { logError, logWarn } from "../logging.js";
+import { notifyProviderQuota } from "../agents/quota-notification.js";
 import type { OpsMetrics } from "../server/ops-metrics.js";
 import { appendAttachmentContext, buildDocumentAttachmentContext, getAttachmentFilename, isImageAttachment, normalizeInboundAttachment, normalizeInboundAttachments } from "../sdk/attachments.js";
 import { createDurableModels, type DurableModelsFactory } from "./models.js";
@@ -2290,8 +2291,8 @@ export class DurableHost {
       (result.reason === "model_error" && typeof result.detail === "string" && result.detail.startsWith("Provider is not configured:"))
       ? "provider_not_configured"
       : durableFailureKind(result.detail);
-    // These legacy notices describe input removal or admin notifications.
-    const durableKind = kind === "safety_refusal" || kind === "quota" ? "generic" : kind;
+    // The legacy safety notice says the input was removed. Durable keeps the input.
+    const durableKind = kind === "safety_refusal" ? "generic" : kind;
     const accessError = result.reason === "model_error" &&
       typeof result.detail === "string" && isSafeModelAccessError(result.detail) ? result.detail : undefined;
     const providerDetail = result.reason === "model_error" && result.detail === IMAGE_DIMENSIONS_REJECTION
@@ -2306,6 +2307,21 @@ export class DurableHost {
         agentId: this.agent.id, conversationId: conversation.id, submissionId,
         reason: result.reason, kind: durableKind, ...(providerDetail && { detail: providerDetail }),
       });
+      // The quota text says that the administrator was told. Do not delay the failure row for the notice.
+      if (durableKind === "quota") {
+        void (async () => {
+          let override: { provider: string; model: string } | undefined;
+          try {
+            const model = (await this.harness.snapshot(AgentDoc, conversation.id, context))?.model;
+            override = model && { provider: model.provider, model: model.modelId };
+          } catch {
+            override = undefined;
+          }
+          await notifyProviderQuota(this.agent, override);
+        })().catch((error) => {
+          logError("[agent] quota notification failed", error, { agentId: this.agent.id });
+        });
+      }
     }
     return userMessage ?? accessError ?? runFailureMessage(durableKind, this.agent.language ?? "en");
   }

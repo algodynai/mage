@@ -45,6 +45,20 @@ it("pages whole Durable messages around stable ids across a restart", async () =
   }
 });
 
+it("shows the quota notice in direct chat when the provider quota is exhausted", async () => {
+  const gateway = await startDurableTestGateway({ extraYaml: "retryMaxAttempts: 1" });
+  try {
+    gateway.script({ errorMessage: "insufficient_quota fixture" });
+    expect((await gateway.send("local", "Check the plum trees", { clientSendId: "quota-plums" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await (await gateway.request("local", feed)).json()).items.at(-1)).toMatchObject({
+      role: "failure", kind: "quota",
+      text: "The AI service quota for this workspace is exhausted. Your administrator has been notified.",
+    }));
+  } finally {
+    await gateway.close();
+  }
+});
+
 it("finds public messages and opens the agent trace without searching it", async () => {
   const gateway = await startDurableTestGateway({ extraYaml: "toolDeferral:\n  enabled: false" });
   try {

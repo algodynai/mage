@@ -531,6 +531,46 @@ it.each(["restart", "stop"] as const)("publishes a mention queued during after-r
   }
 }, 12_000);
 
+it("posts one failure row in reply to the mention when the provider quota is exhausted", async () => {
+  const gateway = await startDurableTestGateway({ extraYaml: "retryMaxAttempts: 1" });
+  try {
+    const room = await roomFor(gateway, "local");
+    await post(gateway, "local", room.path + "/agents", { agentId: "pilot" });
+    gateway.script({ errorMessage: "insufficient_quota fixture" });
+    await say(gateway, "local", room.path, "no-quota", "@pilot Check the plums.");
+    await vi.waitFor(async () => expect(await feed(gateway, "local", room.path)).toMatchObject([
+      { id: "r_1", mentions: [{ agentId: "pilot", state: "replied", replyId: "r_2" }] },
+      { id: "r_2", role: "assistant", sender: "pilot", replyTo: ["r_1"],
+        text: "The AI service quota for this workspace is exhausted. Your administrator has been notified." },
+    ]), { timeout: 8_000 });
+    expect(await feed(gateway, "local", room.path)).toHaveLength(2);
+  } finally {
+    await gateway.close();
+  }
+}, 15_000);
+
+it("posts no failure row when a person stops the mentioned run", async () => {
+  const release = latch();
+  const tool = blockedTool(release);
+  const gateway = await startDurableTestGateway({ fixture: tool.fixture });
+  try {
+    const room = await roomFor(gateway, "local");
+    await post(gateway, "local", room.path + "/agents", { agentId: "pilot" });
+    gateway.script({ tool: "hold_orchard" });
+    await say(gateway, "local", room.path, "stopped", "@pilot Wait for the orchard check.");
+    await vi.waitFor(() => expect(tool.executions()).toBe(1));
+    expect(await post(gateway, "local", room.path + "/agents/pilot/stop", {})).toEqual({ status: "stopped" });
+    await vi.waitFor(async () => expect(await feed(gateway, "local", room.path)).toMatchObject([
+      { id: "r_1", mentions: [{ agentId: "pilot", state: "ended" }] },
+    ]));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(await feed(gateway, "local", room.path)).toHaveLength(1);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 12_000);
+
 it("leaves kept unmentioned context idle after a tagged turn fails", async () => {
   const release = latch();
   const delivered = latch();
@@ -552,9 +592,12 @@ it("leaves kept unmentioned context idle after a tagged turn fails", async () =>
     await say(gateway, "local", room.path, "kept-context", "The east bed has been watered.");
     await delivered.promise;
     release.resolve();
+    await vi.waitFor(async () => expect(await feed(gateway, "local", room.path)).toMatchObject([
+      { role: "user", mentions: [{ state: "replied" }] }, { role: "user" },
+      { role: "assistant", text: "Something went wrong, please try again.", replyTo: ["r_1"] },
+    ]));
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(gateway.callCount()).toBe(1);
-    expect((await feed(gateway, "local", room.path)).map(({ role }) => role)).toEqual(["user", "user"]);
     await say(gateway, "local", room.path, "passes-idle", "The west bed is still dry.");
     await say(gateway, "local", room.path, "try-again", "@pilot Check again.");
     await vi.waitFor(async () => expect((await feed(gateway, "local", room.path)).at(-1)).toMatchObject({
@@ -960,8 +1003,9 @@ it.each([false, true])("keeps the failed room idle when a queued mention is canc
     await say(gateway, "local", room.path, "retained", "@pilot Check the west bed.");
     await third.promise;
     release.resolve();
+    const failureRow = { role: "assistant", text: "Something went wrong, please try again.", replyTo: ["r_1"] };
     await vi.waitFor(async () => expect(await feed(gateway, "local", room.path)).toMatchObject([
-      { mentions: [{ state: "ended" }] }, { mentions: [{ state: "received" }] }, { mentions: [{ state: "received" }] },
+      { mentions: [{ state: "replied" }] }, { mentions: [{ state: "received" }] }, { mentions: [{ state: "received" }] }, failureRow,
     ]));
     if (inactive) {
       gateway.setSingleAgentMode("scout");
@@ -969,7 +1013,7 @@ it.each([false, true])("keeps the failed room idle when a queued mention is canc
     }
     expect((await gateway.request("local", room.path + "/messages/r_2/mentions/pilot", { method: "DELETE" })).status).toBe(200);
     expect(await feed(gateway, "local", room.path)).toMatchObject([
-      { mentions: [{ state: "ended" }] }, { mentions: [{ state: "ended" }] }, { mentions: [{ state: "received" }] },
+      { mentions: [{ state: "replied" }] }, { mentions: [{ state: "ended" }] }, { mentions: [{ state: "received" }] }, failureRow,
     ]);
     expect(gateway.callCount()).toBe(1);
     if (inactive) {
@@ -978,7 +1022,7 @@ it.each([false, true])("keeps the failed room idle when a queued mention is canc
     }
     await say(gateway, "local", room.path, "retry", "@pilot Check the beds now.");
     await vi.waitFor(async () => expect((await feed(gateway, "local", room.path)).at(-1)).toMatchObject({
-      text: "The trees are ready.", replyTo: ["r_3", "r_4"],
+      text: "The trees are ready.", replyTo: ["r_3", "r_5"],
     }));
     expect(gateway.callCount()).toBe(2);
     expect(modelInputs(gateway, 1)?.join(" ")).toContain("Check the east bed.");

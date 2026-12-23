@@ -9,55 +9,51 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
-### Changed
-- The desktop app restarts faster after an update: the gateway ships as one archive (`gateway.asar`) instead of about 33,000 files, which cuts the macOS install step from about 12 s to under 1 s. The first update from an older version still has to remove the old files, which takes about 2 s. ([ALG-1119](https://linear.app/algodyn/issue/ALG-1119))
-- `just release X.Y.Z "Title"` now builds and signs the macOS desktop app, verifies `Mage-X.Y.Z-arm64-mac.zip`, `Mage-X.Y.Z-arm64.dmg`, and `latest-mac.yml` match version `X.Y.Z` before tagging (reusing an existing tag on `HEAD` on retry), and publishes all three files with the GitHub release; `dist:release` now passes macOS targets with `--mac dir dmg zip --arm64` and honors an explicit `APPLE_KEYCHAIN` for `notarytool`. ([ALG-1118](https://linear.app/algodyn/issue/ALG-1118))
+## v0.32.0 — Signed Mac app with in-app updates
+
+_Released 2026-12-23._
+
+The Mac app is signed and notarized, and updates itself: it finds new versions on GitHub, downloads them in the background and restarts when your agents are done. The whole app also has a new design, and the agent chat gains side panels for memory, settings, extensions, connections, jobs, webhooks, dashboards and files.
+
+**Upgrade (Mac app):** install this version by hand from the DMG below. Later versions arrive inside the app. The Mac app is for Apple silicon.
+
+**Upgrade (custom `theme.css`):** old color names no longer work. Rename them before you upgrade, using the [migration table](https://github.com/algodynai/mage/blob/v0.32.0/docs/web-ui.md#migration).
 
 ### Added
+
 - The desktop app shows a discreet top-right extension updates list when local installed extensions have updates, with per-row **Update**, sequential **Update all**, waiting for working agents with **Update now**, actionable error codes (`busy`, `in_use`, `download`, `start`, `off`), 4 s auto-close after success (paused on hover/focus), and persistent dismissals in `desktop-preferences.json`; **Settings → Extensions** shares the same queue, waiting rule, and live sync. `GET /api/admin/extension-catalog` adds optional `inUseBy`, and `POST /api/admin/extension-catalog/:id/install` supports `?now=1` and returns structured `code` and `inUseBy` errors. ([ALG-1085](https://linear.app/algodyn/issue/ALG-1085))
 - The desktop update card plays a 3.7-second arrival animation once per new version (with comet trails, accent veil, stardust, Nova orb reveal, and edge light) when the window is visible, focused, and not blocked by the Connect your tools modal; it respects reduced motion, falls back cleanly without WebGL, and persists the played version in Electron `userData`. ([ALG-1117](https://linear.app/algodyn/issue/ALG-1117))
 - The signed desktop app checks GitHub releases for new versions, shows an update card beside the gear and a row in the gear menu, downloads and verifies updates in the background, waits for running local agents, scripts, subagents, workers, Durable runs, and extension installs before restarting (with a "Restart now" option), restores the window bounds, page, and unsent chat/thread/room message text after the restart, offers moving to Applications when launched from a disk image, and produces the arm64 ZIP and `latest-mac.yml` feed in `dist:release` using the gateway package version. ([ALG-1084](https://linear.app/algodyn/issue/ALG-1084))
 - The Dashboards page lists unclaimed legacy dashboards under Your dashboards with "Not claimed" and a Claim… row action that opens the Claim dialog and refreshes the row to owned; `GET /api/dashboards` adds `unclaimed` for viewers with agent access. ([ALG-1092](https://linear.app/algodyn/issue/ALG-1092))
 - `/chat/<agentId>?panel=<id>` opens a chat right panel (and `tab=connections` or `tab=dashboards` selects a panel side), then drops the query. ([ALG-1092](https://linear.app/algodyn/issue/ALG-1092))
 - See an agent’s connections (sign-ins, API credentials, MCP servers) in the Extensions panel behind an Extensions | Connections switch, with per-scope reconnect status, a warning dot, own-grant Disconnect and the System tag and MCP live status with Retry on extension rows. ([ALG-1090](https://linear.app/algodyn/issue/ALG-1090))
-
 - Webhooks have a run history page: the webhooks panel menu opens it, the last call time links to its run, and webhook run pages show the run’s history and duration. ([ALG-1098](https://linear.app/algodyn/issue/ALG-1098))
-
 - The New agent page is redrawn: the gateway's default model is preselected and tagged "Default", errors show as notices with clearer copy, and the crafting overlay and discard dialog use the new look. ([ALG-1088](https://linear.app/algodyn/issue/ALG-1088))
-
 - Webhooks keep a history of their last 200 calls (start, outcome, finish time, run) and list it at `GET /api/agents/:id/webhooks/:name/calls`; `lastCall` gains the run key. ([ALG-1097](https://linear.app/algodyn/issue/ALG-1097))
-
 - Skills lists show which of your agents use each skill, and a skill's agents can be read and turned on or off one agent at a time, on this gateway or a linked one, without touching the agent's other skills. ([ALG-1066](https://linear.app/algodyn/issue/ALG-1066))
-
 - See an agent’s dashboards in the chat’s Artifacts panel behind a Files | Dashboards switch: search, date groups, owner and access, open as a tab with a header, copy link, claim, and manage access. A superadmin gets the eye for other users’ private dashboards and jobs in the Dashboards view and the Jobs panel. ([ALG-1089](https://linear.app/algodyn/issue/ALG-1089))
-
 - Room and thread APIs retain stopped run traces after restart, preserve ordered thought timing, and flag replies with public thinking or tools. ([ALG-1102](https://linear.app/algodyn/issue/ALG-1102))
-
 - Durable Activity keeps thought times, nested Code Mode calls, and stopped CLI tool history after reload, and identifies answers with thought-only traces. ([ALG-1065](https://linear.app/algodyn/issue/ALG-1065))
-
 - Durable feeds include agent-written tool activity labels and live extension progress. ([ALG-1062](https://linear.app/algodyn/issue/ALG-1062))
-
 - Browse and preview shared files, app views, and room files across linked computers in the Artifacts section. ([ALG-1061](https://linear.app/algodyn/issue/ALG-1061))
-
 - See and manage a linked agent’s Mac access in the right panel, including its connection state and permissions for the current chat. ([ALG-1036](https://linear.app/algodyn/issue/ALG-1036))
-
 - See who asked for a webhook and the latest delivery outcome in the Webhooks panel. ([ALG-1039](https://linear.app/algodyn/issue/ALG-1039))
 - Browse, search, and reopen files and app views from an agent’s Artifacts panel.
-
 - Manage agent webhooks beside chat and see when one needs approval.
-
 - Add and set up extensions and custom MCP servers from the agent chat panel, and connect accounts in a sign-in popup. ([ALG-1037](https://linear.app/algodyn/issue/ALG-1037))
-
 - Added an Artifacts API for browsing shared files and app views across agents, rooms, and linked gateways.
 - View and switch agent extensions from chat, with an alert when a connection needs attention.
 - View and manage an agent’s scheduled jobs from chat, with recent runs and an alert when the latest run fails.
 - Create jobs and run them immediately from the Jobs panel in agent chat.
-
 - Durable chat and room traces show tool timing and short CLI tool output previews.
 
 ### Changed
+
 - **⚠ BREAKING** The Slack pairing, Slack credential connect and surface-link pages now follow light or dark and read the design tokens. A `theme.css` that sets only old color names no longer brands them. ([ALG-1116](https://linear.app/algodyn/issue/ALG-1116))
-- **⚠ BREAKING** The web app stopped reading the legacy color aliases. A `theme.css` that sets old names (`--bg-*`, `--text-*`, `--border-*`, `--tone-*`, `--error`, `--shadow` and others) no longer changes the app. Rename them to the design tokens; see the [migration table](docs/web-ui.md#migration). ([ALG-1046](https://linear.app/algodyn/issue/ALG-1046))
+- **⚠ BREAKING** The web app stopped reading the legacy color aliases. A `theme.css` that sets old names (`--bg-*`, `--text-*`, `--border-*`, `--tone-*`, `--error`, `--shadow` and others) no longer changes the app. Rename them to the design tokens; see the [migration table](https://github.com/algodynai/mage/blob/v0.32.0/docs/web-ui.md#migration). ([ALG-1046](https://linear.app/algodyn/issue/ALG-1046))
+- **⚠ BREAKING**: A `theme.css` that sets `--accent` to restyle primary should rename it to `--primary`; `--accent` now sets the orange brand accent.
+- The desktop app restarts faster after an update: the gateway ships as one archive (`gateway.asar`) instead of about 33,000 files, which cuts the macOS install step from about 12 s to under 1 s. The first update from an older version still has to remove the old files, which takes about 2 s. ([ALG-1119](https://linear.app/algodyn/issue/ALG-1119))
+- `just release X.Y.Z "Title"` now builds and signs the macOS desktop app, verifies `Mage-X.Y.Z-arm64-mac.zip`, `Mage-X.Y.Z-arm64.dmg`, and `latest-mac.yml` match version `X.Y.Z` before tagging (reusing an existing tag on `HEAD` on retry), and publishes all three files with the GitHub release; `dist:release` now passes macOS targets with `--mac dir dmg zip --arm64` and honors an explicit `APPLE_KEYCHAIN` for `notarytool`. ([ALG-1118](https://linear.app/algodyn/issue/ALG-1118))
 - On phone widths, the Jobs panel run outcome wraps inside the run row up to three lines instead of truncating on one line; desktop keeps one line with the hover tooltip. ([ALG-1112](https://linear.app/algodyn/issue/ALG-1112))
 - Redraw desktop onboarding and the setup wizard on the shared Access shell in light and dark: the model provider step groups subscriptions, CLI runtimes on this device and an API key into three disclosure rows listing all six CLIs, errors sit where the action is, the repair notice above the composer offers one action per missing setup item, and setup gate waits and failures use the wizard shell. ([ALG-1077](https://linear.app/algodyn/issue/ALG-1077))
 - Remove the Edit agent page; old `/agents/<id>/edit` links redirect to the agent’s chat with the matching panel, and every menu, banner, detail page, gateway catalog and scheduler message points at the chat panels or MCP details page instead. ([ALG-1092](https://linear.app/algodyn/issue/ALG-1092))
@@ -79,57 +75,38 @@ Breaking changes are marked **⚠ BREAKING**.
 - Model pickers search across sources, show why a saved model is unavailable, and open as a sheet on phones. A missing subscription model opens on its source tab when available. Agent Settings, Model access, and the chat repair notice use the updated design. ([ALG-1101](https://linear.app/algodyn/issue/ALG-1101))
 - The agent's Settings panel now holds team sharing: team chips, the Everyone switch and the removal confirm sit in its Sharing section and save with the panel's own Save. Admins can turn Everyone off in the same save that removes their last shared team. A failed team save says "Couldn’t save the teams." and the remove confirm follows the Everyone value being saved. ([ALG-1091](https://linear.app/algodyn/issue/ALG-1091))
 - Redesigned the Skills library with searchable lists, clearer skill actions and an overview of each agent’s workspace and enabled library skills. ([ALG-1067](https://linear.app/algodyn/issue/ALG-1067))
-
 - The Dashboards list is redrawn: one list, newest first, grouped by date, with a search field and one filter chip per agent, a hover Pin and Ask button on each row, and a row menu (Open in new tab, Copy link, Manage access, Delete). Owners see who a dashboard is shared with. Loading, empty, error, no-match and delete use the new states. A dashboard that takes inputs now opens its dashboard view. The page toolbar has a Back button. The sidebar keeps its last known counts and pins during reloads and linked gateway outages. ([ALG-1069](https://linear.app/algodyn/issue/ALG-1069))
 - Redrew the Agents roster as compact rows with a page header, skeleton, error (with Retry) and empty states, and made "Make main" and "Pick your main agent" bottom sheets on a phone. The pencil and the "Chat" button are gone: the name opens a new chat. ([ALG-1087](https://linear.app/algodyn/issue/ALG-1087))
-
 - Settings General, Your teams and Pairings are redrawn: sections and rows like the rest of Settings, a segmented control for conversation detail and usage, team rows with their own color, icon, people and agents, Pairings with each chat app’s logo, short dates and one removal at a time per gateway, and a notice with Retry when a list does not load. ([ALG-1072](https://linear.app/algodyn/issue/ALG-1072))
 - Redrew the Settings sidebar, the phone Settings list and the "← Settings" link, and renamed the "Configuration" group to "This computer". The line above each page that named the computer or gateway is gone. Added shared page pieces (page header, section, setting row, list row, notice, empty state, skeleton, status word, segmented control, team tile) for the Settings page redraws. ([ALG-1071](https://linear.app/algodyn/issue/ALG-1071))
 - Scheduled job history opens in Chats and shows compact run rows, the job schedule, and Run now for eligible viewers. ([ALG-1095](https://linear.app/algodyn/issue/ALG-1095))
 - Redrew ⌘K search and the read-only chat viewers: clearer result rows, a named Partial line, a Capped note, key hints, Try again, and a top bar, label strip and read-only bar with Loading, Not available and Error states in older, Natural conversation and shared chats. ([ALG-1094](https://linear.app/algodyn/issue/ALG-1094))
-
 - Rooms use the shared Activity trace in conversations and run panels, with live step labels, Simple mode, and reply times. ([ALG-1055](https://linear.app/algodyn/issue/ALG-1055))
-
 - Redesigned chat Activity with live step labels, expandable tool and thought history, and refreshed plans and feed events. ([ALG-1026](https://linear.app/algodyn/issue/ALG-1026))
-
 - Edit agent settings beside the conversation, with unsaved changes protected when leaving the panel. ([ALG-1032](https://linear.app/algodyn/issue/ALG-1032))
-
-
 - Room threads show the source message’s time and can jump to it in the room feed. The thread composer has a mention button, and the phone toolbar can return to Room. ([ALG-1056](https://linear.app/algodyn/issue/ALG-1056))
-
 - Split room details and instructions into resizable panels, and open live runs directly from the room agent list. Longer room ownership labels can wrap on phones.
-
 - Redesigned the room toolbar with participant faces, direct access to instructions, and room and thread titles.
 - Refreshed Durable chat subagent rows and running indicators, and added readable, timed Pi SDK tool entries in the side-panel log.
 - Redesigned room messages, mentions, thread links, and empty rooms. Shared files and files produced by agents appear as cards in the feed.
 - Redesigned the agent conversation toolbar with a Memory ring and one More menu for desktop and phone.
 - Durable chats open Memory in a resizable agent tools panel with a phone tab strip and clearer open loops, decisions, summaries, and plan.
-
 - Redesigned the Chats sidebar with an updated pinned shelf, foldable Agents section, and clearer unread and working states across desktop and phone.
 - Refreshed New room, Share and Archived rooms, including mobile dialog sheets and role menus.
-
 - Refreshed direct-chat message styling with channel attribution, recent day labels, visible reply actions, and smaller image previews.
 - Redraw chat and room composers, show what Send does during an agent run, and move model repair beside the draft.
 - Device approval cards show the command’s working folder, indicate when the linked agent is waiting, and open the chat’s device access controls.
-
 - Durable conversation tabs and the Threads menu follow the Mage design, with Nova on each conversation that has a live agent run.
-
 - Restyled the navigation rail and usage cards and added instant, keyboard-accessible navigation tooltips.
-
-- **⚠ BREAKING**: A `theme.css` that sets `--accent` to restyle primary should rename it to `--primary`; `--accent` now sets the orange brand accent.
 - Web and desktop now use Lucide icons, including icons from existing Teams and an up arrow for chat Send. The ink Stop pill keeps its label on phones.
-
 - Dashboards default to the Mage palette in light and dark and honor the new deployment theme tokens.
 
 ### Fixed
 
 - Linked agents no longer get a "make main" star or appear in the main-agent picker, and "New agent" (roster, empty state, sidebar "+") shows only to people who may create agents. ([ALG-1087](https://linear.app/algodyn/issue/ALG-1087))
-
 - Desktop remembers the main window's size and position when you quit or close Mage, and reopens it there. A window whose display is gone opens fully visible on a connected display. ([ALG-1086](https://linear.app/algodyn/issue/ALG-1086))
-
 - Stopped room and thread runs retain public CLI tool activity while the reply is held for review. ([ALG-1103](https://linear.app/algodyn/issue/ALG-1103))
-
-- Durable channel replies honor `NO_REPLY`, and feed delivery and room origin labels show channel logos and names. ([ALG-1093](https://linear.app/algodyn/issue/ALG-1093))
+- Feed delivery and room origin labels show channel logos and names. ([ALG-1093](https://linear.app/algodyn/issue/ALG-1093))
 - Device links reconnect automatically when a Mac wakes and its gateway connection has gone stale. ([ALG-1009](https://linear.app/algodyn/issue/ALG-1009))
 - Markdown links with blocked or empty destinations display as plain text.
 - CLI extension progress no longer appears as model reasoning in Durable chats.
@@ -137,6 +114,16 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Removed
 
 - Removed the per-chat thinking level dropdown and the `/think` command (including `/t`). Use the agent’s Reasoning setting to set the chat thinking level. Chat sends ignore the legacy `thinkLevel` field.
+
+## v0.31.2 — Silent Durable channel replies
+
+_Released 2026-12-20._
+
+Durable channel deliveries now stay silent when an agent replies with `NO_REPLY`.
+
+### Fixed
+
+- Durable channel outbox drops `NO_REPLY` before formatting a turn plan or attempting delivery, keeping acknowledgements silent on Slack, Mattermost, and Discord.
 
 ## v0.31.1 — Slack access and chat recovery
 

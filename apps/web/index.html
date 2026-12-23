@@ -39,7 +39,7 @@
       document.documentElement.setAttribute('data-theme', t);
       document.cookie = 'mage-theme=' + t + '; Path=/; SameSite=Lax; Max-Age=31536000';
     </script>
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preload" href="/fonts/0xProto-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <style>
       @font-face {
         font-family: "0xProto";
@@ -101,6 +101,9 @@
         --prose: 720px;
         --ease: cubic-bezier(.22,1,.36,1);
         --snappy: linear(0,.053,.175,.321,.468,.6,.711,.801,.869,.919,.955,.979,.994,1.003,1.007,1.009,1.009,1.008,1.007,1.006,1.004,1.003,1.002,1.002,1);
+        --dur-1: 80ms;
+        --dur-2: 140ms;
+        --dur-3: 200ms;
         --space-1: 4px;
         --space-2: 8px;
         --space-3: 12px;
@@ -167,6 +170,14 @@
         --primary-text: oklch(from var(--primary) max(l, .74) c h);
         --focus-ring: var(--accent);
         color-scheme: dark;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
+      }
+
+      @keyframes ui-appear {
+        from { opacity: 0; }
       }
 
       * {

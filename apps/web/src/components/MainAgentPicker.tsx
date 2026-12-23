@@ -160,9 +160,9 @@ export function MainAgentPicker(props: {
         .main-agent-picker .main-agent-intro { margin: 0 0 14px; color: var(--ink-muted); font: 400 14px/21px var(--font); }
         .main-agent-picker .main-agent-reassurance { color: var(--ink-faint); font-size: 13px; }
         .main-agent-carousel { padding: 6px 0 4px; text-align: center; }
-        .main-agent-stage { --avatar: 112px; --step-0: 0px; --step-1: 104px; --step-2: 170px; --step-3: 220px; --ease-slide: cubic-bezier(.22,1,.36,1); position: relative; height: var(--avatar); margin: 18px 0 14px; overflow: hidden; }
-        .main-agent-slot { position: absolute; left: 50%; top: 0; width: var(--avatar); height: var(--avatar); margin-left: calc(var(--avatar) / -2); padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; transform: translateX(var(--x)); transition: transform 560ms var(--ease-slide), opacity 420ms var(--ease-slide); will-change: transform; }
-        .main-agent-avatar { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; background: var(--sunken); color: var(--ink); font-size: calc(var(--avatar) * .5); font-weight: 600; transition: transform 560ms var(--ease-slide), opacity 420ms var(--ease-slide); }
+        .main-agent-stage { --avatar: 112px; --step-0: 0px; --step-1: 104px; --step-2: 170px; --step-3: 220px; position: relative; height: var(--avatar); margin: 18px 0 14px; overflow: hidden; }
+        .main-agent-slot { position: absolute; left: 50%; top: 0; width: var(--avatar); height: var(--avatar); margin-left: calc(var(--avatar) / -2); padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; transform: translateX(var(--x)); transition: transform var(--dur-3) var(--ease), opacity var(--dur-3) var(--ease); will-change: transform; }
+        .main-agent-avatar { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; background: var(--sunken); color: var(--ink); font-size: calc(var(--avatar) * .5); font-weight: 600; transition: transform var(--dur-3) var(--ease), opacity var(--dur-3) var(--ease); }
         .main-agent-avatar img { width: 100%; height: 100%; object-fit: cover; }
         .main-agent-slot[data-depth="0"] { z-index: 3; cursor: default; }
         .main-agent-slot[data-depth="1"] { z-index: 2; }
@@ -173,7 +173,7 @@ export function MainAgentPicker(props: {
         .main-agent-slot[data-depth="3"] { opacity: 0; pointer-events: none; }
         .main-agent-slot[data-depth="3"] .main-agent-avatar { transform: scale(.2); }
         .main-agent-focus { min-width: 0; }
-        .main-agent-copy { animation: main-agent-copy 360ms var(--ease-slide, ease-out); }
+        .main-agent-copy { animation: main-agent-copy var(--dur-2) var(--ease); }
         .main-agent-focus h3 { margin: 0; font: 600 17px/24px var(--font); overflow-wrap: anywhere; }
         .main-agent-focus p { margin: 2px 0 0; min-height: 20px; color: var(--ink-muted); font: 400 14px/20px var(--font); }
         .main-agent-copy > .main-agent-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -192,7 +192,6 @@ export function MainAgentPicker(props: {
           .main-agent-stage { --step-1: 96px; }
           .main-agent-slot[data-depth="2"], .main-agent-slot[data-depth="3"] { display: none; }
         }
-        @media (prefers-reduced-motion: reduce) { .main-agent-copy { animation: none; } .main-agent-slot, .main-agent-avatar { transition: none; } }
       `}</style>
     </div>
   );

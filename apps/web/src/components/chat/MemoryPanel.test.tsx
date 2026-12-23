@@ -66,7 +66,7 @@ it("keeps the completed row through the feedback, then updates the count and foc
   setTopics(undefined);
   expect(getByText(document.body, "Lantern inspection")).toBeTruthy();
   setTopics([repair]);
-  await vi.runAllTimersAsync();
+  await vi.advanceTimersByTimeAsync(400);
   expect(queryByRole(document.body, "button", { name: /^Lantern inspection/ })).toBeNull();
   expect(getByText(document.body, "Open loops").textContent).toBe("Open loops 1");
   expect(document.activeElement).toBe(button("Mark done: Roof repair"));

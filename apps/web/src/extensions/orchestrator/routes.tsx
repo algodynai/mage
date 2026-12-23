@@ -1511,7 +1511,6 @@ const ORCH_STYLES = `
   padding: 4px 12px;
   background: transparent; border: none; cursor: pointer;
   color: inherit;
-  transition: background 110ms ease;
 }
 .orch-projects-trigger:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .orch-projects-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
@@ -1520,7 +1519,7 @@ const ORCH_STYLES = `
 }
 .orch-projects-caret {
   color: var(--ink-faint);
-  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform var(--dur-2) var(--ease);
 }
 .orch-projects-trigger[aria-expanded="true"] .orch-projects-caret { transform: rotate(180deg); }
 
@@ -1532,7 +1531,7 @@ const ORCH_STYLES = `
   border: 1px solid var(--line-control);
   border-radius: 14px;
   box-shadow: 0 12px 32px color-mix(in srgb, var(--scrim) 50%, transparent);
-  animation: orch-pop 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: orch-pop var(--dur-2) var(--ease);
 }
 .orch-projects-panel::before {
   content: "";
@@ -1583,7 +1582,6 @@ const ORCH_STYLES = `
   min-width: 0; max-width: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   direction: rtl;
-  transition: color 110ms ease;
 }
 .orch-projects-path:hover { color: var(--ink-muted); }
 .orch-projects-empty {
@@ -1641,7 +1639,6 @@ const ORCH_STYLES = `
   background: var(--surface);
   border: 1px solid var(--line-control);
   border-radius: 12px; cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
 }
 .orch-live-row:hover { border-color: var(--line-control); background: var(--hover); }
 .orch-live-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
@@ -1678,7 +1675,6 @@ const ORCH_STYLES = `
   align-items: center; gap: 12px;
   padding: 11px 14px; cursor: pointer;
   border-bottom: 1px solid var(--line);
-  transition: background 110ms ease;
 }
 .orch-recent-row:first-child { border-top: 1px solid var(--line); }
 .orch-recent-row:hover { background: var(--surface); }
@@ -1698,7 +1694,6 @@ const ORCH_STYLES = `
   color: var(--ink-faint);
   background: var(--hover);
   border: 1px solid var(--line-control);
-  transition: color 110ms ease, background 110ms ease, border-color 110ms ease, opacity 110ms ease;
 }
 .orch-filter:hover:not(:disabled) { color: var(--ink-muted); border-color: var(--ink-faint); }
 .orch-filter-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--ink-faint); }
@@ -1766,7 +1761,6 @@ const ORCH_STYLES = `
   background: var(--hover);
   border: 1px solid var(--line-control);
   border-radius: 8px; padding: 5px 11px; cursor: pointer;
-  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 .orch-btn:hover { color: var(--ink); border-color: var(--ink-faint); }
 .orch-btn-danger:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 9%, transparent); }
@@ -1774,7 +1768,7 @@ const ORCH_STYLES = `
 /* drawer */
 .orch-scrim {
   position: fixed; inset: 0; background: var(--scrim);
-  z-index: 999; animation: orch-fade 140ms ease;
+  z-index: 999; animation: orch-fade var(--dur-2) var(--ease);
 }
 .orch-drawer {
   position: fixed; top: 0; right: 0; bottom: 0;
@@ -1784,7 +1778,7 @@ const ORCH_STYLES = `
   box-shadow: -24px 0 60px color-mix(in srgb, var(--scrim) 50%, transparent);
   z-index: 1000; overflow: auto; padding: 20px 22px;
   display: flex; flex-direction: column; gap: 16px;
-  animation: orch-slide 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: orch-slide var(--dur-3) var(--ease);
 }
 .desktop-window .orch-drawer { top: var(--desktop-titlebar-height); }
 .orch-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -1800,7 +1794,6 @@ const ORCH_STYLES = `
   font-family: inherit; font-size: 12.5px; font-weight: 500; text-transform: capitalize;
   color: var(--ink-faint); background: transparent; border: none; cursor: pointer;
   padding: 8px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px;
-  transition: color 110ms ease, border-color 110ms ease;
 }
 .orch-tab:hover { color: var(--ink-muted); }
 .orch-tab[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--ink-muted); }

@@ -168,7 +168,6 @@
   color: var(--ink);
   font: 500 14px/20px var(--font);
   text-decoration: none;
-  transition: background-color 120ms, color 120ms;
 }
 
 .sidebar-item:not(.sidebar-item-static):hover { background: var(--hover); }
@@ -232,10 +231,6 @@
   .sidebar-gateway-value { font-size: 16px; }
   .sidebar-item,
   .sidebar-child { min-height: 44px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-item { transition: none; }
 }
 
 .sidebar-item-avatar {

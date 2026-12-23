@@ -26,7 +26,7 @@
   color: var(--ink-muted);
   text-decoration: none;
   cursor: pointer;
-  transition: color 120ms, background-color 120ms, transform 100ms;
+  transition: transform var(--dur-1);
 }
 
 .nav-rail-button:is(:hover, [data-peeked], [aria-expanded="true"]) {
@@ -86,8 +86,4 @@
 
 @media (max-width: 768px) {
   .nav-rail-button { width: 44px; height: 44px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nav-rail-button { transition: none; }
 }

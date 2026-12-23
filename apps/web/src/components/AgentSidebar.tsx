@@ -845,7 +845,6 @@ export function AgentSidebar(props: AgentSidebarProps) {
           font-family: inherit;
           text-align: left;
           cursor: pointer;
-          transition: background 150ms;
         }
         .project-move-row:hover {
           background: var(--hover);

@@ -813,7 +813,6 @@ export function ChatProject() {
           font-size: 14px;
           color: var(--ink-faint);
           opacity: 0;
-          transition: opacity 150ms;
         }
 
         .project-title-input {
@@ -880,7 +879,6 @@ export function ChatProject() {
           font-family: inherit;
           text-align: left;
           cursor: pointer;
-          transition: background 150ms;
         }
 
         .project-menu-item:hover {
@@ -928,7 +926,6 @@ export function ChatProject() {
           background: transparent;
           color: var(--ink);
           text-decoration: none;
-          transition: background 150ms;
         }
 
         .project-chat-row:hover {
@@ -1040,7 +1037,6 @@ export function ChatProject() {
           display: flex;
           flex-direction: column;
           gap: 8px;
-          transition: border 150ms, background 150ms;
         }
 
         .project-card-body--dragging {
@@ -1079,7 +1075,6 @@ export function ChatProject() {
           padding: 8px 10px;
           border-radius: 6px;
           background: transparent;
-          transition: background 150ms;
         }
 
         .project-file-row {
@@ -1160,7 +1155,6 @@ export function ChatProject() {
           color: var(--ink-faint);
           cursor: pointer;
           opacity: 0;
-          transition: opacity 150ms, background 150ms;
           flex-shrink: 0;
         }
 
@@ -1185,7 +1179,6 @@ export function ChatProject() {
 
         .project-card-edit {
           opacity: 0;
-          transition: opacity 150ms;
         }
 
         .project-card-edit .ui-button {
@@ -1361,7 +1354,6 @@ export function ChatProject() {
           font-family: inherit;
           text-align: left;
           cursor: pointer;
-          transition: background 150ms;
         }
 
         .agent-picker-row:hover {

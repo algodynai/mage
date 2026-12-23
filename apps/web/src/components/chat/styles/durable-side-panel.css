@@ -116,7 +116,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
-  transition: grid-template-rows 240ms var(--ease-out);
+  transition: grid-template-rows var(--dur-2) var(--ease);
 }
 
 .memory-topic-open .memory-topic-inner { min-width: 0; min-height: 0; }
@@ -169,7 +169,6 @@
   height: 16px;
   box-shadow: inset 0 0 0 1.5px var(--line-control);
   border-radius: var(--r-full);
-  transition: color 160ms, background-color 160ms, border-color 160ms;
 }
 
 .memory-topic-circle span::after {
@@ -184,7 +183,7 @@
   transform: translate(-50%, -50%) rotate(45deg);
   clip-path: inset(100% 0 0 0);
   opacity: 0;
-  transition: clip-path 180ms var(--ease-out), opacity 180ms var(--ease-out);
+  transition: clip-path var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease);
 }
 
 .memory-topic-circle:enabled:is(:hover, :focus-visible),
@@ -218,7 +217,7 @@
   flex: none;
   gap: 4px;
   padding-inline-end: 6px;
-  animation: memory-topic-actions-in 220ms var(--ease-out);
+  animation: memory-topic-actions-in var(--dur-2) var(--ease);
 }
 
 @keyframes memory-topic-actions-in {
@@ -364,7 +363,7 @@
   width: min(100%, 420px) !important;
   border-inline-start: 1px solid var(--line-control);
   box-shadow: color-mix(in srgb, var(--scrim) 50%, transparent);
-  animation: memory-panel-enter 180ms ease-out;
+  animation: memory-panel-enter var(--dur-3) var(--ease);
 }
 
 @keyframes memory-panel-enter {
@@ -373,11 +372,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-side-panel-overlay.durable-side-panel,
-  .memory-topic-actions,
   .memory-topic-mark-done .durable-thread-spin { animation: none; }
-
-  .memory-topic-open,
-  .memory-topic-circle span,
-  .memory-topic-circle span::after { transition: none; }
 }

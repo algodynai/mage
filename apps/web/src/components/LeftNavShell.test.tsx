@@ -201,6 +201,8 @@ describe("the Skills sidebar", () => {
     try {
       expect(toggle().disabled).toBe(false);
       expect(takesSpace()).toBe(true);
+      // An animated width would reflow the page on each frame.
+      expect(getComputedStyle(slotOf()).transition).not.toContain("width");
       toggle().click();
       expect(takesSpace()).toBe(false);
       expect(slotOf().getAttribute("aria-hidden")).toBe("true");

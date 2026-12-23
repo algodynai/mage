@@ -115,9 +115,9 @@
 .update-card-bar-fill {
   display: block;
   height: 100%;
-  border-radius: inherit;
   background: var(--ink-muted);
-  transition: width 120ms linear;
+  transform-origin: left;
+  transition: transform 120ms linear;
 }
 
 .update-card-num {

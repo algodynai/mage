@@ -428,7 +428,6 @@ export const EXTENSION_DETAILS_STYLES = `
           text-decoration: none;
           font-size: 14px;
           font-weight: 500;
-          transition: background 0.2s ease;
         }
 
         button.ext-details-configure {

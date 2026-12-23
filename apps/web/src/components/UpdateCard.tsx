@@ -60,7 +60,7 @@ function CardContent(props: { state: UpdateState; agentName: (id: string) => str
       <Show when={s().phase === "downloading"}>
         <h2 class="update-card-title">Downloading Mage {version()}</h2>
         <div class="update-card-bar" aria-hidden="true">
-          <span class="update-card-bar-fill" style={{ width: `${progressPct()}%` }} />
+          <span class="update-card-bar-fill" style={{ transform: `scaleX(${progressPct() / 100})` }} />
         </div>
         <p class="update-card-text">
           <Show

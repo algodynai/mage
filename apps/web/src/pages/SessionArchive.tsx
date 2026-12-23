@@ -153,7 +153,6 @@ export function SessionArchive() {
             font-size: 14px;
             cursor: pointer;
             white-space: nowrap;
-            transition: background 0.2s ease, color 0.2s ease;
           }
           .archive-session-actions button:hover {
             background: var(--hover);

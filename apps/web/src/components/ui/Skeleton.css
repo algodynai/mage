@@ -1,4 +1,5 @@
-.ui-skeleton { display: flex; flex-direction: column; }
+/* The placeholder keeps its space at once and shows only for a slow load, so a fast one does not flash. */
+.ui-skeleton { display: flex; flex-direction: column; animation: ui-appear var(--dur-2) linear 250ms backwards; }
 .ui-skeleton-row { display: grid; gap: 8px; padding: 14px 0; }
 .ui-skeleton-row + .ui-skeleton-row { box-shadow: 0 -1px 0 var(--line); }
 

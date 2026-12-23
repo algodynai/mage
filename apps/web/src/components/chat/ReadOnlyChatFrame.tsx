@@ -114,7 +114,6 @@ export function ReadOnlyChatFrame(props: {
       </Show>
       <style>{`
         .ro-chat { position: relative; }
-        .ro-chat .messages { transition: none; }
         .legacy-chat .message-time, .shared-chat .message-time { font: 400 12px/16px var(--font); }
         .ro-chat-label {
           display: flex; flex: none; align-items: baseline; gap: 10px; min-height: 40px;

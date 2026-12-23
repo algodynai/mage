@@ -114,6 +114,8 @@
   text-decoration: underline;
   cursor: pointer;
 }
+/* See .ui-skeleton: only a slow load shows its placeholder. */
+.artifact-skeleton { animation: ui-appear var(--dur-2) linear 250ms backwards; }
 .artifact-skeleton:first-child { margin-top: 8px; }
 .artifact-skeleton .artifact-row-copy { display: grid; gap: 5px; }
 .artifact-skeleton span { height: 10px; width: min(60%, 140px); border-radius: var(--r-md); background: var(--sunken); }

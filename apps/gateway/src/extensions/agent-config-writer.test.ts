@@ -46,16 +46,16 @@ system_files:
 
 let workspaceDir: string;
 
-const cloudifiExtension = defineToolExtension({
-  id: "cloudifi-admin",
-  displayName: "Cloudifi Admin",
-  description: "Cloudifi test fixture",
+const acmeExtension = defineToolExtension({
+  id: "acme-admin",
+  displayName: "Acme Admin",
+  description: "Acme test fixture",
   configSchema: z.object({ username: z.string(), password: z.string() }),
   requiredSecrets: ["username", "password"],
   createTools: () => [],
 });
 
-function validateCloudifiConfig(
+function validateAcmeConfig(
   nextConfig: Record<string, unknown>,
   pendingEnv: Record<string, string>
 ): void {
@@ -64,7 +64,7 @@ function validateCloudifiConfig(
     workspace: workspaceDir,
   };
   const config = GatewayConfigSchema.parse({ version: 2, agents: [agent] });
-  const result = cloudifiExtension.validateAgentConfig!(
+  const result = acmeExtension.validateAgentConfig!(
     agent,
     config,
     pendingEnv
@@ -229,9 +229,9 @@ describe("updateAgentExtensionConfig", () => {
     await expect(
       updateAgentExtensionConfig(
         workspaceDir,
-        "cloudifi-admin",
+        "acme-admin",
         { enabled: true },
-        validateCloudifiConfig
+        validateAcmeConfig
       )
     ).rejects.toMatchObject({ fields: ["username", "password"] });
 
@@ -254,9 +254,9 @@ describe("updateAgentExtensionConfig", () => {
     await expect(
       updateAgentExtensionConfig(
         workspaceDir,
-        "cloudifi-admin",
-        { enabled: true, secrets: { username: "cloudifi-user" } },
-        validateCloudifiConfig
+        "acme-admin",
+        { enabled: true, secrets: { username: "acme-user" } },
+        validateAcmeConfig
       )
     ).rejects.toMatchObject({ fields: ["password"] });
 
@@ -269,40 +269,40 @@ describe("updateAgentExtensionConfig", () => {
   });
 
   it("validates pending secrets before atomically writing their env references", async () => {
-    const username = "cloudifi-user";
-    const password = "cloudifi-password";
+    const username = "acme-user";
+    const password = "acme-password";
     let validatedEnv: Record<string, string> | undefined;
 
     await updateAgentExtensionConfig(
       workspaceDir,
-      "cloudifi-admin",
+      "acme-admin",
       { enabled: true, secrets: { username, password } },
       (nextConfig, pendingEnv) => {
-        validateCloudifiConfig(nextConfig, pendingEnv);
+        validateAcmeConfig(nextConfig, pendingEnv);
         const extension = (
           nextConfig.extensions as Record<string, Record<string, unknown>>
-        )["cloudifi-admin"];
+        )["acme-admin"];
         expect(extension).toMatchObject({ enabled: true });
         expect(extension.username).toBe(
-          `$env:${secretEnvName("cloudifi-admin", "username")}`
+          `$env:${secretEnvName("acme-admin", "username")}`
         );
         expect(extension.password).toBe(
-          `$env:${secretEnvName("cloudifi-admin", "password")}`
+          `$env:${secretEnvName("acme-admin", "password")}`
         );
         validatedEnv = pendingEnv;
       }
     );
 
     expect(validatedEnv).toEqual({
-      [secretEnvName("cloudifi-admin", "username")]: username,
-      [secretEnvName("cloudifi-admin", "password")]: password,
+      [secretEnvName("acme-admin", "username")]: username,
+      [secretEnvName("acme-admin", "password")]: password,
     });
     const envRaw = await readFile(path.join(workspaceDir, ".env"), "utf8");
     expect(envRaw).toContain(
-      `${secretEnvName("cloudifi-admin", "username")}=cloudifi-user`
+      `${secretEnvName("acme-admin", "username")}=acme-user`
     );
     expect(envRaw).toContain(
-      `${secretEnvName("cloudifi-admin", "password")}=cloudifi-password`
+      `${secretEnvName("acme-admin", "password")}=acme-password`
     );
   });
 });

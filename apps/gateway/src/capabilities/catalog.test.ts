@@ -38,7 +38,7 @@ describe("buildCapabilityCatalog", () => {
   it("lists tools without resolving secrets and excludes factory extensions", async () => {
     const catalog = await buildCapabilityCatalog({
       callingAgentId: "support",
-      webBaseUrl: "https://cloudi-fi.example",
+      webBaseUrl: "https://acme.example",
       agents: [
         agent("support"),
         agent("casey", { zendesk: { enabled: true } }),
@@ -97,7 +97,7 @@ describe("buildCapabilityCatalog", () => {
           requiredSecrets: ["apiKey"],
           tools: [{ name: "zendesk.search", description: "Search tickets." }],
           settingsUrl:
-            "https://cloudi-fi.example/agents/support/extensions/zendesk/config",
+            "https://acme.example/agents/support/extensions/zendesk/config",
         }),
         expect.objectContaining({
           id: "broken",
@@ -120,7 +120,7 @@ describe("buildCapabilityCatalog", () => {
   it("links OAuth without a bespoke route to extension details", async () => {
     const catalog = await buildCapabilityCatalog({
       callingAgentId: "support",
-      webBaseUrl: "https://cloudi-fi.example",
+      webBaseUrl: "https://acme.example",
       agents: [agent("support")],
       extensions: [
         extension({
@@ -133,14 +133,14 @@ describe("buildCapabilityCatalog", () => {
     expect(catalog[0]).toMatchObject({
       settingsPath: "/agents/support/extensions/gmail/config",
       connectPath: "/agents/support/extensions/gmail",
-      connectUrl: "https://cloudi-fi.example/agents/support/extensions/gmail",
+      connectUrl: "https://acme.example/agents/support/extensions/gmail",
     });
   });
 
   it("derives the MCP auth hint from server config shape", async () => {
     const catalog = await buildCapabilityCatalog({
       callingAgentId: "support",
-      webBaseUrl: "https://cloudi-fi.example",
+      webBaseUrl: "https://acme.example",
       agents: [agent("support")],
       extensions: [],
       mcpServers: [
@@ -171,7 +171,7 @@ describe("buildCapabilityCatalog", () => {
           id: "mcp:oauth-server",
           auth: "oauth",
           connectPath: "/agents/support/mcp-servers/oauth-server",
-          connectUrl: "https://cloudi-fi.example/agents/support/mcp-servers/oauth-server",
+          connectUrl: "https://acme.example/agents/support/mcp-servers/oauth-server",
         }),
         expect.objectContaining({
           id: "mcp:headers-server",
@@ -196,9 +196,9 @@ describe("resolveWebBaseUrl", () => {
   it("uses server.baseUrl, stripped of a trailing slash", () => {
     expect(
       resolveWebBaseUrl({
-        server: { baseUrl: "https://cloudi-fi.example/" },
+        server: { baseUrl: "https://acme.example/" },
       } as GatewayConfig)
-    ).toBe("https://cloudi-fi.example");
+    ).toBe("https://acme.example");
   });
 
   it("falls back to http://localhost:<ui.port ?? 3000> when no baseUrl is set", () => {

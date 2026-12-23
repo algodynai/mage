@@ -1,6 +1,6 @@
 # Main agent home
 
-Source: Threadit #36 "Simpler interface with default agent" (area Cloudi-Fi AI). The thread holds the drill-specs result and a sketch of the picker.
+Source: Threadit #36 "Simpler interface with default agent". The thread holds the drill-specs result and a sketch of the picker.
 
 ## Problem Statement
 

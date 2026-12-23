@@ -552,20 +552,20 @@ describe("buildExtensionCatalog", () => {
   });
 
   it("reports missing configuration fields without exposing values", async () => {
-    await writeExternalExtension(root, "cloudifi-admin", {
+    await writeExternalExtension(root, "acme-admin", {
       requiredSecrets: '["username", "password"]',
       validateAgentConfig: `(agent) => {
-        const value = agent.extensions?.["cloudifi-admin"] ?? {};
+        const value = agent.extensions?.["acme-admin"] ?? {};
         const missing = ["username", "password"].filter((field) => typeof value[field] !== "string" || value[field].length === 0);
         return { valid: missing.length === 0, errors: missing };
       }`,
     });
-    const unconfigured = makeAgent({ "cloudifi-admin": { enabled: true } });
+    const unconfigured = makeAgent({ "acme-admin": { enabled: true } });
     const unconfiguredCatalog = await buildExtensionCatalog(
       configWith(unconfigured, root),
       unconfigured
     );
-    const entry = unconfiguredCatalog.find((e) => e.id === "cloudifi-admin");
+    const entry = unconfiguredCatalog.find((e) => e.id === "acme-admin");
 
     expect(entry).toMatchObject({
       enabled: true,
@@ -575,7 +575,7 @@ describe("buildExtensionCatalog", () => {
     expect(entry?.missingConfig).not.toContain("secret-value");
 
     const configured = makeAgent({
-      "cloudifi-admin": {
+      "acme-admin": {
         enabled: true,
         username: "secret-value",
         password: "another-secret-value",
@@ -586,7 +586,7 @@ describe("buildExtensionCatalog", () => {
       configured
     );
     expect(
-      configuredCatalog.find((e) => e.id === "cloudifi-admin")
+      configuredCatalog.find((e) => e.id === "acme-admin")
     ).toMatchObject({
       enabled: true,
       configured: true,

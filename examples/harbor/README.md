@@ -35,7 +35,7 @@ harbor run \
 
 ## For blueprint repos
 
-Blueprint repos (e.g. cloudihub) consume the base image and provide their own:
+Blueprint repos (e.g. acme-hub) consume the base image and provide their own:
 - Agent config (`mage.json`, `models.json`, `agents/`, `connectors/`)
 - Fake HTTP sidecars for connector stubbing
 - Harbor tasks, datasets, and verifiers

@@ -46,12 +46,12 @@ describe("oauth provider registry", () => {
 
 describe("zendesk provider descriptor", () => {
   it("fills {subdomain} in every URL", () => {
-    const provider = materializeOAuthProvider(zendeskProvider, "cloudi-fi");
+    const provider = materializeOAuthProvider(zendeskProvider, "acme");
     expect(provider).toMatchObject({
-      authorizeUrl: "https://cloudi-fi.zendesk.com/oauth/authorizations/new",
-      tokenUrl: "https://cloudi-fi.zendesk.com/oauth/tokens",
-      userInfoUrl: "https://cloudi-fi.zendesk.com/api/v2/users/me.json",
-      apiBaseUrl: "https://cloudi-fi.zendesk.com",
+      authorizeUrl: "https://acme.zendesk.com/oauth/authorizations/new",
+      tokenUrl: "https://acme.zendesk.com/oauth/tokens",
+      userInfoUrl: "https://acme.zendesk.com/api/v2/users/me.json",
+      apiBaseUrl: "https://acme.zendesk.com",
       defaultScopes: ["read"],
     });
     expect(provider.revokeUrl).toBeUndefined();

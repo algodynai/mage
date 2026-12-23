@@ -2373,7 +2373,7 @@ describe("api core session resolution", () => {
         agents: [{ id: "alpha", name: "Alpha", workspace: "/ws/alpha" }],
       };
       resolveExtensionDefinition.mockResolvedValue({
-        id: "cloudifi-admin",
+        id: "acme-admin",
         validateAgentConfig: () => ({
           valid: false,
           errors: ["username", "password"],
@@ -2389,12 +2389,12 @@ describe("api core session resolution", () => {
             pendingEnv: Record<string, string>
           ) => void
         ) =>
-          validate({ extensions: { "cloudifi-admin": { enabled: true } } }, {})
+          validate({ extensions: { "acme-admin": { enabled: true } } }, {})
       );
       const { api } = await import("./api.core.js");
 
       const response = await api.request(
-        new Request("http://localhost/agents/alpha/extensions/cloudifi-admin", {
+        new Request("http://localhost/agents/alpha/extensions/acme-admin", {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ enabled: true }),
@@ -2507,13 +2507,13 @@ describe("api core session resolution", () => {
         agents: [{ id: "alpha", name: "Alpha", workspace: "/ws/alpha" }],
       };
       resolveExtensionDefinition.mockResolvedValue({
-        id: "cloudifi_admin",
+        id: "acme_admin",
         factory: true,
       });
       const { api } = await import("./api.core.js");
 
       const response = await api.request(
-        new Request("http://localhost/agents/alpha/extensions/cloudifi_admin", {
+        new Request("http://localhost/agents/alpha/extensions/acme_admin", {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ enabled: true }),

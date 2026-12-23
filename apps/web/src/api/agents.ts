@@ -6,10 +6,14 @@ import type {
 } from "./types";
 import type { Suggestion, WsActiveTurnSnapshot } from "@mage/shared/types";
 import { API_BASE, apiFetch as fetch, waitForSave } from "./core";
+import { dropCached, putCached } from "./cache";
 import type { DashboardRow } from "./dashboards";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 import { pendingDurableModeSave } from "./durable-mode";
 import { getOwner, runWithOwner } from "solid-js";
+
+/** Cache key of the last known detail of an agent. */
+export const agentKey = (id: string) => `agent:${id}`;
 
 export function fetchAgents(): Promise<Agent[]> {
   return fetchGatewayAgents(undefined);
@@ -18,7 +22,12 @@ export function fetchAgents(): Promise<Agent[]> {
 export async function fetchGatewayAgents(gateway: GatewayName): Promise<Agent[]> {
   const res = await fetch(gatewayApiPath(gateway, `${API_BASE}/agents`));
   if (!res.ok) throw new Error("Failed to fetch agents");
-  return res.json();
+  const agents: Agent[] = await res.json();
+  // A local row holds the fields that a chat needs to open. The row of a linked agent may not.
+  if (gateway === undefined && Array.isArray(agents)) {
+    for (const agent of agents) if (!agent.gateway) putCached(agentKey(agent.id), agent);
+  }
+  return agents;
 }
 
 export async function deleteAgent(agentId: string): Promise<void> {
@@ -47,8 +56,13 @@ export async function fetchAgent(agentId: string, signal?: AbortSignal): Promise
       throw new AgentGatewayUnavailableError("Failed to fetch agent");
     }
   }
-  if (!res?.ok) throw new Error("Failed to fetch agent");
-  return res.json();
+  if (!res?.ok) {
+    if (res?.status === 403 || res?.status === 404) dropCached(agentKey(agentId));
+    throw new Error("Failed to fetch agent");
+  }
+  const agent: Agent = await res.json();
+  putCached(agentKey(agentId), agent);
+  return agent;
 }
 
 export type AgentDashboard = DashboardRow;

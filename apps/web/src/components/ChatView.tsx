@@ -23,7 +23,7 @@ import { RemoteAgentMark } from "./RemoteAgentMark";
 import { useIsPhone } from "../lib/viewport";
 import { Tooltip } from "./ui/Tooltip";
 import { ContextUsageRing } from "./chat/ContextUsageRing";
-import { durableModeSettled, durableModeVersion, getDurableMode, useDurableMode } from "../api/durable-mode";
+import { durableModeSettled, durableModeVersion, getDurableMode, pendingDurableModeSave, useDurableMode } from "../api/durable-mode";
 import { saveAgentFocus } from "../api/agent-focus";
 import { dropMemoryTopic, fetchMemory, sendThreadMessage } from "../api/durable";
 import { AgentGatewayUnavailableError, fetchAgentDashboards, type AgentDashboard } from "../api/agents";
@@ -37,7 +37,9 @@ import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
 import { DurableThreadTabs, createDurableThreads } from "./chat/DurableThreadTabs";
 import { watchThreadFeed } from "./chat/thread-feed";
 import "./chat/DurableShell.css";
-import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed } from "../api/feed";
+import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed, type FeedSelector } from "../api/feed";
+import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
+import { agentKey, chatFeedKey, PREFETCH_AGE } from "../lib/chat-prefetch";
 import { createFeedWindow, FEED_PAGE_SIZE } from "./chat/feed-window";
 import { FeedTranscript, createFeedDetails, feedAppViewCalls } from "./chat/FeedTranscript";
 import { isExtensionFrameView } from "./chat/chat-history";
@@ -170,7 +172,15 @@ export function ChatView() {
     const target = location.state?.linkedMain;
     return target?.id === params.agentId ? target : undefined;
   };
-  const [agent, { mutate: setAgent, refetch: refetchAgent }] = createResource<Agent, string>(() => params.agentId, (id, { refetching }) => {
+  const [agent, { mutate: setAgent, refetch: refetchAgent }] = createResource<Agent, string, Error | true>(() => params.agentId, (id, { refetching }) => {
+    if (refetching instanceof Error) throw refetching;
+    // A plain value does not hold the route transition, so a known agent opens in the same frame.
+    const known = refetching || pendingDurableModeSave() ? undefined : peekCached<Agent>(agentKey(id));
+    if (!known) return readAgent(id, refetching);
+    void revalidateAgent(id, known);
+    return known;
+  });
+  function readAgent(id: string, refetching = false): Promise<Agent> {
     const target = linkedMain();
     if (!target) return fetchAgent(id);
     // Spend the rest of the sidebar click's budget on the first detail request.
@@ -180,7 +190,15 @@ export function ChatView() {
       if (signal.aborted) throw new AgentGatewayUnavailableError("Failed to fetch agent");
       throw error;
     });
-  });
+  }
+  async function revalidateAgent(id: string, known: Agent) {
+    const fresh = await readAgent(id).catch((error) => error instanceof Error ? error : new Error("Failed to fetch agent"));
+    if (closed || params.agentId !== id || agent.latest !== known) return;
+    if (fresh instanceof Error) void refetchAgent(fresh);
+    else if (JSON.stringify(fresh) !== JSON.stringify(known)) setAgent(fresh);
+  }
+  let closed = false;
+  onCleanup(() => { closed = true; });
   createEffect(on(durableModeVersion, () => { void refetchAgent(); }, { defer: true }));
   const [searchParams] = useSearchParams();
   const unavailable = createMemo(() => {
@@ -588,6 +606,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     () => [params.agentId, explicitSessionId()] as const,
     ([agentId]) => fetchAgentSuggestions(agentId).catch(() => [])
   );
+  // Reading the pending resource would hold the switch to this chat until the cards arrive.
+  const shownSuggestions = () => suggestions.state === "ready" ? suggestions.latest : [];
 
   // Get project ID from query params or session
   const currentProjectId = createMemo(() => {
@@ -736,9 +756,21 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const feedChat = createMemo(on([feedScope, threadId], ([agentId, thread]) => {
     if (!agentId) return;
     const requests = new AbortController();
-    const read = (selector = {}) => fetchFeedWindow(agentId, selector, FEED_PAGE_SIZE,
-      AbortSignal.any([requests.signal, AbortSignal.timeout(15_000)]), thread);
-    const feed = createFeedWindow(read, preserveFeedScroll);
+    const cacheKey = chatFeedKey(agentId, thread);
+    const readNow = (selector: FeedSelector = {}) => fetchFeedWindow(agentId, selector, FEED_PAGE_SIZE,
+      AbortSignal.any([requests.signal, AbortSignal.timeout(15_000)]), thread).catch((error) => {
+      if (error?.status === 403 || error?.status === 404) dropCached(cacheKey);
+      throw error;
+    });
+    // The first tail read can use the one that a pointer on the sidebar row started. The live
+    // subscription then reads or sends the tail again, so an answer some seconds old is safe here.
+    let first = true;
+    const read = (selector: FeedSelector = {}) => {
+      const opening = first && Object.keys(selector).length === 0;
+      first = false;
+      return opening ? loadCached(cacheKey, () => readNow(), PREFETCH_AGE) : readNow(selector);
+    };
+    const feed = createFeedWindow(read, preserveFeedScroll, peekCached(cacheKey));
     const details = createFeedDetails((id, signal) => fetchFeedDetail(agentId, id, signal, thread), preserveFeedScroll);
     const subagents = createChatSubagents(agentId, thread ? `thread:${thread}` : "main", (run) => void jumpToSubagentReport(run), panels.close);
     const scope = currentSession();
@@ -766,6 +798,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       void subagents.refresh();
     }, subagents.changed);
     onCleanup(() => {
+      const tail = feed.tail();
+      if (feed.lost()) dropCached(cacheKey);
+      else if (tail) putCached(cacheKey, tail);
       feed.dispose();
       requests.abort();
       watch?.stop();
@@ -1093,7 +1128,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const atBottom = checkIsAtBottom();
     setAutoScrollPinned(atBottom && !window?.detached());
     if (!window || !messagesContainerRef) return;
-    if (messagesContainerRef.scrollTop <= SCROLL_THRESHOLD && window.hasBefore()) {
+    // Read older messages before the reader arrives at them.
+    if (messagesContainerRef.scrollTop <= messagesContainerRef.clientHeight * 2 && window.hasBefore()) {
       void window.loadBefore();
     } else if (atBottom && window.hasAfter()) {
       void window.loadAfter();
@@ -1823,7 +1859,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             handleUserScrollIntent();
             const current = feed();
             if (!current) return;
-            if (event.deltaY < 0 && event.currentTarget.scrollTop <= SCROLL_THRESHOLD) void current.loadBefore();
+            if (event.deltaY < 0 && event.currentTarget.scrollTop <= event.currentTarget.clientHeight * 2) void current.loadBefore();
             if (event.deltaY > 0 && checkIsAtBottom()) void current.loadAfter();
           }}
           onTouchMove={handleUserScrollIntent}
@@ -2020,9 +2056,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           class="suggestion-slot hero-collapsible"
           classList={{ gone: heroGone() }}
         >
-          <Show when={(suggestions() ?? []).length > 0}>
+          <Show when={shownSuggestions().length > 0}>
             <SuggestionCards
-              suggestions={suggestions() ?? []}
+              suggestions={shownSuggestions()}
               onSelect={prefillSuggestion}
             />
           </Show>

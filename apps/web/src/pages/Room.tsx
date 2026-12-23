@@ -3,6 +3,7 @@ import { Icon, type IconName } from "../components/ui/Icon";
 import { Navigate, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import type { FeedItem, FeedWindow } from "@mage/shared/types";
+import { dropCached, peekCached, putCached } from "../api/cache";
 import { getDurableMode, useDurableMode } from "../api/durable-mode";
 import { subscribeToRoomFeed } from "../api/feed";
 import { archiveRoom, fetchRoom, fetchRoomFeed, fetchRoomFiles, fetchRoomMessage, fetchRoomRecipients, markRoomRead, postRoomMessage,
@@ -422,6 +423,7 @@ function RoomView(props: { room: RoomRef }) {
             const threadId = untrack(() => { const current = pane(); return current === "room" || current === "draft" ? undefined : current; });
             const paneName = untrack(pane);
             const scope: RoomScope = { ...room, threadId };
+            const feedKey = `room-feed:${JSON.stringify([room.gateway, room.id, threadId])}`;
             const draft = unsent.get(paneName) ?? newDraft();
             unsent.set(paneName, draft);
             registerRoomDraft(paneName, draft);
@@ -498,7 +500,13 @@ function RoomView(props: { room: RoomRef }) {
               });
             }
             const feed = createFeedWindow((selector) =>
-              fetchRoomFeed(scope, selector, FEED_PAGE_SIZE, AbortSignal.any([signal(), feedLifetime.signal])), preserveScroll);
+              fetchRoomFeed(scope, selector, FEED_PAGE_SIZE, AbortSignal.any([signal(), feedLifetime.signal])), preserveScroll,
+              peekCached(feedKey));
+            onCleanup(() => {
+              const tail = feed.tail();
+              if (feed.lost()) dropCached(feedKey);
+              else if (tail) putCached(feedKey, tail);
+            });
             createEffect(on(feed.flash, (anchor) => {
               if (!anchor) return;
               cancelAnimationFrame(scrollFrame);

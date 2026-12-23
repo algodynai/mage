@@ -16,7 +16,8 @@ let viewer: string | undefined;
 
 /** Two people can use one tab after a sign-out. A new viewer starts with an empty cache. */
 export function setCacheViewer(id: string | undefined): void {
-  if (viewer !== id) clearCached();
+  // Reads that started before the first answer belong to the same viewer.
+  if (viewer !== undefined && viewer !== id) clearCached();
   viewer = id;
 }
 

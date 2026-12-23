@@ -241,7 +241,7 @@ it("shows the Users skeleton while the lazy Administration page loads users", as
   }
 });
 
-it("holds Agents while an agent card opens the chat and then swaps the header toolbar", async () => {
+it("opens the chat of a listed agent before its detail arrives and swaps the header toolbar", async () => {
   multiUser = true;
   const chat = holdResponse("/api/agents/demo");
   dispose = render(() => <App />, root);
@@ -249,13 +249,10 @@ it("holds Agents while an agent card opens the chat and then swaps the header to
   const header = getByRole(root, "button", { name: "Toggle sidebar" }).closest("header")!;
 
   try {
-    card.click();
-    await chat.requested;
-    expect(card.isConnected).toBe(true);
     expect(within(header).queryByRole("heading", { name: "Agents" }), "the page, not the top bar, names Agents").toBeNull();
     expect(getByRole(root, "heading", { name: "Agents", level: 1 })).toBeTruthy();
-
-    chat.release(agent);
+    card.click();
+    await chat.requested;
     await findByRole(root, "region", { name: "Chat transcript" });
     expect(card.isConnected).toBe(false);
     expect(getByRole(root, "button", { name: "Toggle sidebar" }).closest("header")).toBe(header);
@@ -448,7 +445,6 @@ it("keeps navigation available when opening a chat fails", async () => {
   try {
     card.click();
     await chat.requested;
-    expect(card.isConnected).toBe(true);
     chat.release({}, 404);
 
     const alert = await findByRole(root, "alert");

@@ -1267,6 +1267,9 @@
           text-align: center;
         }
 
+        /* A fast load shows no text. */
+        .feed-notice[role="status"] { animation: ui-appear var(--dur-2) linear 250ms backwards; }
+
         .feed-flash {
           border-radius: var(--radius-md);
           animation: feed-highlight 1.2s ease-out;

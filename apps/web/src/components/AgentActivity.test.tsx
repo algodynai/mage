@@ -769,6 +769,8 @@ it("keeps the page and the focused field when the window regains focus", async (
 });
 
 it("shows the last agents and scroll position in the first frame of a return visit", async () => {
+  const { setCacheViewer } = await import("../api/cache");
+  setCacheViewer("me");
   const first = mount();
   await flush();
   const list = (view: HTMLElement) => view.querySelector<HTMLElement>(".sessions-list")!;
@@ -784,7 +786,6 @@ it("shows the last agents and scroll position in the first frame of a return vis
   disposers.pop()!();
 
   setCapabilitiesForTests({ multiUser: true, user: { id: crypto.randomUUID() } });
-  const { setCacheViewer } = await import("../api/cache");
   setCacheViewer("someone else");
   const other = mount();
   await flush();

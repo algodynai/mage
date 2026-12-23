@@ -98,7 +98,6 @@ import type {
 import {
   capabilities,
   configuredPlatformName,
-  loadCapabilities,
 } from "../lib/capabilities";
 import {
   attachmentToFileBlock,
@@ -1088,7 +1087,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   let fileInputRef: HTMLInputElement | undefined;
 
 
-  onMount(() => { void loadCapabilities().catch(() => undefined); });
 
   const [autoScrollPinned, setAutoScrollPinned] = createSignal(true);
   const SCROLL_THRESHOLD = 40;

@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Fixed
+
+- Dashboards of a linked gateway load again after that gateway moves to a new host name and its old name redirects pages. Before, they failed with "The linked gateway sent an answer that failed the checks." The linked credential goes to the new address only when the linked gateway names that address itself.
+
 ## v0.32.0 — Signed Mac app with in-app updates
 
 _Released 2026-12-23._

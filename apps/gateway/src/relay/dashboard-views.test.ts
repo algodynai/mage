@@ -453,7 +453,7 @@ describe("snapshots", () => {
  */
 describe("idle cleanup of snapshots", () => {
   const MINUTE = 60 * 1000;
-  const newSnapshot = (bytes = 100) => ({ dashboardId: ID, query: "", theme: null, meta: metaFor(ID), bytes: Buffer.alloc(bytes, 0x61) });
+  const newSnapshot = (bytes = 100) => ({ dashboardId: ID, query: "", theme: null, meta: metaFor(ID), bytes: Buffer.alloc(bytes, 0x61), pageUrl: remoteUrl });
   const link = () => state.getRemoteGatewayStore().list().find((gateway) => gateway.name === "ams")!;
   const store = (bytes = 100) => {
     const stored = snapshots.storeDashboardViewSnapshot(link(), UI, newSnapshot(bytes));
@@ -1193,6 +1193,80 @@ describe("prepare: remote results", () => {
     const result = await expectError(502, "invalid_remote_response");
     expect(result.headers.get("location")).toBeNull();
     expect(calls).toHaveLength(1);
+  });
+
+  describe("a linked gateway that moved to a new host name", () => {
+    let moved: http.Server;
+    let movedUrl: string;
+    let movedCalls: RemoteCall[] = [];
+    /** What the linked gateway says about its own address. */
+    let listed: () => unknown;
+    let redirectStatus = 308;
+    let redirectTo: (url: string) => string;
+
+    beforeAll(async () => {
+      moved = http.createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+          const call: RemoteCall = { method: request.method ?? "", url: request.url ?? "", headers: request.headers, body: Buffer.concat(chunks).toString() };
+          movedCalls.push(call);
+          defaultHandler(request, response, call);
+        });
+      });
+      movedUrl = `http://127.0.0.1:${await listen(moved)}`;
+    });
+    afterAll(async () => {
+      moved.closeAllConnections();
+      await new Promise((resolve) => moved.close(resolve));
+    });
+    beforeEach(() => {
+      views.resetMovedDashboardPagesForTests();
+      movedCalls = [];
+      redirectStatus = 308;
+      redirectTo = (url) => `${movedUrl}${url}`;
+      listed = () => ({ owned: [{ id: SIBLING, link: `${movedUrl}/d/${SIBLING}` }], shared: [] });
+      // The proxy keeps `/api` on the old name and redirects everything else.
+      handler = (_request, response, call) => {
+        if (call.url === "/api/dashboards") return sendJson(response, 200, listed());
+        response.writeHead(redirectStatus, { location: redirectTo(call.url) });
+        response.end();
+      };
+    });
+
+    it("reads the page and sends edits at the address that the gateway confirms", async () => {
+      const view = await open("ams", ID, { query: "range=7d" });
+      expect(calls.map((call) => call.url)).toEqual([`/d/${ID}/embed?range=7d`, "/api/dashboards"]);
+      expect(movedCalls.map((call) => [call.url, call.headers.authorization])).toEqual([[`/d/${ID}/embed?range=7d`, `Bearer ${BEARER}`]]);
+      expect(await (await frame(view.handle)).text()).toBe("<h1>Remote page</h1>");
+
+      const edit = await app.request(`${NS}/${view.handle}/edit`, { method: "POST", headers: opaque(), body: JSON.stringify({ token: TOKEN }) });
+      expect(edit.status).toBe(200);
+      expect(movedCalls.at(-1)).toMatchObject({ method: "POST", url: `/d/${ID}/edit` });
+      expect(movedCalls.at(-1)?.headers.authorization).toBeUndefined();
+    });
+
+    it("skips the redirect for the next page and confirms again after a relink", async () => {
+      await open();
+      calls = [];
+      await open();
+      expect(calls).toEqual([]);
+      state.getRemoteGatewayStore().save({ name: "ams", url: remoteUrl, token: OTHER_BEARER });
+      await open();
+      expect(calls.map((call) => call.url)).toEqual([`/d/${ID}/embed`, "/api/dashboards"]);
+    });
+
+    it.each<[string, () => void]>([
+      ["the gateway names another address", () => { listed = () => ({ owned: [{ id: SIBLING, link: `${remoteUrl}/d/${SIBLING}` }], shared: [] }); }],
+      ["the gateway names no address", () => { listed = () => ({ owned: [], shared: [] }); }],
+      ["the redirect is temporary", () => { redirectStatus = 302; }],
+      ["the redirect names another page", () => { redirectTo = () => `${movedUrl}/d/${SIBLING}/embed`; }],
+      ["the redirect holds credentials", () => { redirectTo = (url) => `http://user:pass@${new URL(movedUrl).host}${url}`; }],
+    ])("never sends the bearer when %s", async (_case, arrange) => {
+      arrange();
+      await expectError(502, "invalid_remote_response");
+      expect(movedCalls).toEqual([]);
+    });
   });
 
   it("returns a bounded 403 and never remote HTML", async () => {

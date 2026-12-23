@@ -28,6 +28,8 @@ export function SurfaceLinksSection(props: {
 }) {
   const gateway = props.gateway;
   const { rows: links, removeError, pending, locked, unavailable, unknown, loading, retry, remove } = createOwnerRows<SurfaceLink>({
+    gateway,
+    name: "surface-links",
     ownerId: props.ownerId,
     uncertainRemove: gateway !== undefined,
     list: () => fetchSurfaceLinks(gateway),

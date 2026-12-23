@@ -1,4 +1,7 @@
+import { gatewayKey, type GatewayName } from "../api/gateway";
+import { peekCached, putCached } from "../api/cache";
 import { batch, createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { keepEqual } from "../lib/cached-read";
 
 /**
  * What the sections of one Pairings list (one gateway) share. Each section reports into it, and the page reads one
@@ -43,6 +46,9 @@ export type PairingGroup = ReturnType<typeof createPairingGroup>;
  * `PairingGroup`, a removal anywhere in the group locks every control, and a failed list read goes to the group.
  */
 export function createOwnerRows<Row>(options: {
+  gateway: GatewayName;
+  /** Names the list in the cache of last known answers. */
+  name: string;
   ownerId: Accessor<string | undefined>;
   /** A remote gateway can commit a remove before its answer fails, so only then the outcome is uncertain. */
   uncertainRemove: boolean;
@@ -73,6 +79,9 @@ export function createOwnerRows<Row>(options: {
     report?.setRemoving(key !== undefined);
   });
   let requestId = 0;
+  // Whether the rows on screen are an answer, from this visit or from the last one of the same owner.
+  let known = false;
+  const cacheKey = (visit: Visit) => gatewayKey(options.gateway, options.name, visit.userId);
   // Each owner change starts a new visit object. An answer compares it by reference, so a held request of an
   // earlier visit changes nothing, also when the same owner comes back.
   type Visit = { userId: string };
@@ -85,20 +94,28 @@ export function createOwnerRows<Row>(options: {
     const currentRequest = ++requestId;
     setLoading(true);
     setLoadError(undefined);
-    options.onRows?.(undefined);
+    if (!known) options.onRows?.(undefined);
     try {
       const next = await options.list();
       if (!current(visit) || currentRequest !== requestId) return false;
-      setRows(next);
+      known = true;
+      putCached(cacheKey(visit), next);
+      setRows((previous) => keepEqual(previous, next));
       options.onRows?.(next.length);
       setUnavailable(false);
       options.onAvailable(true);
       return true;
     } catch (cause) {
       if (current(visit) && currentRequest === requestId) {
-        setRows([]);
+        const unavailable = options.isUnavailable(cause) && !unknown();
+        // A failed refresh keeps the last rows. After an uncertain remove they can be wrong.
+        if (unavailable || unknown()) known = false;
+        if (!known) {
+          setRows([]);
+          options.onRows?.(undefined);
+        }
         // After a failed remote remove, an "unavailable" answer must not hide the error and Retry.
-        if (options.isUnavailable(cause) && !unknown()) {
+        if (unavailable) {
           setUnavailable(true);
           options.onAvailable(false);
         } else {
@@ -118,8 +135,10 @@ export function createOwnerRows<Row>(options: {
     if (userId === activeVisit?.userId) return;
     const visit: Visit | undefined = userId ? { userId } : undefined;
     activeVisit = visit;
-    setRows([]);
-    options.onRows?.(undefined);
+    const last = visit && peekCached<Row[]>(cacheKey(visit));
+    known = last !== undefined;
+    setRows(last ?? []);
+    options.onRows?.(last?.length);
     setLoadError(undefined);
     setRemoveError(undefined);
     setRemoval();
@@ -169,7 +188,7 @@ export function createOwnerRows<Row>(options: {
 
   // After an uncertain remove the section says so itself, so the group hears only of a read that failed on its own.
   const loadFailed = () => loadError() !== undefined && !unknown();
-  createEffect(() => report?.setReading(loading() && rows().length === 0));
+  createEffect(() => report?.setReading(loading() && !known));
   createEffect(() => report?.setLoadFailure(options.reportLoadFailure !== false && loadFailed() ? () => void retry() : undefined));
 
   return { rows, loading, removeError, pending, locked, unavailable, unknown, retry, remove };

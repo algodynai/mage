@@ -232,7 +232,7 @@ describe("Archived rooms section", () => {
     fireEvent.click((await rowOf(page, "Vineyard")).getByRole("button", { name: "Restore" }));
     await waitFor(() => expect(page.queryByText("Vineyard")).toBeNull());
     expect(calls).toEqual(["DELETE /api/relay/gateways/Studio/api/rooms/vineyard/archive"]);
-    expect(refreshRoomsMock).toHaveBeenCalled();
+    await waitFor(() => expect(refreshRoomsMock).toHaveBeenCalled());
     expect(showToastMock).toHaveBeenCalledWith("Room restored", "success");
     expect(page.getByText("Orchard")).toBeTruthy();
   });

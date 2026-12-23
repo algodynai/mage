@@ -1,14 +1,15 @@
 import { Icon } from "../../components/ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
 import { For, Match, Show, Switch, createComputed, createMemo, createResource, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
-import type { ReleaseCatalogRow, ReleaseCatalogView } from "@mage/shared";
+import type { ReleaseCatalogRow } from "@mage/shared";
 import { changeReleaseCatalog, fetchCatalogRuntime, fetchReleaseCatalog, lostCatalogResponse, releaseCatalogChanged, saveCatalogRuntimePath } from "../../api/release-catalog";
-import { gatewayKey, type GatewayName } from "../../api/gateway";
+import type { GatewayName } from "../../api/gateway";
 import { clearUnknownExtensionUpdate, enqueueExtensionUpdate, extensionUpdateRow, formatWaitingMessage } from "../../lib/extension-updates";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { TextField } from "../../components/ui/Field";
-import { createResourceKey } from "../../lib/resource-key";
+import { createCachedRead } from "../../lib/cached-read";
+import { releaseCatalogQuery } from "../../lib/page-reads";
 
 import { ListGroupLabel, ListRow, ListRows } from "../../components/settings";
 import { ActionMenu, type ActionMenuItem } from "../../components/ui/ActionMenu";
@@ -114,16 +115,10 @@ export function ReleaseCatalog(props: {
   frame?: (actions: JSX.Element, content: JSX.Element) => JSX.Element;
 }) {
   const phone = useIsPhone();
-  const [catalog, { refetch, mutate }] = createResource(
-    createResourceKey(() => props.ready ? { gateway: props.gateway } : null),
-    async ({ gateway }, info): Promise<{ key: string; data: ReleaseCatalogView | undefined }> => ({ key: gatewayKey(gateway), data: await fetchReleaseCatalog(gateway, info.refetching === "refresh") }),
-  );
-  const data = createMemo(() => {
-    // Reading latest before the first result would suspend the frame and hide its skeleton.
-    if (!props.ready || catalog.state === "unresolved" || catalog.state === "pending" || catalog.error) return undefined;
-    const snapshot = catalog.latest;
-    return snapshot?.key === gatewayKey(props.gateway) ? snapshot.data : undefined;
-  });
+  const catalog = createCachedRead(() => props.ready && releaseCatalogQuery(props.gateway));
+  const { data, refetch, mutate } = catalog;
+  /** Makes the gateway read its catalog source again. */
+  const readAgain = () => fetchReleaseCatalog(props.gateway, true);
   const [search, setSearch] = createSignal("");
   const [category, setCategory] = createSignal<string>();
   const [selected, setSelected] = createSignal<string>();
@@ -179,7 +174,7 @@ export function ReleaseCatalog(props: {
         if (!fresh) throw new Error("Could not read the current catalog.");
         setUnknownRows((all) => ({ ...all, [item.id]: false }));
         clearUnknownExtensionUpdate(gateway, item.id);
-        mutate({ key: gatewayKey(gateway), data: fresh });
+        mutate(() => fresh);
         emitCatalogChanged(gateway);
         props.onChange?.();
         return;
@@ -194,7 +189,7 @@ export function ReleaseCatalog(props: {
           ...entry,
           iconDataUri: entry.iconDataUri ?? (old.iconUrl === entry.iconUrl ? old.iconDataUri : undefined),
         } : old);
-        mutate({ key: gatewayKey(gateway), data: { ...previous, entries } });
+        mutate(() => ({ ...previous, entries }));
       }
       props.onChange?.();
       await refetch();
@@ -307,7 +302,8 @@ export function ReleaseCatalog(props: {
   const available = createMemo(() => entries().filter((entry) => !isInstalled(entry)));
   const updates = () => installed().filter((entry) => entry.state === "update").length;
   const staleNotice = () => {
-    if (catalog.error instanceof Error) return catalog.error.message;
+    const cause = catalog.error();
+    if (cause instanceof Error) return cause.message;
     const fetchedAt = data()?.fetchedAt;
     if (!fetchedAt) return "Couldn’t reach the catalog.";
     const date = new Date(fetchedAt);
@@ -316,14 +312,14 @@ export function ReleaseCatalog(props: {
     });
     return `Couldn’t reach the catalog. Showing the copy from ${shown}.`;
   };
-  const refresh = <Show when={props.canWrite && data()}><Button size="md" icon="rotate-cw" disabled={catalog.loading}
-    onClick={() => void refetch("refresh")}>Refresh</Button></Show>;
+  const refresh = <Show when={props.canWrite && data()}><Button size="md" icon="rotate-cw" disabled={catalog.loading()}
+    onClick={() => void refetch(readAgain)}>Refresh</Button></Show>;
   const body = <Show when={props.ready}>
     <section aria-label="Catalog" class="release-catalog">
-      <Show when={catalog.error || data()?.stale}>
-        <Notice busy={catalog.loading} onAction={() => void refetch(props.canWrite ? "refresh" : true)}>{staleNotice()}</Notice>
+      <Show when={catalog.error() || data()?.stale}>
+        <Notice busy={catalog.loading()} onAction={() => void refetch(props.canWrite ? readAgain : undefined)}>{staleNotice()}</Notice>
       </Show>
-      <Show when={!data() && catalog.loading && !catalog.error}><Skeleton rows={5} label="Loading extensions" /></Show>
+      <Show when={!data() && catalog.loading() && !catalog.error()}><Skeleton rows={5} label="Loading extensions" /></Show>
       <Show when={data()}>
         <div class="release-catalog-toolbar">
           <SearchField label="Search extensions" value={search()} onInput={setSearch} />

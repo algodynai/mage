@@ -4,10 +4,12 @@ import { Notice } from "../components/ui/Notice";
 import { Skeleton } from "../components/ui/Skeleton";
 import { StatusWord } from "../components/ui/StatusWord";
 import { configuredPlatformName } from "../lib/capabilities";
-import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { For, Match, Show, Switch, createSignal, onCleanup } from "solid-js";
 import type { GatewayName } from "../api/gateway";
 import { fetchRuntimeStatuses, type RuntimeStatus } from "../api/runtime-status";
 import { Button } from "../components/ui/Button";
+import { createCachedRead } from "../lib/cached-read";
+import { runtimesQuery } from "../lib/page-reads";
 import { adminHref } from "../lib/settings-nav";
 import "./LocalClis.css";
 
@@ -83,36 +85,23 @@ export function LocalClis(props: { scope?: "config" | "admin"; gateway?: Gateway
   const gateway = () => props.gateway;
   const title = () => admin() ? "Server CLIs" : "Local CLIs";
   const where = () => admin() ? "the gateway's server" : "this computer";
-  const [rows, setRows] = createSignal<RuntimeStatus[] | null>();
-  const [loading, setLoading] = createSignal(true);
-
-  async function load(refresh = false) {
-    setLoading(true);
-    try {
-      setRows(await fetchRuntimeStatuses(refresh, gateway()));
-    } catch {
-      setRows(null);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  createEffect(on(gateway, () => void load()));
+  const statuses = createCachedRead(() => runtimesQuery(gateway()));
+  const { data: rows, loading } = statuses;
 
   return (
     <SettingsPage surface title={title()}
       lead={`Coding tools on ${where()} that your agents can run on. ${configuredPlatformName()} checks them but never signs in for you.`}
-      actions={<Show when={loading() || rows()?.length}>
-        <Button size="md" icon="rotate-cw" disabled={loading()} loading={loading()} loadingLabel="Checking…" onClick={() => void load(true)}>
+      actions={<Show when={loading() || (rows()?.length && !statuses.error())}>
+        <Button size="md" icon="rotate-cw" disabled={loading()} loading={loading()} loadingLabel="Checking…" onClick={() => void statuses.refetch(() => fetchRuntimeStatuses(true, gateway()))}>
           Check again
         </Button>
       </Show>}>
+      <Show when={statuses.error() && (rows() || !loading())}>
+        <Notice onAction={() => void statuses.refetch()}>Couldn’t check the CLIs on {where()}.</Notice>
+      </Show>
       <Switch>
         <Match when={loading() && !rows()}>
           <Skeleton rows={4} label={`Checking ${title()}`} />
-        </Match>
-        <Match when={rows() === null}>
-          <Notice onAction={() => void load()}>Couldn’t check the CLIs on {where()}.</Notice>
         </Match>
         <Match when={rows()?.length === 0}>
           <EmptyState title="No CLI runtimes" icon="terminal" action={{ label: "Open Extensions", icon: "blocks", href: admin() ? adminHref("extensions", gateway()) : "/settings/extensions" }}>
@@ -120,9 +109,9 @@ export function LocalClis(props: { scope?: "config" | "admin"; gateway?: Gateway
           </EmptyState>
         </Match>
         <Match when={rows()}>
-          {(statuses) => (
+          {(runtimes) => (
             <ListRows busy={loading()}>
-              <For each={statuses()}>{(runtime) => <RuntimeRow runtime={runtime} where={where()} />}</For>
+              <For each={runtimes()}>{(runtime) => <RuntimeRow runtime={runtime} where={where()} />}</For>
             </ListRows>
           )}
         </Match>

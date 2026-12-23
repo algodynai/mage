@@ -8,7 +8,7 @@ import { apiFetch } from "../../api/core";
 import { resetExtensionUpdatesForTests } from "../../lib/extension-updates";
 import type { ReleaseCatalogRow } from "@mage/shared";
 
-vi.mock("../../api/core", () => ({ apiFetch: vi.fn() }));
+vi.mock("../../api/core", () => ({ API_BASE: "/api", apiFetch: vi.fn() }));
 const request = vi.mocked(apiFetch);
 const path = "/api/relay/gateways/east/api/admin/extension-catalog";
 const available: ReleaseCatalogRow = { id: "sample", name: "Sample", description: "Sample details", tagline: "Read records", category: "data", version: "1.0.0", usedByAgents: 2, state: "available" };

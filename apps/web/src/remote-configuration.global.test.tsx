@@ -205,12 +205,12 @@ describe("global extension administration", () => {
     await vi.waitFor(() => expect(text()).toContain("The remote gateway is offline."));
     await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
     // Every switch stays off while the read of the same gateway is pending.
-    expect(featured("Ext notion")?.disabled).toBe(true);
+    expect(featured("Ext notion")?.getAttribute("aria-disabled")).toBe("true");
     featured("Ext notion")!.click();
     await tick();
     expect(puts).toHaveLength(1);
     releaseRead!();
-    await vi.waitFor(() => expect(featured("Ext notion")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(featured("Ext notion")?.hasAttribute("aria-disabled")).toBe(false));
     // The fresh snapshot holds the first change, so the second write keeps it.
     expect(featured("Ext exa")?.getAttribute("aria-checked")).toBe("true");
     featured("Ext notion")!.click();

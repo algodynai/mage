@@ -22,7 +22,7 @@ export type ModelQuota = { generatedAt: number; pollingEnabled: boolean; display
 export type ModelQuotaSettings = { pollingEnabled: boolean; display: QuotaDisplay };
 
 /** The caller may not read host quota; callers should drop any earlier reading. */
-export class QuotaForbiddenError extends Error {}
+export class QuotaForbiddenError extends Error { readonly status = 403; }
 
 export async function fetchModelQuota(signal?: AbortSignal): Promise<ModelQuota> {
   const res = await fetch(`${API_BASE}/admin/model-quota`, { signal });

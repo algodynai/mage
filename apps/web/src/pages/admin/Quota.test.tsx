@@ -142,7 +142,7 @@ describe("Quota", () => {
     retry.click(); await flush(); expect(m.fetchModelQuota).toHaveBeenCalledTimes(3); expect(container.querySelector('[role="alert"]')).toBeNull();
     dispose(); await vi.advanceTimersByTimeAsync(40000); expect(m.fetchModelQuota).toHaveBeenCalledTimes(3);
   });
-  it("recovers from a hung refresh, ignores its late response and cleans up a pending request", async () => {
+  it("recovers from a hung refresh, ignores its late response and ends a pending request at its deadline", async () => {
     vi.useFakeTimers();
     const initial = { generatedAt: 1800000000, pollingEnabled: true, logins: [{ provider: "anthropic", accountRef: "last-good", source: "headers", updatedAt: 1800000000, stale: false, error: null, fiveHour: null, weekly: null, weeklyPace: null, fiveHourState: "unknown" }] };
     m.fetchModelQuota.mockResolvedValueOnce(initial);
@@ -160,7 +160,11 @@ describe("Quota", () => {
     m.fetchModelQuota.mockReturnValueOnce(new Promise(() => {}));
     await vi.advanceTimersByTimeAsync(20000);
     const pendingSignal = m.fetchModelQuota.mock.calls[3][0] as AbortSignal;
-    dispose(); expect(pendingSignal.aborted).toBe(true); expect(vi.getTimerCount()).toBe(0);
+    dispose();
+    // The read is shared with the next visit, so it outlives the page until its deadline. The polls stop.
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(pendingSignal.aborted).toBe(true); expect(vi.getTimerCount()).toBe(0);
+    expect(m.fetchModelQuota).toHaveBeenCalledTimes(4);
   });
   it("denies admins, members and anonymous users without reading quota", async () => {
     for (const role of ["admin", "member", undefined]) {

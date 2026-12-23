@@ -296,14 +296,15 @@ it("shows its own skeleton inside the app's Suspense while the users load", asyn
   expect(root.textContent).not.toContain("App loading");
 });
 
-it("disables each control in the row while an approval runs, and enables them after", async () => {
+it("shows an approval at once with the row locked, and follows the directory after it", async () => {
   const deferred = Promise.withResolvers<void>();
   fetchUsers.mockResolvedValue(people);
   updateUser.mockReturnValue(deferred.promise);
   const root = await mount();
-  const row = () => within(getByRole(root, "region", { name: "Waiting for approval" })).getAllByRole("listitem")[1]!;
+  const row = () => within(root).getAllByRole("listitem").find((item) => item.textContent?.includes("Camille Petit"))!;
   fireEvent.click(within(row()).getByRole("button", { name: "Approve" }));
-  expect(within(row()).getByRole("button", { name: "Approve" }).hasAttribute("disabled")).toBe(true);
+  expect(getByRole(root, "region", { name: "Approved" }).contains(row())).toBe(true);
+  expect(within(row()).queryByRole("button", { name: "Approve" })).toBeNull();
   expect(within(row()).getByRole("button", { name: "Role of Camille Petit" }).hasAttribute("disabled")).toBe(true);
   expect(within(row()).getByRole("button", { name: "Actions for Camille Petit" }).hasAttribute("disabled")).toBe(true);
   deferred.resolve();
@@ -400,4 +401,24 @@ it("shows user photos with initials when photos are missing or fail", async () =
   photo!.dispatchEvent(new Event("error"));
   await vi.waitFor(() => expect(within(rows[0]!).getByText("AL")).toBeTruthy());
   expect(root.querySelector("img")).toBeNull();
+});
+
+it("rolls a role back when the save fails, and keeps the rows and the focus during the refresh", async () => {
+  const save = Promise.withResolvers<void>();
+  fetchUsers.mockImplementation(async () => structuredClone(people));
+  updateUser.mockReturnValueOnce(save.promise);
+  const root = await mount();
+  const role = () => getByRole(root, "button", { name: "Role of Léo R." });
+  const other = getByRole(root, "button", { name: "Role of Marc B." });
+  other.focus();
+  fireEvent.click(role());
+  fireEvent.click(getByRole(document.body, "option", { name: /^Admin/ }));
+  expect(role().textContent).toContain("Admin");
+  save.reject(new Error("offline"));
+  await vi.waitFor(() => expect(getByRole(root, "alert").textContent).toContain("Couldn’t change Léo R.’s role."));
+  expect(role().textContent).toContain("User");
+  updateUser.mockResolvedValueOnce(undefined);
+  fireEvent.click(within(root).getAllByRole("button", { name: "Approve" })[0]!);
+  await vi.waitFor(() => expect(fetchUsers).toHaveBeenCalledTimes(2));
+  expect(getByRole(root, "button", { name: "Role of Marc B." })).toBe(other);
 });

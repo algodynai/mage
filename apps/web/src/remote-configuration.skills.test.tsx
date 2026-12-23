@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { clearCached } from "./api/cache";
 import { queryByRole } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { within } from "@testing-library/dom";
@@ -696,7 +697,7 @@ describe("skill administration of a chosen gateway", () => {
     await vi.waitFor(() => expect(within(container).getByRole("switch", { name: "Mark Agent Tool as system" })).toBeTruthy());
     within(container).getByRole("switch", { name: "Mark Agent Tool as system" }).click();
     await vi.waitFor(() => expect(writes().find((request) => request.url === `${east}/api/skill-ids/${wire(id)}/system`)?.body).toEqual({ system: true }));
-    await vi.waitFor(() => expect((within(container).getByRole("switch", { name: "Mark Agent Tool as system" }) as HTMLButtonElement).disabled).toBe(false));
+    await vi.waitFor(() => expect(within(container).getByRole("switch", { name: "Mark Agent Tool as system" }).hasAttribute("aria-disabled")).toBe(false));
     labelled("Make Agent Tool a default skill")!.click();
     await vi.waitFor(() => expect(log()).toContain(`GET ${east}/api/skill-ids/${wire(id)}/default`));
     await vi.waitFor(() => expect(document.body.textContent).toContain("Make Agent Tool a default skill?"));
@@ -1098,7 +1099,7 @@ describe("nested skill IDs through the alias", () => {
     expect(link("East Nested")?.getAttribute("href")).toBe(`/skills/${encodedNested}?gateway=east`);
     labelled("Mark East Nested as system")!.click();
     await vi.waitFor(() => expect(writes().find((request) => request.url === `${east}/api/skill-ids/${wire(nestedId)}/system`)?.body).toEqual({ system: true }));
-    await vi.waitFor(() => expect((labelled("Mark East Nested as system") as HTMLInputElement).disabled).toBe(false));
+    await vi.waitFor(() => expect(labelled("Mark East Nested as system")!.hasAttribute("aria-disabled")).toBe(false));
     labelled("Make East Nested a default skill")!.click();
     await vi.waitFor(() => expect(log()).toContain(`GET ${east}/api/skill-ids/${wire(nestedId)}/default`));
     await tick();

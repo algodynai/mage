@@ -1,7 +1,9 @@
 import { Show, createResource, createSignal, onCleanup, type Accessor } from "solid-js";
-import { checkSkillDefault, deleteSkill, fetchAdminSkills, fetchSkillRecipients, makeSkillDefault, setSkillAdminDisabled, setSkillSystem, transferSkillOwner, type SkillRow } from "../../api/skills";
+import { checkSkillDefault, deleteSkill, fetchSkillRecipients, makeSkillDefault, setSkillAdminDisabled, setSkillSystem, transferSkillOwner, type SkillRow } from "../../api/skills";
 import type { GatewayName } from "../../api/gateway";
+import { createCachedRead, settled } from "../../lib/cached-read";
 import { missingGatewayText, useGatewayChoice } from "../../lib/gateway-choice";
+import { adminSkillsQuery } from "../../lib/page-reads";
 import { PageVisit } from "../../lib/page-visit";
 import { isSingleUser, useRequester, type Requester } from "../../lib/requester";
 import { capabilities } from "../../lib/capabilities";
@@ -49,54 +51,60 @@ function AdminSkillsView(props: { gateway?: GatewayName; requester: Accessor<Req
     : !requester().multiUser || requester().isSuperadmin;
   let disposed = false;
   onCleanup(() => { disposed = true; });
-  const [skills, { refetch }] = createResource(permitted, () => fetchAdminSkills(gateway));
+  const skills = createCachedRead(() => permitted() && adminSkillsQuery(gateway));
   const [recipients] = createResource(() => permitted() && multiUser(), () => fetchSkillRecipients(gateway).catch(() => ({ users: [] })));
-  // Read `latest` only once the first answer is in, so the pending read does not hold the route Suspense
-  // and hide the page header instead of showing the skeleton.
-  const loadingFirst = () => skills.state === "pending";
-  const data = () => skills.error || loadingFirst() || skills.state === "unresolved" ? undefined : skills.latest;
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   // After an uncertain write the remote may hold the change although the answer failed. Every control stays off until a
   // read of the same gateway works.
   const [unknown, setUnknown] = createSignal(false);
+  const data = () => unknown() ? undefined : skills.data();
   const locked = () => busy() || unknown();
   const settle = async () => {
-    try { await refetch(); } catch { /* The error state of the resource tells the result. */ }
-    if (!disposed) setUnknown(Boolean(skills.error));
+    await skills.refetch();
+    if (!disposed) setUnknown(Boolean(skills.error()));
   };
   const [deleting, setDeleting] = createSignal<SkillRow>();
   const [transferring, setTransferring] = createSignal<{ id: string; name: string; ownerId: string }>();
   const [newOwner, setNewOwner] = createSignal("");
   const [makingDefault, setMakingDefault] = createSignal<SkillRow>();
   const [defaultCheck] = createResource(() => makingDefault()?.id, (id) => checkSkillDefault(id, gateway).catch(() => ({ outsidePaths: [] })));
-  const paths = () => defaultCheck.loading ? [] : defaultCheck()?.outsidePaths ?? [];
+  const paths = () => settled(defaultCheck)?.outsidePaths ?? [];
   const [agentTab, setAgentTab] = createSignal<string>();
-  const userName = (id: string) => recipients.latest?.users?.find((user) => user.id === id)?.name ?? "Unknown user";
-  const run = async (operation: () => Promise<void>) => {
-    if (unknown()) return;
+  const userName = (id: string) => settled(recipients)?.users?.find((user) => user.id === id)?.name ?? "Unknown user";
+  type Data = NonNullable<ReturnType<typeof skills.data>>;
+  const run = async (operation: () => Promise<void>, preview?: (data: Data) => Data) => {
+    if (busy() || unknown()) return;
     setBusy(true); setError("");
     let failed = false;
-    try { await operation(); if (!disposed) await refetch(); }
-    catch (cause) { failed = true; if (!disposed) setError(cause instanceof Error ? cause.message : "Unable to update skill."); }
+    const before = skills.data();
+    if (preview) skills.mutate((data) => data && preview(data));
+    try { await operation(); if (!disposed) await skills.refetch(); }
+    catch (cause) { failed = true; if (preview) skills.mutate(() => before); if (!disposed) setError(cause instanceof Error ? cause.message : "Unable to update skill."); }
     // The remote can commit a write before its answer fails. Read the same gateway before another write.
     if (failed && !disposed) await settle();
     if (!disposed) setBusy(false);
   };
+  const setDisabled = (id: string, disabledByAdmin: boolean) => void run(
+    async () => { await setSkillAdminDisabled(id, disabledByAdmin, gateway); },
+    (data) => ({ ...data, skills: data.skills.map((row) => row.id === id ? { ...row, disabledByAdmin } : row) }));
+  const setSystem = (id: string, system: boolean) => void run(
+    async () => { await setSkillSystem(id, system, gateway); },
+    (data) => ({ ...data, agent: data.agent.map((row) => row.id === id ? { ...row, system } : row) }));
   const retry = async () => { setBusy(true); await settle(); if (!disposed) setBusy(false); };
   return <>
     <Show when={permitted()} fallback={<Notice>Superadmin access required.</Notice>}>
-      <Show when={loadingFirst()}><Skeleton rows={3} label="Loading skills" /></Show>
-      <Show when={skills.error || error() || unknown()}><Notice busy={busy()} onAction={() => void retry()}>{error() || `Couldn’t load the skills on ${props.place}.`}</Notice></Show>
+      <Show when={skills.loading() && !skills.data() && !skills.error()}><Skeleton rows={3} label="Loading skills" /></Show>
+      <Show when={skills.error() || error() || unknown()}><Notice busy={busy()} onAction={() => void retry()}>{error() || `Couldn’t load the skills on ${props.place}.`}</Notice></Show>
       <Show when={data()}>{(result) => <div class="admin-skills" classList={{ "admin-skills--multi": multiUser() }}>
         <SkillAdminSections variant={variant()} multiUser={multiUser()} gateway={gateway} data={result()} locked={locked()} userName={userName}
           selectedAgent={agentTab()} onSelectAgent={setAgentTab}
-          onRestore={(row) => void run(async () => { await setSkillAdminDisabled(row.id, false, gateway); })}
-          onDisable={(row) => void run(async () => { await setSkillAdminDisabled(row.id, true, gateway); })}
+          onRestore={(row) => setDisabled(row.id, false)}
+          onDisable={(row) => setDisabled(row.id, true)}
           onTransfer={multiUser() ? (row) => { setError(""); setNewOwner(""); setTransferring(row); } : undefined}
           onDelete={(row) => setDeleting(row)}
           onMakeDefault={(row) => { setError(""); setMakingDefault(row); }}
-          onSystem={multiUser() ? (row, next) => void run(async () => { await setSkillSystem(row.id, next, gateway); }) : undefined} />
+          onSystem={multiUser() ? (row, next) => setSystem(row.id, next) : undefined} />
       </div>}</Show>
       <Show when={transferring()}>{(row) => <ConfirmDialog sheet closeButton title={`Transfer ${row().name}`}
         description={`Give ${row().name} to another user. The new owner can edit, share and delete it. The current owner loses access unless it is shared with them.`}
@@ -105,7 +113,7 @@ function AdminSkillsView(props: { gateway?: GatewayName; requester: Accessor<Req
         onConfirm={async () => { if (!newOwner()) { setError("Choose a new owner."); return; } await run(async () => { await transferSkillOwner(row().id, newOwner(), gateway); setTransferring(undefined); }); }}>
         <div class="admin-skills-owner-field"><span class="admin-skills-owner-label">New owner</span>
           <UserPicker inlineList class="admin-skills-transfer-picker" value={newOwner()} onChange={setNewOwner}
-            users={(recipients.latest?.users ?? []).filter((user) => user.id !== row().ownerId).map((user) => ({ id: user.id, label: user.name, detail: user.email, name: user.name, image: user.image }))} />
+            users={(settled(recipients)?.users ?? []).filter((user) => user.id !== row().ownerId).map((user) => ({ id: user.id, label: user.name, detail: user.email, name: user.name, image: user.image }))} />
         </div>
       </ConfirmDialog>}</Show>
       <Show when={makingDefault()}>{(row) => <MakeDefaultDialog variant={variant()} name={row().name} agentName={row().agentName ?? row().agentId ?? ""}

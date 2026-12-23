@@ -149,6 +149,13 @@ describe("UI listener", () => {
     expect(await response.text()).toBe("console.log('app')");
   });
 
+  it("lets the browser keep a font, which has no hash and no validator, and revalidates the app shell", async () => {
+    await fs.mkdir(path.join(webDist, "fonts"));
+    await fs.writeFile(path.join(webDist, "fonts", "code.woff2"), "font");
+    expect((await get("/fonts/code.woff2")).headers.get("cache-control")).toBe("public, max-age=604800");
+    expect((await get("/")).headers.get("cache-control")).toBe("no-cache");
+  });
+
   it("returns 404 for a missing asset and not the app shell", async () => {
     const response = await get("/assets/missing-abc.js");
     expect(response.status).toBe(404);

@@ -201,13 +201,16 @@ async function serveStatic(request: IncomingMessage, response: ServerResponse, r
   if (!file && request.method === "GET" && ownsPageFallback(pathname)) file = await resolveFile(root, "/index.html");
   if (!file) return notFound(response);
 
-  const hashed = file.startsWith(`${root}${path.sep}assets${path.sep}`);
+  const inFolder = (name: string) => file.startsWith(`${root}${path.sep}${name}${path.sep}`);
+  // Fonts have no hash in their name and no ETag, so `no-cache` would download them again on each load.
+  const cacheControl = inFolder("assets") ? "public, max-age=31536000, immutable"
+    : inFolder("fonts") ? "public, max-age=604800" : "no-cache";
   const stat = await fs.promises.stat(file);
   response.writeHead(200, {
     ...(file === path.join(root, "index.html") ? webUiHeaders : {}),
     "Content-Type": getMimeType(file) ?? "application/octet-stream",
     "Content-Length": stat.size,
-    "Cache-Control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
+    "Cache-Control": cacheControl,
     "X-Content-Type-Options": "nosniff",
   });
   if (request.method === "HEAD") return void response.end();

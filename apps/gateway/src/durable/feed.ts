@@ -320,6 +320,17 @@ export class DurableFeed {
     return { runId: live.runId, items, live };
   }
 
+  /** The settled trace of the entries from `first`, up to `through` or the newest entry. */
+  async traceBetween(conversation: Conversation, first: EntryId, through?: EntryId) {
+    const observed = await this.observe(conversation);
+    const end = through ?? observed.through;
+    if (end === null) return { items: [], live: null };
+    const entries = await this.runEntries(conversation, first, end);
+    const { project } = await this.projectionRules(conversation, observed.selected);
+    const records = project(entries, undefined, { heldRuntimeActivity: true });
+    return { items: projectRunRounds(records, true), live: null };
+  }
+
   async answerPlan(conversation: Conversation, answerId: EntryId) {
     const projection = await this.answerProjection(conversation, answerId);
     const answer = projection && feedItems(projection.records).find((item) => item.id === projection.id);

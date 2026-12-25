@@ -806,6 +806,19 @@ Native actions scope runs to the calling owner and agent. HTTP routes and WebSoc
 
 Durable Web chat joins native start and resume calls to the current run by `toolCallId`. Each attempt stores up to 20 readable progress updates from raw CLI or Pi SDK events and publishes changes through `subagent_changed`. The current attempt owns the run's conversation and identifies its async report in the feed. Runtime-written log events include timestamps, and Pi SDK tool execution appears as readable calls and outputs in the side-panel log.
 
+### Asking other agents
+
+In Durable chats, the `ask_agent` tool lets an agent ask another agent and wait for the answer. The actions are `start`, `resume`, `status`, `stop`, and `list`. The tool only waits. It has no async report. Durable mode (Natural conversations) off means no tool.
+
+- Each pair of agents has 3 hops per conversation, counted in both directions. After that, `start` and `resume` return an error. The error tells the caller to answer with what it has.
+- A CLI runtime caller waits at most 45 s (`MAGE_ASK_AGENT_WAIT_MS`). Then the result says the run is still working. Call `status` with `wait: true` to wait again.
+- The asked agent runs in an isolated conversation for the same user. It gets no seed, writes no digest to Main, is not a Memory source, and adds no unread.
+- The asked agent is a background principal. It has no device tools, memory tools, or async subagents.
+- The Stop button also stops all runs below the stopped turn.
+- After a restart, a live run resumes or fails as interrupted. It never stays at working.
+
+Runs are in `$MAGE_HOME/agent-runs.sqlite`, which is part of the [Durable backup](durable-operations.md#back-up-durable). See [Agent runs](api.md#agent-runs) for the API routes. The service is `apps/gateway/src/durable/agent-runs.ts`.
+
 ### Tracker orchestrator
 
 `extensions.orchestrator` polls tracker-scoped work from project `WORKFLOW.md` files and owns worker lifetime, state, logs, recovery, and protocol runners.

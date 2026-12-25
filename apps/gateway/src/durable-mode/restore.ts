@@ -6,7 +6,7 @@ import { z } from "zod";
 import { logWarn } from "../logging.js";
 import { acquireHomeLock } from "./home-lock.js";
 import {
-  attachmentPaths, backupManifest, copyAttachments, durableVersion, fileState, inventoryStores,
+  agentRunDatabase, attachmentPaths, backupManifest, copyAttachments, durableVersion, fileState, inventoryStores,
   isAttachmentPath, missing, roomDatabase, type BackupManifest,
 } from "./backup.js";
 
@@ -19,7 +19,7 @@ const journalSchema = z.object({
   suffix: z.string().regex(/^\.pre-restore-[\dTZ-]+-[A-Za-z0-9]+$/),
   targets: z.array(z.object({
     relative: z.string().refine((name) =>
-      isAttachmentPath(name) || storePath.test(name) || [roomDatabase, roomDatabase + "-wal", roomDatabase + "-shm"].includes(name)),
+      isAttachmentPath(name) || storePath.test(name) || [roomDatabase, agentRunDatabase].flatMap((db) => [db, db + "-wal", db + "-shm"]).includes(name)),
     replace: z.boolean(),
   })),
 });
@@ -105,7 +105,7 @@ async function installBackup(home: string, root: string, manifest: BackupManifes
   const stage = await fs.mkdtemp(path.join(home, ".durable-restore-"));
   let swapping = false;
   try {
-    const databases = [...manifest.agents.map(({ store }) => store), roomDatabase];
+    const databases = [...manifest.agents.map(({ store }) => store), roomDatabase, ...(manifest.agentRuns ? [manifest.agentRuns] : [])];
     for (const relative of databases) await stageDatabase(root, stage, relative);
     for (const relative of manifest.attachments) {
       if (!(await fileState(root, relative))?.isDirectory()) throw new Error(`Missing backup attachment directory: ${relative}`);
@@ -114,7 +114,8 @@ async function installBackup(home: string, root: string, manifest: BackupManifes
     const replacements = new Set([...databases, ...manifest.attachments]);
     const currentStores = (await inventoryStores(home, true)).map(({ store }) => store);
     const targets = new Set([
-      ...[...new Set([...databases, ...currentStores])].flatMap((name) => [name, name + "-wal", name + "-shm"]),
+      // Without agent runs in the backup, the current agent runs still move aside.
+      ...[...new Set([...databases, agentRunDatabase, ...currentStores])].flatMap((name) => [name, name + "-wal", name + "-shm"]),
       ...await attachmentPaths(home), ...manifest.attachments,
     ]);
     const journal: Journal = {

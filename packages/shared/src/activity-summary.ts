@@ -78,6 +78,15 @@ export function toolResultSummary(
   }
 }
 
+/** m:ss, or h:mm:ss from one hour. */
+export function formatElapsedTimer(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const rest = String(seconds % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
 export function formatStepDuration(ms: number): string {
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
   const seconds = Math.round(ms / 1000);
@@ -137,7 +146,9 @@ export function summarizeActivity<T extends ActivityCall>(sequence: readonly (T 
       children.set(parent, siblings);
       continue;
     }
-    if (previous && previousRoot && activityCallState(previous, stopped) === "failed" &&
+    // Each question to another agent keeps its own row: it shows its own run.
+    const asks = call.name === "ask_agent";
+    if (!asks && previous && previousRoot && activityCallState(previous, stopped) === "failed" &&
         call.name === previous.name && canonicalArgs(call.arguments) === canonicalArgs(previous.arguments)) {
       const attempts = retries.get(previousRoot) ?? [];
       attempts.push(call);
@@ -145,7 +156,7 @@ export function summarizeActivity<T extends ActivityCall>(sequence: readonly (T 
       retryCount++;
       if (state === "done") failed -= attempts.length;
     } else {
-      if (row && call.label && row[0].label === call.label) row.push(call);
+      if (!asks && row && call.label && row[0].name !== "ask_agent" && row[0].label === call.label) row.push(call);
       else {
         row = [call];
         rows.push(row);
@@ -154,7 +165,12 @@ export function summarizeActivity<T extends ActivityCall>(sequence: readonly (T 
     }
     previous = call;
   }
-  return { calls: calls.length, retries: retryCount, failed, steps: rows.length, rows, children, attempts: retries };
+  // The activity line counts asked agents apart from tool calls and steps.
+  const counted = (call: ActivityCall) => call.name !== "ask_agent";
+  return {
+    calls: calls.filter(counted).length, retries: retryCount, failed,
+    steps: rows.filter((row) => counted(row[0])).length, rows, children, attempts: retries,
+  };
 }
 
 type ActivityToolStep = ActivityCall & { type: "tool"; progress?: string };

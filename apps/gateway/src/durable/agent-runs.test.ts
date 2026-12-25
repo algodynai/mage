@@ -1,0 +1,211 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput } from "./agent-runs.js";
+
+const agents = vi.hoisted(() => [{ id: "pilot", name: "Pilot" }, { id: "pom", name: "Pom" }, { id: "zed", name: "Zed" }]);
+vi.mock("../config/index.js", () => ({
+  loadConfig: () => ({ agents }),
+  getAgent: (id: string) => agents.find((agent) => agent.id === id),
+}));
+vi.mock("../durable-mode/resolve.js", () => ({ durableModeFor: async () => true }));
+vi.mock("../extensions/runtime.js", () => ({ requireActorExecution: async () => {} }));
+vi.mock("../agent-management/cli-runtimes.js", () => ({ isCliRuntimeAgent: () => false, assertCliRuntimeRun: async () => {} }));
+
+type Message = Parameters<AgentRunTargetHost["runAgentMessage"]>[0];
+
+class FakeHost implements AgentRunTargetHost {
+  messages: Message[] = [];
+  stopped: string[] = [];
+  private settlers: ((outcome: AgentChildOutcome) => void)[] = [];
+  /** Set it to answer each message at once. */
+  answer?: string;
+  onMessage?: (message: Message) => void;
+
+  async runAgentMessage(message: Message) {
+    this.messages.push(message);
+    const settled = new Promise<AgentChildOutcome>((resolve) => {
+      this.settlers.push(resolve);
+      if (this.answer !== undefined) resolve({ state: "done", reply: this.answer });
+    });
+    this.onMessage?.(message);
+    return { settled, firstEntry: 1 };
+  }
+  settle(outcome: AgentChildOutcome) { this.settlers.at(-1)!(outcome); }
+  async stopAgentSession(sessionKey: string) { this.stopped.push(sessionKey); }
+  /** What the host knows about a run after a restart. */
+  outcome: AgentChildOutcome | "live" | undefined = "live";
+  async agentSessionOutcome() { return this.outcome; }
+  watchAgentSession() { return new Promise<AgentChildOutcome>(() => {}); }
+  async agentRunTrace() { return { items: [], live: null }; }
+}
+
+type Result = { runId: string; status: string; reply?: string; error?: string; hint?: string; isError?: boolean };
+
+let home: string;
+let service: AgentRunsService;
+let hosts: Record<string, FakeHost>;
+let changes: AgentRunRecord[];
+
+beforeEach(async () => {
+  home = await fs.mkdtemp(path.join(os.tmpdir(), "mage-agent-runs-"));
+  hosts = { pilot: new FakeHost(), pom: new FakeHost(), zed: new FakeHost() };
+  changes = [];
+  service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]!, onChanged: (_owner, run) => changes.push(run) });
+});
+
+afterEach(async () => {
+  service.close();
+  await fs.rm(home, { recursive: true, force: true });
+});
+
+const chat = { kind: "chat", sessionRef: "durable-main", turnKey: "turn-1", requestText: "Plan the garden" } as const;
+
+async function ask(args: unknown, extra: Partial<AskToolInput> = {}): Promise<Result> {
+  return await service.execute({ callerAgentId: "pilot", owner: "local", userName: "Ada", toolCallId: "call-1", args, caller: chat, ...extra }) as Result;
+}
+
+const start = (agent: string, extra?: Partial<AskToolInput>) => ask({ action: "start", agent, message: "Which soil?" }, extra);
+
+it("returns the reply of the asked agent and records the run as done", async () => {
+  hosts.pom!.answer = "Loam.";
+  const result = await start("pom");
+
+  expect(result).toMatchObject({ agent: "pom", status: "done", reply: "Loam." });
+  expect(await service.detailVisible("local", result.runId)).toMatchObject({
+    run: { status: "done", reply: "Loam.", hop: 1, firstEntry: 1 },
+    conversation: { originConversation: "main", request: "Plan the garden" },
+  });
+  expect(hosts.pom!.messages[0]!.text).toBe(
+    "[from Pilot (agent), for Ada, in Main]\nYour final answer goes back to Pilot. The user does not read this conversation.\n\nWhich soil?",
+  );
+  expect(changes.map((run) => run.status)).toEqual(["working", "done"]);
+});
+
+it("refuses the fourth hop between one pair in one conversation", async () => {
+  hosts.pom!.answer = "Loam.";
+  hosts.zed!.answer = "Sand.";
+  for (let hop = 0; hop < 3; hop++) await start("pom");
+
+  const fourth = await start("pom");
+
+  expect(fourth.isError).toBe(true);
+  expect(fourth.error).toMatch(/^You and Pom have used all 3 hops in this conversation\./);
+  expect(await start("zed")).toMatchObject({ status: "done", reply: "Sand." });
+});
+
+it("refuses a question to the caller and lists the agents for an unknown ID", async () => {
+  expect(await start("pilot")).toEqual({ isError: true, error: "You can't ask yourself." });
+  expect(await start("nobody")).toEqual({ isError: true, error: 'No agent "nobody". You can ask: pom, zed.' });
+});
+
+it("names the busy run on resume, then resumes in the same session", async () => {
+  const first = await start("pom", { waitLimitMs: 30 });
+  const resume = () => ask({ action: "resume", runId: first.runId, message: "And water?" });
+
+  expect(await resume()).toEqual({
+    isError: true,
+    error: `That conversation is still working (run ${first.runId}). Call status with wait true to wait for it.`,
+  });
+
+  hosts.pom!.settle({ state: "done", reply: "Loam." });
+  hosts.pom!.answer = "Daily.";
+  const second = await resume();
+
+  expect(second).toMatchObject({ status: "done", reply: "Daily." });
+  expect(hosts.pom!.messages[1]!.sessionKey).toBe(hosts.pom!.messages[0]!.sessionKey);
+  expect((await service.detailVisible("local", second.runId))!.run.resumes).toBe(first.runId);
+});
+
+it("hides a run from a different caller", async () => {
+  hosts.pom!.answer = "Loam.";
+  const { runId } = await start("pom");
+
+  for (const action of ["status", "stop"]) {
+    expect(await ask({ action, runId }, { callerAgentId: "zed" })).toEqual({ isError: true, error: "Run not found." });
+  }
+});
+
+it("returns the reply to a waiting status call", async () => {
+  const { runId } = await start("pom", { waitLimitMs: 30 });
+  const status = ask({ action: "status", runId, wait: true });
+  hosts.pom!.settle({ state: "done", reply: "Loam." });
+
+  expect(await status).toMatchObject({ runId, status: "done", reply: "Loam." });
+});
+
+it("returns a working run after the wait limit and keeps the run", async () => {
+  const result = await start("pom", { waitLimitMs: 30 });
+
+  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again." });
+  hosts.pom!.settle({ state: "done", reply: "Loam." });
+  await vi.waitFor(async () => expect(await ask({ action: "status", runId: result.runId })).toMatchObject({ status: "done", reply: "Loam." }));
+});
+
+it("stops the nested run when the caller stops the root run", async () => {
+  let nested!: Promise<Result>;
+  hosts.pom!.onMessage = (message) => {
+    nested = start("zed", { callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: message.sessionKey } });
+  };
+  const root = start("pom");
+  await vi.waitFor(() => expect(hosts.zed!.messages).toHaveLength(1));
+  const rootId = hosts.pom!.messages[0]!.requestId;
+  expect((await service.detailVisible("local", rootId))!.run.status).toBe("waiting");
+
+  expect(await ask({ action: "stop", runId: rootId })).toMatchObject({ status: "stopped" });
+
+  expect(await root).toMatchObject({ status: "stopped" });
+  expect(await nested).toMatchObject({ status: "stopped" });
+  expect((await service.detailVisible("local", (await nested).runId))!.run).toMatchObject({ parentRunId: rootId, stoppedBy: "pilot" });
+  expect(hosts.zed!.stopped).toEqual([hosts.zed!.messages[0]!.sessionKey]);
+});
+
+it("leaves the run working when the signal of the caller aborts the wait", async () => {
+  const controller = new AbortController();
+  hosts.pom!.onMessage = () => setTimeout(() => controller.abort(), 10);
+
+  const result = await start("pom", { signal: controller.signal });
+
+  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again." });
+  expect((await service.detailVisible("local", result.runId))!.run.status).toBe("working");
+  expect(hosts.pom!.stopped).toEqual([]);
+  const status = ask({ action: "status", runId: result.runId, wait: true });
+  hosts.pom!.settle({ state: "done", reply: "Loam." });
+  expect(await status).toMatchObject({ status: "done", reply: "Loam." });
+});
+
+it.each([
+  ["stores the answer that the host has", { state: "done", reply: "reconciled", answerEntry: 7 } as const,
+    { status: "done", reply: "reconciled", answerEntry: 7 }],
+  ["fails a run that the host does not know", undefined, { status: "failed", error: "Interrupted by a gateway restart" }],
+])("on reconcile after a restart %s", async (_name, outcome, expected) => {
+  const { runId } = await start("pom", { waitLimitMs: 30 });
+  hosts.pom!.outcome = outcome;
+  const restarted = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+  try {
+    await restarted.reconcile();
+
+    expect((await restarted.detailVisible("local", runId))!.run).toMatchObject(expected);
+  } finally {
+    restarted.close();
+  }
+});
+
+it("refuses an agent name with the suffix of another gateway", async () => {
+  const result = await start("pom@OtherGateway");
+
+  expect(result).toMatchObject({ isError: true, error: expect.stringContaining('No agent "pom@OtherGateway"') });
+  expect(hosts.pom!.messages).toEqual([]);
+});
+
+it("runs the local agent for the suffix of this gateway and records the suffix", async () => {
+  vi.spyOn(os, "hostname").mockReturnValue("Orchard-Mac.local");
+  hosts.pom!.answer = "Loam.";
+  const result = await start("pom@Orchard-Mac");
+
+  expect(localGatewayName()).toBe("Orchard-Mac");
+  expect(result).toMatchObject({ agent: "pom", status: "done", reply: "Loam." });
+  expect(service.runById(result.runId)).toMatchObject({ askedAgentId: "pom", askedGateway: "Orchard-Mac" });
+  vi.restoreAllMocks();
+});

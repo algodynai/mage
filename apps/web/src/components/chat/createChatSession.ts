@@ -13,7 +13,7 @@ import {
   type Accessor,
 } from "solid-js";
 import type { McpAppView, McpAppViewReference } from "@mage/shared/types";
-import type { DurableStopResult, WsDeviceApprovalRequest, WsDeviceApprovalResolved, WsSubagentChangedEvent } from "@mage/shared";
+import type { DurableStopResult, WsDeviceApprovalRequest, WsDeviceApprovalResolved, WsSubagentChangedEvent, WsAgentRunChangedEvent } from "@mage/shared";
 import type { RealtimeSubscription } from "../../api/realtime-client";
 import { isNoReply } from "@mage/shared/no-reply";
 import { getMaxContextTokens } from "@mage/shared/model-context";
@@ -114,6 +114,7 @@ type ChatSessionInput = {
   durableThreadId?: Accessor<string | undefined>;
   onDurableEvent?: (type: "active_turn" | "history_updated", sessionId?: string) => void;
   onDurableSubagentChanged?: (event: WsSubagentChangedEvent) => void;
+  onDurableAgentRunChanged?: (event: WsAgentRunChangedEvent) => void;
   onDurableError?: (error: string) => void;
   onLiveView?: (view: McpAppViewReference) => void;
 };
@@ -905,6 +906,11 @@ export function createChatSession(input: ChatSessionInput) {
         ...(durable?.startsWith("thread:") && input.onDurableSubagentChanged && {
           onSubagentChanged: (event: WsSubagentChangedEvent) => {
             if (isCurrentSubscription()) input.onDurableSubagentChanged?.(event);
+          },
+        }),
+        ...(durable?.startsWith("thread:") && input.onDurableAgentRunChanged && {
+          onAgentRunChanged: (event: WsAgentRunChangedEvent) => {
+            if (isCurrentSubscription()) input.onDurableAgentRunChanged?.(event);
           },
         }),
         onConnected: () => {

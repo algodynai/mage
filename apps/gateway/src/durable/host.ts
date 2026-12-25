@@ -50,7 +50,7 @@ import { createReplyReview, draftDigest, WITHHELD_REPLY } from "./review.js";
 import { abortWithoutFallback, durableFailureKind, fallbackOriginalInputs, getModelPolicy, originalFallbackInput, readFallbackStatus, reserveFallback, setModelPolicy, settleFallback } from "./fallback.js";
 import { durableExecutionEnv, durableReportEnv } from "./env.js";
 import { DurableSandboxPool } from "./sandbox/pool.js";
-import { activityInstructions, durableInstructions, durablePromptContributions } from "./prompt.js";
+import { activityInstructions, askAgentsBlock, durableInstructions, durablePromptContributions } from "./prompt.js";
 import { ensureWorkspaceFiles } from "../agents/workspace.js";
 import { buildRuntimeSystemPrompt } from "../sdk/system-prompt.js";
 import { turnPlanTools } from "./turn-plan.js";
@@ -74,6 +74,8 @@ import { mayDeliverToRoom, sharedParentKey, sharedPlaceEligible, type RoomDelive
 import type { RoomMembership, RoomStore } from "../rooms/store.js";
 
 import { handoffTranscript } from "./background.js";
+import type { AgentChildOutcome, AgentRunsService, AgentRunTargetHost, AskToolInput } from "./agent-runs.js";
+import { localUserName } from "../local-user/profile.js";
 
 const CHILD_DIGEST_CHARS = 500;
 const context = BACKGROUND_CONTEXT;
@@ -164,6 +166,8 @@ export type DurableHostOptions = {
   receipts?: ReceiptLedger;
   maintenance?: MaintenancePause;
   keeper?: KeeperOptions;
+  onTurnStopped?: (agentId: string, conversationId: ConversationId, turnRunId: string) => void | Promise<void>;
+  agentRuns?: AgentRunsService;
 };
 
 /** A Durable chat the old client lists after a rollback. It carries the fields of a legacy session row. */
@@ -211,7 +215,11 @@ type ChildAdmission = {
   deliveryId?: string;
   signal?: AbortSignal;
   onCommitted?: () => void | Promise<void>;
+  requestId?: string;
+  noSeed?: boolean;
 };
+
+export type AgentCallerContext = Pick<AskToolInput, "owner" | "userName" | "caller">;
 
 export class DurableHost {
   readonly deliveries: DeliveryQueue;
@@ -221,6 +229,7 @@ export class DurableHost {
   private readonly settlingChildren = new Map<ConversationId, Promise<RunAgentResult>>();
   private readonly waitingDigests = new Set<string>();
   private readonly childKeys = new Map<ConversationId, string>();
+  private readonly childKinds = new Map<ConversationId, BackgroundChild["kind"]>();
   private readonly teamScopes = new Map<ConversationId, { key: string; parentId: ConversationId }>();
   private readonly titlingThreads = new Set<string>();
   private readonly threadIds = new Map<ConversationId, string>();
@@ -434,7 +443,13 @@ export class DurableHost {
       }, async (id, name, args) => {
         if (!host) throw new Error("Durable host is not open.");
         return host.memoryToolCall(id, name, args);
-      });
+      }, async (id, args, callId, signal) => {
+        const service = options.agentRuns;
+        const ctx = await host?.agentCallerContext(id);
+        if (!service || !ctx) return { isError: true, error: "Tool is no longer available." };
+        return service.execute({ callerAgentId: agent.id, owner: ctx.owner, userName: ctx.userName,
+          toolCallId: callId, args, caller: ctx.caller, signal });
+      }, async (id) => host?.askableAgents(id));
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;
@@ -558,6 +573,8 @@ export class DurableHost {
   }
 
   private memoryKey(id: ConversationId) {
+    // The caller reads the steps of an agent run, so no Memory can enter its context.
+    if (this.isAgentRunConversation(id)) return;
     const shared = this.sharedScopes.get(id);
     return shared ? sharedMemoryKey(shared.parent.id) : this.rooms?.sessionRef(id) ?? userMemoryKey(this.owners.get(id));
   }
@@ -928,7 +945,134 @@ export class DurableHost {
     }
   }
 
-  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted }: ChildAdmission) {
+  isAgentRunConversation(id: ConversationId) {
+    return this.childKinds.get(id) === "agent";
+  }
+
+  agentRunSessionKeyOf(id: ConversationId) {
+    return this.isAgentRunConversation(id) ? this.childKeys.get(id) : undefined;
+  }
+
+  async runAgentMessage({ sessionKey, owner, name, text, requestId }: Parameters<AgentRunTargetHost["runAgentMessage"]>[0]) {
+    const admitted = await this.admitChild({ key: sessionKey, scope: { owner }, kind: "agent", name, text, requestId, noSeed: true });
+    if (!admitted) throw new Error("Agent run admission failed.");
+    const firstEntry = (await admitted.submission.status(context)).entry as number | undefined;
+    return { settled: this.agentOutcome(admitted.conversation, admitted.submission), firstEntry };
+  }
+
+  async stopAgentSession(sessionKey: string) {
+    const conversation = await this.agentRunChild(sessionKey);
+    if (!conversation) return;
+    await this.mutateConversation(conversation.id, () => abortWithoutFallback(conversation));
+  }
+
+  async agentSessionOutcome(sessionKey: string, requestId: string): Promise<AgentChildOutcome | "live" | undefined> {
+    const found = await this.agentRunSubmission(sessionKey, requestId);
+    if (!found) return;
+    const { conversation, submission } = found;
+    const status = await this.agentRunStatus(conversation, submission);
+    if (status.status === "done") {
+      const answerEntry = answerEntryOf(status);
+      const answer = answerEntry === undefined ? undefined : await this.publicAnswer(conversation, answerEntry);
+      return { state: "done", reply: answer?.text ?? "", answerEntry };
+    }
+    if (status.status === "unanswered") {
+      return status.reason === "aborted" ? { state: "stopped" }
+        : { state: "failed", error: "The agent could not complete the turn." };
+    }
+    return "live";
+  }
+
+  async watchAgentSession(sessionKey: string, requestId: string) {
+    const found = await this.agentRunSubmission(sessionKey, requestId);
+    if (!found) throw new Error("Agent run not found.");
+    return this.agentOutcome(found.conversation, found.submission);
+  }
+
+  /** Without `throughEntry` the run is the latest one in its session, so a live turn belongs to it. */
+  async agentRunTrace(sessionKey: string, firstEntry?: number, throughEntry?: number, requestId?: string) {
+    const conversation = await this.agentRunChild(sessionKey);
+    if (!conversation) return { items: [], live: null };
+    // A crash can occur after the admission and before the store of the first entry.
+    if (firstEntry === undefined && requestId !== undefined) {
+      const found = await this.agentRunSubmission(sessionKey, requestId);
+      firstEntry = (await found?.submission.status(context))?.entry as number | undefined;
+    }
+    if (firstEntry === undefined) return { items: [], live: null };
+    const trace = throughEntry === undefined ? await this.feed.roomRun(conversation) : undefined;
+    if (trace?.live) return { items: trace.items, live: trace.live };
+    return this.feed.traceBetween(conversation, firstEntry as EntryId, throughEntry as EntryId | undefined);
+  }
+
+  /** Identifies the turn that asks another agent, for the ask_agent tool. */
+  async agentCallerContext(id: ConversationId): Promise<AgentCallerContext | undefined> {
+    const owner = this.owners.get(id);
+    // ask_agent does not exist in rooms, also in a room thread that a channel opens.
+    if (!owner || this.rooms?.sessionRef(id) !== undefined) return;
+    const userName = owner === "local" ? localUserName() ?? "the user" : "the user";
+    const sessionKey = this.agentRunSessionKeyOf(id);
+    if (sessionKey !== undefined) return { owner, userName, caller: { kind: "agent-run", sessionKey } };
+    if (!this.mainIds.has(id) && !(this.threadIds.has(id) && !this.sharedScopes.has(id))) return;
+    const conversation = await this.harness.conversation(id, context);
+    if (!conversation) return;
+    const live = await this.harness.snapshot(LiveDoc, id, context);
+    const turnRunId = live?.run ? await runIdFor(this.harness, conversation, live.run) : "none";
+    const items = feedItems((await this.feed.read(conversation)).records);
+    const requestText = items.filter((item) => item.role === "user").at(-1)?.text ?? "";
+    return {
+      owner, userName,
+      caller: { kind: "chat", sessionRef: this.sessionRef(id), turnKey: `${this.agent.id}:${id}:${turnRunId}`, requestText },
+    };
+  }
+
+  /** The agents that the turn in this conversation can ask with ask_agent. */
+  async askableAgents(id: ConversationId) {
+    const service = this.options.agentRuns;
+    if (!service) return;
+    const ctx = await this.agentCallerContext(id);
+    if (!ctx) return;
+    const agents = await service.askable(ctx.owner, this.agent.id);
+    return agents.length ? agents : undefined;
+  }
+
+  private async agentRunChild(sessionKey: string) {
+    const child = (await this.harness.snapshot(MainMap, context))?.children?.[sessionKey];
+    if (child?.kind !== "agent") return;
+    return await this.harness.conversation(child.id, context) ?? undefined;
+  }
+
+  private async agentRunSubmission(sessionKey: string, requestId: string) {
+    const conversation = await this.agentRunChild(sessionKey);
+    if (!conversation) return;
+    const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
+    if (!record) return;
+    const submission = await this.harness.submission(record.id, context);
+    return submission ? { conversation, submission } : undefined;
+  }
+
+  private async agentRunStatus(conversation: Conversation, submission: Submission) {
+    const status = await submission.status(context);
+    // A fallback can still answer an input that a model error left unanswered.
+    if (status.status !== "unanswered" || status.reason !== "model_error") return status;
+    return await readFallbackStatus(this.harness, conversation, submission.id) ?? status;
+  }
+
+  private agentOutcome(conversation: Conversation, submission: Submission): Promise<AgentChildOutcome> {
+    return this.waitForChild(conversation, submission, "").then(
+      async (result): Promise<AgentChildOutcome> => result.meta.aborted ? { state: "stopped" }
+        : {
+          state: "done", reply: result.payloads[0]?.text ?? "",
+          answerEntry: answerEntryOf(await this.agentRunStatus(conversation, submission)),
+        },
+      (error: unknown): AgentChildOutcome | Promise<never> => {
+        // Shutdown rejects the wait. The run stays live so that the next start can reconcile it.
+        if (this.activeWorkClosed) return new Promise<never>(() => {});
+        return { state: "failed", error: error instanceof Error ? error.message : String(error) };
+      },
+    );
+  }
+
+  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted, requestId = key, noSeed }: ChildAdmission) {
     const { owner, teamParent } = scope;
     signal?.throwIfAborted();
     const identity = await this.harness.commit(async (tx) => {
@@ -951,18 +1095,18 @@ export class DurableHost {
     }, context);
     if (!identity) return;
     const { id, parentId } = identity;
-    this.registerChild(id, key, owner, teamParent, parentId);
+    this.registerChild(id, key, kind, owner, teamParent, parentId);
     await this.registerProviderSession(id);
     const conversation = await this.harness.conversation(id, context);
     if (!conversation) throw new Error("Could not open Durable background conversation.");
 
     const { submissionId, duplicate } = await this.mutateConversation(id, async () => {
-      const existing = await conversation.commit((tx) => tx.submissionByRequest(id, key), context);
+      const existing = await conversation.commit((tx) => tx.submissionByRequest(id, requestId), context);
       if (existing) return { submissionId: existing.id, duplicate: true };
       const { change, primary, fallback } = await this.configureFor(id);
       signal?.throwIfAborted();
       const seedKey = key + ":seed";
-      if (!await conversation.commit((tx) => tx.submissionByRequest(id, seedKey), context)) {
+      if (!noSeed && !await conversation.commit((tx) => tx.submissionByRequest(id, seedKey), context)) {
         const parent = parentId === undefined ? await this.mainFor(owner!)
           : await this.harness.conversation(parentId, context);
         const transcript = parent ? handoffTranscript((await this.feed.read(parent)).records) : [];
@@ -983,7 +1127,7 @@ export class DurableHost {
         await setModelPolicy(tx, id, primary, fallback);
         signal?.throwIfAborted();
         return conversation.admit(tx, {
-          type: "input", requestId: key,
+          type: "input", requestId,
           content: kind === "webhook" ? `[from ${name.replace(/[\r\n[\]]/g, " ")} via webhook]\n${text}` : text,
           entry: { kind: ChildInputEntry.kind, data: { timestamp, surface: kind, name, ...(owner !== undefined && { owner }), text, ...(deliveryId !== undefined && { deliveryId }) } },
         });
@@ -997,8 +1141,9 @@ export class DurableHost {
     return { conversation, submission, duplicate };
   }
 
-  private registerChild(id: ConversationId, key: string, owner?: string, teamParent?: string, parentId?: ConversationId) {
+  private registerChild(id: ConversationId, key: string, kind: BackgroundChild["kind"], owner?: string, teamParent?: string, parentId?: ConversationId) {
     this.childKeys.set(id, key);
+    this.childKinds.set(id, kind);
     if (teamParent !== undefined && parentId !== undefined) {
       const scope = { key: teamParent, parentId };
       this.teamScopes.set(parentId, scope);
@@ -1022,7 +1167,8 @@ export class DurableHost {
     const key = this.childKeys.get(id);
     if (!key || this.waitingDigests.has(key)) return;
     const child = (await this.harness.snapshot(MainMap, context))?.children?.[key];
-    if (!child) return;
+    // An agent run returns its answer to the caller, not to Main or to memory.
+    if (!child || child.kind === "agent") return;
     const scope = this.teamScopes.get(id);
     const memoryKey = scope ? sharedMemoryKey(scope.parentId) : "user:" + child.owner;
     const registered = await this.harness.commit(async (tx) => {
@@ -1778,6 +1924,7 @@ export class DurableHost {
       routingWarnings.add(agent.id);
       logWarn("modelRouting is ignored for Durable agents", { agentId: agent.id });
     }
+    const askAgents = await this.askableAgents(id).catch(() => undefined);
     if (!isPiSdk(agent.sdk)) {
       const workspaceDir = resolveWorkspaceDir(agent.workspaceDir ?? agent.workspace);
       const firstRun = await ensureWorkspaceFiles(workspaceDir);
@@ -1791,7 +1938,7 @@ export class DurableHost {
         model: primary,
         thinkingLevel: agent.reasoning ?? agent.thinkLevel ?? null,
         extensions: [this.review.extension, this.tools.gate, this.boundary],
-        instructions: prompt.text + "\n\nUser messages carry a [from <name> via web] header.\n\n" + activityInstructions,
+        instructions: prompt.text + (askAgents ? "\n\n" + askAgentsBlock(askAgents) : "") + "\n\nUser messages carry a [from <name> via web] header.\n\n" + activityInstructions,
       };
       return { change, primary, fallback: undefined };
     }
@@ -1810,7 +1957,7 @@ export class DurableHost {
         ...(agent.codemode ? [this.codemode] : []),
         ...(agent.toolDeferral?.enabled !== false ? [toolSearch] : []),
       ],
-      instructions: storedRoomInstructions ?? await durableInstructions(agent, config, principal, this.runtime, shared, summary, room),
+      instructions: storedRoomInstructions ?? await durableInstructions(agent, config, principal, this.runtime, shared, summary, room, askAgents),
     };
     const fallback = agent.fallback_model;
     return {
@@ -1891,8 +2038,8 @@ export class DurableHost {
       this.teamScopes.set(parent.id, { key, parentId: parent.id });
       memoryKeys.add(sharedMemoryKey(parent.id));
     }
-    for (const [key, { id, owner, teamParent }] of Object.entries(map?.children ?? {})) {
-      this.registerChild(id, key, owner, teamParent, teamParent === undefined ? undefined : map?.teamParents?.[teamParent]?.id);
+    for (const [key, { id, owner, teamParent, kind }] of Object.entries(map?.children ?? {})) {
+      this.registerChild(id, key, kind, owner, teamParent, teamParent === undefined ? undefined : map?.teamParents?.[teamParent]?.id);
       if (owner !== undefined) memoryKeys.add("user:" + owner);
     }
     for (const [key, parent] of Object.entries(map?.parents ?? {})) {
@@ -2029,6 +2176,8 @@ export class DurableHost {
 
   private async recoverChildDigests(map: MainIdentityMap | undefined) {
     for (const [key, child] of Object.entries(map?.children ?? {})) {
+      // An agent run writes no digest; the agent run service reconciles it.
+      if (child.kind === "agent") continue;
       const parent = child.teamParent === undefined
         ? map?.conversations[`main:${child.owner}`] as ConversationId | undefined
         : map?.teamParents?.[child.teamParent]?.id;
@@ -2478,7 +2627,16 @@ export class DurableHost {
         return pendingInput === undefined || (await tx.submission(pendingInput))?.status === "queued";
       }, context);
       if (!matches) return { status: "already_finished" };
+      const liveState = await this.harness.snapshot(LiveDoc, id, context);
+      const turnRunId = liveState?.run ? await runIdFor(this.harness, conversation, liveState.run) : undefined;
       await conversation.abort(context);
+      if (turnRunId) {
+        try {
+          await this.options.onTurnStopped?.(this.agent.id, id, turnRunId);
+        } catch (error) {
+          logError("Could not stop work below a stopped turn", error, { agentId: this.agent.id });
+        }
+      }
       await this.continueKeptInputs(conversation, principal);
       return { status: "stopped" };
     });
@@ -3041,6 +3199,10 @@ export class DurableHost {
 
 function sharedMemoryKey(parent: ConversationId) {
   return "shared:" + parent;
+}
+
+function answerEntryOf(status: object) {
+  return "answer" in status && typeof status.answer === "number" ? status.answer as EntryId : undefined;
 }
 
 function userMemoryKey(owner: string | undefined) {

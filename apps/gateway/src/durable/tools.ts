@@ -16,6 +16,7 @@ import { withRoomFileSource } from "./room-file-source.js";
 import { roomFileTools, roomNotesTool } from "../rooms/file-tools.js";
 import type { RuntimeTool } from "../runtime-tools/server.js";
 import type { RoomStore } from "../rooms/store.js";
+import { ASK_AGENT_TOOL, type AskableAgent } from "./agent-runs.js";
 import { durableCoreTools, executeDurableCoreTool } from "./core-tools.js";
 import { memoryToolDefinitions } from "./memory-tools.js";
 import { durableExtensionEnv } from "./env.js";
@@ -47,6 +48,8 @@ export function createDurableTools(
   reportConversationRef?: (id: ConversationId) => Promise<string | undefined>,
   containerEnvironment?: (id: ConversationId) => Promise<ContainerExecutionEnv | undefined>,
   memoryTool?: (id: ConversationId, name: string, args: unknown) => Promise<unknown>,
+  askAgent?: (id: ConversationId, args: unknown, callId: string, signal?: AbortSignal) => Promise<unknown>,
+  askableFor?: (id: ConversationId) => Promise<readonly AskableAgent[] | undefined>,
 ) {
   async function authority(id: ConversationId) {
     const owner = ownerOf(id);
@@ -109,6 +112,10 @@ export function createDurableTools(
       ...durableCoreTools(config, legacyHistoryEnabled)
         .map((tool) => ({ ...tool, kind: "core" as const, extensionId: "core", core: true })),
     ];
+    if (askAgent && askableFor) {
+      const askable = await askableFor(id).catch(() => undefined);
+      if (askable?.length) all.push({ ...ASK_AGENT_TOOL, kind: "core", extensionId: "core" });
+    }
     return all.map(({ name, description, parameters, outputSchema, extensionId, kind, core, namespace, extensionDescription, mcp }) => claimToolDescriptor(
       { name, description, parameters, outputSchema, extensionId, kind, core, namespace, extensionDescription, mcp }, names,
     ));
@@ -147,6 +154,16 @@ export function createDurableTools(
         }
       }
       return roomProject.execute(canonicalName, args, agent.name, mayWrite);
+    }
+    if (kind === "core" && canonicalName === "ask_agent") {
+      if (!askAgent) return { isError: true, error: "Tool is no longer available." };
+      // No abort check here: the service uses the signal to end only the wait.
+      try {
+        return await askAgent(id, args, callId, signal);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        return { isError: true, error: error instanceof Error ? error.message : String(error) };
+      }
     }
     if (kind === "core") {
       if (canonicalName === "legacy_history" && !legacyHistoryEnabled) {

@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Agents can ask other agents with `ask_agent` and wait for the answer in direct chats. The runs are readable through the API.
 - Mage now has a license: GNU AGPL 3.0. The extension SDK in `packages/shared` uses the MIT license.
 - Agents can run their memory keeper on demand with `memory_keeper_run`. A dry run (the default) shows the proposed topic changes and diagnostics without saving. A lookback of up to 24 hours replays recent turns. A live run applies the same changes as an automatic tick. Memory topics now carry creation and update dates. The keeper prompt includes the current time. A daily hygiene pass drops settled, status-only, and aged-out open loops. CLI runtime agents (Claude Code, Codex, Antigravity) also get `topics_get`, `topics_update`, and `memory_keeper_run`.
 

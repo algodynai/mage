@@ -6,6 +6,7 @@ import type {
   AgentStatusChangeEvent,
   AgentStreamEvent,
   SubagentChangedEvent,
+  WsAgentRunChangedEvent,
   WsClientMessage,
   WsServerMessage,
 } from "@mage/shared";
@@ -610,6 +611,16 @@ export class WsBroker {
     agentEventBus.on("subagent.changed", onSubagentChanged);
     this.disposers.push(() =>
       agentEventBus.off("subagent.changed", onSubagentChanged)
+    );
+    const onAgentRunChanged = (event: WsAgentRunChangedEvent) => {
+      for (const ws of this.connectedClients) {
+        if (authAdapter.isMultiUserEnabled() && (!event.owner || this.authContexts.get(ws)?.session.userId !== event.owner)) continue;
+        this.send(ws, event);
+      }
+    };
+    agentEventBus.on("agent_run.changed", onAgentRunChanged);
+    this.disposers.push(() =>
+      agentEventBus.off("agent_run.changed", onAgentRunChanged)
     );
     const onOrchestratorEvent = (event: unknown) => {
       for (const ws of this.connectedClients) {

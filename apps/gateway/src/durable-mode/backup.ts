@@ -22,10 +22,13 @@ export const backupManifest = z.object({
   attachments: z.array(z.string()),
   watermarks,
   roomSequences: z.array(z.object({ roomId: z.string(), lastSeq: z.number() })),
+  // Absent in a backup from before agent runs, or from a home with no agent runs.
+  agentRuns: z.literal("agent-runs.sqlite").optional(),
 });
 
 export type BackupManifest = z.infer<typeof backupManifest>;
 export const roomDatabase = "rooms.sqlite";
+export const agentRunDatabase = "agent-runs.sqlite";
 const attachmentRoots = ["media", "conversation-files", "chat-projects"];
 
 export function isAttachmentPath(relative: string) {
@@ -159,7 +162,7 @@ async function copyAttachment(source: string, dest: string, live: boolean) {
 
 export async function backupHome(
   home: string,
-  snapshot: (root: string) => Promise<Pick<BackupManifest, "agents" | "watermarks" | "roomSequences">>,
+  snapshot: (root: string) => Promise<Pick<BackupManifest, "agents" | "watermarks" | "roomSequences" | "agentRuns">>,
 ) {
   const at = new Date().toISOString();
   const base = path.join(home, "backups");

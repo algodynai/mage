@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activityLiveLabel, summarizeActivity, stepLabel, thoughtLabel, toolResultSummary, formatStepDuration } from "./activity-summary.js";
+import { activityLiveLabel, summarizeActivity, stepLabel, thoughtLabel, toolResultSummary, formatStepDuration, formatElapsedTimer } from "./activity-summary.js";
 
 it("resolves one-line activity labels from explicit intent, reasoning, and tool details", () => {
   const thought = "Opening notes\n\n**Check September totals**\n\nThen compare the statement.";
@@ -57,4 +57,15 @@ it("uses the current Activity progress, tool, pending label, thought, or fallbac
   expect(activityLiveLabel([thought], "Waiting")).toBe("Waiting…");
   expect(activityLiveLabel([thought])).toBe("Checking the orchard…");
   expect(activityLiveLabel([])).toBe("Thinking…");
+});
+
+it("counts questions to agents apart from tool calls and never folds them", () => {
+  const ask = { name: "ask_agent", arguments: { action: "start", agent: "pom" }, label: "Asking" } as const;
+  const model = summarizeActivity([
+    { ...ask, id: "1", status: "error" }, { ...ask, id: "2", status: "done" }, { ...ask, id: "3", status: "done" },
+    { id: "4", name: "read", status: "done" },
+  ]);
+  expect(model).toMatchObject({ calls: 1, steps: 1, retries: 0, failed: 1 });
+  expect(model.rows.map((row) => row.length)).toEqual([1, 1, 1, 1]);
+  expect([65_000, 3_723_000].map(formatElapsedTimer)).toEqual(["1:05", "1:02:03"]);
 });

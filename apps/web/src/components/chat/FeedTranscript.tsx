@@ -10,7 +10,7 @@ import { writeReplyClipboard } from "../../lib/clipboard";
 import { formatReplyClipboard } from "../../lib/reply-clipboard";
 import { CopyButton, createCopyFeedback } from "../CopyButton";
 import { AssistantText, McpAppToolRow, UserText } from "./ChatBlocks";
-import { Activity, ActivityPlaceholder, type ActivityStep } from "./Activity";
+import { Activity, ActivityPlaceholder, type ActivityStep, type AgentRunMaps } from "./Activity";
 import { ThreadWorking } from "./ThreadWorking";
 import { activityCallState } from "@mage/shared/activity-summary";
 import type { AppViewCall, AppViews } from "./appViews";
@@ -110,6 +110,7 @@ type TranscriptProps = {
   appViews: AppViews;
   agentName?: string;
   subagents?: ChatSubagents;
+  agentRuns?: AgentRunMaps;
   flashingSubagent?: string;
   subagentModelName?: (run: SubagentRun) => string | undefined;
   onUserMessage: (viewKey: string, text: string) => Promise<void>;
@@ -237,11 +238,12 @@ function FeedActivity(props: TranscriptProps & ActivityContext & {
     }
     return { activity, apps };
   });
+  const answerCalls = createMemo(() => entries().flatMap((entry) => entry.type === "tool" ? [entry.call] : []));
   return <>
     <Show when={rows().activity.length || props.waiting || props.pendingLabel}>
       <Activity steps={markActive(rows().activity, running())} mode={props.mode} running={running()}
         stopped={props.stopped} failedWithoutReply={props.failedWithoutReply} pendingLabel={props.pendingLabel}
-        openKey="0" disclosures={props.disclosures} />
+        openKey="0" disclosures={props.disclosures} agentRuns={props.agentRuns} answerCalls={answerCalls()} />
       <FeedDispatchRows {...props} items={rows().activity} />
     </Show>
     <Index each={rows().apps}>{(row) => <FeedAppRow {...props} row={row()} />}</Index>
@@ -428,6 +430,7 @@ function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
     timestamp: props.timestamp, pendingLabel: props.running ? props.pendingLabel : undefined, showApps: true,
   }));
   const lastText = createMemo(() => rows().findLastIndex((row) => row.type === "text"));
+  const answerCalls = createMemo(() => props.parts.flatMap((part) => part.type === "tool" ? [part.call] : []));
   return <>
     <Index each={rows()}>{(row, index) => {
       const current = <T extends AnswerRow["type"],>(type: T) => {
@@ -443,7 +446,8 @@ function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
               pendingLabel={streaming() ? props.pendingLabel : undefined}
               stopped={props.stopped && !rows().slice(index + 1).some((candidate) => candidate.type === "activity") ? true : undefined}
               failedWithoutReply={props.failedWithoutReply && !rows().slice(index + 1).some((candidate) => candidate.type === "activity")}
-              openKey={String(groupPosition())} disclosures={props.disclosures} />
+              openKey={String(groupPosition())} disclosures={props.disclosures}
+              agentRuns={props.agentRuns} answerCalls={answerCalls()} />
             <FeedDispatchRows {...props} items={group().items} />
           </>}
         </Show>

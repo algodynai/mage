@@ -64,7 +64,7 @@ import {
   getFullSessionHistory,
 } from "../agents/index.js";
 import type { FullHistoryMessage, SimpleHistoryMessage, HistoryViewMode } from "@mage/shared";
-import type { AgentConfig, GatewayConfig } from "@mage/shared";
+import type { AgentConfig, AgentRun, AgentRunDetail, GatewayConfig } from "@mage/shared";
 import {
   getSessionEntry,
 } from "../sessions/index.js";
@@ -85,6 +85,7 @@ import {
 import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableStopCommand, parseDurableWebSend, targetsDurableMain, ThreadError } from "../durable/contract.js";
 import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
+import type { AgentRunRecord, AgentRunsService, AgentConversationRecord } from "../durable/agent-runs.js";
 import type { OpsMetrics } from "./ops-metrics.js";
 import { normalizeRunRequest, requestUserContext } from "./run-request.js";
 import { historyPage, activeContextUsage } from "../history/page.js";
@@ -1779,6 +1780,102 @@ api.get("/agents/:id/status", (c) => {
     isStreaming: streaming,
     lastActivity: lastActivity || undefined,
   });
+});
+
+async function agentRunOwner(c: Context) {
+  return (await getRequestAuthContext(c))?.session.userId ?? "local";
+}
+
+function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation: AgentConversationRecord): AgentRun {
+  const asked = getAgent(run.askedAgentId);
+  const avatar = resolveAvatarForApi(asked);
+  const waits = service.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) =>
+    ({ startedAt, ...(endedAt === undefined ? {} : { endedAt }), runIds }));
+  const openRunIds = run.status === "working" || run.status === "waiting"
+    ? new Set(waits.filter((wait) => wait.endedAt === undefined).flatMap((wait) => wait.runIds))
+    : new Set<string>();
+  const waitingFor = [...openRunIds].flatMap((runId) => {
+    const target = service.runById(runId);
+    return target ? [{ runId, agentId: target.askedAgentId, name: getAgent(target.askedAgentId)?.name ?? target.askedAgentId }] : [];
+  });
+  return {
+    id: run.id,
+    conversationId: run.conversationId,
+    parentRunId: run.parentRunId,
+    ...(run.resumes ? { resumes: run.resumes } : {}),
+    agentId: run.askedAgentId,
+    name: asked?.name ?? run.askedAgentId,
+    ...(asked?.role ? { role: asked.role } : {}),
+    ...(avatar ? { avatar } : {}),
+    callerAgentId: run.callerAgentId,
+    callerName: getAgent(run.callerAgentId)?.name ?? run.callerAgentId,
+    toolCallId: run.toolCallId,
+    origin: { kind: "chat", agentId: conversation.originAgentId, conversation: conversation.originConversation, request: conversation.request },
+    task: run.task,
+    status: run.status,
+    ...(waitingFor.length ? { waitingFor } : {}),
+    waits,
+    startedAt: run.startedAt,
+    ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
+    hop: run.hop,
+    ...(run.error === undefined ? {} : { error: run.error }),
+    ...(run.stoppedBy === undefined ? {} : { stoppedBy: run.stoppedBy }),
+  };
+}
+
+/** Agent runs exist only for a viewer in Durable mode. */
+async function agentRunsRequest(c: Context) {
+  const durableWeb = (c.env as { durableWeb?: DurableWeb } | undefined)?.durableWeb;
+  const agent = getAgent(c.req.param("id")!);
+  if (!durableWeb || !agent) return;
+  const owner = await agentRunOwner(c);
+  if (!await durableModeEnabledFor(owner === "local" ? undefined : owner)) return;
+  return { durableWeb, agent, owner };
+}
+
+// GET /api/agents/:id/agent-runs - list the agent runs that the viewer can see
+api.get("/agents/:id/agent-runs", async (c) => {
+  const request = await agentRunsRequest(c);
+  if (!request) return c.json({ error: "Agent not found" }, 404);
+  const { durableWeb, agent, owner } = request;
+  const service = durableWeb.agentRuns;
+  const limit = Number.parseInt(c.req.query("limit") ?? "", 10);
+  const runs = await service.listVisible(owner, agent.id, {
+    conversation: c.req.query("conversation"),
+    limit: Number.isNaN(limit) ? 50 : Math.min(200, Math.max(1, limit)),
+    before: c.req.query("before"),
+  });
+  return c.json({ items: runs.map((run) => toAgentRun(service, run, service.conversationById(run.conversationId)!)) });
+});
+
+// GET /api/agents/:id/agent-runs/:runId - one agent run with its steps
+api.get("/agents/:id/agent-runs/:runId", async (c) => {
+  const request = await agentRunsRequest(c);
+  if (!request) return c.json({ error: "Agent not found" }, 404);
+  const { durableWeb, agent, owner } = request;
+  const detail = await durableWeb.agentRuns.detailVisible(owner, c.req.param("runId"));
+  if (!detail || (detail.run.askedAgentId !== agent.id && detail.run.callerAgentId !== agent.id)) {
+    return c.json({ error: "Run not found" }, 404);
+  }
+  const { run, conversation } = detail;
+  const asked = getAgent(run.askedAgentId);
+  let host: DurableHost | undefined;
+  if (asked) {
+    try {
+      host = await durableWeb.existingHost(asked) ?? await durableWeb.host(asked);
+    } catch {
+      // The run stays readable without its steps.
+    }
+  }
+  const steps = host
+    ? await host.agentRunTrace(run.sessionKey, run.firstEntry, durableWeb.agentRuns.lastEntryOf(run), run.requestId)
+    : { items: [], live: null };
+  const body: AgentRunDetail = {
+    ...toAgentRun(durableWeb.agentRuns, run, conversation),
+    ...(run.reply === undefined ? {} : { reply: run.reply }),
+    steps,
+  };
+  return c.json(body);
 });
 
 // POST /api/agents/:id/messages - send message to agent

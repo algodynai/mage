@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor, getAllByText } from "@testing-library/dom";
 import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentRun, AgentRunDetail } from "@mage/shared/types";
@@ -11,7 +11,8 @@ import { saveDurableMode } from "../api/durable-mode";
 import { setDetailLevel } from "../lib/detail-level";
 import { PageNavigationContext } from "../api/core";
 
-vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+const signedIn = vi.hoisted(() => ({ role: undefined as string | undefined }));
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: signedIn.role ? { user: { id: "conversations", role: signedIn.role } } : null }) }));
 
 const run = (patch: Partial<AgentRun>): AgentRun => ({
   id: "n2", conversationId: "c1", parentRunId: null, agentId: "pom", name: "Pom", callerAgentId: "iris", callerName: "Iris",
@@ -25,6 +26,7 @@ const lode = (patch: Partial<AgentRun> = {}) => run({ id: "n3", parentRunId: "n2
 let runs: AgentRun[];
 let chatAgent: string;
 let askableStatus: number;
+let askableLimit: number | undefined;
 let details: Record<string, AgentRunDetail | number>;
 let listStatus: number;
 let stopped: string[];
@@ -39,7 +41,7 @@ function installFetch() {
     const chat = `/api/agents/${chatAgent}`;
     if (path === chat) return Response.json({ id: chatAgent, name: "Pom", durable: true, model: { provider: "openai", model: "gpt" } });
     if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs }) : Response.json({}, { status: listStatus });
-    if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon." });
+    if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon.", ...(askableLimit && { hopLimit: askableLimit }) });
     const stop = path!.match(/agent-runs\/([^/]+)\/stop$/);
     if (stop && init?.method === "POST") { stopped.push(stop[1]!); return Response.json({ status: "stopped" }, { status: stopStatus }); }
     const detail = path!.match(/^\/api\/agents\/([^/]+)\/agent-runs\/([^/]+)$/);
@@ -88,6 +90,8 @@ beforeEach(async () => {
   runs = [];
   chatAgent = "pom";
   askableStatus = 200;
+  askableLimit = 3;
+  signedIn.role = undefined;
   details = {};
   listStatus = 200;
   stopped = [];
@@ -481,4 +485,135 @@ it("reads a run on a linked gateway through the local caller, which holds its co
   const urls = vi.mocked(fetch).mock.calls.map(([input]) => decodeURIComponent(String(input)));
   expect(urls).toContain("/api/agents/pom/agent-runs/n2");
   expect(urls).not.toContain("/api/agents/iris@ridge/agent-runs/n2");
+});
+
+describe("Agent Conversations of a run that needs the user's OK", () => {
+  // A run above the one that asks can still work.
+  const waiting = () => run({ status: "working", endedAt: undefined, needsOk: true });
+
+  it("says so in the list and in the run header, with the hourglass", async () => {
+    runs = [waiting()];
+    details = { n2: detail(waiting()) };
+    mount();
+    await openList();
+    await waitFor(() => getByText(row("n2"), "Needs your OK"));
+    getByRole(row("n2"), "img", { name: "Waiting" });
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view().querySelector("header")!, "Needs your OK"));
+    getByRole(view().querySelector("header")!, "img", { name: "Waiting" });
+  });
+
+  it("names the wait in the activity line, and keeps the request without an answer out of the steps", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const pending = { id: "ask-lode", name: "ask_agent", status: "running" as const, isError: false, arguments: { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug" } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" }))], live: { text: "", reasoning: [], toolCalls: [pending] } } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK · 1 tool call"));
+    getByRole(view().querySelector(".yp-activity__line")!, "img", { name: "Waiting" });
+    expect(queryByText(view(), /^Asking /)).toBeNull();
+    expect(queryByText(view(), "Fix the bug")).toBeNull();
+  });
+
+  it("keeps a request without an answer out of the steps also after its call returned", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const returned = { ...tool("ask-lode", "ask_agent", { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug", mode: "async" }), result: { text: '{"status":"waiting"}' } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" })), round(returned)], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK · 1 tool call"));
+    expect(queryByText(view(), /^Asking /)).toBeNull();
+  });
+
+  it("keeps a request without an answer out of an earlier activity line", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const returned = { ...tool("ask-lode", "ask_agent", { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug", mode: "async" }), result: { text: '{"status":"waiting"}' } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" }), returned), { ...round(), id: "r2", parts: [{ type: "text" as const, text: "I asked Lode.", timestamp: 2 }] }], live: round(tool("t2", "bash", { command: "pwd" })) } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    const lines = () => [...view().querySelectorAll(".yp-activity__label")].map((line) => line.textContent);
+    await waitFor(() => expect(lines()).toEqual(["Worked · 1 tool call", "Needs your OK · 1 tool call"]));
+  });
+
+  it("hides the status check of a waiting request, and keeps other calls", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const asked = { ...tool("ask-lode", "ask_agent", { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug", mode: "async" }), result: { text: '{"status":"waiting","runId":"pending-1"}' } };
+    const listed = tool("l1", "ask_agent", { action: "list" });
+    const checked = tool("s1", "ask_agent", { action: "status", runId: "pending-1", wait: true });
+    const other = tool("s2", "ask_agent", { action: "status", runId: "other-1" });
+    // A refused resume names the busy run in its error. That run does not wait for the user.
+    const refused = { ...tool("r1", "ask_agent", { action: "resume", runId: "other-1", message: "And water?" }), result: { text: '{"isError":true,"error":"That conversation is still working (run other-1)."}' } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" }), asked, listed, checked, refused, other)], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK · 1 tool call"));
+    fireEvent.click(view().querySelector(".yp-activity__line")!);
+    await waitFor(() => getByText(view(), "list"));
+    // The check of the earlier run stays. The check of the waiting request does not.
+    expect(getAllByText(view(), "status")).toHaveLength(1);
+  });
+
+  it("shows the wait for a run whose steps this computer does not have", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    details = { n2: detail(found, { steps: { items: [], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK"));
+  });
+});
+
+// Web seam, listed under Testing Decisions of ALG-1139.
+describe("Agent Conversations hop limit", () => {
+  const link = () => queryByRole(panel(), "link", { name: "Change in Settings" });
+
+  it.each([
+    ["the owner of a single-user gateway", { multiUser: false }, "/settings/subagents"],
+    ["a superadmin", { multiUser: true, user: { id: "conversations", role: "superadmin" } }, "/settings/admin/agent-management"],
+    ["an admin", { multiUser: true, user: { id: "conversations", role: "admin" } }, null],
+    ["a member", { multiUser: true, user: { id: "conversations", role: "user" } }, null],
+  ] as const)("shows the limit to %s, with the link only when it can change it", async (_who, capabilities, href) => {
+    setCapabilitiesForTests(capabilities);
+    signedIn.role = "user" in capabilities ? capabilities.user.role : undefined;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "3 hops per pair of agents in a conversation."));
+    expect(link()?.getAttribute("href") ?? null).toBe(href);
+  });
+
+  it("says one hop, and shows no line for a gateway that sends no limit", async () => {
+    askableLimit = 1;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "1 hop per pair of agents in a conversation."));
+    dispose!();
+    container.replaceChildren();
+    askableLimit = undefined;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "Pom can ask"));
+    expect(panel().textContent).not.toContain("per pair of agents");
+  });
+
+  it.each([
+    [3, 3, "Hop 3 of 3 with Iris · last hop"],
+    [3, 4, "Hop 3 of 4 with Iris"],
+  ])("marks hop %i of %i", async (hop, hopLimit, text) => {
+    const found = run({ hop });
+    runs = [found];
+    details = { n2: detail(found, { hopLimit }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view(), text));
+  });
 });

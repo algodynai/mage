@@ -41,6 +41,8 @@ function truncateToolArguments(tool: string, value: unknown): unknown {
 }
 
 export type ApprovalRequestInput = Omit<WsDeviceApprovalRequest, "type" | "approvalId"> & {
+  /** Set when the caller updates the card later. */
+  approvalId?: string;
   signal: AbortSignal;
   timeoutMs?: number;
   /** Page socket of the turn. It always gets the request. */
@@ -70,8 +72,8 @@ export class DeviceApprovals {
     if (signal.aborted) return Promise.resolve("cancelled");
     const message: WsDeviceApprovalRequest = {
       type: "device_approval_request",
-      approvalId: randomUUID(),
       ...fields,
+      approvalId: fields.approvalId ?? randomUUID(),
       arguments: truncateToolArguments(fields.tool, fields.arguments),
     };
     return new Promise<DeviceApprovalOutcome>((resolve) => {
@@ -108,8 +110,27 @@ export class DeviceApprovals {
   ): boolean {
     const item = this.pending.get(approvalId);
     if (!item || (allow && !allow(item.message, item.page))) return false;
+    // A request to ask an agent stays on its card while the link to the asking gateway is down.
+    if (approve && item.message.ask?.connected === false) return false;
     item.settle(approve ? "approved" : "refused");
     return true;
+  }
+
+  /** Tells the card of a request to ask an agent whether its link is connected. */
+  setAskConnected(approvalId: string, connected: boolean): void {
+    const item = this.pending.get(approvalId);
+    if (!item?.message.ask || item.message.ask.connected === connected) return;
+    item.message = { ...item.message, ask: { ...item.message.ask, connected } };
+    this.emit({ kind: "request", message: item.message, page: item.page });
+  }
+
+  /** Allows the requests to ask an agent that wait in one chat for one link. Device calls keep their own answer. */
+  allowAsks(gateway: string, agentId: string, chat: string): void {
+    for (const { message } of [...this.pending.values()]) {
+      if (message.ask && message.gateway === gateway && message.agentId === agentId && message.chat === chat) {
+        this.answer(message.approvalId, true);
+      }
+    }
   }
 
   private emit(event: ApprovalEvent): void {

@@ -5,7 +5,7 @@ import { RoomPersonAvatar } from "../rooms/RoomAgentAvatar";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { roomRunParts } from "../rooms/room-run-activity";
-import { agentRunIsLive, AgentRunStatus, agentRunRow } from "./agent-run-status";
+import { agentRunIsLive, agentRunNeedsOk, AgentRunStatus, agentRunRow } from "./agent-run-status";
 import { agentRunMoment } from "./agent-run-time";
 import { AssistantText } from "./ChatBlocks";
 import { TraceView, type TraceDisclosures } from "./TraceView";
@@ -136,11 +136,11 @@ export function AgentRunDetail(props: {
               </li>}</For>
             </ol>
           }</Show>
-          <Show when={detail().hopLimit}>{(limit) => <p class="agent-run-hop">Hop {detail().hop} of {limit()} with {detail().callerName}</p>}</Show>
+          <Show when={detail().hopLimit}>{(limit) => <p class="agent-run-hop">Hop {detail().hop} of {limit()} with {detail().callerName}{detail().hop === limit() ? " · last hop" : ""}</p>}</Show>
           <TraceView parts={parts()} working={detail().status === "working"} stopped={detail().status === "stopped"}
             failed={detail().status === "failed"} timestamp={detail().startedAt} pendingLabel={detail().steps.live?.activity}
             disclosures={props.disclosures} mode={props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst
-            agentRuns={agentRuns} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
+            agentRuns={agentRuns} needsOk={agentRunNeedsOk(detail())} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
             runTimes />
           <Show when={detail().status === "done" && !parts().some((part) => part.type === "tool")}>
             <p class="agent-conversations-note">Replied without using a tool.</p>

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { SubagentRuntimeCliSchema, SubagentRuntimeProfileSchema, type SettingsAuditChange, type SubagentRuntimeCli, type SubagentRuntimeProfile } from "@mage/shared";
+import { HopLimitSchema, SubagentRuntimeCliSchema, SubagentRuntimeProfileSchema, type SettingsAuditChange, type SubagentRuntimeCli, type SubagentRuntimeProfile } from "@mage/shared";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { withAgentsLock } from "../agent-management/files.js";
 import { diffSettings } from "../audit/diff.js";
@@ -11,11 +11,12 @@ import { ExtensionOperationBusyError, isExtensionLoaded } from "../extensions/re
 import { reloadAfterExtensionWrite } from "../extensions/reload.js";
 import { readRuntimeStatuses } from "../extensions/runtime-status.js";
 import { credentialedPiSubagentModels } from "../sdk/pi/subagent.js";
+import { DEFAULT_HOP_LIMIT } from "../durable/hop-limit.js";
 import { writeFileAtomic, writeJsonAtomic } from "../util/atomic-write.js";
 
 type Profile = SubagentRuntimeProfile & Record<string, unknown>;
 type Settings = { enabled?: boolean; builtinModels?: boolean; profiles?: Profile[] };
-type RawConfig = { extensions?: { subagents?: Settings } };
+type RawConfig = { agentConversations?: { hopLimit?: number }; extensions?: { subagents?: Settings } };
 type InstallState = "installed" | "not-installed" | "unknown";
 
 const cliRuntimes = {
@@ -56,12 +57,14 @@ async function readRawConfig(file: string) {
   return { text, config: JSON.parse(text) as RawConfig };
 }
 
-async function readSettings() {
+async function readSettings(showsHopLimit: boolean) {
   const { config } = await readRawConfig(getConfigPath());
   const subagents = config.extensions?.subagents;
   const available = isExtensionLoaded("subagents");
   const [builtin, clis] = await Promise.all([builtInModels(), cliInstallStates()]);
-  return { available, builtinModels: subagents?.builtinModels !== false, profiles: subagents?.profiles ?? [], builtin, clis };
+  // The page hides the section for an account without Natural conversations, which the setting does nothing for.
+  const hopLimit = showsHopLimit ? { hopLimit: config.agentConversations?.hopLimit ?? DEFAULT_HOP_LIMIT } : {};
+  return { available, builtinModels: subagents?.builtinModels !== false, profiles: subagents?.profiles ?? [], builtin, clis, ...hopLimit };
 }
 
 class SubagentsOff extends Error {}
@@ -124,17 +127,14 @@ function auditProfile(profile?: Profile) {
     model: profile.model, description: profile.description, reasoningEffort: reasoningOf(profile) };
 }
 
-async function saveSettings(c: Context, change: (settings: Settings) => SettingsAuditChange[]) {
+async function saveConfig(c: Context, change: (config: RawConfig) => SettingsAuditChange[]) {
   try {
     const actor = await getAuditActor(c);
     let changes: SettingsAuditChange[] = [];
     await withAgentsLock(path.join(CONFIG_DIR, "agents"), () => reloadAfterExtensionWrite(undefined, async () => {
       const file = await fs.realpath(getConfigPath());
       const [{ text, config }, stat] = await Promise.all([readRawConfig(file), fs.stat(file)]);
-      const settings = { ...config.extensions?.subagents };
-      if (!isExtensionLoaded("subagents") || settings.enabled === false) throw new SubagentsOff();
-      changes = change(settings);
-      config.extensions = { ...config.extensions, subagents: settings };
+      changes = change(config);
       const mode = { exact: stat.mode & 0o7777 };
       await writeJsonAtomic(file, config, mode);
       return () => writeFileAtomic(file, text, mode);
@@ -151,6 +151,17 @@ async function saveSettings(c: Context, change: (settings: Settings) => Settings
     if (error instanceof InvalidProfile) return c.json({ error: "invalid_profile", fields: error.fields }, 400);
     return c.json({ error: "Could not save subagent settings." }, 500);
   }
+}
+
+/** A change of `extensions.subagents`, which needs the extension. */
+function saveSettings(c: Context, change: (settings: Settings) => SettingsAuditChange[]) {
+  return saveConfig(c, (config) => {
+    const settings = { ...config.extensions?.subagents };
+    if (!isExtensionLoaded("subagents") || settings.enabled === false) throw new SubagentsOff();
+    const changes = change(settings);
+    config.extensions = { ...config.extensions, subagents: settings };
+    return changes;
+  });
 }
 
 async function saveProfile(c: Context) {
@@ -173,6 +184,7 @@ export function createSubagentsSettingsRoutes(deps: {
   isSuperadmin: (c: Context) => Promise<boolean>;
   checkWriteOrigin: MiddlewareHandler;
   showsLocalClis: (c: Context) => Promise<boolean>;
+  naturalConversations: (c: Context) => Promise<boolean>;
   listModels: ReturnType<typeof createModelAccess>["listModels"];
 }) {
   const routes = new Hono().basePath("/admin/subagents");
@@ -182,7 +194,20 @@ export function createSubagentsSettingsRoutes(deps: {
     await next();
   });
   routes.use("*", deps.checkWriteOrigin);
-  routes.get("/", async (c) => c.json(await readSettings()));
+  routes.get("/", async (c) => c.json(await readSettings(await deps.naturalConversations(c))));
+  // The limit is a root setting, so it saves also while the subagents extension is off.
+  routes.put("/hop-limit", async (c) => {
+    const body = await c.req.json<{ hopLimit?: unknown }>().catch(() => null);
+    const parsed = HopLimitSchema.safeParse(body?.hopLimit);
+    if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+    const hopLimit = parsed.data;
+    return saveConfig(c, (config) => {
+      const before = config.agentConversations?.hopLimit ?? DEFAULT_HOP_LIMIT;
+      if (hopLimit === DEFAULT_HOP_LIMIT) delete config.agentConversations;
+      else config.agentConversations = { hopLimit };
+      return diffSettings({ hopLimit: before }, { hopLimit });
+    });
+  });
   routes.get("/models", async (c) => {
     const singleUserOnly = await deps.showsLocalClis(c);
     const [models, clis] = await Promise.all([deps.listModels({ singleUserOnly }), cliInstallStates()]);

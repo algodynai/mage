@@ -12,7 +12,7 @@ async function askable(gateway: Gateway, user: "local" | "alice" | "bob") {
   return { status: response.status, body: await response.json() as Askable };
 }
 
-const block = (prompt: string) => prompt.slice(prompt.indexOf("<available_agents>"), prompt.indexOf("</available_agents>") + "</available_agents>".length);
+const block = (prompt: string) => prompt.slice(prompt.indexOf("<available_agents>"), prompt.indexOf("</agent_hops>") + "</agent_hops>".length);
 
 it("lists the agents that an agent can ask, with the same block as its instructions", async () => {
   const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, bird] });

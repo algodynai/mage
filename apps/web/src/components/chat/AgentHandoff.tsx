@@ -1,11 +1,13 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import type { DeviceAskDetails } from "@mage/shared";
 import type { AgentReport, AgentRun, FeedToolCall, WorkingAgent } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Icon } from "../ui/Icon";
 import { ThreadWorking } from "./ThreadWorking";
 import { AssistantText } from "./ChatBlocks";
 import { firstLine } from "./subagent-gist";
-import { agentRunStates as runStates, agentRunStatusText } from "./agent-run-status";
+import { agentRunNeedsOk, agentRunShownStatus, agentRunStates as runStates, agentRunStatusText } from "./agent-run-status";
+import { escapeHidden } from "./escape-hidden";
 
 
 /** The handed-off runs of one answer. A sync wait of the running turn is not a handoff yet. */
@@ -34,8 +36,8 @@ export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trig
     onCleanup(() => clearInterval(timer));
   });
   const row = (run: () => AgentRun) => <>
-    <span class="feed-asked-glyph" role="img" aria-label={offline(run()) ? "Offline" : runStates[run().status].label}>
-      <Show when={offline(run()) ? "wifi-off" as const : runStates[run().status].icon} fallback={<ThreadWorking decorative />}>
+    <span class="feed-asked-glyph" role="img" aria-label={offline(run()) ? "Offline" : runStates[agentRunShownStatus(run())].label}>
+      <Show when={offline(run()) ? "wifi-off" as const : runStates[agentRunShownStatus(run())].icon} fallback={<ThreadWorking decorative />}>
         {(icon) => <Icon name={icon()} size={15} aria-hidden="true" />}
       </Show>
     </span>
@@ -44,7 +46,7 @@ export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trig
     <span class="feed-asked-status">{offline(run()) ? `${run().gateway} is offline` : agentRunStatusText(run(), now())}</span>
   </>;
   return <ul class="feed-asked" role="list">
-    <Index each={props.runs}>{(run) => <li data-status={run().status} data-offline={offline(run()) ? "" : undefined}>
+    <Index each={props.runs}>{(run) => <li data-status={agentRunShownStatus(run())} data-needs-ok={agentRunNeedsOk(run()) ? "" : undefined} data-offline={offline(run()) ? "" : undefined}>
       <Show when={props.open} fallback={row(run)}>
         <button type="button" class="feed-asked-open" data-run-id={run().id} aria-current={props.openId === run().id ? "true" : undefined}
           onClick={(event) => props.open?.(run(), event.currentTarget)}>{row(run)}</button>
@@ -121,4 +123,15 @@ export function AgentsWorkingLine(props: { working: WorkingAgent[]; agentName?: 
       </button>
     </Show>
   </Show>;
+}
+
+/** Takes the place of the working line while a request to ask an agent here waits. "Review" goes to its card. */
+export function AskReviewLine(props: { ask: DeviceAskDetails; avatar?: string; onReview: () => void }) {
+  return <button type="button" class="agents-working ask-review" onClick={props.onReview}>
+    <span class="agents-working-avatars" aria-hidden="true">
+      <span class="feed-agent-avatar"><AgentAvatarFill agentId={props.ask.asking.id} avatar={props.avatar} /></span>
+    </span>
+    <span class="agents-working-text"><b>{escapeHidden(props.ask.asking.name)}</b> needs your OK to ask {escapeHidden(props.ask.asked.name)}</span>{" "}
+    <span class="ask-review-go">Review<Icon name="chevron-right" aria-hidden="true" /></span>
+  </button>;
 }

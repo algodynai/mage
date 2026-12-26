@@ -172,3 +172,12 @@
 .device-access-jobs button { flex: none; margin-top: 2px; }
 .device-access-jobs b { font: 500 14px/20px var(--font); }
 .device-access-jobs p { margin: 0; color: var(--ink-muted); }
+
+/* The switch of linked agents sits between the access modes and the scope line. */
+.device-access-ask { margin: 20px 0 14px; }
+.device-access-link + .device-access-ask,
+.device-access-link-note + .device-access-ask { margin-top: 0; }
+/* A 44 px high touch area around each switch. */
+.device-access-jobs button { position: relative; }
+.device-access-jobs button::before { content: ""; position: absolute; inset: -12px -6px; }
+@media (max-width: 760px) { .device-access-load-error .ui-button { min-height: 44px; } }

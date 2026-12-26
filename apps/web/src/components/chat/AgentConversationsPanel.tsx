@@ -1,3 +1,4 @@
+import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
 import type { AgentRun } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
@@ -14,7 +15,12 @@ export function agentConversationsHint(state: AgentConversations): string {
   return `${working ? `${working} working` : "Nothing running"} · ${state.todayCount()} today`;
 }
 
-export function AgentConversationsPanel(props: { state: AgentConversations; agentName: string }) {
+export function AgentConversationsPanel(props: {
+  state: AgentConversations;
+  agentName: string;
+  /** Where the user changes the hop limit. Absent for a user who can't change it. */
+  hopSettingsHref?: string;
+}) {
   let root!: HTMLDivElement;
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
@@ -99,6 +105,10 @@ export function AgentConversationsPanel(props: { state: AgentConversations; agen
             <summary><Icon name="chevron-right" size={14} aria-hidden="true" />What {props.agentName} sees in the instructions</summary>
             <pre>{askable().instructions}</pre>
           </details>
+          <Show when={askable().hopLimit}>{(limit) => <p class="agent-conversations-hops">
+            <span>{limit() === 1 ? "1 hop" : `${limit()} hops`} per pair of agents in a conversation.</span>
+            <Show when={props.hopSettingsHref}>{(href) => <A href={href()}>Change in Settings</A>}</Show>
+          </p>}</Show>
         </Show>
       </section>
     }</Show>

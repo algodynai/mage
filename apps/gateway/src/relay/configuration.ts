@@ -130,6 +130,7 @@ const rules: Rule[] = [
   { methods: ["PUT"], path: /^\/api\/admin\/cli-runtimes$/, json: true },
   { methods: ["GET"], path: /^\/api\/admin\/subagents(?:\/models)?$/ },
   { methods: ["PUT"], path: /^\/api\/admin\/subagents\/builtin-models$/, json: true },
+  { methods: ["PUT"], path: /^\/api\/admin\/subagents\/hop-limit$/, json: true },
   { methods: ["POST", "PUT"], path: /^\/api\/admin\/subagents\/profiles$/, json: true },
   { methods: ["DELETE"], path: /^\/api\/admin\/subagents\/profiles$/, bodyless: true },
   // Server CLIs: the remote enforces superadmin and the setting. A single-user remote answers without sign-in.

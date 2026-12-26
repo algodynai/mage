@@ -11,9 +11,11 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- **Settings → Subagents** sets how many hops two agents have in one conversation (1 to 10, default 3). On a multi-user gateway, only superadmins change it. Agents read the limit and their current hop, the Agent Conversations panel shows it, and a run detail marks the last hop.
 - Agents can ask agents on a linked multi-user gateway, as `agent@gateway`. The run continues while the link is down, and the report arrives after it returns.
 - In a direct chat, type @ or press the @ button to choose an agent that your agent brings in.
 - On a multi-user gateway, a paired Mattermost user who may use CLI runtimes can now run a CLI runtime agent in channels, group DMs and room-bound channels.
+- Agents on a linked multi-user gateway can ask agents on your computer. Nothing runs before you allow it on a card in the chat, unless the new "without your OK" switch of that chat is on. **Full access that is already on in a remote agent's chat now includes agents.** The "scheduled jobs" switch of a remote agent now also covers its requests to ask your agents.
 - Agents can ask other agents with `ask_agent` and wait for the answer in direct chats. The runs are readable through the API.
 - An agent can hand work off with `ask_agent` `mode: "async"`, end its turn, and reply once when all reports are in. The chat shows who works and each report.
 - Mage now has a license: GNU AGPL 3.0. The extension SDK in `packages/shared` uses the MIT license.

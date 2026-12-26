@@ -18,8 +18,10 @@ export type AgentRunMaps = {
   /** Opens a run. Without it, rows and boxes are not buttons. */
   open?: (run: AgentRun, trigger: HTMLElement) => void;
   openId?: () => string | undefined;
+  /** True while a card asks the user about a request to this agent. */
+  awaitsOk?: (agent: string, message: string) => boolean;
 };
-type AnswerCall = { id?: string; name: string; arguments?: unknown };
+type AnswerCall = { id?: string; name: string; arguments?: unknown; result?: { text?: string } };
 
 type ActivityProps = {
   steps: readonly ActivityStep[];
@@ -35,6 +37,10 @@ type ActivityProps = {
   agentRuns?: AgentRunMaps;
   /** The agents for whose handed-off work this settled answer waits. */
   waitingFor?: readonly string[];
+  /** The run of these steps, or a run below it, waits for the answer of the user. */
+  needsOk?: boolean;
+  /** This is the line that says so: the last one of the run. */
+  saysNeedsOk?: boolean;
   /** Writes times as an agent run does: "8:20" for the work, "4s" and not "4.0s" for a step. */
   runTimes?: boolean;
   /** All tool calls of the answer, when the answer has more than one activity line. */
@@ -136,6 +142,15 @@ function askArgs(call: AnswerCall) {
   return { action: text("action"), agent: text("agent"), runId: text("runId"), message: text("message") };
 }
 
+/** The run that the result of a request is about. A refused request names none. */
+function resultRunId(text = ""): unknown {
+  try {
+    return JSON.parse(text)?.runId;
+  } catch {
+    return;
+  }
+}
+
 /** The gateway sends a refusal as JSON with an `error` field. Other errors are plain text. */
 function refusalReason(text: string): string {
   try {
@@ -165,9 +180,12 @@ type Ask = {
 function AskStep(props: { ask: Ask; now: number; runs?: AgentRunMaps }) {
   const elapsed = (end?: number) => props.ask.startedAt === undefined || end === undefined ? undefined : end - props.ask.startedAt;
   const offline = () => props.ask.run?.offlineSince !== undefined;
+  const needsOk = () => !!props.ask.run?.needsOk && (props.ask.status === "working" || props.ask.status === "waiting");
+  const shownStatus = () => needsOk() ? "waiting" as const : props.ask.status;
   const statusText = () => {
     const { status, run } = props.ask;
     if (offline()) return `${run!.gateway} is offline`;
+    if (needsOk()) return "Needs your OK";
     if (status === "working") {
       const time = elapsed(props.now);
       return time === undefined ? "" : formatElapsedTimer(time);
@@ -188,9 +206,9 @@ function AskStep(props: { ask: Ask; now: number; runs?: AgentRunMaps }) {
         <AgentAvatarFill agentId={props.ask.run?.agentId ?? props.ask.key} avatar={props.ask.run?.avatar} />
       </span>
       <span class="yp-askbox__task" title={props.ask.task}>{props.ask.task}</span>
-      <span class="yp-askbox__status" data-status={offline() ? "offline" : props.ask.status}>
-        <span class="yp-askbox__glyph" role="img" aria-label={offline() ? "Offline" : askStates[props.ask.status]}>
-          <Show when={offline() ? "wifi-off" as const : props.ask.status !== "working" && askIcons[props.ask.status as keyof typeof askIcons]}
+      <span class="yp-askbox__status" data-status={offline() ? "offline" : shownStatus()} data-needs-ok={needsOk() ? "" : undefined}>
+        <span class="yp-askbox__glyph" role="img" aria-label={offline() ? "Offline" : askStates[shownStatus()]}>
+          <Show when={offline() ? "wifi-off" as const : shownStatus() !== "working" && askIcons[shownStatus() as keyof typeof askIcons]}
             fallback={<ThreadWorking decorative />}>
             {(icon) => <Icon name={icon()} size={14} aria-hidden="true" />}
           </Show>
@@ -277,17 +295,53 @@ export function Activity(props: ActivityProps) {
       return other?.action === "status" && other.runId === args.runId;
     });
   };
-  const visible = createMemo(() => props.steps.filter((step) => !repeatsAsk(step)));
+  /** A card waits for this request to an agent of this computer. */
+  const asksForOk = (args: NonNullable<ReturnType<typeof askArgs>>) => {
+    // A resume names only the earlier run. In a run, an agent of this computer has no gateway suffix.
+    const earlier = args.runId ? props.agentRuns?.byId().get(args.runId)?.agentId : undefined;
+    const local = args.agent ? args.agent.includes("@") : !!earlier && !earlier.includes("@");
+    return local && !!props.agentRuns?.awaitsOk?.(args.agent ?? earlier!, args.message ?? "");
+  };
+  /** A request that the card below waits for has no run yet. The card and its "OK" line stand for it. */
+  const startOnCard = (step: ActivityStep) => {
+    const args = step.type === "tool" ? askArgs(step) : undefined;
+    // The call can return before the answer: an async question, or a long wait.
+    if (step.type !== "tool" || !args || state(step) === "failed" || props.agentRuns?.byCall().has(step.id ?? "")) return false;
+    // In a run that needs the OK of the user, the request without an answer is not a step yet.
+    if (props.needsOk) return args.action === "start" || args.action === "resume";
+    return asksForOk(args);
+  };
+  /**
+   * The run is a request without an answer: the result of its call names it.
+   * Text can split the request and its status check into two lines, so this reads the whole answer.
+   */
+  const waitsForOk = (runId: string) => (props.answerCalls ?? props.steps.filter((step): step is ToolStep => step.type === "tool")).some((call) => {
+    const args = askArgs(call);
+    return (args?.action === "start" || args?.action === "resume") && !props.agentRuns?.byCall().has(call.id ?? "") &&
+      (!!props.needsOk || asksForOk(args)) && resultRunId(call.result?.text) === runId;
+  });
+  /** A status check of a request without an answer has no run either. */
+  const onCard = (step: ActivityStep) => {
+    const args = step.type === "tool" ? askArgs(step) : undefined;
+    if (step.type !== "tool" || args?.action !== "status") return startOnCard(step);
+    return !!args.runId && state(step) !== "failed" && waitsForOk(args.runId);
+  };
+  const shown = createMemo(() => props.steps.filter((step) => !onCard(step)));
+  const visible = createMemo(() => shown().filter((step) => !repeatsAsk(step)));
+  /** False also when the only running call is on the card: the user is the one who works then. */
+  // Read on use, not in a memo: a memo also runs while a plain transcript replaces its steps.
+  const running = () => !!props.running && !props.saysNeedsOk && (!props.agentRuns?.awaitsOk || !props.steps.some(onCard) ||
+    shown().some((step) => step.type === "tool" && state(step) === "running"));
   const askedAgents = (steps: readonly ActivityStep[]) => new Map(steps.flatMap((step) => {
     const ask = askOf(step);
     return ask ? [[ask.key, ask.name] as const] : [];
   }));
   /** The agent names, while every running call only waits for an asked agent. */
   const waitingOnAgents = createMemo(() => {
-    if (!props.running) return;
-    const live = props.steps.filter((step): step is ToolStep => step.type === "tool" && state(step) === "running");
+    if (!running()) return;
+    const live = shown().filter((step): step is ToolStep => step.type === "tool" && state(step) === "running");
     if (!live.length || !live.every(askOf)) return;
-    const unfinished = props.steps.filter((step) => {
+    const unfinished = shown().filter((step) => {
       const status = askOf(step)?.status;
       return status === "working" || status === "waiting";
     });
@@ -302,7 +356,7 @@ export function Activity(props: ActivityProps) {
     const previous = props.steps[props.steps.indexOf(step) - 1];
     return stepLabel(step, previous?.type === "thinking" ? previous.content : undefined, toolLabelTemplates());
   };
-  const liveCall = () => props.steps.findLast((step): step is ToolStep => step.type === "tool" && state(step) === "running");
+  const liveCall = () => shown().findLast((step): step is ToolStep => step.type === "tool" && state(step) === "running");
   const liveThought = () => props.steps.findLast((step): step is ThoughtStep => step.type === "thinking" && !!step.active);
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
@@ -319,21 +373,23 @@ export function Activity(props: ActivityProps) {
     const timer = setInterval(() => setAskNow(Date.now()), 1000);
     onCleanup(() => clearInterval(timer));
   });
+  /** The line waits: for the OK of the user, or for runs that the answer handed off. */
+  const held = () => !!props.saysNeedsOk || !!props.waitingFor?.length;
   const label = createMemo(() => {
     const handedOff = !props.running && props.waitingFor?.length ? props.waitingFor : undefined;
-    if (handedOff) {
+    if (props.saysNeedsOk || handedOff) {
       const { calls, steps } = model();
       const asked = askedAgents(visible()).size;
       const counted = props.mode === "simple" ? steps : calls;
-      return [`Waiting for ${handedOff.join(" and ")}`, counted > 0 && quantity(counted, props.mode === "simple" ? "step" : "tool call"),
+      return [props.saysNeedsOk ? "Needs your OK" : `Waiting for ${handedOff!.join(" and ")}`, counted > 0 && quantity(counted, props.mode === "simple" ? "step" : "tool call"),
         asked > 0 && `${quantity(asked, "agent")} asked`].filter(Boolean).join(" · ");
     }
     const waiting = waitingOnAgents();
     if (waiting) {
       const names = waiting.length === 2 ? waiting.join(" and ") : waiting.join(", ");
-      return `Waiting for ${names} · ${quantity(askedAgents(props.steps).size, "agent")} asked`;
+      return `Waiting for ${names} · ${quantity(askedAgents(shown()).size, "agent")} asked`;
     }
-    if (props.running) return activityLiveLabel(props.steps, props.pendingLabel, {
+    if (running()) return activityLiveLabel(shown(), props.pendingLabel, {
       stopped: props.stopped, templates: toolLabelTemplates(),
     });
     const elapsed = duration(props.steps, props.runTimes ? formatElapsedTimer : undefined);
@@ -417,12 +473,12 @@ export function Activity(props: ActivityProps) {
   }
 
   // A line that holds only repeated status checks has nothing to show.
-  const empty = () => !props.running && props.steps.length > 0 && !visible().length;
+  const empty = () => !running() && !props.saysNeedsOk && props.steps.length > 0 && !visible().length;
 
-  return <Show when={!empty()}><details class="yp-activity" data-state={props.running ? (waitingOnAgents() ? "wait" : "run") : props.waitingFor?.length ? "wait" : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
+  return <Show when={!empty()}><details class="yp-activity" data-state={running() ? (waitingOnAgents() ? "wait" : "run") : held() ? "wait" : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
     <summary class="yp-activity__line">
       <span class="yp-activity__glyph">
-        <Show when={props.running} fallback={<Show when={!props.waitingFor?.length} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
+        <Show when={running()} fallback={<Show when={!held()} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
           <Marker summary nova={nova} state={props.stopped ? "stopped" : props.failedWithoutReply ? "failed" : "done"} />
         </Show>}>
           <Show when={!waitingOnAgents()} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
@@ -435,7 +491,7 @@ export function Activity(props: ActivityProps) {
           <span class="is-out" data-label={previous()} aria-hidden="true" />
         }</Show>
         <For each={[label()]}>{(current) =>
-          <span classList={{ "yp-thinking__text": props.running && !waitingOnAgents() }}>{current}</span>
+          <span classList={{ "yp-thinking__text": running() && !waitingOnAgents() }}>{current}</span>
         }</For>
       </span>
       <Icon name="chevron-right" class="yp-activity__chev" size={13} aria-hidden="true" />

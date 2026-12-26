@@ -9,6 +9,7 @@ import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
 import { durableModeFor } from "../durable-mode/resolve.js";
 import { requireActorExecution } from "../extensions/runtime.js";
+import { hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
 
 export type AgentRunStatus = "working" | "waiting" | "done" | "failed" | "stopped";
 
@@ -39,7 +40,12 @@ export type AgentRunRecord = {
   handedOff?: number;
   /** 1: a tool call already gave the final result to the caller. */
   collected?: number;
+  /** 1: a request that the user of a linked computer did not allow. It is not a run, and no list or panel shows it. */
+  asking?: number;
 };
+
+/** The chat of this computer where the user answers the requests of one conversation of a linked gateway. */
+export type LinkedChat = { agentId: string; chat: string };
 
 /** The runs that one turn started, until the caller has their reports. */
 export type AgentRunGroup = {
@@ -72,14 +78,24 @@ export type AgentConversationRecord = {
   requestId?: string;
 };
 
-export type AskableAgent = { id: string; name: string; role?: string; avatar?: string; gateway?: string };
+/** `needsApproval`: the user of its computer must allow each request. */
+export type AskableAgent = { id: string; name: string; role?: string; avatar?: string; gateway?: string; needsApproval?: true };
 
 export type LinkedAgent = AskableAgent & { gateway: string; rawId: string; peer: string };
 
 export type RemoteStart = {
   runId: string; conversationId: string; agent: string; message: string; callerId: string; callerName: string;
   resumes?: string; hop: number; hopLimit: number;
+  /** The run that asks. */
+  parentRunId?: string;
+  /** The nearest run above the new run that the receiving gateway asked for. */
+  viaRunId?: string;
 };
+
+/** The link that carries a request. `name` is the gateway name of its agents, and `userId` is the user who owns the runs. */
+export type AgentRunPeer = { key: string; userId: string; name: string };
+
+export type AgentRunAcceptance = { ok: true } | { refused: true } | { error: string };
 
 export type RemoteRun = {
   id: string; parentRunId: string | null; resumes?: string; callerAgentId: string; callerName: string;
@@ -90,13 +106,19 @@ export type RemoteRun = {
 
 /** What the service needs from the gateway links. */
 export interface LinkedAgentLinks {
-  list(): Promise<LinkedAgent[]>;
-  /** The linked gateway that an ID such as `pom@ridge` names. */
-  gatewayOf(wireId: string): { gateway: string; connected: boolean } | undefined;
+  list(owner: string): Promise<LinkedAgent[]>;
+  /** The linked gateway of this user that an ID such as `pom@ridge` names. */
+  gatewayOf(owner: string, wireId: string): { gateway: string; connected: boolean } | undefined;
+  /** A turn with a device turn token started a conversation here. */
+  chat(owner: string, conversationId: string, turnToken: string): void;
+  /** True while a request below the run waits for the answer of the user of this computer. */
+  needsOk(runId: string): boolean;
+  /** A run reached its end. */
+  ended(runId: string): void;
   connected(peer: string): boolean;
   offlineSince(peer: string): number | undefined;
   fits(start: RemoteStart): boolean;
-  start(peer: string, start: RemoteStart): Promise<{ state: "ok" | "refused" | "no-answer" } | { state: "failed"; error: string }>;
+  start(peer: string, start: RemoteStart): Promise<{ state: "ok" | "refused" | "no-answer" | "pending" } | { state: "failed" | "denied"; error: string }>;
   /** Sends a stored stop and reads the state of the run again. */
   sync(runId: string): Promise<void>;
   /** A run changed here. Its caller can be on a linked gateway. */
@@ -120,8 +142,6 @@ export interface AgentRunTargetHost {
   agentRunTrace(sessionKey: string, firstEntry?: number, throughEntry?: number, requestId?: string):
     Promise<{ items: RoomRunTrace["items"]; live: RoomRunTrace["live"] }>;
 }
-
-export const ASK_AGENT_HOP_LIMIT = 3;
 
 export function askAgentWaitMs(): number {
   return envLimit("MAGE_ASK_AGENT_WAIT_MS", 45_000);
@@ -179,7 +199,7 @@ const RUN_COLUMNS: Record<keyof AgentRunRecord, string> = {
   startedAt: "started_at", endedAt: "ended_at", reply: "reply", error: "error", stoppedBy: "stopped_by",
   stoppedByLabel: "stopped_by_label", owedRunIds: "owed_run_ids",
   hop: "hop", firstEntry: "first_entry", answerEntry: "answer_entry",
-  turnKey: "turn_key", handedOff: "handed_off", collected: "collected",
+  turnKey: "turn_key", handedOff: "handed_off", collected: "collected", asking: "asking",
   askedPeer: "asked_peer", callerPeer: "caller_peer", askedName: "asked_name", askedRole: "asked_role",
   askedAvatar: "asked_avatar", callerName: "caller_name", openRemote: "open_remote", stopPending: "stop_pending", acked: "acked",
 };
@@ -235,7 +255,12 @@ export class AgentRunStore {
         turn_key TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, caller_agent TEXT NOT NULL, parent_run_id TEXT,
         caller_ref TEXT NOT NULL, turn_over INTEGER NOT NULL, delivered INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS linked_chats (
+        conversation_id TEXT NOT NULL, peer TEXT NOT NULL, agent_id TEXT NOT NULL, chat TEXT NOT NULL,
+        PRIMARY KEY (conversation_id, peer)
+      );
     `);
+    this.addColumn("runs", "asking", "INTEGER");
     this.addColumn("runs", "turn_key", "TEXT");
     this.addColumn("runs", "handed_off", "INTEGER");
     this.addColumn("runs", "collected", "INTEGER");
@@ -280,11 +305,34 @@ export class AgentRunStore {
     this.db.prepare("UPDATE runs SET handed_off = 1 WHERE turn_key = ? AND collected IS NULL").run(turnKey);
   }
 
+  /** A stored entry never changes. */
+  linkChat(conversationId: string, peer: string, { agentId, chat }: LinkedChat): void {
+    this.db.prepare("INSERT OR IGNORE INTO linked_chats (conversation_id, peer, agent_id, chat) VALUES (?,?,?,?)")
+      .run(conversationId, peer, agentId, chat);
+  }
+
+  linkedChat(conversationId: string, peer: string): LinkedChat | undefined {
+    return this.db.prepare("SELECT agent_id AS agentId, chat FROM linked_chats WHERE conversation_id = ? AND peer = ?")
+      .get(conversationId, peer) as LinkedChat | undefined;
+  }
+
+  /** The asking agent has the errors of these requests. */
+  collectRequests(turnKey: string): void {
+    this.db.prepare("UPDATE runs SET collected = 1 WHERE turn_key = ? AND asking = 1").run(turnKey);
+  }
+
+  /** Deletes each ended request that the asking agent has. A stop that the other gateway does not know yet stays. */
+  purgeRequests(): void {
+    this.db.prepare(`DELETE FROM runs WHERE asking = 1 AND collected = 1 AND stop_pending IS NULL AND NOT ${LIVE}`).run();
+  }
+
   /** One transaction: a restart sees the old request with an open group, or the new request. */
   markDelivered(turnKey: string, parentRunId: string | undefined, requestId: string): void {
     this.db.transaction(() => {
       if (parentRunId !== undefined) this.updateRun(parentRunId, { requestId });
       this.closeGroup(turnKey);
+      this.collectRequests(turnKey);
+      this.purgeRequests();
     })();
   }
 
@@ -315,14 +363,26 @@ export class AgentRunStore {
     return conversation;
   }
 
+  /** Only a conversation of another gateway takes a limit. One that started here follows the setting. */
+  setHopLimit(conversationId: string, hopLimit: number): void {
+    this.db.prepare("UPDATE conversations SET hop_limit = ? WHERE id = ? AND origin_gateway IS NOT NULL").run(hopLimit, conversationId);
+  }
+
   getRun(id: string): AgentRunRecord | undefined { return this.runs("WHERE id = ?", id)[0]; }
+
+  /** The runs that a local agent asks or is asked in one conversation. */
+  runsOfAgent(conversationId: string, agentId: string): AgentRunRecord[] {
+    return this.runs(`WHERE conversation_id = ? AND ((caller_agent = ? AND caller_peer IS NULL) OR (asked_agent = ? AND asked_peer IS NULL))
+      ORDER BY started_at, rowid`, conversationId, agentId, agentId);
+  }
 
   /** Counts the runs between the pair, in both directions, and inserts in one transaction. */
   insertRunWithHop(run: Omit<AgentRunRecord, "hop">, limit: number): { ok: true; hop: number } | { ok: false } {
     return this.db.transaction((): { ok: true; hop: number } | { ok: false } => {
       const caller = [run.callerAgentId, run.callerPeer ?? null];
       const asked = [run.askedAgentId, run.askedPeer ?? null];
-      const { count } = this.db.prepare(`SELECT COUNT(*) AS count FROM runs WHERE conversation_id = ?
+      // A request that ended without the OK of the user uses no hop.
+      const { count } = this.db.prepare(`SELECT COUNT(*) AS count FROM runs WHERE conversation_id = ? AND NOT (asking IS 1 AND NOT ${LIVE})
         AND ((caller_agent = ? AND caller_peer IS ? AND asked_agent = ? AND asked_peer IS ?)
           OR (caller_agent = ? AND caller_peer IS ? AND asked_agent = ? AND asked_peer IS ?))`)
         .get(run.conversationId, ...caller, ...asked, ...asked, ...caller) as { count: number };
@@ -427,7 +487,8 @@ export class AgentRunStore {
 
   /** `conversation` selects only the runs that the agent asked directly from that chat. */
   listForAgent(agentId: string, actingUser: string, options: { conversation?: string; limit: number; before?: string }): AgentRunRecord[] {
-    const where = ["((runs.asked_agent = ? AND runs.asked_peer IS NULL) OR (runs.caller_agent = ? AND runs.caller_peer IS NULL))", "conversations.acting_user = ?"];
+    const where = ["((runs.asked_agent = ? AND runs.asked_peer IS NULL) OR (runs.caller_agent = ? AND runs.caller_peer IS NULL))", "conversations.acting_user = ?",
+      "runs.asking IS NOT 1"];
     const args: unknown[] = [agentId, agentId, actingUser];
     if (options.conversation !== undefined) {
       // A wake-up turn in Main can continue a thread request. Its runs belong to the chat of the call.
@@ -455,7 +516,7 @@ export type AskToolInput = {
   args: unknown;
   caller:
     /** `conversationId` is set in a wake-up turn: its calls stay in the conversation of the request. */
-    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string }
+    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string; deviceTurnToken?: string }
     | { kind: "agent-run"; sessionKey: string; turnKey?: string };
   waitLimitMs?: number;
   signal?: AbortSignal;
@@ -485,6 +546,7 @@ function parseAskArgs(value: unknown): AskArgs | string {
 
 const failure = (error: string) => ({ isError: true as const, error });
 const RUN_NOT_FOUND = "Run not found.";
+const NOT_ANSWERED_HINT = "The user did not answer the request yet. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
 const HANDED_OFF_HINT = "Tell the user who you asked, then end your turn. Do not poll: one message will bring all reports.";
 const STILL_WORKING_HINT = "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later.";
 
@@ -493,7 +555,7 @@ function callerRef(caller: AskToolInput["caller"]): string {
   return caller.sessionRef === "durable-main" ? "main" : caller.sessionRef;
 }
 
-function reportText(request: string, reports: AgentReport[]): string {
+function reportText(request: string, reports: AgentReport[], hops: AgentHops): string {
   return [
     "Reports from the agents that you asked. The user did not write this message. Write one reply to the user.",
     `Original request:\n${request}`,
@@ -503,7 +565,9 @@ function reportText(request: string, reports: AgentReport[]): string {
       report.error ? `Error: ${report.error}` : "",
       report.stoppedBy ? `Stopped by ${report.stoppedBy}.` : "",
     ].filter(Boolean).join("\n")),
-  ].join("\n\n");
+    // The instructions of Main and threads name no pair, so that the prompt cache of a chat stays.
+    hopLines(hops).join("\n"),
+  ].filter(Boolean).join("\n\n");
 }
 
 /** A stored `stoppedBy` is an agent ID, "user", or "user:<name>", so a user name never reads as an agent ID. */
@@ -533,9 +597,10 @@ function runStoppedBy(run: AgentRunRecord): string | undefined {
   return run.stoppedByLabel ?? (run.stoppedBy === undefined ? undefined : stoppedByName(run.stoppedBy));
 }
 
-function snapshot(run: AgentRunRecord) {
+/** A run for the result of `ask_agent`. The instructions of a turn don't change, so the hop numbers are here too. */
+function snapshot(run: AgentRunRecord, hopLimit: number) {
   return {
-    runId: run.id, agent: askedAgentWireId(run), status: run.status,
+    runId: run.id, agent: askedAgentWireId(run), status: run.status, hop: run.hop, hopLimit,
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     ...(run.error === undefined ? {} : { error: run.error }),
     ...(runStoppedBy(run) === undefined ? {} : { stoppedBy: runStoppedBy(run) }),
@@ -602,7 +667,7 @@ export class AgentRunsService {
   /** Local agents, then agents of connected linked gateways. Only the local user of a desktop has links. */
   async askableAll(owner: string, callerAgentId: string): Promise<AskableAgent[]> {
     const local = await this.askable(owner, callerAgentId);
-    const linked = owner === "local" ? await this.links?.list() ?? [] : [];
+    const linked = await this.links?.list(owner) ?? [];
     return [...local, ...linked.filter((agent) => !getAgent(agent.id))
       .map(({ rawId: _rawId, peer: _peer, ...agent }) => agent)];
   }
@@ -631,15 +696,46 @@ export class AgentRunsService {
     return this.waitForRun(input, own, this.callerRun(input));
   }
 
+  /** The hops of an agent. Without a session, it reads from a chat, which follows the setting and names no pair. */
+  hopsInSession(agentId: string, sessionKey?: string): AgentHops {
+    const id = sessionKey === undefined ? undefined : this.admitted.get(sessionKey);
+    const run = sessionKey === undefined ? undefined
+      : id === undefined ? this.store.liveRunInSession(sessionKey, agentId) : this.store.getRun(id);
+    return this.hops(run && this.store.getConversation(run.conversationId), agentId);
+  }
+
+  private hops(conversation: AgentConversationRecord | undefined, agentId: string): AgentHops {
+    const pairs = new Map<string, { name: string; hop: number }>();
+    for (const run of conversation ? this.store.runsOfAgent(conversation.id, agentId) : []) {
+      // A request that ended without the OK of the user used no hop.
+      if (run.asking && !isLive(run)) continue;
+      const asks = run.callerAgentId === agentId && run.callerPeer === undefined;
+      const other = asks ? askedAgentWireId(run) : callerAgentWireId(run);
+      const hop = Math.max(run.hop, pairs.get(other)?.hop ?? 0);
+      pairs.set(other, { name: asks ? askedAgentName(run) : callerAgentName(run), hop });
+    }
+    return { limit: hopLimitOf(conversation), pairs: [...pairs.values()] };
+  }
+
+  private snapshot(run: AgentRunRecord) {
+    return snapshot(run, hopLimitOf(this.store.getConversation(run.conversationId)));
+  }
+
   /** The result of a run for the caller. A final result that reaches the caller leaves its group. */
   private give(input: AskToolInput, runId: string) {
     const run = this.store.getRun(runId)!;
     const group = run.turnKey === undefined ? undefined : this.store.group(run.turnKey);
-    if (!isLive(run) && !input.signal?.aborted && group && group.callerRef === callerRef(input.caller) &&
-      !(group.turnOver && group.turnKey === input.caller.turnKey)) {
+    if (!isLive(run) && !input.signal?.aborted && (!group ? run.asking === 1 : group.callerRef === callerRef(input.caller) &&
+      !(group.turnOver && group.turnKey === input.caller.turnKey))) {
       this.store.updateRun(runId, { collected: 1 });
     }
-    return snapshot(run);
+    this.store.purgeRequests();
+    return {
+      ...this.snapshot(run),
+      ...(run.asking && isLive(run) ? { hint: NOT_ANSWERED_HINT } : {}),
+      // A request that ended without a run is a failed call, not an answer.
+      ...(run.asking && run.status === "failed" ? { isError: true as const } : {}),
+    };
   }
 
   /** The live run of an agent that calls from its own agent run. A stopped turn has none. */
@@ -654,7 +750,7 @@ export class AgentRunsService {
   private async start(input: AskToolInput, agent: string, message: string, handOff: boolean, resumed?: AgentRunRecord): Promise<unknown> {
     const { callerAgentId, owner, caller } = input;
     // A local agent with exactly that ID wins. Then a linked gateway name. Then the suffix of this gateway.
-    const link = owner === "local" && !getAgent(agent) ? this.links?.gatewayOf(agent) : undefined;
+    const link = !getAgent(agent) ? this.links?.gatewayOf(owner, agent) : undefined;
     if (resumed?.askedPeer && !this.links?.connected(resumed.askedPeer)) return failure(`${resumed.askedGateway} is offline`);
     if (link && !link.connected) return failure(`${link.gateway} is offline`);
     const remote = !!link || !!resumed?.askedPeer;
@@ -666,7 +762,7 @@ export class AgentRunsService {
     const parentRun = this.callerRun(input);
     const askable = await this.askableAll(owner, callerAgentId);
     const unknown = () => failure(`No agent "${agent}". You can ask: ${askable.map((candidate) => candidate.id).join(", ") || "none"}.`);
-    const linked = remote ? (await this.links!.list()).find((candidate) => candidate.id === agent) : undefined;
+    const linked = remote ? (await this.links!.list(owner)).find((candidate) => candidate.id === agent) : undefined;
     const target = remote ? linked : askable.find((candidate) => candidate.id === localId);
     if (!target || (resumed?.askedPeer && linked?.peer !== resumed.askedPeer)) return unknown();
     const targetId = linked?.rawId ?? localId;
@@ -678,22 +774,19 @@ export class AgentRunsService {
     }
     if (caller.kind === "agent-run" && (!parentRun || !isLive(this.store.getRun(parentRun.id)!))) return failure(RUN_NOT_FOUND);
     if (caller.kind === "chat" && this.stoppedTurns.has(caller.turnKey)) return failure("This turn was stopped.");
-    const conversation = caller.kind === "agent-run"
+    const known = caller.kind === "agent-run"
       ? this.store.getConversation(parentRun!.conversationId)!
       : (caller.conversationId === undefined ? undefined : this.store.getConversation(caller.conversationId)) ??
-        this.store.conversationByTurnKey(caller.turnKey) ?? this.store.createConversation({
-        id: randomUUID(), actingUser: owner, firstAgentId: callerAgentId, originAgentId: callerAgentId,
-        originConversation: caller.sessionRef === "durable-main" ? "main" : caller.sessionRef,
-        request: caller.requestText, requestId: caller.requestId, startedAt: this.now(), turnKey: caller.turnKey,
-      });
+        this.store.conversationByTurnKey(caller.turnKey);
+    const conversation = known ?? this.createChatConversation(input);
 
     const runId = randomUUID();
     const sessionKey = resumed?.sessionKey ?? `agent:${randomUUID()}`;
-    const limit = conversation.hopLimit ?? ASK_AGENT_HOP_LIMIT;
+    const limit = hopLimitOf(conversation);
     const callerName = getAgent(callerAgentId)?.name ?? callerAgentId;
     const remoteStart: RemoteStart | undefined = linked && {
       runId, conversationId: conversation.id, agent: targetId, message, callerId: callerAgentId, callerName,
-      resumes: resumed?.id, hop: limit, hopLimit: limit,
+      resumes: resumed?.id, hop: limit, hopLimit: limit, parentRunId: parentRun?.id, viaRunId: this.askedFrom(parentRun, linked.peer),
     };
     if (remoteStart && !this.links!.fits(remoteStart)) return failure(`The message is too large to send to ${linked!.gateway}.`);
     const inserted = this.store.insertRunWithHop({
@@ -702,6 +795,7 @@ export class AgentRunsService {
       toolCallId: input.toolCallId, task: message, status: "working", startedAt: this.now(),
       turnKey: caller.turnKey, ...(handOff ? { handedOff: 1 } : {}),
       ...(linked && { askedPeer: linked.peer, askedName: linked.name, askedRole: linked.role, askedAvatar: linked.avatar, openRemote: 1 }),
+      ...(linked?.needsApproval && { asking: 1, status: "waiting" }),
     }, limit);
     if (!inserted.ok) {
       return failure(`You and ${target.name} have used all ${limit} hops in this conversation. Answer with what you have and say what is missing.`);
@@ -722,22 +816,57 @@ export class AgentRunsService {
         this.changed(parentRun?.id ?? runId);
         return unknown();
       }
+      if (answer.state === "denied") {
+        this.pending.delete(runId);
+        this.store.deleteRun(runId);
+        this.changed(parentRun?.id ?? runId);
+        return failure(answer.error);
+      }
       if (answer.state === "failed") {
         this.settleRun(runId, { state: "failed", error: answer.error });
         this.store.updateRun(runId, { openRemote: 0 });
         return this.give(input, runId);
       }
-      if (answer.state === "ok") this.store.updateRun(runId, { acked: 1 });
+      if (answer.state === "ok" || answer.state === "pending") this.store.updateRun(runId, { acked: 1 });
+      if (answer.state === "ok") this.approveRequest(runId);
     } else {
       const origin = conversation.originConversation === "main" ? "Main" : "a thread";
       const text = `[from ${callerName} (agent), for ${input.userName}, in ${origin}]\n` +
         `Your final answer goes back to ${callerName}. The user does not read this conversation.\n\n${message}`;
       if (!await this.admit(runId, targetId, sessionKey, owner, callerAgentId, callerName, text)) return this.give(input, runId);
     }
-    if (handOff && isLive(this.store.getRun(runId)!)) {
-      return { runId, agent: askedAgentWireId(this.store.getRun(runId)!), status: "working", hint: HANDED_OFF_HINT };
+    const current = this.store.getRun(runId)!;
+    if (handOff && isLive(current)) {
+      return { runId, agent: askedAgentWireId(current), status: current.status, hop: inserted.hop, hopLimit: limit,
+        hint: current.asking ? `${NOT_ANSWERED_HINT} ${HANDED_OFF_HINT}` : HANDED_OFF_HINT };
     }
     return this.waitForRun(input, this.store.getRun(runId)!, parentRun);
+  }
+
+  private createChatConversation({ callerAgentId, owner, caller }: AskToolInput): AgentConversationRecord {
+    if (caller.kind !== "chat") throw new Error("Only a chat turn starts a conversation");
+    const conversation = this.store.createConversation({
+      id: randomUUID(), actingUser: owner, firstAgentId: callerAgentId, originAgentId: callerAgentId,
+      originConversation: caller.sessionRef === "durable-main" ? "main" : caller.sessionRef,
+      request: caller.requestText, requestId: caller.requestId, startedAt: this.now(), turnKey: caller.turnKey,
+    });
+    if (caller.deviceTurnToken) this.links?.chat(owner, conversation.id, caller.deviceTurnToken);
+    return conversation;
+  }
+
+  /** The nearest run, from this one up, that the gateway of the link asked this gateway for. */
+  private askedFrom(run: AgentRunRecord | undefined, peer: string): string | undefined {
+    let current = run;
+    while (current && !(current.callerPeer === peer && !current.askedPeer)) {
+      current = current.parentRunId ? this.store.getRun(current.parentRunId) : undefined;
+    }
+    return current?.id;
+  }
+
+  /** True when this gateway asked for the run on this link, and the run is live in that conversation. */
+  askedOn(runId: string | undefined, peer: string, conversationId: string): boolean {
+    const run = runId === undefined ? undefined : this.store.getRun(runId);
+    return !!run && run.askedPeer === peer && !run.callerPeer && run.conversationId === conversationId && isLive(run);
   }
 
   /** Gives the message to the host of a local agent. False: the run settled or stopped instead. */
@@ -759,33 +888,68 @@ export class AgentRunsService {
     }
   }
 
-  /** Starts a run that an agent of a linked gateway asks for. `userId` is the linked account. */
-  async accept(peer: { userId: string; name: string }, start: RemoteStart, userName: string):
-    Promise<{ ok: true } | { refused: true } | { error: string }> {
-    const { userId } = peer;
+  /**
+   * The rules for a request of a linked gateway. It changes nothing. A conversation that this gateway keeps takes a
+   * request only below a run that this gateway asked for on that link.
+   */
+  async acceptance(peer: AgentRunPeer, start: RemoteStart): Promise<AgentRunAcceptance | undefined> {
     const existing = this.store.getRun(start.runId);
-    if (existing) return existing.callerPeer === userId ? { ok: true } : { refused: true };
-    const askable = await this.askable(userId, "");
+    if (existing) return existing.callerPeer === peer.key && !existing.askedPeer ? { ok: true } : { refused: true };
+    const askable = await this.askable(peer.userId, "");
     if (!askable.some((agent) => agent.id === start.agent)) return { refused: true };
-    if (this.store.getRun(start.runId)) return { ok: true };
-    let conversation = this.store.getConversation(start.conversationId);
-    if (conversation && (conversation.actingUser !== userId || conversation.originGateway === undefined)) return { refused: true };
+    const conversation = this.store.getConversation(start.conversationId);
+    if (conversation && (conversation.actingUser !== peer.userId ||
+      (conversation.originGateway === undefined && !this.askedOn(start.viaRunId, peer.key, conversation.id)))) return { refused: true };
     const resumed = start.resumes === undefined ? undefined : this.store.getRun(start.resumes);
-    if (start.resumes !== undefined && (resumed?.callerPeer !== userId || resumed.callerAgentId !== start.callerId ||
+    if (start.resumes !== undefined && (resumed?.callerPeer !== peer.key || resumed.askedPeer || resumed.callerAgentId !== start.callerId ||
       resumed.askedAgentId !== start.agent)) return { refused: true };
     if (resumed && this.store.liveRunInSession(resumed.sessionKey, start.agent)) return { error: "That conversation is still working." };
+  }
+
+  /** The run that asks, when this gateway knows it below the run that it asked for. */
+  async parentOf({ parentRunId, viaRunId, conversationId }: RemoteStart): Promise<string | undefined> {
+    const known = () => {
+      const parent = parentRunId === undefined ? undefined : this.store.getRun(parentRunId);
+      return parent?.conversationId === conversationId ? parent.id : undefined;
+    };
+    if (!known() && parentRunId !== undefined && viaRunId !== undefined && this.store.getRun(viaRunId)?.askedPeer) {
+      await this.links?.sync(viaRunId).catch(() => {});
+    }
+    return known();
+  }
+
+  /** Starts a run that an agent of a linked gateway asks for. */
+  async accept(peer: AgentRunPeer, start: RemoteStart, userName: string): Promise<AgentRunAcceptance> {
+    const refusal = await this.acceptance(peer, start);
+    if (refusal) return refusal;
+    const parentRunId = await this.parentOf(start);
+    // The reads above wait, so the rules are checked again. No await from here to the insert.
+    const late = await this.acceptance(peer, start);
+    if (late) return late;
+    const { userId, key } = peer;
+    let conversation = this.store.getConversation(start.conversationId);
+    const kept = conversation !== undefined && conversation.originGateway === undefined;
+    const resumed = start.resumes === undefined ? undefined : this.store.getRun(start.resumes);
+    // The limit of the home gateway can change between two requests of one conversation.
+    if (conversation) this.store.setHopLimit(conversation.id, start.hopLimit);
     conversation ??= this.store.createConversation({
       id: start.conversationId, actingUser: userId, firstAgentId: start.callerId, originAgentId: start.callerId,
       originGateway: peer.name, originConversation: "main", request: "", startedAt: this.now(),
       turnKey: `peer:${start.conversationId}`, hopLimit: start.hopLimit,
     });
     const sessionKey = resumed?.sessionKey ?? `agent:${randomUUID()}`;
-    this.store.insertRun({
-      id: start.runId, conversationId: conversation.id, parentRunId: null, resumes: start.resumes,
-      callerAgentId: start.callerId, callerGateway: peer.name, callerPeer: userId, callerName: start.callerName,
+    const run = {
+      id: start.runId, conversationId: conversation.id, parentRunId: parentRunId ?? (kept ? start.viaRunId! : null), resumes: start.resumes,
+      callerAgentId: start.callerId, callerGateway: peer.name, callerPeer: key, callerName: start.callerName,
       askedAgentId: start.agent, sessionKey, requestId: start.runId, toolCallId: "", task: start.message,
-      status: "working", startedAt: this.now(), hop: start.hop,
-    });
+      status: "working" as const, startedAt: this.now(),
+    };
+    // The gateway that keeps the conversation holds the hop limit.
+    const limit = hopLimitOf(conversation);
+    if (!kept) this.store.insertRun({ ...run, hop: start.hop });
+    else if (!this.store.insertRunWithHop(run, limit).ok) {
+      return { error: `You and ${getAgent(start.agent)?.name ?? start.agent} have used all ${limit} hops in this conversation.` };
+    }
     this.pending.add(start.runId);
     this.changed(start.runId);
     const name = start.callerName;
@@ -797,12 +961,30 @@ export class AgentRunsService {
     return { ok: true };
   }
 
-  /** The run that this linked account asked for, and all runs below it. */
-  runsForPeer(userId: string, runId: string): RemoteRun[] | undefined {
+  /** Stores the limit that the home gateway applies now to the conversation of a run that this link asked for. */
+  applyHopLimit(peer: string, runId: string, hopLimit: number): void {
+    const run = this.store.getRun(runId);
+    if (run?.callerPeer === peer && !run.askedPeer) this.store.setHopLimit(run.conversationId, hopLimit);
+  }
+
+  /** The limit that this gateway applies to the conversation of a run. */
+  hopLimitFor(runId: string): number {
+    const run = this.store.getRun(runId);
+    return hopLimitOf(run && this.store.getConversation(run.conversationId));
+  }
+
+  /** The run that this link asked for, and all runs below it that the reading gateway does not run itself. */
+  runsForPeer(peer: string, runId: string): RemoteRun[] | undefined {
     const top = this.store.getRun(runId);
-    if (!top || top.callerPeer !== userId) return;
-    return [top, ...this.store.descendantsOf(runId).reverse()].map((run): RemoteRun => ({
-      id: run.id, parentRunId: run.parentRunId, resumes: run.resumes, callerAgentId: run.callerAgentId,
+    if (!top || top.callerPeer !== peer || top.askedPeer) return;
+    const own = new Set<string>();
+    const below = this.store.descendantsOf(runId).reverse().filter((run) => {
+      if (run.askedPeer !== peer && !own.has(run.parentRunId!)) return true;
+      own.add(run.id);
+      return false;
+    });
+    return [top, ...below].map((run): RemoteRun => ({
+      id: run.id, parentRunId: run === top ? null : run.parentRunId, resumes: run.resumes, callerAgentId: run.callerAgentId,
       callerName: callerAgentName(run), askedAgentId: run.askedAgentId, askedName: askedAgentName(run),
       askedRole: getAgent(run.askedAgentId)?.role, toolCallId: run.toolCallId, task: run.task, status: run.status,
       startedAt: run.startedAt, endedAt: run.endedAt, hop: run.hop, error: run.error,
@@ -811,11 +993,33 @@ export class AgentRunsService {
     }));
   }
 
-  async stopForPeer(userId: string, runId: string, stoppedBy: string): Promise<void> {
-    // The account can also stop one run below the run that it asked for.
-    let top = this.store.getRun(runId);
-    while (top?.parentRunId) top = this.store.getRun(top.parentRunId);
-    if (top?.callerPeer === userId) await this.stopRunTree(runId, { label: stoppedBy });
+  async stopForPeer(peer: string, runId: string, stoppedBy: string): Promise<void> {
+    // The link can also stop each run below a run that it asked for.
+    if (this.askedFrom(this.store.getRun(runId), peer) !== undefined) await this.stopRunTree(runId, { label: stoppedBy });
+  }
+
+  /** The user of the linked computer allowed the request: it is a run now. */
+  approveRequest(runId: string): void {
+    const run = this.store.getRun(runId);
+    if (!run?.asking || !isLive(run)) return;
+    this.store.updateRun(runId, { asking: 0, status: "working" });
+    this.changed(runId);
+    this.changedAbove(runId);
+  }
+
+  /** The request ended without the OK of the user. The asking agent gets the error, and no run starts. */
+  denyRequest(runId: string, error: string): void {
+    if (!this.store.getRun(runId)?.asking) return;
+    this.store.updateRun(runId, { openRemote: 0 });
+    this.settleRun(runId, { state: "failed", error });
+  }
+
+  linkChat(conversationId: string, peer: string, chat: LinkedChat): void { this.store.linkChat(conversationId, peer, chat); }
+  linkedChat(conversationId: string, peer: string) { return this.store.linkedChat(conversationId, peer); }
+
+  /** True while a request below the run waits for the answer of the user. */
+  needsOk(runId: string): boolean {
+    return this.store.descendantsOf(runId).some((run) => run.asking && isLive(run)) || !!this.links?.needsOk(runId);
   }
 
   /** True when the agent asked for a run, so it can still read and stop it. */
@@ -825,7 +1029,10 @@ export class AgentRunsService {
 
   openRemoteRuns() { return this.store.openRemoteRuns(); }
 
-  stopSent(runId: string): void { this.store.clearStopPending(runId); }
+  stopSent(runId: string): void {
+    this.store.clearStopPending(runId);
+    this.store.purgeRequests();
+  }
 
   /** Sends the change of a linked run to the listeners, for example when its gateway disconnects. */
   touch(runId: string): void { this.changed(runId); }
@@ -905,7 +1112,11 @@ export class AgentRunsService {
     const run = this.store.getRun(runId);
     if (!run?.askedPeer || !isLive(run)) return;
     const below = this.store.descendantsOf(runId).filter(isLive);
-    for (const target of [...below, run]) this.settleRun(target.id, { state: "failed", error: `${run.askedGateway} is offline` });
+    for (const target of [...below, run]) {
+      // A request must not wait on its computer after the asking agent has the error.
+      if (target.asking) this.store.updateRun(target.id, { openRemote: 0, stopPending: run.askedGateway });
+      this.settleRun(target.id, { state: "failed", error: `${run.askedGateway} is offline` });
+    }
   }
 
   /** Settles the run when the host reports, with or without a waiting caller. */
@@ -960,7 +1171,7 @@ export class AgentRunsService {
       this.resumeCaller(parentRun!.id);
     }
     const current = this.store.getRun(run.id)!;
-    return isLive(current) ? { ...snapshot(current), hint: STILL_WORKING_HINT } : this.give(input, run.id);
+    return isLive(current) ? { ...this.snapshot(current), hint: current.asking ? NOT_ANSWERED_HINT : STILL_WORKING_HINT } : this.give(input, run.id);
   }
 
   /** Asks the host about a run that no host promise follows. */
@@ -981,10 +1192,19 @@ export class AgentRunsService {
     const conversation = run && this.store.getConversation(run.conversationId);
     if (!run || !conversation) return;
     const origin = conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId;
-    this.opts.onChanged?.(conversation.actingUser, { ...run, callerAgentId: callerAgentWireId(run) }, origin);
-    let top: AgentRunRecord | undefined = run;
-    while (top?.parentRunId) top = this.store.getRun(top.parentRunId);
-    if (conversation.originGateway && top?.callerPeer) this.links?.changed(top.callerPeer, top.id);
+    // A request is not a run. Only the runs above it change, because they now need the OK or no longer need it.
+    if (run.asking) this.changedAbove(runId);
+    else this.opts.onChanged?.(conversation.actingUser, { ...run, callerAgentId: callerAgentWireId(run) }, origin);
+    let accepted: AgentRunRecord | undefined = run;
+    while (accepted && !(accepted.callerPeer && !accepted.askedPeer)) {
+      accepted = accepted.parentRunId ? this.store.getRun(accepted.parentRunId) : undefined;
+    }
+    if (accepted && !run.asking) this.links?.changed(accepted.callerPeer!, accepted.id);
+  }
+
+  private changedAbove(runId: string): void {
+    const parentRunId = this.store.getRun(runId)?.parentRunId;
+    if (parentRunId) this.changed(parentRunId);
   }
 
   private resumeCaller(runId: string): void {
@@ -1001,6 +1221,7 @@ export class AgentRunsService {
       this.resumeCaller(wait.runId);
     }
     this.changed(runId);
+    this.links?.ended(runId);
     for (const wake of this.waiters.get(runId) ?? []) wake();
     this.waiters.delete(runId);
     this.held.delete(runId);
@@ -1009,6 +1230,7 @@ export class AgentRunsService {
       // Nobody can receive the reports of its own runs.
       for (const group of this.store.openGroups().filter((open) => open.parentRunId === runId)) {
         this.store.closeGroup(group.turnKey);
+        this.store.collectRequests(group.turnKey);
         for (const child of this.store.groupRuns(group.turnKey)) void this.stopRunTree(child.id, child.callerAgentId);
       }
     }
@@ -1119,7 +1341,7 @@ export class AgentRunsService {
     const release = await this.opts.enterIngress?.(owner);
     const result = await host.deliverAgentReport({
       owner: conversation.actingUser, ref: group.callerRef, requestId, reports, conversationId: conversation.id,
-      text: reportText(parent ? parent.task : conversation.request, reports),
+      text: reportText(parent ? parent.task : conversation.request, reports, this.hops(conversation, group.callerAgentId)),
       ...(!parent && conversation.requestId && group.callerRef === conversation.originConversation ? { request: { id: conversation.requestId, text: conversation.request } } : {}),
       due: () => !this.closed && !this.store.group(turnKey)?.delivered,
     }).finally(release);
@@ -1155,7 +1377,8 @@ export class AgentRunsService {
     const run = this.store.getRun(runId);
     if (!run) return;
     // A run that only failed because of the offline limit can still work on its gateway.
-    const targets = [...this.store.descendantsOf(runId), run]
+    // The run goes first: a linked gateway that stops a child first lets the run above it go on with the child's result.
+    const targets = [run, ...this.store.descendantsOf(runId).reverse()]
       .filter((target) => isLive(target) || (target.status === "failed" && target.openRemote));
     // Mark all runs before a waiter wakes, so that no run of the tree can settle or start another.
     for (const target of targets) {
@@ -1179,6 +1402,8 @@ export class AgentRunsService {
     this.store.closeGroup(turnKey);
     // A finished run can still have live descendants.
     for (const run of this.store.groupRuns(turnKey)) await this.stopRunTree(run.id, stoppedBy);
+    this.store.collectRequests(turnKey);
+    this.store.purgeRequests();
   }
 
   reconcile(): Promise<void> {
@@ -1211,7 +1436,7 @@ export class AgentRunsService {
     const conversation = run && this.store.getConversation(run.conversationId);
     if (!run || !conversation || conversation.actingUser !== viewerOwner) return undefined;
     const visible = await this.askable(viewerOwner, "__none__");
-    return run.askedPeer || visible.some((agent) => agent.id === run.askedAgentId) ? { run, conversation } : undefined;
+    return !run.asking && (run.askedPeer || visible.some((agent) => agent.id === run.askedAgentId)) ? { run, conversation } : undefined;
   }
 
   /** The last entry that belongs to the run. Undefined for an unanswered run that is the latest in its session. */
@@ -1263,7 +1488,8 @@ export class AgentRunsService {
   async childrenOf(viewerOwner: string, run: AgentRunRecord): Promise<AgentRunRecord[]> {
     const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
     return this.store.runsInConversation(run.conversationId)
-      .filter((child) => child.parentRunId === run.id && (child.askedPeer || visible.has(child.askedAgentId)));
+      // A request without an answer is not a run.
+      .filter((child) => !child.asking && child.parentRunId === run.id && (child.askedPeer || visible.has(child.askedAgentId)));
   }
 
   runById(runId: string) { return this.store.getRun(runId); }

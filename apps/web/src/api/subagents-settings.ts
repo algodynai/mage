@@ -9,6 +9,8 @@ export type SubagentsSettingsData = {
   profiles: SubagentRuntimeProfile[];
   builtin: { provider: string; fast?: { model: string; name: string }; strong?: { model: string; name: string } }[];
   clis: Record<SubagentRuntimeCli, "installed" | "not-installed" | "unknown">;
+  /** Absent without Natural conversations, and from an older linked gateway. */
+  hopLimit?: number;
 };
 
 export async function fetchSubagentsSettings(gateway?: GatewayName): Promise<SubagentsSettingsData> {
@@ -20,6 +22,14 @@ export async function fetchSubagentsSettings(gateway?: GatewayName): Promise<Sub
 export async function saveBuiltinModels(enabled: boolean, gateway?: GatewayName): Promise<void> {
   const response = await apiFetch(gatewayApiPath(gateway, "/api/admin/subagents/builtin-models"), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+    signal: AbortSignal.timeout(40_000),
+  });
+  if (!response.ok) throw new Error("Couldn't save. Try again.");
+}
+
+export async function saveHopLimit(hopLimit: number, gateway?: GatewayName): Promise<void> {
+  const response = await apiFetch(gatewayApiPath(gateway, "/api/admin/subagents/hop-limit"), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hopLimit }),
     signal: AbortSignal.timeout(40_000),
   });
   if (!response.ok) throw new Error("Couldn't save. Try again.");

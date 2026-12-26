@@ -95,7 +95,7 @@ export function createDeviceAccess(options: {
     });
   });
 
-  const change = async (body: { workspaceFolder?: string | null; full?: boolean }, choosingSavedFolder = false) => {
+  const change = async (body: { workspaceFolder?: string | null; full?: boolean; askAgents?: boolean }, choosingSavedFolder = false) => {
     if (options.draft() || !options.gateway() || !settings()) return;
     const id = ++request;
     latestWrite = id;
@@ -163,6 +163,7 @@ export function createDeviceAccess(options: {
     settings, link, readFailed, selectedMode, fullBackground, jobsError, jobsSaving,
     saveError: () => writeError() ?? (correctingFolder() ? "This folder no longer exists. Choose another one." : undefined),
     read, choose, setFolder, setFullBackground,
+    setAskAgents: (askAgents: boolean) => change({ askAgents }),
     scope: () => generation,
     removeFolder: () => change({ workspaceFolder: null }),
   };

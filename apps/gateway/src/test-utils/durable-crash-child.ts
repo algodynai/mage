@@ -68,8 +68,9 @@ const { acquireHomeLock } = await import("../durable-mode/home-lock.js");
 const homeLock = acquireHomeLock(home);
 setSingleAgentMode(activeAgent ?? null);
 const requests = path.join(home, "model-" + phase + ".jsonl");
+// Above the default window: the prompt with the agents blocks of "spare" must not compact these short chats.
 const faux = createDurableFaux(phase === "stream" ? 20 : undefined, undefined, (request) =>
-  fs.appendFile(requests, JSON.stringify(request.messages) + "\n"));
+  fs.appendFile(requests, JSON.stringify(request.messages) + "\n"), { contextWindow: 9000 });
 if (phase === "stream") {
   faux.script("An unfinished orchard report. " + "Still counting the fruit. ".repeat(40));
 } else if (phase === "pi-no-output") {

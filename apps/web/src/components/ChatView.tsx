@@ -3,6 +3,7 @@ import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
 import { ExtensionsPanel, type ExtensionsTab } from "./chat/ExtensionsPanel";
 import { useRequester } from "../lib/requester";
+import { adminHref } from "../lib/settings-nav";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { Icon } from "./ui/Icon";
 import { createPanelHost, PanelButtons, PanelSurface, type PanelDefinition } from "./ui/PanelHost";
@@ -50,8 +51,9 @@ import { LegacyChatViewer } from "./chat/LegacyChatViewer";
 import { FeedRunPage } from "../pages/RunPage";
 import { ChatTranscript } from "./chat/ChatTranscript";
 import { DeviceApprovalCards } from "./chat/DeviceApprovalCards";
-import { DeviceAccessPanel, DEVICE_ACCESS_LABEL, deviceLinkMessage, deviceLinkStatus } from "./chat/DeviceAccessPanel";
+import { DeviceAccessPanel, LocalDeviceAccessPanel, DEVICE_ACCESS_LABEL, deviceLinkMessage, deviceLinkStatus } from "./chat/DeviceAccessPanel";
 import { createDeviceAccess } from "./chat/deviceAccess";
+import { createAskAccess } from "./chat/askAccess";
 import { createAppViews, chatAppViewCalls, appViewKey } from "./chat/appViews";
 import { load as loadPanelTabs } from "./chat/appViewStorage";
 import { ChatSidePanel, canSplitPanel } from "./chat/ChatSidePanel";
@@ -62,7 +64,7 @@ import { createAgentConversations } from "./chat/agent-conversations";
 import { AgentConversationsPanel, agentConversationsHint } from "./chat/AgentConversationsPanel";
 import { AgentConversationRun } from "./chat/AgentConversationRun";
 import { SubagentRunningStrip } from "./chat/SubagentRunningStrip";
-import { AgentsWorkingLine } from "./chat/AgentHandoff";
+import { AgentsWorkingLine, AskReviewLine } from "./chat/AgentHandoff";
 import { ChatSubagentLog } from "./chat/ChatSubagentLog";
 import { fetchAgentModels } from "../api/agent-management";
 import { createDashboardAnnotations, DashboardAnnotationsContext, noteTarget } from "./chat/dashboardAnnotations";
@@ -451,7 +453,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     detail: () => { const state = conversations(); return state && agentConversationsHint(state); },
     onOpen: () => { conversations()?.show(); void conversations()?.refresh(); void conversations()?.readAskable(); },
     content: () => <Show when={conversations()} keyed>{(state) =>
-      <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} />}</Show>,
+      <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} hopSettingsHref={hopSettingsHref()} />}</Show>,
   };
   const extensionsAgent = createMemo(() => {
     if (agent.state !== "ready" && agent.state !== "refreshing") return;
@@ -459,6 +461,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   });
   const extensionsGateway = createMemo(() => extensionsAgent()?.gateway);
   const extensionsRequester = useRequester(extensionsGateway);
+  /** The page with the hop limit of the gateway that serves the agent, for a user who can change it there. */
+  const hopSettingsHref = () => {
+    const requester = extensionsRequester();
+    if (!extensionsAgent() || !requester.ready || requester.unknown) return;
+    if (!requester.multiUser) return requester.gateway === undefined ? "/settings/subagents" : undefined;
+    return requester.isSuperadmin ? adminHref("agent-management", requester.gateway) : undefined;
+  };
   const extensions = createAgentExtensions(createMemo(() => extensionsAgent()?.id), extensionsGateway, extensionsRequester);
   const dashboards = createAgentDashboards({
     agent: () => { const found = extensionsAgent(); return found && { id: found.id, gateway: found.gateway }; },
@@ -539,6 +548,16 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     content: () => <DeviceAccessPanel device={device} agentName={agentName()} gateway={extensionsGateway() ?? ""}
       scope={deviceScope()} draft={threads.draftActive()} />,
   };
+  const localDevicePanel: PanelDefinition = {
+    id: "device",
+    label: DEVICE_ACCESS_LABEL,
+    title: () => DEVICE_ACCESS_LABEL,
+    icon: () => <Icon name="laptop" aria-hidden="true" />,
+    leading: true,
+    attention: () => localDeviceAttention(),
+    onOpen: () => askAccess.read(),
+    content: () => <LocalDeviceAccessPanel access={askAccess} draft={threads.draftActive()} scope={localDeviceScope()} />,
+  };
   const settingsPanel: PanelDefinition = {
     id: "settings",
     label: "Settings",
@@ -551,8 +570,17 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       onSaving={setSettingsSaving} onAgentChanged={refreshAgentSettingsIdentity} onTeamsChanged={() => void extensions.refresh()} />,
   };
   const hasSettings = () => !agent.error && agent.latest?.id === params.agentId;
+  // Natural conversations of an agent of this computer. Only those chats get cards of linked agents.
+  // The panel list reads it, so it comes first. `session` and `threads` are read after setup.
+  const askAccess = createAskAccess({
+    agentId: () => params.agentId,
+    enabled: () => shell() && !agent()?.gateway,
+    chat: () => session.deviceChatName(),
+    draft: () => threads.draftActive(),
+    refreshKey: () => session.deviceApprovals().length,
+  });
   const panels = createPanelHost(() => [
-    ...(extensionsGateway() ? [devicePanel] : []),
+    ...(extensionsGateway() ? [devicePanel] : askAccess.links().length ? [localDevicePanel] : []),
     ...(hasSettings() ? [settingsPanel] : []),
     extensionsPanel,
     ...(jobsAgentId() ? [jobsPanel] : []),
@@ -938,11 +966,36 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     draft: threads.draftActive,
     refreshKey: () => session.deviceApprovals().length,
   });
+  const localDeviceAttention = () => askAccess.links()
+    .map((link) => deviceLinkMessage(deviceLinkStatus(link), `Agents on ${link.name}`)).find(Boolean)
+    ?? (askAccess.links().some((link) => askAccess.switchOf(link.name).failed) ? "Access settings did not load" : undefined);
+  const localDeviceScope = () => {
+    if (!threadId()) return "Applies to this chat: Main. Threads start with this off.";
+    const title = threads.items().find((thread) => thread.id === threadId())?.title;
+    return "Applies to this thread" + (title ? ": " + title : "") + ". Main and other threads keep their own access.";
+  };
   const deviceAttention = () => deviceLinkMessage(deviceLinkStatus(device.link()), agentName())
     ?? (device.readFailed() ? "Access settings did not load" : undefined);
+  const oldestAsk = () => session.deviceApprovals()
+    .filter((item) => item.request.ask && item.state !== "timeout" && session.isDeviceApprovalShown(item))
+    .sort((a, b) => a.request.ask!.requestedAt - b.request.ask!.requestedAt)[0];
+  /** `target` is an agent of this computer: `<id>@<device name>` in a call, the plain ID in a run. */
+  const awaitsOk = (target: string, message: string) => {
+    const [id] = target.split("@");
+    return !!agent()?.gateway && session.deviceApprovals().some((item) =>
+      item.request.ask?.asked.id === id && item.request.ask.message.trim() === message.trim() && item.state !== "timeout" && session.isDeviceApprovalShown(item));
+  };
+  const reviewAsk = (approvalId: string) => {
+    const card = [...chatViewRef?.querySelectorAll<HTMLElement>("[data-approval-id]") ?? []]
+      .find((element) => element.dataset.approvalId === approvalId);
+    if (!card) return;
+    handleUserScrollIntent();
+    card.scrollIntoView({ block: "center" });
+    card.focus({ preventScroll: true });
+  };
   const deviceScope = () => {
     if (!shell()) return "Applies to this chat only. New chats start at Ask every time.";
-    if (!threadId()) return "Applies to this chat: Main. Threads start at Ask every time.";
+    if (!threadId()) return "Applies to this chat: Main. Threads start at Ask every time, with this off.";
     const title = threads.items().find((thread) => thread.id === threadId())?.title;
     return "Applies to this thread" + (title ? ": " + title : "") + ". Main and other threads keep their own access.";
   };
@@ -1860,7 +1913,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         onNewChat={shell() ? undefined : () => startFreshChat(params.agentId)}
         triggerRef={(element) => { moreButton = element; }}
         phoneTools={isPhone() ? (close) => <>
-          <Show when={extensionsGateway()}>
+          <Show when={extensionsGateway() || askAccess.links().length > 0}>
             <button type="button" role="menuitemcheckbox" aria-checked={panels.isOpen("device")}
               onClick={() => { close(); panels.open("device", moreButton); }}>
               <Icon name="laptop" aria-hidden="true" />{DEVICE_ACCESS_LABEL}
@@ -1949,22 +2002,21 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
-              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, open: openRun, openId: () => conversations()?.top()?.run.id } : chat.agentRuns} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active
                 ? (id) => void threads.open(id, () => chat.feed.revokeReopen(id)) : undefined}
               threadActionBusy={threads.busy()} />}
           </Show>
-          <Show when={agent()?.gateway}>
-            <DeviceApprovalCards
-              agentName={agent()?.name ?? "The agent"}
-              items={session.deviceApprovals().filter(session.isDeviceApprovalShown)}
-              connectionLost={session.deviceConnectionLost()}
-              onAnswer={session.answerDeviceApproval}
-              onChangeAccess={() => panels.open("device", document.activeElement instanceof HTMLElement ? document.activeElement : undefined)}
-            />
-          </Show>
+          <DeviceApprovalCards
+            agentName={agent()?.name ?? "The agent"}
+            linked={!!agent()?.gateway}
+            items={session.deviceApprovals().filter(session.isDeviceApprovalShown)}
+            connectionLost={session.deviceConnectionLost()}
+            onAnswer={session.answerDeviceApproval}
+            onChangeAccess={() => panels.open("device", document.activeElement instanceof HTMLElement ? document.activeElement : undefined)}
+          />
         </div>
 
         <div class="composer-zone" ref={composerZoneRef}>
@@ -1979,10 +2031,17 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <Show when={feedChat()?.subagents} keyed>{(chat) =>
           <SubagentRunningStrip chat={chat} onShow={(id) => void jumpToSubagentDispatch(id)} />
         }</Show>
-        <Show when={feedChat()?.agentRuns} keyed>{(runs) =>
-          <AgentsWorkingLine working={runs.working()} agentName={agent()?.name}
-            onOpen={conversations() && !conversations()!.absent() ? openRunList : undefined} />
-        }</Show>
+        {/* In a chat of an agent of this computer, the oldest waiting request replaces the working line. */}
+        <Show when={!agent()?.gateway && oldestAsk()} fallback={
+          <Show when={feedChat()?.agentRuns} keyed>{(runs) =>
+            <AgentsWorkingLine working={runs.working()} agentName={agent()?.name}
+              onOpen={conversations() && !conversations()!.absent() ? openRunList : undefined} />
+          }</Show>
+        }>
+          {(item) => <AskReviewLine ask={item().request.ask!}
+            avatar={feedChat()?.agentRuns.runs().find((run) => run.agentId === item().request.ask!.asking.id)?.avatar}
+            onReview={() => reviewAsk(item().request.approvalId)} />}
+        </Show>
 
       <Show when={annotations.notes().length > 0}>
         <ul class="annotation-notes" aria-label="Dashboard notes">

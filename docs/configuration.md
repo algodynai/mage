@@ -289,6 +289,7 @@ Core `mage.json` fields:
 | `apps`                               | Isolated MCP Apps origin and listener port                         |
 | `rooms.lendAgents`                    | Offer eligible Pi agents to the linked account's rooms. Defaults to `false`. |
 | `sessions.idleMinutes`               | Logical-session idle rotation; default 360                          |
+| `agentConversations.hopLimit`        | Hops per pair of agents in one `ask_agent` conversation; 1 to 10, default 3 |
 | `agentLoop`                          | Agent-to-agent loop limits (`maxAgentTurns`, `maxHops`)             |
 | `extensions`                         | Built-in/external extension configuration                           |
 | `extensionEnvAllowlist`              | Optional array of shared env names allowed in agent extension blocks |
@@ -503,6 +504,13 @@ In Durable chats, `queueMode: steer` is the default. Pi adds follow-ups after th
 Classic sessions default to `queue` and also use it when configured with `steer`. Classic queueing can deliver to the active turn if its runtime supports it. Classic `interrupt` stops the active turn for the same requester.
 
 Agent-to-agent callers can identify the sending agent and hop count. Root `agentLoop.maxAgentTurns` defaults to 8 consecutive agent-authored inbound turns per conversation, and `agentLoop.maxHops` defaults to 5. Either value can be overridden for an agent with the same `agentLoop` object in `agent.yaml`. Human-authored turns reset the consecutive-turn counter; turns over either limit are completed silently without invoking the model.
+
+Root `agentConversations.hopLimit` is a different limit. It is an integer from 1 to 10, default 3. **Settings → Subagents** and `PUT /api/admin/subagents/hop-limit` write it, and the default removes the key. A change applies to the next call.
+
+- `agentLoop` covers agent-authored messages outside Natural conversations. It counts the turns and hops of a message chain.
+- `agentConversations.hopLimit` covers `ask_agent`. It counts per pair of agents in one conversation. A hop is one message to another agent and its reply.
+
+A conversation follows the limit of the gateway where it started, also for runs on a linked gateway.
 
 ## Compatibility and migration
 

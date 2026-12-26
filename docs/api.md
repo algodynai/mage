@@ -73,12 +73,13 @@ nothing until the request carries `warningAccepted: true`.
 
 ### Subagent settings
 
-- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis }`.
+- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis, hopLimit? }`. `hopLimit` is absent when Natural conversations is off for the account.
+- `PUT /api/admin/subagents/hop-limit` takes `{ hopLimit }`, an integer from 1 to 10. Other values return 400 `invalid_body`. It saves `agentConversations.hopLimit` also when the extension is off.
 - `GET /api/admin/subagents/models` returns the agent picker catalog with Device models limited to installed, allowed Pi CLI, Codex CLI and Claude Code runtimes.
 - `PUT /api/admin/subagents/builtin-models` takes `{ enabled }`.
 - `POST /api/admin/subagents/profiles` takes `{ profile }`. Edit with `PUT` or remove with `DELETE` at `/api/admin/subagents/profiles?name=<current name>`.
 
-Single-user owners and multi-user superadmins can use these routes on the selected gateway. Writes reload `mage.json` and return 409 `subagents_off` when the extension is off. Profile validation returns 400 `invalid_profile` with field errors. Edits preserve other keys on the stored profile.
+Single-user owners and multi-user superadmins can use these routes on the selected gateway. Writes reload `mage.json`. Profile and built-in model writes return 409 `subagents_off` when the extension is off. Profile validation returns 400 `invalid_profile` with field errors. Edits preserve other keys on the stored profile.
 
 ### Agent listing
 
@@ -755,6 +756,9 @@ asked-agent check, so a page can have fewer items.
 `resumes`, `role`, `avatar`, `callerAvatar`, `waitingFor`, `endedAt`, `error`,
 `stoppedBy`, and `handedOff` (the caller does not wait for the run in its turn).
 `stoppedBy` is a display name: an agent name or a user name. It is absent for a stopped turn of an unknown user.
+`needsOk: true` is set on a live run that asks, and on all runs above it, while a
+request waits for the OK of the user. A request that has no answer yet, or that
+ended without one, is not a run: no list or detail shows it.
 
 A run on a [linked gateway](relay-configuration.md#agent-runs-on-linked-gateways)
 has `gateway` (the link name), and its `agentId` is `<id>@<gateway>`. A live run
@@ -762,7 +766,7 @@ also has `offlineSince` while that gateway is not connected. Its detail has the
 `reply` and empty `steps`. `working` leaves out agents of an offline gateway.
 
 `AgentRunDetail` adds `reply` (optional), `steps` (`items` and `live`),
-`hopLimit`, `user` (`{ name }`, absent when unknown), `path`
+`hopLimit` (the limit that applies, never lower than the `hop` of the run), `user` (`{ name }`, absent when unknown), `path`
 (`{ agentId, name, avatar? }[]`, from the first agent to the agent of the run),
 and `children` (`AgentRun[]`, the runs that this run asked for, oldest first,
 with the same visibility rule). `steps` contains all turns of the run, also
@@ -793,7 +797,8 @@ for the viewer. It has the same access check as the agent run routes. It returns
 ```ts
 {
   agents: { id: string; name: string; role?: string; avatar?: string; gateway?: string; working?: true }[];
-  instructions: string; // the <available_agents> block of the agent, "" without agents
+  instructions: string; // the <available_agents> and <agent_hops> blocks of a new chat, "" without agents
+  hopLimit: number; // the setting of this gateway; absent from an older linked gateway
 }
 ```
 
@@ -801,6 +806,23 @@ for the viewer. It has the same access check as the agent run routes. It returns
 agent of a linked gateway has `gateway`, and its `id` is `<id>@<gateway>`. In
 the chat of a linked agent, the relay adds the gateway suffix to each `id` and
 avatar URL and sets `gateway`. It does not change `instructions`.
+
+A local relay changes the runs and `working` of a linked agent's chat: an agent of
+this computer has its local `id` and `avatar`, and no `gateway`. In
+`askable-agents`, its `id` and `gateway` stay and only its `avatar` is local.
+
+### Requests to ask a local agent
+
+A request of a linked agent reaches the page as a `device_approval_request` with
+`tool: "ask_agent"`, `toolCallId` (the run ID), empty `cwd` and `arguments`, and
+`ask`: `{ asking: { id, name }, asked: { id, name }, message, runId, viaRunId?,
+requestedAt, endsAt, connected }`. The same `approvalId` sent again updates the
+card. The page answers with `device_approval_answer`.
+
+`GET|PUT /api/relay/device-settings?agentId=<id@gateway>&chat=<chat>` also has
+`askAgents` (boolean). For a local agent, send `agentId=<id>&chat=<chat>&gateway=<link name>`.
+`GET` returns `{ agentId, chat, askAgents }`. `PUT` accepts only `{ askAgents }`,
+and any other body returns 400.
 
 ## Durable threads
 

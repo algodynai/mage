@@ -1184,6 +1184,36 @@
           .feed-subagent-toggle { min-height: 44px; }
         }
 
+        /* Handed-off runs: "Asked" rows, group reports and "Reply to". */
+        .feed-asked { list-style: none; margin: 8px 0 0; padding: 0; color: var(--ink-muted); font: 400 14px/20px var(--font); }
+        .feed-asked li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; }
+        .feed-asked b { color: var(--ink); font-weight: 500; }
+        .feed-asked-glyph { display: grid; flex: none; place-items: center; width: 15px; height: 15px; color: var(--ink-faint); }
+        .feed-asked li[data-status="done"] .feed-asked-glyph { color: var(--success); }
+        .feed-asked li[data-status="failed"] :is(.feed-asked-glyph, .feed-asked-status) { color: var(--danger); }
+        .feed-agent-avatar { display: grid; flex: none; place-items: center; width: 20px; height: 20px; overflow: hidden; border-radius: var(--r-full); }
+        .feed-agent-avatar img { width: 100%; height: 100%; object-fit: cover; }
+        .feed-asked-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .feed-asked-task { color: var(--ink-faint); }
+        .feed-asked-status { flex: none; color: var(--ink-faint); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+        .feed-reports { display: flex; flex-direction: column; align-self: stretch; gap: 4px; }
+        .feed-report[data-status="failed"] .feed-subagent-status { color: var(--danger); }
+        .feed-report .feed-subagent-details { margin-inline-start: 46px; line-height: 22px; color: var(--ink-muted); }
+
+        .feed-reply-to {
+          display: flex; align-self: flex-start; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; margin: 0; padding: 0 4px;
+          border: 0; border-radius: var(--r-md); background: none; color: var(--ink-muted); font: 400 13px/18px var(--font); cursor: pointer;
+        }
+        .feed-reply-to:hover { background: var(--hover); }
+        .feed-reply-to:focus-visible { outline: 2px solid var(--focus-ring); }
+        .feed-reply-to svg { flex: none; width: 14px; height: 14px; color: var(--ink-faint); }
+        .feed-reply-to span { flex: none; }
+        .feed-reply-to b { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+        @media (max-width: 560px), (pointer: coarse) {
+          .feed-reply-to { min-height: 44px; }
+        }
+
         /* Memory refreshed: the compaction seam. */
         .feed-refresh {
           position: relative;

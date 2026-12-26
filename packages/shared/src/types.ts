@@ -2855,6 +2855,7 @@ export type FeedItem = FeedMessage & (
   | { role: "event"; kind: "background"; name: string; surface: "job" | "webhook"; status: "done" | "unanswered" | "aborted"; run: string }
   | ({ role: "event"; kind: "subagent-completion" } & SubagentCompletion)
   | { role: "event"; kind: "subagent"; label: string; run: string; attempt?: string; status: SubagentReportStatus; error?: string; instruction?: string }
+  | { role: "event"; kind: "agent-reports"; request?: AgentReportRequest; reports: AgentReport[] }
 );
 
 export type AgentMemory = {
@@ -2905,7 +2906,24 @@ export type RoomRunTrace = {
   stopped?: true;
 };
 
+/** `later`: the user wrote something after the request. */
+export type AgentReportRequest = { id: string; text: string; later: boolean };
+
+export type AgentReport = {
+  run: string;
+  agentId: string;
+  name: string;
+  status: "done" | "failed" | "stopped";
+  text: string;
+  error?: string;
+  stoppedBy?: string;
+  endedAt: number;
+};
+
+export type WorkingAgent = { agentId: string; name: string; avatar?: string };
+
 export type AgentRun = {
+  handedOff?: true;
   id: string;
   conversationId: string;
   parentRunId: string | null;

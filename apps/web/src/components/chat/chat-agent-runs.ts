@@ -1,14 +1,16 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import type { AgentRun, WsAgentRunChangedEvent } from "@mage/shared/types";
+import type { AgentRun, WorkingAgent, WsAgentRunChangedEvent } from "@mage/shared/types";
 import { fetchAgentRuns } from "../../api/agent-runs";
 
 export function createChatAgentRuns(agentId: string, conversation: string) {
   const [runs, setRuns] = createSignal<AgentRun[]>([]);
+  const [working, setWorking] = createSignal<WorkingAgent[]>([]);
   const [disabled, setDisabled] = createSignal(false);
   const lifetime = new AbortController();
   const byCall = createMemo(() => new Map(runs().map((run) => [run.toolCallId, run])));
   const byId = createMemo(() => new Map(runs().map((run) => [run.id, run])));
-  const active = createMemo(() => !disabled() && runs().some((run) => run.status === "working" || run.status === "waiting"));
+  const active = createMemo(() => !disabled() &&
+    (working().length > 0 || runs().some((run) => run.status === "working" || run.status === "waiting")));
   let fetching = false;
   let queued = false;
 
@@ -25,7 +27,8 @@ export function createChatAgentRuns(agentId: string, conversation: string) {
       ]));
       if (lifetime.signal.aborted) return;
       setDisabled(result === null);
-      setRuns(result ?? []);
+      setRuns(result?.items ?? []);
+      setWorking(result?.working ?? []);
     } catch {
       // Keep the last snapshot while the gateway reconnects.
     } finally {
@@ -46,7 +49,7 @@ export function createChatAgentRuns(agentId: string, conversation: string) {
   onCleanup(() => lifetime.abort());
 
   return {
-    runs, byCall, byId, disabled, refresh,
+    runs, working, byCall, byId, disabled, refresh,
     changed(event: WsAgentRunChangedEvent) {
       if (event.agentId && event.agentId !== agentId) return;
       void refresh();

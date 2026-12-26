@@ -43,7 +43,7 @@ export class DurableWeb {
   private readonly receipts = new ReceiptLedger(CONFIG_DIR);
   private readonly maintenance = new MaintenancePause();
   private readonly unregisterDrain = registerDurableDrain((owner) => this.quiescent(owner));
-  onAgentRunChanged?: (owner: string, run: AgentRunRecord) => void;
+  onAgentRunChanged?: (owner: string, run: AgentRunRecord, originAgentId: string) => void;
   readonly agentRuns: AgentRunsService = new AgentRunsService({
     home: CONFIG_DIR,
     hostFor: async (agentId) => {
@@ -51,8 +51,9 @@ export class DurableWeb {
       if (!agent) throw new Error("Agent not found");
       return this.host(agent);
     },
-    onChanged: (owner, run) => {
-      try { this.onAgentRunChanged?.(owner, run); } catch { /* A listener must not change the run. */ }
+    enterIngress: (owner) => ingressFence.enter(owner),
+    onChanged: (owner, run, originAgentId) => {
+      try { this.onAgentRunChanged?.(owner, run, originAgentId); } catch { /* A listener must not change the run. */ }
     },
   });
 

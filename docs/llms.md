@@ -808,13 +808,17 @@ Durable Web chat joins native start and resume calls to the current run by `tool
 
 ### Asking other agents
 
-In Durable chats, the `ask_agent` tool lets an agent ask another agent and wait for the answer. The actions are `start`, `resume`, `status`, `stop`, and `list`. The tool only waits. It has no async report. Durable mode (Natural conversations) off means no tool.
+In Durable chats, the `ask_agent` tool lets an agent ask another agent. The actions are `start`, `resume`, `status`, `stop`, and `list`. `start` and `resume` take `mode`: `sync` (default) waits for the answer, `async` hands the work off. Durable mode (Natural conversations) off means no tool.
 
 - Each pair of agents has 3 hops per conversation, counted in both directions. After that, `start` and `resume` return an error. The error tells the caller to answer with what it has.
-- A CLI runtime caller waits at most 45 s (`MAGE_ASK_AGENT_WAIT_MS`). Then the result says the run is still working. Call `status` with `wait: true` to wait again.
+- A CLI runtime caller waits at most 45 s (`MAGE_ASK_AGENT_WAIT_MS`). Then the result says the run is still working. Call `status` with `wait: true` to wait again, or end the turn and get the report later.
+- A turn hands off its `async` runs and each run whose result it did not get. When all of them are done, failed or stopped, one report input starts a new turn in the same conversation. A report never joins a running turn. A closed or deleted thread gets its report in Main.
+- A result that a tool call already gave to the caller is not reported again.
+- An asked agent can hand off. Its run stays `waiting` until it gets the reports, and its caller gets only the final answer.
+- Calls in a wake-up turn count in the hop limit of the original conversation.
 - The asked agent runs in an isolated conversation for the same user. It gets no seed, writes no digest to Main, is not a Memory source, and adds no unread.
 - The asked agent is a background principal. It has no device tools, memory tools, or async subagents.
-- The Stop button also stops all runs below the stopped turn.
+- The Stop button stops the runs that the stopped turn started, and all runs below them. It wakes nobody for them.
 - After a restart, a live run resumes or fails as interrupted. It never stays at working.
 
 Runs are in `$MAGE_HOME/agent-runs.sqlite`, which is part of the [Durable backup](durable-operations.md#back-up-durable). See [Agent runs](api.md#agent-runs) for the API routes. The service is `apps/gateway/src/durable/agent-runs.ts`.

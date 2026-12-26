@@ -105,7 +105,13 @@ function legacySubagentReport(text: string): StoredSubagentReport | undefined {
 
 function subagentEvent(entry: EntryRecord, digest: UserRecord): EventRecord | undefined {
   if (!InputEntry.is(entry) || !("sender" in entry.data)) return;
-  const { sender, text, timestamp, subagent } = entry.data;
+  const { sender, text, timestamp, subagent, agentReports } = entry.data;
+  if (agentReports) {
+    const { reports, request } = agentReports;
+    return { kind: "event", digest, item: {
+      id: digest.id, role: "event", kind: "agent-reports", timestamp, text, reports, ...(request && { request }),
+    } };
+  }
   const report = subagent ?? (sender.name.startsWith("Subagent ") ? legacySubagentReport(text) : undefined);
   if (!report) return;
   const { label, runId, attempt, status, error, instruction, output } = report;
@@ -576,7 +582,8 @@ export function withDigests(records: readonly PublicRecord[]): PublicRecord[] {
 
 /** Preserve the original user message in model-facing history. */
 export function subagentReportAsUser(record: PublicRecord): PublicRecord {
-  return record.kind === "event" && record.item.kind === "subagent" ? record.digest ?? record : record;
+  return record.kind === "event" && (record.item.kind === "subagent" || record.item.kind === "agent-reports")
+    ? record.digest ?? record : record;
 }
 
 /** When each assembled answer got its last part: an answer item carries its first part's time. */
@@ -593,7 +600,7 @@ export function feedItems(records: readonly PublicRecord[], deliveries?: Readonl
     }
     if (record.kind === "event") {
       items.push(record.item);
-      if (record.item.kind === "background" || record.item.kind === "subagent") {
+      if (record.item.kind === "background" || record.item.kind === "subagent" || record.item.kind === "agent-reports") {
         answer = undefined;
         plan = undefined;
       }

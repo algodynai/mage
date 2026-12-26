@@ -878,6 +878,8 @@ this computer has its local `id` and `avatar`, and no `gateway`. In
 | `GET /api/agent-conversations/:id` | `AgentConversationDetail`: one conversation, with the row of the first agent (`first`) and its visible `runs`. Each row can have a `replyPreview` (plain text, at most 300 characters). |
 | `GET /api/agent-conversations/:id/first` | `AgentRunDetail` of the first agent. The steps and the reply come from the chat where the conversation started. |
 | `POST /api/agent-conversations/:id/stop` | `StopAgentConversationResponse`. It stops all runs and the turn of the first agent. No report wakes an agent. 409 for a conversation that started on a linked gateway. |
+| `GET /api/agent-conversations/:id/runs/:runId` | `AgentRunDetail` of one visible run, without the names of hidden agents. The page uses it for a run of a linked gateway. |
+| `POST /api/agent-conversations/:id/runs/:runId/stop` | Stops that run and the runs below it. |
 
 The three routes for one conversation give the same 404 body when Natural conversations is off, the ID is unknown, the conversation belongs to another user, or the viewer can see no run of it. `endedAt` of the page is absent while the page is live. `GET /api/agents/:id/agent-runs?conversation=…` also returns `conversations`: `{ id, startedAt, endedAt?, agents, working, runs }[]`, where `agents` and `runs` count the first agent.
 

@@ -445,13 +445,16 @@ export class DurableHost {
       }, async (id, name, args) => {
         if (!host) throw new Error("Durable host is not open.");
         return host.memoryToolCall(id, name, args);
-      }, async (id, args, callId, signal) => {
+      }, async (id, args, callId, signal, fileAccess) => {
         const service = options.agentRuns;
         const ctx = await host?.agentCallerContext(id);
         if (!service || !ctx) return { isError: true, error: "Tool is no longer available." };
         return service.execute({ callerAgentId: agent.id, owner: ctx.owner, userName: ctx.userName,
-          toolCallId: callId, args, caller: ctx.caller, signal });
-      }, async (id) => host?.askableAgents(id), async (id) => host?.askedBy(id));
+          toolCallId: callId, args, caller: ctx.caller, signal, fileAccess });
+      }, async (id) => host?.askableAgents(id), async (id) => host?.askedBy(id), async (id) => {
+        const sessionKey = host?.agentRunSessionKeyOf(id);
+        return sessionKey === undefined ? undefined : options.agentRuns?.replyTarget(sessionKey, agent.id);
+      });
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;

@@ -1,4 +1,5 @@
 import type { DeviceAskDetails } from "@mage/shared";
+import { AgentFiles } from "./AgentFiles";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { escapeHidden } from "./escape-hidden";
@@ -29,6 +30,7 @@ export function AskApprovalCard(props: {
         <span>{askTitle(props.ask)}</span>
       </div>
       <div class="ask-approval-request" role="region" aria-label="Request" tabIndex={0}>{escapeHidden(props.ask.message)}</div>
+      <AgentFiles files={props.ask.files} form="text" />
       <p class="ask-approval-note">{escapeHidden(props.ask.asked.name)} uses its own tools and the files on this Mac, without asking you about each command.</p>
       {lost() && <p class="device-approval-warning">The connection is lost. You cannot answer until it returns.</p>}
       <div class="device-approval-actions">

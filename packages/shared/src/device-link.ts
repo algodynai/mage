@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AskFile } from "./types.js";
 
 /** Version of the device link protocol. Each side closes the link on a version that it does not know. */
 export const DEVICE_PROTOCOL_VERSION = 2;
@@ -27,6 +28,8 @@ const DeviceHelloSchema = z.object({
     files: z.literal(true).optional(),
     /** The sender of this hello accepts requests to ask its agents. */
     agentRuns: z.literal(true).optional(),
+    /** The sender of this hello sends and receives the files of agent runs. */
+    agentFiles: z.literal(true).optional(),
     agents: z.array(z.object({
       id: z.string(), name: z.string(), description: z.string().optional(), avatar: z.string().optional(),
       avatarVersion: z.string().optional(),
@@ -102,6 +105,8 @@ export type DeviceAskDetails = {
   asked: { id: string; name: string };
   /** The whole request. */
   message: string;
+  /** Files of the request. */
+  files?: AskFile[];
   runId: string;
   viaRunId?: string;
   requestedAt: number;

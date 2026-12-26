@@ -12,6 +12,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - **Settings → Subagents** sets how many hops two agents have in one conversation (1 to 10, default 3). On a multi-user gateway, only superadmins change it. Agents read the limit and their current hop, the Agent Conversations panel shows it, and a run detail marks the last hop.
+- Agents can send each other files. An agent attaches files to an `ask_agent` request, and the asked agent attaches files to its reply with `send_file`. It works on one gateway and between linked gateways, up to 25 MB per file. The run detail shows the files, and the approval card lists them. Both linked gateways need this version.
 - Agents can ask agents on a linked multi-user gateway, as `agent@gateway`. The run continues while the link is down, and the report arrives after it returns.
 - In a direct chat, type @ or press the @ button to choose an agent that your agent brings in.
 - On a multi-user gateway, a paired Mattermost user who may use CLI runtimes can now run a CLI runtime agent in channels, group DMs and room-bound channels.

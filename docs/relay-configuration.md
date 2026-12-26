@@ -180,6 +180,10 @@ The ID is `<id>@<gateway name>`. A local agent with exactly that ID wins.
 - A linked gateway in single-user mode lists no agents.
 - The other direction works too. An agent on the linked gateway can ask an agent on this computer, as `<id>@<device name>` (the device name without a final `.local`). This computer decides for each request. See [Let a remote agent ask your agents](linked-gateways.md#let-a-remote-agent-ask-your-agents).
 - `MAGE_ASK_APPROVAL_MS` changes the 1 hour that a card waits. Device calls keep 120 s.
+- `ask_agent` `files` and the reply files of `send_file` cross the same link, in both directions, in 256 KB chunks. The upload limit (25 MB) and file types apply. Rooms, status reads and stops continue during a copy.
+- A request with files starts its run only when all files arrived. A lost link or a restart of either gateway during that copy fails the request, and it uses no hop. After the commit of the last file, the next status read decides.
+- Reply files are copied before the run ends on this gateway, so one report has them. After a lost link or a restart, the copy goes on. A file that fails 3 times while the link is up is left out, and the report says why.
+- Both gateways must announce `rooms.agentFiles`. Without it, a request with files fails with "`<gateway>` must be updated to receive files. Nothing was sent."
 - `GET|PUT /api/relay/device-settings` reads and writes `askAgents`. For a local agent, send `agentId`, `chat` and `gateway=<link name>`, and write only `askAgents`.
 
 ## Remote requester context

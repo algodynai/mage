@@ -1976,6 +1976,11 @@ api.get("/agents/:id/agent-runs", async (c) => {
   });
 });
 
+function runDetailFiles({ files, replyFiles }: ReturnType<AgentRunsService["filesOf"]>) {
+  const shown = (list: typeof files) => list.map(({ fileId, name, size, mimeType }) => ({ ...(fileId && { fileId }), name, size, mimeType }));
+  return { ...(files.length && { files: shown(files) }), ...(replyFiles.length && { replyFiles: shown(replyFiles) }) };
+}
+
 /** The run of the URL, when the viewer can see it and the agent of the URL asks or is asked. */
 async function agentRunRequest(c: Context) {
   const request = await agentRunsRequest(c);
@@ -2031,6 +2036,7 @@ api.get("/agents/:id/agent-runs/:runId", async (c) => {
     ...toAgentRun(service, run, conversation, userName),
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     steps,
+    ...runDetailFiles(service.filesOf(run)),
     // A lower limit can leave a run with a higher hop. The detail never says "Hop 4 of 2".
     hopLimit: Math.max(hopLimitOf(conversation), run.hop),
     ...(userName ? { user: { name: userName } } : {}),

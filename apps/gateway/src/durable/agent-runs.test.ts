@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput, type AgentReportDelivery } from "./agent-runs.js";
 
 const agents = vi.hoisted(() => [{ id: "pilot", name: "Pilot" }, { id: "pom", name: "Pom" }, { id: "zed", name: "Zed" }]);
-vi.mock("../config/index.js", () => ({
+vi.mock("../config/index.js", async (original) => ({
+  ...await original<typeof import("../config/index.js")>(),
   loadConfig: () => ({ agents }),
   getAgent: (id: string) => agents.find((agent) => agent.id === id),
 }));
@@ -86,7 +87,7 @@ it("returns the reply of the asked agent and records the run as done", async () 
     conversation: { originConversation: "main", request: "Plan the garden" },
   });
   expect(hosts.pom!.messages[0]!.text).toBe(
-    "[from Pilot (agent), for Ada, in Main]\nYour final answer goes back to Pilot. The user does not read this conversation.\n\nWhich soil?",
+    "[from Pilot (agent), for Ada, in Main]\nYour final answer goes back to Pilot. The user does not read this conversation. send_file attaches files to your answer.\n\nWhich soil?",
   );
   expect(changes.map((run) => run.status)).toEqual(["working", "done"]);
 });

@@ -2031,6 +2031,18 @@ describe("ChatView abort handling", () => {
       dispose();
     });
 
+    it("lists the files of a request on the card, as plain text with escaped names", async () => {
+      const { container, dispose } = await renderRemote("Pom");
+      subscription.onDeviceApprovalRequest?.(ask("run-1", { files: [{ name: "rooms-checklist.md", size: 4096 }, { name: "a\u202Egpj.exe", size: 512 }] }));
+      await waitFor(() => expect(queryByRole(container, "group", { name: TITLE })).not.toBeNull());
+      const card = getByRole(container, "group", { name: TITLE });
+      const list = getByRole(card, "list", { name: "Files" });
+      expect(getAllByRole(list, "listitem").map((item) => item.textContent)).toEqual(["rooms-checklist.md4.0 KB", "a\\u202Egpj.exe512 B"]);
+      expect(queryByRole(list, "button")).toBeNull();
+      expect(queryByRole(list, "link")).toBeNull();
+      dispose();
+    });
+
     const runningAsk = (id: string, agent: string, message: string) => ({ id, name: "ask_agent", status: "running" as const,
       isError: false, arguments: { action: "start", agent, message } });
     async function renderLivePom(toolCalls: FeedToolCall[], runs: unknown[] = []) {

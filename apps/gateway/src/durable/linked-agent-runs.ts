@@ -1,4 +1,5 @@
 import { HopLimitSchema } from "@mage/shared";
+import fs from "node:fs/promises";
 import { splitGatewaySuffix, addGatewaySuffix, isSupportedRemoteAgentId } from "@mage/shared/agent-id-wire";
 import { z } from "zod";
 import { envLimit } from "../config/limits.js";
@@ -6,10 +7,12 @@ import { localUserName } from "../local-user/profile.js";
 import { getAgent } from "../config/index.js";
 import { linkedRoomPeerKey } from "../relay/device-link-client.js";
 import type { RemoteGateway } from "../relay/store.js";
+import { LinkedFiles } from "../rooms/linked-room-files.js";
 import { agentGatewayName, fitRoomText, fitsRoomFrame, type RoomPeer, type RoomPeerHub } from "../rooms/peer-hub.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { askedAgentName, callerAgentName, type AgentRunPeer, type AgentRunRecord, type AgentRunsService, type LinkedAgent,
-  type LinkedAgentLinks, type RemoteRun, type RemoteStart } from "./agent-runs.js";
+  type LinkedAgentLinks, type RemoteRun, type RemoteStart, type WireFile } from "./agent-runs.js";
+import { deliverRunFiles, discardRunFiles, fileBytes, incomingDir, keepRunFile, parseRunFiles, readRunFile, removeRunFiles, validIncoming, writeIncoming, type RunFile } from "./run-files.js";
 import { MAX_APPROVAL_COMMAND_CHARS } from "../relay/device-approvals.js";
 import { LinkedAskGate, type AskDenial, type LinkedAskGateOptions } from "./linked-ask-gate.js";
 
@@ -18,6 +21,9 @@ const TICK_MS = 250;
 const POLL_MS = 30_000;
 /** A longer gap between two ticks means that the computer slept. */
 const SLEEP_GAP_MS = 5_000;
+/** A copy has no time limit of its own: the progress limits and the loss of the link end it. */
+const COPY_REQUEST_MS = 24 * 60 * 60_000;
+const COPY_ATTEMPTS = 3;
 /** Time for the links to connect again after a sleep. */
 const WAKE_GRACE_MS = 30_000;
 
@@ -33,27 +39,35 @@ const name = z.string().max(512);
 const runAgentId = z.string().min(1).max(512);
 const status = z.enum(["working", "waiting", "done", "failed", "stopped"]);
 const wait = z.object({ startedAt: z.number(), endedAt: z.number().optional(), runIds: z.array(id) });
+const wireFile = z.object({ fileId: z.string().uuid(), name: z.string().max(1_000), size: z.number().int().nonnegative() });
+const fileRef = { runId: z.string().uuid(), fileId: z.string().uuid() };
 const remoteRun = z.object({
   id, parentRunId: id.nullable(), resumes: id.optional(), callerAgentId: runAgentId, callerName: name,
   askedAgentId: runAgentId, askedName: name, askedRole: z.string().optional(), askedAvatar: z.string().optional(), toolCallId: z.string(), task: z.string(),
   status, startedAt: z.number(), endedAt: z.number().optional(), hop: z.number().int(), error: z.string().optional(),
-  stoppedBy: name.optional(), reply: z.string().optional(), owed: z.array(id), waits: z.array(wait),
+  stoppedBy: name.optional(), reply: z.string().optional(), files: z.array(wireFile).optional(), owed: z.array(id), waits: z.array(wait),
 });
 const listedAgent = z.object({ id: agentId, name, role: z.string().optional(), avatar: z.string().optional() });
 const listResult = z.array(z.unknown());
-const denial = z.enum(["refused", "timeout", "cancelled", "no_chat", "too_long", "busy", "error"]);
+const denial = z.enum(["refused", "timeout", "cancelled", "no_chat", "too_long", "busy", "error", "copy"]);
 const startResult = z.union([z.object({ ok: z.literal(true) }), z.object({ refused: z.literal(true) }), z.object({ error: z.string() }),
-  z.object({ pending: z.literal(true) }), z.object({ denied: denial })]);
+  z.object({ pending: z.literal(true), copying: z.literal(true).optional() }), z.object({ denied: denial })]);
 const statusResult = z.object({
   runs: z.array(remoteRun).optional(), pending: z.literal(true).optional(), denied: denial.optional(), error: z.string().max(4_000).optional(),
+  copying: z.literal(true).optional(), file: z.string().max(1_000).optional(),
 });
 const frames = z.discriminatedUnion("op", [
   z.object({ op: z.literal("ask_list") }),
   z.object({
     op: z.literal("ask_start"), runId: z.string().uuid(), conversationId: z.string().uuid(), agent: agentId, message: z.string(),
     callerId: agentId, callerName: name, resumes: z.string().uuid().optional(), hop: z.number().int(), hopLimit: HopLimitSchema,
-    parentRunId: z.string().uuid().optional(), viaRunId: z.string().uuid().optional(),
+    parentRunId: z.string().uuid().optional(), viaRunId: z.string().uuid().optional(), files: z.array(wireFile).optional(),
+    takesFiles: z.literal(true).optional(),
   }),
+  z.object({ op: z.literal("ask_file_get"), ...fileRef }),
+  z.object({ op: z.literal("ask_file_begin"), ...fileRef, name: z.string().max(200), size: z.number().int().nonnegative() }),
+  z.object({ op: z.literal("ask_file_commit"), ...fileRef, transferId: z.string().uuid() }),
+  z.object({ op: z.literal("ask_file_abort"), ...fileRef, transferId: z.string().uuid() }),
   z.object({ op: z.literal("ask_chat"), conversationId: z.string().uuid(), turnToken: z.string().min(1).max(200) }),
   z.object({ op: z.literal("ask_stop"), runId: id, stoppedBy: name }),
   z.object({ op: z.literal("ask_status"), runId: id, hopLimit: HopLimitSchema.optional() }),
@@ -64,6 +78,11 @@ const frames = z.discriminatedUnion("op", [
 const dialled = (peer: string) => peer.includes("#");
 
 const gatewayName = (peer: RoomPeer) => dialled(peer.key) ? peer.name : agentGatewayName(peer.name);
+const fileKey = ({ runId, fileId }: { runId: string; fileId: string }) => JSON.stringify(["ask", runId, fileId]);
+
+/** A file that this gateway asked for. Only such a file may arrive, on the same link and as it was announced. */
+type Expected = { peer: string; name: string; size: number; signal: AbortSignal; begun?: true; temporary?: string };
+
 const runPeer = (peer: RoomPeer): AgentRunPeer => ({ key: peer.key, userId: peer.userId, name: gatewayName(peer) });
 
 /** The browser of an accepting gateway can't load a stored image of the computer that opened the link. */
@@ -116,6 +135,12 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   private readonly gate: LinkedAskGate;
   /** The hop limit that the other gateway last got for each run. */
   private readonly sentLimits = new Map<string, number>();
+  private readonly files: LinkedFiles;
+  private readonly expected = new Map<string, Expected>();
+  /** The copy of the reply files of each run. */
+  private readonly copies = new Map<string, AbortController>();
+  /** The request files of each run whose commit is sent. */
+  private readonly committed = new Map<string, Set<string>>();
 
   constructor(private readonly hub: RoomPeerHub, private readonly service: AgentRunsService, private readonly gateways: () => RemoteGateway[],
     private readonly linkStates: () => { name: string; connected: boolean }[] = () => [],
@@ -123,11 +148,17 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     service.links = this;
     this.gate = new LinkedAskGate({ ...gate, service, gateways, connected: (key) => this.connected(key),
       inOrder: (peer, runId, operation) => this.inRun(`${peer}:${runId}`, operation),
-      changed: (peer, runId) => this.changed(peer, runId) });
+      changed: (peer, runId) => this.changed(peer, runId),
+      fetch: (peer, runId, file, signal) => this.fetch(peer, runId, file, signal) });
+    this.files = LinkedFiles.of(hub);
+    // Temporary files of an earlier process are of no use.
+    void fs.rm(incomingDir(), { recursive: true, force: true }).catch(() => {});
+    // A restart during the copy of a request has the same result as a lost link.
+    for (const run of service.openRemoteRuns()) if (run.asking && run.copying === 1) this.dropCopy(run);
     this.unsubscribes = [
       hub.onConnect((peer) => this.onConnection(peer, true)),
       hub.onDisconnect((peer) => this.onConnection(peer, false)),
-      hub.onAskFrame((peer, frame) => this.onFrame(peer, frames.parse(frame))),
+      hub.onAskFrame((peer, frame, signal) => this.onFrame(peer, frames.parse(frame), signal)),
     ];
     this.timer = setInterval(() => this.tick(), TICK_MS);
     this.timer.unref();
@@ -137,6 +168,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     this.closed = true;
     clearInterval(this.timer);
     this.gate.close();
+    for (const copy of this.copies.values()) copy.abort();
     for (const unsubscribe of this.unsubscribes) unsubscribe();
   }
 
@@ -185,6 +217,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
             ...agent, id: addGatewaySuffix(rawId, gateway), rawId, peer: peer.key, gateway,
             ...(avatar && { avatar: relayedAvatar(avatar, rawId, gateway) }),
             ...(!dialled(peer.key) && { needsApproval: true as const }),
+            ...(peer.agentFiles && { files: true as const }),
           };
         });
         this.lists.set(peer, list);
@@ -211,6 +244,150 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
 
   ended(runId: string) {
     this.gate.ended(runId);
+    // A stop ends the copy. A run that only is too long offline still gets its files.
+    if (this.service.runById(runId)?.status === "stopped") {
+      this.copies.get(runId)?.abort();
+      this.files.prune();
+      this.service.dropReplyFiles(runId);
+    }
+  }
+
+  private dropCopy(run: AgentRunRecord) {
+    this.service.dropRequest(run.id, `The link to ${run.askedGateway} dropped while the files were copied. ` +
+      `${askedAgentName(run)} did not get the request. Try again when it is back.`);
+  }
+
+  /** Asks the other gateway for one file, and returns the temporary file that has it. */
+  private async fetch(peer: string, runId: string, file: WireFile, signal: AbortSignal): Promise<string> {
+    const key = fileKey({ runId, fileId: file.fileId });
+    const expected: Expected = { peer, name: file.name, size: file.size, signal };
+    this.expected.set(key, expected);
+    let abort: () => void;
+    const aborted = new Promise<never>((_, reject) => {
+      abort = () => { this.files.prune(); reject(new Error("The copy was stopped.")); };
+    });
+    signal.addEventListener("abort", abort!);
+    try {
+      signal.throwIfAborted();
+      await Promise.race([this.hub.request(peer, { op: "ask_file_get", runId, fileId: file.fileId }, COPY_REQUEST_MS), aborted]);
+      if (!expected.temporary) throw new Error("The file did not arrive.");
+      return expected.temporary;
+    } catch (error) {
+      if (expected.temporary) await fs.rm(expected.temporary, { force: true });
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", abort!);
+      this.expected.delete(key);
+    }
+  }
+
+  private receiveFile(peer: RoomPeer, frame: Extract<z.infer<typeof frames>, { op: "ask_file_begin" }>) {
+    const expected = this.expected.get(fileKey(frame));
+    if (expected?.peer !== peer.key || expected.begun || expected.name !== frame.name || expected.size !== frame.size) {
+      throw new Error("This file was not asked for.");
+    }
+    expected.begun = true;
+    return this.files.begin(this.hub.fileLink(peer.key), fileKey(frame), frame, () => !expected.signal.aborted,
+      async (source) => { expected.temporary = await writeIncoming(source); });
+  }
+
+  private async sendFile(peer: RoomPeer, { runId, fileId }: { runId: string; fileId: string }) {
+    const file = this.service.fileForPeer(peer.key, runId, fileId);
+    if (!file) throw new Error("File not found.");
+    this.service.requestCopying(runId);
+    const binding = { runId, fileId };
+    await this.files.send(peer.key, {
+      begin: { ...binding, op: "ask_file_begin", name: file.name },
+      commit: (transferId) => ({ ...binding, op: "ask_file_commit", transferId }),
+      abort: (transferId) => ({ ...binding, op: "ask_file_abort", transferId }),
+    }, await readRunFile(fileId), () => !!this.service.fileForPeer(peer.key, runId, fileId), undefined, () => {
+      const run = this.service.runById(runId);
+      if (!run?.asking) return;
+      const sent = this.committed.get(runId) ?? new Set<string>();
+      this.committed.set(runId, sent.add(fileId));
+      if (parseRunFiles(run.files).every((entry) => sent.has(entry.fileId!))) {
+        this.committed.delete(runId);
+        this.service.requestCopying(runId, true);
+      }
+    });
+    return { ok: true };
+  }
+
+  /** Copies the reply files that this gateway does not have, then reads the run again. */
+  private copyReply(runId: string, missing: WireFile[]) {
+    if (this.copies.has(runId)) return;
+    const stop = new AbortController();
+    this.copies.set(runId, stop);
+    void (async () => {
+      for (const file of missing) {
+        if (!await this.copyReplyFile(runId, file, stop.signal)) return false;
+      }
+      return this.deliverReply(runId, stop.signal);
+    })().finally(() => this.copies.delete(runId)).then((complete) => complete ? this.sync(runId) : undefined)
+      .catch((error: unknown) => console.warn("[agent-runs] Could not copy the files of a linked run", error));
+  }
+
+  /** Gives the asking agent its copies, when all files of the reply are here. False: a stop ended it. */
+  private async deliverReply(runId: string, signal: AbortSignal): Promise<boolean> {
+    const run = this.service.runById(runId)!;
+    const userId = this.service.conversationById(run.conversationId)!.actingUser;
+    const owner = { agentId: run.callerAgentId, userId: userId === "local" ? undefined : userId };
+    for (const staged of parseRunFiles(run.replyFiles).filter((file) => file.fileId && !file.path)) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const delivered = await deliverRunFiles([staged], owner);
+          if (this.service.runById(runId)?.status === "stopped") {
+            await discardRunFiles(delivered, owner);
+            return false;
+          }
+          // Also when the gateway closes now: the next start must not make a second copy.
+          this.service.addReplyFile(runId, delivered[0]!);
+          break;
+        } catch (error) {
+          if (signal.aborted) return false;
+          if (attempt < COPY_ATTEMPTS) continue;
+          this.service.addReplyFile(runId, { ...staged, fileId: undefined, error: error instanceof Error ? error.message : String(error) });
+          await removeRunFiles([staged]);
+          break;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** False: a stop or a lost link ended the copy. The next read of the run starts it again. */
+  private async copyReplyFile(runId: string, file: WireFile, signal: AbortSignal): Promise<boolean> {
+    const run = this.service.runById(runId)!;
+    const peer = run.askedPeer!;
+    const userId = this.service.conversationById(run.conversationId)!.actingUser;
+    const owner = { agentId: run.callerAgentId, userId: userId === "local" ? undefined : userId };
+    const failed = (error: string) => this.service.addReplyFile(runId,
+      { remoteId: file.fileId, name: file.name, size: file.size, mimeType: "application/octet-stream", error });
+    if (!validIncoming(file)) {
+      failed("Its name, type or size is not allowed.");
+      return true;
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const temporary = await this.fetch(peer, runId, file, signal);
+        try {
+          const source = { size: file.size, bytes: fileBytes(temporary) };
+          const kept: RunFile = { ...await keepRunFile(source, file.name, owner), remoteId: file.fileId };
+          // The agent gets no file before all of them are here: a stopped run brings none.
+          if (signal.aborted) await removeRunFiles([kept]);
+          else this.service.addReplyFile(runId, kept);
+        } finally {
+          await fs.rm(temporary, { force: true });
+        }
+        return true;
+      } catch (error) {
+        if (signal.aborted || !this.connected(peer)) return false;
+        if (attempt === COPY_ATTEMPTS) {
+          failed(error instanceof Error ? error.message : String(error));
+          return true;
+        }
+      }
+    }
   }
 
   private async userName(userId: string) {
@@ -219,7 +396,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   }
 
   /** The error of a request that ended without a run, for the asking agent. */
-  private async denialText(run: AgentRunRecord, denied: AskDenial, error?: string) {
+  private async denialText(run: AgentRunRecord, denied: AskDenial, error?: string, file?: string) {
     const conversation = this.service.conversationById(run.conversationId)!;
     const user = await this.userName(conversation.actingUser) ?? "The user";
     const asked = askedAgentName(run);
@@ -233,6 +410,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
       case "busy": return `Too many requests wait for ${user} on ${run.askedGateway}. ${asked} did not get the request.`;
       case "cancelled": return `The request was cancelled on ${run.askedGateway}. ${asked} did not get it.`;
       case "error": return error ?? `${run.askedGateway} could not start ${asked}.`;
+      case "copy": return `“${file}” could not be copied to ${run.askedGateway}: ${error}. ${asked} did not get the request.`;
     }
   }
 
@@ -257,7 +435,10 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
         const answer = startResult.parse(await this.hub.request(peer, { op: "ask_start", ...start }));
         if ("refused" in answer) return { state: "refused" as const };
         if ("error" in answer) return { state: "failed" as const, error: answer.error };
-        if ("pending" in answer) return { state: "pending" as const };
+        if ("pending" in answer) {
+          if (answer.copying) this.service.requestCopying(start.runId);
+          return { state: "pending" as const };
+        }
         if ("denied" in answer) {
           const run = this.service.runById(start.runId)!;
           return { state: "denied" as const, error: await this.denialText(run, answer.denied) };
@@ -285,16 +466,34 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
       if (!run?.openRemote) return;
       const hopLimit = this.service.hopLimitFor(runId);
       this.sentLimits.set(runId, hopLimit);
-      const { runs, pending, denied, error } = statusResult.parse(await this.hub.request(peer, { op: "ask_status", runId, hopLimit }));
+      const { runs: remote, pending, denied, error, copying, file } =
+        statusResult.parse(await this.hub.request(peer, { op: "ask_status", runId, hopLimit }));
+      if (copying) this.service.requestCopying(runId);
       if (this.closed || pending) return;
+      // A stop can arrive during the read.
+      run = this.service.runById(runId);
+      if (!run?.openRemote) return;
+      let runs = remote;
       if (run.asking) {
-        if (denied) return this.service.denyRequest(runId, await this.denialText(run, denied, error));
+        if (denied) return this.service.denyRequest(runId, await this.denialText(run, denied, error, file));
         if (runs) this.service.approveRequest(runId);
         // The computer had the request, and its waiting list is in memory.
+        else if (run.copying) return this.dropCopy(run);
         else if (run.acked) {
           const user = await this.userName(this.service.conversationById(run.conversationId)!.actingUser) ?? "the user";
           return this.service.denyRequest(runId,
             `${run.askedGateway} restarted before ${user} answered. ${askedAgentName(run)} did not get the request.`);
+        }
+      }
+      const top = runs?.[0];
+      if (runs && top?.id === runId && (top.status === "done" || top.status === "failed") && run.status !== "stopped") {
+        const have = parseRunFiles(run.replyFiles);
+        const missing = top.files?.filter((entry) => !have.some((other) => other.remoteId === entry.fileId)) ?? [];
+        // The run stays live here until all copies are there, so that its caller gets one report with its files.
+        // A restart can leave complete copies that the agent does not have yet.
+        if (missing.length || have.some((other) => other.fileId && !other.path)) {
+          this.copyReply(runId, missing);
+          runs = [{ ...top, status: "working", reply: undefined, error: undefined }, ...runs.slice(1)];
         }
       }
       this.service.applyRemote(runId, runs?.map((remote) => {
@@ -319,7 +518,13 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     if (!dialled(peer.key) && peer.agentRuns) this.computers.set(peer.userId, gatewayName(peer));
     if (connected) this.offline.delete(peer.key);
     else this.offline.set(peer.key, Date.now());
-    if (dialled(peer.key)) this.gate.connection(peer.key, connected);
+    this.gate.connection(peer.key, connected);
+    if (!connected) {
+      // Not after the commit of the last file: the run can exist then.
+      for (const run of this.service.openRemoteRuns()) {
+        if (run.askedPeer === peer.key && run.asking && run.copying === 1) this.dropCopy(run);
+      }
+    }
     const open = this.service.openRemoteRuns().filter((run) => run.askedPeer === peer.key);
     for (const run of open) this.service.touch(run.id);
     if (connected) this.syncRuns(open);
@@ -357,7 +562,14 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     for (const id of this.sentLimits.keys()) if (!open.some((run) => run.id === id)) this.sentLimits.delete(id);
   }
 
-  private async onFrame(peer: RoomPeer, frame: z.infer<typeof frames>) {
+  private async onFrame(peer: RoomPeer, frame: z.infer<typeof frames>, signal: AbortSignal) {
+    // A copy never waits for the queue of its run.
+    switch (frame.op) {
+      case "ask_file_get": return this.sendFile(peer, frame);
+      case "ask_file_begin": return this.receiveFile(peer, frame);
+      case "ask_file_commit":
+      case "ask_file_abort": return this.files.finish(fileKey(frame), frame.transferId, frame.op === "ask_file_abort", signal);
+    }
     if (frame.op === "ask_changed") {
       const run = this.service.runById(frame.runId);
       if (run?.askedPeer === peer.key) this.syncRuns([run]);
@@ -372,7 +584,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     return this.serve(peer, frame);
   }
 
-  private async serve(peer: RoomPeer, frame: Exclude<z.infer<typeof frames>, { op: "ask_changed" | "ask_chat" }>) {
+  private async serve(peer: RoomPeer, frame: Extract<z.infer<typeof frames>, { op: "ask_list" | "ask_start" | "ask_stop" | "ask_status" }>) {
     switch (frame.op) {
       case "ask_list": {
         const agents = await this.service.askable(peer.userId, "");
@@ -383,7 +595,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
       }
       case "ask_start": {
         if (!dialled(peer.key)) {
-          return this.service.accept(runPeer(peer), frame, await this.userName(peer.userId) ?? "the user");
+          return this.gate.run(runPeer(peer), frame, await this.userName(peer.userId) ?? "the user");
         }
         return this.gate.start(runPeer(peer), frame, localUserName() ?? "the user");
       }

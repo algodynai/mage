@@ -821,6 +821,9 @@ In Durable chats, the `ask_agent` tool lets an agent ask another agent. The acti
 - Calls in a wake-up turn count in the hop limit of the original conversation.
 - The asked agent runs in an isolated conversation for the same user. It gets no seed, writes no digest to Main, is not a Memory source, and adds no unread.
 - The asked agent is a background principal. It has no device tools, memory tools, or async subagents.
+- `start` and `resume` take `files`: paths that `room_file_attach` also accepts. All are checked and copied to media before anything is stored or sent. The asked agent gets copies in its conversation files folder, listed at the end of its message. A taken name gets `-2`, `-3`.
+- In an agent run, `send_file` attaches the file to the reply. The tool result and the report of the caller list the copies (`files: [{ name, size, path }]`).
+- File code is in `apps/gateway/src/durable/run-files.ts`. `LinkedFiles` (`rooms/linked-room-files.ts`) is the one chunk engine of a hub, for rooms (`room_file_*`) and agent runs (`ask_file_*`). The receiver asks for each file with `ask_file_get`, and takes a begin only for a file that it asked for.
 - The Stop button stops the runs that the stopped turn started, and all runs below them. It wakes nobody for them.
 - After a restart, a live run resumes or fails as interrupted. It never stays at working.
 - The user can stop one run and all runs below it from the API. The caller gets the name in `stoppedBy`, in the tool result or in the report.

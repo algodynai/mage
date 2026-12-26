@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor, getAllByText } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor, getAllByText, getByTitle, queryAllByRole } from "@testing-library/dom";
 import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentRun, AgentRunDetail } from "@mage/shared/types";
@@ -646,4 +646,86 @@ describe("Agent Conversations panel link and titles", () => {
     expect(row("b").textContent).toContain("· Roadmap check");
     expect(row("b").textContent).not.toContain("more");
   });
+});
+
+// ALG-1146: the approved seam is component tests on rendered screens with a mocked API (issue "Testing Decisions").
+describe("Agent Conversations run files", () => {
+  const md = { fileId: "f-md", name: "rooms-checklist.md", size: 4096, mimeType: "text/markdown" };
+  const txt = { fileId: "f-txt", name: "notes.txt", size: 512, mimeType: "text/plain" };
+
+  async function openRun(patch: Partial<AgentRun>, extra: Partial<AgentRunDetail>) {
+    const found = run(patch);
+    runs = [found];
+    details = { n2: detail(found, extra) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view(), "Check the roadmap"));
+    return view;
+  }
+  const part = (view: HTMLElement, selector: string) => view.querySelector<HTMLElement>(selector)!;
+  const names = (scope: HTMLElement) => queryAllByRole(scope, "listitem").map((item) => item.textContent);
+
+  it("shows request files in the request box and reply files below the reply, in order", async () => {
+    const view = await openRun({}, { reply: "Done.", files: [md, txt], replyFiles: [txt] });
+    const request = part(view(), ".agent-run-request");
+    expect(names(request)).toEqual(["rooms-checklist.md4.0 KB", "notes.txt512 B"]);
+    expect(names(part(view(), ".agent-run-outcome"))).toEqual(["notes.txt512 B"]);
+  });
+
+  it.each([
+    [{ status: "failed", error: "Login expired." }, ["notes.txt512 B"]],
+    [{ status: "stopped" }, []],
+    [{ status: "working", endedAt: undefined }, []],
+  ] as const)("shows reply files by run status: %o", async (patch, expected) => {
+    const view = await openRun(patch, { files: [md], replyFiles: [txt] });
+    expect(names(part(view(), ".agent-run-request"))).toEqual(["rooms-checklist.md4.0 KB"]);
+    const outcome = view().querySelector<HTMLElement>(".agent-run-outcome");
+    expect(outcome ? names(outcome) : []).toEqual(expected);
+  });
+
+  it("shows no file row for a run without files", async () => {
+    const view = await openRun({}, { reply: "Done.", files: [] });
+    expect(queryByRole(view(), "list", { name: "Files" })).toBeNull();
+  });
+
+  it("downloads a text file, and keeps a file that was not copied as plain text with an escaped name", async () => {
+    const lost = { name: "a\u202Egpj.exe", size: 10, mimeType: "application/octet-stream" };
+    const view = await openRun({}, { reply: "Done.", files: [md, lost] });
+    const chip = getByRole(view(), "button", { name: "Download rooms-checklist.md, 4.0 KB" });
+    expect(chip.title).toBe("rooms-checklist.md");
+    const downloads: [string | null, boolean][] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push([this.getAttribute("href"), this.hasAttribute("download")]);
+    });
+    fireEvent.click(chip);
+    expect(downloads).toEqual([["/api/media/download/f-md", true]]);
+    click.mockRestore();
+    const request = part(view(), ".agent-run-request");
+    expect(names(request)[1]).toBe("a\\u202Egpj.exeNot copied");
+    expect(getByTitle(request, "a\\u202Egpj.exe").closest("a, button")).toBeNull();
+  });
+
+  it.each(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"])("opens %s in the viewer, and Escape returns to the chip", async (mimeType) => {
+    const view = await openRun({}, { reply: "Done.", replyFiles: [{ fileId: "f-1", name: "shot", size: 4096, mimeType }] });
+    const chip = getByRole(view(), "button", { name: "Open shot, 4.0 KB" });
+    fireEvent.click(chip);
+    const viewer = await waitFor(() => getByRole(document.body, "dialog", { name: "shot" }));
+    expect(getByRole(viewer, "link", { name: "Download" }).getAttribute("href")).toBe("/api/media/download/f-1");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(queryByRole(document.body, "dialog", { name: "shot" })).toBeNull());
+    expect(document.activeElement).toBe(chip);
+    getByRole(container, "region", { name: "Pom’s run" });
+  });
+
+  it("keeps the focus on a chip when a live run is read again", async () => {
+    const png = { fileId: "f-png", name: "shot.png", size: 4096, mimeType: "image/png" };
+    const found = run({ status: "working", endedAt: undefined });
+    const view = await openRun(found, { files: [png] });
+    const chip = getByRole(view(), "button", { name: "Open shot.png, 4.0 KB" });
+    chip.focus();
+    details = { n2: detail(found, { task: "Read again", files: [{ ...png }] }) };
+    await waitFor(() => getByText(view(), "Read again"), { timeout: 4500 });
+    expect(document.activeElement).toBe(chip);
+  }, 10_000);
 });

@@ -1,12 +1,16 @@
 import type { FeedWindow } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
-import { deviceKey, json, linkedGateways, roomDevice, threadRoom } from "../test-utils/linked-rooms.js";
+import { deviceKey, json, linkedGateways, offered, roomDevice, threadRoom } from "../test-utils/linked-rooms.js";
 
 type Desktop = Awaited<ReturnType<typeof linkedGateways>>["desktop"];
 
 const texts = async (desktop: Desktop, path: string) =>
   (await (await desktop.request(path + "/feed")).json() as FeedWindow).items.map((item) => "text" in item ? item.text : "");
+
+/** Which agent wrote each message of the feed, without the messages of members. */
+const authors = async (desktop: Desktop, path: string) =>
+  (await (await desktop.request(path + "/feed")).json() as FeedWindow).items.flatMap((item) => item.role === "assistant" ? [item.agentId] : []);
 
 const reaches = (desktop: Desktop, path: string, expected: string[]) =>
   vi.waitFor(async () => expect(await texts(desktop, path)).toEqual(expected), { timeout: 15_000, interval: 150 });
@@ -40,6 +44,34 @@ it("lets a local and a borrowed agent mention each other, in a thread, and resum
 
     const runs = await (await desktop.request(room.room + "/agent-runs")).json();
     expect(runs.items).toMatchObject([{ agentId: "pilot", status: "done" }, { agentId: "iris@ridge", name: "Iris", status: "done" }]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);
+
+// One gateway lends both: a linked computer lends only to its own account, and an account has one link.
+it("lets two borrowed agents mention each other, in both directions, and resumes each of them", async () => {
+  const { hub, desktop } = await linkedGateways({ hubAgents: ["porter"] });
+  try {
+    await offered(desktop, "porter@ridge");
+    const room = await threadRoom(desktop, ["iris@ridge", "porter@ridge"]);
+    hub.script("@porter count the crates.", "There are three.", "Three, as said.");
+    await room.post("first", "@iris check the crates.");
+    await reaches(desktop, room.path, ["@iris check the crates.", "@porter count the crates.", "There are three.", "Three, as said."]);
+    expect(JSON.stringify(hub.requests.at(-1)!.messages)).toContain("- porter: answered");
+    expect(await authors(desktop, room.path)).toEqual(["iris@ridge", "porter@ridge", "iris@ridge"]);
+
+    hub.script("@iris which shed?", "The north shed.", "Thanks.");
+    await room.post("second", "@porter find the crates.");
+    await vi.waitFor(async () => expect((await texts(desktop, room.path)).slice(4)).toEqual([
+      "@porter find the crates.", "@iris which shed?", "The north shed.", "Thanks.",
+    ]), { timeout: 15_000, interval: 150 });
+    expect(JSON.stringify(hub.requests.at(-1)!.messages)).toContain("- Iris: answered");
+    expect((await authors(desktop, room.path)).slice(3)).toEqual(["porter@ridge", "iris@ridge", "porter@ridge"]);
+
+    const runs = await (await desktop.request(room.room + "/agent-runs")).json();
+    expect(runs.items).toMatchObject([{ agentId: "iris@ridge", status: "done" }, { agentId: "porter@ridge", status: "done" }]);
   } finally {
     await desktop.close();
     await hub.close();

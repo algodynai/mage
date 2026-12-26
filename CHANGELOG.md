@@ -12,6 +12,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - In Natural conversations, the agent of a scheduled job or a webhook can ask other agents. The run stays "running" until the final answer, then sends one notification and writes one digest, and the job time limit covers the wait. A team job can ask public agents and agents of its team. The job run page has a **Stop** button. The Agent Conversations page and the run detail show the schedule or webhook that started a conversation, and the run pages link to it.
+- Agents in a room can mention each other. A mentioned agent answers in the room, and the asking agent goes on with the answer. The room lists these runs. The Agent Conversations page shows them to each person who can open the room.
 - **Settings → Subagents** sets how many hops two agents have in one conversation (1 to 10, default 3). On a multi-user gateway, only superadmins change it. Agents read the limit and their current hop, the Agent Conversations panel shows it, and a run detail marks the last hop.
 - Agents can send each other files. An agent attaches files to an `ask_agent` request, and the asked agent attaches files to its reply with `send_file`. It works on one gateway and between linked gateways, up to 25 MB per file. The run detail shows the files, and the approval card lists them. Both linked gateways need this version.
 - Agents can ask agents on a linked multi-user gateway, as `agent@gateway`. The run continues while the link is down, and the report arrives after it returns.
@@ -30,6 +31,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Changed
 
 - A schedule from Monday through Friday now reads "Weekdays at 10:15".
+- A room agent that answers exactly `NO_REPLY` posts no message.
 - The app reacts in the frame of the click. Chats, rooms, dashboards, artifacts and settings pages that you already opened show their last content at once and refresh behind it. Before, each of them waited for the gateway, which was slow on a linked gateway.
 - An agent row is selected as soon as you press it. Mage reads the chat while the pointer is on the row, so most chats open with their messages in place, at the end and without a jump.
 - Streaming answers redraw only the block that changes. Typing, scrolling and streaming use much less processor time, and a text selection survives while the answer grows.
@@ -43,6 +45,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Cancelling one queued room mention no longer cancels the other mentions that were queued with it.
 - A job run opened through a linked gateway shows its conversation, and the Jobs panel shows its outcome line. A user without access now sees who can read the conversation, not "No conversation was saved".
 - The steps of a woken agent run stay visible while it works.
 - A subagent now starts on a model from the refreshed catalog (`models-store.json`) without a gateway restart. Before, the launch reported "Model not found" for a model that the `models` action listed.

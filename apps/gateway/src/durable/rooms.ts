@@ -35,7 +35,8 @@ const RoomProgress = defineDoc<{
   mirror?: string;
   delivered: number;
   published: EntryId | null;
-  pending: { id: SubmissionId; mentioned: boolean; mentionIds?: string[]; stoppedRunId?: string; report?: RoomReport; cardRefused?: true }[];
+  /** `resume` is the message whose resume input this submission is. */
+  pending: { id: SubmissionId; mentioned: boolean; mentionIds?: string[]; stoppedRunId?: string; report?: RoomReport; cardRefused?: true; resume?: string }[];
   continuation?: { first: EntryId; afterTask: number; messageId: string };
 }>({
   kind: "yoplai.room-progress",
@@ -283,7 +284,7 @@ export class RoomConversations {
         if (!eligible()) return;
         if (!matches) return { status: "already_finished" };
         const messageId = await this.runMessageId(room, conversation, run);
-        const author = messageId && this.store.messageAuthor(roomId, messageId, threadId);
+        const author = messageId && this.store.mentionLog.starterOf(roomId, threadId, messageId);
         if (!eligible()) return;
         if (this.store.roleOf(roomId, userId) !== "owner" && (!author || author.surface || author.id !== userId)) {
           // A task can turn over while its anchor is being read.
@@ -301,12 +302,27 @@ export class RoomConversations {
         }
       }
       try {
+        await this.withdrawResumes(room, conversation);
         await this.continueKeptInputs(room, conversation);
       } finally {
         this.wake(roomId, threadId);
       }
       return { status: "stopped" };
     });
+  }
+
+  /**
+   * A resume that waits behind the stopped turn would start the run again. The agent has one run here, so each
+   * queued resume belongs to it. Other queued requests stay.
+   */
+  private async withdrawResumes({ roomId, threadId }: RoomIdentity, conversation: Conversation) {
+    this.store.mentionLog.dropResumes(roomId, threadId, this.agentId);
+    const progress = await this.harness.snapshot(RoomProgress, conversation.id, context);
+    for (const { id, resume } of progress?.pending ?? []) {
+      if (resume === undefined) continue;
+      const submission = await this.harness.submission(id, context);
+      if ((await submission?.status(context))?.status === "queued") await submission!.abort(context);
+    }
   }
 
   private async recordStoppedRun(conversation: Conversation, run: NonNullable<LiveState["run"]>) {
@@ -340,14 +356,15 @@ export class RoomConversations {
       const request = authorize();
       if (request.status !== "received") return request.status;
       if (request.submissionId === null) {
-        this.store.endUnsubmittedMention(roomId, messageId, agentId, threadId);
+        this.store.endReceivedMention(roomId, messageId, agentId, threadId);
         return "cancelled";
       }
       if (!room) return "conflict";
       const id = request.submissionId as SubmissionId;
       const conversation = await this.conversation(room.id);
-      const result = await this.withdrawMention(conversation, id, authorize);
-      if (result === "cancelled") this.store.updateSubmissionMentions(roomId, agentId, id, "ended", threadId);
+      const others = this.store.openSubmissionMentions(roomId, agentId, id, threadId).filter((other) => other !== messageId);
+      const result = await this.withdrawMention(conversation, id, others, authorize);
+      if (result === "cancelled") this.store.endReceivedMention(roomId, messageId, agentId, threadId);
       this.wake(roomId, threadId);
       return result;
     };
@@ -355,7 +372,9 @@ export class RoomConversations {
     return room ? this.host.mutate(room.id, cancel) : cancel();
   }
 
-  private withdrawMention(conversation: Conversation, id: SubmissionId, authorize?: () => ReturnType<RoomStore["cancellableMention"]>) {
+  /** A batch with other open requests stays queued, so that they are answered. Else it becomes passive context. */
+  private withdrawMention(conversation: Conversation, id: SubmissionId, others: readonly string[],
+    authorize?: () => ReturnType<RoomStore["cancellableMention"]>) {
     return conversation.commit(async (tx) => {
       const submission = await tx.submission(id);
       const inbox = await tx.doc(InboxDoc, conversation.id);
@@ -370,6 +389,14 @@ export class RoomConversations {
       const stored = input.entry.data;
       if (!stored || typeof stored !== "object" || Array.isArray(stored)) return "conflict";
       const data = { ...stored };
+      if (others.length) {
+        const item = (await tx.doc(RoomProgress, conversation.id)).pending.find((item) => item.id === id);
+        const kept = item?.mentionIds?.filter((messageId) => others.includes(messageId)) ?? [];
+        if (item) item.mentionIds = kept;
+        if (typeof data.anchor === "string" && !others.includes(data.anchor)) data.anchor = kept[0] ?? others[0]!;
+        inbox.items[index] = { ...input, entry: { ...input.entry, data } };
+        return "cancelled";
+      }
       data.mentioned = false;
       delete data.anchor;
       const content = typeof data.publicText === "string" ? data.publicText : input.content;
@@ -432,7 +459,7 @@ export class RoomConversations {
         const progress = await this.harness.snapshot(RoomProgress, room.id, context);
         for (const { id } of progress?.pending ?? []) {
           if (this.store.hasEndedMention(room.roomId, this.agentId, id, room.threadId)) {
-            await this.withdrawMention(conversation, id);
+            await this.withdrawMention(conversation, id, this.store.openSubmissionMentions(room.roomId, this.agentId, id, room.threadId));
           }
         }
       }
@@ -575,6 +602,43 @@ export class RoomConversations {
     await this.continueKeptInputs(room, conversation);
     if (this.current(room) && this.host.active() && !this.shutdown.signal.aborted) {
       await this.deliver(room, conversation);
+      await this.resumeRuns(room, conversation);
+    }
+  }
+
+  /** Gives the agent the input that resumes a waiting run, after the answers that it waits for. */
+  private async resumeRuns(room: RoomIdentity, conversation: Conversation) {
+    const { roomId, threadId } = room;
+    for (const resume of this.store.mentionLog.resumes(roomId, threadId, this.agentId)) {
+      const delivered = (await this.harness.snapshot(RoomProgress, room.id, context))?.delivered ?? 0;
+      if (delivered < resume.upTo) return;
+      const configure = (await this.harness.snapshot(LiveDoc, room.id, context))?.run
+        ? undefined : await this.host.configure(conversation, room.mirror !== undefined);
+      const id = await conversation.commit(async (tx) => {
+        const requestId = `room-resume:${scopeKey(roomId, threadId)}:${this.agentId}:${resume.messageId}`;
+        if (await tx.submissionByRequest(room.id, requestId)) return;
+        const { run } = await tx.doc(LiveDoc, room.id);
+        if (!this.current(room) || !this.host.active() || run?.afterRun || (run && this.host.reviewWindowOpen(room.id))) return "later" as const;
+        if (!run) {
+          if (!configure) return "later" as const;
+          await configure(tx);
+        }
+        const submissionId = await conversation.admit(tx, {
+          type: "input", requestId, content: resume.text, whenBusy: "steer", onAbort: "keep",
+          entry: { kind: RoomInput.kind, data: { roomId, firstSeq: resume.upTo + 1, lastSeq: resume.upTo, eventIds: [], mentioned: true, anchor: resume.anchor } },
+        });
+        (await tx.doc(RoomProgress, room.id)).pending.push({ id: submissionId, mentioned: true, mentionIds: [], resume: resume.messageId });
+        return submissionId;
+      }, context);
+      if (id === "later") {
+        this.waitForIdle(room, conversation);
+        return;
+      }
+      this.store.mentionLog.resumeAdmitted(resume);
+      if (id !== undefined) {
+        this.waitForSettlement(room, id);
+        this.wake(roomId, threadId);
+      }
     }
   }
 
@@ -597,7 +661,7 @@ export class RoomConversations {
       try {
         const runId = run && await runIdFor(this.harness, conversation, run);
         const messageId = run && await this.runMessageId(room, conversation, run);
-        const author = messageId && this.store.messageAuthor(room.roomId, messageId, room.threadId);
+        const author = messageId && this.store.mentionLog.starterOf(room.roomId, room.threadId, messageId);
         if (!this.shutdown.signal.aborted && room.generation === generation && this.current(room)) {
           this.store.setRun(room.roomId, this.agentId, runId && messageId && author && this.host.active()
             ? { runId, messageId, startedBy: { id: author.id, name: author.name } } : undefined, room.threadId);
@@ -745,6 +809,8 @@ export class RoomConversations {
       if (lastSeq <= progress.delivered) return;
       const after = progress.delivered;
       const rows = this.store.events(room.roomId, after, lastSeq, room.threadId);
+      // A mention that is not accepted or refused yet holds the batch: the decision wakes this scope again.
+      if (rows.some((row) => row.mentionStates?.some((mention) => mention.agentId === this.agentId && mention.pending))) return;
       const batch = roomInput(rows, this.agentId);
       if (!batch) {
         progress.delivered = lastSeq;
@@ -926,13 +992,13 @@ export class RoomConversations {
   private async publishSettlements(room: RoomIdentity, conversation: Conversation) {
     const progress = await this.harness.snapshot(RoomProgress, room.id, context);
     if (!progress?.pending.length) return;
-    const records = await conversation.commit((tx) => Promise.all(progress.pending.map(async ({ id, mentionIds = [], stoppedRunId, report, cardRefused }) =>
-      ({ record: await tx.submission(id), mentionIds, stoppedRunId, report, cardRefused }))), context);
+    const records = await conversation.commit((tx) => Promise.all(progress.pending.map(async ({ id, mentionIds = [], stoppedRunId, report, cardRefused, resume }) =>
+      ({ record: await tx.submission(id), mentionIds, stoppedRunId, report, cardRefused, resume }))), context);
     const finished = new Set<SubmissionId>();
-    const answers = new Map<EntryId, { submissions: SubmissionId[]; mentionIds: string[]; reports: { id: SubmissionId; report: RoomReport; cardRefused?: true }[] }>();
+    const answers = new Map<EntryId, { submissions: SubmissionId[]; mentionIds: string[]; resumed: string[]; reports: { id: SubmissionId; report: RoomReport; cardRefused?: true }[] }>();
     let published = progress.published;
     try {
-      for (const { record, mentionIds, stoppedRunId, report, cardRefused } of records) {
+      for (const { record, mentionIds, stoppedRunId, report, cardRefused, resume } of records) {
         if (!record || !this.current(room) || this.shutdown.signal.aborted) return;
         this.store.linkMentions(room.roomId, this.agentId, record.id, mentionIds, room.threadId);
         if (record.status === "queued" || record.status === "placed") {
@@ -944,16 +1010,18 @@ export class RoomConversations {
           if (report) await this.publishReportCard(room, conversation, { id: record.id, report, cardRefused });
           if (record.reason !== "aborted") {
             const text = await this.host.failure(conversation, record.id, record);
-            if (mentionIds.length) {
+            if (mentionIds.length || resume !== undefined) {
               if (!this.current(room) || this.shutdown.signal.aborted) return;
               // The row goes first: its append changes the mentions to replied.
               try {
                 await this.store.appendFromAgent(room.roomId, this.agentId, `agent-failure:${this.agentId}:${conversation.id}:${record.id}`,
                   { id: this.agentId, name: this.host.name() }, text,
-                  { kind: "agent", agentId: this.agentId, replyTo: mentionIds }, room.threadId);
+                  { kind: "agent", agentId: this.agentId, replyTo: mentionIds, failed: true, ...(resume !== undefined && { resumed: [resume] }) }, room.threadId);
               } catch (error) {
                 logError("Could not post the room failure row", error,
                   { roomId: room.roomId, agentId: this.agentId, submissionId: record.id });
+                // The host did not take the row. The next connection sends it again.
+                if (room.mirror !== undefined) continue;
               }
             }
           }
@@ -965,16 +1033,17 @@ export class RoomConversations {
           finished.add(record.id);
           continue;
         }
-        const answer = answers.get(record.answer) ?? { submissions: [], mentionIds: [], reports: [] };
+        const answer = answers.get(record.answer) ?? { submissions: [], mentionIds: [], resumed: [], reports: [] };
+        if (resume !== undefined) answer.resumed.push(resume);
         if (report) answer.reports.push({ id: record.id, report, cardRefused });
         answer.submissions.push(record.id);
         answer.mentionIds.push(...mentionIds);
         answers.set(record.answer, answer);
       }
-      for (const [answerId, { submissions, mentionIds, reports }] of [...answers].sort(([a], [b]) => a - b)) {
+      for (const [answerId, { submissions, mentionIds, resumed, reports }] of [...answers].sort(([a], [b]) => a - b)) {
         const answer = await this.host.answer(conversation, answerId);
         if (!this.current(room) || this.shutdown.signal.aborted) return;
-        const reportOnly = reports.length > 0 && mentionIds.length === 0;
+        const reportOnly = reports.length > 0 && mentionIds.length === 0 && resumed.length === 0;
         let cardsAccepted = true;
         for (const report of reports) {
           if (!await this.publishReportCard(room, conversation, report)) cardsAccepted = false;
@@ -989,9 +1058,13 @@ export class RoomConversations {
             if (!this.current(room) || this.shutdown.signal.aborted) return;
             await this.store.appendFromAgent(room.roomId, this.agentId, producer,
               { id: this.agentId, name: this.host.name() }, answer.text,
-              { kind: "agent", agentId: this.agentId, ref, replyTo: mentionIds }, room.threadId);
+              { kind: "agent", agentId: this.agentId, ref, replyTo: mentionIds, ...(resumed.length && { resumed }) }, room.threadId);
           }
         } else {
+          // A turn without an answer still ends the wait of its resume.
+          if (resumed.length) await this.store.appendFromAgent(room.roomId, this.agentId, `agent:${this.agentId}:${room.id}:${answerId}`,
+            { id: this.agentId, name: this.host.name() }, "NO_REPLY",
+            { kind: "agent", agentId: this.agentId, replyTo: mentionIds, resumed }, room.threadId);
           for (const id of submissions) this.store.updateSubmissionMentions(room.roomId, this.agentId, id, "ended", room.threadId);
         }
         published = answerId;

@@ -647,7 +647,7 @@ describe("Conversations from a job or a webhook", () => {
   const source = { run: "job:brief:1", name: "Morning brief", kind: "job" as const, schedule: { cron: "15 10 * * 1-5", tz: "Europe/Paris" } };
   const fromSource = (value: NonNullable<AgentConversation["origin"]["source"]>) => {
     const base = rooms();
-    const sourced = { ...base, origin: { ...base.origin, source: value }, runs: base.runs.map((item) => ({ ...item, origin: { ...item.origin, source: value } })) };
+    const sourced = { ...base, origin: { ...base.origin, source: value }, runs: base.runs.map((item) => item.origin.kind === "chat" ? { ...item, origin: { ...item.origin, source: value } } : item) };
     listResponse = () => ({ running: [sourced], items: [] });
     return sourced;
   };
@@ -686,5 +686,37 @@ describe("Conversations from a job or a webhook", () => {
     expect(within(path).getByRole("link", { name: label }).getAttribute("href")).toBe(`/chat/iris?run=${encodeURIComponent(value.run)}`);
     expect(text(path)).not.toContain("Thinh");
     getByText(container, footer);
+  });
+});
+
+describe("Room conversations", () => {
+  const origin = { agentId: "pom", name: "Pom", room: { id: "launch", name: "Launch review" }, user: { name: "Thinh Dinh" } };
+  const roomRun = run({ id: "jony1", conversationId: "c9", agentId: "jony", name: "Jony", callerAgentId: "pom", callerName: "Pom",
+    origin: { kind: "room", agentId: "pom", roomId: "launch", room: "Launch review", request: "Is the fix ready?", user: { name: "Thinh Dinh" } } });
+  const inRoom = (id: string, patch: Partial<AgentConversation["origin"]> = {}) => conversation({
+    id, title: `Conversation ${id}`, runs: [{ ...roomRun, id: id === "c9" ? "jony1" : id }], origin: { ...origin, ...patch } });
+
+  it("names the member, the room and the thread as the origin", async () => {
+    listResponse = () => ({ running: [inRoom("c9"),
+      inRoom("c10", { room: { id: "launch", name: "Launch review", threadId: "th_1", thread: "Picker colors" } }),
+      inRoom("c11", { user: undefined })], items: [] });
+    mount();
+    await waitFor(() => title("Conversation c9"));
+    expect(text(entry("Conversation c9"))).toContain("Thinh in # Launch review·");
+    expect(text(entry("Conversation c10"))).toContain("Thinh in # Launch review · Picker colors·");
+    expect(text(entry("Conversation c11"))).toContain("Someone in # Launch review·");
+  });
+
+  it("opens a room run through the room routes, with Stop for who can stop", async () => {
+    listResponse = () => ({ running: [inRoom("c9")], items: [] });
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input) === "/api/rooms/launch/agent-runs/jony1"
+      ? Response.json({ ...roomRun, canStop: false, hopLimit: 3, steps: { items: [], live: null }, children: [] })
+      : fallback(input, init)));
+    mount();
+    await waitFor(() => title("Conversation c9"));
+    fireEvent.click(title("Conversation c9"));
+    await waitFor(() => getByText(container, "Everyone in this room can see this run."));
+    expect(queryByRole(container, "button", { name: "Stop" })).toBeNull();
   });
 });

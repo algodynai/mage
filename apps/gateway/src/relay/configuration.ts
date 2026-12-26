@@ -99,6 +99,8 @@ const rules: Rule[] = [
   { methods: ["POST"], path: /^\/api\/dashboards\/[^/]+\/claim$/ },
   { methods: ["DELETE"], path: /^\/api\/dashboards\/[^/]+$/ },
   { methods: ["GET"], path: /^\/api\/rooms(?:\/[^/]+)?$/ },
+  { methods: ["GET"], path: /^\/api\/rooms\/[^/]+\/agent-runs(?:\/[^/]+)?$/ },
+  { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/agent-runs\/[^/]+\/stop$/, bodyless: true },
   { methods: ["POST"], path: /^\/api\/rooms$/, json: true },
   { methods: ["GET"], path: /^\/api\/rooms\/[^/]+\/(?:instructions|notes|channels|files|feed|agent-avatar)$/ },
   { methods: ["GET"], path: /^\/api\/rooms\/[^/]+\/(?:files\/[^/]+|feed\/messages\/[^/]+|agents\/[^/]+\/run)$/ },

@@ -799,12 +799,14 @@ The feed shows one `agent-reports` event for each report delivery, with
 The `agent_run_changed` WebSocket event contains `runId`, `status`, and
 optional `owner` and `agentId`. The gateway sends it for the caller of the run,
 for the asked agent, and for the agent where the conversation started. Multi-user gateways send it only to the owner.
+For a room run, the event has `roomId`. The gateway sends it to each person who can open the room.
 The gateway also sends it when the linked gateway of an unfinished run connects or disconnects.
 When a thread gets or changes its title, the gateway sends it for the last run of each conversation of the thread.
 
 ### Agent conversations
 
-A conversation holds the runs that one request caused. These routes read only the
+A conversation holds the runs that one request caused. These routes also read the
+conversations of each room that the user can open now. A room conversation has `origin.room` and `origin.user`. Else, these routes read only the
 conversations of the signed-in user, from the store of this gateway. They return
 404 when Natural conversations is off for that user.
 
@@ -1118,7 +1120,38 @@ Mention a registered agent with `@<agentId>`. A word character immediately
 before the `@` prevents a match. Letters, digits, underscores and hyphens
 belong to the ID, so `@scout.notes` mentions `scout`. Matching ignores case
 unless registered IDs differ only by case, in which case the spelling must
-match exactly. Only members can start runs from the web room feed. [Bound channels](channels.md#channels-bound-to-rooms) accept platform bot mentions.
+match exactly. [Bound channels](channels.md#channels-bound-to-rooms) accept platform bot mentions.
+
+#### Mentions between agents
+
+The final message of an agent can mention another agent of the room. Mentions in code blocks (also in a list item), inline code, quotes and links (also reference links) do not count. An agent's own ID, an agent that waits for this answer and any mention in an archived room are plain text.
+
+- An agent has at most one run in a room or thread. A run is `working` in a turn, and `waiting` while an agent that it mentioned did not answer.
+- A mention of a running or waiting agent joins that run.
+- The asking agent gets one more turn when all mentions of its message are answered, failed, stopped or refused. An answer that is exactly `NO_REPLY` posts no message.
+- Each accepted mention counts as a hop of the pair, with the `agentConversations.hopLimit` of the gateway that hosts the room.
+
+An agent message in the feed has `agentId` and `mentions`. A mention can have these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `received`, `working`, `replied` or `ended` |
+| `live` | The run that took the mention in, while it is live: `status`, `runId`, `waitingFor`, `startedBy`, and `offline: true` while the linked gateway is disconnected |
+| `agentRunId` | The stored agent run, when an agent mention started it |
+| `cancelBy` | On a `received` mention of an agent: the user who may cancel it, besides the room owner |
+| `notStarted` | `{ reason: "hop_limit" \| "offline" \| "not_allowed", text }` |
+
+#### Room runs
+
+Each person who can open the room can read these routes.
+
+| Route | Result |
+| --- | --- |
+| `GET /api/rooms/:roomId/agent-runs` | `{ items }`: the agent runs of the room and its threads, newest first, at most 200 |
+| `GET /api/rooms/:roomId/agent-runs/:runId` | The run detail with `canStop`. `steps.items` also has the turns that ended with `NO_REPLY`, with empty `text`. Each entry of `children` has `turnId`, the `id` of the step item that asked it |
+| `POST /api/rooms/:roomId/agent-runs/:runId/stop` | `{ status: "stopped" \| "already_finished" }`. It stops all runs below too |
+
+The member who started the conversation and the room owner can stop a run. For a conversation from a bound channel, only the room owner can. `POST /api/rooms/:roomId/agents/:agentId/stop` also accepts the run ID of a waiting run. The `origin` of a room run is `{ kind: "room", agentId, roomId, room, threadId?, thread?, request, title, user, mentionAt? }`. `mentionAt` is where `task` names the asked agent in place of its mention; it is absent when the mention was at the start. A stop also withdraws the resume that is queued behind the stopped turn; other queued requests stay.
 Untagged messages contribute context in room order, including during a turn.
 Added agents receive a handoff of earlier room history and begin to see new
 messages. Removing an agent withdraws its queued room inputs and aborts its run.
@@ -1134,7 +1167,8 @@ A missing registration or inaccessible room returns 404. Kept mentions start
 a continuation after stop. Kept unmentioned context waits for the next mention.
 
 The mention author or room owner can cancel a `received` mention. The message
-stays in room context. Cancelling an admitted queued batch ends all its mentions.
+stays in room context. Cancelling one mention of an admitted queued batch ends
+only that mention. The batch stays queued and answers the other requests.
 A working or terminal mention returns 409. An absent mention returns 404.
 
 Any member can inspect the working run in a room or thread via `GET .../run`.

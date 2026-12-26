@@ -32,5 +32,6 @@
 @media (prefers-reduced-motion: reduce) {
   .room-comp-mention-fresh { animation: none; }
 }
-.room-comp-hint { max-width: 720px; margin: 7px auto 0; padding: 0 16px; font-size: 12px; color: var(--ink-faint); }
+.room-comp-hint { align-self: center; margin-right: 6px; font-size: 12px; line-height: 16px; white-space: nowrap; color: var(--ink-faint); }
+@media (max-width: 760px) { .room-comp-hint { display: none; } }
 .room-comp-note { max-width: 720px; margin: 7px auto 0; padding: 0 16px; font-size: 13px; color: var(--ink-muted); }

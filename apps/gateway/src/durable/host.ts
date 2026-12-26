@@ -1134,8 +1134,9 @@ export class DurableHost {
     if (!service) return;
     const ctx = await this.agentCallerContext(id);
     if (!ctx) return;
-    const agents = await service.askable(ctx.owner, this.agent.id);
-    return agents.length ? agents : undefined;
+    const agents = await service.askableAll(ctx.owner, this.agent.id);
+    // With no agent to ask, the tool stays for the status and stop of its own runs.
+    return agents.length || service.hasRuns(this.agent.id, ctx.owner) ? agents : undefined;
   }
 
   private async agentRunChild(sessionKey: string) {
@@ -2028,7 +2029,8 @@ export class DurableHost {
       routingWarnings.add(agent.id);
       logWarn("modelRouting is ignored for Durable agents", { agentId: agent.id });
     }
-    const askAgents = await this.askableAgents(id).catch(() => undefined);
+    const askable = await this.askableAgents(id).catch(() => undefined);
+    const askAgents = askable?.length ? askable : undefined;
     if (!isPiSdk(agent.sdk)) {
       const workspaceDir = resolveWorkspaceDir(agent.workspaceDir ?? agent.workspace);
       const firstRun = await ensureWorkspaceFiles(workspaceDir);
@@ -3305,7 +3307,7 @@ function sharedMemoryKey(parent: ConversationId) {
   return "shared:" + parent;
 }
 
-async function accountName(userId: string) {
+export async function accountName(userId: string) {
   const { getMultiUserRuntime, getUser } = await import("@mage/extension-multi-user");
   const runtime = getMultiUserRuntime();
   return runtime && getUser(runtime.db, userId)?.name.trim();

@@ -823,6 +823,8 @@ In Durable chats, the `ask_agent` tool lets an agent ask another agent. The acti
 
 Runs are in `$MAGE_HOME/agent-runs.sqlite`, which is part of the [Durable backup](durable-operations.md#back-up-durable). See [Agent runs](api.md#agent-runs) for the API routes. The service is `apps/gateway/src/durable/agent-runs.ts`.
 
+`apps/gateway/src/durable/linked-agent-runs.ts` asks agents of linked gateways over the device link ([behavior](relay-configuration.md#agent-runs-on-linked-gateways)). It owns the `ask_` frames of `RoomPeerHub` on both sides, the list of linked agents, the offline clock and the sync of unfinished runs. An agent is its ID plus its gateway: `askedPeer` and `callerPeer` in the run store hold the link, and all comparisons include them. The linked gateway announces `rooms.agentRuns` in its device hello. State moves on one path: `ask_changed` carries no state, and the home gateway reads `ask_status` and applies it, so applying twice changes nothing.
+
 ### Tracker orchestrator
 
 `extensions.orchestrator` polls tracker-scoped work from project `WORKFLOW.md` files and owns worker lifetime, state, logs, recovery, and protocol runners.

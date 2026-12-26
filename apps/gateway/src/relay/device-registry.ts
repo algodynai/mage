@@ -130,7 +130,7 @@ export class DeviceRegistry {
             return true;
           };
           void roomCapabilities(rooms.canAccessAgent).then((capability) => {
-            if (!send(JSON.stringify({ ...hello, rooms: capability }))) return;
+            if (!send(JSON.stringify({ ...hello, rooms: { ...capability, agentRuns: true } }))) return;
             connection!.rooms = rooms.hub.connect({
               ...remoteRooms, key: userId, userId, name: roomDeviceName(message.deviceName),
               canAccessAgent: rooms.canAccessAgent,

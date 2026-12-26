@@ -17,6 +17,9 @@ import { ProducerPins } from "../durable-mode/producer-pins.js";
 import { logError } from "../logging.js";
 import type { OpsMetrics } from "../server/ops-metrics.js";
 import type { DurableHostOptions } from "./host.js";
+import { LinkedAgentRuns } from "./linked-agent-runs.js";
+import { getLinkedGateways } from "../relay/state.js";
+import { getDeviceLinkStates } from "../relay/device-links.js";
 import { AgentRunsService, type AgentRunRecord } from "./agent-runs.js";
 import { durableStorePath } from "./store-path.js";
 import { channelAddress, DeliveryWorker, matchesChannel, mayDeliverToRoom, mayUseChannel, mayUseSharedPlace, sharedPlaceEligible, type RoomDeliveryRoute } from "./delivery.js";
@@ -36,6 +39,7 @@ export class DurableWeb {
   private backupTask?: ReturnType<typeof backupHome>;
   private recovering?: Promise<void>;
   private recovered = false;
+  private readonly linkedAgentRuns: LinkedAgentRuns;
   private readonly delivery?: DeliveryWorker;
   private readonly unsubscribeRooms?: () => void;
   private roomThreadSweep?: ReturnType<typeof setInterval>;
@@ -72,6 +76,7 @@ export class DurableWeb {
       this.roomThreadSweep.unref();
     }
     if (rooms) new LinkedRooms(rooms, this.roomPeers, this);
+    this.linkedAgentRuns = new LinkedAgentRuns(this.roomPeers, this.agentRuns, getLinkedGateways, getDeviceLinkStates);
     if (!channels) return;
     this.delivery = new DeliveryWorker(async (signal) => {
       for (const opening of this.hosts.values()) {
@@ -616,6 +621,7 @@ export class DurableWeb {
       const host = await opening.catch(() => undefined);
       await host?.close();
     }));
+    this.linkedAgentRuns.close();
     this.agentRuns.close();
     this.pins.close();
     this.receipts.close();

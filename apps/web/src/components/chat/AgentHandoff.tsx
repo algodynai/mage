@@ -28,9 +28,12 @@ export function handedOffRuns(calls: readonly FeedToolCall[], byCall: ReadonlyMa
   return [...runs.values()];
 }
 
+/** The gateway sets `offlineSince` only while the run is live and its gateway is not connected. */
+const offline = (run: AgentRun) => run.offlineSince !== undefined;
+
 export function AskedRows(props: { runs: AgentRun[] }) {
   const [now, setNow] = createSignal(Date.now());
-  const working = createMemo(() => props.runs.some((run) => run.status === "working"));
+  const working = createMemo(() => props.runs.some((run) => run.status === "working" && !offline(run)));
   createEffect(() => {
     if (!working()) return;
     setNow(Date.now());
@@ -38,6 +41,7 @@ export function AskedRows(props: { runs: AgentRun[] }) {
     onCleanup(() => clearInterval(timer));
   });
   const statusText = (run: AgentRun) => {
+    if (offline(run)) return `${run.gateway} is offline`;
     if (run.status === "working") return formatElapsedTimer(now() - run.startedAt);
     if (run.status === "waiting") {
       const names = run.waitingFor?.map((waited) => waited.name).join(", ");
@@ -47,9 +51,9 @@ export function AskedRows(props: { runs: AgentRun[] }) {
     return runStates[run.status].label;
   };
   return <ul class="feed-asked" role="list">
-    <Index each={props.runs}>{(run) => <li data-status={run().status}>
-      <span class="feed-asked-glyph" role="img" aria-label={runStates[run().status].label}>
-        <Show when={runStates[run().status].icon} fallback={<ThreadWorking decorative />}>
+    <Index each={props.runs}>{(run) => <li data-status={run().status} data-offline={offline(run()) ? "" : undefined}>
+      <span class="feed-asked-glyph" role="img" aria-label={offline(run()) ? "Offline" : runStates[run().status].label}>
+        <Show when={offline(run()) ? "wifi-off" as const : runStates[run().status].icon} fallback={<ThreadWorking decorative />}>
           {(icon) => <Icon name={icon()} size={15} aria-hidden="true" />}
         </Show>
       </span>

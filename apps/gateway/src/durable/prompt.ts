@@ -19,12 +19,20 @@ const turnPlanInstructions = [
   "Single-command answers and plain conversation need no plan. Use `plan_update` for long-lived goals and `turn_plan` for this turn's steps.",
 ].join("\n");
 
+function agentLine({ id, name, role }: AskableAgent) {
+  return `- ${id}: ${name}${role ? `, ${role}` : ""}`;
+}
+
 export function askAgentsBlock(agents: readonly AskableAgent[]) {
   return [
     "<available_agents>",
     "You can ask these agents for help with ask_agent.",
     "Use mode sync for a short answer that you need now. Use mode async for long work: say who you asked, end your turn, and one later message brings all reports.",
-    ...agents.map(({ id, name, role }) => `- ${id}: ${name}${role ? `, ${role}` : ""}`),
+    ...agents.filter((agent) => !agent.gateway).map(agentLine),
+    ...[...new Set(agents.flatMap(({ gateway }) => gateway ? [gateway] : []))].flatMap((gateway) => [
+      `These agents run on another computer, ${gateway}. They can't open files from here, so your message must contain what they need.`,
+      ...agents.filter((agent) => agent.gateway === gateway).map(agentLine),
+    ]),
     "</available_agents>",
   ].join("\n");
 }

@@ -38,62 +38,68 @@ export async function startDesktop(origin: string, key: string, linkName: string
   await fs.mkdir(path.join(home, ".mage"));
   const links = createFileRemoteGatewayStore(path.join(home, ".mage", "remote-gateways.json"));
   links.save({ name: linkName, url: origin, token: key });
-  const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx",
-    fileURLToPath(new URL("../relay/remote-gateway.fixture.ts", import.meta.url))], {
-    cwd: fileURLToPath(new URL("../..", import.meta.url)),
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
-    env: { ...process.env, FIXTURE_HOME: home, FIXTURE_AGENTS: "pilot,scout,Iris", FIXTURE_LEND_ROOMS: "1",
-      FIXTURE_REPLY: "Checked by the local pilot." },
-  });
-  const exited = once(child, "exit");
-  const close = async () => {
-    if (child.connected) child.disconnect();
-    child.kill("SIGTERM");
-    const deadline = setTimeout(() => child.kill("SIGKILL"), 4_000);
-    try { await exited; }
-    finally {
-      clearTimeout(deadline);
-      await fs.rm(home, { recursive: true, force: true });
+  const boot = async () => {
+    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx",
+      fileURLToPath(new URL("../relay/remote-gateway.fixture.ts", import.meta.url))], {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      env: { ...process.env, FIXTURE_HOME: home, FIXTURE_AGENTS: "pilot,scout,Iris", FIXTURE_LEND_ROOMS: "1",
+        FIXTURE_REPLY: "Checked by the local pilot." },
+    });
+    const exited = once(child, "exit");
+    const stop = async () => {
+      if (child.connected) child.disconnect();
+      child.kill("SIGTERM");
+      const deadline = setTimeout(() => child.kill("SIGKILL"), 4_000);
+      try { await exited; }
+      finally { clearTimeout(deadline); }
+    };
+    try {
+      let output = "";
+      child.stderr?.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+        for (const line of chunk.toString().split("\n")) if (/^\[(rooms|agent-runs)\]/.test(line)) console.warn(line);
+      });
+      const port = await new Promise<number>((resolve, reject) => {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          output += chunk.toString();
+          const match = /PORT (\d+)/.exec(output);
+          if (match) resolve(Number(match[1]));
+        });
+        void exited.then(() => reject(new Error("Room desktop exited before listening: " + output)), reject);
+      });
+      return { child, port, stop };
+    } catch (error) {
+      await stop();
+      throw error;
     }
   };
-  try {
-    let output = "";
-    child.stderr?.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
-      for (const line of chunk.toString().split("\n")) if (line.startsWith("[rooms]")) console.warn(line);
-    });
-    const port = await new Promise<number>((resolve, reject) => {
-      child.stdout?.on("data", (chunk: Buffer) => {
-        output += chunk.toString();
-        const match = /PORT (\d+)/.exec(output);
-        if (match) resolve(Number(match[1]));
-      });
-      void exited.then(() => reject(new Error("Room desktop exited before listening: " + output)), reject);
-    });
-    const loadScript = async (script: Steps, gate?: string) => {
-      const answer = once(child, "message", { signal: AbortSignal.timeout(3_000) });
-      child.send({ script, gate });
-      await answer;
-    };
-    return {
-      close, links, dataDir: path.join(home, ".mage"),
-      request: (pathname: string, init?: RequestInit) => fetch("http://127.0.0.1:" + port + pathname, init),
-      script: (...script: Steps) => loadScript(script),
-      async callCount() {
-        const answer = once(child, "message", { signal: AbortSignal.timeout(3_000) });
-        child.send({ count: true });
-        return (await answer)[0].count as number;
-      },
-      async pauseAfter(...script: Steps) {
-        const gate = path.join(home, randomUUID());
-        await loadScript(script, gate);
-        return () => fs.writeFile(gate, "");
-      },
-    };
-  } catch (error) {
-    await close();
-    throw error;
-  }
+  const remove = () => fs.rm(home, { recursive: true, force: true });
+  let running = await boot().catch(async (error: unknown) => { await remove(); throw error; });
+  const loadScript = async (script: Steps, gate?: string) => {
+    const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });
+    running.child.send({ script, gate });
+    await answer;
+  };
+  return {
+    close: async () => { try { await running.stop(); } finally { await remove(); } },
+    /** Stops the desktop process. `start` boots it again with the same home. */
+    stop: () => running.stop(),
+    async start() { running = await boot(); },
+    links, dataDir: path.join(home, ".mage"),
+    request: (pathname: string, init?: RequestInit) => fetch("http://127.0.0.1:" + running.port + pathname, init),
+    script: (...script: Steps) => loadScript(script),
+    async callCount() {
+      const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });
+      running.child.send({ count: true });
+      return (await answer)[0].count as number;
+    },
+    async pauseAfter(...script: Steps) {
+      const gate = path.join(home, randomUUID());
+      await loadScript(script, gate);
+      return () => fs.writeFile(gate, "");
+    },
+  };
 }
 
 async function switchableLink(target: URL) {
@@ -147,10 +153,10 @@ export async function deviceKey(hub: Gateway, user: "alice" | "bob") {
 }
 
 type LinkFixtureOptions = Pick<NonNullable<Parameters<typeof startDurableTestGateway>[0]>, "afterRoomCommit" | "fixture" | "startChannels">
-  & { switchable?: boolean; lends?: boolean; linkName?: string; irisYaml?: string; irisFiles?: Record<string, Buffer> };
+  & { user?: "alice" | "bob"; switchable?: boolean; lends?: boolean; linkName?: string; irisYaml?: string; irisFiles?: Record<string, Buffer> };
 
 export async function linkedGateways(
-  { switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, ...options }: LinkFixtureOptions = {},
+  { user = "alice", switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, ...options }: LinkFixtureOptions = {},
 ) {
   fastDeviceLinks();
   const hub = await startDurableTestGateway({
@@ -166,7 +172,7 @@ export async function linkedGateways(
   let desktop: Awaited<ReturnType<typeof startDesktop>> | undefined;
   let transport: Awaited<ReturnType<typeof switchableLink>> | undefined;
   try {
-    const { origin, key } = await deviceKey(hub, "alice");
+    const { origin, key } = await deviceKey(hub, user);
     transport = switchable ? await switchableLink(new URL(origin)) : undefined;
     desktop = await startDesktop(transport?.url ?? origin, key, linkName);
     return { hub, desktop, links: desktop.links, transport };

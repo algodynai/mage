@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Agents can ask agents on a linked multi-user gateway, as `agent@gateway`. The run continues while the link is down, and the report arrives after it returns.
 - Agents can ask other agents with `ask_agent` and wait for the answer in direct chats. The runs are readable through the API.
 - An agent can hand work off with `ask_agent` `mode: "async"`, end its turn, and reply once when all reports are in. The chat shows who works and each report.
 - Mage now has a license: GNU AGPL 3.0. The extension SDK in `packages/shared` uses the MIT license.

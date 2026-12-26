@@ -161,6 +161,22 @@ and the run detail reach the agent's gateway. Thread messages sent during an out
 as context after the link returns, in order, and start no run. Upgrade both gateways
 together: there is no version negotiation for the thread frames.
 
+## Agent runs on linked gateways
+
+A local agent can use `ask_agent` with an agent of a linked multi-user gateway.
+The ID is `<id>@<gateway name>`. A local agent with exactly that ID wins.
+
+- The device link carries the requests, so this computer needs no public address. `rooms.lendAgents` has no effect.
+- The linked gateway lists the agents that the linked account can use. It checks the access again before each start.
+- The run uses the account, credentials, tools and files of the linked gateway. It gets the message only, not your request.
+- An agent there can ask other agents there. Those runs show in the same conversation.
+- A call to an offline gateway fails at once. A live run continues there, and the report arrives after the link returns.
+- After 1 hour offline, the run fails. `MAGE_LINKED_RUN_OFFLINE_MS` changes this limit. A later reply is stored and wakes no agent.
+- A stop that you make while the gateway is offline goes out after the link returns.
+- This gateway reads each unfinished run after a change, after each connection, and every 30 s (`MAGE_LINKED_RUN_POLL_MS`).
+- A gateway that does not announce support lists no agents. Rooms, device tools and files work as before.
+- A linked gateway in single-user mode lists no agents. Linked agents cannot ask agents on this computer.
+
 ## Remote requester context
 
 `GET /api/relay/gateways/:name/api/capabilities` supplies safe requester context. No other remote endpoint is needed.

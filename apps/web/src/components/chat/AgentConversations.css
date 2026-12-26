@@ -75,7 +75,9 @@ span.agent-run-path-avatar:not([aria-hidden="false"]) { background: var(--sunken
 .agent-run .room-run-nova, .agent-run-glyph .durable-thread-nova { width: 14px; height: 14px; }
 
 @media (max-width: 768px) {
-  .agent-run-stop { min-height: 44px; }
+  /* A 44 px touch area around the small button. */
+  .agent-run-stop { position: relative; z-index: 1; }
+  .agent-run-stop::after { content: ""; position: absolute; inset: -6px 0 -13px; }
   .agent-conversations-askable { grid-template-columns: minmax(0, 1fr); }
   .panel-surface-header.agent-run-head { gap: 6px; }
   .agent-run-body, .agent-run-foot { padding-inline: 16px; }

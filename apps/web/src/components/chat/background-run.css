@@ -17,3 +17,10 @@
 .ui-button.run-stop .lucide { width: 9px; height: 9px; fill: currentColor; }
 .run-stop:hover:enabled { color: var(--danger); }
 @media (max-width: 768px) { .run-actions .ui-button.run-stop { width: auto; min-height: 44px; padding-inline: 12px; } }
+/* On phones the run of a job or webhook is a sheet over the page, so the conversation stays in view. */
+@media (max-width: 768px) {
+  .chat-side-panel-overlay:has(> .agent-run[data-background]) {
+    inset: auto 0 0; height: calc((100dvh - 48px) * 0.8); padding-top: 0; overflow: hidden;
+    border-radius: 14px 14px 0 0; box-shadow: var(--elev-3);
+  }
+}

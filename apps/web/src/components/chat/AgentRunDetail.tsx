@@ -15,7 +15,7 @@ import "./AgentConversations.css";
 
 /** One agent run, live or finished. It knows nothing of a chat: the run and every action come from outside. */
 export function AgentRunDetail(props: {
-  run: { name: string; agentId: string; avatar?: string };
+  run: { name: string; agentId: string; avatar?: string; origin?: AgentRun["origin"] };
   detail?: Detail;
   /** "unavailable" when the run does not exist or the user lost access. */
   problem?: "error" | "unavailable";
@@ -87,7 +87,7 @@ export function AgentRunDetail(props: {
   const userName = () => props.detail?.user?.name;
   const firstName = () => userName()?.trim().split(/\s+/)[0];
 
-  return <section class="panel-surface agent-run" aria-label={`${props.run.name}’s run`} onKeyDown={(event) => {
+  return <section class="panel-surface agent-run" data-background={props.detail?.origin.source || props.run.origin?.source ? "" : undefined} aria-label={`${props.run.name}’s run`} onKeyDown={(event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();

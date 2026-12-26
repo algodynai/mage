@@ -220,6 +220,10 @@ export function createAgentConversationsPage() {
       // The loaded pages can hold runs that the viewer can no longer see. Read them again first.
       if (result.meta.access !== meta()?.access) {
         setMoreState("idle");
+        // A read in flight can hold the old access. Drop its answer.
+        generation += 1;
+        reading = false;
+        again = false;
         return void refresh();
       }
       const now = loaded();

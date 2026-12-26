@@ -501,6 +501,38 @@ describe("live update and pages", () => {
     expect(queryByText(container, "Guard the nest")).toBeNull();
   });
 
+  it("drops loaded runs when an older read ends after Load more showed an access change", async () => {
+    const newest = run({ id: "n1", agentId: "pom", name: "Pom", task: "Newest task", status: "done" });
+    const older = run({ id: "o1", agentId: "bird", name: "Bird", conversationId: "c2", task: "Guard the nest", status: "done", startedAt: NOW - 90 * minute });
+    const counts = { conversations: 0, agents: 0 };
+    runsResponse = (query) => query.get("before")
+      ? { access: "bird,pom", counts, items: [older], next: "p3" } : { access: "bird,pom", counts, items: [newest], next: "p2" };
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("Guard the nest"));
+    // A refresh leaves before the access change, and its answer arrives after Load more.
+    const answer = fetch;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let hold = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!hold || String(input).includes("before=")) return answer(input, init);
+      hold = false;
+      const response = await answer(input, init);
+      await held;
+      return response;
+    }));
+    changed("n1");
+    await vi.advanceTimersByTimeAsync(1100);
+    runsResponse = (query) => query.get("before") ? { access: "pom", counts, items: [] } : 500;
+    fireEvent.click(title("Load more"));
+    await vi.advanceTimersByTimeAsync(100);
+    release();
+    await waitFor(() => getByText(container, "Couldn’t load agent conversations."));
+    expect(queryByText(container, "Guard the nest")).toBeNull();
+  });
+
   it("drops loaded runs when Load more shows that the access changed", async () => {
     const at = (id: string, task: string, minutes: number) =>
       run({ id, agentId: "pom", name: "Pom", task, status: "done", startedAt: NOW - minutes * minute });

@@ -783,3 +783,73 @@ it("serves the page of a room conversation by room access, and lets only its sta
     await gateway.close();
   }
 }, 60_000);
+
+/** A turn that runs until it is released or stopped. */
+const holds = (release: Promise<void>, text: string, onStop?: () => void) => async (signal?: AbortSignal) => {
+  await Promise.race([release, new Promise<void>((resolve) => signal?.addEventListener("abort", () => { onStop?.(); resolve(); }))]);
+  return text;
+};
+
+const stopConversation = async (gateway: Gateway, user: User, conversationId: string) =>
+  (await gateway.request(user, `/api/agent-conversations/${conversationId}/stop`, { method: "POST" })).json();
+
+it("stops the runs below a run that ended because its agent left the room", async () => {
+  const gateway = await startGateway({ enableDurableMode: true });
+  const release = latch();
+  try {
+    await gateway.setDurableMode("local", true);
+    const { path } = await room(gateway);
+    const stopped = vi.fn();
+    const read = play(gateway, {
+      pom: ["@jony check.", "Noted."],
+      jony: ["@lode check.", "Never."],
+      lode: [holds(release.promise, "Late.", stopped)],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(() => expect(read.lode).toHaveLength(1), { timeout: 10_000 });
+    expect((await gateway.request("local", `${path}/agents/jony`, { method: "DELETE" })).ok).toBe(true);
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Noted."));
+    const { conversationId } = (await agentRuns(gateway, "local", path))[0]!;
+
+    expect(await stopConversation(gateway, "local", conversationId)).toEqual({ status: "stopped" });
+    await vi.waitFor(() => expect(stopped).toHaveBeenCalled(), { timeout: 10_000 });
+    await vi.waitFor(async () => expect((await agentRuns(gateway, "local", path)).find((run) => run.agentId === "lode"))
+      .toMatchObject({ status: "stopped" }), { timeout: 10_000 });
+    expect(texts(await feed(gateway, "local", path))).not.toContain("Lode: Late.");
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("keeps the resume of another starter's conversation when one conversation of the same agent is stopped", async () => {
+  const gateway = await startGateway({ multiUser: true, enableDurableMode: true });
+  const release = latch();
+  try {
+    const { path } = await room(gateway, "alice");
+    for (const user of ["bob", "carol"] as const) await post(gateway, "alice", path + "/members", { userId: gateway.accountId(user), mode: "read" });
+    for (const user of ["bob", "carol"] as const) await gateway.setDurableMode(user, true);
+    const stopped = vi.fn();
+    const read = play(gateway, {
+      pom: ["@jony check.", "Noted.", "@lode check for Carol.", "Carol, Lode is done."],
+      jony: ["@lode check.", "Never."],
+      lode: [holds(release.promise, "Late.", stopped), "Lode checked."],
+    });
+    // Bob's conversation goes on below Pom after Jony left, so Pom is free for Carol's request.
+    await say(gateway, "bob", path, "@pom go.");
+    await vi.waitFor(() => expect(read.lode).toHaveLength(1), { timeout: 10_000 });
+    expect((await gateway.request("alice", `${path}/agents/jony`, { method: "DELETE" })).ok).toBe(true);
+    await settled(gateway, "bob", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Noted."));
+    const { conversationId } = (await agentRuns(gateway, "bob", path))[0]!;
+    await say(gateway, "carol", path, "@pom and you.");
+    await settled(gateway, "carol", path, (items) => expect(texts(items)).toContain("Pom: @lode check for Carol."));
+
+    expect(await stopConversation(gateway, "bob", conversationId)).toEqual({ status: "stopped" });
+    await vi.waitFor(() => expect(stopped).toHaveBeenCalled(), { timeout: 10_000 });
+    await settled(gateway, "carol", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Carol, Lode is done."));
+    expect(read.pom[3]!.at(-1)).toContain("- Lode: answered");
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);

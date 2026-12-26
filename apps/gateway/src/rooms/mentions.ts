@@ -388,8 +388,10 @@ export class RoomMentions {
   /** Stops a run and all runs below it. The stopped agent is not resumed. */
   async stop(roomId: string, threadId: string | undefined, agentId: string, anchor: string, by: string): Promise<void> {
     const log = this.rooms.mentionLog;
-    for (const group of log.openGroupsOf(roomId, threadId, agentId)) log.setGroup(group, GROUP_DONE);
-    log.dropResumes(roomId, threadId, agentId);
+    for (const group of log.openGroupsOf(roomId, threadId, agentId)) {
+      if (group.anchor === anchor) log.setGroup(group, GROUP_DONE);
+    }
+    log.dropResumes(roomId, threadId, agentId, anchor);
     const start = log.mention(threadId, roomId, anchor, agentId);
     if (start && isOpen(start)) log.update(start, { outcome: stopped(by), anchor });
     // Each agent that asked for something that this turn took in learns who stopped it.
@@ -402,21 +404,26 @@ export class RoomMentions {
       log.addStop(request);
       stopping.push(this.sendStop(request));
     } else if (current?.messageId === anchor) stopping.push(this.hosts.stopTurn(agentId, roomId, current.runId, threadId));
-    for (const message of log.runMessages(roomId, threadId, agentId, anchor)) {
-      for (const mention of log.mentionsOf(roomId, threadId, message.id)) {
-        if (!isOpen(mention)) continue;
-        if (mention.anchor === message.id || log.openGroupsOf(roomId, threadId, mention.agentId)[0]?.anchor === message.id) {
-          stopping.push(this.stop(roomId, threadId, mention.agentId, message.id, by));
-        } else if (mention.state === "received") {
-          log.update(mention, { outcome: stopped(by) });
-          if (this.borrowed(roomId, mention.agentId)) {
-            const request = { roomId, threadId, agentId: mention.agentId, anchor: message.id };
-            log.addStop(request);
-            stopping.push(this.sendStop(request));
-          } else stopping.push(this.hosts.cancelMention(mention.agentId, roomId, message.id, threadId));
+    // A run that ended, for example because its agent left the room, can have runs below it that still work.
+    const stopBelow = (callerId: string, callerAnchor: string) => {
+      for (const message of log.runMessages(roomId, threadId, callerId, callerAnchor)) {
+        for (const mention of log.mentionsOf(roomId, threadId, message.id)) {
+          // A mention that joined another run has no messages under its own ID, so this stays in owned runs.
+          if (!isOpen(mention)) stopBelow(mention.agentId, message.id);
+          else if (mention.anchor === message.id || log.openGroupsOf(roomId, threadId, mention.agentId)[0]?.anchor === message.id) {
+            stopping.push(this.stop(roomId, threadId, mention.agentId, message.id, by));
+          } else if (mention.state === "received") {
+            log.update(mention, { outcome: stopped(by) });
+            if (this.borrowed(roomId, mention.agentId)) {
+              const request = { roomId, threadId, agentId: mention.agentId, anchor: message.id };
+              log.addStop(request);
+              stopping.push(this.sendStop(request));
+            } else stopping.push(this.hosts.cancelMention(mention.agentId, roomId, message.id, threadId));
+          }
         }
       }
-    }
+    };
+    stopBelow(agentId, anchor);
     await Promise.all(stopping);
     const after = log.mention(threadId, roomId, anchor, agentId);
     // The stopped turn can settle later, so keep its ID here: the run detail needs it.

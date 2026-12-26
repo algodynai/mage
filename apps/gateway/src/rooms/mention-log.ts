@@ -257,8 +257,10 @@ export class MentionLog {
       .run(resume.threadId ?? resume.roomId, resume.messageId);
   }
 
-  dropResumes(roomId: string, threadId: string | undefined, agentId: string) {
-    this.db().prepare("UPDATE room_resumes SET admitted = 1 WHERE scopeId = ? AND agentId = ?").run(threadId ?? roomId, agentId);
+  /** Without `anchor`, drops the resumes of all runs of the agent in this place. */
+  dropResumes(roomId: string, threadId: string | undefined, agentId: string, anchor?: string) {
+    this.db().prepare("UPDATE room_resumes SET admitted = 1 WHERE scopeId = ? AND agentId = ? AND anchor = COALESCE(?, anchor)")
+      .run(threadId ?? roomId, agentId, anchor ?? null);
   }
 
   /** Ends a group without a resume and finishes its run at once, so that no restart finds only one of the two. */

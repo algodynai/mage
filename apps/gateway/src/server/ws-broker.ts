@@ -613,8 +613,8 @@ export class WsBroker {
     this.disposers.push(() =>
       agentEventBus.off("subagent.changed", onSubagentChanged)
     );
-    const onAgentRunChanged = (changed: WsAgentRunChangedEvent & { askedAgent?: string }) => {
-      const { askedAgent, ...event } = changed;
+    const onAgentRunChanged = (changed: WsAgentRunChangedEvent & { askedAgent?: string; canRead?: (userId: string) => boolean }) => {
+      const { askedAgent, canRead, ...event } = changed;
       const teamAgent = event.owner === undefined ? undefined : teamRunAgent(event.owner);
       for (const ws of this.connectedClients) {
         const userId = this.authContexts.get(ws)?.session.userId;
@@ -627,7 +627,7 @@ export class WsBroker {
           }
           continue;
         }
-        if (authAdapter.isMultiUserEnabled() && (!event.owner || userId !== event.owner)) continue;
+        if (authAdapter.isMultiUserEnabled() && (canRead ? !userId || !canRead(userId) : !event.owner || userId !== event.owner)) continue;
         this.send(ws, event);
       }
     };

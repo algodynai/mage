@@ -456,19 +456,22 @@ function startLockedServer(
   const opsMetrics = new OpsMetrics(CONFIG_DIR);
   const rooms = durableOptions?.channelContext?.roomStore ?? new RoomStore(CONFIG_DIR);
   const durableWeb = new DurableWeb(runtime, opsMetrics, durableOptions, durableOptions?.channelContext, rooms);
-  durableWeb.onAgentRunChanged = (owner, run, originAgentId) => {
+  durableWeb.onAgentRunChanged = (owner, run, originAgentId, roomId) => {
+    // A room run goes to each person who can open the room now.
+    const room = roomId === undefined ? {} : { roomId, canRead: (userId: string) => rooms.mayAccess(roomId, userId) };
     // The chat where the conversation started also shows runs that other agents made.
     // The chat of the asked agent shows it too.
     for (const agentId of new Set([run.callerAgentId, run.askedAgentId, originAgentId])) {
       agentEventBus.emit("agent_run.changed", {
         type: "agent_run_changed",
-        owner: owner === "local" ? undefined : owner,
+        owner: owner === "local" || roomId !== undefined ? undefined : owner,
         agentId,
+        ...room,
         runId: run.id,
         status: run.status,
         // The broker checks it for a team run and does not send it.
         askedAgent: run.askedAgentId,
-      } as WsAgentRunChangedEvent);
+      } as WsAgentRunChangedEvent & { askedAgent: string });
     }
   };
   const server = serve({

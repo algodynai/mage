@@ -32,6 +32,7 @@ export * from "./channel-settings.js";
 export * from "./channel-bots.js";
 export * from "./channel-reply.js";
 
+export * from "./agent-room-mentions.js";
 export * from "./room-mentions.js";
 export * from "./subagent-report-target.js";
 export * from "./local-profile.js";

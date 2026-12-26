@@ -808,6 +808,8 @@ export function FeedTranscript(props: TranscriptProps & {
   userContent?: (item: Accessor<Extract<FeedItem, { role: "user" }>>,
     images: ReturnType<typeof createUserImages> & { resolveUrl?: UserAttachmentUrl }) => JSX.Element;
   roomReplyFiles?: (detail: FeedDetail) => JSX.Element;
+  /** Room feeds: draws the text of a reply that mentions agents. */
+  assistantContent?: (item: Extract<FeedItem, { role: "assistant" }>, text: string) => JSX.Element;
   /** Room feeds: a sender head (avatar, name, time) above each message instead of the chat footer. */
   userAvatar?: (item: Extract<FeedItem, { role: "user" }>) => JSX.Element;
   isViewer?: (item: Extract<FeedItem, { role: "user" }>) => boolean;
@@ -1061,7 +1063,11 @@ export function FeedTranscript(props: TranscriptProps & {
         return <div class="message assistant no-anim" classList={{ "full-message": props.mode === "full", streaming: bubble.streaming }}>
           <Show when={quiet(bubble)} fallback={
             <Show when={bubble.text}>{(content) =>
-              <AssistantText class="content markdown-content" text={content()} options={{ copyCode: true }} />
+              <Show when={assistant()?.mentions?.length ? props.assistantContent : undefined} fallback={
+                <AssistantText class="content markdown-content" text={content()} options={{ copyCode: true }} />
+              }>
+                {(draw) => <div class="content markdown-content">{draw()(assistant()!, content())}</div>}
+              </Show>
             }</Show>
           }>
             <div class="feed-silent-reply" title="The agent decided this message needed no answer.">

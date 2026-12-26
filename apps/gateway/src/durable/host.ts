@@ -2158,7 +2158,8 @@ export class DurableHost {
         model: primary,
         thinkingLevel: agent.reasoning ?? agent.thinkLevel ?? null,
         extensions: [this.review.extension, this.tools.gate, this.boundary],
-        instructions: prompt.text + (agentsBlock ? "\n\n" + agentsBlock : "") + "\n\nUser messages carry a [from <name> via web] header.\n\n" + activityInstructions,
+        instructions: [prompt.text, agentsBlock, (await roomProject?.prompt())?.agents,
+          "User messages carry a [from <name> via web] header.", activityInstructions].filter(Boolean).join("\n\n"),
       };
       return { change, primary, fallback: undefined };
     }

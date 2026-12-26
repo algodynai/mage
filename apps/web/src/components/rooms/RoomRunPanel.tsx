@@ -5,7 +5,7 @@ import { fetchRoomMessage, stopRoomRun, type RoomScope } from "../../api/rooms";
 import type { RoomAgentProfile } from "../../lib/room-agents";
 import { Tooltip } from "../ui/Tooltip";
 import { useIsPhone } from "../../lib/viewport";
-import { mentionStatusLine, RoomMessageContent, watchRoomRun, type RoomRunSelection } from "./MentionPill";
+import { mentionStatusLine, RoomMessageContent, watchRoomRun, type RoomRunSelection, type RoomTurnSelection } from "./MentionPill";
 import { Button } from "../ui/Button";
 import { RoomAgentAvatar } from "./RoomAgentAvatar";
 import { RunNova, TraceView, type TraceDisclosures } from "../chat/TraceView";
@@ -14,12 +14,14 @@ import { roomRunParts } from "./room-run-activity";
 import "./RoomRunPanel.css";
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-type UserMessage = Extract<FeedItem, { role: "user" }>;
+/** The message with the mention: from a member, or from an agent. */
+type RequestMessage = Extract<FeedItem, { role: "user" | "assistant" }>;
+const isRequest = (item: FeedItem): item is RequestMessage => item.role === "user" || item.role === "assistant";
 export type RoomRunDisclosures = TraceDisclosures;
 
 export function RoomRunPanel(props: {
   room: RoomScope;
-  selection: RoomRunSelection;
+  selection: RoomTurnSelection;
   agent?: RoomAgentProfile;
   /** Other room agents, to show display names in the request's mentions. */
   agents?: RoomAgentProfile[];
@@ -43,7 +45,7 @@ export function RoomRunPanel(props: {
   const [stopped, setStopped] = createSignal(false);
   const [repliedAt, setRepliedAt] = createSignal<number>();
   const replied = () => repliedAt() !== undefined;
-  const [request, setRequest] = createSignal<UserMessage>();
+  const [request, setRequest] = createSignal<RequestMessage>();
   const [now, setNow] = createSignal(Date.now());
   const [stopping, setStopping] = createSignal(false);
   const [stopError, setStopError] = createSignal("");
@@ -51,7 +53,16 @@ export function RoomRunPanel(props: {
     : props.status.roomRuns?.find(({ agentId, runId }) => agentId === props.selection.agentId && runId === props.selection.runId);
   // The feed's run list drops a run as soon as it settles, before the next poll sees it end.
   const working = () => props.selection.runId !== undefined && !ended() && !replied() && (!props.status.roomRuns || !!run());
-  const canStop = () => working() && (props.owner || (!!props.viewerId && props.viewerId === run()?.startedBy.id));
+  const live = () => request()?.mentions?.find(({ agentId }) => agentId === props.selection.agentId)?.live;
+  /** The run has no live turn: an agent that it asked did not answer yet. */
+  const waiting = () => live()?.status === "waiting";
+  const waitingText = () => {
+    const names = live()?.waitingFor?.map((waited) => waited.name).join(", ");
+    return names ? `Waiting for ${names}` : "Waiting";
+  };
+  const stopId = () => waiting() ? live()?.runId : props.selection.runId;
+  const canStop = () => (waiting() || working()) && !!stopId() &&
+    (props.owner || (!!props.viewerId && props.viewerId === (run()?.startedBy.id ?? live()?.startedBy.id)));
   // The gateway reports no run start: use the request's time, or when this panel first saw the run.
   const openedAt = Date.now();
   const elapsed = () => now() - (request()?.timestamp ?? openedAt);
@@ -64,12 +75,18 @@ export function RoomRunPanel(props: {
   createEffect(() => {
     const controller = new AbortController();
     onCleanup(() => controller.abort());
-    fetchRoomMessage(props.room, props.selection.messageId, controller.signal).then((item) => {
-      if (!controller.signal.aborted && item.role === "user") setRequest((settled) => settled ?? item);
+    let poll: ReturnType<typeof setTimeout> | undefined;
+    onCleanup(() => clearTimeout(poll));
+    const read = () => fetchRoomMessage(props.room, props.selection.messageId, controller.signal).then((item) => {
+      if (controller.signal.aborted || !isRequest(item)) return;
+      setRequest(item);
+      // While the run is live, its state can change without a change in this panel.
+      if (item.mentions?.some((mention) => mention.agentId === props.selection.agentId && mention.live)) poll = setTimeout(() => void read(), 3_000);
     }, () => {});
+    void read();
   });
   async function stop() {
-    const runId = props.selection.runId;
+    const runId = stopId();
     if (stopping() || !runId) return;
     setStopError("");
     setStopping(true);
@@ -134,7 +151,7 @@ export function RoomRunPanel(props: {
     async function readSettledRequest(tries: number) {
       try {
         const item = await fetchRoomMessage(props.room, selection.messageId, signal());
-        if (controller.signal.aborted || item.role !== "user") return;
+        if (controller.signal.aborted || !isRequest(item)) return;
         setRequest(item);
         const mention = item.mentions?.find(({ agentId }) => agentId === selection.agentId);
         if (mention?.replyId) void readReply(mention.replyId);
@@ -174,9 +191,10 @@ export function RoomRunPanel(props: {
       <Show when={props.agent}>{(agent) => <RoomAgentAvatar agent={agent()} size={24} />}</Show>
       <h2>{name()}</h2>
       <span class="room-run-status" role="status">
-        <Show when={working()}><RunNova /></Show>
-        <Show when={replied()}><Icon name="check" size={14} aria-hidden="true" /></Show>
-        {working() ? mentionStatusLine("working", { elapsed: elapsed() })
+        <Show when={waiting()}><Icon name="hourglass" size={14} aria-hidden="true" /></Show>
+        <Show when={!waiting() && working()}><RunNova /></Show>
+        <Show when={!waiting() && replied()}><Icon name="check" size={14} aria-hidden="true" /></Show>
+        {waiting() ? waitingText() : working() ? mentionStatusLine("working", { elapsed: elapsed() })
           : replied() ? mentionStatusLine("replied", { repliedAt: repliedAt() }) : ended() ? "Ended" : ""}
       </span>
       <Show when={canStop()}>

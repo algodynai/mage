@@ -52,6 +52,13 @@ export type AgentRunRecord = {
   copying?: number;
   /** 1: the linked caller can receive reply files. */
   callerFiles?: number;
+  /**
+   * For a room mention. "run": the mention started a run. "joined": it joined one, so this row only holds a hop.
+   * Absent with `messageId`: not known yet. Only a "run" row shows.
+   */
+  roomRole?: "run" | "joined";
+  /** The room message with the mention. */
+  messageId?: string;
 };
 
 /** The chat of this computer where the user answers the requests of one conversation of a linked gateway. */
@@ -98,6 +105,11 @@ export type AgentConversationRecord = {
   source?: string;
   /** 1 on a linked gateway, when a job or a webhook started the conversation on its own gateway. */
   background?: number;
+  /** Set for a room conversation. Access to the room then decides who sees it, not `actingUser`. */
+  roomId?: string;
+  threadId?: string;
+  userName?: string;
+  userSurface?: string;
 };
 
 export type ConversationPageQuery = {
@@ -107,6 +119,8 @@ export type ConversationPageQuery = {
   limit: number;
   /** A position from `parsePagePosition`. */
   before?: PagePosition;
+  /** The rooms that the viewer can open. */
+  rooms?: string[];
 };
 
 export type PagePosition = { time: number; id: string };
@@ -285,6 +299,7 @@ const RUN_COLUMNS: Record<keyof AgentRunRecord, string> = {
   hop: "hop", firstEntry: "first_entry", answerEntry: "answer_entry",
   turnKey: "turn_key", handedOff: "handed_off", collected: "collected", asking: "asking",
   askedPeer: "asked_peer", callerPeer: "caller_peer", askedName: "asked_name", askedRole: "asked_role",
+  roomRole: "room_role", messageId: "message_id",
   askedAvatar: "asked_avatar", callerName: "caller_name", files: "files", replyFiles: "reply_files", copying: "copying", callerFiles: "caller_files", openRemote: "open_remote", stopPending: "stop_pending", acked: "acked",
 };
 const CONVERSATION_COLUMNS: Record<keyof AgentConversationRecord, string> = {
@@ -292,6 +307,7 @@ const CONVERSATION_COLUMNS: Record<keyof AgentConversationRecord, string> = {
   originGateway: "origin_gateway", originConversation: "origin_conversation", request: "request",
   startedAt: "started_at", turnKey: "turn_key", requestId: "request_id", hopLimit: "hop_limit",
   title: "title", threadTitle: "thread_title", source: "source", background: "background",
+  roomId: "room_id", threadId: "thread_id", userName: "user_name", userSurface: "user_surface",
 };
 const GROUP_COLUMNS: Record<keyof AgentRunGroup, string> = {
   turnKey: "turn_key", conversationId: "conversation_id", callerAgentId: "caller_agent", parentRunId: "parent_run_id",
@@ -304,12 +320,15 @@ const select = (columns: Record<string, string>, table: string) =>
 const ASKED_WIRE = "CASE WHEN runs.asked_peer IS NULL THEN runs.asked_agent ELSE runs.asked_agent || '@' || runs.asked_gateway END";
 const CALLER_WIRE = "CASE WHEN runs.caller_peer IS NULL THEN runs.caller_agent ELSE runs.caller_agent || '@' || runs.caller_gateway END";
 /** A run that the viewer can see: the asked agent is linked, or the viewer can use it. A request is not a run. */
-const VISIBLE = "(runs.asking IS NOT 1 AND (runs.asked_peer IS NOT NULL OR runs.asked_agent IN (SELECT value FROM json_each(@visible))))";
+/** A room run is visible with its room: `VISIBLE_RUNS` selects the rooms of the viewer. */
+const VISIBLE = "(runs.asking IS NOT 1 AND CASE WHEN runs.message_id IS NULL THEN runs.asked_peer IS NOT NULL OR runs.asked_agent IN (SELECT value FROM json_each(@visible)) ELSE runs.room_role IS 'run' END)";
+/** A chat conversation belongs to its user, or to its team. A room conversation belongs to who can open the room now. */
+const OWNED = "CASE WHEN conversations.room_id IS NULL THEN conversations.acting_user IN (SELECT value FROM json_each(@users)) ELSE conversations.room_id IN (SELECT value FROM json_each(@rooms)) END";
 /** The stored title, or else the title from the first visible run. A hidden task must not show or match. */
 const SHOWN_TITLE = `COALESCE(NULLIF(conversations.title, ''), title_of((SELECT runs.task FROM runs
   WHERE runs.conversation_id = conversations.id AND ${VISIBLE} ORDER BY runs.started_at, runs.rowid LIMIT 1)))`;
 const VISIBLE_RUNS = `FROM runs JOIN conversations ON conversations.id = runs.conversation_id
-  WHERE conversations.acting_user IN (SELECT value FROM json_each(@users)) AND ${VISIBLE}`;
+  WHERE ${OWNED} AND ${VISIBLE}`;
 const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = @agent) AND (@q IS NULL
   OR instr(fold(runs.task), @q) OR instr(fold(${SHOWN_TITLE}), @q)
   OR (runs.asked_peer IS NULL AND runs.asked_agent IN (SELECT value FROM json_each(@named)))
@@ -317,7 +336,7 @@ const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = 
   OR instr(fold(runs.asked_name), @q) OR instr(fold(runs.caller_name), @q)))`;
 
 /** `named` are the local agents whose name contains `q`. Their names are in the config, not here. */
-type PageFilter = { users: string; visible: string; agent: string | null; q: string | null; named: string };
+type PageFilter = { users: string; visible: string; rooms: string; agent: string | null; q: string | null; named: string };
 
 const fold = (text: string) => text.toLocaleLowerCase();
 
@@ -388,6 +407,9 @@ export class AgentRunStore {
     this.addColumn("conversations", "source", "TEXT");
     this.addColumn("conversations", "background", "INTEGER");
     this.addColumn("report_groups", "report_request", "TEXT");
+    for (const column of ["room_id", "thread_id", "user_name", "user_surface"]) this.addColumn("conversations", column, "TEXT");
+    this.addColumn("runs", "room_role", "TEXT");
+    this.addColumn("runs", "message_id", "TEXT");
     this.db.function("fold", { deterministic: true }, (text) => typeof text === "string" ? fold(text) : null);
     this.db.function("title_of", { deterministic: true }, (text) => typeof text === "string" ? conversationTitle(text) : null);
     this.backfillTitles();
@@ -461,7 +483,7 @@ export class AgentRunStore {
     // The same ID form as `askedAgentWireId`.
     const rows = this.db.prepare(`SELECT DISTINCT CASE WHEN asked_peer IS NULL THEN asked_agent ELSE asked_agent || '@' || asked_gateway END AS id
       FROM runs WHERE status = 'working'
-      AND conversation_id IN (SELECT id FROM conversations WHERE acting_user = ?)`).all(actingUser) as { id: string }[];
+      AND conversation_id IN (SELECT id FROM conversations WHERE acting_user = ? AND room_id IS NULL)`).all(actingUser) as { id: string }[];
     return new Set(rows.map((row) => row.id));
   }
   groupRuns(turnKey: string) { return this.runs("WHERE turn_key = ? ORDER BY started_at, rowid", turnKey); }
@@ -636,7 +658,7 @@ export class AgentRunStore {
   findOwnRun(runId: string, callerAgentId: string, actingUser: string, conversationId?: string): AgentRunRecord | undefined {
     return this.runs(`JOIN conversations ON conversations.id = runs.conversation_id
       WHERE runs.id = ? AND runs.caller_agent = ? AND runs.caller_peer IS NULL AND conversations.acting_user = ?
-      AND conversations.id = COALESCE(?, conversations.id)`, runId, callerAgentId, actingUser, conversationId ?? null)[0];
+      AND conversations.room_id IS NULL AND conversations.id = COALESCE(?, conversations.id)`, runId, callerAgentId, actingUser, conversationId ?? null)[0];
   }
 
   liveRunInSession(sessionKey: string, askedAgentId: string): AgentRunRecord | undefined {
@@ -653,7 +675,34 @@ export class AgentRunStore {
     return this.runs("WHERE session_key = ? AND first_entry > ? ORDER BY first_entry LIMIT 1", sessionKey, firstEntry)[0]?.firstEntry;
   }
 
-  liveRuns(): AgentRunRecord[] { return this.runs(`WHERE ${LIVE}`); }
+  /** The live runs that the session check settles. The room settles its own. */
+  liveRuns(): AgentRunRecord[] { return this.runs(`WHERE ${LIVE} AND message_id IS NULL`); }
+
+  /** Room rows that can still change: live ones, and a run that only the offline limit ended. */
+  openRoomRuns(): AgentRunRecord[] {
+    return this.runs(`WHERE message_id IS NOT NULL AND (${LIVE} OR (status = 'failed' AND error LIKE '% is offline')) ORDER BY started_at, rowid`);
+  }
+
+  roomRuns(roomId: string, limit: number): AgentRunRecord[] {
+    return this.runs(`JOIN conversations ON conversations.id = runs.conversation_id
+      WHERE conversations.room_id = ? AND runs.room_role = 'run' ORDER BY runs.started_at DESC, runs.id DESC LIMIT ?`, roomId, limit);
+  }
+
+  deleteRoom(roomId: string): void {
+    this.db.transaction(() => {
+      const ids = "SELECT id FROM conversations WHERE room_id = ?";
+      this.db.prepare(`DELETE FROM waits WHERE run_id IN (SELECT id FROM runs WHERE conversation_id IN (${ids}))`).run(roomId);
+      this.db.prepare(`DELETE FROM runs WHERE conversation_id IN (${ids})`).run(roomId);
+      this.db.prepare("DELETE FROM conversations WHERE room_id = ?").run(roomId);
+    })();
+  }
+
+  /** A late answer of a linked gateway can change a failed room run, so this has no terminal guard. */
+  setRoomRun(id: string, patch: Partial<AgentRunRecord>): void {
+    const entries = Object.entries(patch);
+    this.db.prepare(`UPDATE runs SET ${entries.map(([key]) => `${RUN_COLUMNS[key as keyof AgentRunRecord]} = ?`).join(", ")} WHERE id = ?`)
+      .run(...entries.map(([, value]) => value ?? null), id);
+  }
 
   /** All runs below the run in the parent chain, deepest first. */
   descendantsOf(runId: string): AgentRunRecord[] {
@@ -671,17 +720,20 @@ export class AgentRunStore {
 
   listForCaller(caller: string, actingUser: string, limit: number, conversationId?: string): AgentRunRecord[] {
     return this.runs(`JOIN conversations ON conversations.id = runs.conversation_id
-      WHERE runs.caller_agent = ? AND runs.caller_peer IS NULL AND conversations.acting_user = ?
+      WHERE runs.caller_agent = ? AND runs.caller_peer IS NULL AND conversations.acting_user = ? AND conversations.room_id IS NULL
       AND conversations.id = COALESCE(?, conversations.id)
       ORDER BY runs.started_at DESC, runs.id DESC LIMIT ?`, caller, actingUser, conversationId ?? null, limit);
   }
 
   /** `conversation` selects only the runs that the agent asked directly from that chat. */
-  listForAgent(agentId: string, actingUsers: string[], options: { conversation?: string; limit: number; before?: string }): AgentRunRecord[] {
+  listForAgent(agentId: string, actingUsers: string[], options: { conversation?: string; limit: number; before?: string; rooms?: string[] }): AgentRunRecord[] {
+    // The rows of a direct chat never list room runs.
+    const rooms = options.conversation === undefined ? options.rooms ?? [] : [];
     const where = ["((runs.asked_agent = ? AND runs.asked_peer IS NULL) OR (runs.caller_agent = ? AND runs.caller_peer IS NULL))",
-      "conversations.acting_user IN (SELECT value FROM json_each(?))",
+      `CASE WHEN conversations.room_id IS NULL THEN conversations.acting_user IN (SELECT value FROM json_each(?))
+        ELSE runs.room_role IS 'run' AND conversations.room_id IN (SELECT value FROM json_each(?)) END`,
       "runs.asking IS NOT 1"];
-    const args: unknown[] = [agentId, agentId, JSON.stringify(actingUsers)];
+    const args: unknown[] = [agentId, agentId, JSON.stringify(actingUsers), JSON.stringify(rooms)];
     if (options.conversation !== undefined) {
       // A wake-up turn in Main can continue a thread request. Its runs belong to the chat of the call.
       where.push("conversations.origin_agent = ?", "conversations.origin_gateway IS NULL",
@@ -805,11 +857,11 @@ export function callerAgentWireId(run: AgentRunRecord): string {
 }
 
 export function askedAgentName(run: AgentRunRecord): string {
-  return (run.askedPeer ? run.askedName : getAgent(run.askedAgentId)?.name) ?? run.askedAgentId;
+  return (run.askedPeer ? run.askedName : getAgent(run.askedAgentId)?.name ?? run.askedName) ?? run.askedAgentId;
 }
 
 export function callerAgentName(run: AgentRunRecord): string {
-  return (run.callerPeer ? run.callerName : getAgent(run.callerAgentId)?.name) ?? run.callerAgentId;
+  return (run.callerPeer ? run.callerName : getAgent(run.callerAgentId)?.name ?? run.callerName) ?? run.callerAgentId;
 }
 
 function runStoppedBy(run: AgentRunRecord): string | undefined {
@@ -861,7 +913,7 @@ export class AgentRunsService {
   constructor(private readonly opts: {
     home: string;
     hostFor: (id: string) => Promise<AgentRunTargetHost>;
-    onChanged?: (owner: string, run: AgentRunRecord, originAgentId: string) => void;
+    onChanged?: (owner: string, run: AgentRunRecord, originAgentId: string, roomId?: string) => void;
     now?: () => number;
     /** A report delivery is new input, so it takes the ingress fence. */
     enterIngress?: (owner: string) => Promise<() => void>;
@@ -952,6 +1004,42 @@ export class AgentRunsService {
     if (teamRunAgent(owner) === undefined) return;
     if (caller.kind === "background") return this.store.conversationOfBackground(owner, callerAgentId, caller.source.run)?.id ?? "";
     return this.callerRun(input)?.conversationId ?? "";
+  }
+
+  /** A room conversation, created once for its key. */
+  roomConversation(input: { key: string; actingUser: string; firstAgentId: string; roomId: string; threadId?: string;
+    request: string; userName: string; userSurface?: string }): AgentConversationRecord {
+    const { key, ...conversation } = input;
+    return this.store.conversationByTurnKey(key) ?? this.store.createConversation({
+      ...conversation, id: randomUUID(), originAgentId: input.firstAgentId, originConversation: input.threadId === undefined ? "main" : "thread:" + input.threadId,
+      title: conversationTitle(requestWords(input.request)), startedAt: this.now(), turnKey: key,
+    });
+  }
+
+  /** False: the pair used all its hops. */
+  insertRoomRun(run: Omit<AgentRunRecord, "hop" | "status" | "startedAt">): boolean {
+    const limit = hopLimitOf(this.store.getConversation(run.conversationId));
+    return this.store.insertRunWithHop({ ...run, status: "working", startedAt: this.now() }, limit).ok;
+  }
+
+  openRoomRuns() { return this.store.openRoomRuns(); }
+  roomRuns(roomId: string) { return this.store.roomRuns(roomId, 200); }
+  deleteRoom(roomId: string) { this.store.deleteRoom(roomId); }
+
+  /** The state that the room gives for a stored run. Nothing changes when it is the stored one. */
+  settleRoomRun(runId: string, state: Pick<AgentRunRecord, "status" | "roomRole" | "reply" | "error" | "stoppedByLabel">): void {
+    const run = this.store.getRun(runId);
+    if (!run) return;
+    const roomRole = state.roomRole ?? run.roomRole;
+    if (run.status === state.status && run.roomRole === roomRole && run.error === state.error && run.reply === state.reply) return;
+    const live = state.status === "working" || state.status === "waiting";
+    this.store.setRoomRun(runId, { status: state.status, roomRole, reply: state.reply, error: state.error,
+      stoppedByLabel: state.stoppedByLabel, endedAt: live ? undefined : this.now() });
+    if (roomRole === "run") this.changed(runId);
+  }
+
+  hopsOf(conversation: AgentConversationRecord, agentId: string): AgentHops {
+    return this.hops(conversation, agentId);
   }
 
   /** The hops of an agent. Without a session, it reads from a chat, which follows the setting and names no pair. */
@@ -1609,7 +1697,7 @@ export class AgentRunsService {
     const origin = conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId;
     // A request is not a run. Only the runs above it change, because they now need the OK or no longer need it.
     if (run.asking) this.changedAbove(runId);
-    else this.opts.onChanged?.(conversation.actingUser, { ...run, callerAgentId: callerAgentWireId(run) }, origin);
+    else this.opts.onChanged?.(conversation.actingUser, { ...run, callerAgentId: callerAgentWireId(run) }, origin, conversation.roomId);
     let accepted: AgentRunRecord | undefined = run;
     while (accepted && !(accepted.callerPeer && !accepted.askedPeer)) {
       accepted = accepted.parentRunId ? this.store.getRun(accepted.parentRunId) : undefined;
@@ -1878,9 +1966,9 @@ export class AgentRunsService {
     })();
   }
 
-  async listVisible(viewerOwner: string, agentId: string, options: { conversation?: string; limit: number; before?: string }): Promise<AgentRunRecord[]> {
+  async listVisible(viewerOwner: string, agentId: string, options: { conversation?: string; limit: number; before?: string; rooms?: string[] }): Promise<AgentRunRecord[]> {
     const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
-    return this.store.listForAgent(agentId, await this.ownersOf(viewerOwner), options).filter((run) => run.askedPeer || visible.has(run.askedAgentId));
+    return this.store.listForAgent(agentId, await this.ownersOf(viewerOwner), options).filter((run) => run.messageId || run.askedPeer || visible.has(run.askedAgentId));
   }
 
   /** The thread of a conversation got a title or a new one. */
@@ -1891,11 +1979,11 @@ export class AgentRunsService {
     }
   }
 
-  private async pageFilter(owner: string, { agent, q }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
+  private async pageFilter(owner: string, { agent, q, rooms = [] }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
     const visible = new Set((await this.askable(owner, "__none__")).map((entry) => entry.id));
     const needle = q ? fold(q) : null;
     const named = needle === null ? [] : loadConfig().agents.filter((entry) => fold(entry.name).includes(needle)).map((entry) => entry.id);
-    return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), agent: agent ?? null, q: needle, named: JSON.stringify(named) } };
+    return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), rooms: JSON.stringify(rooms), agent: agent ?? null, q: needle, named: JSON.stringify(named) } };
   }
 
   /** The counts and the agent filter of the pages. Both ignore the filter and the search. */
@@ -1913,14 +2001,15 @@ export class AgentRunsService {
         ...(run.askedPeer ? { avatar: run.askedAvatar } : { localId: run.askedAgentId }) });
     }
     return { counts: this.store.pageCounts(all), agents: [...agents.values()].sort((a, b) => a.name.localeCompare(b.name)),
-      access: [...JSON.parse(filter.visible) as string[], ...(JSON.parse(filter.users) as string[]).slice(1)].sort().join() };
+      access: [...JSON.parse(filter.visible) as string[], ...(JSON.parse(filter.users) as string[]).slice(1), ...JSON.parse(filter.rooms) as string[]].sort().join() };
   }
 
   /** The runs of a conversation that the viewer can see, each under its nearest visible parent. */
   private visibleRuns(conversationId: string, visible: Set<string>): AgentRunRecord[] {
     const all = this.store.runsInConversation(conversationId);
     const byId = new Map(all.map((run) => [run.id, run]));
-    const shown = new Set(all.filter((run) => !run.asking && (run.askedPeer || visible.has(run.askedAgentId))).map((run) => run.id));
+    const shown = new Set(all.filter((run) => run.messageId ? run.roomRole === "run"
+      : !run.asking && (run.askedPeer || visible.has(run.askedAgentId))).map((run) => run.id));
     return all.filter((run) => shown.has(run.id)).map((run) => {
       let parent = run.parentRunId;
       while (parent && !shown.has(parent)) parent = byId.get(parent)?.parentRunId ?? null;
@@ -1974,10 +2063,15 @@ export class AgentRunsService {
     return { ...this.overview(filter), items, ...(rest.length > page.length && { next: pageCursor({ time: last!.startedAt, id: last!.id }) }) };
   }
 
-  async detailVisible(viewerOwner: string, runId: string): Promise<{ run: AgentRunRecord; conversation: AgentConversationRecord } | undefined> {
+  /** `rooms` are the rooms that the viewer can open. */
+  async detailVisible(viewerOwner: string, runId: string, rooms: string[] = []): Promise<{ run: AgentRunRecord; conversation: AgentConversationRecord } | undefined> {
     const run = this.store.getRun(runId);
     const conversation = run && this.store.getConversation(run.conversationId);
-    if (!run || !conversation || !(await this.ownersOf(viewerOwner)).includes(conversation.actingUser)) return undefined;
+    if (!run || !conversation) return undefined;
+    if (conversation.roomId !== undefined) {
+      return rooms.includes(conversation.roomId) && run.roomRole === "run" ? { run, conversation } : undefined;
+    }
+    if (!(await this.ownersOf(viewerOwner)).includes(conversation.actingUser)) return undefined;
     const visible = await this.askable(viewerOwner, "__none__");
     const ids = new Set(visible.map((agent) => agent.id));
     return !run.asking && (run.askedPeer || ids.has(run.askedAgentId))
@@ -2041,7 +2135,8 @@ export class AgentRunsService {
     const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
     return this.store.runsInConversation(run.conversationId)
       // A request without an answer is not a run.
-      .filter((child) => !child.asking && child.parentRunId === run.id && (child.askedPeer || visible.has(child.askedAgentId)));
+      .filter((child) => !child.asking && child.parentRunId === run.id &&
+        (child.messageId ? child.roomRole === "run" : child.askedPeer || visible.has(child.askedAgentId)));
   }
 
   async visibleRunIds(viewerOwner: string, conversationId: string): Promise<Set<string>> {

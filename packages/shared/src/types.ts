@@ -2858,7 +2858,7 @@ export type TurnPlan = {
 
 export type FeedItem = FeedMessage & (
   | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[] }
-  | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[] }
+  | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; /** The agent of a room message. */ agentId?: string; mentions?: RoomMention[]; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[] }
   | { role: "failure"; kind: RunFailureKind }
   | { role: "seam"; reason: "manual" | "threshold" | "overflow"; carried: { firstKept: string; indexed: number } }
   // In Main, `text` contains only the outcome. `threadId` means the caller can reopen the thread.
@@ -2910,7 +2910,18 @@ export type FeedHit = Pick<FeedMessage, "id" | "timestamp"> & { role: "user" | "
 export type FeedLive = Pick<FeedDetail, "text" | "reasoning" | "toolCalls"> & { runId?: string; plan?: TurnPlan; activity?: string; /** Thinking, text and calls in the order they happened. */ parts?: FeedPart[] };
 
 export type RoomRunStatus = { agentId: string; messageId: string; runId: string; startedBy: { id: string; name: string } };
-export type RoomMention = { agentId: string; state: "received" | "working" | "replied" | "ended"; replyId?: string; runId?: string };
+export type RoomMention = {
+  agentId: string; state: "received" | "working" | "replied" | "ended"; replyId?: string; runId?: string;
+  /** The run that took the mention in, while it is live. */
+  live?: { status: "working" | "waiting"; runId?: string; waitingFor?: { agentId: string; name: string }[]; startedBy: { id: string; name: string };
+    /** Set while the gateway of a borrowed agent is disconnected and its run is still live. */
+    offline?: true };
+  /** Set when that run is an agent run: the pill opens it in the panel. */
+  agentRunId?: string;
+  /** For a queued request of an agent: the member who may cancel it, besides the room owner. */
+  cancelBy?: string;
+  notStarted?: { reason: "hop_limit" | "offline" | "not_allowed"; text: string };
+};
 export type RoomRunTrace = {
   runId: string;
   items: (FeedDetail & { role: "assistant"; toolCallCount: number })[];
@@ -2940,6 +2951,13 @@ export type AgentConversationSource = { run: string; name: string; team?: true }
   | { kind: "webhook" }
 );
 
+export type RoomOrigin = { kind: "room"; agentId: string; roomId: string; room: string; threadId?: string; thread?: string;
+  request: string; title?: string; user: { name: string; image?: string };
+  /** Where `task` names the asked agent in place of its mention. Absent when the mention was at the start. */
+  mentionAt?: number;
+  /** Only a chat origin has a job or webhook source. */
+  source?: never };
+
 export type AgentRun = {
   handedOff?: true;
   id: string;
@@ -2955,10 +2973,11 @@ export type AgentRun = {
   callerAvatar?: string;
   toolCallId: string;
   /** `title` is the title of the conversation. An older linked gateway sends none. */
-  origin: { kind: "chat"; agentId: string; conversation: string; request: string; title?: string; source?: AgentConversationSource };
+  origin: { kind: "chat"; agentId: string; conversation: string; request: string; title?: string; source?: AgentConversationSource } | RoomOrigin;
   task: string;
   status: "working" | "waiting" | "done" | "failed" | "stopped";
-  waitingFor?: { runId: string; agentId: string; name: string }[];
+  /** `runId` is absent when the awaited run is one that a member started in a room. */
+  waitingFor?: { runId?: string; agentId: string; name: string }[];
   waits: { startedAt: number; endedAt?: number; runIds: string[] }[];
   startedAt: number;
   endedAt?: number;
@@ -2992,14 +3011,17 @@ export type AgentRunDetail = AgentRun & {
   /** From the first agent to the agent of this run. */
   path?: { agentId: string; name: string; avatar?: string }[];
   /** The runs that this run asked for, oldest first. */
-  children?: AgentRun[];
+  /** `turnId` is the step item of the turn that asked a room run. */
+  children?: (AgentRun & { turnId?: string })[];
 };
 
 export type AgentConversation = {
   id: string;
   title: string;
   /** `place` is "Main", the thread title or "Thread". It is absent for a conversation of a linked gateway. */
-  origin: { agentId: string; name: string; avatar?: string; place?: string; source?: AgentConversationSource };
+  /** `room` and `user` (who started it) are set for a room conversation, which has no `place` and no `source`. */
+  origin: { agentId: string; name: string; avatar?: string; place?: string; source?: AgentConversationSource;
+    room?: { id: string; name: string; threadId?: string; thread?: string }; user?: { name: string; image?: string } };
   request: string;
   startedAt: number;
   /** Absent while a run is working or waiting. */
@@ -3045,6 +3067,8 @@ export type WsAgentRunChangedEvent = {
   type: "agent_run_changed";
   owner?: string;
   agentId?: string;
+  /** Set for a room run. */
+  roomId?: string;
   runId: string;
   status: AgentRun["status"];
 };

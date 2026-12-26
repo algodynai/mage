@@ -1,6 +1,8 @@
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import type { AgentRunDetail as Detail } from "@mage/shared/types";
+import { rawAgentId } from "../../api/gateway";
 import { fetchAgentRun, stopAgentRun } from "../../api/agent-runs";
+import { fetchRoomAgentRun, stopRoomAgentRun } from "../../api/rooms";
 import { Icon } from "../ui/Icon";
 import type { AgentRunStack, OpenAgentRun } from "./agent-run-stack";
 import { agentRunIsLive } from "./agent-run-status";
@@ -9,7 +11,9 @@ import { AgentRunDetail } from "./AgentRunDetail";
 /** Reads the run on top of the stack and keeps it current while it is live. */
 export function AgentConversationRun(props: {
   /** The stack that holds the run, and the list below it. */
-  state: AgentRunStack & { revision: Accessor<number>; refresh: () => Promise<void> };
+  state: AgentRunStack & { revision: Accessor<number>; refresh: () => Promise<void>;
+    /** The agent of the panel. The room panel and the page have none. */
+    agentId?: string };
   entry: OpenAgentRun;
   mode: "simple" | "full";
   canStop: boolean;
@@ -18,7 +22,12 @@ export function AgentConversationRun(props: {
   const entry = props.entry;
   // The local caller holds the copy of a run on a linked gateway. The relay would send its asked agent to that gateway.
   const routeAgent = entry.run.gateway && !entry.run.callerAgentId.includes("@") ? entry.run.callerAgentId : entry.run.agentId;
-  const [detail, setDetail] = createSignal(entry.detail);
+  const origin = entry.run.origin;
+  // A room run is read through the room routes: access to the room decides, not access to the agent.
+  // The room is on the gateway that listed the run. `run.gateway` names the computer of the asked agent.
+  const host = props.state.agentId?.split("@")[1];
+  const room = entry.run.room ?? (origin?.kind === "room" ? { id: rawAgentId(origin.roomId, host), gateway: host } : undefined);
+  const [detail, setDetail] = createSignal<Detail & { canStop?: boolean } | undefined>(entry.detail);
   const [problem, setProblem] = createSignal<"error" | "unavailable">();
   const focusRunId = entry.returnTo;
   entry.returnTo = undefined;
@@ -32,7 +41,8 @@ export function AgentConversationRun(props: {
     const current = ++reading;
     let next: Detail | null | undefined;
     try {
-      next = await fetchAgentRun(routeAgent, entry.run.id, AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]));
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
+      next = await (room ? fetchRoomAgentRun(room, entry.run.id, signal) : fetchAgentRun(routeAgent, entry.run.id, signal));
     } catch {
       next = undefined;
     }
@@ -72,13 +82,14 @@ export function AgentConversationRun(props: {
     disclosures={entry.disclosures} mode={props.mode} backLabel={backLabel()} focusRunId={focusRunId}
     scrollTop={entry.scrollTop} onScroll={(top) => { entry.scrollTop = top; }}
     onBack={props.state.back} onClose={props.onClose} onRetry={() => { setProblem(undefined); void read(); }}
-    onOpenRun={(run) => props.state.push(run)}
+    onOpenRun={(run) => props.state.push({ ...run, room })}
     // An older linked gateway sends no hop limit and has no stop route.
-    onStop={props.canStop && detail()?.hopLimit !== undefined ? async () => {
-      await stopAgentRun(routeAgent, entry.run.id);
+    onStop={props.canStop && (room ? detail()?.canStop : detail()?.hopLimit !== undefined) ? async () => {
+      await (room ? stopRoomAgentRun(room, entry.run.id) : stopAgentRun(routeAgent, entry.run.id));
       await read();
       void props.state.refresh();
     } : undefined}
-    footer={<><Icon name="lock" size={14} aria-hidden="true" />
-      Runs with {accessOwner()} access</>} />;
+    footer={room ? <><Icon name="users" size={14} aria-hidden="true" />Everyone in this room can see this run.</>
+      : <><Icon name="lock" size={14} aria-hidden="true" />
+        Runs with {accessOwner()} access</>} />;
 }

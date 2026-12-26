@@ -77,9 +77,9 @@ export async function startDesktop(origin: string, key: string, linkName: string
   };
   const remove = () => fs.rm(home, { recursive: true, force: true });
   let running = await boot().catch(async (error: unknown) => { await remove(); throw error; });
-  const loadScript = async (script: Steps, gate?: string) => {
+  const loadScript = async (script: Steps, gate?: string, held?: Steps[number]) => {
     const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });
-    running.child.send({ script, gate });
+    running.child.send({ script, gate, held });
     await answer;
   };
   return {
@@ -108,6 +108,12 @@ export async function startDesktop(origin: string, key: string, linkName: string
       const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });
       running.child.send({ count: true });
       return (await answer)[0].count as number;
+    },
+    /** Holds the next model call until the returned function runs, and then answers it with `held`. */
+    async hold(held: Steps[number]) {
+      const gate = path.join(home, randomUUID());
+      await loadScript([], gate, held);
+      return () => fs.writeFile(gate, "");
     },
     async pauseAfter(...script: Steps) {
       const gate = path.join(home, randomUUID());
@@ -235,7 +241,9 @@ export async function threadRoom(desktop: Awaited<ReturnType<typeof startDesktop
   return { room, path, thread: thread.id, present, feed, post, answered };
 }
 
-export async function roomDevice(origin: string, agent: string, key?: string, { agentRuns }: { agentRuns?: true } = {}) {
+export async function roomDevice(origin: string, agent: string, key?: string, { agentRuns, agentMentions, answer }: { agentRuns?: true; agentMentions?: true;
+  /** Answers the requests of the host, like `room_run`. Without a value, the device stays silent. */
+  answer?: (frame: { op: string; [key: string]: unknown }) => unknown } = {}) {
   const socket = new WebSocket(origin.replace(/^http/, "ws") + "/ws/device", {
     headers: key ? { Authorization: "Bearer " + key } : undefined,
   });
@@ -245,6 +253,12 @@ export async function roomDevice(origin: string, agent: string, key?: string, { 
     if (message) messages.push(message);
     if (message?.type === "room" && message.payload.kind === "frame" && message.payload.frame.op === "room_attach_check") {
       socket.send(JSON.stringify({ type: "room", requestId: message.requestId, payload: { kind: "result", value: true } }));
+    }
+    if (answer && message?.type === "room" && message.payload.kind === "frame") {
+      const { requestId, payload: { frame } } = message;
+      void Promise.resolve(answer(frame as { op: string })).then((value) => {
+        if (value !== undefined) socket.send(JSON.stringify({ type: "room", requestId, payload: { kind: "result", value } }));
+      });
     }
     // With `agentRuns`, the device lists its agent and takes each request to run it.
     if (message?.type === "room" && message.payload.kind === "frame") {
@@ -257,7 +271,7 @@ export async function roomDevice(origin: string, agent: string, key?: string, { 
   const send = (value: unknown) => socket.send(JSON.stringify(value));
   send({
     type: "hello", protocolVersion: DEVICE_PROTOCOL_VERSION, deviceName: "orchard-desktop",
-    rooms: { agents: [{ id: agent, name: agent }], agentRuns },
+    rooms: { agents: [{ id: agent, name: agent }], agentRuns, agentMentions },
   });
   const hello = await vi.waitFor(() => {
     const frame = messages.find((message) => message.type === "hello");

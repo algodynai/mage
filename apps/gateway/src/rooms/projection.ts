@@ -19,9 +19,17 @@ export type RoomMessage = {
   agentId?: string | null;
   ref?: { conversationId: number; answerId: number; toolCalls?: number; hasTrace?: true } | null;
   mentions?: string[];
-  mentionStates?: RoomMention[];
+  /** `pending`: not accepted or refused yet. */
+  mentionStates?: (RoomMention & { pending?: true })[];
   replyTo?: string[];
+  /** Set on an agent message: the message of the mention that started its run. */
+  anchor?: string;
 };
+
+/** The mentions without the fields that only the gateway reads. */
+function publicMentions(row: RoomMessage): RoomMention[] {
+  return row.mentionStates!.map(({ pending: _pending, ...mention }) => mention);
+}
 
 export function projectRoomMessage(row: RoomMessage): FeedItem {
   const { id, text, timestamp } = row;
@@ -32,6 +40,8 @@ export function projectRoomMessage(row: RoomMessage): FeedItem {
     const toolCallCount = row.ref?.toolCalls ?? 0;
     return { id, role: "assistant", text, timestamp, sender: row.authorName, toolCallCount,
       ...((row.ref?.hasTrace || toolCallCount > 0) && { hasTrace: true }),
+      ...(row.agentId && { agentId: row.agentId }),
+      ...(row.mentionStates?.length && { mentions: publicMentions(row) }),
       ...(row.replyTo?.length && { replyTo: row.replyTo }) };
   }
   if (row.authorKind === "digest") {
@@ -41,5 +51,5 @@ export function projectRoomMessage(row: RoomMessage): FeedItem {
   const body = attachments ? text + "\n\nAttachments: " + attachments.map((file) => file.filename).join(", ") : text;
   return { id, role: "user", text: body, timestamp, sender: row.authorName, senderId: row.authorId, surface: row.surface ?? "web",
     ...(attachments && { attachments }),
-    ...(row.mentionStates?.length && { mentions: row.mentionStates }) };
+    ...(row.mentionStates?.length && { mentions: publicMentions(row) }) };
 }

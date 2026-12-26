@@ -169,6 +169,23 @@ describe("scheduled-job agent access", () => {
     expect((await response.json()).map((alert: { jobId: string }) => alert.jobId)).toEqual([jobId, privateJob.id]);
   });
 
+  it("names the local user on a run that they stop", async () => {
+    const context = getSchedulerContext();
+    context.getConfig().extensions!.multiUser!.enabled = false;
+    context.getConfig().localUser = { name: "Sam" };
+    context.getConfig().enableCronMonitoring = true;
+    actor = undefined as unknown as RequestAuthContext;
+    vi.mocked(context.runAgent).mockImplementationOnce(() => new Promise<never>(() => {}));
+    const run = getScheduler().runNow("alpha", jobId);
+    await vi.waitFor(async () => expect((await getScheduler().list("alpha"))[0]).toMatchObject({ state: { stoppable: true } }));
+
+    const response = await app.request(`/api/schedules/alpha/${jobId}/stop`, { method: "POST" });
+    await run;
+
+    expect(await response.json()).toEqual({ status: "stopped" });
+    expect(await getScheduler().listRuns("alpha", jobId)).toEqual([expect.objectContaining({ error: "Stopped by Sam" })]);
+  });
+
   it("omits manual pauses and enabled jobs with a stale credential reason", async () => {
     actor = { user: { id: "root", role: "superadmin", approved: true }, session: { id: "test", userId: "root" } };
     await getScheduler().update("alpha", jobId, { enabled: false });
@@ -221,9 +238,9 @@ describe("scheduled-job agent access", () => {
       .toEqual(id === "root" ? ["Team task"] : [...names].sort());
   });
 
-  it.each(["create", "tail", "run", "update", "delete"])("refuses %s for a Private agent outside the caller's teams", async (operation) => {
-    const url = operation === "create" ? "/api/schedules" : `/api/schedules/alpha/${jobId}${operation === "tail" || operation === "run" ? `/${operation}` : ""}`;
-    const method = operation === "create" || operation === "run" ? "POST" : operation === "update" ? "PATCH" : operation === "delete" ? "DELETE" : "GET";
+  it.each(["create", "tail", "run", "stop", "update", "delete"])("refuses %s for a Private agent outside the caller's teams", async (operation) => {
+    const url = operation === "create" ? "/api/schedules" : `/api/schedules/alpha/${jobId}${operation === "tail" || operation === "run" || operation === "stop" ? `/${operation}` : ""}`;
+    const method = operation === "create" || operation === "run" || operation === "stop" ? "POST" : operation === "update" ? "PATCH" : operation === "delete" ? "DELETE" : "GET";
     const body = operation === "create" ? { agentId: "alpha", name: "Intrusion", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: { message: "hello" } } : operation === "update" ? { name: "Intrusion" } : undefined;
     expect((await app.request(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })).status).toBe(403);
   });

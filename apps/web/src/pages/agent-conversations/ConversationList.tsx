@@ -4,6 +4,7 @@ import type { AgentConversation, AgentRun } from "@mage/shared/types";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
 import { RoomPersonAvatar } from "../../components/rooms/RoomAgentAvatar";
 import { Icon } from "../../components/ui/Icon";
+import { SourceAvatar, SourceLink, sourceLabel } from "../../components/chat/background-run";
 import { ThreadWorking } from "../../components/chat/ThreadWorking";
 import { AgentRunStatus, agentRunStates } from "../../components/chat/agent-run-status";
 import { agentRunClock, agentRunDay, daysAgo } from "../../components/chat/agent-run-time";
@@ -122,10 +123,17 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
       <span class="agent-conversations-page-time">{time()}</span>
     </div>
     <div class="agent-conversations-page-meta">
-      <span class="agent-conversations-page-who">
-        <span aria-hidden="true"><RoomPersonAvatar name={props.userName ?? "You"} size={16} /></span>
-        {who()}
-      </span>
+      <Show when={conversation().origin.source} fallback={
+        <span class="agent-conversations-page-who">
+          <span aria-hidden="true"><RoomPersonAvatar name={props.userName ?? "You"} size={16} /></span>
+          {who()}
+        </span>
+      }>{(source) =>
+        <span class="agent-conversations-page-who">
+          <SourceAvatar source={source()} />
+          <SourceLink agentId={conversation().origin.agentId} source={source()} text={sourceLabel(source())} />
+        </span>
+      }</Show>
       <span aria-hidden="true">·</span>
       <span classList={{ "agent-conversations-page-failed": note().failed }}>{note().text}</span>
     </div>

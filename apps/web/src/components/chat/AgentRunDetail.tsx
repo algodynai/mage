@@ -8,13 +8,14 @@ import { roomRunParts } from "../rooms/room-run-activity";
 import { agentRunIsLive, agentRunNeedsOk, AgentRunStatus, agentRunRow } from "./agent-run-status";
 import { agentRunMoment } from "./agent-run-time";
 import { AgentFiles } from "./AgentFiles";
+import { SourceAvatar, SourceLink, sourceKindLabel } from "./background-run";
 import { AssistantText } from "./ChatBlocks";
 import { TraceView, type TraceDisclosures } from "./TraceView";
 import "./AgentConversations.css";
 
 /** One agent run, live or finished. It knows nothing of a chat: the run and every action come from outside. */
 export function AgentRunDetail(props: {
-  run: { name: string; agentId: string; avatar?: string };
+  run: { name: string; agentId: string; avatar?: string; origin?: AgentRun["origin"] };
   detail?: Detail;
   /** "unavailable" when the run does not exist or the user lost access. */
   problem?: "error" | "unavailable";
@@ -86,7 +87,7 @@ export function AgentRunDetail(props: {
   const userName = () => props.detail?.user?.name;
   const firstName = () => userName()?.trim().split(/\s+/)[0];
 
-  return <section class="panel-surface agent-run" aria-label={`${props.run.name}’s run`} onKeyDown={(event) => {
+  return <section class="panel-surface agent-run" data-background={props.detail?.origin.source || props.run.origin?.source ? "" : undefined} aria-label={`${props.run.name}’s run`} onKeyDown={(event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
@@ -130,7 +131,12 @@ export function AgentRunDetail(props: {
           </div>
           <Show when={detail().path}>{(path) =>
             <ol class="agent-run-path" aria-label="Path">
-              <li><RoomPersonAvatar name={userName() ?? "You"} size={16} class="agent-run-path-avatar" />{firstName() ?? "You"}</li>
+              <li><Show when={detail().origin.source} fallback={<>
+                <RoomPersonAvatar name={userName() ?? "You"} size={16} class="agent-run-path-avatar" />{firstName() ?? "You"}
+              </>}>{(source) => <>
+                <SourceAvatar source={source()} />
+                <SourceLink agentId={detail().origin.agentId} source={source()} text={sourceKindLabel(source())} />
+              </>}</Show></li>
               <For each={path()}>{(step) => <li>
                 <Icon name="chevron-right" size={12} aria-hidden="true" />
                 <span class="agent-run-path-avatar" aria-hidden="true"><AgentAvatarFill agentId={step.agentId} avatar={step.avatar} /></span>

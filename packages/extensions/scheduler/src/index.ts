@@ -16,6 +16,7 @@ import type { Context, Hono } from "hono";
 import { getScriptMounts } from "@mage/shared/node/script";
 import {
   ScheduleAlreadyRunningError,
+  ScheduleInCheckScriptError,
   ScheduleNotFoundError,
   OwnerIdentityRequiredError,
   SchedulerService,
@@ -129,6 +130,11 @@ function requestUserId(c: Context): string | undefined {
     Variables: { multiUserAuthContext?: { session: { userId: string } } };
   }>;
   return context.get("multiUserAuthContext")?.session.userId;
+}
+
+function requestUserName(c: Context): string | undefined {
+  const context = c as Context<{ Variables: { multiUserAuthContext?: { user?: { name?: string } } } }>;
+  return context.get("multiUserAuthContext")?.user?.name;
 }
 
 async function canAccessAgent(c: Context, agentId: string): Promise<boolean> {
@@ -794,6 +800,20 @@ const schedulerExtension: Extension = {
           return c.json({ error: error.message }, 409);
         }
         return c.json({ error: "Schedule not found" }, 404);
+      }
+    });
+
+    app.post("/schedules/:agentId/:id/stop", async (c) => {
+      const agentId = c.req.param("agentId");
+      const id = c.req.param("id");
+      const scheduler = getScheduler();
+      if (!(await canAccessJob(agentId, id, requestUserId(c)))) return c.json({ error: "Schedule owner access required" }, 403);
+      if (!(await scheduler.list(agentId)).some((candidate) => candidate.id === id)) return c.json({ error: "Schedule not found" }, 404);
+      try {
+        return c.json({ status: await scheduler.stopRun(agentId, id, requestUserName(c) ?? (getSchedulerContext().getConfig().localUser?.name?.trim() || "user")) });
+      } catch (error) {
+        if (error instanceof ScheduleInCheckScriptError) return c.json({ error: error.message }, 409);
+        throw error;
       }
     });
 

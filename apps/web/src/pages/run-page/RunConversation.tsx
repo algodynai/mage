@@ -2,6 +2,7 @@ import { createMemo, Show } from "solid-js";
 import type { FeedItem } from "@mage/shared/types";
 import type { FullHistoryMessage } from "../../api/types";
 import { createAppViews } from "../../components/chat/appViews";
+import type { ChatAgentRuns } from "../../components/chat/chat-agent-runs";
 import { FeedTranscript } from "../../components/chat/FeedTranscript";
 import { ReadOnlyTranscript } from "../../components/chat/ReadOnlyTranscript";
 import type { createRunConversation } from "./run-conversation";
@@ -28,7 +29,7 @@ function Frame(props: { children: import("solid-js").JSX.Element }) {
 }
 
 /** A Natural conversation: the chat feed itself, read from the run window. `dropPrompt` leaves the prompt to the Prompt row. */
-export function NaturalConversation(props: { agentId: string; conversation: RunConversation; running: boolean; dropPrompt: boolean; startedAt: number }) {
+export function NaturalConversation(props: { agentId: string; conversation: RunConversation; running: boolean; dropPrompt: boolean; startedAt: number; agentRuns?: ChatAgentRuns }) {
   const appViews = createAppViews(() => null, () => []);
   const source = props.conversation.feed;
   const items = createMemo(() => props.dropPrompt && firstUserMessage(source) ? source.items().slice(1) : source.items());
@@ -39,7 +40,7 @@ export function NaturalConversation(props: { agentId: string; conversation: RunC
       <Show when={source.hasBefore()}><RunMore label="Load earlier messages" onClick={() => void source.loadBefore()} /></Show>
       <Show when={!empty()} fallback={<None />}>
         <FeedTranscript agentId={props.agentId} feed={feed} details={props.conversation.details} sending={props.running}
-          runningTail={props.running} precedingTimestamp={props.startedAt} mode="full" appViews={appViews} onUserMessage={async () => {}} showUserActions />
+          runningTail={props.running} precedingTimestamp={props.startedAt} mode="full" appViews={appViews} agentRuns={props.agentRuns} onUserMessage={async () => {}} showUserActions />
       </Show>
       <Show when={source.hasAfter()}><RunMore label="Load later messages" onClick={() => void source.loadAfter()} /></Show>
     </div>

@@ -289,7 +289,8 @@ export class LinkedAskGate {
     const conversation = service.conversationById(conversationId);
     // A conversation that this computer keeps has its chat. A link stored for another gateway never applies to it.
     if (conversation && conversation.originGateway === undefined) {
-      if (!service.askedOn(viaRunId, peer, conversationId)) return;
+      // A job or webhook has no chat, so no card can show.
+      if (!service.askedOn(viaRunId, peer, conversationId) || conversation.source) return;
       const chat = conversation.originConversation === "main" ? "session:durable-main" : `session:${conversation.originConversation}`;
       return { agentId: conversation.originAgentId, chat, linked: false };
     }

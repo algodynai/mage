@@ -93,7 +93,7 @@ export function createDurableTools(
     const sandboxed = agent.sandbox?.enabled === true;
     const caller = await askedBy?.(id);
     const principal = team
-      ? mainPrincipal(agentId, "local", config, background, sessionId, sandboxed)
+      ? mainPrincipal(agentId, "local", config, background, sessionId, sandboxed, caller)
       : { ...mainPrincipal(agentId, owner!, config, background, DURABLE_MAIN_SESSION_ID, sandboxed, caller), sessionId };
     if (principal.background) {
       await requireActorExecution(agentId, config, principal.userId, principal).catch(() => { throw new DurableAccessDenied(); });

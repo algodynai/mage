@@ -28,7 +28,7 @@ import { registerSurfaceLinkRoutes } from "./surface-link-routes.js";
 let unregisterSurfaceLinks: (() => void) | undefined;
 let activeContext: ExtensionContext | undefined;
 
-export { canUserUseAgent, getMultiUserRuntime, isGatewayLinkReady } from "./runtime-state.js";
+export { canTeamRunUseAgent, canUserUseAgent, getMultiUserRuntime, isGatewayLinkReady } from "./runtime-state.js";
 export type { ManagedKeyState } from "./gateway-link.js";
 
 /**

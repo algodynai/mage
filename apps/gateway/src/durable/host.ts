@@ -14,7 +14,7 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import {
+import { type AgentConversationSource, type Schedule,
   DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
   type InTurnMode, type ExtensionInput, type ExtensionInputResult, type SubagentReportInput, type SubagentReportResult,
@@ -74,11 +74,13 @@ import { mayDeliverToRoom, sharedParentKey, sharedPlaceEligible, type RoomDelive
 import type { RoomMembership, RoomStore } from "../rooms/store.js";
 
 import { handoffTranscript } from "./background.js";
+import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
 import type { AgentChildOutcome, AgentReportAdmission, AgentReportDelivery, AgentRunsService, AgentRunTargetHost, AskToolInput } from "./agent-runs.js";
 import { localUserName } from "../local-user/profile.js";
 
 const CHILD_DIGEST_CHARS = 500;
 const context = BACKGROUND_CONTEXT;
+const BACKGROUND_POLL_MS = 100;
 const REVIEW_WINDOW_OPEN = Symbol("review window open");
 const toolSearch = createToolSearchExtension();
 const routingWarnings = new Set<string>();
@@ -207,7 +209,9 @@ type RoomThreadAdmission = ChannelMessageInput & {
 };
 const CHANNEL_NO_LONGER_ELIGIBLE = Symbol("channel-no-longer-eligible");
 type ChildAdmission = {
-  scope: { owner: string; teamParent?: never } | { owner?: never; teamParent: string };
+  schedule?: Schedule;
+  scope: { owner: string; teamParent?: never; teamOwner?: never } | { owner?: never; teamParent: string; teamOwner?: never }
+    | { owner?: never; teamParent?: never; teamOwner: string };
   kind: BackgroundChild["kind"];
   name: string;
   key: string;
@@ -907,6 +911,56 @@ export class DurableHost {
     return { status: "admitted", duplicate: false, settled: this.observeTurn(this.attachSubmission(conversation, admitted.submission, room.ownerUserId, false)) };
   }
 
+  /**
+   * The one place that knows if a job or webhook run is over, and with which answer. It goes on while it has runs
+   * without a delivered report. Its answer is the answer of its last turn.
+   */
+  private async waitForBackground(conversation: Conversation, submission: Submission, owner: string, signal?: AbortSignal) {
+    const service = this.options.agentRuns;
+    const key = this.childKeys.get(conversation.id)!;
+    let current = submission;
+    for (;;) {
+      // A shutdown gives a run that asked an agent no result: the next start continues it.
+      const result = await this.waitForChild(conversation, current, owner).catch((error: unknown) => {
+        if (this.activeWorkClosed && service?.backgroundState(this.agent.id, key).asked) return new Promise<never>(() => {});
+        throw error;
+      });
+      if (!service || result.meta.aborted) return result;
+      for (;;) {
+        // A shutdown gives no result: the next start continues the run.
+        if (this.activeWorkClosed) return new Promise<never>(() => {});
+        if (signal?.aborted) {
+          await this.writeChildDigest(conversation.id, "aborted", current.id);
+          return { ...result, meta: { ...result.meta, aborted: true } };
+        }
+        const { waiting, report, ended } = service.backgroundState(this.agent.id, key);
+        if (ended) {
+          await this.writeChildDigest(conversation.id, ended.failure ? "unanswered" : "aborted", current.id);
+          if (ended.failure) throw new Error(ended.failure);
+          return { ...result, meta: { ...result.meta, aborted: true } };
+        }
+        const next = report === undefined ? undefined : await this.submissionOf(conversation, report);
+        if (next && next.id !== current.id) {
+          current = next;
+          break;
+        }
+        if (!waiting) return result;
+        await new Promise((resolve) => setTimeout(resolve, BACKGROUND_POLL_MS));
+      }
+    }
+  }
+
+  private async submissionOf(conversation: Conversation, requestId: string) {
+    const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
+    return record && await this.harness.submission(record.id, context) || undefined;
+  }
+
+  /** A job or webhook run, or an agent run: the conversations that a report can wake by key. */
+  private async reportingChild(key: string) {
+    const child = (await this.harness.snapshot(MainMap, context))?.children?.[key];
+    return child && await this.harness.conversation(child.id, context) || undefined;
+  }
+
   async submitWebhook(input: WebhookInput, onCommitted?: () => void | Promise<void>): Promise<WebhookAdmission> {
     const key = `webhook:${encodeURIComponent(input.name)}:${encodeURIComponent(input.deliveryId ?? input.requestId)}`;
     const child = await this.admitChild({
@@ -914,7 +968,7 @@ export class DurableHost {
       kind: "webhook", name: input.name, text: input.text, deliveryId: input.deliveryId, onCommitted,
     });
     if (!child) return { status: "admitted", duplicate: true };
-    const settled = this.waitForChild(child.conversation, child.submission, input.owner ?? "").then(
+    const settled = this.waitForBackground(child.conversation, child.submission, input.owner ?? "").then(
       (result): TurnOutcome => result.meta.aborted ? "stopped" : "done",
       (): TurnOutcome => "failed",
     );
@@ -927,20 +981,23 @@ export class DurableHost {
     input.onAdmitted?.(key);
     const admitted = await this.admitChild({
       key, scope: input.team ? { teamParent: "teamjob:" + input.jobId } : { owner: input.owner },
-      kind: "job", name: input.jobName, text: input.prompt, signal: input.signal,
+      kind: "job", name: input.jobName, text: input.prompt, signal: input.signal, schedule: input.schedule,
     });
     afterAdmission?.();
     if (!admitted) throw new Error("Durable tick belongs to another owner.");
     const { conversation, submission } = admitted;
     let aborting: Promise<void> | undefined;
     const abort = () => {
-      aborting ??= abortWithoutFallback(conversation);
+      // The reports go first, so that a report of the same moment starts no new turn.
+      const by = typeof input.signal.reason === "string" ? input.signal.reason : "user";
+      aborting ??= Promise.all([this.options.agentRuns?.stopBackground(this.agent.id, key, by), abortWithoutFallback(conversation)])
+        .then(() => {});
       void aborting.catch(() => { /* Settlement or shutdown owns the caller's result. */ });
     };
     input.signal.addEventListener("abort", abort, { once: true });
     if (input.signal.aborted) abort();
     try {
-      const result = await this.waitForChild(conversation, submission, input.owner ?? "");
+      const result = await this.waitForBackground(conversation, submission, input.owner ?? "", input.signal);
       input.signal.throwIfAborted();
       if (result.meta.aborted) throw new Error("Durable tick was stopped.");
       return { status: "done", result };
@@ -964,7 +1021,7 @@ export class DurableHost {
   }
 
   async runAgentMessage({ sessionKey, owner, callerAgentId, name, text, requestId }: Parameters<AgentRunTargetHost["runAgentMessage"]>[0]) {
-    const admitted = await this.admitChild({ key: sessionKey, scope: { owner }, kind: "agent", caller: callerAgentId, name, text, requestId, noSeed: true });
+    const admitted = await this.admitChild({ key: sessionKey, scope: teamRunAgent(owner) === undefined ? { owner } : { teamOwner: owner }, kind: "agent", caller: callerAgentId, name, text, requestId, noSeed: true });
     if (!admitted) throw new Error("Agent run admission failed.");
     const firstEntry = (await admitted.submission.status(context)).entry as number | undefined;
     return { settled: this.agentOutcome(admitted.conversation, admitted.submission), firstEntry };
@@ -1031,13 +1088,13 @@ export class DurableHost {
       if (!thread || thread.closed) return { conversation: await this.openMain(owner), threadGone: true };
       return { conversation: await this.threadConversation(thread) };
     }
-    const conversation = await this.agentRunChild(ref);
+    const conversation = await this.reportingChild(ref);
     return conversation && { conversation, child: true };
   }
 
   async agentTurnLive(ref: string, owner: string, turnKey: string) {
     const conversation = ref.startsWith("thread:") || ref === "main"
-      ? (await this.reportTarget(ref, owner))?.conversation : await this.agentRunChild(ref);
+      ? (await this.reportTarget(ref, owner))?.conversation : await this.reportingChild(ref);
     if (!conversation) return false;
     const live = await this.harness.snapshot(LiveDoc, conversation.id, context);
     return !!live?.run && turnKey === `${this.agent.id}:${conversation.id}:${await runIdFor(this.harness, conversation, live.run)}`;
@@ -1047,7 +1104,7 @@ export class DurableHost {
   async deliverAgentReport(delivery: AgentReportDelivery): Promise<AgentReportAdmission> {
     const { owner, ref, reports, conversationId, request, due } = delivery;
     // The owner can lose access to the agent while the runs work.
-    if (!await this.mayReadFeed(owner, owner)) return { state: "unavailable" };
+    if (teamRunAgent(owner) === undefined && !await this.mayReadFeed(owner, owner)) return { state: "unavailable" };
     const target = await this.reportTarget(ref, owner);
     if (!target) return { state: "unavailable" };
     const { conversation, child, threadGone } = target;
@@ -1079,7 +1136,9 @@ export class DurableHost {
         const submissionId = await conversation.admit(tx, {
           type: "input", requestId, content: text, whenBusy: "followUp", onAbort: "keep",
           entry: child
-            ? { kind: ChildInputEntry.kind, data: { timestamp, surface: "agent" as const, name: "Agent reports", owner, text } }
+            ? { kind: ChildInputEntry.kind, data: { timestamp, surface: "agent" as const, name: "Agent reports", owner, text,
+              // An agent run keeps the report as its input. A job or webhook run shows it as a chat does.
+              ...(!this.isAgentRunConversation(id) && { agentReports: { conversationId, reports } }) } }
             : { kind: InputEntry.kind, data: {
               timestamp, text, surface: "web" as const, sender: { id: owner, name: "Agent reports" },
               route: { surface: "web" as const, user: owner }, extension: true as const,
@@ -1116,10 +1175,12 @@ export class DurableHost {
 
   /** Identifies the turn that asks another agent, for the ask_agent tool. */
   async agentCallerContext(id: ConversationId): Promise<AgentCallerContext | undefined> {
-    const owner = this.owners.get(id);
+    const owner = this.owners.get(id) ?? await this.teamOwnerOf(id);
     // ask_agent does not exist in rooms, also in a room thread that a channel opens.
     if (!owner || this.rooms?.sessionRef(id) !== undefined) return;
-    const userName = (owner === "local" ? localUserName() : await accountName(owner)) ?? "the user";
+    const userName = teamRunAgent(owner) !== undefined ? "the team" : (owner === "local" ? localUserName() : await accountName(owner)) ?? "the user";
+    const background = await this.backgroundCaller(id);
+    if (background) return { owner, userName, caller: background };
     const sessionKey = this.agentRunSessionKeyOf(id);
     if (sessionKey === undefined && !this.mainIds.has(id) && !(this.threadIds.has(id) && !this.sharedScopes.has(id))) return;
     const conversation = await this.harness.conversation(id, context);
@@ -1141,6 +1202,31 @@ export class DurableHost {
     };
   }
 
+  /** The team owner of a team job or webhook, or of an agent run that one of them asked for. */
+  private async teamOwnerOf(id: ConversationId) {
+    const key = this.childKeys.get(id);
+    const child = key === undefined ? undefined : (await this.harness.snapshot(MainMap, context))?.children?.[key];
+    if (!child) return;
+    return child.teamOwner ?? (child.teamParent === undefined ? undefined : teamRunOwner(this.agent.id));
+  }
+
+  private async backgroundCaller(id: ConversationId): Promise<AgentCallerContext["caller"] | undefined> {
+    const run = this.childKeys.get(id);
+    const child = run === undefined ? undefined : (await this.harness.snapshot(MainMap, context))?.children?.[run];
+    const conversation = await this.harness.conversation(id, context);
+    if (!run || !child || child.kind === "agent" || !conversation) return;
+    const live = await this.harness.snapshot(LiveDoc, id, context);
+    const turnKey = `${this.agent.id}:${id}:${live?.run ? await runIdFor(this.harness, conversation, live.run) : "none"}`;
+    const first = await conversation.commit(async (tx) => {
+      const input = await tx.submissionByRequest(id, run);
+      return input?.entry === undefined ? undefined : tx.entry(ChildInputEntry, input.entry);
+    }, context);
+    const source: AgentConversationSource = child.kind === "job"
+      ? { run, name: child.name, kind: "job", schedule: JSON.parse(child.schedule!) as Schedule } : { run, name: child.name, kind: "webhook" };
+    if (child.teamParent !== undefined) source.team = true;
+    return { kind: "background", source, turnKey, requestText: first?.data.text ?? "" };
+  }
+
   /** The agents that the turn in this conversation can ask with ask_agent. */
   async askableAgents(id: ConversationId) {
     const service = this.options.agentRuns;
@@ -1149,7 +1235,7 @@ export class DurableHost {
     if (!ctx) return;
     const agents = await service.askableAll(ctx.owner, this.agent.id);
     // With no agent to ask, the tool stays for the status and stop of its own runs.
-    return agents.length || service.hasRuns(this.agent.id, ctx.owner) ? agents : undefined;
+    return agents.length || service.hasRuns({ ...ctx, callerAgentId: this.agent.id }) ? agents : undefined;
   }
 
   private async agentRunChild(sessionKey: string) {
@@ -1189,8 +1275,8 @@ export class DurableHost {
     );
   }
 
-  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted, requestId = key, noSeed, caller }: ChildAdmission) {
-    const { owner, teamParent } = scope;
+  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted, requestId = key, noSeed, caller, schedule }: ChildAdmission) {
+    const { owner, teamParent, teamOwner } = scope;
     signal?.throwIfAborted();
     const identity = await this.harness.commit(async (tx) => {
       const map = await tx.doc(MainMap);
@@ -1206,13 +1292,14 @@ export class DurableHost {
       }
       const child = existing ?? (map.children[key] = {
         id: (await tx.createConversation({ ownership: { kind: "ownerless" } })).id, ...scope, kind, name, ...(caller !== undefined && { caller }),
+        ...(schedule && { schedule: JSON.stringify(schedule) }),
         ...(teamParent !== undefined && { createdAt: Date.now() }),
       });
       return { id: child.id, parentId };
     }, context);
     if (!identity) return;
     const { id, parentId } = identity;
-    this.registerChild(id, key, kind, owner, teamParent, parentId);
+    this.registerChild(id, key, kind, owner, teamParent, teamOwner === undefined ? parentId : id);
     await this.registerProviderSession(id);
     const conversation = await this.harness.conversation(id, context);
     if (!conversation) throw new Error("Could not open Durable background conversation.");
@@ -1261,8 +1348,10 @@ export class DurableHost {
   private registerChild(id: ConversationId, key: string, kind: BackgroundChild["kind"], owner?: string, teamParent?: string, parentId?: ConversationId) {
     this.childKeys.set(id, key);
     this.childKinds.set(id, kind);
-    if (teamParent !== undefined && parentId !== undefined) {
-      const scope = { key: teamParent, parentId };
+    // An agent run of a team has no team parent: it is its own scope.
+    const scopeKey = teamParent ?? (kind === "agent" && parentId === id ? key : undefined);
+    if (scopeKey !== undefined && parentId !== undefined) {
+      const scope = { key: scopeKey, parentId };
       this.teamScopes.set(parentId, scope);
       this.teamScopes.set(id, scope);
     } else if (owner !== undefined) {
@@ -1281,12 +1370,21 @@ export class DurableHost {
     return result;
   }
 
-  private async writeChildDigest(id: ConversationId, status: "done" | "unanswered" | "aborted", answer?: string) {
+  private async writeChildDigest(id: ConversationId, status: "done" | "unanswered" | "aborted", turn: SubmissionId, answer?: string) {
     const key = this.childKeys.get(id);
     if (!key || this.waitingDigests.has(key)) return;
     const child = (await this.harness.snapshot(MainMap, context))?.children?.[key];
     // An agent run returns its answer to the caller, not to Main or to memory.
     if (!child || child.kind === "agent") return;
+    // A digest is written once, so it waits for the last turn of the run.
+    const background = this.options.agentRuns?.backgroundState(this.agent.id, key);
+    // A stop or a failure is final, also when the last turn said "done" before a restart.
+    if (background?.ended) status = background.ended.failure ? "unanswered" : "aborted";
+    else if (background?.waiting) return;
+    else if (background?.report) {
+      const conversation = await this.harness.conversation(id, context);
+      if (conversation && (await this.submissionOf(conversation, background.report))?.id !== turn) return;
+    }
     const scope = this.teamScopes.get(id);
     const memoryKey = scope ? sharedMemoryKey(scope.parentId) : "user:" + child.owner;
     const registered = await this.harness.commit(async (tx) => {
@@ -2160,8 +2258,8 @@ export class DurableHost {
       this.teamScopes.set(parent.id, { key, parentId: parent.id });
       memoryKeys.add(sharedMemoryKey(parent.id));
     }
-    for (const [key, { id, owner, teamParent, kind }] of Object.entries(map?.children ?? {})) {
-      this.registerChild(id, key, kind, owner, teamParent, teamParent === undefined ? undefined : map?.teamParents?.[teamParent]?.id);
+    for (const [key, { id, owner, teamParent, teamOwner, kind }] of Object.entries(map?.children ?? {})) {
+      this.registerChild(id, key, kind, owner, teamParent, teamOwner !== undefined ? id : teamParent === undefined ? undefined : map?.teamParents?.[teamParent]?.id);
       if (owner !== undefined) memoryKeys.add("user:" + owner);
     }
     for (const [key, parent] of Object.entries(map?.parents ?? {})) {
@@ -2305,13 +2403,13 @@ export class DurableHost {
         : map?.teamParents?.[child.teamParent]?.id;
       const record = await this.harness.commit(async (tx) => {
         if (parent !== undefined && await tx.submissionByRequest(parent, key)) return;
-        return tx.submissionByRequest(child.id, key);
+        return tx.submissionByRequest(child.id, this.options.agentRuns?.backgroundState(this.agent.id, key).report ?? key);
       }, context);
       if (!record) continue;
       const conversation = await this.harness.conversation(child.id, context);
       const submission = await this.harness.submission(record.id, context);
       if (!conversation || !submission) continue;
-      void this.waitForChild(conversation, submission, child.owner ?? "").catch(() => { /* Failures are digested. */ });
+      void this.waitForBackground(conversation, submission, child.owner ?? "").catch(() => { /* Failures are digested. */ });
     }
   }
 
@@ -2502,7 +2600,13 @@ export class DurableHost {
     const original = await submission.wait(context);
     const result = await this.effectiveSettlement(conversation, original, true) ?? original;
     if (result.status === "unanswered") {
-      await this.writeChildDigest(conversation.id, result.reason === "aborted" ? "aborted" : "unanswered");
+      // A turn failed or stopped: nobody can get the reports of the runs below.
+      const key = this.childKeys.get(conversation.id);
+      if (key && this.childKinds.get(conversation.id) !== "agent") {
+        await this.options.agentRuns?.stopBackground(this.agent.id, key, "the failure of the run",
+          result.reason === "aborted" ? undefined : "The run failed.");
+      }
+      await this.writeChildDigest(conversation.id, result.reason === "aborted" ? "aborted" : "unanswered", submission.id);
       if (result.reason === "aborted") {
         return { response: { payloads: [], meta: { durationMs: 0, sessionId: this.sessionRef(conversation.id), aborted: true } } };
       }
@@ -2513,7 +2617,7 @@ export class DurableHost {
     }
     const input = await conversation.commit((tx) => tx.entry(original.entry!), context);
     const answer = await this.publicAnswer(conversation, result.answer);
-    await this.writeChildDigest(conversation.id, "done", answer?.text ?? WITHHELD_REPLY);
+    await this.writeChildDigest(conversation.id, "done", submission.id, answer?.text ?? WITHHELD_REPLY);
     if (!answer) {
       await this.recordWithheld(conversation, submission.id, result.answer);
       throw new Error(WITHHELD_REPLY);
@@ -2982,7 +3086,7 @@ export class DurableHost {
     const map = await this.harness.snapshot(MainMap, context);
     if (!map?.teamParents) return [];
     const { teamParents, children } = map;
-    return this.harness.commit(async (tx) => {
+    const listed = await this.harness.commit(async (tx) => {
       const byParent = new Map<string, { key: string; status: "running" | "completed" | "failed" | "stopped"; time: number }[]>(
         Object.keys(teamParents).map((key) => [key, []]),
       );
@@ -2990,23 +3094,10 @@ export class DurableHost {
         .sort(([, a], [, b]) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.id - a.id);
       for (const [key, child] of newest) {
         const parentKey = child.teamParent!;
-        const parent = teamParents[parentKey];
         const runs = byParent.get(parentKey);
-        if (!parent || !runs || runs.length >= 20) continue;
-        const input = await tx.submissionByRequest(child.id, key);
-        if (!input) continue;
-        const digest = await tx.submissionByRequest(parent.id, key);
-        const entry = digest?.entry === undefined ? undefined : await tx.entry(digest.entry);
-        // A model error can still recover through fallback before the digest is written.
-        const settled = input.status === "done" || (input.status === "unanswered" && input.reason !== "model_error");
-        const status = ChildDigestEntry.is(entry) ? entry.data.status
-          : settled ? input.reason === "aborted" ? "aborted" : input.status
-          : undefined;
-        runs.push({
-          key,
-          status: status === "done" ? "completed" : status === "unanswered" ? "failed" : status === "aborted" ? "stopped" : "running",
-          time: child.createdAt ?? 0,
-        });
+        if (!teamParents[parentKey] || !runs || runs.length >= 20) continue;
+        if (!await tx.submissionByRequest(child.id, key)) continue;
+        runs.push({ key, status: "running", time: child.createdAt ?? 0 });
       }
       const parents = [];
       for (const [key, { id, kind, name }] of Object.entries(teamParents)) {
@@ -3018,6 +3109,44 @@ export class DurableHost {
       }
       return parents.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
     }, context);
+    for (const run of listed.flatMap((parent) => parent.children)) {
+      const child = children![run.key]!;
+      const conversation = await this.harness.conversation(child.id, context);
+      const status = conversation && await this.backgroundRunStatus(map, run.key, child, conversation);
+      run.status = status === "done" ? "completed" : status === "unanswered" ? "failed" : status === "aborted" ? "stopped" : "running";
+    }
+    return listed;
+  }
+
+  /** The one status of a job or webhook run. Undefined: it goes on. */
+  private async backgroundRunStatus(map: MainIdentityMap, key: string, child: BackgroundChild, conversation: Conversation) {
+    const parent = child.teamParent === undefined
+      ? map.conversations[`main:${child.owner}`] as ConversationId | undefined
+      : map.teamParents?.[child.teamParent]?.id;
+    const background = this.options.agentRuns?.backgroundState(this.agent.id, key);
+    const { input, digest } = await this.harness.commit(async (tx) => {
+      const record = parent === undefined ? undefined : await tx.submissionByRequest(parent, key);
+      return {
+        input: await tx.submissionByRequest(child.id, background?.report ?? key),
+        digest: record?.entry === undefined ? undefined : await tx.entry(record.entry),
+      };
+    }, context);
+    if (ChildDigestEntry.is(digest)) return digest.data.status;
+    if (background?.ended) return background.ended.failure ? "unanswered" as const : "aborted" as const;
+    if (!input || background?.waiting) return;
+    const result = input.status === "unanswered" && input.reason === "model_error"
+      ? await readFallbackStatus(this.harness, conversation, input.id) ?? input : input;
+    return result.status === "done" ? "done" as const
+      : result.status === "unanswered" ? result.reason === "aborted" ? "aborted" as const : "unanswered" as const : undefined;
+  }
+
+  /** The name, start and status that the run page shows. */
+  private async backgroundRunMeta(key: string, child: BackgroundChild, conversation: Conversation) {
+    const map = (await this.harness.snapshot(MainMap, context))!;
+    const entry = (await conversation.entries({ order: "ascending" }, 1, undefined, context)).items[0];
+    const startedAt = entry?.model?.[0]?.timestamp ?? (ChildInputEntry.is(entry) ? entry.data.timestamp : undefined);
+    if (startedAt === undefined) return;
+    return { name: child.name, surface: child.kind, startedAt, status: await this.backgroundRunStatus(map, key, child, conversation) };
   }
 
   private async teamConversation(run: string) {
@@ -3028,14 +3157,16 @@ export class DurableHost {
     }
     const child = map?.children?.[run];
     if (child?.teamParent !== undefined && map?.teamParents?.[child.teamParent]) {
-      return { conversation: await this.harness.conversation(child.id, context), parent: false };
+      return { conversation: await this.harness.conversation(child.id, context), parent: false, child };
     }
   }
 
   async teamRunFeed(run: string, limit: number, selector?: FeedSelector) {
     const target = await this.teamConversation(run);
     if (target?.conversation) {
-      return this.feed.window(target.conversation, limit, { selector, includePlan: false, includeRuns: target.parent });
+      const window = await this.feed.window(target.conversation, limit, { selector, includePlan: false, includeRuns: target.parent });
+      const meta = target.child && await this.backgroundRunMeta(run, target.child, target.conversation);
+      return window && { ...window, ...(meta && { run: meta }) };
     }
   }
 
@@ -3056,19 +3187,12 @@ export class DurableHost {
     if (!await this.mayReadFeed(owner, principal)) return { forbidden: true as const };
     if (run !== undefined) {
       const { child, conversation } = await this.ownedRun(owner, run);
-      const [window, first, original] = await Promise.all([
+      const [window, meta] = await Promise.all([
         this.feed.window(conversation, limit, { selector }),
-        conversation.entries({ order: "ascending" }, 1, undefined, context),
-        this.harness.commit((tx) => tx.submissionByRequest(child.id, run), context),
+        this.backgroundRunMeta(run, child, conversation),
       ]);
-      const entry = first.items[0];
-      const startedAt = entry?.model?.[0]?.timestamp ?? (ChildInputEntry.is(entry) ? entry.data.timestamp : undefined);
-      if (startedAt === undefined) throw new ThreadError(404, "Run not found");
-      const result = original?.status === "unanswered" && original.reason === "model_error"
-        ? await readFallbackStatus(this.harness, conversation, original.id) ?? original : original;
-      const status = result?.status === "done" ? "done"
-        : result?.status === "unanswered" ? result.reason === "aborted" ? "aborted" : "unanswered" : undefined;
-      return { window: window && { ...window, run: { name: child.name, surface: child.kind, startedAt, status } } };
+      if (!meta) throw new ThreadError(404, "Run not found");
+      return { window: window && { ...window, run: meta } };
     }
     const conversation = await this.feedConversation(owner, threadId);
     return {

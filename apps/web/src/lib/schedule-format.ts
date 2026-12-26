@@ -21,7 +21,7 @@ export function describeSchedule(schedule: ScheduleJob["schedule"]): string {
   if (!match) return text;
   const [, time, days] = match;
   if (!days) return `Every day at ${time}`;
-  const rest = days.replace(/^only on /, "");
+  const rest = days.replace(/^only on /, "").replace(/^Monday through Friday\b/i, "weekdays");
   return `${rest.charAt(0).toUpperCase()}${rest.slice(1)} at ${time}`;
 }
 

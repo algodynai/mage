@@ -4,7 +4,7 @@ import type { TraceDisclosures } from "./TraceView";
 
 /** One run on the stack, with what Back must restore. */
 export type OpenAgentRun = {
-  run: Pick<AgentRun, "id" | "agentId" | "name" | "avatar" | "gateway" | "callerAgentId">;
+  run: Pick<AgentRun, "id" | "agentId" | "name" | "avatar" | "gateway" | "callerAgentId"> & Partial<Pick<AgentRun, "origin">>;
   disclosures: TraceDisclosures;
   scrollTop: number;
   detail?: AgentRunDetail;

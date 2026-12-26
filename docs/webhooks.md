@@ -210,6 +210,11 @@ and child transcripts through the [team runs API](api.md#team-runs).
 Team routes on agents that are ineligible for Durable use the existing
 webhook session path. Owner-mode routes with no owner return 409.
 
+### Ask other agents from a webhook
+
+A webhook run in Natural conversations can use `ask_agent`, with the [rules of a job](scheduling.md#ask-other-agents-from-a-job).
+The call history shows `running` until the final answer. A webhook has no time limit and no Stop button.
+
 ## Prompts
 
 `prompt` can be inline text or workspace-relative `.md`/`.txt` file. Paths outside workspace are rejected.

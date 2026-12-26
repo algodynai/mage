@@ -107,14 +107,16 @@ function legacySubagentReport(text: string): StoredSubagentReport | undefined {
 }
 
 function subagentEvent(entry: EntryRecord, digest: UserRecord): EventRecord | undefined {
-  if (!InputEntry.is(entry) || !("sender" in entry.data)) return;
-  const { sender, text, timestamp, subagent, agentReports } = entry.data;
-  if (agentReports) {
+  const reported = InputEntry.is(entry) || ChildInputEntry.is(entry) ? entry.data : undefined;
+  if (reported && "agentReports" in reported && reported.agentReports) {
+    const { text, timestamp, agentReports } = reported;
     const { reports, request } = agentReports;
     return { kind: "event", digest, item: {
       id: digest.id, role: "event", kind: "agent-reports", timestamp, text, reports, ...(request && { request }),
     } };
   }
+  if (!InputEntry.is(entry) || !("sender" in entry.data)) return;
+  const { sender, text, timestamp, subagent } = entry.data;
   const report = subagent ?? (sender.name.startsWith("Subagent ") ? legacySubagentReport(text) : undefined);
   if (!report) return;
   const { label, runId, attempt, status, error, instruction, output } = report;

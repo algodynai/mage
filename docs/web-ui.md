@@ -209,6 +209,12 @@ In Natural conversations, the rail item **Agent Conversations** follows **Agents
 
 In the chat of a local agent, the Agent Conversations panel has a link to all runs of that agent, such as **All of Pom's runs**. The link opens the table. The chat of a linked agent has no link. The page does not list conversations that exist only on a linked gateway.
 
+A scheduled job or a webhook can start a conversation. Its entry and run detail show **Schedule** or **Webhook** in place of a person. The entry shows the schedule or the webhook name, and it links to the run page.
+
+The run page of that job or webhook shows **Open conversation** if the run asked at least one agent that you can see. The link searches the Agent Conversations page for the conversation title. A linked agent has no link.
+
+While a job runs, its run page has **Stop** in place of **Run now**. Stop ends the job run and all runs below it. The button is absent while the check script runs.
+
 ### Rooms
 
 The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top.

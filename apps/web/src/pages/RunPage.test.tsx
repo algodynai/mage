@@ -15,11 +15,14 @@ vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, 
 const mocks = vi.hoisted(() => ({
   trace: vi.fn(), runs: vi.fn(), schedules: vi.fn(), runNow: vi.fn(),
   window: vi.fn(), detail: vi.fn(), teamWindow: vi.fn(), teamDetail: vi.fn(), agent: vi.fn(), calls: vi.fn(),
-  agents: vi.fn(), capabilities: vi.fn(),
+  agents: vi.fn(), capabilities: vi.fn(), agentRuns: vi.fn(), stopRun: vi.fn(),
 }));
 vi.mock("../api/schedules", async (original) => ({
   ...(await original<typeof import("../api/schedules")>()),
-  fetchScheduleRunTrace: mocks.trace, fetchScheduleRuns: mocks.runs, fetchSchedules: mocks.schedules, runScheduleNow: mocks.runNow,
+  fetchScheduleRunTrace: mocks.trace, fetchScheduleRuns: mocks.runs, fetchSchedules: mocks.schedules, runScheduleNow: mocks.runNow, stopScheduleRun: mocks.stopRun,
+}));
+vi.mock("../api/agent-runs", async (original) => ({
+  ...(await original<typeof import("../api/agent-runs")>()), fetchAgentRuns: mocks.agentRuns,
 }));
 vi.mock("../api/feed", async (original) => ({
   ...(await original<typeof import("../api/feed")>()),
@@ -82,6 +85,8 @@ beforeEach(() => {
   mocks.agent.mockResolvedValue({ id: "agent/a", name: "Pif", role: "Bookkeeper" });
   mocks.window.mockResolvedValue({ items: [], hasBefore: false, hasAfter: false, live: null, run: { name: "x", surface: "job", startedAt: 0 } });
   mocks.detail.mockRejectedValue(new Error("no detail"));
+  mocks.agentRuns.mockResolvedValue({ items: [] });
+  mocks.teamWindow.mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
   mocks.calls.mockReset().mockResolvedValue([]);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("IntersectionObserver", class {
@@ -554,4 +559,115 @@ it("says that no conversation was saved for a linked run without a conversation 
   showLinked({ sessionId: undefined, storageOwnerId: null }, "user");
   await waitFor(() => getByText(root, "No conversation was saved for this run."));
   expect(mocks.teamWindow).not.toHaveBeenCalled();
+});
+
+const asked = (conversation: string) => ({ items: [{
+  id: "jesse1", conversationId: "c3", parentRunId: null, agentId: "jesse", name: "Jesse", callerAgentId: "agent/a", callerName: "Pif", toolCallId: "call-1",
+  origin: { kind: "chat", agentId: "agent/a", conversation, request: "Brief me", title: "Morning brief" },
+  task: "Check the portfolio", status: "done", handedOff: true, waits: [], startedAt: 0, endedAt: 1000, hop: 1,
+}] });
+
+describe("Run pages of a job or webhook that asked other agents", () => {
+  const key = "job:job/b:1759651200000";
+  const openLink = () => queryByRole(root, "link", { name: "Open conversation" });
+
+  it("links the job run to its conversation", async () => {
+    mocks.trace.mockResolvedValue(trace({ sessionId: key }, []));
+    mocks.agentRuns.mockResolvedValue(asked(key));
+    show(JOB_URL);
+    await waitFor(() => expect(openLink()?.getAttribute("href")).toBe("/agent-conversations?agent=agent%2Fa&q=Morning+brief"));
+    expect(mocks.agentRuns.mock.calls[0]!.slice(0, 2)).toEqual(["agent/a", key]);
+  });
+
+  it("shows no link for a run that asked nobody", async () => {
+    mocks.trace.mockResolvedValue(trace({ sessionId: key }, []));
+    show(JOB_URL);
+    await waitFor(() => expect(mocks.agentRuns).toHaveBeenCalled());
+    await settle();
+    expect(openLink()).toBeNull();
+  });
+
+  it("links a webhook run to its conversation, with the Asked rows of the chat", async () => {
+    const run = "webhook:bank:1";
+    mocks.window.mockResolvedValue({
+      items: [{ id: "a1", role: "assistant", text: "Asking Jesse.", timestamp: 2, toolCallCount: 1, hasTrace: true }],
+      hasBefore: false, hasAfter: false, live: null, run: { name: "bank", surface: "webhook", startedAt: 0, status: "done" },
+    });
+    mocks.agentRuns.mockResolvedValue(asked(run));
+    mocks.detail.mockResolvedValue({ id: "a1", timestamp: 2, text: "Asking Jesse.", reasoning: [],
+      toolCalls: [{ id: "call-1", name: "ask_agent", status: "done", isError: false, arguments: { mode: "async" } }] });
+    show(`/chat/agent%2Fa?run=${encodeURIComponent(run)}`);
+    await waitFor(() => expect(openLink()).not.toBeNull());
+    await waitFor(() => expect(page().textContent).toContain("Asked Jesse · Check the portfolio"));
+  });
+});
+
+describe("Stop on the job run page", () => {
+  const stopButton = () => queryByRole(root, "button", { name: "Stop" }) as HTMLButtonElement | null;
+  const bankSync = (state: object) => mocks.schedules.mockResolvedValue([{ id: "job/b", name: "Bank sync", enabled: true,
+    schedule: { cron: "0 7 * * *", tz: "UTC" }, payload: { message: "Send digest" }, createdAt: 0, state }]);
+  beforeEach(() => {
+    mocks.stopRun.mockResolvedValue(undefined);
+    bankSync({ runningForMs: 1_000, stoppable: true });
+  });
+
+  it("stops the running job, and says so while it waits", async () => {
+    mocks.trace.mockResolvedValue(trace(running()));
+    let finish!: () => void;
+    mocks.stopRun.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    show(JOB_URL);
+    await waitFor(() => expect(stopButton()).not.toBeNull());
+    mocks.trace.mockResolvedValue(trace({ status: "error", error: "Stopped by Thinh" }));
+    fireEvent.click(stopButton()!);
+    await waitFor(() => expect((getByRole(root, "button", { name: "Stopping…" }) as HTMLButtonElement).disabled).toBe(true));
+    expect(mocks.stopRun.mock.calls[0]!.slice(0, 2)).toEqual(["agent/a", "job/b"]);
+    finish();
+    await waitFor(() => expect(page().textContent).toContain("Stopped by Thinh"));
+    expect(queryByRole(root, "button", { name: /Stop/ })).toBeNull();
+  });
+
+  it("says when the run cannot stop", async () => {
+    mocks.trace.mockResolvedValue(trace(running()));
+    mocks.stopRun.mockRejectedValue(new Error("boom"));
+    show(JOB_URL);
+    await waitFor(() => expect(stopButton()).not.toBeNull());
+    fireEvent.click(stopButton()!);
+    await waitFor(() => getByText(root, "Couldn’t stop this run. Try again."));
+    expect(stopButton()!.disabled).toBe(false);
+  });
+
+  it("has no Stop while the check script runs", async () => {
+    bankSync({ runningForMs: 1_000 });
+    mocks.trace.mockResolvedValue(trace(running({ runKind: "script_only" }), []));
+    show(JOB_URL);
+    await waitFor(() => expect(heading().textContent).toBe("Bank sync"));
+    await settle();
+    expect(stopButton()).toBeNull();
+  });
+});
+
+describe("The page of a team webhook run", () => {
+  it("opens for a viewer who can read the team run, with name, start and status", async () => {
+    mocks.window.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    mocks.teamWindow.mockResolvedValue({
+      items: [], hasBefore: false, hasAfter: false, live: null,
+      run: { name: "deploy-failed", surface: "webhook", startedAt: Date.parse("2026-12-18T10:15:00Z"), status: "done" },
+    });
+    show(`/chat/agent%2Fa?run=${encodeURIComponent("webhook:deploy-failed:1")}`);
+    await waitFor(() => expect(heading().textContent).toBe("deploy-failed"));
+    expect(page().textContent).toMatch(/Done.*18/);
+  });
+});
+
+describe("The link of a conversation to its job run", () => {
+  it("opens a team job run that the viewer can read", async () => {
+    mocks.runs.mockResolvedValue([]);
+    mocks.window.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    mocks.teamWindow.mockResolvedValue({
+      items: [], hasBefore: false, hasAfter: false, live: null,
+      run: { name: "Orchard inventory", surface: "job", startedAt: Date.parse("2026-12-18T10:15:00Z"), status: "done" },
+    });
+    show(`/chat/agent%2Fa?run=${encodeURIComponent("job:orchard:1790000000000")}`);
+    await waitFor(() => expect(heading().textContent).toBe("Orchard inventory"));
+  });
 });

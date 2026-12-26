@@ -743,6 +743,14 @@ All these routes return 404 when Durable mode (Natural conversations) is off.
 | `GET /api/agents/:id/agent-runs` | `{ items: AgentRun[] }`, newest first. It includes the runs where the agent asks or is asked. |
 | `GET /api/agents/:id/agent-runs/:runId` | `AgentRunDetail`. An unknown run, a hidden run, or a run of other agents returns 404. |
 | `POST /api/agents/:id/agent-runs/:runId/stop` | `{ status: "stopped" \| "already_finished" }`. It stops the run and all runs below it. It returns the same 404 as the detail route. |
+| `POST /api/schedules/:agentId/:id/stop` | `{ status: "stopped" \| "already_finished" }`. It has the access rule of "Run now". It returns 409 while the check script runs. |
+
+For a job or webhook run, `?conversation=<run key>` on the run list gives the agent runs that this run asked for.
+The keys are `job:<job id>:<time>` and `webhook:<name>:<delivery>`.
+`origin.source` on `AgentRun` and `AgentConversation` is `{ run, name, kind, schedule?, team? }`.
+`kind` is `job` or `webhook`. `schedule` is present only for a job. Such a conversation has no `origin.place`.
+While a job can be stopped, `GET /api/schedules` gives `state.stoppable: true` for it.
+Admins who can use the job agent can see and stop the runs of a team job or webhook.
 
 The list accepts `conversation` (`main` or `thread:<id>`), `limit` (default 50,
 maximum 200), and `before` (a run ID cursor). `conversation` selects only runs

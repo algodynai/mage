@@ -1,3 +1,4 @@
+import type { JobTickInput } from "@mage/shared";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -95,6 +96,8 @@ export async function startDesktop(origin: string, key: string, linkName: string
       return socket;
     },
     script: (...script: Steps) => loadScript(script),
+    /** Runs a job of the desktop. It needs `FIXTURE_JOBS=1`. */
+    tick: (input: Omit<Extract<JobTickInput, { owner: string }>, "signal">) => { running.child.send({ tick: input }); },
     /** The messages of each model request of this run of the process. */
     async prompts() {
       const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });

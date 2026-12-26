@@ -1,9 +1,10 @@
 import { useNavigate } from "@solidjs/router";
 import { createEffect, createResource, createSignal, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { WebhookCall } from "@mage/shared/types";
-import { fetchRunDetail, fetchRunWindow, type RunFeedWindow } from "../../api/feed";
+import { fetchRunDetail, fetchRunWindow, fetchTeamRunDetail, fetchTeamRunWindow, type RunFeedWindow } from "../../api/feed";
 import { fetchScheduleRuns } from "../../api/schedules";
 import { fetchWebhookCalls } from "../../api/webhooks";
+import { createBackgroundAgentRuns, OpenConversationLink } from "../../components/chat/background-run";
 import { FEED_PAGE_SIZE } from "../../components/chat/feed-window";
 import { Notice } from "../../components/ui/Notice";
 import { formatRunStart } from "../../components/chat/agent-jobs";
@@ -13,8 +14,8 @@ import { elapsedTime } from "../../lib/schedule-format";
 import { webhookNameFromRunKey, webhookRunsPath } from "../../lib/webhook-runs";
 import { firstUserMessage, NaturalConversation } from "./RunConversation";
 import { createRunAgent, RunCrumbs, RunFacts, RunLoadError, RunLoading, RunNoticeView, RunShell, RunStatusWord, RunUnavailable, type Crumb, type RunScrollPhase } from "./RunParts";
-import { createRunConversation, pollWhile } from "./run-conversation";
-import { feedRunNotice, feedRunStatus, jobIdOfConversationKey, runDuration } from "./run-status";
+import { createRunConversation, pollWhile, statusOf } from "./run-conversation";
+import { feedRunNotice, feedRunStatus, jobIdOfConversationKey, naturalConversationKey, runDuration } from "./run-status";
 
 /**
  * The page of a run that is read from the chat feed: `/chat/:agentId?run=<key>`.
@@ -56,7 +57,7 @@ function JobEventLookup(props: { agentId: string; run: string; jobId: string; ag
     if (who.unknown || !who.isExtensionEnabled("scheduler") || !who.enableCronMonitoring) return props.onFallback();
     void fetchScheduleRuns(props.agentId, props.jobId, current.gateway).then((runs) => {
       if (lifetime.signal.aborted) return;
-      const match = runs.find((candidate) => candidate.sessionId === props.run);
+      const match = runs.find((candidate) => naturalConversationKey(candidate) === props.run);
       if (!match) return props.onFallback();
       navigate(`/agents/${encodeURIComponent(props.agentId)}/schedules/${encodeURIComponent(props.jobId)}/runs/${encodeURIComponent(match.id)}`, { replace: true });
     }, () => { if (!lifetime.signal.aborted) props.onFallback(); });
@@ -108,17 +109,33 @@ function FeedRun(props: { agentId: string; run: string; job: boolean; agentName:
     if (!match?.finishedAt) return undefined;
     return elapsedTime(Date.parse(match.finishedAt) - Date.parse(match.at));
   };
+  /** A team job or webhook run is not an own run of anybody. Its conversation is in the team runs of the agent. */
+  let team = false;
   const conversation = createRunConversation<RunFeedWindow>({
     agentId: props.agentId,
     read: async (selector, signal) => {
-      const window = await fetchRunWindow(props.agentId, props.run, selector, FEED_PAGE_SIZE, signal);
+      const readTeam = () => fetchTeamRunWindow(props.agentId, props.run, FEED_PAGE_SIZE, signal, selector) as Promise<RunFeedWindow>;
+      let window: RunFeedWindow;
+      try {
+        window = team ? await readTeam() : await fetchRunWindow(props.agentId, props.run, selector, FEED_PAGE_SIZE, signal);
+      } catch (error) {
+        if (team || ![403, 404].includes(statusOf(error) ?? 0)) throw error;
+        try {
+          window = await readTeam();
+        } catch {
+          // The answer about the own run is the one to show.
+          throw error;
+        }
+        team = true;
+      }
       // An older gateway ignores `run` and answers with the Main chat.
       if (!window.run) throw new Error("This gateway cannot open runs.");
       return window;
     },
-    readDetail: (id, signal) => fetchRunDetail(props.agentId, props.run, id, signal),
+    readDetail: (id, signal) => (team ? fetchTeamRunDetail : fetchRunDetail)(props.agentId, props.run, id, signal),
     onWindow: (window) => setMeta(window.run),
   });
+  const agentRuns = createBackgroundAgentRuns(props.agentId, () => meta() && props.run);
   let stopPolling: (() => void) | undefined;
   let alive = true;
   onCleanup(() => {
@@ -132,6 +149,7 @@ function FeedRun(props: { agentId: string; run: string; job: boolean; agentName:
     props.onScrollUpdate("before");
     try {
       await conversation.poll();
+      void agentRuns()?.refresh();
       if (alive) setPollError(undefined);
     } catch (error) {
       if (alive) setPollError(error instanceof Error ? error.message : "Could not load messages.");
@@ -188,6 +206,7 @@ function FeedRun(props: { agentId: string; run: string; job: boolean; agentName:
                 <span>{formatRunStart(new Date(run().startedAt).toISOString())}</span>
                 <Show when={duration()}>{(text) => <span>{text()}</span>}</Show>
               </p>
+              <OpenConversationLink runs={agentRuns()?.runs()} />
             </div>
           </div>
         </header>
@@ -198,7 +217,7 @@ function FeedRun(props: { agentId: string; run: string; job: boolean; agentName:
         }</Show>
         <section class="run-conversation-block">
           <div class="run-conv-label">Conversation</div>
-          <NaturalConversation agentId={props.agentId} conversation={conversation} running={status() === "running"} startedAt={run().startedAt} dropPrompt={!props.job} />
+          <NaturalConversation agentId={props.agentId} conversation={conversation} running={status() === "running"} startedAt={run().startedAt} dropPrompt={!props.job} agentRuns={agentRuns()} />
         </section>
       </>;
     }}</Match>

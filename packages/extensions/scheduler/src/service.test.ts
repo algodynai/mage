@@ -373,6 +373,38 @@ describe("SchedulerService run ledger", () => {
     expect((await scheduler.getRunTrace("alpha", job.id, running.id))?.messages).toEqual([]);
   });
 
+  it("stops a running job once, with the name of who stopped it", async () => {
+    let signal: AbortSignal | undefined;
+    const runAgent = vi.fn(async (input?: { message: string; signal?: AbortSignal }) => {
+      signal = input?.signal;
+      return new Promise<never>(() => {});
+    });
+    await setup(true, runAgent);
+    const job = await add(jobPayload({ message: "Hang" }));
+    const run = scheduler.runNow("alpha", job.id);
+    await vi.waitFor(async () => expect((await scheduler.list("alpha"))[0]).toMatchObject({ state: { stoppable: true } }));
+
+    expect(await scheduler.stopRun("alpha", job.id, "Thinh")).toBe("stopped");
+    await run;
+
+    expect(signal?.aborted).toBe(true);
+    expect(await scheduler.listRuns("alpha", job.id)).toEqual([expect.objectContaining({ status: "error", error: "Stopped by Thinh" })]);
+    expect(await scheduler.stopRun("alpha", job.id, "Thinh")).toBe("already_finished");
+  });
+
+  it("does not stop a run in its check script", async () => {
+    const { alpha } = await setup();
+    await fs.mkdir(alpha.workspace, { recursive: true });
+    await fs.writeFile(path.join(alpha.workspace, "gate.sh"), "touch gate.ready\nsleep 1\n");
+    const job = await add(jobPayload({ script: "gate.sh", noAgent: true }));
+    const run = scheduler.runNow("alpha", job.id);
+    await vi.waitFor(async () => expect(await fs.readFile(path.join(alpha.workspace, "gate.ready"), "utf8")).toBe(""));
+
+    await expect(scheduler.stopRun("alpha", job.id, "Thinh")).rejects.toThrow("check script");
+    expect((await scheduler.list("alpha"))[0]).not.toHaveProperty("state.stoppable");
+    await run;
+  });
+
   it("records timeout failure while unrelated work completes", async () => {
     const runAgent = vi.fn(async (input?: { message: string }) => {
       if (input?.message === "Hang") return new Promise<never>(() => {});

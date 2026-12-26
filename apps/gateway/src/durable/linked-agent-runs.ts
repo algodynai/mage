@@ -62,7 +62,7 @@ const frames = z.discriminatedUnion("op", [
     op: z.literal("ask_start"), runId: z.string().uuid(), conversationId: z.string().uuid(), agent: agentId, message: z.string(),
     callerId: agentId, callerName: name, resumes: z.string().uuid().optional(), hop: z.number().int(), hopLimit: HopLimitSchema,
     parentRunId: z.string().uuid().optional(), viaRunId: z.string().uuid().optional(), files: z.array(wireFile).optional(),
-    takesFiles: z.literal(true).optional(),
+    takesFiles: z.literal(true).optional(), background: z.literal(true).optional(),
   }),
   z.object({ op: z.literal("ask_file_get"), ...fileRef }),
   z.object({ op: z.literal("ask_file_begin"), ...fileRef, name: z.string().max(200), size: z.number().int().nonnegative() }),

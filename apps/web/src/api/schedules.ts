@@ -2,7 +2,7 @@ import type { CreateScheduleRequest, ScheduleAlert, ScheduleJob as StoredSchedul
 import { API_BASE, apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
-export type ScheduleJob = StoredScheduleJob & { createdByDisplayName?: string; ownerDisplayName?: string; state?: { nextRunAtMs?: number; lastStatus?: "ok" | "error"; lastRunAtMs?: number; runningForMs?: number } };
+export type ScheduleJob = StoredScheduleJob & { createdByDisplayName?: string; ownerDisplayName?: string; state?: { nextRunAtMs?: number; lastStatus?: "ok" | "error"; lastRunAtMs?: number; runningForMs?: number; stoppable?: boolean } };
 
 export async function fetchScheduleAlerts(gateway?: GatewayName): Promise<ScheduleAlert[]> {
   const controller = new AbortController();
@@ -142,6 +142,15 @@ export async function createSchedule(agentId: string, input: NewSchedule, gatewa
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Stops the current run of the job. A run that ended first is no failure. */
+export async function stopScheduleRun(agentId: string, jobId: string, gateway?: GatewayName): Promise<void> {
+  const res = await apiFetch(gatewayApiPath(gateway, `${API_BASE}/schedules/${encodeURIComponent(agentId)}/${encodeURIComponent(jobId)}/stop`), {
+    method: "POST",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error("Failed to stop the job run.");
 }
 
 export class ScheduleAlreadyRunningError extends Error {

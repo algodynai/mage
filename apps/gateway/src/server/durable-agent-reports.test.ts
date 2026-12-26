@@ -1,4 +1,4 @@
-import { type FeedWindow, type AgentRun, type AgentRunDetail, type AgentRuntime, type AskableAgentsResponse } from "@mage/shared";
+import { type FeedWindow, type AgentRun, type AgentRunDetail, type AgentRuntime, type AskableAgentsResponse, type ExtensionContext } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
@@ -465,3 +465,44 @@ it("stops the run a caller waits for in its turn, with the live run below it", a
     await gateway.close();
   }
 }, 90_000);
+
+it("keeps a job of a CLI agent running after its wait reaches the limit", async () => {
+  vi.stubEnv("MAGE_ASK_AGENT_WAIT_MS", "100");
+  const release = latch();
+  const prompts: string[] = [];
+  const run = vi.fn<AgentRuntime["run"]>(async ({ host, onEvent, ...input }) => {
+    prompts.push(JSON.stringify(input));
+    if (prompts.length === 1) {
+      const mcp = (await host.mcp?.())!;
+      await fetch(mcp.url, {
+        method: "POST", headers: { authorization: `Bearer ${mcp.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: { name: "ask_agent", arguments: { action: "start", agent: "scout", message: "Slow question." } } }),
+      }).then((response) => response.text());
+    }
+    const text = prompts.length === 1 ? "CLI asked." : "CLI woken.";
+    onEvent({ type: "text", data: text });
+    return { text };
+  });
+  let ctx!: ExtensionContext;
+  const gateway = await startDurableTestGateway({
+    startChannels(context) { ctx = context; },
+    extraYaml: "sdk: echo\ntoolDeferral: { enabled: false }", additionalAgents: [scout], fixtureExtensions: [runtimeFixture(run)],
+  });
+  try {
+    gateway.script(async () => { await release.promise; return "Slow answer."; });
+    let ended = false;
+    const pending = ctx.runJobTick!({ agentId: "pilot", owner: "local", jobId: "orchard", jobName: "Orchard inventory", tickTime: 1_790_000_000_000,
+      prompt: "Ask scout slowly.", schedule: { cron: "15 10 * * 1-5", tz: "UTC" }, signal: new AbortController().signal }).finally(() => { ended = true; });
+    const jobRun = async () => (await (await gateway.request("local", "/api/agents/pilot/agent-runs?conversation=job%3Aorchard%3A1790000000000")).json() as { items: AgentRun[] }).items[0];
+    await until(async () => (await jobRun())?.handedOff === true);
+    expect(ended).toBe(false);
+    release.resolve();
+    expect(await pending).toMatchObject({ status: "done", result: { payloads: [{ text: "CLI woken." }] } });
+    expect(prompts[1]).toContain("Slow answer.");
+  } finally {
+    release.resolve();
+    vi.unstubAllEnvs();
+    await gateway.close();
+  }
+}, 60_000);

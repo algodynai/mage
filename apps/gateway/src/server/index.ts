@@ -1,3 +1,4 @@
+import type { WsAgentRunChangedEvent } from "@mage/shared";
 import { RoomStore } from "../rooms/store.js";
 import { acquireHomeLock, type HomeLock } from "../durable-mode/home-lock.js";
 import { assertRestoreComplete } from "../durable-mode/restore.js";
@@ -465,7 +466,9 @@ function startLockedServer(
         agentId,
         runId: run.id,
         status: run.status,
-      });
+        // The broker checks it for a team run and does not send it.
+        askedAgent: run.askedAgentId,
+      } as WsAgentRunChangedEvent);
     }
   };
   const server = serve({

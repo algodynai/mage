@@ -156,6 +156,13 @@ export class OwnerIdentityRequiredError extends Error {
   }
 }
 
+export class ScheduleInCheckScriptError extends Error {
+  constructor() {
+    super("The run is in its check script. Stop it after the script ends.");
+    this.name = "ScheduleInCheckScriptError";
+  }
+}
+
 export class ScheduleAlreadyRunningError extends Error {
   constructor(agentId: string, id: string) {
     super(`Schedule already running: ${agentId}/${id}`);
@@ -222,6 +229,8 @@ export class SchedulerService {
   private executingJobs = new Set<string>();
   private runningJobStartedAtMs = new Map<string, number>();
   private executingJobControllers = new Map<string, AbortController>();
+  /** Runs that a user can stop now: the agent works, after the check script. */
+  private runStoppers = new Map<string, (stoppedBy: string) => void>();
   private skippedScheduledFireKeys = new Set<string>();
 
   constructor() {
@@ -292,7 +301,7 @@ export class SchedulerService {
         if (startedAt !== undefined) {
           return {
             ...job,
-            state: { ...(job.state ?? {}), runningForMs: now - startedAt },
+            state: { ...(job.state ?? {}), runningForMs: now - startedAt, ...(this.runStoppers.has(key) && { stoppable: true as const }) },
           };
         }
         return job;
@@ -431,6 +440,22 @@ export class SchedulerService {
       this.armTimer();
     }
     return { removed };
+  }
+
+  /** Stops the current run through the signal that the time limit uses. */
+  async stopRun(agentId: string, id: string, stoppedBy: string): Promise<"stopped" | "already_finished"> {
+    await this.load();
+    const job = this.findJob(agentId, id);
+    if (!job) throw new Error(`Schedule not found: ${agentId}/${id}`);
+    const key = this.executionKey(job);
+    const stop = this.runStoppers.get(key);
+    if (stop) {
+      this.runStoppers.delete(key);
+      stop(stoppedBy);
+      return "stopped";
+    }
+    if (this.executingJobs.has(key) && !this.executingJobControllers.has(key)) throw new ScheduleInCheckScriptError();
+    return "already_finished";
   }
 
   async runNow(agentId: string, id: string): Promise<SchedulerRunResult> {
@@ -998,7 +1023,7 @@ export class SchedulerService {
       if (durableScope && !requiresDevice && payload.sessionId === undefined) {
         const outcome = await ctx.runJobTick?.({
           agentId: job.agentId, ...durableScope, jobId: job.id, jobName: job.name,
-          tickTime: scheduledFiredAtMs ?? firedAt.getTime(), prompt, signal: controller.signal,
+          tickTime: scheduledFiredAtMs ?? firedAt.getTime(), prompt, schedule: job.schedule, signal: controller.signal,
           onAdmitted(tickKey) {
             durableKey = tickKey;
             if ((job.model || job.reasoning) && !warnedOverrides.has(job.agentId)) {
@@ -1025,8 +1050,13 @@ export class SchedulerService {
 
     let timeoutId: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
+      this.runStoppers.set(key, (stoppedBy) => {
+        controller.abort(stoppedBy);
+        reject(new Error(`Stopped by ${stoppedBy}`));
+      });
       timeoutId = setTimeout(() => {
-        controller.abort();
+        this.runStoppers.delete(key);
+        controller.abort("the time limit of the job");
         reject(new Error(`Job timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       timeoutId.unref?.();
@@ -1074,6 +1104,7 @@ export class SchedulerService {
       });
     } finally {
       clearTimeout(timeoutId);
+      this.runStoppers.delete(key);
     }
     if (deviceDropped && !credentialRefused) {
       runStatus = "error";

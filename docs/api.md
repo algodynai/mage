@@ -775,17 +775,9 @@ The gateway also sends it when the linked gateway of an unfinished run connects 
 
 ### Askable agents
 
-`GET /api/agents/:id/askable-agents` returns `{ agents, instructions }`. It returns
-404 when Durable mode is off. `agents` is the list in the prompt of the agent:
-`{ id, name, role?, avatar?, gateway?, working? }`. A linked agent has `gateway`,
-and its `id` is `<id>@<gateway>`. This route does not set `working`.
-`instructions` is the exact text of the agents block, or an empty string.
-
-### Askable agents
-
 `GET /api/agents/:id/askable-agents` returns the agents that this agent can ask
-for the viewer. It has the same access check and the same 404 as the agent run
-routes.
+for the viewer. It has the same access check as the agent run routes. It returns
+404 when Durable mode is off.
 
 ```ts
 {
@@ -794,8 +786,9 @@ routes.
 }
 ```
 
-`working` is true when the viewer has a `working` agent run of that agent. For an
-agent of a linked gateway, the relay adds the gateway suffix to each `id` and
+`working` is true when the viewer has a `working` agent run of that agent. An
+agent of a linked gateway has `gateway`, and its `id` is `<id>@<gateway>`. In
+the chat of a linked agent, the relay adds the gateway suffix to each `id` and
 avatar URL and sets `gateway`. It does not change `instructions`.
 
 ## Durable threads

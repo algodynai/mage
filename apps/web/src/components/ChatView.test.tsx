@@ -4123,6 +4123,21 @@ describe("ChatView abort handling", () => {
       expect(hint(container)).toBe("Iris will bring in Gordon.");
     });
 
+    it("keeps the gateway name of a linked agent that a local chat mentions", async () => {
+      const { container, composer } = await renderMentionChat({
+        agents: [{ id: "pom", name: "Pip" }, { id: "pom@Mac-Studio", name: "Pom", gateway: "Mac-Studio" }],
+      });
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@Pom");
+      await shown(container);
+      fireEvent.click(getByRole(container, "option", { name: /@Mac-Studio/ }));
+      expect(composer.value).toBe("@pom@Mac-Studio ");
+      expect(hint(container)).toBe("Iris will bring in Pom.");
+      key(composer, "Enter");
+      await waitFor(() => expect([...container.querySelectorAll(".room-mention-tag")]
+        .map((pill) => [pill.textContent, pill.getAttribute("title")])).toEqual([["@Pom", "pom@Mac-Studio"]]));
+    });
+
     it.each([
       ["the route is missing", null],
       ["no agent can be asked", [] as AskableAgent[]],

@@ -1854,9 +1854,10 @@ api.get("/agents/:id/askable-agents", async (c) => {
   if (!request) return c.json({ error: "Agent not found" }, 404);
   const { durableWeb, agent, owner } = request;
   const askable = await durableWeb.agentRuns.askableAll(owner, agent.id);
+  const working = durableWeb.agentRuns.workingAgentIds(owner);
   const agents = askable.map((entry) => {
     const avatar = entry.gateway ? entry.avatar : resolveAvatarForApi(getAgent(entry.id));
-    return { ...entry, ...(avatar ? { avatar } : {}) };
+    return { ...entry, ...(avatar ? { avatar } : {}), ...(working.has(entry.id) ? { working: true } : {}) };
   });
   return c.json({ agents, instructions: askable.length ? askAgentsBlock(askable) : "" });
 });

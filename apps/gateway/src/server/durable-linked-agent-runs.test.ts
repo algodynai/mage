@@ -26,7 +26,7 @@ async function start(options: Parameters<typeof linkedGateways>[0] = {}) {
 
 async function askable({ desktop }: Linked) {
   return await (await desktop.request("/api/agents/pilot/askable-agents")).json() as
-    { agents: { id: string; name: string; gateway?: string }[]; instructions: string };
+    { agents: { id: string; name: string; gateway?: string; working?: true }[]; instructions: string };
 }
 
 const send = async ({ desktop }: Linked, message: string) => {
@@ -101,6 +101,27 @@ it("waits for a linked agent, resumes it, and leaves the Main of that agent empt
   expect(await runs(gateways)).toHaveLength(2);
   expect(own).not.toContain(first!.id + '\\",\\"agent');
   expect((await (await hub.request("alice", "/api/agents/pilot/agent-runs")).json() as { items: AgentRun[] }).items).toEqual([]);
+}, 90_000);
+
+it("marks a local and a linked agent with the same base ID as working apart", async () => {
+  const gateways = await start({ hubAgents: ["scout"] });
+  const { hub, desktop } = gateways;
+  const working = async () => Object.fromEntries((await askable(gateways)).agents
+    .filter((agent) => agent.id.startsWith("scout")).map((agent) => [agent.id, agent.working ?? false]));
+  const answer = latch<string>();
+  hub.script(() => answer.promise);
+  await desktop.script(ask({ agent: "scout@ridge", message: "Count the figs." }), "Linked count done.");
+  await send(gateways, "Ask the linked scout.");
+  await until(async () => expect(await working()).toEqual({ scout: false, "scout@ridge": true }));
+  answer.resolve("Nine figs.");
+  await until(async () => expect(await working()).toEqual({ scout: false, "scout@ridge": false }));
+  await until(async () => expect(await feedText(gateways)).toContain("Linked count done."));
+
+  const release = await desktop.pauseAfter(ask({ agent: "scout", message: "Count the dates." }));
+  await send(gateways, "Ask the local scout.");
+  await until(async () => expect(await working()).toEqual({ scout: true, "scout@ridge": false }));
+  await release();
+  await until(async () => expect(await working()).toEqual({ scout: false, "scout@ridge": false }));
 }, 90_000);
 
 it("shows an offline gateway, keeps the run, and reports once after the link returns", async () => {

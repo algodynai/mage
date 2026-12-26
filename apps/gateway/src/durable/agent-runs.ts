@@ -267,9 +267,11 @@ export class AgentRunStore {
   openGroups() { return this.groups("WHERE delivered = 0 ORDER BY rowid"); }
 
   workingAgentIds(actingUser: string): Set<string> {
-    const rows = this.db.prepare(`SELECT DISTINCT asked_agent FROM runs WHERE status = 'working'
-      AND conversation_id IN (SELECT id FROM conversations WHERE acting_user = ?)`).all(actingUser) as { asked_agent: string }[];
-    return new Set(rows.map((row) => row.asked_agent));
+    // The same ID form as `askedAgentWireId`.
+    const rows = this.db.prepare(`SELECT DISTINCT CASE WHEN asked_peer IS NULL THEN asked_agent ELSE asked_agent || '@' || asked_gateway END AS id
+      FROM runs WHERE status = 'working'
+      AND conversation_id IN (SELECT id FROM conversations WHERE acting_user = ?)`).all(actingUser) as { id: string }[];
+    return new Set(rows.map((row) => row.id));
   }
   groupRuns(turnKey: string) { return this.runs("WHERE turn_key = ? ORDER BY started_at, rowid", turnKey); }
 

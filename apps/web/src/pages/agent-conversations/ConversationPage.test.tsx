@@ -350,6 +350,25 @@ describe("approval card", () => {
       .toContain("/api/agent-conversations/c1/runs/pom1"));
   });
 
+  it("adds new steps of a run on a linked gateway while its detail is open", async () => {
+    const base = detail();
+    const remote = { ...base.runs[0]!, agentId: "pom@studio", gateway: "studio", status: "working" as const, waitingFor: undefined };
+    conversation = detail({ runs: [remote] });
+    const step = (id: string, command: string) => ({ role: "assistant" as const, id, text: "", timestamp: NOW, toolCallCount: 1,
+      reasoning: [], toolCalls: [{ id, name: "bash", status: "done" as const, isError: false, arguments: { command } }] });
+    const items = [step("s1", "echo one")];
+    const serve = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/api/agent-conversations/c1/runs/pom1")
+      ? Response.json({ ...remote, hopLimit: 3, steps: { items: [...items], live: null }, children: [], path: [{ agentId: "pom", name: "Pom" }] })
+      : serve(input, init));
+    mount("/agent-conversations/c1?run=pom1");
+    await loaded();
+    const view = () => container.querySelector<HTMLElement>("section.agent-run")!;
+    await waitFor(() => expect(view()?.textContent).toContain("echo one"));
+    items.push(step("s2", "echo two"));
+    await waitFor(() => expect(view().textContent).toContain("echo two"), { timeout: 5_000 });
+  }, 10_000);
+
   it("names the linked gateway, and shows that it is offline with a note in the run", async () => {
     const base = detail();
     const since = new Date(2026, 11, 17, 16, 40).getTime();

@@ -42,7 +42,7 @@ it("shows the steps of a linked run and of the run below it, live, offline and e
   const gateways = await start();
   const { hub, desktop, transport } = gateways;
   const answer = latch<string>();
-  hub.script(askBelow, () => answer.promise, "Twelve crates.");
+  hub.script(askBelow, { tool: "bash", args: { command: "echo crate" } }, () => answer.promise, "Twelve crates.");
   await desktop.script(askPom, "I asked Iris.", "Iris is done.");
   await send(gateways, "Ask Iris.");
   await until(async () => expect(await runs(gateways)).toHaveLength(1));
@@ -55,6 +55,7 @@ it("shows the steps of a linked run and of the run below it, live, offline and e
     expect(calls(body).map((call) => call.id)).toContain(below!.toolCallId);
     expect(body).not.toHaveProperty("stepsMissing");
   });
+  await until(async () => expect(calls(await detail(gateways, below!)).map((call) => call.name)).toEqual(["bash"]));
   // Alice is a superadmin on ridge, so she has the Full view there.
   expect(await detail(gateways, pom!)).not.toHaveProperty("fullView");
 
@@ -146,10 +147,18 @@ it("keeps the last steps through a late, failed or large answer, and does not de
   const fitted = await detail(gateways, pom!);
   expect(calls(fitted)).toEqual([{ id: "big", name: "read" }]);
 
-  read.mockReturnValue(new Promise(() => {}));
+  const reading = latch();
+  read.mockImplementation(() => { reading.resolve(); return new Promise(() => {}); });
+  const order: string[] = [];
   const before = Date.now();
-  expect(calls(await detail(gateways, pom!))).toEqual([{ id: "big", name: "read" }]);
-  expect(Date.now() - before).toBeLessThan(5_000);
+  const slow = detail(gateways, pom!).then((body) => { order.push("detail"); return body; });
+  await reading.promise;
+  await runs(gateways);
+  order.push("list");
+  expect(calls(await slow)).toEqual([{ id: "big", name: "read" }]);
+  expect(Date.now() - before).toBeGreaterThanOrEqual(1_900);
+  expect(Date.now() - before).toBeLessThan(3_500);
+  expect(order).toEqual(["list", "detail"]);
   expect((await desktop.request(`/api/agent-conversations/${pom!.conversationId}/runs/${pom!.id}/stop`, { method: "POST" })).status).toBe(200);
   await aborted.promise;
 }, 90_000);
@@ -210,37 +219,83 @@ it("never gets the steps of a run on the laptop that opened the link", async () 
   });
   expect(await (await hub.request("alice", `/api/agent-conversations/${lode!.conversationId}/runs/${lode!.id}`)).json())
     .toMatchObject({ stepsMissing: true, reply: "Nine loaves.", steps: { items: [], live: null } });
+  // The call in the steps of Pom names the run of Lode, so the laptop can open it.
+  const [pom] = await runs(gateways);
+  await until(async () => {
+    const body = await detail(gateways, pom!);
+    expect(body.children).toHaveLength(1);
+    expect(calls(body).map((call) => call.id)).toContain(body.children![0]!.toolCallId);
+  });
   socket.terminate();
 }, 90_000);
 
-it("keeps the offline start and one copy of the steps when the linked gateway restarts during a drop", async () => {
+it("adds the steps of the drop once, after a restart of each gateway", async () => {
   vi.stubEnv("MAGE_LINKED_OFFLINE_MIN_MS", "1");
   const gateways = await start();
   const { hub, desktop, transport } = gateways;
-  // The request aborts when the gateway stops, and the run resumes after the restart.
-  hub.script(askBelow, (_model: string, signal?: AbortSignal) => new Promise<string>((_resolve, reject) => {
-    signal?.addEventListener("abort", () => reject(new Error("aborted")));
-  }));
+  const dropped = latch();
+  const echo = (word: string) => ({ tool: "bash", args: { command: `echo ${word}` } });
+  const commands = async () => calls(await detail(gateways, pom!)).map((call) => (call.arguments as { command: string }).command);
+  // The last request aborts when the gateway stops, and the run resumes after the restart.
+  hub.script(echo("one"), async () => { await dropped.promise; return echo("two"); },
+    (_model: string, signal?: AbortSignal) => new Promise<string>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    }));
   await desktop.script(askPom, "I asked Iris.", "Iris is done.");
   await send(gateways, "Ask Iris.");
   await until(async () => expect(await runs(gateways)).toHaveLength(1));
   const [pom] = await runs(gateways);
-  await until(async () => expect(calls(await detail(gateways, pom!))).toHaveLength(1));
-  const [call] = calls(await detail(gateways, pom!));
+  await until(async () => expect(await commands()).toEqual(["echo one"]));
 
   transport.setOnline(false);
   await until(async () => expect((await runs(gateways))[0]).toHaveProperty("offlineSince"));
   const { offlineSince } = await detail(gateways, pom!);
+  // Iris makes a second call while the laptop cannot see it.
+  dropped.resolve();
+  await until(() => expect(hub.callCount()).toBe(3));
+  expect(await commands()).toEqual(["echo one"]);
   await hub.restart();
-  hub.script("Nine kilos.", "Twelve crates.", "Twelve crates.");
+  hub.script("Twelve crates.", "Twelve crates.", "Twelve crates.");
   transport.setTarget(new URL((await hub.request("alice", "/health")).url));
   expect((await detail(gateways, pom!)).offlineSince).toBe(offlineSince);
   transport.setOnline(true);
   await until(async () => expect((await runs(gateways))[0]).toMatchObject({ status: "done" }));
-  await until(async () => expect((await detail(gateways, pom!)).steps.live).toBeNull());
-  const ended = await detail(gateways, pom!);
-  expect(calls(ended).map((item) => item.id)).toEqual([call!.id]);
-  expect(ended.offline).toEqual([{ startedAt: offlineSince, endedAt: expect.any(Number) }]);
+  await until(async () => expect(await commands()).toEqual(["echo one", "echo two"]));
+  expect((await detail(gateways, pom!)).offline).toEqual([{ startedAt: offlineSince, endedAt: expect.any(Number) }]);
+
+  // Offline, so only the steps that the laptop kept can answer.
+  transport.setOnline(false);
+  await desktop.stop();
+  await desktop.start();
+  expect(await commands()).toEqual(["echo one", "echo two"]);
+}, 90_000);
+
+it("serves steps to the account of the link only for runs that the link asked for", async () => {
+  const gateways = await start("bob");
+  const { hub, desktop } = gateways;
+  hub.script(askBelow, "Nine kilos.", "Twelve crates.");
+  await desktop.script(askPom, "I asked Iris.", "Iris is done.");
+  await send(gateways, "Ask Iris.");
+  await until(async () => expect((await runs(gateways))[0]).toMatchObject({ status: "done" }));
+  const [pom] = await runs(gateways);
+  // A run that the same account starts in the web page of ridge.
+  const hubRuns = async () => (await (await hub.request("bob", "/api/agents/iris/agent-runs")).json() as { items: AgentRun[] }).items;
+  hub.script(askBelow, "Two sacks.", "Done.");
+  expect((await hub.request("bob", "/api/agents/iris/messages", json("POST", { message: "Weigh.", clientSendId: randomUUID() }))).status).toBeLessThan(300);
+  await until(async () => expect((await hubRuns()).filter((run) => run.id !== pom!.id && run.callerAgentId === "iris"
+    && run.status === "done").length).toBeGreaterThanOrEqual(2));
+  const web = (await hubRuns()).find((run) => run.task === "Weigh." && run.conversationId !== pom!.conversationId)!;
+
+  // A gateway holds one link for each account, so a second device takes the place of the laptop.
+  await desktop.stop();
+  const { origin, key } = await deviceKey(hub, "bob");
+  const second = await roomDevice(origin, "scout", key);
+  try {
+    expect(await second.request({ op: "ask_steps", runId: pom!.id })).toMatchObject({ value: { steps: expect.any(Object) } });
+    expect(await second.request({ op: "ask_steps", runId: web.id })).toMatchObject({ value: { refused: true } });
+  } finally {
+    second.close();
+  }
 }, 90_000);
 
 it.each(["the linked run", "the run below the linked run"])("stops %s while offline and keeps its steps", async (which) => {

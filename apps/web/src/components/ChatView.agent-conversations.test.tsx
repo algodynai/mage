@@ -503,6 +503,51 @@ describe("Agent Conversations of a run on a linked gateway", () => {
     expect(urls().filter((url) => url.includes("/agent-runs/n2"))).toEqual([]);
   });
 
+  it("adds new steps while the run is open, and opens the run below from its Asking box", async () => {
+    runs = [remote()];
+    const child = lode();
+    const asks = round(tool("ask-lode", "ask_agent", { action: "start", agent: "lode", message: "Read the changelog", mode: "async" }));
+    details = { n2: detail(runs[0]!, { children: [child] }), n3: detail(child, { reply: "Read it." }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => expect(view().textContent).toContain("ls"));
+    expect(view().textContent).not.toContain("Asking Lode");
+    details.n2 = detail(runs[0]!, { children: [child], steps: { items: [round(tool("t1", "bash", { command: "ls" })), { ...asks, id: "r2" }], live: null } });
+    await waitFor(() => expect(row("n3")).toBeTruthy(), { timeout: 5_000 });
+    expect(view().textContent).toContain("Asking Lode");
+    fireEvent.click(row("n3"));
+    const below = await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    await waitFor(() => getByText(below, "Read it."));
+  }, 10_000);
+
+  it("shows the offline state in the panel row, and the note for an agent that an agent of the same gateway asked", async () => {
+    const since = new Date().setHours(0, 1, 0, 0);
+    runs = [remote({ offlineSince: since })];
+    const child = remote({ id: "n3", parentRunId: "n2", agentId: "gordon@ridge", name: "Gordon", callerAgentId: "iris@ridge",
+      callerName: "Iris", toolCallId: "ask-gordon", offlineSince: since });
+    details = { n2: detail(runs[0]!, { stepsMissing: true, children: [child] }), n3: detail(child) };
+    mount();
+    await openList();
+    await waitFor(() => expect(row("n2").textContent).toContain("ridge is offline"));
+    getByRole(row("n2"), "img", { name: "Offline" });
+    await openRow("n2", "Iris");
+    await waitFor(() => expect(row("n3")).toBeTruthy());
+    fireEvent.click(row("n3"));
+    const view = await waitFor(() => getByRole(container, "region", { name: "Gordon’s run" }));
+    await waitFor(() => expect(view.querySelector(".agent-run-offline")!.textContent)
+      .toBe("ridge went offline at 12:01 AM. Gordon may still be working there. The rest shows when it’s back."));
+  });
+
+  it("names the date when the gateway went offline before yesterday", async () => {
+    runs = [remote({ offlineSince: new Date(2020, 11, 24, 16, 40).getTime() })];
+    details = { n2: detail(runs[0]!) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => expect(view().querySelector(".agent-run-offline")!.textContent).toContain("ridge went offline on Dec 24 at 4:40 PM."));
+  });
+
   it("keeps the agent routes in the chat of a linked agent", async () => {
     chatAgent = "pom@ridge";
     runs = [remote({ agentId: "iris@ridge", callerAgentId: "pom@ridge", status: "done", endedAt: Date.now() })];

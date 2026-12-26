@@ -226,15 +226,18 @@ describe("Agent Conversations run", () => {
     expect(queryByRole(view(), "button", { name: "Stop" })).toBeNull();
   });
 
-  it("names the user by first name and initials, and times the work as the run status does", async () => {
+  it("names the user by first name and initials, and times the work as the mockup does", async () => {
     const found = run({ startedAt: Date.now() - 500_000, endedAt: Date.now() });
     runs = [found];
     const timed = { ...tool("t1", "bash", { command: "ls" }), startedAt: found.startedAt, endedAt: found.startedAt + 500_000 };
-    details = { n2: detail(found, { user: { name: "Thinh Duong" }, reply: "Done.", steps: { items: [round(timed)], live: null } }) };
+    const short = { ...tool("t2", "bash", { command: "pwd" }), startedAt: found.startedAt, endedAt: found.startedAt + 4_000 };
+    const instant = { ...tool("t3", "bash", { command: "id" }), startedAt: found.startedAt, endedAt: found.startedAt + 1_200 };
+    details = { n2: detail(found, { user: { name: "Thinh Duong" }, reply: "Done.", steps: { items: [round(instant), round(short), round(timed)], live: null } }) };
     mount();
     await openList();
     const view = await openRow("n2", "Pom");
-    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Worked for 8:20 · 1 tool call"));
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Worked for 8:20 · 3 tool calls"));
+    await waitFor(() => expect([...view().querySelectorAll(".yp-activity__history time")].map((time) => time.textContent)).toEqual(["1.2s", "4s", "8m 20s"]));
     expect(view().querySelector('[aria-label="Path"] li')?.textContent).toBe("TDThinh");
     getByText(view(), "Runs with Thinh’s access", { exact: false });
   });

@@ -31,7 +31,7 @@ export function TraceView(props: {
   openWhileWorking?: boolean;
   agentRuns?: AgentRunMaps;
   waitingFor?: readonly string[];
-  formatDuration?: (ms: number) => string;
+  runTimes?: boolean;
 }) {
   function disclosureFor(group: number) {
     const saved = props.disclosures.get(group);
@@ -71,7 +71,7 @@ export function TraceView(props: {
             failedWithoutReply={props.failed && index === lastGroup() && lastActivityFailed(props.parts)}
             liveGlyph={RunNova} defaultOpen={props.openAtFirst || (props.openWhileWorking && running())} mode={props.mode}
             pendingLabel={running() ? props.pendingLabel : undefined} disclosures={disclosure}
-            agentRuns={props.agentRuns} answerCalls={calls()} formatDuration={props.formatDuration}
+            agentRuns={props.agentRuns} answerCalls={calls()} runTimes={props.runTimes}
             waitingFor={index === lastGroup() ? props.waitingFor : undefined} />
         }</Show>
       }</Show>

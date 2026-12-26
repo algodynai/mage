@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import type { AgentRun, AgentRunDetail as Detail } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { RoomPersonAvatar } from "../rooms/RoomAgentAvatar";
@@ -142,7 +141,7 @@ export function AgentRunDetail(props: {
             failed={detail().status === "failed"} timestamp={detail().startedAt} pendingLabel={detail().steps.live?.activity}
             disclosures={props.disclosures} mode={props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst
             agentRuns={agentRuns} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
-            formatDuration={formatElapsedTimer} />
+            runTimes />
           <Show when={detail().status === "done" && !parts().some((part) => part.type === "tool")}>
             <p class="agent-conversations-note">Replied without using a tool.</p>
           </Show>

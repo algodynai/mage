@@ -1600,6 +1600,11 @@ export type ChannelMessageInput = Omit<DmChannelInput, "owner"> & {
   message: ChannelMessage;
   mentioned: boolean;
   externallyShared?: boolean;
+  /**
+   * The Mage account paired with `actor`, resolved by the transport. Used only to authorize input to
+   * CLI runtime agents: the turn still runs as the shared place.
+   */
+  pairedUserId?: string;
 };
 
 export type ChannelInput = DmChannelInput | ChannelMessageInput;

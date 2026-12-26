@@ -60,14 +60,20 @@ as Claude Pro or Max may not allow shared use. Each acceptance is recorded in
 `cli-runtimes.json` (`level`, `userId`, `at`). A level set in `mage.json` counts as accepted.
 Lowering the level or turning it off saves at once.
 
-At or above the level, an account sees the Device tabs in the model picker (it still needs agent
-edit rights under `agentManagement`) and can chat with CLI runtime agents. Below it, the account
-sees neither, and its turns on those agents are refused on the server. In rooms, the user whose
-message mentions the agent is checked. A channel or DM author with no Mage account gets no CLI
-turn. With the setting Off, agents stay listed and new input is refused with the single-user-only
-message. Nothing in `agent.yaml` changes. Team jobs and webhooks are not gated by level.
-`GET /api/runtimes/status` and the Server CLIs page (`/settings/admin/server-clis`, also for a linked gateway through the relay) are for superadmins only, and only while the
-setting is on.
+At or above the level, an account sees the Device tabs in the model picker (it still needs
+agent edit rights under `agentManagement`) and can chat with CLI runtime agents. Below it,
+the account sees neither, and its turns on those agents are refused on the server. In rooms,
+the user whose message mentions the agent is checked. In Mattermost channels, group DMs and
+room-bound channels, the author gets a CLI turn only with a paired Mage account (`!pair`)
+that is at or above the level and has access to the agent. The turn still runs as the shared
+channel, not as that account. The gateway ignores other authors without a reply. The history
+sent with an eligible post can include posts from authors who cannot run the agent. Unpaired
+DM authors and Slack or Discord channel authors get no CLI turn. With the setting Off,
+agents stay listed and new input is refused with the single-user-only message. Nothing in
+`agent.yaml` changes. Team jobs and webhooks are not gated by level. `GET
+/api/runtimes/status` and the Server CLIs page (`/settings/admin/server-clis`, also for a
+linked gateway through the relay) are for superadmins only, and only while the setting is
+on.
 
 A headless gateway behind a loopback reverse proxy should set
 `agentManagement: false` to opt out of the loopback default. Management is

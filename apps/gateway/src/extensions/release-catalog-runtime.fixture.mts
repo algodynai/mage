@@ -844,6 +844,8 @@ switch (mode) {
     assert.deepEqual(await fs.readdir(path.join(root, ".staging")), []);
     assert.deepEqual(await snapshot(target), firstFiles);
     assert.equal(await answer(), "1.0.0");
+    // The short limit is only for the stalled check. A loaded machine needs more for a healthy one.
+    delete process.env.MAGE_EXTENSION_CHECK_TIMEOUT_MS;
     fixture = next;
     await refresh();
     await install();

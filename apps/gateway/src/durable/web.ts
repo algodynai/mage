@@ -1,4 +1,4 @@
-import { cliRuntimeNeedsAccount } from "../agent-management/cli-runtimes.js";
+import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -28,6 +28,23 @@ import type { RoomEvent, RoomStore } from "../rooms/store.js";
 import { PeerOfflineError, RoomPeerHub } from "../rooms/peer-hub.js";
 import { LinkedRooms } from "../rooms/linked-rooms.js";
 import { ReceiptLedger } from "./receipt-ledger.js";
+
+/**
+ * Whether the author of a shared-place or room-channel post may start a turn. Only CLI runtime agents
+ * on a multi-user gateway need an account.
+ */
+async function sharedAuthorAdmitted(agent: AgentConfig | undefined, pairedUserId?: string): Promise<boolean> {
+  const config = loadConfig();
+  if (config.extensions?.multiUser?.enabled !== true || !agent || !isCliRuntimeAgent(agent)) return true;
+  if (!pairedUserId) return false;
+  try {
+    await requireActorExecution(agent.id, config, pairedUserId);
+    await assertCliRuntimeRun(agent, { actorKind: "user", actorUserId: pairedUserId }, config);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export class DurableWeb {
   readonly roomPeers = new RoomPeerHub();
@@ -205,22 +222,22 @@ export class DurableWeb {
     if (pinned !== undefined && pinned !== (durable ? "durable" : "legacy")) return { status: "admitted", duplicate: true };
   }
 
-  private async submitSharedChannel(input: ChannelMessageInput & { kind: NonNullable<ChannelMessageInput["kind"]> }, channels: GatewayExtensionContext): Promise<ChannelAdmission> {
+  private async submitSharedChannel({ pairedUserId, ...input }: ChannelMessageInput & { kind: NonNullable<ChannelMessageInput["kind"]> }, channels: GatewayExtensionContext): Promise<ChannelAdmission> {
     const { agentId, kind, actor, route, message } = input;
     const agent = getAgent(agentId);
     const eligible = () => !this.closing && sharedPlaceEligible(agentId, kind, route.ingress, this.rooms);
     if (!durableAgentEligible(agent) || !eligible()) return { status: "not_durable" };
-    if (cliRuntimeNeedsAccount(agent)) return { status: "ignored" };
     if (input.externallyShared || input.surface !== route.ingress.surface ||
         (kind !== "dm" && !input.mentioned) || !message?.id || !Number.isFinite(message.timestamp) ||
         (!input.text.trim() && !input.attachments?.length && !input.attachmentPreview)) return { status: "ignored" };
+    if (!await sharedAuthorAdmitted(agent, pairedUserId)) return { status: "ignored" };
     return (await this.host(agent)).submitSharedChannel(input,
       async () => eligible() && await mayUseSharedPlace(agentId, kind, actor, route, channels, this.rooms) && eligible(),
       (notBefore, after) => readChannelHistory(channels, input, notBefore, after),
     );
   }
 
-  private async submitRoomChannel(input: ChannelMessageInput): Promise<ChannelAdmission> {
+  private async submitRoomChannel({ pairedUserId, ...input }: ChannelMessageInput): Promise<ChannelAdmission> {
     const { agentId, actor, route, message, surface } = input;
     const { ingress } = route;
     const { rooms, channels } = this;
@@ -229,9 +246,10 @@ export class DurableWeb {
     if (rooms.isArchived(binding.roomId)) return { status: "ignored" };
     const membership = rooms.localMembership(binding.roomId, agentId);
     if (this.closing || !input.mentioned || input.externallyShared || !membership ||
-        !durableAgentEligible(getAgent(agentId)) || cliRuntimeNeedsAccount(getAgent(agentId)) || surface !== ingress.surface || !matchesChannel(actor, route) ||
+        !durableAgentEligible(getAgent(agentId)) || surface !== ingress.surface || !matchesChannel(actor, route) ||
         !message?.id || !Number.isFinite(message.timestamp) || message.timestamp < binding.createdAt ||
         !input.text.trim()) return { status: "ignored" };
+    if (!await sharedAuthorAdmitted(getAgent(agentId), pairedUserId)) return { status: "ignored" };
     const prefix = surface === "mattermost" ? "mm" : surface;
     const workspace = channelWorkspace(ingress);
     const key = surface === "mattermost" ? `${prefix}:${workspace}` : `${prefix}:${workspace}:${ingress.channel}`;

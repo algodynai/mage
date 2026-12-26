@@ -24,6 +24,11 @@ function failedRun(conversation: AgentConversation): AgentRun | undefined {
 export const conversationHref = (conversationId: string, runId?: string) =>
   `/agent-conversations/${encodeURIComponent(conversationId)}${runId ? `?run=${encodeURIComponent(runId)}` : ""}`;
 
+/** "Thinh in # Launch review · Picker colors", for a conversation that a member started in a room. */
+export function roomOriginText({ user, room }: AgentConversation["origin"]) {
+  return `${user?.name.trim().split(/\s+/)[0] || "Someone"} in # ${room!.name}${room!.thread ? ` · ${room!.thread}` : ""}`;
+}
+
 export type TreeRow = {
   run: AgentRun;
   depth: number;

@@ -226,6 +226,7 @@ While a job runs, its run page has **Stop** in place of **Run now**. Stop ends t
 - A request that needs your OK shows its card in the detail of the run that asks.
 - A conversation that a job or a webhook started names the schedule or webhook in place of a person, with a link to its run page. **Stop conversation** also ends that job or webhook run.
 - A conversation that started on a linked gateway has no **Stop conversation**.
+- A room conversation opens for each person who can open the room, and names the member and the room, for example "Thinh in # Launch review". Only that member and the room owner have **Stop conversation**.
 
 In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
 

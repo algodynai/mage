@@ -1093,7 +1093,7 @@ export class AgentRunsService {
 
   /** A room conversation, created once for its key. */
   roomConversation(input: { key: string; actingUser: string; firstAgentId: string; roomId: string; threadId?: string;
-    request: string; userName: string; userSurface?: string }): AgentConversationRecord {
+    request: string; requestId: string; userName: string; userSurface?: string }): AgentConversationRecord {
     const { key, ...conversation } = input;
     return this.store.conversationByTurnKey(key) ?? this.store.createConversation({
       ...conversation, id: randomUUID(), originAgentId: input.firstAgentId, originConversation: input.threadId === undefined ? "main" : "thread:" + input.threadId,
@@ -2112,7 +2112,8 @@ export class AgentRunsService {
   /** One conversation for its own page. Undefined: the viewer may not see it. `endedAt` is absent while it is live. */
   async conversationView(viewerOwner: string, id: string): Promise<AgentConversationView | undefined> {
     const stored = this.store.getConversation(id);
-    if (!stored || !(await this.ownersOf(viewerOwner)).includes(stored.actingUser)) return;
+    // A room conversation follows the access to its room: `roomConversationView`.
+    if (!stored || stored.roomId !== undefined || !(await this.ownersOf(viewerOwner)).includes(stored.actingUser)) return;
     const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
     if (!this.visibleRuns(id, visible).length) return;
     // The runs are read after the chat, so that a run that started meanwhile is not missing.
@@ -2124,6 +2125,14 @@ export class AgentRunsService {
       conversation: this.titled(id, runs), runs, first,
       ...(live ? {} : { endedAt: Math.max(first.endedAt ?? 0, ...runs.map((run) => run.endedAt ?? run.startedAt)) }),
     };
+  }
+
+  /** A room conversation for its own page. `rooms` are the rooms that the viewer can open now. */
+  roomConversationView(id: string, rooms: string[]): ConversationEntry | undefined {
+    const stored = this.store.getConversation(id);
+    if (stored?.roomId === undefined || !rooms.includes(stored.roomId)) return;
+    const entry = this.conversationEntry(id, new Set());
+    return entry.runs.length ? entry : undefined;
   }
 
   /**

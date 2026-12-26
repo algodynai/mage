@@ -10,7 +10,7 @@ import { ThreadWorking } from "../../components/chat/ThreadWorking";
 import { AgentRunStatus, agentRunStates } from "../../components/chat/agent-run-status";
 import { agentRunClock, agentRunDay, daysAgo } from "../../components/chat/agent-run-time";
 import {
-  conversationAgents, conversationHref, conversationNote, conversationStatus, conversationTree, originStatus, type ConversationStatus,
+  conversationAgents, conversationHref, conversationNote, conversationStatus, conversationTree, originStatus, roomOriginText, type ConversationStatus,
 } from "./conversation-facts";
 
 const headingDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -101,8 +101,7 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
   const person = () => conversation().origin.room ? conversation().origin.user : { name: props.userName ?? "You", image: undefined };
   const who = () => {
     const origin = conversation().origin;
-    const room = origin.room;
-    if (room) return `${origin.user?.name.trim().split(/\s+/)[0] || "Someone"} in # ${room.name}${room.thread ? ` · ${room.thread}` : ""}`;
+    if (origin.room) return roomOriginText(origin);
     return `${props.userName?.trim().split(/\s+/)[0] || "You"} in ${origin.name}${origin.place ? ` · ${origin.place}` : ""}`;
   };
 

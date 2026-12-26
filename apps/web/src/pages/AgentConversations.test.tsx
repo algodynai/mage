@@ -647,16 +647,12 @@ describe("Room conversations", () => {
     expect(text(entry("Conversation c11"))).toContain("Someone in # Launch review·");
   });
 
-  it("opens a room run through the room routes, with Stop for who can stop", async () => {
+  it("links a room conversation and its runs to the conversation page", async () => {
     listResponse = () => ({ running: [inRoom("c9")], items: [] });
-    const fallback = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input) === "/api/rooms/launch/agent-runs/jony1"
-      ? Response.json({ ...roomRun, canStop: false, hopLimit: 3, steps: { items: [], live: null }, children: [] })
-      : fallback(input, init)));
     mount();
     await waitFor(() => title("Conversation c9"));
-    fireEvent.click(title("Conversation c9"));
-    await waitFor(() => getByText(container, "Everyone in this room can see this run."));
-    expect(queryByRole(container, "button", { name: "Stop" })).toBeNull();
+    expect(title("Conversation c9").getAttribute("href")).toBe("/agent-conversations/c9");
+    expect([...entry("Conversation c9").querySelectorAll("a")].map((link) => link.getAttribute("href")))
+      .toContain("/agent-conversations/c9?run=jony1");
   });
 });

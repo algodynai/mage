@@ -883,7 +883,7 @@ this computer has its local `id` and `avatar`, and no `gateway`. In
 | `GET /api/agent-conversations/:id/runs/:runId` | `AgentRunDetail` of one visible run, without the names of hidden agents. The page uses it for a run of a linked gateway. |
 | `POST /api/agent-conversations/:id/runs/:runId/stop` | Stops that run and the runs below it. |
 
-The three routes for one conversation give the same 404 body when Natural conversations is off, the ID is unknown, the conversation belongs to another user, or the viewer can see no run of it. `endedAt` of the page is absent while the page is live. `GET /api/agents/:id/agent-runs?conversation=…` also returns `conversations`: `{ id, startedAt, endedAt?, agents, working, runs }[]`, where `agents` and `runs` count the first agent.
+The three routes for one conversation give the same 404 body when Natural conversations is off, the ID is unknown, the conversation belongs to another user, or the viewer can see no run of it. A room conversation follows the access to its room in place of the user: without it, each route returns that 404. Its `origin.room` and `user` name the room and the member who started it, and `canStop` is true for that member and the room owner. `first` and its steps come from the room log. `POST .../stop` and `POST .../runs/:runId/stop` return 403 to other members, and stop as in the room. `endedAt` of the page is absent while the page is live. `GET /api/agents/:id/agent-runs?conversation=…` also returns `conversations`: `{ id, startedAt, endedAt?, agents, working, runs }[]`, where `agents` and `runs` count the first agent.
 
 ### Requests to ask a local agent
 

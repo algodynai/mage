@@ -21,6 +21,7 @@ import { Icon } from "../../components/ui/Icon";
 import { detailLevel } from "../../lib/detail-level";
 import { describeSchedule } from "../../lib/schedule-format";
 import { createConversationApprovals } from "./conversation-approvals";
+import { roomOriginText } from "./conversation-facts";
 import { conversationSummary, conversationWorking, defaultRunId, firstName, outlineRows } from "./conversation-outline";
 import { createConversationState } from "./conversation-state";
 import "../../components/chat/AgentConversations.css";
@@ -211,7 +212,8 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
 
   const [confirming, setConfirming] = createSignal(false);
   const [stopFailed, setStopFailed] = createSignal(false);
-  const canStop = () => props.state.live() && !data().origin.gateway && !impersonationStatus()?.active;
+  const canStop = () => props.state.live() && !data().origin.gateway && !impersonationStatus()?.active
+    && (!room() || !!data().canStop);
   const stop = async () => {
     setStopFailed(false);
     try {
@@ -228,6 +230,8 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     return working ? `${working} ${working === 1 ? "agent is" : "agents are"} working. ${rest}` : rest;
   };
 
+  /** A room conversation: `user` is the member who started it, who is not always the viewer. */
+  const room = () => data().origin.room;
   const userName = () => data().user?.name;
   const started = () => agentRunMoment(data().startedAt).replace(/^Yesterday/, "yesterday");
   const place = () => [data().origin.name, data().origin.place].filter(Boolean).join(" · ");
@@ -293,7 +297,8 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     const known = () => rows().has(current.run.id);
     return <AgentConversationRun state={stack} entry={current} mode={detailLevel()} canStop={!impersonationStatus()?.active}
       noBack takeFocus={props.phone} onClose={close}
-      read={!known() ? readNothing : current.run.id === "first" ? readFirst : readRun(current.run)}
+      // A room run is read and stopped through its room.
+      read={!known() ? readNothing : current.run.id === "first" ? readFirst : room() ? undefined : readRun(current.run)}
       stop={current.run.gateway ? () => stopAgentConversationRun(data().id, current.run.id) : undefined}
       card={<For each={approvals.of(current.run.id).map((item) => item.request.approvalId)}>{(approvalId) =>
         <Show when={approvals.of(current.run.id).find((item) => item.request.approvalId === approvalId)}>{(item) =>
@@ -311,19 +316,27 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
         <header class="conversation-head">
           <h1>{data().title}</h1>
           <p class="conversation-meta">
-            <Show when={source()} fallback={<>
+            <Show when={source()} fallback={<Show when={!room()} fallback={<>
+              <RoomPersonAvatar name={userName()!} image={data().origin.user?.image} size={18} />
+              <span>{roomOriginText(data().origin)}</span>
+            </>}>
               <RoomPersonAvatar name={userName() ?? "You"} size={18} />
               <span>{userName() ?? "You"}{surface() ? ` via ${surface()}` : ""}</span>
               <Show when={!data().origin.gateway}><span aria-hidden="true">·</span><span>{place()}</span></Show>
-            </>}>{(value) => <>
+            </Show>}>{(value) => <>
               <SourceAvatar source={value()} />
               <SourceLink agentId={data().origin.agentId} source={value()} text={sourceText()} />
             </>}</Show>
             <span aria-hidden="true">·</span><span>started {started()}</span>
           </p>
           <p class="conversation-access">
-            <Icon name="lock" size={13} aria-hidden="true" />
-            <span>Agents in this conversation only see agents {accessOwner()} can use.</span>
+            <Show when={room()} fallback={<>
+              <Icon name="lock" size={13} aria-hidden="true" />
+              <span>Agents in this conversation only see agents {accessOwner()} can use.</span>
+            </>}>
+              <Icon name="users" size={13} aria-hidden="true" />
+              <span>Everyone in this room can see this run.</span>
+            </Show>
           </p>
           <Show when={canStop()}>
             <Button size="sm" icon="square" class="conversation-stop" onClick={() => { setStopFailed(false); setConfirming(true); }}>
@@ -338,12 +351,12 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
           </>}</For>
         </p>
         <div class="conversation-request">
-          <Show when={source()} fallback={<RoomPersonAvatar name={userName() ?? "You"} size={32} />}>
+          <Show when={source()} fallback={<RoomPersonAvatar name={userName() ?? "You"} image={data().origin.user?.image} size={32} />}>
             {(value) => <SourceAvatar source={value()} />}
           </Show>
           <span class="conversation-who">
             <b>{source() ? asker() : userName() ?? "You"}</b>
-            <em>{[...(source() ? [sourceText()] : [surface(), ...(data().origin.gateway ? [] : [place()])]), agentRunClock(data().startedAt)].filter(Boolean).join(" · ")}</em>
+            <em>{[...(source() ? [sourceText()] : room() ? [`# ${room()!.name}`, room()!.thread] : [surface(), ...(data().origin.gateway ? [] : [place()])]), agentRunClock(data().startedAt)].filter(Boolean).join(" · ")}</em>
           </span>
           <p>{data().request || data().title}</p>
         </div>

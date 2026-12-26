@@ -3050,6 +3050,8 @@ export type AgentConversationDetail = Omit<AgentConversation, "runs"> & {
   first: AgentConversationRow;
   /** Visible runs, oldest first. */
   runs: AgentConversationRow[];
+  /** A room conversation: the viewer may stop it. */
+  canStop?: boolean;
 };
 
 export type StopAgentConversationResponse = { status: "stopped" | "already_finished" };

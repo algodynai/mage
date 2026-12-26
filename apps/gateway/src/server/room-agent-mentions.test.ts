@@ -727,3 +727,59 @@ it("shows the steps of a turn that ended without a message in the run detail, an
     await gateway.close();
   }
 }, 40_000);
+
+it("serves the page of a room conversation by room access, and lets only its starter and the room owner stop it", async () => {
+  const gateway = await startGateway({ multiUser: true, enableDurableMode: true });
+  const release = latch();
+  try {
+    const { path, id } = await room(gateway, "alice", ["pom", "jony"]);
+    for (const user of ["bob", "carol"] as const) await post(gateway, "alice", path + "/members", { userId: gateway.accountId(user), mode: "read" });
+    for (const user of ["alice", "bob", "carol"] as const) await gateway.setDurableMode(user, true);
+    const held = async (signal?: AbortSignal) => {
+      await Promise.race([release.promise, new Promise((resolve) => signal?.addEventListener("abort", resolve))]);
+      return "Late.";
+    };
+    play(gateway, { pom: ["@jony check the picker."], jony: [held] });
+    await say(gateway, "bob", path, "@pom check the launch.");
+    let conversationId = "";
+    let runId = "";
+    await vi.waitFor(async () => {
+      const [run] = await agentRuns(gateway, "carol", path);
+      expect(run).toMatchObject({ status: "working" });
+      ({ conversationId, id: runId } = run!);
+    }, { timeout: 15_000 });
+    const url = "/api/agent-conversations/" + conversationId;
+    const get = async <T>(user: User, at = "") => await (await gateway.request(user, url + at)).json() as T;
+    const stop = (user: User, at = "") => gateway.request(user, url + at + "/stop", { method: "POST" });
+
+    await vi.waitFor(async () => expect(await get("carol")).toMatchObject({
+      origin: { room: { id, name: "Launch review" }, user: { name: "bob" }, conversation: "main" },
+      user: { name: "bob" }, canStop: false,
+      first: { agentId: "pom", status: "waiting", task: "Check the launch.", waitingFor: [{ agentId: "jony" }] },
+      runs: [{ id: runId, agentId: "jony" }],
+    }), { timeout: 15_000 });
+    expect(await get("bob")).toMatchObject({ canStop: true });
+    expect(await get("alice")).toMatchObject({ canStop: true });
+    const first = await get<AgentRunDetail>("carol", "/first");
+    expect(first).toMatchObject({ agentId: "pom", children: [{ id: runId }] });
+    expect(first.steps.items).toMatchObject([{ text: "@jony check the picker." }]);
+    expect(await get("carol", "/runs/" + runId)).toMatchObject({ id: runId, canStop: false });
+    expect((await stop("carol")).status).toBe(403);
+    expect((await stop("carol", "/runs/" + runId)).status).toBe(403);
+
+    // The member who started it loses the room, and with it the page.
+    expect((await gateway.request("alice", `${path}/members/${gateway.accountId("bob")}`, { method: "DELETE" })).ok).toBe(true);
+    for (const at of ["", "/first", "/runs/" + runId]) expect((await gateway.request("bob", url + at)).status).toBe(404);
+    expect((await stop("bob")).status).toBe(404);
+    expect((await stop("bob", "/runs/" + runId)).status).toBe(404);
+
+    expect(await (await stop("alice")).json()).toEqual({ status: "stopped" });
+    await vi.waitFor(async () => expect(await get("carol")).toMatchObject({
+      endedAt: expect.any(Number), first: { status: "stopped" }, runs: [{ status: "stopped" }],
+    }), { timeout: 15_000 });
+    expect(await (await stop("alice")).json()).toEqual({ status: "already_finished" });
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);

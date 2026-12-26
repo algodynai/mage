@@ -8,7 +8,7 @@ import { roomMentionId, roomMentionTokens, agentRoomMentionTokens, type AgentRun
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
-import type { AgentRunRecord, AgentRunsService, AgentRunStatus } from "../durable/agent-runs.js";
+import type { AgentRunRecord, AgentRunsService } from "../durable/agent-runs.js";
 import { hopLimitOf } from "../durable/hop-limit.js";
 import { logError } from "../logging.js";
 import { GROUP_DONE, GROUP_RESUMING, roomRunRowId, type MentionGroup, type MentionRow, type RoomResume, type RoomStop, type RunStarter } from "./mention-log.js";
@@ -214,7 +214,7 @@ export class RoomMentions {
       const request = this.shownText(roomId, anchor.text, false).text;
       const conversation = parent ? this.runs.conversationById(parent.conversationId)! : this.runs.roomConversation({
         key: JSON.stringify(["room", roomId, threadId ?? null, anchor.id, author]), actingUser: starter.id, firstAgentId: author,
-        roomId, threadId, request, userName: starter.name, userSurface: starter.surface,
+        roomId, threadId, request, requestId: anchor.id, userName: starter.name, userSurface: starter.surface,
       });
       const inserted = this.runs.insertRoomRun({
         id, conversationId: conversation.id, parentRunId: parent?.id ?? null, callerAgentId: author, askedAgentId: agentId,
@@ -246,24 +246,38 @@ export class RoomMentions {
       return;
     }
     const roomRole = mention.anchor ? "run" as const : undefined;
-    let status: AgentRunStatus = "working";
-    const current = this.rooms.currentRun(roomId, run.askedAgentId, threadId);
-    if (mention.outcome?.startsWith("stopped by ")) {
-      this.runs.settleRoomRun(run.id, { roomRole, status: "stopped", stoppedByLabel: mention.outcome.slice("stopped by ".length) });
-    } else if (mention.outcome?.startsWith("failed: ")) {
-      this.runs.settleRoomRun(run.id, { roomRole, status: "failed", error: mention.outcome.slice("failed: ".length) });
-    } else if (mention.state === "replied") {
-      const reply = mention.replyId ? log.message(roomId, threadId, mention.replyId)?.text : undefined;
-      this.runs.settleRoomRun(run.id, { roomRole: "run", status: "done", reply });
-    } else if (mention.state === "ended") {
-      // A mention that ends before a turn took it in makes no run.
-      this.runs.settleRoomRun(run.id, mention.anchor ? { roomRole, status: "stopped" } : { roomRole: "joined", status: "stopped" });
-    } else if (mention.outcome === "offline") {
-      this.runs.settleRoomRun(run.id, { roomRole, status: "failed", error: `${gatewayOf(run.askedAgentId)} is offline` });
-    } else {
-      if (current?.messageId !== mention.messageId && log.openGroupsOf(roomId, threadId, run.askedAgentId).length) status = "waiting";
-      this.runs.settleRoomRun(run.id, { roomRole, status });
+    const state = this.runState(mention, roomId, threadId);
+    const ownOutcome = mention.outcome?.startsWith("stopped by ") || mention.outcome?.startsWith("failed: ");
+    // A mention that ends before a turn took it in makes no run.
+    const settledRole = ownOutcome ? roomRole : mention.state === "replied" ? "run"
+      : mention.state === "ended" && !mention.anchor ? "joined" : roomRole;
+    this.runs.settleRoomRun(run.id, { roomRole: settledRole, ...state });
+  }
+
+  /** The state of the run that the mention started, as the room log tells it. */
+  private runState(mention: MentionRow, roomId: string, threadId: string | undefined):
+    Pick<AgentRunRecord, "status" | "reply" | "error" | "stoppedByLabel"> {
+    const log = this.rooms.mentionLog;
+    const { agentId, outcome } = mention;
+    if (outcome?.startsWith("stopped by ")) return { status: "stopped", stoppedByLabel: outcome.slice("stopped by ".length) };
+    if (outcome?.startsWith("failed: ")) return { status: "failed", error: outcome.slice("failed: ".length) };
+    if (mention.state === "replied") {
+      return { status: "done", reply: mention.replyId ? log.message(roomId, threadId, mention.replyId)?.text : undefined };
     }
+    if (mention.state === "ended") return { status: "stopped" };
+    if (outcome === "offline") return { status: "failed", error: `${gatewayOf(agentId)} is offline` };
+    const current = this.rooms.currentRun(roomId, agentId, threadId);
+    const waiting = current?.messageId !== mention.messageId && log.openGroupsOf(roomId, threadId, agentId).length > 0;
+    return { status: waiting ? "waiting" : "working" };
+  }
+
+  /** The run that the message of a member started. No row stores it. */
+  firstRun(roomId: string, threadId: string | undefined, agentId: string, anchor: string) {
+    const mention = this.rooms.mentionLog.mention(threadId, roomId, anchor, agentId);
+    if (!mention) return;
+    const state = this.runState(mention, roomId, threadId);
+    const live = state.status === "working" || state.status === "waiting";
+    return { ...state, waitingFor: live ? this.waitingFor(roomId, threadId, agentId) : [] };
   }
 
   private offlineTooLong(roomId: string, agentId: string) {

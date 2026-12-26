@@ -5,7 +5,12 @@ import path from "node:path";
 import type { DeviceRoom } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { RoomPeerHub, type RoomFrame } from "../rooms/peer-hub.js";
+import { DeviceApprovals, getDeviceApprovals } from "../relay/device-approvals.js";
 import { linkedRoomPeerKey } from "../relay/device-link-client.js";
+import { createFileDeviceSettingsStore, deviceAgentKey, deviceChatKey } from "../relay/device-settings.js";
+import { getDeviceTurns } from "../relay/device-turns.js";
+import type { RemoteGateway } from "../relay/store.js";
+import { RelayWsBridge } from "../relay/ws.js";
 import { AgentRunsService, type RemoteRun, type RemoteStart } from "./agent-runs.js";
 import { LinkedAgentRuns } from "./linked-agent-runs.js";
 
@@ -17,6 +22,13 @@ vi.mock("../config/index.js", async (original) => ({
 }));
 vi.mock("../durable-mode/resolve.js", () => ({
   durableModeFor: async (_user: unknown, agent: { id: string }) => agent.id !== "secret",
+}));
+
+vi.mock("../relay/state.js", () => ({
+  isRelayEnabled: () => true,
+  isTrustedRequest: (origin?: string) => origin === undefined,
+  getLinkedGateways: () => [{ name: "ridge", url: "http://127.0.0.1:1", token: "key" }],
+  resolveRemoteAgent: (agentId: string) => ({ agentId }),
 }));
 
 const cleanups: (() => unknown)[] = [];
@@ -50,7 +62,7 @@ const start = (runId: string): RemoteStart => ({
 
 it("lists no agents of a gateway that does not announce support, and sends it nothing", async () => {
   const { links, sent } = await fakePeer(() => [{ id: "iris", name: "Iris" }], true);
-  expect(await links.list()).toEqual([]);
+  expect(await links.list("local")).toEqual([]);
   expect(sent).toEqual([]);
 });
 
@@ -64,11 +76,11 @@ it("keeps a start with no answer open, and reports a refusal as data", async () 
   expect(await links.start("ridge#1", start("other"))).toEqual({ state: "refused" });
 });
 
-const ridge = { name: "ridge", url: "http://127.0.0.1:1", token: "key" };
+const ridge: RemoteGateway = { name: "ridge", url: "http://127.0.0.1:1", token: "key" };
 
 /** The service of one gateway. `peer` is the other end of its device link, which answers with `answer`. */
 async function linkedService(options: {
-  key?: string; userId?: string; answer?: (frame: RoomFrame) => unknown; linked?: boolean;
+  key?: string; userId?: string; answer?: (frame: RoomFrame) => unknown; linked?: boolean; approvals?: DeviceApprovals;
 } = {}) {
   const { key = linkedRoomPeerKey(ridge), userId = "local", answer = () => undefined, linked = true } = options;
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "mage-linked-runs-"));
@@ -83,32 +95,42 @@ async function linkedService(options: {
     agentTurnLive: async () => true,
   }) as never });
   const hub = new RoomPeerHub();
-  const links = new LinkedAgentRuns(hub, service, () => [ridge], () => [{ name: "ridge", connected: true }]);
-  const results = new Map<string, unknown>();
-  const connection = linked ? hub.connect({ key, name: "ridge", userId, agentRuns: true }, (text) => {
-    const { requestId, payload } = JSON.parse(text) as DeviceRoom;
-    if (payload.kind === "result") results.set(requestId!, payload.value);
-    if (payload.kind === "frame") void Promise.resolve(answer(payload.frame)).then((value) => {
-      if (value !== undefined) connection!.receive({ type: "room", requestId, payload: { kind: "result", value } });
+  const approvals = options.approvals ?? new DeviceApprovals();
+  const settings = createFileDeviceSettingsStore(path.join(home, "device-settings.json"));
+  /** The saved links of this gateway. A test replaces one to link again under the same name. */
+  const gateways = [ridge];
+  const links = new LinkedAgentRuns(hub, service, () => gateways, () => [{ name: "ridge", connected: true }],
+    { approvals, settings: () => settings });
+  const connect = (peerKey: string) => {
+    const results = new Map<string, unknown>();
+    const connection = hub.connect({ key: peerKey, name: "ridge", userId, agentRuns: true }, (text) => {
+      const { requestId, payload } = JSON.parse(text) as DeviceRoom;
+      if (payload.kind === "result") results.set(requestId!, payload.value);
+      if (payload.kind === "frame") void Promise.resolve(answer(payload.frame)).then((value) => {
+        if (value !== undefined) connection.receive({ type: "room", requestId, payload: { kind: "result", value } });
+      });
+      return true;
     });
-    return true;
-  }) : undefined;
+    const send = (frame: RoomFrame) => {
+      const requestId = randomUUID();
+      connection.receive({ type: "room", requestId, payload: { kind: "frame", frame } });
+      return requestId;
+    };
+    const request = async (frame: RoomFrame) => {
+      const requestId = send(frame);
+      await vi.waitFor(() => expect(results.has(requestId)).toBe(true), { timeout: 10_000 });
+      return results.get(requestId) as { runs?: RemoteRun[] };
+    };
+    return { send, request, close: () => connection.close() };
+  };
+  const peer = linked ? connect(key) : undefined;
   cleanups.push(() => fs.rm(home, { recursive: true, force: true }), () => service.close(), () => links.close());
-  const send = (frame: RoomFrame) => {
-    const requestId = randomUUID();
-    connection!.receive({ type: "room", requestId, payload: { kind: "frame", frame } });
-    return requestId;
-  };
-  const request = async (frame: RoomFrame) => {
-    const requestId = send(frame);
-    await vi.waitFor(() => expect(results.has(requestId)).toBe(true), { timeout: 10_000 });
-    return results.get(requestId) as { runs?: RemoteRun[] };
-  };
-  const ask = (args: Record<string, unknown>) => service.execute({
-    callerAgentId: "pilot", owner: "local", userName: "Alice", toolCallId: "call", args,
+  const ask = (args: Record<string, unknown>, owner = "local") => service.execute({
+    callerAgentId: "pilot", owner, userName: "Alice", toolCallId: "call", args,
     caller: { kind: "chat", sessionRef: "main", turnKey: "turn", requestText: "Count." },
   });
-  return { service, links, callers, send, request, ask };
+  return { service, links, callers, send: (frame: RoomFrame) => peer!.send(frame), request: (frame: RoomFrame) => peer!.request(frame),
+    ask, connect, approvals, settings, gateways };
 }
 
 const incoming = (message = "Count.") => ({ op: "ask_start", ...start(randomUUID()), message });
@@ -161,7 +183,7 @@ async function handedOff(answer: (frame: RoomFrame) => unknown) {
 
 it("lists every agent ID that the relay carries", async () => {
   const { links } = await handedOff(() => ({ ok: true }));
-  expect((await links.list()).map((agent) => agent.id)).toEqual(["pom@loc@ridge", "iris@ridge"]);
+  expect((await links.list("local")).map((agent) => agent.id)).toEqual(["pom@loc@ridge", "iris@ridge"]);
 });
 
 it("keeps a run open after a lost answer, applies a repeated status once, and delivers a stop", async () => {
@@ -247,4 +269,221 @@ it("reads a status with a lower run of an agent ID that the relay does not carry
   runs = [remoteTop(runId, { status: "done", reply: "Nine." }), lower];
   await links.sync(runId);
   expect(service.runById(runId)).toMatchObject({ status: "done", reply: "Nine." });
+});
+
+/** The ways around the card. Each one proves that no agent ran. The gateway under test opened the link. */
+const CHAT = "session:durable-main";
+
+/** A run that this computer asked on the link: its conversation is kept here, in the Main of the pilot. */
+async function keptHere(gate: { approvals?: DeviceApprovals } = {}) {
+  const gateway = await linkedService({ ...gate, answer: (frame) => frame.op === "ask_list" ? [{ id: "iris", name: "Iris" }]
+    : frame.op === "ask_start" ? { ok: true } : frame.op === "ask_status" ? { runs: [remoteTop(String(frame.runId))] } : {} });
+  const { runId } = await gateway.ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }) as { runId: string };
+  const { conversationId } = gateway.service.runById(runId)!;
+  return { ...gateway, viaRunId: runId, conversationId,
+    back: (extra: Record<string, unknown> = {}) => ({ ...incoming(), agent: "iris", callerId: "iris", conversationId, viaRunId: runId, ...extra }),
+    cards: (agentId = "pilot", chat = CHAT) => gateway.approvals.pendingFor(agentId, chat) };
+}
+
+it("takes no claim of an approval, a chat or a user from a request", async () => {
+  const gateway = await keptHere();
+  expect(await gateway.request(gateway.back({
+    approved: true, allow: true, chat: "session:thread:other", agentId: "iris", userId: "alice", full: true, askAgents: true,
+  }))).toEqual({ pending: true });
+  expect(gateway.cards()).toHaveLength(1);
+  expect(await gateway.request({ ...incoming(), approved: true, chat: CHAT, userId: "local" })).toEqual({ denied: "no_chat" });
+  expect(gateway.callers).toEqual([]);
+});
+
+it("finds no chat through a run above that is missing, unknown, finished, of another link or of another conversation", async () => {
+  const gateway = await keptHere();
+  const refused = async (frame: RoomFrame, from = gateway.request) => expect(await from(frame)).toEqual({ refused: true });
+  await refused(gateway.back({ viaRunId: undefined }));
+  await refused(gateway.back({ viaRunId: randomUUID() }));
+  await refused(gateway.back(), gateway.connect("ridge#other").request);
+  const other = await gateway.service.execute({
+    callerAgentId: "pilot", owner: "local", userName: "Alice", toolCallId: "call",
+    args: { action: "start", agent: "iris@ridge", message: "Other.", mode: "async" },
+    caller: { kind: "chat", sessionRef: "thread:t1", turnKey: "other-turn", requestText: "Other." },
+  }) as { runId: string };
+  await refused(gateway.back({ viaRunId: other.runId }));
+  await gateway.service.stopTurn("turn");
+  await refused(gateway.back());
+  expect(gateway.cards()).toEqual([]);
+  expect(gateway.callers).toEqual([]);
+});
+
+it("links a conversation of the other gateway only with a live token of the same link, and only once", async () => {
+  const gateway = await keptHere();
+  const issue = (chat: string, extra: Partial<{ gateway: string; generation: string }> = {}) =>
+    getDeviceTurns().issue({ gateway: "ridge", generation: undefined, agentId: "iris", chat, page: undefined, ...extra });
+  const conversationId = randomUUID();
+  const link = async (turnToken: string) => {
+    gateway.send({ op: "ask_chat", conversationId, turnToken });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const ended = issue("session:ended");
+  getDeviceTurns().end(ended);
+  for (const token of ["wrong", ended, issue("session:other", { gateway: "quince" }), issue("session:old", { generation: "1" })]) await link(token);
+  expect(await gateway.request({ ...incoming(), conversationId })).toEqual({ denied: "no_chat" });
+
+  await link(issue(CHAT));
+  await link(issue("session:thread:second"));
+  expect(await gateway.request({ ...incoming(), conversationId })).toEqual({ pending: true });
+  expect(gateway.cards("iris@ridge")).toHaveLength(1);
+  expect(gateway.cards("iris@ridge", "session:thread:second")).toEqual([]);
+  expect(gateway.callers).toEqual([]);
+});
+
+/** A page socket of the local gateway, subscribed to one chat. */
+function bridgePage(sessionId: string, origin?: string) {
+  const bridge = new RelayWsBridge({ readyState: 1, send: () => {}, close: () => {} } as never, { origin }, () => {});
+  bridge.handle(JSON.stringify({ type: "subscribe", agentId: "pilot", sessionId }));
+  cleanups.push(() => bridge.close());
+  return (approvalId: string) => bridge.handle(JSON.stringify({ type: "device_approval_answer", approvalId, approve: true }));
+}
+
+it("takes one answer, from a trusted page of the chat of the card", async () => {
+  // Pages answer through the approval list of the process, so this gateway uses it.
+  const gateway = await keptHere({ approvals: getDeviceApprovals() });
+  const frame = gateway.back();
+  await gateway.request(frame);
+  const [card] = gateway.cards();
+  bridgePage("thread:other")(card!.approvalId);
+  bridgePage("durable-main", "https://evil.example")(card!.approvalId);
+  expect(gateway.cards()).toHaveLength(1);
+  expect(gateway.callers).toEqual([]);
+
+  bridgePage("durable-main")(card!.approvalId);
+  await vi.waitFor(() => expect(gateway.callers).toEqual(["iris@ridge"]));
+  expect(gateway.approvals.answer(card!.approvalId, true)).toBe(false);
+  expect(gateway.callers).toEqual(["iris@ridge"]);
+});
+
+it("takes no answer after the end of a request", async () => {
+  const gateway = await keptHere();
+  const frame = gateway.back();
+  await gateway.request(frame);
+  const [card] = gateway.cards();
+  expect(gateway.approvals.answer(card!.approvalId, false)).toBe(true);
+  expect(gateway.approvals.answer(card!.approvalId, true)).toBe(false);
+  await vi.waitFor(async () => expect(await gateway.request({ op: "ask_status", runId: frame.runId })).toEqual({ denied: "refused" }));
+  expect(await gateway.request(frame)).toEqual({ pending: true });
+  expect(gateway.cards()).toEqual([]);
+  expect(gateway.callers).toEqual([]);
+});
+
+it("starts nothing when a stop follows Allow before the run exists", async () => {
+  const gateway = await keptHere();
+  const frame = gateway.back();
+  await gateway.request(frame);
+  gateway.approvals.answer(gateway.cards()[0]!.approvalId, true);
+  gateway.send({ op: "ask_stop", runId: frame.runId, stoppedBy: "Pilot" });
+  await vi.waitFor(async () => expect(await gateway.request({ op: "ask_status", runId: frame.runId })).toEqual({ denied: "cancelled" }));
+  expect(gateway.callers).toEqual([]);
+});
+
+it("lets a switch that was turned on while the link was down apply only to a request that is still asked", async () => {
+  const gateway = await keptHere();
+  const stopped = gateway.back();
+  const waiting = gateway.back();
+  await gateway.request(stopped);
+  await gateway.request(waiting);
+  gateway.settings.setChat(deviceChatKey(ridge, "pilot", CHAT), { full: false, askAgents: true });
+  gateway.connect(linkedRoomPeerKey(ridge)).close();
+  const link = gateway.connect(linkedRoomPeerKey(ridge));
+  await link.request({ op: "ask_stop", runId: stopped.runId, stoppedBy: "Pilot" });
+  expect(gateway.callers).toEqual([]);
+
+  await link.request({ op: "ask_status", runId: waiting.runId });
+  await vi.waitFor(() => expect(gateway.callers).toEqual(["iris@ridge"]));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(gateway.callers).toHaveLength(1);
+});
+
+it("gives the asking agent a refusal that comes later as a tool error", async () => {
+  let runId = "";
+  const { ask, links } = await linkedService({ key: "alice", userId: "alice", answer: (frame) => {
+    if (frame.op === "ask_list") return [{ id: "iris", name: "Iris" }];
+    if (frame.op !== "ask_start") return { denied: "refused" };
+    runId = String(frame.runId);
+    return { pending: true };
+  } });
+  const answer = ask({ action: "start", agent: "iris@ridge", message: "Count." }, "alice");
+  await vi.waitFor(() => expect(runId).not.toBe(""));
+  await links.sync(runId);
+  expect(await answer).toMatchObject({ isError: true, status: "failed", error: expect.stringContaining("refused this request. Iris did not get it.") });
+});
+
+it("makes one card and one run for one run ID", async () => {
+  const gateway = await keptHere();
+  const frame = gateway.back();
+  await gateway.request(frame);
+  await gateway.request(frame);
+  expect(gateway.cards()).toHaveLength(1);
+  expect(gateway.callers).toEqual([]);
+  gateway.approvals.answer(gateway.cards()[0]!.approvalId, true);
+  await vi.waitFor(() => expect(gateway.callers).toEqual(["iris@ridge"]));
+  expect(await gateway.request(frame)).toEqual({ ok: true });
+  expect(gateway.cards()).toEqual([]);
+  expect(gateway.callers).toEqual(["iris@ridge"]);
+});
+
+it("refuses a resume of a run that another agent or link asked for", async () => {
+  const gateway = await linkedService();
+  gateway.settings.setAgentFullBackground(deviceAgentKey(ridge, "pilot@ridge"), true);
+  gateway.settings.setAgentFullBackground(deviceAgentKey(ridge, "scout@ridge"), true);
+  const first = incoming();
+  expect(await gateway.request(first)).toEqual({ ok: true });
+  await vi.waitFor(() => expect(gateway.callers).toHaveLength(1));
+  const resume = { ...incoming(), conversationId: first.conversationId, resumes: first.runId };
+  expect(await gateway.request({ ...resume, callerId: "scout" })).toEqual({ refused: true });
+  expect(await gateway.connect("ridge#other").request(resume)).toEqual({ refused: true });
+  expect(gateway.callers).toHaveLength(1);
+});
+
+it("gives a second user of the accepting gateway no agent of the linked computer", async () => {
+  const gateway = await linkedService({ key: "alice", userId: "alice", answer: (frame) =>
+    frame.op === "ask_list" ? [{ id: "iris", name: "Iris" }] : frame.op === "ask_start" ? { pending: true } : {} });
+  const { runId } = await gateway.ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }, "alice") as { runId: string };
+  expect((await gateway.service.askableAll("bob", "pilot")).map((agent) => agent.id)).not.toContain("iris@ridge");
+  expect(JSON.stringify(await gateway.ask({ action: "start", agent: "iris@ridge", message: "Count." }, "bob"))).toContain('No agent \\"iris@ridge');
+  for (const action of ["status", "stop"]) {
+    expect(await gateway.ask({ action, runId }, "bob")).toEqual({ isError: true, error: "Run not found." });
+  }
+  expect(gateway.service.runById(runId)).toMatchObject({ status: "waiting" });
+  expect(gateway.callers).toEqual([]);
+});
+
+it("starts with the switch off for a new link that has the same name", async () => {
+  const gateway = await linkedService();
+  gateway.settings.setChat(deviceChatKey(ridge, "iris@ridge", CHAT), { full: true, askAgents: true });
+  const renewed = { ...ridge, generation: "2" };
+  gateway.gateways[0] = renewed;
+  const link = gateway.connect(linkedRoomPeerKey(renewed));
+  const conversationId = randomUUID();
+  link.send({ op: "ask_chat", conversationId, turnToken: getDeviceTurns().issue({
+    gateway: "ridge", generation: "2", agentId: "iris", chat: CHAT, page: undefined }) });
+  expect(await link.request({ ...incoming(), conversationId })).toEqual({ pending: true });
+  expect(gateway.approvals.pendingFor("iris@ridge", CHAT)).toHaveLength(1);
+  expect(gateway.callers).toEqual([]);
+});
+
+it("ends a device call after 120 s while a request to ask an agent waits", async () => {
+  const gateway = await keptHere();
+  vi.useFakeTimers();
+  cleanups.push(() => vi.useRealTimers());
+  await gateway.request(gateway.back());
+  const call = gateway.approvals.request({ gateway: "ridge", agentId: "iris@ridge", chat: CHAT, page: undefined, toolCallId: "call",
+    tool: "device_bash", cwd: "/tmp", arguments: { command: "ls" }, signal: new AbortController().signal });
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(await call).toBe("timeout");
+  expect(gateway.cards()).toHaveLength(1);
+});
+
+it("lets 20 requests wait for one link, and gives one more an error", async () => {
+  const gateway = await keptHere();
+  for (let count = 0; count < 20; count++) expect(await gateway.request(gateway.back())).toEqual({ pending: true });
+  expect(await gateway.request(gateway.back())).toEqual({ denied: "busy" });
+  expect(gateway.cards()).toHaveLength(20);
 });

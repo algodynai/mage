@@ -668,7 +668,10 @@ export function createChatSession(input: ChatSessionInput) {
   const addDeviceApproval = (request: WsDeviceApprovalRequest) =>
     setDeviceApprovals((prev) =>
       prev.some((item) => item.request.approvalId === request.approvalId)
-        ? prev
+        // The same request again updates its card. An answer sent before the link dropped did not arrive.
+        ? prev.map((item) => item.request.approvalId === request.approvalId
+          ? { request, state: request.ask?.connected === false ? "pending" : item.state }
+          : item)
         : [...prev, { request, state: "pending" }]
     );
   const resolveDeviceApproval = (resolved: WsDeviceApprovalResolved) => {

@@ -7,6 +7,8 @@ export type ChatDeviceSettings = {
   /** Absolute path of the start directory. Unset means the home directory. */
   workspaceFolder?: string;
   full: boolean;
+  /** The linked gateway of the chat can ask agents of this computer without the OK of the user. */
+  askAgents?: boolean;
 };
 
 /** Holds the device settings of the user. Callers read and write them through this interface only. */
@@ -37,7 +39,7 @@ export function deviceAgentKey(link: LinkIdentity, agentId: string): string {
 }
 
 type SettingsFile = {
-  chats: Record<string, { workspaceFolder?: string; full?: boolean }>;
+  chats: Record<string, { workspaceFolder?: string; full?: boolean; askAgents?: boolean }>;
   agents: Record<string, { fullBackground?: boolean }>;
 };
 
@@ -62,13 +64,18 @@ export function createFileDeviceSettingsStore(
   return {
     getChat(chatKey) {
       const chat = read().chats[chatKey];
-      return { ...(chat?.workspaceFolder ? { workspaceFolder: chat.workspaceFolder } : {}), full: chat?.full === true };
+      return {
+        ...(chat?.workspaceFolder ? { workspaceFolder: chat.workspaceFolder } : {}),
+        full: chat?.full === true,
+        ...(chat?.askAgents === true ? { askAgents: true } : {}),
+      };
     },
     setChat(chatKey, settings) {
       const file = read();
       file.chats[chatKey] = {
         ...(settings.workspaceFolder ? { workspaceFolder: settings.workspaceFolder } : {}),
         ...(settings.full ? { full: true } : {}),
+        ...(settings.askAgents ? { askAgents: true } : {}),
       };
       write(file);
     },

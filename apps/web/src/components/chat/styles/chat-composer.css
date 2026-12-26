@@ -498,3 +498,11 @@
 .agents-working-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .agents-working-action { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; color: var(--accent-ink); }
 @media (max-width: 768px) { .agents-working-open { min-height: 44px; } }
+
+.ask-review { text-align: start; cursor: pointer; }
+.ask-review:hover { background: var(--hover); }
+.ask-review:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ask-review .agents-working-text { flex: 1; }
+.ask-review-go { display: inline-flex; flex: none; align-items: center; gap: 2px; color: var(--accent-ink); font-weight: 500; }
+.ask-review-go svg { width: 14px; height: 14px; }
+@media (max-width: 760px) { .ask-review { min-height: 44px; } }

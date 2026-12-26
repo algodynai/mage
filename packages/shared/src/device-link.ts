@@ -94,6 +94,22 @@ export function parseDeviceLinkMessage(text: string): DeviceLinkMessage | null {
   }
 }
 
+/** A request of a linked agent to ask an agent on this computer. It waits for the answer of the user. */
+export type DeviceAskDetails = {
+  /** The agent that asks. Its ID has the gateway suffix. */
+  asking: { id: string; name: string };
+  /** The agent of this computer that gets the request. */
+  asked: { id: string; name: string };
+  /** The whole request. */
+  message: string;
+  runId: string;
+  viaRunId?: string;
+  requestedAt: number;
+  endsAt: number;
+  /** False while the link to the asking gateway is down. */
+  connected: boolean;
+};
+
 /** Page asks the local gateway for a decision on a device call. */
 export type WsDeviceApprovalRequest = {
   type: "device_approval_request";
@@ -109,6 +125,8 @@ export type WsDeviceApprovalRequest = {
   cwd: string;
   /** Long text values are cut to 2,000 characters. */
   arguments: unknown;
+  /** Set for a request to ask an agent of this computer. */
+  ask?: DeviceAskDetails;
 };
 
 export type DeviceApprovalOutcome = "approved" | "refused" | "timeout" | "cancelled";

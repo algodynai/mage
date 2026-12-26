@@ -88,6 +88,12 @@ export async function startDesktop(origin: string, key: string, linkName: string
     async start() { running = await boot(); },
     links, dataDir: path.join(home, ".mage"),
     request: (pathname: string, init?: RequestInit) => fetch("http://127.0.0.1:" + running.port + pathname, init),
+    /** A page socket of the desktop. */
+    async socket() {
+      const socket = new WebSocket("ws://127.0.0.1:" + running.port + "/ws");
+      await once(socket, "open", { signal: AbortSignal.timeout(3_000) });
+      return socket;
+    },
     script: (...script: Steps) => loadScript(script),
     async callCount() {
       const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });

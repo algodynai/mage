@@ -14,7 +14,13 @@ export const agentRunStates = {
 
 export const agentRunIsLive = (run: AgentRun) => run.status === "working" || run.status === "waiting";
 
+/** This run, or a run below it, waits for the answer of the user. */
+export const agentRunNeedsOk = (run: AgentRun) => !!run.needsOk && agentRunIsLive(run);
+/** A run that needs the OK of the user shows as waiting. */
+export const agentRunShownStatus = (run: AgentRun) => agentRunNeedsOk(run) ? "waiting" : run.status;
+
 export function agentRunStatusText(run: AgentRun, now: number): string {
+  if (agentRunNeedsOk(run)) return "Needs your OK";
   if (run.status === "working") return formatElapsedTimer(now - run.startedAt);
   if (run.status === "waiting") {
     const names = run.waitingFor?.map((waited) => waited.name).join(", ");

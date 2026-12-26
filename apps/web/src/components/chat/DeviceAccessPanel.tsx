@@ -5,6 +5,7 @@ import { isDesktopWindow } from "../../lib/desktop-window";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Switch } from "../ui/Switch";
+import type { createAskAccess } from "./askAccess";
 import type { createDeviceAccess } from "./deviceAccess";
 import "./DeviceAccessPanel.css";
 
@@ -40,6 +41,82 @@ export function deviceLinkMessage(
   }
 }
 
+/** The link to one gateway. `subject` names who can't reach this computer while the link is down. */
+function DeviceLinkRow(props: { link: DeviceLink | null | undefined; gateway: string; subject: string }) {
+  const status = () => deviceLinkStatus(props.link);
+  const message = () => deviceLinkMessage(status(), props.subject);
+  return <>
+    <div class="device-access-link">
+      <Icon name="laptop" aria-hidden="true" />
+      <span><b>{props.link?.deviceName?.replace(/\.local$/i, "").trim() || "This Mac"}</b> · linked to {props.gateway}</span>
+      <Show when={status()}>{(state) => <span class="device-access-status" classList={{ connected: state() === "Connected" }}>
+        <Icon name={state() === "Connected" ? "check" : "circle-alert"} aria-hidden="true" />{state()}
+      </span>}</Show>
+    </div>
+    <Show when={message()}>{(reason) => <p class="device-access-link-note">
+      {reason()}{status() === "Offline" ? ". Your choice applies when it reconnects." : <>. <A href="/settings/linked-gateways">Open Linked gateways</A></>}
+    </p>}</Show>
+  </>;
+}
+
+/** The switch that lets the agents of a linked gateway ask agents here without a card. */
+function AskAgentsSwitch(props: {
+  gateway: string;
+  checked: boolean;
+  disabled: boolean;
+  busy?: boolean;
+  full?: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const id = createUniqueId();
+  const label = () => `Agents on ${props.gateway} can ask agents here without your OK`;
+  return <div class="device-access-jobs device-access-ask">
+    <Switch aria-label={label()} aria-describedby={id} checked={props.checked} disabled={props.disabled} busy={props.busy}
+      onChange={props.onChange} />
+    <div><b>{label()}</b><p id={id}>{props.full ? "Included in Full access." : "Off: you approve each request first."}</p></div>
+  </div>;
+}
+
+function LoadError(props: { onRetry: () => void }) {
+  return <div class="device-access-load-error">
+    <p role="alert">The access settings did not load.</p>
+    <Button size="sm" onClick={props.onRetry}>Try again</Button>
+  </div>;
+}
+
+/** The panel of an agent of this computer. It has no access modes: the agent already runs here. */
+export function LocalDeviceAccessPanel(props: {
+  access: ReturnType<typeof createAskAccess>;
+  draft: boolean;
+  scope: string;
+}) {
+  const names = () => props.access.links().map((link) => link.name);
+  const linkOf = (name: string) => props.access.links().find((link) => link.name === name);
+  const row = (name: string) => <DeviceLinkRow link={linkOf(name)} gateway={name} subject={`Agents on ${name}`} />;
+  const heading = <h3>Linked agents in this chat</h3>;
+  // One gateway reads link, heading, switch. More gateways share the heading above their rows.
+  const single = () => names().length === 1;
+  return <div class="device-access">
+    <Show when={!props.draft} fallback={<>
+      <For each={names()}>{row}</For>
+      <p class="device-access-draft">This new thread starts with this off. Send its first message to change it.</p>
+    </>}>
+      <Show when={!single()}>{heading}</Show>
+      <For each={names()}>{(name) => <>
+        {row(name)}
+        <Show when={single()}><h3>Linked agents in this chat</h3></Show>
+        <Show when={!props.access.switchOf(name).failed} fallback={<LoadError onRetry={() => props.access.readSwitch(name)} />}>
+          <AskAgentsSwitch gateway={name} checked={props.access.switchOf(name).value ?? false}
+            disabled={props.access.switchOf(name).value === undefined} busy={props.access.switchOf(name).saving}
+            onChange={(value) => void props.access.set(name, value)} />
+        </Show>
+        <Show when={props.access.switchOf(name).error}>{(error) => <p class="device-access-error" role="alert">{error()}</p>}</Show>
+      </>}</For>
+      <p class="device-access-scope">{props.scope}</p>
+    </Show>
+  </div>;
+}
+
 export function DeviceAccessPanel(props: {
   device: ReturnType<typeof createDeviceAccess>;
   agentName: string;
@@ -55,8 +132,6 @@ export function DeviceAccessPanel(props: {
   const id = createUniqueId();
   const radios = new Map<DeviceMode, HTMLButtonElement>();
   const picker = isDesktopWindow() ? window.mageDesktopFolder : undefined;
-  const status = () => deviceLinkStatus(device.link());
-  const message = () => deviceLinkMessage(status(), props.agentName);
   const folder = () => device.settings()?.workspaceFolder ?? "";
   const canSave = () => !!path().trim() && (path().trim() !== folder() || device.settings()?.mode !== "workspace");
   const jobsLabel = () => `${props.agentName}'s scheduled jobs get full access`;
@@ -111,22 +186,10 @@ export function DeviceAccessPanel(props: {
   };
 
   return <div class="device-access">
-    <div class="device-access-link">
-      <Icon name="laptop" aria-hidden="true" />
-      <span><b>{device.link()?.deviceName?.replace(/\.local$/i, "").trim() || "This Mac"}</b> · linked to {props.gateway}</span>
-      <Show when={status()}>{(state) => <span class="device-access-status" classList={{ connected: state() === "Connected" }}>
-        <Icon name={state() === "Connected" ? "check" : "circle-alert"} aria-hidden="true" />{state()}
-      </span>}</Show>
-    </div>
-    <Show when={message()}>{(reason) => <p class="device-access-link-note">
-      {reason()}{status() === "Offline" ? ". Your choice applies when it reconnects." : <>. <A href="/settings/linked-gateways">Open Linked gateways</A></>}
-    </p>}</Show>
-    <Show when={!props.draft} fallback={<p class="device-access-draft">This new thread starts at Ask every time. Send its first message to change its access.</p>}>
+    <DeviceLinkRow link={device.link()} gateway={props.gateway} subject={props.agentName} />
+    <Show when={!props.draft} fallback={<p class="device-access-draft">This new thread starts at Ask every time, with this off. Send its first message to change its access.</p>}>
       <h3>What {props.agentName} can do on this Mac</h3>
-      <Show when={!device.readFailed()} fallback={<div class="device-access-load-error">
-        <p role="alert">The access settings did not load.</p>
-        <Button size="sm" onClick={device.read}>Try again</Button>
-      </div>}>
+      <Show when={!device.readFailed()} fallback={<LoadError onRetry={device.read} />}>
         <div class="device-access-options" role="radiogroup" aria-label={DEVICE_ACCESS_LABEL}
           onFocusOut={(event) => {
             if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFocused(undefined);
@@ -166,6 +229,10 @@ export function DeviceAccessPanel(props: {
             </div>;
           }}</For>
         </div>
+        <AskAgentsSwitch gateway={props.gateway} full={device.settings()?.mode === "full"}
+          checked={device.settings()?.mode === "full" || !!device.settings()?.askAgents}
+          disabled={!device.settings() || device.settings()?.mode === "full"}
+          onChange={(value) => void device.setAskAgents(value)} />
       </Show>
       <Show when={device.saveError() || pickerError()}>{(error) => <p class="device-access-error" role="alert">{error()}</p>}</Show>
       <p class="device-access-scope">{props.scope}</p>
@@ -174,7 +241,7 @@ export function DeviceAccessPanel(props: {
     <div class="device-access-jobs">
       <Switch aria-label={jobsLabel()} checked={device.fullBackground() ?? false}
         disabled={device.fullBackground() === undefined} busy={device.jobsSaving()} onChange={(value) => void device.setFullBackground(value)} />
-      <div><b>{jobsLabel()}</b><p>Off: a job that needs your OK is refused, since nobody is there to answer.</p></div>
+      <div><b>{jobsLabel()}</b><p>Includes asking agents here. Off: a job that needs your OK is refused, since nobody is there to answer.</p></div>
     </div>
     <Show when={device.jobsError()}>{(error) => <p class="device-access-error" role="alert">{error()}</p>}</Show>
   </div>;

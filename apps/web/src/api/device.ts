@@ -8,6 +8,8 @@ export type DeviceSettings = {
   workspaceFolder: string | null;
   full: boolean;
   mode: DeviceMode;
+  /** The stored switch. Full access lets linked agents ask also while it is off. */
+  askAgents?: boolean;
 };
 
 async function readJson<T>(res: Response): Promise<T> {
@@ -52,9 +54,28 @@ export async function fetchDeviceSettings(agentId: string, chat: string): Promis
 export async function saveDeviceSettings(
   agentId: string,
   chat: string,
-  change: { workspaceFolder?: string | null; full?: boolean }
+  change: { workspaceFolder?: string | null; full?: boolean; askAgents?: boolean }
 ): Promise<DeviceSettings> {
   return readSettings(await putJson(settingsUrl(agentId, chat), change));
+}
+
+/** The switch of one linked gateway in a chat of an agent of this computer. */
+function askAgentsUrl(agentId: string, chat: string, gateway: string): string {
+  return `${settingsUrl(agentId, chat)}&gateway=${encodeURIComponent(gateway)}`;
+}
+
+async function readAskAgents(response: Response): Promise<boolean> {
+  const data = await readJson<{ askAgents: boolean }>(response);
+  if (typeof data?.askAgents !== "boolean") throw new Error("The access settings response was invalid.");
+  return data.askAgents;
+}
+
+export async function fetchAskAgents(agentId: string, chat: string, gateway: string): Promise<boolean> {
+  return readAskAgents(await fetch(askAgentsUrl(agentId, chat, gateway)));
+}
+
+export async function saveAskAgents(agentId: string, chat: string, gateway: string, askAgents: boolean): Promise<boolean> {
+  return readAskAgents(await putJson(askAgentsUrl(agentId, chat, gateway), { askAgents }));
 }
 
 async function readBackground(response: Response): Promise<boolean> {

@@ -2950,6 +2950,8 @@ export type AgentRun = {
   gateway?: string;
   /** Only while the run is live and its gateway is not connected. */
   offlineSince?: number;
+  /** Set while this run, or a run below it, waits for the OK of the user. */
+  needsOk?: true;
 };
 
 /** An older linked gateway sends none of the optional fields. */

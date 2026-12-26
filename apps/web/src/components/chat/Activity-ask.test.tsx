@@ -128,3 +128,10 @@ it.each(["working", "waiting"] as const)("shows that the gateway of a %s questio
     }, { mode });
   }
 });
+
+it("says Needs your OK on the Asking box of a run that waits for the user", () => {
+  withActivity([ask({ status: "running" })], maps(run({ status: "waiting", endedAt: undefined, needsOk: true })), (root) => {
+    expect(getByRole(box(root), "img", { name: "Waiting" })).toBeTruthy();
+    expect(getByText(box(root), "Needs your OK")).toBeTruthy();
+  }, { running: true });
+});

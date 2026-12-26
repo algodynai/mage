@@ -1,4 +1,8 @@
+import os from "node:os";
 import type { RemoteGateway } from "./store.js";
+import { getAgent } from "../config/index.js";
+import { agentGatewayName } from "../rooms/peer-hub.js";
+import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { isCarriedPathSegment } from "@mage/shared/agent-id-wire";
 import { addGatewaySuffix } from "./agent-id.js";
 import { envLimit } from "../config/limits.js";
@@ -172,6 +176,12 @@ export async function fetchRemoteJson<T>(
   }
 }
 
+function localAgentNamed(wireId: unknown) {
+  if (typeof wireId !== "string") return;
+  const suffix = `@${agentGatewayName(os.hostname())}`;
+  return wireId.endsWith(suffix) ? getAgent(wireId.slice(0, -suffix.length)) : undefined;
+}
+
 /** Add the gateway suffix to the agent ID fields of a JSON body. */
 export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   if (Array.isArray(value)) {
@@ -179,11 +189,19 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   }
   if (!value || typeof value !== "object") return value;
   const record = { ...(value as Record<string, unknown>) };
+  // A linked gateway names an agent of this computer `<id>@<this computer>`. Here it is the local agent again.
+  const own = localAgentNamed(record.agentId);
+  if (own) {
+    const rest = { ...record };
+    for (const key of ["agentId", "gateway", "avatar"]) delete rest[key];
+    const avatar = resolveAvatarForApi(own);
+    return { ...(suffixAgentIds(rest, gatewayName) as object), agentId: own.id, ...(avatar && { avatar }) };
+  }
   if (typeof record.agentId === "string") {
     record.agentId = addGatewaySuffix(record.agentId, gatewayName);
   }
   if (typeof record.callerAgentId === "string") {
-    record.callerAgentId = addGatewaySuffix(record.callerAgentId, gatewayName);
+    record.callerAgentId = localAgentNamed(record.callerAgentId)?.id ?? addGatewaySuffix(record.callerAgentId, gatewayName);
   }
   // Agent runs also name agents in the wait list and in the origin chat.
   if (Array.isArray(record.waitingFor)) record.waitingFor = suffixAgentIds(record.waitingFor, gatewayName);
@@ -193,9 +211,13 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   }
   // The askable agents of an agent name each agent by `id`. The instructions stay raw: the remote model reads them.
   if (typeof record.instructions === "string" && Array.isArray(record.agents)) {
-    record.agents = (record.agents as Array<Record<string, unknown> & { id: string }>).map((agent) => ({
-      ...suffixAgentIds(agent, gatewayName) as object, id: addGatewaySuffix(agent.id, gatewayName), gateway: gatewayName,
-    }));
+    record.agents = (record.agents as Array<Record<string, unknown> & { id: string }>).map((agent) => {
+      // An agent of this computer keeps the name that the linked gateway knows. Only its avatar is local.
+      const own = localAgentNamed(agent.id);
+      if (!own) return { ...suffixAgentIds(agent, gatewayName) as object, id: addGatewaySuffix(agent.id, gatewayName), gateway: gatewayName };
+      const avatar = resolveAvatarForApi(own);
+      return avatar ? { ...agent, avatar } : agent;
+    });
   }
   for (const key of ["avatar", "callerAvatar"]) {
     if (typeof record[key] === "string") record[key] = suffixAvatarUrl(record[key], gatewayName);

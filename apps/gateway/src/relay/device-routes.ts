@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
+import { getAgent } from "../config/index.js";
 import { addGatewaySuffix } from "./agent-id.js";
+import { getDeviceApprovals } from "./device-approvals.js";
 import { getDeviceLinkStates } from "./device-links.js";
 import { resolveDeviceMode } from "./device-gate.js";
 import { defaultDeviceLabel } from "./link.js";
@@ -15,6 +17,7 @@ export type DeviceRoutesDeps = {
   getGateways: () => RemoteGateway[];
   getLinkStates: () => DeviceLinkState[];
   settings: () => DeviceSettingsStore;
+  isLocalAgent: (agentId: string) => boolean;
 };
 
 const defaultDeps: DeviceRoutesDeps = {
@@ -22,6 +25,7 @@ const defaultDeps: DeviceRoutesDeps = {
   getGateways: getLinkedGateways,
   getLinkStates: getDeviceLinkStates,
   settings: getDeviceSettingsStore,
+  isLocalAgent: (agentId) => !!getAgent(agentId),
 };
 
 function isExistingDirectory(folder: string): boolean {
@@ -39,6 +43,25 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
   } catch {
     return undefined;
   }
+}
+
+/** The chat of a local agent has one switch for each linked gateway. */
+async function localChatSettings(c: Context, deps: DeviceRoutesDeps, agentId: string, gateway: string) {
+  const link = deps.getGateways().find((entry) => entry.name === gateway);
+  if (!link) return c.json({ error: "Unknown linked gateway" }, 404);
+  const chat = new URL(c.req.url).searchParams.get("chat") ?? "";
+  if (!chat) return c.json({ error: "chat is required" }, 400);
+  const store = deps.settings();
+  const chatKey = deviceChatKey(link, agentId, chat);
+  if (c.req.method === "PUT") {
+    const body = await readJsonObject(c.req.raw);
+    if (!body || typeof body.askAgents !== "boolean" || Object.keys(body).length !== 1) {
+      return c.json({ error: "Send only askAgents, as a boolean" }, 400);
+    }
+    store.setChat(chatKey, { ...store.getChat(chatKey), askAgents: body.askAgents });
+    if (body.askAgents) getDeviceApprovals().allowAsks(link.name, agentId, chat);
+  }
+  return c.json({ agentId, chat, askAgents: store.getChat(chatKey).askAgents === true });
 }
 
 /**
@@ -67,6 +90,10 @@ export function relayDeviceApi(overrides: Partial<DeviceRoutesDeps> = {}): Middl
 
     const agentId = url.searchParams.get("agentId") ?? "";
     const target = resolveRemoteAgent(agentId, deps.getGateways());
+    const localGateway = url.searchParams.get("gateway");
+    if (route === "/api/relay/device-settings" && !target.gateway && localGateway && deps.isLocalAgent(agentId)) {
+      return localChatSettings(c, deps, agentId, localGateway);
+    }
     const link = deps.getGateways().find((gateway) => gateway.name === target.gateway);
     if (!link) return c.json({ error: "Unknown remote agent" }, 404);
     const store = deps.settings();
@@ -93,10 +120,15 @@ export function relayDeviceApi(overrides: Partial<DeviceRoutesDeps> = {}): Middl
         return c.json({ error: "workspaceFolder must be an absolute path to a directory that exists" }, 400);
       }
       if (body.full !== undefined && typeof body.full !== "boolean") return c.json({ error: "full must be a boolean" }, 400);
+      if (body.askAgents !== undefined && typeof body.askAgents !== "boolean") return c.json({ error: "askAgents must be a boolean" }, 400);
       store.setChat(chatKey, {
         workspaceFolder: folder === undefined ? current.workspaceFolder : (folder ?? undefined),
         full: body.full ?? current.full,
+        askAgents: body.askAgents ?? current.askAgents,
       });
+      if (body.full === true || body.askAgents === true) {
+        getDeviceApprovals().allowAsks(link.name, addGatewaySuffix(target.agentId, link.name), chat);
+      }
     }
     const settings = store.getChat(chatKey);
     return c.json({
@@ -104,6 +136,7 @@ export function relayDeviceApi(overrides: Partial<DeviceRoutesDeps> = {}): Middl
       chat,
       workspaceFolder: settings.workspaceFolder ?? null,
       full: settings.full,
+      askAgents: settings.askAgents === true,
       // The executor ignores a workspace folder that does not exist, so the mode ignores it too.
       mode: resolveDeviceMode({
         ...settings,

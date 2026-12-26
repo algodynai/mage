@@ -31,7 +31,9 @@ export function askAgentsBlock(agents: readonly AskableAgent[]) {
     "Use mode sync for a short answer that you need now. Use mode async for long work: say who you asked, end your turn, and one later message brings all reports.",
     ...agents.filter((agent) => !agent.gateway).map(agentLine),
     ...[...new Set(agents.flatMap(({ gateway }) => gateway ? [gateway] : []))].flatMap((gateway) => [
-      `These agents run on another computer, ${gateway}. They can't open files from here, so your message must contain what they need.`,
+      `These agents run on another computer, ${gateway}. They can't open files from here, so your message must contain what they need.` +
+        (agents.some((agent) => agent.gateway === gateway && agent.needsApproval)
+          ? " The user must approve each request to them. The answer can take up to 1 hour." : ""),
       ...agents.filter((agent) => agent.gateway === gateway).map(agentLine),
     ]),
     "</available_agents>",

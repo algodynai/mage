@@ -165,9 +165,12 @@ type Ask = {
 function AskStep(props: { ask: Ask; now: number; runs?: AgentRunMaps }) {
   const elapsed = (end?: number) => props.ask.startedAt === undefined || end === undefined ? undefined : end - props.ask.startedAt;
   const offline = () => props.ask.run?.offlineSince !== undefined;
+  const needsOk = () => !!props.ask.run?.needsOk && (props.ask.status === "working" || props.ask.status === "waiting");
+  const shownStatus = () => needsOk() ? "waiting" as const : props.ask.status;
   const statusText = () => {
     const { status, run } = props.ask;
     if (offline()) return `${run!.gateway} is offline`;
+    if (needsOk()) return "Needs your OK";
     if (status === "working") {
       const time = elapsed(props.now);
       return time === undefined ? "" : formatElapsedTimer(time);
@@ -188,9 +191,9 @@ function AskStep(props: { ask: Ask; now: number; runs?: AgentRunMaps }) {
         <AgentAvatarFill agentId={props.ask.run?.agentId ?? props.ask.key} avatar={props.ask.run?.avatar} />
       </span>
       <span class="yp-askbox__task" title={props.ask.task}>{props.ask.task}</span>
-      <span class="yp-askbox__status" data-status={offline() ? "offline" : props.ask.status}>
-        <span class="yp-askbox__glyph" role="img" aria-label={offline() ? "Offline" : askStates[props.ask.status]}>
-          <Show when={offline() ? "wifi-off" as const : props.ask.status !== "working" && askIcons[props.ask.status as keyof typeof askIcons]}
+      <span class="yp-askbox__status" data-status={offline() ? "offline" : shownStatus()} data-needs-ok={needsOk() ? "" : undefined}>
+        <span class="yp-askbox__glyph" role="img" aria-label={offline() ? "Offline" : askStates[shownStatus()]}>
+          <Show when={offline() ? "wifi-off" as const : shownStatus() !== "working" && askIcons[shownStatus() as keyof typeof askIcons]}
             fallback={<ThreadWorking decorative />}>
             {(icon) => <Icon name={icon()} size={14} aria-hidden="true" />}
           </Show>

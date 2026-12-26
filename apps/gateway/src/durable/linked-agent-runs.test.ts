@@ -217,6 +217,8 @@ it("waits for the runs that the linked gateway says a run still owes", async () 
   runs = [remoteTop(runId, { status: "waiting", owed: [owed.id] }), owed];
   await links.sync(runId);
   expect(service.owedTo(runId)).toEqual([owed.id]);
+  // The copy stays below the run that was asked there.
+  expect(service.runById(owed.id)).toMatchObject({ parentRunId: runId });
 });
 
 it("answers as for an unknown agent when the connected gateway is too old to have any", async () => {

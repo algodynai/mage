@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRun, FeedWindow } from "@mage/shared";
+import type { AgentRun, Extension, FeedWindow } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { deviceKey, json, latch, linkedGateways, roomDevice } from "../test-utils/linked-rooms.js";
 
@@ -44,6 +45,19 @@ const runs = async ({ desktop }: Linked) =>
 
 const until = (check: () => Promise<unknown>) => vi.waitFor(check, { timeout: 20_000, interval: 150 });
 
+/** The runs of the pilot of the linked gateway, as the linked account sees them there. */
+const hubRuns = async ({ hub }: Linked, agent = "iris") =>
+  (await (await hub.request("alice", `/api/agents/${agent}/agent-runs`)).json() as { items: AgentRun[] }).items;
+
+/** The linked agent asks the pilot of its own gateway, which is not the pilot of this computer. */
+const weigh = { tool: "ask_agent", args: { action: "start", agent: "pilot", message: "Weigh the crates." } };
+
+const hang = (started: () => void, aborted: () => void) => (_model: string, signal?: AbortSignal) =>
+  new Promise<string>((_resolve, reject) => {
+    started();
+    signal?.addEventListener("abort", () => { aborted(); reject(new Error("aborted")); });
+  });
+
 const ask = (args: Record<string, unknown>) => ({ tool: "ask_agent", args: { action: "start", agent: "iris@ridge", ...args } });
 
 it("waits for a linked agent, resumes it, and leaves the Main of that agent empty", async () => {
@@ -77,11 +91,14 @@ it("waits for a linked agent, resumes it, and leaves the Main of that agent empt
 
   // The pilot of the linked gateway has the same ID as the caller. The runs are not its runs.
   hub.script({ tool: "ask_agent", args: { action: "list" } },
-    { tool: "ask_agent", args: { action: "stop", runId: first!.id } }, "Nothing of mine.");
+    { tool: "ask_agent", args: { action: "stop", runId: first!.id } },
+    { tool: "ask_agent", args: { action: "resume", runId: first!.id, message: "Count for me." } }, "Nothing of mine.");
   expect((await hub.send("alice", "What did you ask?", { clientSendId: randomUUID() })).status).toBe(202);
   await hub.waitForIdle("alice");
   const own = JSON.stringify(await (await hub.request("alice", "/api/agents/pilot/history?view=full")).json());
-  expect(own).toContain("Run not found.");
+  // The stop and the resume.
+  expect(own.match(/Run not found\./g)).toHaveLength(2);
+  expect(await runs(gateways)).toHaveLength(2);
   expect(own).not.toContain(first!.id + '\\",\\"agent');
   expect((await (await hub.request("alice", "/api/agents/pilot/agent-runs")).json() as { items: AgentRun[] }).items).toEqual([]);
 }, 90_000);
@@ -160,8 +177,6 @@ it("delivers a stop that was made while the gateway was offline", async () => {
 it("copies the runs that the linked agent starts, and counts hops per pair on its gateway", async () => {
   const gateways = await start();
   const { hub, desktop } = gateways;
-  // The pilot of the linked gateway is not the pilot of this computer.
-  const weigh = { tool: "ask_agent", args: { action: "start", agent: "pilot", message: "Weigh the crates." } };
   const release = latch<string>();
   hub.script(weigh, () => release.promise, weigh, "Two.", weigh, "Three.", weigh, "Iris used all hops.");
   await desktop.script(ask({ message: "Weigh them.", mode: "async" }), "I asked Iris.", "Iris is done.");
@@ -223,4 +238,116 @@ it("keeps the link of an older gateway that announces no support, and lists none
   } finally {
     await hub.close();
   }
+}, 90_000);
+
+it("counts hops once per pair across several requests, and nests each run below its request", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  hub.script(weigh, "One.", weigh, "Two.", "First.", weigh, "Three.", weigh, "Second.", "Third.");
+  await desktop.script(ask({ message: "First." }), ask({ message: "Second." }), ask({ message: "Third." }),
+    ask({ message: "Fourth." }), "All asked.");
+  await send(gateways, "Ask Iris four times.");
+  await until(async () => expect(await feedText(gateways)).toContain("All asked."));
+
+  // Iris and the pilot of this computer: three runs, and the fourth request is refused.
+  const direct = await runs(gateways);
+  expect(direct.map((run) => run.hop).sort()).toEqual([1, 2, 3]);
+  expect(await history(gateways)).toContain("used all 3 hops");
+  // Iris and the pilot of her gateway: three runs in two requests, and the fourth is refused there.
+  expect(JSON.stringify(hub.requests.map((request) => request.messages))).toContain("used all 3 hops");
+  const nested = (await hubRuns(gateways)).filter((run) => run.agentId === "pilot");
+  // Its gateway keeps the run IDs of this computer, so each nested run names the request that it serves.
+  const parents = [];
+  for (const { id } of nested) {
+    const detail = await (await hub.request("alice", `/api/agents/pilot/agent-runs/${id}`)).json() as AgentRun;
+    parents.push([detail.hop, detail.parentRunId]);
+  }
+  const byMessage = (task: string) => direct.find((run) => run.task === task)!.id;
+  expect(parents.sort()).toEqual([[1, byMessage("First.")], [2, byMessage("First.")], [3, byMessage("Second.")]]);
+}, 90_000);
+
+it.each(["the Stop button of the waiting turn", "a stop made while offline"])(
+  "stops the linked agent and the agent below it with %s", async (how) => {
+    const offline = how.includes("offline");
+    const gateways = await start();
+    const { hub, desktop, transport } = gateways;
+    const started = latch();
+    const aborted = latch();
+    hub.script(weigh, hang(started.resolve, aborted.resolve));
+    await desktop.script(ask({ message: "Weigh them.", ...(offline && { mode: "async" }) }), "I asked Iris.");
+    await send(gateways, "Ask Iris to weigh.");
+    await started.promise;
+    const [run] = await runs(gateways);
+    if (offline) {
+      transport.setOnline(false);
+      await until(async () => expect((await runs(gateways))[0]).toHaveProperty("offlineSince"));
+      await desktop.script({ tool: "ask_agent", args: { action: "stop", runId: run!.id } }, "Stopped.");
+      await send(gateways, "Stop it.");
+      await until(async () => expect((await runs(gateways))[0]).toMatchObject({ status: "stopped" }));
+      transport.setOnline(true);
+    } else {
+      expect((await desktop.request("/api/agents/pilot/messages", json("POST", { message: "/stop", clientSendId: randomUUID() }))).status).toBeLessThan(300);
+    }
+    await aborted.promise;
+    await until(async () => expect((await hubRuns(gateways)).map((item) => [item.agentId, item.status]).sort())
+      .toEqual([["iris", "stopped"], ["pilot", "stopped"]]));
+    expect(hub.callCount()).toBe(2);
+  }, 90_000);
+
+it("uses no hop for a private agent that it refuses", async () => {
+  const gateways = await start({ user: "bob" });
+  const { hub, desktop } = gateways;
+  const visible = (value: boolean, reply: string) => async () => {
+    expect((await hub.request("alice", "/api/admin/forks/iris/visibility", json("PATCH", { public: value }))).status).toBe(200);
+    return reply;
+  };
+  hub.script(visible(false, "One."), visible(true, "Open again."), "Two.");
+  await desktop.script(ask({ message: "First." }), ask({ message: "Refused." }),
+    ask({ agent: "pilot@ridge", message: "Open Iris." }), ask({ message: "Second." }), "Asked.");
+  await send(gateways, "Ask Iris.");
+  await until(async () => expect(await feedText(gateways)).toContain("Asked."));
+  expect(await history(gateways)).toContain('No agent \\\\\\"iris@ridge');
+  const iris = (await runs(gateways)).filter((run) => run.agentId === "iris@ridge");
+  expect(iris.map((run) => [run.task, run.hop]).sort()).toEqual([["First.", 1], ["Second.", 2]]);
+}, 90_000);
+
+it("keeps local and linked agents with the same ID apart, also for a caller with that ID", async () => {
+  const gateways = await start({ hubAgents: ["scout"] });
+  const { hub, desktop } = gateways;
+  hub.script("Linked scout.", "Linked pilot.");
+  await desktop.script(ask({ agent: "scout", message: "Local." }), "Local scout.",
+    ask({ agent: "scout@ridge", message: "Linked." }), ask({ agent: "pilot@ridge", message: "Namesake." }), "All three.");
+  await send(gateways, "Ask them.");
+  await until(async () => expect(await feedText(gateways)).toContain("All three."));
+  expect((await runs(gateways)).map((run) => [run.agentId, run.status, run.gateway]).sort()).toEqual([
+    ["pilot@ridge", "done", "ridge"], ["scout", "done", undefined], ["scout@ridge", "done", "ridge"],
+  ]);
+  const text = await history(gateways);
+  for (const reply of ["Local scout.", "Linked scout.", "Linked pilot."]) expect(text).toContain(reply);
+}, 90_000);
+
+it("runs the linked agent with the credentials of the linked account", async () => {
+  const used: (string | undefined)[] = [];
+  const orchard: Extension = {
+    id: "orchard", displayName: "Orchard fixture", description: "", dependencies: [], routePrefixes: [],
+    requiredSecrets: ["apiToken"], configSchema: z.object({ apiToken: z.string().optional() }),
+    validateConfig: () => ({ valid: true, errors: [] }), registerRoutes() {},
+    async start() {}, async stop() {}, capabilities: () => [],
+    getAgentTools(_agent, hook) {
+      const token = (hook?.config.extensions?.orchard as { apiToken?: string } | undefined)?.apiToken;
+      return [{
+        name: "orchard_inventory", description: "Read the inventory.", parameters: { type: "object" },
+        async execute() { used.push(token); return "Inventory checked."; },
+      }];
+    },
+  };
+  // Bob is not the first account, which is the admin of the linked gateway.
+  const gateways = await start({ user: "bob", hubExtensions: [orchard], irisYaml: "extensions: { orchard: { enabled: true, apiToken: fixture-team } }" });
+  const { hub, desktop } = gateways;
+  for (const user of ["alice", "bob"] as const) await hub.seedPersonalToken(user, "orchard", "fixture-personal-" + user);
+  hub.script({ tool: "orchard_inventory" }, "Counted.");
+  await desktop.script(ask({ message: "Check the inventory." }), "Done.");
+  await send(gateways, "Ask Iris.");
+  await until(async () => expect(await feedText(gateways)).toContain("Done."));
+  expect(used).toEqual(["fixture-personal-bob"]);
 }, 90_000);

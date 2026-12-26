@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { createConnection, createServer, type AddressInfo, type Socket } from "node:net";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { DEVICE_PROTOCOL_VERSION, parseDeviceLinkMessage, type DeviceLinkMessage, type FeedWindow } from "@mage/shared";
+import { DEVICE_PROTOCOL_VERSION, parseDeviceLinkMessage, type DeviceLinkMessage, type Extension, type FeedWindow } from "@mage/shared";
 import { expect, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createFileRemoteGatewayStore } from "../relay/store.js";
@@ -153,20 +153,22 @@ export async function deviceKey(hub: Gateway, user: "alice" | "bob") {
 }
 
 type LinkFixtureOptions = Pick<NonNullable<Parameters<typeof startDurableTestGateway>[0]>, "afterRoomCommit" | "fixture" | "startChannels">
-  & { user?: "alice" | "bob"; switchable?: boolean; lends?: boolean; linkName?: string; irisYaml?: string; irisFiles?: Record<string, Buffer> };
+  & { user?: "alice" | "bob"; switchable?: boolean; lends?: boolean; linkName?: string; irisYaml?: string; irisFiles?: Record<string, Buffer>;
+    hubAgents?: string[]; hubExtensions?: Extension[] };
 
 export async function linkedGateways(
-  { user = "alice", switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, ...options }: LinkFixtureOptions = {},
+  { user = "alice", switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, hubAgents = [], hubExtensions = [],
+    ...options }: LinkFixtureOptions = {},
 ) {
   fastDeviceLinks();
   const hub = await startDurableTestGateway({
     multiUser: true,
     extraConfig: lends ? { rooms: { lendAgents: true } } : {},
     ...options,
-    fixtureExtensions: async () => [(await import("../session-history/index.js")).sessionHistoryExtension],
+    fixtureExtensions: async () => [(await import("../session-history/index.js")).sessionHistoryExtension, ...hubExtensions],
     additionalAgents: [{
       id: "iris", name: "Iris", model: { provider: "faux", model: "fixture" }, extraYaml: "toolDeferral: { enabled: false }\n" + irisYaml,
-    }],
+    }, ...hubAgents.map((id) => ({ id, model: { provider: "faux", model: "fixture" } }))],
   });
   for (const [name, data] of Object.entries(irisFiles)) await fs.writeFile(path.join(hub.home, "agents", "iris", name), data);
   let desktop: Awaited<ReturnType<typeof startDesktop>> | undefined;

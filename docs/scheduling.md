@@ -37,6 +37,20 @@ ledger links to the tick key. Device-required jobs, pinned sessions, jobs on
 ineligible agents, and jobs whose owner has Durable mode off use the existing
 path. Script-only runs and gates that skip the agent produce their usual output.
 
+## Ask other agents from a job
+
+A job that runs in Natural conversations can use `ask_agent`, in `sync` and `async` mode.
+
+- The run stays `running` until the agent has all reports and gives its final answer.
+- The job sends one notification and writes one digest, both with that answer.
+- The time limit covers the wait. At the limit, all runs below the job stop.
+- A user job can ask each agent that the owner can use, also on linked gateways.
+- A team job can ask a Public agent, or an agent that shares a team with the job agent. It can't ask an agent on a linked gateway.
+- The `scheduled jobs` switch must be on for an agent that needs your OK. If it is off, the call fails immediately.
+
+Use **Stop** (`POST /api/schedules/:agentId/:id/stop`) to stop a run and all runs below it.
+The run shows as `Failed` with `Stopped by <name>`. You can't stop a run while its check script runs.
+
 ## CLI
 
 ```bash

@@ -1657,6 +1657,8 @@ export type JobTickInput = BackgroundInputScope & {
   jobName: string;
   tickTime: number;
   prompt: string;
+  /** The schedule of the job, for the origin of a conversation that the tick starts. */
+  schedule?: Schedule;
   signal: AbortSignal;
   onAdmitted?: (tickKey: string) => void;
 };
@@ -2932,6 +2934,12 @@ export type AgentReport = {
 
 export type WorkingAgent = { agentId: string; name: string; avatar?: string };
 
+/** The job or webhook run that started a conversation. `run` is the key of that background run. */
+export type AgentConversationSource = { run: string; name: string; team?: true } & (
+  | { kind: "job"; schedule: Schedule }
+  | { kind: "webhook" }
+);
+
 export type AgentRun = {
   handedOff?: true;
   id: string;
@@ -2947,7 +2955,7 @@ export type AgentRun = {
   callerAvatar?: string;
   toolCallId: string;
   /** `title` is the title of the conversation. An older linked gateway sends none. */
-  origin: { kind: "chat"; agentId: string; conversation: string; request: string; title?: string };
+  origin: { kind: "chat"; agentId: string; conversation: string; request: string; title?: string; source?: AgentConversationSource };
   task: string;
   status: "working" | "waiting" | "done" | "failed" | "stopped";
   waitingFor?: { runId: string; agentId: string; name: string }[];
@@ -2991,7 +2999,7 @@ export type AgentConversation = {
   id: string;
   title: string;
   /** `place` is "Main", the thread title or "Thread". It is absent for a conversation of a linked gateway. */
-  origin: { agentId: string; name: string; avatar?: string; place?: string };
+  origin: { agentId: string; name: string; avatar?: string; place?: string; source?: AgentConversationSource };
   request: string;
   startedAt: number;
   /** Absent while a run is working or waiting. */

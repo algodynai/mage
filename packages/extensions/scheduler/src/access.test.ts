@@ -221,9 +221,9 @@ describe("scheduled-job agent access", () => {
       .toEqual(id === "root" ? ["Team task"] : [...names].sort());
   });
 
-  it.each(["create", "tail", "run", "update", "delete"])("refuses %s for a Private agent outside the caller's teams", async (operation) => {
-    const url = operation === "create" ? "/api/schedules" : `/api/schedules/alpha/${jobId}${operation === "tail" || operation === "run" ? `/${operation}` : ""}`;
-    const method = operation === "create" || operation === "run" ? "POST" : operation === "update" ? "PATCH" : operation === "delete" ? "DELETE" : "GET";
+  it.each(["create", "tail", "run", "stop", "update", "delete"])("refuses %s for a Private agent outside the caller's teams", async (operation) => {
+    const url = operation === "create" ? "/api/schedules" : `/api/schedules/alpha/${jobId}${operation === "tail" || operation === "run" || operation === "stop" ? `/${operation}` : ""}`;
+    const method = operation === "create" || operation === "run" || operation === "stop" ? "POST" : operation === "update" ? "PATCH" : operation === "delete" ? "DELETE" : "GET";
     const body = operation === "create" ? { agentId: "alpha", name: "Intrusion", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: { message: "hello" } } : operation === "update" ? { name: "Intrusion" } : undefined;
     expect((await app.request(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })).status).toBe(403);
   });

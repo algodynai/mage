@@ -58,6 +58,12 @@ export function AgentConversationRun(props: {
   }
   createEffect(on(props.state.revision, () => void read()));
 
+  const accessOwner = () => {
+    const source = detail()?.origin.source;
+    if (source) return source.team ? "the team’s" : `the ${source.kind === "job" ? "job" : "webhook"} owner’s`;
+    const name = detail()?.user?.name;
+    return name ? `${name.trim().split(/\s+/)[0]}’s` : "your";
+  };
   const backLabel = () => {
     const parent = props.state.parent();
     return parent ? `Back to ${parent.run.name}’s run` : "Back to Agent Conversations";
@@ -74,5 +80,5 @@ export function AgentConversationRun(props: {
       void props.state.refresh();
     } : undefined}
     footer={<><Icon name="lock" size={14} aria-hidden="true" />
-      Runs with {detail()?.user?.name ? `${detail()!.user!.name.trim().split(/\s+/)[0]}’s` : "your"} access</>} />;
+      Runs with {accessOwner()} access</>} />;
 }

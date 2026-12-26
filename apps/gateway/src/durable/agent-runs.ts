@@ -3,13 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { isPiSdk, type AgentConfig, type AgentReport, type RoomRunTrace } from "@mage/shared";
+import { isPiSdk, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace } from "@mage/shared";
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
-import { durableModeFor } from "../durable-mode/resolve.js";
+import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { ATTACHMENTS_ONLY } from "./feed-projection.js";
-import { requireActorExecution } from "../extensions/runtime.js";
+import { requireActorExecution, userMayReadTeamRuns } from "../extensions/runtime.js";
+import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
 import { hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
 import { deliverRunFiles, discardRunFiles, parseRunFiles, removeRunFiles, runFileList, snapshotRunFiles, type RunFile, type RunFileSource } from "./run-files.js";
 
@@ -62,6 +63,8 @@ export type AgentRunGroup = {
   /** "main", "thread:<id>" or the session key of an agent run. */
   callerRef: string;
   turnOver: number; delivered: number;
+  /** The request ID of the delivered report. */
+  reportRequest?: string;
 };
 
 export type AgentReportDelivery = {
@@ -91,6 +94,10 @@ export type AgentConversationRecord = {
    */
   title?: string;
   threadTitle?: string;
+  /** JSON `AgentConversationSource`, when a job or a webhook started the conversation. */
+  source?: string;
+  /** 1 on a linked gateway, when a job or a webhook started the conversation on its own gateway. */
+  background?: number;
 };
 
 export type ConversationPageQuery = {
@@ -162,6 +169,8 @@ export type RemoteStart = {
   files?: WireFile[];
   /** The asking gateway can receive reply files. */
   takesFiles?: true;
+  /** A job or a webhook started the conversation, so no run in it can wait for a later delivery. */
+  background?: true;
 };
 
 /** The link that carries a request. `name` is the gateway name of its agents, and `userId` is the user who owns the runs. */
@@ -260,6 +269,8 @@ export const ASK_AGENT_TOOL = {
 const LIVE = "status IN ('working','waiting')";
 const INTERRUPTED = "Interrupted by a gateway restart";
 const POLL_MS = 250;
+// About one minute of polls, so a short error does not end a run.
+const DELIVERY_ERROR_LIMIT = 240;
 
 function isLive(run: AgentRunRecord): boolean {
   return run.status === "working" || run.status === "waiting";
@@ -280,11 +291,11 @@ const CONVERSATION_COLUMNS: Record<keyof AgentConversationRecord, string> = {
   id: "id", actingUser: "acting_user", firstAgentId: "first_agent", originAgentId: "origin_agent",
   originGateway: "origin_gateway", originConversation: "origin_conversation", request: "request",
   startedAt: "started_at", turnKey: "turn_key", requestId: "request_id", hopLimit: "hop_limit",
-  title: "title", threadTitle: "thread_title",
+  title: "title", threadTitle: "thread_title", source: "source", background: "background",
 };
 const GROUP_COLUMNS: Record<keyof AgentRunGroup, string> = {
   turnKey: "turn_key", conversationId: "conversation_id", callerAgentId: "caller_agent", parentRunId: "parent_run_id",
-  callerRef: "caller_ref", turnOver: "turn_over", delivered: "delivered",
+  callerRef: "caller_ref", turnOver: "turn_over", delivered: "delivered", reportRequest: "report_request",
 };
 
 const select = (columns: Record<string, string>, table: string) =>
@@ -298,7 +309,7 @@ const VISIBLE = "(runs.asking IS NOT 1 AND (runs.asked_peer IS NOT NULL OR runs.
 const SHOWN_TITLE = `COALESCE(NULLIF(conversations.title, ''), title_of((SELECT runs.task FROM runs
   WHERE runs.conversation_id = conversations.id AND ${VISIBLE} ORDER BY runs.started_at, runs.rowid LIMIT 1)))`;
 const VISIBLE_RUNS = `FROM runs JOIN conversations ON conversations.id = runs.conversation_id
-  WHERE conversations.acting_user = @user AND ${VISIBLE}`;
+  WHERE conversations.acting_user IN (SELECT value FROM json_each(@users)) AND ${VISIBLE}`;
 const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = @agent) AND (@q IS NULL
   OR instr(fold(runs.task), @q) OR instr(fold(${SHOWN_TITLE}), @q)
   OR (runs.asked_peer IS NULL AND runs.asked_agent IN (SELECT value FROM json_each(@named)))
@@ -306,7 +317,7 @@ const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = 
   OR instr(fold(runs.asked_name), @q) OR instr(fold(runs.caller_name), @q)))`;
 
 /** `named` are the local agents whose name contains `q`. Their names are in the config, not here. */
-type PageFilter = { user: string; visible: string; agent: string | null; q: string | null; named: string };
+type PageFilter = { users: string; visible: string; agent: string | null; q: string | null; named: string };
 
 const fold = (text: string) => text.toLocaleLowerCase();
 
@@ -350,6 +361,10 @@ export class AgentRunStore {
         turn_key TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, caller_agent TEXT NOT NULL, parent_run_id TEXT,
         caller_ref TEXT NOT NULL, turn_over INTEGER NOT NULL, delivered INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS background_ends (
+        caller_agent TEXT NOT NULL, run TEXT NOT NULL, stopped_by TEXT NOT NULL, failure TEXT,
+        PRIMARY KEY (caller_agent, run)
+      );
       CREATE TABLE IF NOT EXISTS linked_chats (
         conversation_id TEXT NOT NULL, peer TEXT NOT NULL, agent_id TEXT NOT NULL, chat TEXT NOT NULL,
         PRIMARY KEY (conversation_id, peer)
@@ -370,6 +385,9 @@ export class AgentRunStore {
     this.addColumn("runs", "acked", "INTEGER");
     this.addColumn("conversations", "title", "TEXT");
     this.addColumn("conversations", "thread_title", "TEXT");
+    this.addColumn("conversations", "source", "TEXT");
+    this.addColumn("conversations", "background", "INTEGER");
+    this.addColumn("report_groups", "report_request", "TEXT");
     this.db.function("fold", { deterministic: true }, (text) => typeof text === "string" ? fold(text) : null);
     this.db.function("title_of", { deterministic: true }, (text) => typeof text === "string" ? conversationTitle(text) : null);
     this.backfillTitles();
@@ -481,6 +499,7 @@ export class AgentRunStore {
   markDelivered(turnKey: string, parentRunId: string | undefined, requestId: string): RunFile[] {
     return this.db.transaction(() => {
       if (parentRunId !== undefined) this.updateRun(parentRunId, { requestId });
+      this.db.prepare("UPDATE report_groups SET report_request = ? WHERE turn_key = ?").run(requestId, turnKey);
       this.closeGroup(turnKey);
       this.collectRequests(turnKey);
       return this.purgeRequests();
@@ -507,6 +526,25 @@ export class AgentRunStore {
       .run(...entries.map(([, field]) => field));
   }
 
+  conversationOfBackground(actingUser: string, agentId: string, run: string): AgentConversationRecord | undefined {
+    const row = this.db.prepare(`${CONVERSATION_SELECT} WHERE acting_user = ? AND origin_agent = ? AND origin_conversation = ?
+      AND source IS NOT NULL`).get(actingUser, agentId, run);
+    return row ? record<AgentConversationRecord>(row) : undefined;
+  }
+  /** Why a job or webhook run ended early. The first reason wins, and it holds after a restart. */
+  endBackground(callerAgentId: string, run: string, stoppedBy: string, failure?: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO background_ends (caller_agent, run, stopped_by, failure) VALUES (?,?,?,?)")
+      .run(callerAgentId, run, stoppedBy, failure ?? null);
+  }
+
+  backgroundEnd(callerAgentId: string, run: string): { failure: string | null } | undefined {
+    return this.db.prepare("SELECT failure FROM background_ends WHERE caller_agent = ? AND run = ?")
+      .get(callerAgentId, run) as { failure: string | null } | undefined;
+  }
+
+  callerGroups(callerAgentId: string, callerRef: string) {
+    return this.groups("WHERE caller_agent = ? AND caller_ref = ? AND parent_run_id IS NULL ORDER BY rowid", callerAgentId, callerRef);
+  }
   conversationByTurnKey(turnKey: string) { return this.conversation("turn_key", turnKey); }
   getConversation(id: string) { return this.conversation("id", id); }
   createConversation(conversation: AgentConversationRecord): AgentConversationRecord {
@@ -595,9 +633,10 @@ export class AgentRunStore {
       AND EXISTS (SELECT 1 FROM json_each(waits.run_ids) WHERE value = ?)`).all(runId) as { id: number; runId: string }[];
   }
 
-  findOwnRun(runId: string, callerAgentId: string, actingUser: string): AgentRunRecord | undefined {
+  findOwnRun(runId: string, callerAgentId: string, actingUser: string, conversationId?: string): AgentRunRecord | undefined {
     return this.runs(`JOIN conversations ON conversations.id = runs.conversation_id
-      WHERE runs.id = ? AND runs.caller_agent = ? AND runs.caller_peer IS NULL AND conversations.acting_user = ?`, runId, callerAgentId, actingUser)[0];
+      WHERE runs.id = ? AND runs.caller_agent = ? AND runs.caller_peer IS NULL AND conversations.acting_user = ?
+      AND conversations.id = COALESCE(?, conversations.id)`, runId, callerAgentId, actingUser, conversationId ?? null)[0];
   }
 
   liveRunInSession(sessionKey: string, askedAgentId: string): AgentRunRecord | undefined {
@@ -630,17 +669,19 @@ export class AgentRunStore {
     return this.runs("WHERE conversation_id = ? ORDER BY started_at, rowid", id);
   }
 
-  listForCaller(caller: string, actingUser: string, limit: number): AgentRunRecord[] {
+  listForCaller(caller: string, actingUser: string, limit: number, conversationId?: string): AgentRunRecord[] {
     return this.runs(`JOIN conversations ON conversations.id = runs.conversation_id
       WHERE runs.caller_agent = ? AND runs.caller_peer IS NULL AND conversations.acting_user = ?
-      ORDER BY runs.started_at DESC, runs.id DESC LIMIT ?`, caller, actingUser, limit);
+      AND conversations.id = COALESCE(?, conversations.id)
+      ORDER BY runs.started_at DESC, runs.id DESC LIMIT ?`, caller, actingUser, conversationId ?? null, limit);
   }
 
   /** `conversation` selects only the runs that the agent asked directly from that chat. */
-  listForAgent(agentId: string, actingUser: string, options: { conversation?: string; limit: number; before?: string }): AgentRunRecord[] {
-    const where = ["((runs.asked_agent = ? AND runs.asked_peer IS NULL) OR (runs.caller_agent = ? AND runs.caller_peer IS NULL))", "conversations.acting_user = ?",
+  listForAgent(agentId: string, actingUsers: string[], options: { conversation?: string; limit: number; before?: string }): AgentRunRecord[] {
+    const where = ["((runs.asked_agent = ? AND runs.asked_peer IS NULL) OR (runs.caller_agent = ? AND runs.caller_peer IS NULL))",
+      "conversations.acting_user IN (SELECT value FROM json_each(?))",
       "runs.asking IS NOT 1"];
-    const args: unknown[] = [agentId, agentId, actingUser];
+    const args: unknown[] = [agentId, agentId, JSON.stringify(actingUsers)];
     if (options.conversation !== undefined) {
       // A wake-up turn in Main can continue a thread request. Its runs belong to the chat of the call.
       where.push("conversations.origin_agent = ?", "conversations.origin_gateway IS NULL",
@@ -659,6 +700,10 @@ export class AgentRunStore {
   close(): void { this.db.close(); }
 }
 
+export function sourceOf(conversation: AgentConversationRecord): AgentConversationSource | undefined {
+  return conversation.source === undefined ? undefined : JSON.parse(conversation.source) as AgentConversationSource;
+}
+
 export type AskToolInput = {
   callerAgentId: string;
   owner: string;
@@ -668,7 +713,9 @@ export type AskToolInput = {
   caller:
     /** `conversationId` is set in a wake-up turn: its calls stay in the conversation of the request. */
     | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string; deviceTurnToken?: string; threadTitle?: string }
-    | { kind: "agent-run"; sessionKey: string; turnKey?: string };
+    | { kind: "agent-run"; sessionKey: string; turnKey?: string }
+    /** A turn of a job or webhook run. `source.run` is its key. */
+    | { kind: "background"; source: AgentConversationSource; turnKey: string; requestText: string };
   waitLimitMs?: number;
   signal?: AbortSignal;
   /** Reads the files that the asking agent attaches. */
@@ -706,10 +753,12 @@ const RUN_NOT_FOUND = "Run not found.";
 const NOT_ANSWERED_HINT = "The user did not answer the request yet. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
 const HANDED_OFF_HINT = "Tell the user who you asked, then end your turn. Do not poll: one message will bring all reports.";
 const COPYING_HINT = "The files are still being copied. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
+const BACKGROUND_HANDED_OFF_HINT = "End your turn. Do not poll: one message will bring all reports. Then write the final answer of this run.";
 const STILL_WORKING_HINT = "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later.";
 
 function callerRef(caller: AskToolInput["caller"]): string {
   if (caller.kind === "agent-run") return caller.sessionKey;
+  if (caller.kind === "background") return caller.source.run;
   return caller.sessionRef === "durable-main" ? "main" : caller.sessionRef;
 }
 
@@ -723,9 +772,10 @@ function replyFilesOf(run: AgentRunRecord): RunFile[] {
 const wireFiles = (files: RunFile[]): WireFile[] =>
   files.flatMap(({ fileId, name, size }) => fileId ? [{ fileId, name, size }] : []);
 
-function reportText(request: string, reports: AgentReport[], files: ReadonlyMap<string, string>, hops: AgentHops): string {
+function reportText(request: string, reports: AgentReport[], files: ReadonlyMap<string, string>, hops: AgentHops, background: boolean): string {
   return [
-    "Reports from the agents that you asked. The user did not write this message. Write one reply to the user.",
+    background ? "Reports from the agents that you asked. Write the final answer of this run."
+      : "Reports from the agents that you asked. The user did not write this message. Write one reply to the user.",
     `Original request:\n${request}`,
     ...reports.map((report) => [
       `## ${report.name} (run ${report.run}): ${report.status}`,
@@ -800,6 +850,8 @@ export class AgentRunsService {
   private readonly held = new Set<string>();
   /** Groups that cannot be delivered before the next gateway start. */
   private readonly undeliverable = new Set<string>();
+  /** Why a job or webhook run cannot get its report. */
+  private readonly deliveryErrors = new Map<string, number>();
   private pumpTimer?: NodeJS.Timeout;
   private pumping = false;
   private pumpAgain = false;
@@ -820,6 +872,8 @@ export class AgentRunsService {
 
   async askable(owner: string, callerAgentId: string): Promise<AskableAgent[]> {
     const config = loadConfig();
+    const teamAgent = teamRunAgent(owner);
+    if (teamAgent !== undefined) return this.teamAskable(config, teamAgent, callerAgentId);
     const userId = owner === "local" ? undefined : owner;
     const allowed = await Promise.all(config.agents.map(async (agent: AgentConfig) => {
       if (agent.id === callerAgentId || !await durableModeFor(userId, agent)) return false;
@@ -837,6 +891,26 @@ export class AgentRunsService {
       .map(({ id, name, role }) => ({ id, name, ...(role ? { role } : {}) }));
   }
 
+  private async teamAskable(config: GatewayConfig, teamAgent: string, callerAgentId: string): Promise<AskableAgent[]> {
+    const { canTeamRunUseAgent } = await import("@mage/extension-multi-user");
+    const allowed = await Promise.all(config.agents.map(async (agent) => {
+      if (agent.id === callerAgentId || !durableAgentEligible(agent) || !canTeamRunUseAgent(teamAgent, agent.id)) return false;
+      if (!isCliRuntimeAgent(agent)) return true;
+      return assertCliRuntimeRun(agent, { actorKind: "service", actorUserId: undefined, source: "agent" }, config)
+        .then(() => true, () => false);
+    }));
+    return config.agents.filter((_, index) => allowed[index])
+      .map(({ id, name, role }) => ({ id, name, ...(role ? { role } : {}) }));
+  }
+
+  /** The viewer, and the team runs that the viewer can read. */
+  private async ownersOf(viewerOwner: string): Promise<string[]> {
+    const config = loadConfig();
+    if (!config.extensions?.multiUser?.enabled) return [viewerOwner];
+    const readable = await Promise.all(config.agents.map((agent) => userMayReadTeamRuns(agent.id, viewerOwner)));
+    return [viewerOwner, ...config.agents.filter((_, index) => readable[index]).map((agent) => teamRunOwner(agent.id))];
+  }
+
   /** Local agents, then agents of connected linked gateways. Only the local user of a desktop has links. */
   async askableAll(owner: string, callerAgentId: string): Promise<AskableAgent[]> {
     const local = await this.askable(owner, callerAgentId);
@@ -851,14 +925,14 @@ export class AgentRunsService {
     const { callerAgentId, owner } = input;
     if (args.action === "list") {
       return {
-        items: this.store.listForCaller(callerAgentId, owner, 20).map((run) => ({
+        items: this.store.listForCaller(callerAgentId, owner, 20, this.teamConversationId(input)).map((run) => ({
           runId: run.id, agent: askedAgentWireId(run), status: run.status, task: run.task, startedAt: run.startedAt,
           ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
         })),
       };
     }
     if (args.action === "start") return this.start(input, args.agent, args.message, args.files, args.handOff);
-    const own = this.store.findOwnRun(args.runId, callerAgentId, owner);
+    const own = this.store.findOwnRun(args.runId, callerAgentId, owner, this.teamConversationId(input));
     if (!own) return failure(RUN_NOT_FOUND);
     if (args.action === "resume") return this.start(input, askedAgentWireId(own), args.message, args.files, args.handOff, own);
     if (args.action === "stop") {
@@ -867,6 +941,17 @@ export class AgentRunsService {
     }
     if (!args.wait || !isLive(own)) return this.give(input, own.id);
     return this.waitForRun(input, own, this.callerRun(input));
+  }
+
+  /**
+   * All team jobs of an agent have one owner, so a team run reads only the runs of its own conversation.
+   * An empty ID matches nothing. Undefined: a user owns the runs, and no conversation limits them.
+   */
+  private teamConversationId(input: Pick<AskToolInput, "caller" | "callerAgentId" | "owner">): string | undefined {
+    const { caller, callerAgentId, owner } = input;
+    if (teamRunAgent(owner) === undefined) return;
+    if (caller.kind === "background") return this.store.conversationOfBackground(owner, callerAgentId, caller.source.run)?.id ?? "";
+    return this.callerRun(input)?.conversationId ?? "";
   }
 
   /** The hops of an agent. Without a session, it reads from a chat, which follows the setting and names no pair. */
@@ -912,7 +997,7 @@ export class AgentRunsService {
   }
 
   /** The live run of an agent that calls from its own agent run. A stopped turn has none. */
-  private callerRun({ caller, callerAgentId }: AskToolInput): AgentRunRecord | undefined {
+  private callerRun({ caller, callerAgentId }: Pick<AskToolInput, "caller" | "callerAgentId">): AgentRunRecord | undefined {
     if (caller.kind !== "agent-run") return undefined;
     const id = this.admitted.get(caller.sessionKey);
     // After a restart, the host continues the live run that it had.
@@ -965,9 +1050,15 @@ export class AgentRunsService {
     if (caller.kind === "chat" && this.stoppedTurns.has(caller.turnKey)) return refuse(failure("This turn was stopped."));
     const known = caller.kind === "agent-run"
       ? this.store.getConversation(parentRun!.conversationId)!
+      : caller.kind === "background" ? this.store.conversationOfBackground(owner, callerAgentId, caller.source.run)
       : (caller.conversationId === undefined ? undefined : this.store.getConversation(caller.conversationId)) ??
         this.store.conversationByTurnKey(caller.turnKey);
-    const conversation = known ?? this.createChatConversation(input);
+    const source = caller.kind === "background" ? caller.source : known && sourceOf(known);
+    const rootAgentId = caller.kind === "background" ? callerAgentId : known?.originAgentId;
+    // A stop of the job or webhook run can come during the awaits above.
+    if (source && (input.signal?.aborted || this.store.backgroundEnd(rootAgentId!, source.run))) return failure("This turn was stopped.");
+    const conversation = known ?? (caller.kind === "background"
+      ? this.createBackgroundConversation(input) : this.createChatConversation(input));
 
     const runId = randomUUID();
     const sessionKey = resumed?.sessionKey ?? `agent:${randomUUID()}`;
@@ -977,6 +1068,7 @@ export class AgentRunsService {
       runId, conversationId: conversation.id, agent: targetId, message, callerId: callerAgentId, callerName,
       resumes: resumed?.id, hop: limit, hopLimit: limit, takesFiles: true, parentRunId: parentRun?.id, viaRunId: this.askedFrom(parentRun, linked.peer),
       ...(files.length && { files: wireFiles(files) }),
+      ...((conversation.source || conversation.background) && { background: true as const }),
     };
     // A request with files is not a run until the other gateway has them.
     const requested = !!linked && (!!linked.needsApproval || files.length > 0);
@@ -1023,7 +1115,9 @@ export class AgentRunsService {
       if (answer.state === "ok" || answer.state === "pending") this.store.updateRun(runId, { acked: 1 });
       if (answer.state === "ok") this.approveRequest(runId);
     } else {
-      const origin = conversation.originConversation === "main" ? "Main" : "a thread";
+      const source = sourceOf(conversation);
+      const origin = source ? `the ${source.kind === "job" ? "scheduled job" : "webhook"} “${source.name}”`
+        : conversation.originConversation === "main" ? "Main" : "a thread";
       let copies: RunFile[];
       try {
         copies = await deliverRunFiles(files, { agentId: targetId, userId });
@@ -1031,17 +1125,55 @@ export class AgentRunsService {
         this.settleRun(runId, { state: "failed", error: error instanceof Error ? error.message : String(error) });
         return this.give(input, runId);
       }
-      const text = [`[from ${callerName} (agent), for ${input.userName}, in ${origin}]\n` +
+      const text = [`[from ${callerName} (agent), for ${teamRunAgent(owner) !== undefined ? "the team" : input.userName}, in ${origin}]\n` +
         `Your final answer goes back to ${callerName}. The user does not read this conversation. ` +
         `send_file attaches files to your answer.\n\n${message}`, runFileList(copies)].filter(Boolean).join("\n\n");
       if (!await this.admit(runId, targetId, sessionKey, owner, callerAgentId, callerName, text)) return this.give(input, runId);
     }
     const current = this.store.getRun(runId)!;
     if (handOff && isLive(current)) {
+      const handedOffHint = sourceOf(conversation) ? BACKGROUND_HANDED_OFF_HINT : HANDED_OFF_HINT;
       return { runId, agent: askedAgentWireId(current), status: current.status, hop: inserted.hop, hopLimit: limit,
-        hint: current.asking ? `${waitingHint(current)} ${HANDED_OFF_HINT}` : HANDED_OFF_HINT };
+        hint: current.asking ? `${waitingHint(current)} ${handedOffHint}` : handedOffHint };
     }
     return this.waitForRun(input, this.store.getRun(runId)!, parentRun);
+  }
+
+  private createBackgroundConversation({ callerAgentId, owner, caller }: AskToolInput): AgentConversationRecord {
+    if (caller.kind !== "background") throw new Error("Only a job or webhook turn starts this conversation");
+    const { source, requestText, turnKey } = caller;
+    return this.store.createConversation({
+      id: randomUUID(), actingUser: owner, firstAgentId: callerAgentId, originAgentId: callerAgentId,
+      originConversation: source.run, request: requestText, startedAt: this.now(), turnKey,
+      title: source.kind === "job" ? source.name : conversationTitle(requestText), source: JSON.stringify(source),
+    });
+  }
+
+  /**
+   * The state of a job or webhook run. `waiting`: it has runs without a delivered report, so it is not over.
+   * `report`: the request ID of the last delivered report, whose turn holds the latest answer.
+   * `ended`: a stop or a failure ended it, with the text of the failure.
+   */
+  backgroundState(agentId: string, run: string): { waiting: boolean; report?: string; ended?: { failure: string | null } } {
+    const groups = this.store.callerGroups(agentId, run);
+    const report = groups.flatMap((group) => group.reportRequest ?? []).at(-1);
+    const waiting = groups.some((group) => !group.delivered && this.store.groupRuns(group.turnKey).some((child) => !child.collected));
+    const ended = this.store.backgroundEnd(agentId, run);
+    return { waiting, ...(report && { report }), ...(ended && { ended }) };
+  }
+
+  /** Drops the reports of a job or webhook run, so nothing wakes it, and stops the runs below it. */
+  async stopBackground(agentId: string, run: string, by: string, failureText?: string): Promise<void> {
+    // Stored before the groups close, so no digest takes an earlier answer as the final one.
+    this.store.endBackground(agentId, run, by, failureText);
+    const groups = this.store.callerGroups(agentId, run).filter((group) => !group.delivered);
+    for (const group of groups) {
+      this.store.closeGroup(group.turnKey);
+      this.store.collectRequests(group.turnKey);
+    }
+    await Promise.all(groups.flatMap((group) => this.store.groupRuns(group.turnKey))
+      .map((child) => this.stopRunTree(child.id, { label: by })));
+    this.store.purgeRequests();
   }
 
   private createChatConversation({ callerAgentId, owner, caller }: AskToolInput): AgentConversationRecord {
@@ -1137,7 +1269,7 @@ export class AgentRunsService {
     conversation ??= this.store.createConversation({
       id: start.conversationId, actingUser: userId, firstAgentId: start.callerId, originAgentId: start.callerId,
       originGateway: peer.name, originConversation: "main", request: "", title: "", startedAt: this.now(),
-      turnKey: `peer:${start.conversationId}`, hopLimit: start.hopLimit,
+      turnKey: `peer:${start.conversationId}`, hopLimit: start.hopLimit, ...(start.background && { background: 1 }),
     });
     const sessionKey = resumed?.sessionKey ?? `agent:${randomUUID()}`;
     const run = {
@@ -1304,8 +1436,8 @@ export class AgentRunsService {
   }
 
   /** True when the agent asked for a run, so it can still read and stop it. */
-  hasRuns(callerAgentId: string, owner: string): boolean {
-    return this.store.listForCaller(callerAgentId, owner, 1).length > 0;
+  hasRuns(input: Pick<AskToolInput, "caller" | "callerAgentId" | "owner">): boolean {
+    return this.store.listForCaller(input.callerAgentId, input.owner, 1, this.teamConversationId(input)).length > 0;
   }
 
   openRemoteRuns() { return this.store.openRemoteRuns(); }
@@ -1566,8 +1698,10 @@ export class AgentRunsService {
         if (this.undeliverable.has(turnKey)) continue;
         try {
           if (await this.advance(turnKey)) again = true;
+          this.deliveryErrors.delete(turnKey);
         } catch {
           again = true;
+          await this.countDeliveryError(turnKey).catch(() => {});
         }
       }
     } finally {
@@ -1577,6 +1711,16 @@ export class AgentRunsService {
         this.schedulePump();
       }
     }
+  }
+
+  /** A job or webhook run cannot wait for a delivery that throws each time. */
+  private async countDeliveryError(turnKey: string): Promise<void> {
+    const errors = (this.deliveryErrors.get(turnKey) ?? 0) + 1;
+    this.deliveryErrors.set(turnKey, errors);
+    const group = this.store.group(turnKey);
+    if (errors < DELIVERY_ERROR_LIMIT || !group || group.delivered) return;
+    const conversation = this.store.getConversation(group.conversationId)!;
+    if (sourceOf(conversation) || conversation.background) await this.cannotDeliver(conversation, group);
   }
 
   /** Returns true when the group needs another look. */
@@ -1591,9 +1735,19 @@ export class AgentRunsService {
     }
     const owner = conversation.actingUser;
     const caller = getAgent(group.callerAgentId);
-    if (!caller || !await durableModeFor(owner === "local" ? undefined : owner, caller)) {
-      this.undeliverable.add(turnKey);
+    if (!caller || !(teamRunAgent(owner) !== undefined ? durableAgentEligible(caller)
+      : await durableModeFor(owner === "local" ? undefined : owner, caller))) {
+      await this.cannotDeliver(conversation, group);
       return false;
+    }
+    // A team run can lose the use of an agent while the runs below it work. A report must not wake that agent.
+    const teamAgent = teamRunAgent(owner);
+    if (teamAgent !== undefined && group.callerAgentId !== teamAgent) {
+      const { canTeamRunUseAgent } = await import("@mage/extension-multi-user");
+      if (!canTeamRunUseAgent(teamAgent, group.callerAgentId)) {
+        await this.cannotDeliver(conversation, group);
+        return false;
+      }
     }
     const host = await this.opts.hostFor(group.callerAgentId);
     if (!group.turnOver) {
@@ -1623,12 +1777,12 @@ export class AgentRunsService {
     const release = await this.opts.enterIngress?.(owner);
     const result = await host.deliverAgentReport({
       owner: conversation.actingUser, ref: group.callerRef, requestId, reports, conversationId: conversation.id,
-      text: reportText(parent ? parent.task : conversation.request, reports, lists, this.hops(conversation, group.callerAgentId)),
+      text: reportText(parent ? parent.task : conversation.request, reports, lists, this.hops(conversation, group.callerAgentId), !parent && !!conversation.source),
       ...(!parent && conversation.requestId && group.callerRef === conversation.originConversation ? { request: { id: conversation.requestId, text: conversation.request } } : {}),
       due: () => !this.closed && !this.store.group(turnKey)?.delivered,
     }).finally(release);
     if (result.state !== "admitted") {
-      if (result.state === "unavailable") this.undeliverable.add(turnKey);
+      if (result.state === "unavailable") await this.cannotDeliver(conversation, group);
       return result.state === "busy";
     }
     this.removeFiles(this.store.markDelivered(turnKey, parent?.id, requestId));
@@ -1638,6 +1792,20 @@ export class AgentRunsService {
       this.follow(parent.id, result.settled);
     }
     return false;
+  }
+
+  /** A chat gets the report at the next start. A job, webhook or agent run below one fails, or it would wait forever. */
+  private async cannotDeliver(conversation: AgentConversationRecord, group: AgentRunGroup): Promise<void> {
+    const source = sourceOf(conversation);
+    if (!source && !conversation.background) {
+      this.undeliverable.add(group.turnKey);
+      return;
+    }
+    const failureText = "The reports of the asked agents could not be delivered.";
+    // Its failure report goes up, and the end of the run stops the runs below it.
+    if (group.parentRunId) return this.settleRun(group.parentRunId, { state: "failed", error: failureText });
+    // A linked gateway has only the marker, and each of its groups has a parent run.
+    if (source) await this.stopBackground(group.callerAgentId, source.run, "the failure of the run", failureText);
   }
 
   private inSession<T>(sessionKey: string, operation: () => Promise<T>): Promise<T> {
@@ -1710,7 +1878,7 @@ export class AgentRunsService {
 
   async listVisible(viewerOwner: string, agentId: string, options: { conversation?: string; limit: number; before?: string }): Promise<AgentRunRecord[]> {
     const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
-    return this.store.listForAgent(agentId, viewerOwner, options).filter((run) => run.askedPeer || visible.has(run.askedAgentId));
+    return this.store.listForAgent(agentId, await this.ownersOf(viewerOwner), options).filter((run) => run.askedPeer || visible.has(run.askedAgentId));
   }
 
   /** The thread of a conversation got a title or a new one. */
@@ -1725,7 +1893,7 @@ export class AgentRunsService {
     const visible = new Set((await this.askable(owner, "__none__")).map((entry) => entry.id));
     const needle = q ? fold(q) : null;
     const named = needle === null ? [] : loadConfig().agents.filter((entry) => fold(entry.name).includes(needle)).map((entry) => entry.id);
-    return { visible, filter: { user: owner, visible: JSON.stringify([...visible]), agent: agent ?? null, q: needle, named: JSON.stringify(named) } };
+    return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), agent: agent ?? null, q: needle, named: JSON.stringify(named) } };
   }
 
   /** The counts and the agent filter of the pages. Both ignore the filter and the search. */
@@ -1743,7 +1911,7 @@ export class AgentRunsService {
         ...(run.askedPeer ? { avatar: run.askedAvatar } : { localId: run.askedAgentId }) });
     }
     return { counts: this.store.pageCounts(all), agents: [...agents.values()].sort((a, b) => a.name.localeCompare(b.name)),
-      access: (JSON.parse(filter.visible) as string[]).sort().join() };
+      access: [...JSON.parse(filter.visible) as string[], ...(JSON.parse(filter.users) as string[]).slice(1)].sort().join() };
   }
 
   /** The runs of a conversation that the viewer can see, each under its nearest visible parent. */
@@ -1807,7 +1975,7 @@ export class AgentRunsService {
   async detailVisible(viewerOwner: string, runId: string): Promise<{ run: AgentRunRecord; conversation: AgentConversationRecord } | undefined> {
     const run = this.store.getRun(runId);
     const conversation = run && this.store.getConversation(run.conversationId);
-    if (!run || !conversation || conversation.actingUser !== viewerOwner) return undefined;
+    if (!run || !conversation || !(await this.ownersOf(viewerOwner)).includes(conversation.actingUser)) return undefined;
     const visible = await this.askable(viewerOwner, "__none__");
     const ids = new Set(visible.map((agent) => agent.id));
     return !run.asking && (run.askedPeer || ids.has(run.askedAgentId))
@@ -1872,6 +2040,11 @@ export class AgentRunsService {
     return this.store.runsInConversation(run.conversationId)
       // A request without an answer is not a run.
       .filter((child) => !child.asking && child.parentRunId === run.id && (child.askedPeer || visible.has(child.askedAgentId)));
+  }
+
+  async visibleRunIds(viewerOwner: string, conversationId: string): Promise<Set<string>> {
+    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    return new Set(this.visibleRuns(conversationId, visible).map((run) => run.id));
   }
 
   runById(runId: string) { return this.store.getRun(runId); }

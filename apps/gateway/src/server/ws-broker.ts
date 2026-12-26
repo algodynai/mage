@@ -1,3 +1,4 @@
+import { teamRunAgent } from "../durable/team-run-owner.js";
 import { platformName } from "@mage/shared/branding";
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocket, WebSocketServer, type VerifyClientCallbackAsync } from "ws";
@@ -612,9 +613,21 @@ export class WsBroker {
     this.disposers.push(() =>
       agentEventBus.off("subagent.changed", onSubagentChanged)
     );
-    const onAgentRunChanged = (event: WsAgentRunChangedEvent) => {
+    const onAgentRunChanged = (changed: WsAgentRunChangedEvent & { askedAgent?: string }) => {
+      const { askedAgent, ...event } = changed;
+      const teamAgent = event.owner === undefined ? undefined : teamRunAgent(event.owner);
       for (const ws of this.connectedClients) {
-        if (authAdapter.isMultiUserEnabled() && (!event.owner || this.authContexts.get(ws)?.session.userId !== event.owner)) continue;
+        const userId = this.authContexts.get(ws)?.session.userId;
+        if (teamAgent !== undefined) {
+          // Only the viewers who can read the team run and use the asked agent. The wire event names no owner.
+          if (userId) {
+            void import("../extensions/runtime.js").then(async ({ userMayReadTeamRuns }) =>
+              await userMayReadTeamRuns(teamAgent, userId) && await userMayReadTeamRuns(askedAgent ?? teamAgent, userId))
+              .then((may) => { if (may) this.send(ws, { ...event, owner: userId }); });
+          }
+          continue;
+        }
+        if (authAdapter.isMultiUserEnabled() && (!event.owner || userId !== event.owner)) continue;
         this.send(ws, event);
       }
     };

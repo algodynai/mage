@@ -3,8 +3,9 @@ import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch, ty
 import type { ScheduleRun } from "@mage/shared/types";
 import { fetchRunDetail, fetchRunWindow, fetchTeamRunDetail, fetchTeamRunWindow } from "../../api/feed";
 import { gatewayKey, type GatewayName } from "../../api/gateway";
-import { fetchScheduleRunTrace } from "../../api/schedules";
+import { fetchScheduleRunTrace, stopScheduleRun } from "../../api/schedules";
 import type { FullHistoryMessage } from "../../api/types";
+import { createBackgroundAgentRuns, OpenConversationLink } from "../../components/chat/background-run";
 import { createAgentJobs, formatRunStart, runConversationAccess } from "../../components/chat/agent-jobs";
 import { FEED_PAGE_SIZE } from "../../components/chat/feed-window";
 import { Button } from "../../components/ui/Button";
@@ -77,6 +78,20 @@ function JobRun(props: {
   const [natural, setNatural] = createSignal<RunConversation>();
   const [pollError, setPollError] = createSignal<string>();
   const [now, setNow] = createSignal(Date.now());
+  const agentRuns = createBackgroundAgentRuns(props.agentId, () => { const run = record(); return run && naturalConversationKey(run); });
+  const [stopping, setStopping] = createSignal(false);
+  const [stopFailed, setStopFailed] = createSignal(false);
+  async function stop() {
+    setStopping(true);
+    setStopFailed(false);
+    try {
+      await stopScheduleRun(props.agentId, props.jobId, props.gateway);
+      await tick();
+    } catch {
+      setStopFailed(true);
+      setStopping(false);
+    }
+  }
   let candidate: { key: string; kind: "own" | "team"; conversation: RunConversation } | undefined;
   let stopPolling: (() => void) | undefined;
   let generation = 0;
@@ -167,6 +182,7 @@ function JobRun(props: {
       setRecord(trace.run);
       setMessages(trace.messages);
       setPollError(undefined);
+      void agentRuns()?.refresh();
     } catch (error) {
       // This view belongs to one run, so the earlier answer is still its own. Polling goes on.
       if (mine === generation) setPollError(error instanceof Error ? error.message : "Failed to load run trace.");
@@ -220,6 +236,11 @@ function JobRun(props: {
         const current = job();
         return !!current && jobs.canRun(current) && run().status !== "running";
       };
+      // The gateway says when the run can stop: not while its check script runs. The access rule is that of "Run now".
+      const canStop = () => {
+        const current = job();
+        return !!current && jobs.canRun(current) && run().status === "running" && !!current.state?.stoppable;
+      };
       const busy = () => {
         const current = job();
         return !!current && (!!jobs.starting[current.id] || jobs.isRunning(current));
@@ -240,7 +261,15 @@ function JobRun(props: {
                 <Show when={duration()}>{(text) => <span>{text()}</span>}</Show>
                 <Show when={run().runKind === "silent_tick"}><span>Skipped</span></Show>
               </p>
+              <OpenConversationLink runs={agentRuns()?.runs()} />
             </div>
+            <Show when={canStop()}>
+              <div class="run-actions">
+                <Button size="sm" icon="square" class="run-stop" disabled={stopping()} onClick={() => void stop()}>
+                  {stopping() ? "Stopping…" : "Stop"}
+                </Button>
+              </div>
+            </Show>
             <Show when={canRunNow() ? job() : undefined}>{(current) =>
               <div class="run-actions">
                 <Tooltip label={busy() ? `${current().name} is running` : "Run now"} placement="bottom">
@@ -256,6 +285,7 @@ function JobRun(props: {
           </div>
         </header>
         <Show when={jobs.actions.error()}>{(error) => <Notice>{error()}</Notice>}</Show>
+        <Show when={stopFailed() && run().status === "running"}><Notice>Couldn’t stop this run. Try again.</Notice></Show>
         <Show when={pollError()}>{(error) => <Notice>{error()}</Notice>}</Show>
         <Show when={notice()}>{(current) => <RunNoticeView notice={current()} />}</Show>
         <RunFacts facts={facts()} />
@@ -263,7 +293,7 @@ function JobRun(props: {
           <section class="run-conversation-block">
             <div class="run-conv-label">Conversation</div>
             <Show when={natural()} fallback={<OlderConversation agentId={props.agentId} messages={messages()} running={run().status === "running"} noAccess={noAccess(run())} />}>
-              {(conversation) => <NaturalConversation agentId={props.agentId} conversation={conversation()} running={run().status === "running"} startedAt={Date.parse(run().startedAt)} dropPrompt />}
+              {(conversation) => <NaturalConversation agentId={props.agentId} conversation={conversation()} running={run().status === "running"} startedAt={Date.parse(run().startedAt)} dropPrompt agentRuns={agentRuns()} />}
             </Show>
           </section>
         </Show>

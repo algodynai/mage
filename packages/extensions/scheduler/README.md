@@ -56,6 +56,10 @@ showing thinking, text, tool calls, and buffered tool results before they are sa
 The view follows the bottom until you scroll up; scroll back down to resume.
 Completion switches to the finished view automatically without a reload.
 
+`POST /api/schedules/:agentId/:id/stop` stops the current run and returns
+`{ status: "stopped" | "already_finished" }`. It returns 409 while the check script
+runs. `GET /api/schedules` gives `state.stoppable: true` while Stop can act.
+
 `GET /api/schedules/:agentId/:id/runs/:runId/trace` returns
 `{ run, messages }`, where `messages` merges canonical full history with the live
 turn while the run is running. It uses the same

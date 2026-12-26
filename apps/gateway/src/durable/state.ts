@@ -32,6 +32,10 @@ export type BackgroundChild = {
   teamParent?: string;
   name: string;
   kind: "job" | "webhook" | "agent";
+  /** The team owner of an agent run that a team job or webhook asked for. */
+  teamOwner?: string;
+  /** The `Schedule` of a job run, as JSON. */
+  schedule?: string;
   /** The agent that asked, for an agent run. */
   caller?: string;
   createdAt?: number;
@@ -81,6 +85,8 @@ export const ChildInputEntry = defineEntry<{
   name: string;
   owner?: string;
   deliveryId?: string;
+  /** The reports that woke a job or webhook run. */
+  agentReports?: StoredAgentReports;
 }>("yoplai.child-input");
 export const ChildDigestEntry = defineEntry<{
   timestamp: number;

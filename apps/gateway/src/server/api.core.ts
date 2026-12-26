@@ -26,7 +26,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { DURABLE_MAIN_SESSION_ID, isPiSdk, resolveDefaultProjectManager, resolveHomeDir, resolveQueueMode } from "@mage/shared";
+import { type FeedItem, DURABLE_MAIN_SESSION_ID, isPiSdk, resolveDefaultProjectManager, resolveHomeDir, resolveQueueMode } from "@mage/shared";
 import { eligibleMainAgents } from "@mage/shared/main-agent";
 import { readMcpServerSources } from "../capabilities/catalog.js";
 import { aggregateMcpCandidates, readMcpIconCache, readSharedMcpServerSources, readTopExtensions, sanitizeTopExtensions, writeTopExtensions } from "../extensions/top-extensions.js";
@@ -90,7 +90,7 @@ import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { askedAgentName, askedAgentWireId, callerAgentName, callerAgentWireId,
   type AgentRunRecord, type AgentRunsService, type AgentConversationRecord,
-  parsePagePosition, type AgentRef, type ConversationEntry, type ConversationPageQuery } from "../durable/agent-runs.js";
+  parsePagePosition, sourceOf, type AgentRef, type ConversationEntry, type ConversationPageQuery } from "../durable/agent-runs.js";
 import { askAgentsBlock } from "../durable/prompt.js";
 import { configuredHopLimit, hopLimitOf } from "../durable/hop-limit.js";
 import { resolveAvatarForApi } from "./agent-avatar.js";
@@ -1822,7 +1822,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     callerName: callerAgentName(run),
     ...(callerAvatar ? { callerAvatar } : {}),
     toolCallId: run.toolCallId,
-    origin: { kind: "chat", agentId: conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId, conversation: conversation.originConversation, request: conversation.request, title: conversation.title },
+    origin: { kind: "chat", agentId: conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId, conversation: conversation.originConversation, request: conversation.request, title: conversation.title, source: sourceOf(conversation) },
     task: run.task,
     status: run.status,
     ...(waitingFor.length ? { waitingFor } : {}),
@@ -1871,7 +1871,8 @@ function toAgentConversation(service: AgentRunsService, { conversation, runs, en
       agentId,
       name: (asked ? callerAgentName(asked) : local?.name) ?? originAgentId,
       ...(avatar ? { avatar } : {}),
-      ...(originGateway ? {} : { place: originConversation === "main" ? "Main" : conversation.threadTitle ?? "Thread" }),
+      ...(originGateway ? {} : conversation.source ? { source: sourceOf(conversation) }
+        : { place: originConversation === "main" ? "Main" : conversation.threadTitle ?? "Thread" }),
     },
     request: conversation.request,
     startedAt: conversation.startedAt,
@@ -1970,8 +1971,11 @@ api.get("/agents/:id/agent-runs", async (c) => {
   });
   const userName = await agentRunUserName(owner);
   const conversations = await service.conversationsOf(owner, runs);
+  const visibleRunIds = new Map(await Promise.all([...conversations.keys()]
+    .map(async (id) => [id, await service.visibleRunIds(owner, id)] as const)));
   return c.json({
-    items: runs.map((run) => toAgentRun(service, run, conversations.get(run.conversationId)!, userName)),
+    items: runs.map((run) => toVisibleAgentRun(service, run, conversations.get(run.conversationId)!,
+      visibleRunIds.get(run.conversationId)!, userName)),
     ...(working ? { working } : {}),
   });
 });
@@ -2030,10 +2034,12 @@ api.get("/agents/:id/agent-runs/:runId", async (c) => {
     : { items: [], live: null };
   const service = durableWeb.agentRuns;
   const userName = await agentRunUserName(owner);
+  const visibleRunIds = await service.visibleRunIds(owner, run.conversationId);
   const runPath = service.pathOf(run);
+  const shownPath = runPath.filter((step) => visibleRunIds.has(step.id));
   const children = await service.childrenOf(owner, run);
   const body: AgentRunDetail = {
-    ...toAgentRun(service, run, conversation, userName),
+    ...toVisibleAgentRun(service, run, conversation, visibleRunIds, userName),
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     steps,
     ...runDetailFiles(service.filesOf(run)),
@@ -2043,10 +2049,10 @@ api.get("/agents/:id/agent-runs/:runId", async (c) => {
     path: [
       { agentId: callerAgentWireId(runPath[0]), name: callerAgentName(runPath[0]),
         avatar: runPath[0].callerPeer ? undefined : resolveAvatarForApi(getAgent(runPath[0].callerAgentId)) },
-      ...runPath.map((step) => ({ agentId: askedAgentWireId(step), name: askedAgentName(step),
+      ...shownPath.map((step) => ({ agentId: askedAgentWireId(step), name: askedAgentName(step),
         avatar: step.askedPeer ? step.askedAvatar : resolveAvatarForApi(getAgent(step.askedAgentId)) })),
     ].map(({ avatar, ...step }) => ({ ...step, ...(avatar ? { avatar } : {}) })),
-    children: children.map((child) => toAgentRun(service, child, conversation, userName)),
+    children: children.map((child) => toVisibleAgentRun(service, child, conversation, visibleRunIds, userName)),
   };
   return c.json(body);
 });
@@ -2322,11 +2328,26 @@ api.get("/agents/:id/team-runs/messages/:messageId", (c) => teamRunsRoute(c, asy
   return detail ? c.json(detail) : c.json({ error: "Team run or message not found" }, 404);
 }));
 
+/** A report message holds each reply and the hops with every asked agent, so its text is always built again. */
+function withoutHiddenReports(items: FeedItem[], visible: Set<string>): FeedItem[] {
+  return items.flatMap<FeedItem>((item) => {
+    if (item.role !== "event" || item.kind !== "agent-reports") return [item];
+    const reports = item.reports.filter((report) => visible.has(report.agentId));
+    if (!reports.length) return [];
+    const text = reports.map((report) => `## ${report.name} (run ${report.run}): ${report.status}\n\n${report.text}`).join("\n\n");
+    return [{ ...item, reports, text }];
+  });
+}
+
 api.get("/agents/:id/team-runs/feed", (c) => teamRunsRoute(c, async (host) => {
   const query = feedWindowQuery(c.req);
   if ("error" in query) return c.json(query, 400);
   const window = await host?.teamRunFeed(c.req.query("run") ?? "", query.limit, query.selector);
-  return window ? c.json(window) : c.json({ error: "Team run or message not found" }, 404);
+  // An admin of this agent can lack access to an agent that it asked.
+  const viewer = (await getRequestAuthContext(c))!.user.id;
+  const { durableWeb } = c.env as { durableWeb: DurableWeb };
+  const visible = new Set((await durableWeb.agentRuns.askable(viewer, "__none__")).map((agent) => agent.id));
+  return window ? c.json({ ...window, items: withoutHiddenReports(window.items, visible) }) : c.json({ error: "Team run or message not found" }, 404);
 }));
 
 api.get("/agents/:id/feed", (c) => durableRoute(c, async (open, principal) => {

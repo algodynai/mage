@@ -44,6 +44,19 @@ export function isGatewayLinkReady(): boolean {
   return runtime?.gatewayLinks?.isReady() === true;
 }
 
+/** A team run of `runAgentId` can use a Public agent, and an agent that shares a team with it. */
+export function canTeamRunUseAgent(runAgentId: string, agentId: string): boolean {
+  const activeRuntime = getMultiUserRuntime();
+  if (!activeRuntime) return true;
+  const { forks } = activeRuntime;
+  const target = forks.getForkByAgentId(agentId);
+  if (!target || target.public) return true;
+  const source = forks.getForkByAgentId(runAgentId);
+  if (!source) return false;
+  const teams = new Set(forks.listTeamsForFork(source.sourcePoolId));
+  return forks.listTeamsForFork(target.sourcePoolId).some((team) => teams.has(team));
+}
+
 /** Agents with no access record are Public. */
 export function canUserUseAgent(userId: string, agentId: string): boolean {
   const activeRuntime = getMultiUserRuntime();

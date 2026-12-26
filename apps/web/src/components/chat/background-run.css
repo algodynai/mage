@@ -1,0 +1,19 @@
+.background-run-avatar {
+  display: inline-grid; flex: none; place-items: center; box-sizing: border-box; width: 16px; height: 16px;
+  border: 1px solid var(--line); border-radius: var(--r-full); background: var(--sunken); color: var(--ink-muted);
+}
+/* The ellipsis cuts a long name, and the pseudo-element must stay outside the cut. */
+.background-run-link { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-sm); color: inherit; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.background-run-link:hover { text-decoration: underline; }
+.background-run-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 768px) {
+  /* A 44 px touch area that does not move the line. */
+  .background-run-link { display: inline-block; margin-block: -14px; padding-block: 14px; }
+}
+.background-run-open { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; border-radius: var(--r-sm); color: var(--accent-ink); font: 500 13px/18px var(--font); text-decoration: none; }
+.background-run-open:hover { text-decoration: underline; }
+.background-run-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 768px) { .background-run-open { min-height: 44px; margin-block: -6px; } }
+.ui-button.run-stop .lucide { width: 9px; height: 9px; fill: currentColor; }
+.run-stop:hover:enabled { color: var(--danger); }
+@media (max-width: 768px) { .run-actions .ui-button.run-stop { width: auto; min-height: 44px; padding-inline: 12px; } }

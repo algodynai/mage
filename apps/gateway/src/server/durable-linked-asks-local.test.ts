@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRun, AgentRunDetail, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
+import type { AgentRun, AgentRunDetail, ExtensionContext, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { json, linkedGateways } from "../test-utils/linked-rooms.js";
 
@@ -523,4 +523,49 @@ it("shows no hop line for a request that the user refused", async () => {
   expect(prompts(hub)).toContain("I asked Lode.");
   expect(prompts(hub)).not.toContain("You and scout");
   iris.close();
+}, 90_000);
+
+const job = { agentId: "pilot", jobId: "loaves", jobName: "Loaf count", tickTime: 1_790_000_000_000, prompt: "Ask Pom.", schedule: { cron: "15 10 * * 1-5", tz: "UTC" } };
+const nobody = (agent: string) =>
+  `Nobody is there to approve a request to an agent on orchard-desktop. The user can allow it for ${agent}'s scheduled jobs in “Access to this Mac”.`;
+const allowJobs = async ({ desktop }: Linked, agentId: string) =>
+  expect((await desktop.request(`/api/relay/agent-settings?agentId=${agentId}`, json("PUT", { fullBackground: true }))).status).toBe(200);
+
+it.each(["off", "on"])("runs a job of the other gateway that asks an agent on the laptop, with the scheduled jobs switch %s and no card", async (state) => {
+  let ctx!: ExtensionContext;
+  const gateways = await start({ startChannels(context) { ctx = context; } });
+  const { hub, desktop } = gateways;
+  const pom = await page(gateways, POM);
+  if (state === "on") await allowJobs(gateways, "iris@ridge");
+  hub.script(askTool(LODE, "Count the loaves."), "Job done.");
+  await desktop.script("Nine loaves.");
+  const result = await ctx.runJobTick!({ ...job, agentId: "iris", owner: hub.accountId("alice"), signal: new AbortController().signal });
+  expect(result).toMatchObject({ status: "done", result: { payloads: [{ text: "Job done." }] } });
+  const asked = JSON.stringify(hub.requests.at(-1)?.messages);
+  if (state === "on") expect(asked).toContain("Nine loaves.");
+  else expect(asked).toContain(nobody("Iris").replaceAll('"', '\\"'));
+  expect(await localRuns(gateways, "scout")).toHaveLength(state === "on" ? 1 : 0);
+  expect(pom.cards()).toEqual([]);
+  pom.close();
+}, 90_000);
+
+it.each(["off", "on"])("gives no card for a job on the laptop whose linked agent asks the laptop back, with the switch %s", async (state) => {
+  vi.stubEnv("FIXTURE_JOBS", "1");
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const iris = await page(gateways, "pilot");
+  const pom = await page(gateways, POM);
+  if (state === "on") await allowJobs(gateways, "iris@ridge");
+  hub.script(askTool(LODE, "Count the loaves."), "Pom is done.");
+  await desktop.script(askTool(POM, "Ask Lode."), ...(state === "on" ? ["Nine loaves."] : []), "The job is done.");
+  desktop.tick({ ...job, owner: "local" });
+  await until(async () => expect(await localFeed(gateways)).toContain("The job is done."));
+  const asked = JSON.stringify(hub.requests.at(-1)?.messages);
+  if (state === "on") expect(asked).toContain("Nine loaves.");
+  else expect(asked).toContain("Nobody is there to approve a request to an agent on orchard-desktop.");
+  await until(async () => expect((await localRuns(gateways)).filter((run) => run.agentId === POM)).toMatchObject([{ status: "done" }]));
+  expect((await localRuns(gateways, "scout")).filter((run) => run.agentId === "scout")).toHaveLength(state === "on" ? 1 : 0);
+  expect([...iris.cards(), ...pom.cards()]).toEqual([]);
+  iris.close();
+  pom.close();
 }, 90_000);

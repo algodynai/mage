@@ -810,7 +810,7 @@ const schedulerExtension: Extension = {
       if (!(await canAccessJob(agentId, id, requestUserId(c)))) return c.json({ error: "Schedule owner access required" }, 403);
       if (!(await scheduler.list(agentId)).some((candidate) => candidate.id === id)) return c.json({ error: "Schedule not found" }, 404);
       try {
-        return c.json({ status: await scheduler.stopRun(agentId, id, requestUserName(c) ?? "user") });
+        return c.json({ status: await scheduler.stopRun(agentId, id, requestUserName(c) ?? (getSchedulerContext().getConfig().localUser?.name?.trim() || "user")) });
       } catch (error) {
         if (error instanceof ScheduleInCheckScriptError) return c.json({ error: error.message }, 409);
         throw error;

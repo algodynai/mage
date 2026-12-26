@@ -169,6 +169,23 @@ describe("scheduled-job agent access", () => {
     expect((await response.json()).map((alert: { jobId: string }) => alert.jobId)).toEqual([jobId, privateJob.id]);
   });
 
+  it("names the local user on a run that they stop", async () => {
+    const context = getSchedulerContext();
+    context.getConfig().extensions!.multiUser!.enabled = false;
+    context.getConfig().localUser = { name: "Sam" };
+    context.getConfig().enableCronMonitoring = true;
+    actor = undefined as unknown as RequestAuthContext;
+    vi.mocked(context.runAgent).mockImplementationOnce(() => new Promise<never>(() => {}));
+    const run = getScheduler().runNow("alpha", jobId);
+    await vi.waitFor(async () => expect((await getScheduler().list("alpha"))[0]).toMatchObject({ state: { stoppable: true } }));
+
+    const response = await app.request(`/api/schedules/alpha/${jobId}/stop`, { method: "POST" });
+    await run;
+
+    expect(await response.json()).toEqual({ status: "stopped" });
+    expect(await getScheduler().listRuns("alpha", jobId)).toEqual([expect.objectContaining({ error: "Stopped by Sam" })]);
+  });
+
   it("omits manual pauses and enabled jobs with a stale credential reason", async () => {
     actor = { user: { id: "root", role: "superadmin", approved: true }, session: { id: "test", userId: "root" } };
     await getScheduler().update("alpha", jobId, { enabled: false });

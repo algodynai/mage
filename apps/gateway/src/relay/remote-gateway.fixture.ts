@@ -5,6 +5,7 @@ import os from "node:os";
 import { existsSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { setTimeout } from "node:timers/promises";
+import type { JobTickInput } from "@mage/shared";
 import { writeTestV3Config } from "../test-utils/v3-config.js";
 
 const home = process.env.FIXTURE_HOME ?? "";
@@ -43,8 +44,14 @@ if (gate) {
 } else {
   faux.script(reply);
 }
-const server = startServer(0, "127.0.0.1", undefined, { createModels: faux.createModels });
-if (process.send) process.on("message", (message: { script?: Parameters<typeof faux.script>; gate?: string; count?: boolean; prompts?: boolean }) => {
+// With FIXTURE_JOBS=1, a test can run a job tick of this gateway.
+const jobs = process.env.FIXTURE_JOBS === "1"
+  ? (await import("../extensions/context.js")).createExtensionContext((await import("../config/index.js")).loadConfig())
+  : undefined;
+const server = startServer(0, "127.0.0.1", undefined, { createModels: faux.createModels, channelContext: jobs });
+if (process.send) process.on("message", (message: { script?: Parameters<typeof faux.script>; gate?: string; count?: boolean; prompts?: boolean; tick?: Omit<Extract<JobTickInput, { owner: string }>, "signal"> }) => {
+  // The test reads the result of the job from the feed.
+  if (message.tick) void jobs?.runJobTick?.({ ...message.tick, signal: new AbortController().signal }).catch((error: unknown) => console.warn(error));
   if (message.count) process.send?.({ count: faux.callCount() });
   if (message.prompts) process.send?.({ prompts: JSON.stringify(faux.requests.map((request) => request.messages)) });
   if (message.script) {

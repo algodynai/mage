@@ -1028,7 +1028,8 @@ export class AgentRunsService {
     const userId = owner === "local" ? undefined : owner;
     let files: RunFile[] = [];
     if (paths.length) {
-      if (!input.fileAccess) return failure("Files can't be attached here.");
+      // A team run has no user, so it has no place to keep or open files.
+      if (!input.fileAccess || teamRunAgent(owner) !== undefined) return failure("Files can't be attached here.");
       try {
         files = await snapshotRunFiles(paths, input.fileAccess, { agentId: callerAgentId, userId });
       } catch (error) {
@@ -1056,7 +1057,7 @@ export class AgentRunsService {
     const source = caller.kind === "background" ? caller.source : known && sourceOf(known);
     const rootAgentId = caller.kind === "background" ? callerAgentId : known?.originAgentId;
     // A stop of the job or webhook run can come during the awaits above.
-    if (source && (input.signal?.aborted || this.store.backgroundEnd(rootAgentId!, source.run))) return failure("This turn was stopped.");
+    if (source && (input.signal?.aborted || this.store.backgroundEnd(rootAgentId!, source.run))) return refuse(failure("This turn was stopped."));
     const conversation = known ?? (caller.kind === "background"
       ? this.createBackgroundConversation(input) : this.createChatConversation(input));
 
@@ -1154,12 +1155,12 @@ export class AgentRunsService {
    * `report`: the request ID of the last delivered report, whose turn holds the latest answer.
    * `ended`: a stop or a failure ended it, with the text of the failure.
    */
-  backgroundState(agentId: string, run: string): { waiting: boolean; report?: string; ended?: { failure: string | null } } {
+  backgroundState(agentId: string, run: string): { asked: boolean; waiting: boolean; report?: string; ended?: { failure: string | null } } {
     const groups = this.store.callerGroups(agentId, run);
     const report = groups.flatMap((group) => group.reportRequest ?? []).at(-1);
     const waiting = groups.some((group) => !group.delivered && this.store.groupRuns(group.turnKey).some((child) => !child.collected));
     const ended = this.store.backgroundEnd(agentId, run);
-    return { waiting, ...(report && { report }), ...(ended && { ended }) };
+    return { asked: groups.length > 0, waiting, ...(report && { report }), ...(ended && { ended }) };
   }
 
   /** Drops the reports of a job or webhook run, so nothing wakes it, and stops the runs below it. */
@@ -1173,7 +1174,7 @@ export class AgentRunsService {
     }
     await Promise.all(groups.flatMap((group) => this.store.groupRuns(group.turnKey))
       .map((child) => this.stopRunTree(child.id, { label: by })));
-    this.store.purgeRequests();
+    this.purgeRequests();
   }
 
   private createChatConversation({ callerAgentId, owner, caller }: AskToolInput): AgentConversationRecord {
@@ -1348,7 +1349,8 @@ export class AgentRunsService {
     const userId = this.store.getConversation(run.conversationId)!.actingUser;
     return {
       userId: userId === "local" ? undefined : userId,
-      refusal: run.callerPeer && !run.callerFiles
+      refusal: teamRunAgent(userId) !== undefined ? "Files can't be attached here."
+        : run.callerPeer && !run.callerFiles
         ? `${run.callerGateway} must be updated to receive files. Nothing was sent.` : undefined,
       attach: async (file: RunFile) => {
         // A caller on this gateway gets its copy now. A linked caller asks for the file later.

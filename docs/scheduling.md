@@ -46,6 +46,7 @@ A job that runs in Natural conversations can use `ask_agent`, in `sync` and `asy
 - The time limit covers the wait. At the limit, all runs below the job stop.
 - A user job can ask each agent that the owner can use, also on linked gateways.
 - A team job can ask a Public agent, or an agent that shares a team with the job agent. It can't ask an agent on a linked gateway.
+- A team run cannot send or receive files. `ask_agent` with `files` and `send_file` return an error.
 - The `scheduled jobs` switch must be on for an agent that needs your OK. If it is off, the call fails immediately.
 
 Use **Stop** (`POST /api/schedules/:agentId/:id/stop`) to stop a run and all runs below it.

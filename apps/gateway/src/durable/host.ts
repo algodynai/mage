@@ -920,7 +920,11 @@ export class DurableHost {
     const key = this.childKeys.get(conversation.id)!;
     let current = submission;
     for (;;) {
-      const result = await this.waitForChild(conversation, current, owner);
+      // A shutdown gives a run that asked an agent no result: the next start continues it.
+      const result = await this.waitForChild(conversation, current, owner).catch((error: unknown) => {
+        if (this.activeWorkClosed && service?.backgroundState(this.agent.id, key).asked) return new Promise<never>(() => {});
+        throw error;
+      });
       if (!service || result.meta.aborted) return result;
       for (;;) {
         // A shutdown gives no result: the next start continues the run.

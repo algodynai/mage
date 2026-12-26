@@ -19,6 +19,8 @@
 .agent-files--button .agent-file:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 @media (max-width: 768px) {
+  /* 36px chips on a 44px pitch, so that the touch areas of 2 rows do not overlap. */
+  .agent-files--button { row-gap: 8px; }
   .agent-files--button .agent-file { height: 36px; }
   /* A 44px touch area around the 36px chip. */
   .agent-files--button .agent-file::after { content: ""; position: absolute; inset: -5px 0; }

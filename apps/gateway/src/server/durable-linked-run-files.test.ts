@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DURABLE_MAIN_SESSION_ID, type AgentRun, type AgentRunDetail, type FeedWindow, type WsDeviceApprovalRequest } from "@mage/shared";
@@ -186,6 +186,22 @@ it("takes only the announced size, and nothing after the request ends", async ()
   } finally {
     sender.close();
   }
+}, 90_000);
+
+it("copies 25 MB from the laptop to Pom, and back with the reply", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  // Random bytes, so that a lost order of the chunks shows.
+  const content = randomBytes(MB25);
+  await workspace(desktop.dataDir, "pilot", "big.md", content);
+  const users = await (await hub.request("alice", "/api/me")).json() as { user?: { id: string }; id?: string };
+  const received = path.join(folder(hub.home, "iris", users.user?.id ?? users.id!), "big.md");
+  hub.script({ tool: "send_file", args: { path: received } }, "Sent back.");
+  await desktop.script(askTool(POM, "Return it.", ["big.md"]), "Iris sent it back.");
+  await say(gateways, "Ask Pom.");
+  await until(async () => expect(await localFeed(gateways)).toContain("Iris sent it back."));
+  expect((await fs.readFile(received)).equals(content)).toBe(true);
+  expect((await fs.readFile(path.join(folder(desktop.dataDir, "pilot"), "big.md"))).equals(content)).toBe(true);
 }, 90_000);
 
 it("gives the laptop the reply file of Pom, and only its user can open each file", async () => {

@@ -20,9 +20,9 @@ function failedRun(conversation: AgentConversation): AgentRun | undefined {
   return conversation.runs.find((run) => run.status === "failed" && !above.has(run.id));
 }
 
-/** The run that an entry opens. */
-export const entryRun = (conversation: AgentConversation): AgentRun | undefined =>
-  (conversationStatus(conversation) === "failed" && failedRun(conversation)) || conversation.runs[0];
+/** The page of a conversation, with a run selected or without. */
+export const conversationHref = (conversationId: string, runId?: string) =>
+  `/agent-conversations/${encodeURIComponent(conversationId)}${runId ? `?run=${encodeURIComponent(runId)}` : ""}`;
 
 export type TreeRow = {
   run: AgentRun;

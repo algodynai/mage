@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { A } from "@solidjs/router";
 import type { AgentRun, AgentRunDetail as Detail } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { RoomPersonAvatar } from "../rooms/RoomAgentAvatar";
@@ -21,7 +22,14 @@ export function AgentRunDetail(props: {
   problem?: "error" | "unavailable";
   disclosures: TraceDisclosures;
   mode: "simple" | "full";
-  backLabel: string;
+  /** Without it, there is no Back button. */
+  backLabel?: string;
+  /** `false` leaves the focus where it is. */
+  takeFocus?: boolean;
+  /** Below the hop line: a request that waits for the user. */
+  card?: JSX.Element;
+  /** The page of the conversation of this run. */
+  openHref?: string;
   footer?: JSX.Element;
   /** The row that gets the focus. Back gets it without one. */
   focusRunId?: string;
@@ -34,7 +42,9 @@ export function AgentRunDetail(props: {
   /** Without it, there is no Stop button. It rejects when the run cannot stop. */
   onStop?: () => Promise<void>;
 }) {
-  let back!: HTMLButtonElement;
+  let back: HTMLButtonElement | undefined;
+  let close!: HTMLButtonElement;
+  const head = () => back ?? close;
   let body!: HTMLDivElement;
   const [now, setNow] = createSignal(Date.now());
   const [stopping, setStopping] = createSignal(false);
@@ -55,25 +65,33 @@ export function AgentRunDetail(props: {
       if (props.focusRunId) agentRunRow(body, props.focusRunId)?.focus({ preventScroll: true });
     });
   });
-  onMount(() => back.focus({ preventScroll: true }));
+  onMount(() => { if (props.takeFocus !== false) head().focus({ preventScroll: true }); });
+  // The gateway could not read the chat of the first agent.
+  const unread = () => props.detail?.id === "first" && props.detail.status === "done" && props.detail.endedAt === undefined && !props.detail.reply;
 
   const parts = createMemo(() => {
     const detail = props.detail;
     if (!detail) return [];
     const { items, live: round } = detail.steps;
     const all = roomRunParts(round && agentRunIsLive(detail) ? [...items, round] : items);
+    // The chat of the first agent cannot be read: its runs still show as the calls that asked for them.
+    if (detail.id === "first" && !all.length) {
+      // A run that came over a link has no call ID.
+      return (detail.children ?? []).map((child) => ({ type: "tool" as const, call: { id: child.toolCallId || child.id, name: "ask_agent",
+        arguments: { action: "start", agent: child.agentId, message: child.task }, status: "done" as const, isError: false } }));
+    }
     // The reply block shows the final text of a done run, so the steps leave it out.
     return detail.status === "done" && all.at(-1)?.type === "text" ? all.slice(0, -1) : all;
   });
   const children = createMemo(() => props.detail?.children ?? []);
   const agentRuns = {
-    byCall: createMemo(() => new Map(children().map((child) => [child.toolCallId, child]))),
+    byCall: createMemo(() => new Map(children().map((child) => [child.toolCallId || child.id, child]))),
     byId: createMemo(() => new Map(children().map((child) => [child.id, child]))),
     open: (child: AgentRun) => props.onOpenRun(child),
   };
   async function stop() {
     // A disabled or removed Stop button drops the focus, and Escape needs it in the run.
-    back.focus({ preventScroll: true });
+    head().focus({ preventScroll: true });
     setStopping(true);
     setStopFailed(false);
     try {
@@ -94,9 +112,11 @@ export function AgentRunDetail(props: {
     props.onBack();
   }}>
     <header class="panel-surface-header agent-run-head">
-      <button ref={back} type="button" class="chat-toolbar-button" aria-label={props.backLabel} onClick={() => props.onBack()}>
-        <Icon name="arrow-left" aria-hidden="true" />
-      </button>
+      <Show when={props.backLabel}>
+        <button ref={back} type="button" class="chat-toolbar-button" aria-label={props.backLabel} onClick={() => props.onBack()}>
+          <Icon name="arrow-left" aria-hidden="true" />
+        </button>
+      </Show>
       <Show when={props.detail}>{(detail) => <>
         <span class="agent-run-avatar" aria-hidden="true"><AgentAvatarFill agentId={detail().agentId} avatar={detail().avatar} /></span>
         <h2>{detail().name}</h2>
@@ -108,7 +128,7 @@ export function AgentRunDetail(props: {
             {stopping() ? "Stopping…" : "Stop"}
           </Button>
         </Show>
-        <button type="button" class="chat-toolbar-button" aria-label="Close panel" onClick={() => props.onClose()}>
+        <button ref={close} type="button" class="chat-toolbar-button" aria-label="Close panel" onClick={() => props.onClose()}>
           <Icon name="x" aria-hidden="true" />
         </button>
       </span>
@@ -121,7 +141,7 @@ export function AgentRunDetail(props: {
       </div>}>
         <Show when={props.detail} fallback={
           <Show when={props.problem} fallback={<p class="agent-conversations-note" role="status">Loading…</p>}>
-            <p class="agent-conversations-note" role="alert">Couldn’t load this run. <Button size="sm" variant="ghost" onClick={() => { back.focus({ preventScroll: true }); props.onRetry(); }}>Retry</Button></p>
+            <p class="agent-conversations-note" role="alert">Couldn’t load this run. <Button size="sm" variant="ghost" onClick={() => { head().focus({ preventScroll: true }); props.onRetry(); }}>Retry</Button></p>
           </Show>
         }>{(detail) => <>
           <div class="agent-run-request">
@@ -145,15 +165,22 @@ export function AgentRunDetail(props: {
             </ol>
           }</Show>
           <Show when={detail().hopLimit}>{(limit) => <p class="agent-run-hop">Hop {detail().hop} of {limit()} with {detail().callerName}{detail().hop === limit() ? " · last hop" : ""}</p>}</Show>
+          <Show when={props.openHref}>{(href) => <A class="agent-conversations-open agent-run-open" href={href()}>
+            <Icon name="bot-message-square" size={14} aria-hidden="true" />Open conversation
+          </A>}</Show>
+          {props.card}
           <TraceView parts={parts()} working={detail().status === "working"} stopped={detail().status === "stopped"}
             failed={detail().status === "failed"} timestamp={detail().startedAt} pendingLabel={detail().steps.live?.activity}
             disclosures={props.disclosures} mode={props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst
             agentRuns={agentRuns} needsOk={agentRunNeedsOk(detail())} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
             runTimes />
-          <Show when={detail().status === "done" && !parts().some((part) => part.type === "tool")}>
+          <Show when={unread()}>
+            <p class="agent-conversations-note">The steps and the reply of {detail().name} aren’t available here.</p>
+          </Show>
+          <Show when={!unread() && detail().status === "done" && !parts().some((part) => part.type === "tool")}>
             <p class="agent-conversations-note">Replied without using a tool.</p>
           </Show>
-          <Show when={detail().status === "done"}>
+          <Show when={!unread() && detail().status === "done"}>
             <div class="agent-run-outcome"><h3>Reply</h3>
               <AssistantText class="agent-run-reply markdown-content" text={detail().reply ?? ""} options={{ copyCode: true }} />
               <AgentFiles files={detail().replyFiles} form="button" />

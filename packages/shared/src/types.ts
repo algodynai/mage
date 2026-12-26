@@ -3009,6 +3009,40 @@ export type AgentConversation = {
   runs: AgentRun[];
 };
 
+export type AgentConversationRow = AgentRun & {
+  /** Plain text, one paragraph, at most 300 characters. */
+  replyPreview?: string;
+};
+
+/** One conversation, for its own page. `endedAt` is absent while the page is live. */
+export type AgentConversationDetail = Omit<AgentConversation, "runs"> & {
+  origin: AgentConversation["origin"] & {
+    /** "main" or "thread:<id>". */
+    conversation: string;
+    surface?: "web" | "slack" | "mattermost" | "discord";
+    /** Set when it started on a linked gateway. */
+    gateway?: string;
+  };
+  user?: { name: string };
+  /** The first agent: id "first", task = the request. */
+  first: AgentConversationRow;
+  /** Visible runs, oldest first. */
+  runs: AgentConversationRow[];
+};
+
+export type StopAgentConversationResponse = { status: "stopped" | "already_finished" };
+
+/** The facts of one conversation for the line below a reply. `agents` and `runs` count the first agent. */
+export type AgentConversationSummary = {
+  id: string;
+  startedAt: number;
+  /** End of the last run. */
+  endedAt?: number;
+  agents: number;
+  working: number;
+  runs: number;
+};
+
 type AgentConversationPage = {
   user?: { name: string };
   /** Running conversations, and distinct agents with a `working` run. Both ignore the filter and the search. */

@@ -72,6 +72,14 @@ span.agent-run-path-avatar:not([aria-hidden="false"]) { background: var(--sunken
 .agent-run-reply { font: 400 15px/23px var(--font); }
 .agent-run-error { margin: 0; color: var(--danger); font: 400 15px/23px var(--font); overflow-wrap: anywhere; }
 .agent-run-foot { display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--line); color: var(--ink-faint); font: 400 12px/16px var(--font); }
+.agent-conversations-open { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-xs); color: var(--accent-ink); font: 500 13px/18px var(--font); text-decoration: none; }
+.agent-conversations-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.agent-conversations-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.feed-asked-conversation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 0; color: var(--ink-faint); font: 400 12.5px/16px var(--font); }
+.agent-run-hop:has(+ .agent-run-open) { margin-bottom: 14px; }
+.agent-run-open { margin-bottom: 16px; }
+.agent-run-body > .ask-approval { margin-bottom: 16px; }
+@media (max-width: 768px) { .agent-conversations-open { min-height: 44px; } }
 .agent-run .room-run-nova, .agent-run-glyph .durable-thread-nova { width: 14px; height: 14px; }
 
 @media (max-width: 768px) {

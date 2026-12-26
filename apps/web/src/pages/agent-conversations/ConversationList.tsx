@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from "solid-js";
+import { A, useNavigate } from "@solidjs/router";
 import { formatElapsedTimer } from "@mage/shared/activity-summary";
-import type { AgentConversation, AgentRun } from "@mage/shared/types";
+import type { AgentConversation } from "@mage/shared/types";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
 import { RoomPersonAvatar } from "../../components/rooms/RoomAgentAvatar";
 import { Icon } from "../../components/ui/Icon";
@@ -9,7 +10,7 @@ import { ThreadWorking } from "../../components/chat/ThreadWorking";
 import { AgentRunStatus, agentRunStates } from "../../components/chat/agent-run-status";
 import { agentRunClock, agentRunDay, daysAgo } from "../../components/chat/agent-run-time";
 import {
-  conversationAgents, conversationNote, conversationStatus, conversationTree, originStatus, type ConversationStatus,
+  conversationAgents, conversationHref, conversationNote, conversationStatus, conversationTree, originStatus, type ConversationStatus,
 } from "./conversation-facts";
 
 const headingDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -46,10 +47,6 @@ export type ConversationListProps = {
   filtered: boolean;
   userName?: string;
   now: number;
-  /** The open run, and whether an entry or a tree row opened it. */
-  open?: { runId: string; from: "entry" | "row" };
-  onOpenEntry: (conversation: AgentConversation, target: HTMLElement) => void;
-  onOpenRun: (run: AgentRun, target: HTMLElement) => void;
 };
 
 /** The Conversations view: running ones first, then the ended ones by the day of their end. */
@@ -89,7 +86,7 @@ export function ConversationList(props: ConversationListProps) {
 }
 
 function ConversationEntry(props: ConversationListProps & { conversation: AgentConversation; dated: boolean }) {
-  let title!: HTMLButtonElement;
+  const navigate = useNavigate();
   const conversation = () => props.conversation;
   const status = () => conversationStatus(conversation());
   const agents = createMemo(() => conversationAgents(conversation()));
@@ -100,19 +97,19 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
     if (end === undefined) return formatElapsedTimer(props.now - conversation().startedAt);
     return props.dated || daysAgo(end) <= 0 ? agentRunClock(end) : agentRunDay(end);
   };
-  const isOpen = () => props.open?.from === "entry" && conversation().runs.some((run) => run.id === props.open!.runId);
   const who = () => {
     const origin = conversation().origin;
     return `${props.userName?.trim().split(/\s+/)[0] || "You"} in ${origin.name}${origin.place ? ` · ${origin.place}` : ""}`;
   };
 
-  return <article class="agent-conversations-page-entry" classList={{ "agent-conversations-page-open": isOpen() }}
-    onClick={() => props.onOpenEntry(conversation(), title)}>
+  return <article class="agent-conversations-page-entry" onClick={(event) => {
+    // The links navigate by themselves.
+    if (!(event.target as Element).closest("a")) navigate(conversationHref(conversation().id));
+  }}>
     <div class="agent-conversations-page-top">
       <ConversationGlyph status={status()} />
       <h3>
-        <button ref={title} type="button" data-focus={`entry:${conversation().id}`} aria-current={isOpen() || undefined}
-          onClick={(event) => { event.stopPropagation(); props.onOpenEntry(conversation(), title); }}>{conversation().title}</button>
+        <A data-focus={`entry:${conversation().id}`} href={conversationHref(conversation().id)}>{conversation().title}</A>
       </h3>
       <span class="agent-conversations-page-stack" aria-hidden="true">
         <For each={agents().slice(0, 5)}>{(agent) =>
@@ -140,7 +137,8 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
     <Show when={status() === "working"}>
       <ul class="agent-conversations-page-tree" role="list">
         <li>
-          <div class="agent-conversations-page-row" style={{ "--depth": 0 }}>
+          <A class="agent-conversations-page-row" style={{ "--depth": 0 }} data-focus={`first:${conversation().id}`}
+            href={conversationHref(conversation().id, "first")}>
             <span />
             <span class="agent-conversations-page-avatar" style={{ "--size": "20px" }} aria-hidden="true">
               <AgentAvatarFill agentId={conversation().origin.agentId} avatar={conversation().origin.avatar} />
@@ -149,15 +147,13 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
             <AgentRunStatus run={originStatus(conversation())} now={props.now} />
             <span class="agent-conversations-page-task">{conversation().request}</span>
             <time>{agentRunClock(conversation().startedAt)}</time>
-          </div>
+          </A>
         </li>
         <For each={[...rows().keys()]}>{(id) =>
           <Show when={rows().get(id)}>{(row) =>
             <li>
-              <button type="button" class="agent-conversations-page-row" style={{ "--depth": row().depth }} data-run-id={id}
-                data-focus={`run:${id}`} classList={{ "agent-conversations-page-open": props.open?.from === "row" && props.open.runId === id }}
-                aria-current={(props.open?.from === "row" && props.open.runId === id) || undefined}
-                onClick={(event) => { event.stopPropagation(); props.onOpenRun(row().run, event.currentTarget); }}>
+              <A class="agent-conversations-page-row" style={{ "--depth": row().depth }} data-run-id={id}
+                data-focus={`run:${id}`} href={conversationHref(conversation().id, id)}>
                 <span class="agent-conversations-page-guides" aria-hidden="true">
                   <For each={row().lines.filter((level) => level > 0)}>{(level) => <i style={{ "--level": level }} />}</For>
                   <Show when={row().depth > 0}><i class={row().last ? "elbow" : "tee"} style={{ "--level": row().depth }} /></Show>
@@ -169,7 +165,7 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
                 <AgentRunStatus run={row().run} now={props.now} />
                 <span class="agent-conversations-page-task">{row().run.task}</span>
                 <time>{agentRunClock(row().run.startedAt)}</time>
-              </button>
+              </A>
             </li>
           }</Show>
         }</For>

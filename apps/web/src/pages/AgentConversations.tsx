@@ -1,12 +1,6 @@
 import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
-import type { AgentConversation, AgentRun } from "@mage/shared/types";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
-import { impersonationStatus } from "../components/ImpersonationBanner";
 import { PageToolbar } from "../components/PageToolbar";
-import { AgentConversationRun } from "../components/chat/AgentConversationRun";
-import { createAgentRunStack } from "../components/chat/agent-run-stack";
-import { ChatSidePanel } from "../components/chat/ChatSidePanel";
-import chatViewStyles from "../components/chat/ChatView.css?inline";
 import { ActionMenu, type ActionMenuItem } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -15,16 +9,15 @@ import { Icon } from "../components/ui/Icon";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { knownAgents } from "../lib/agent-list";
-import { detailLevel } from "../lib/detail-level";
-import { entryRun } from "./agent-conversations/conversation-facts";
 import { ConversationList } from "./agent-conversations/ConversationList";
 import { createAgentConversationsPage, type AgentConversationsPageState, type AgentConversationsView } from "./agent-conversations/page-state";
 import { RunTable } from "./agent-conversations/RunTable";
+import "../components/chat/AgentConversations.css";
 import "./AgentConversations.css";
 
 const SEARCH_DELAY_MS = 250;
 
-/** The Agent Conversations page: all conversations or all runs, with the open run beside them. */
+/** The Agent Conversations page: all conversations or all runs, each a link to its conversation page. */
 export function AgentConversations() {
   const page = createAgentConversationsPage();
   return <>
@@ -43,8 +36,6 @@ export function AgentConversations() {
 
 function AgentConversationsContent(props: { page: AgentConversationsPageState }) {
   const page = props.page;
-  let root!: HTMLDivElement;
-  let column!: HTMLDivElement;
 
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
@@ -54,41 +45,14 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
     onCleanup(() => clearInterval(timer));
   });
 
-  // The open run is not in the URL.
-  const list: { returnTo?: string } = {};
-  const stack = createAgentRunStack(list);
-  const state = { ...stack, revision: page.revision, refresh: page.refresh };
-  const [covered, setCovered] = createSignal(false);
-  // The list behind a panel that covers it is out of reach of the keyboard too.
-  createEffect(() => column.toggleAttribute("inert", !!stack.top() && covered()));
-  const [openedFrom, setOpenedFrom] = createSignal<"entry" | "row">("row");
-  let openerKey = "";
-  let openerTitleKey: string | undefined;
+  let root!: HTMLDivElement;
   /** The title of the entry that holds the element. A tree row goes away with its last live run. */
   const titleKey = (element: HTMLElement) => element.closest("article")?.querySelector<HTMLElement>('[data-focus^="entry:"]')?.dataset.focus;
-  const open = (run: AgentRun, from: "entry" | "row", target: HTMLElement) => {
-    openerKey = target.dataset.focus ?? "";
-    openerTitleKey = titleKey(target);
-    setOpenedFrom(from);
-    stack.show(run);
-  };
-  const openRun = (run: AgentRun, target: HTMLElement) => {
-    if (stack.top()?.run.id === run.id && openedFrom() === "row") return stack.show();
-    open(run, "row", target);
-  };
-  const openEntry = (conversation: AgentConversation, target: HTMLElement) => {
-    if (openedFrom() === "entry" && conversation.runs.some((run) => run.id === stack.top()?.run.id)) return stack.show();
-    const run = entryRun(conversation);
-    if (run) open(run, "entry", target);
-  };
   const focusKey = (key: string, fallback?: string) => {
     const elements = [...root.querySelectorAll<HTMLElement>("[data-focus]")];
     (elements.find((element) => element.dataset.focus === key) ?? elements.find((element) => element.dataset.focus === fallback))
       ?.focus({ preventScroll: true });
   };
-  createEffect(on(() => !!stack.top(), (isOpen, wasOpen) => {
-    if (wasOpen && !isOpen) queueMicrotask(() => focusKey(openerKey, openerTitleKey));
-  }));
   // A new state can move an entry to another group. The focus stays on it.
   createComputed(on(page.loaded, () => {
     const active = document.activeElement as HTMLElement | null;
@@ -161,8 +125,7 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
   };
 
   return <div ref={root} class="agent-conversations-page">
-    <style>{chatViewStyles}</style>
-    <div ref={column} class="agent-conversations-page-column">
+    <div class="agent-conversations-page-column">
       <div class="agent-conversations-page-content">
         <PageHeader title="Agent Conversations" lead={lead()} />
         <div class="agent-conversations-page-toolbar">
@@ -192,16 +155,14 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
             }>
               <Show when={loaded().filter.view === "runs"} fallback={
                 <ConversationList conversations={loaded().conversations} more={!!loaded().next} filtered={filtered()}
-                  userName={page.meta()?.user?.name} now={now()}
-                  open={stack.top() && { runId: stack.top()!.run.id, from: openedFrom() }}
-                  onOpenEntry={openEntry} onOpenRun={openRun} />
+                  userName={page.meta()?.user?.name} now={now()} />
               }>
                 <Show when={loaded().runs.length} fallback={
                   <div class="agent-conversations-page-empty">
                     <p><b>No runs yet.</b> When one agent asks another, the run shows up here.</p>
                   </div>
                 }>
-                  <RunTable runs={loaded().runs} now={now()} openId={stack.top()?.run.id} onOpen={openRun} />
+                  <RunTable runs={loaded().runs} now={now()} />
                 </Show>
               </Show>
             </Show>
@@ -215,13 +176,5 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
         </Show>
       </div>
     </div>
-    <Show when={stack.top()}>
-      <ChatSidePanel defaultWidth={420} label="Agent run" onOverlay={setCovered}>
-        <Show when={stack.top()} keyed>{(entry) =>
-          <AgentConversationRun state={state} entry={entry} mode={detailLevel()} canStop={!impersonationStatus()?.active}
-            onClose={() => stack.show()} />
-        }</Show>
-      </ChatSidePanel>
-    </Show>
   </div>;
 }

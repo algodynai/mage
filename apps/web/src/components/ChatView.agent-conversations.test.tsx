@@ -29,6 +29,7 @@ let askableStatus: number;
 let askableLimit: number | undefined;
 let details: Record<string, AgentRunDetail | number>;
 let listStatus: number;
+let summaries: unknown[];
 let stopped: string[];
 let stopStatus: number;
 let feed: unknown[];
@@ -40,7 +41,7 @@ function installFetch() {
     const path = decodeURIComponent(String(input).split("?")[0]!);
     const chat = `/api/agents/${chatAgent}`;
     if (path === chat) return Response.json({ id: chatAgent, name: "Pom", gateway: chatAgent.split("@")[1], durable: true, model: { provider: "openai", model: "gpt" } });
-    if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs }) : Response.json({}, { status: listStatus });
+    if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs, conversations: summaries }) : Response.json({}, { status: listStatus });
     if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon.", ...(askableLimit && { hopLimit: askableLimit }) });
     const stop = path!.match(/agent-runs\/([^/]+)\/stop$/);
     if (stop && init?.method === "POST") { stopped.push(stop[1]!); return Response.json({ status: "stopped" }, { status: stopStatus }); }
@@ -88,6 +89,7 @@ beforeEach(async () => {
   setCapabilitiesForTests({ multiUser: true, user: { id: "conversations", role: "superadmin" } });
   setDetailLevel("full");
   runs = [];
+  summaries = [];
   chatAgent = "pom";
   askableStatus = 200;
   askableLimit = 3;
@@ -728,4 +730,39 @@ describe("Agent Conversations run files", () => {
     await waitFor(() => getByText(view(), "Read again"), { timeout: 4500 });
     expect(document.activeElement).toBe(chip);
   }, 10_000);
+});
+
+describe("Open conversation", () => {
+  beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) { queueMicrotask(() => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)); }
+      unobserve() {}
+      disconnect() {}
+    });
+  });
+
+  it("links the reply and the run detail to the page of the conversation", async () => {
+    runs = [lode({ callerAgentId: "pom", toolCallId: "ask-lode", handedOff: true })];
+    summaries = [{ id: "c1", startedAt: 1_000, endedAt: 1_101_000, agents: 5, working: 0, runs: 5 }];
+    details = { n3: { ...runs[0]!, hopLimit: 3, steps: { items: [], live: null } } };
+    feed = [{ id: "a1", role: "assistant", text: "I asked Lode.", timestamp: 1, toolCallCount: 1, hasTrace: true }];
+    mount();
+    const link = await waitFor(() => getByRole(container, "link", { name: "Open conversation" }));
+    expect(link.getAttribute("href")).toBe("/agent-conversations/c1");
+    expect(link.parentElement!.textContent).toContain("Done in 18:20 · 5 agents · 5 runs");
+    fireEvent.click(container.querySelector<HTMLButtonElement>(".feed-asked button")!);
+    await waitFor(() => expect(getAllByRole(container, "link", { name: "Open conversation" }).map((item) => item.getAttribute("href")))
+      .toContain("/agent-conversations/c1?run=n3"));
+  });
+
+  it("has no link in the chat of a linked agent", async () => {
+    chatAgent = "pom@studio";
+    runs = [lode({ callerAgentId: "pom@studio", toolCallId: "ask-lode", handedOff: true })];
+    summaries = [{ id: "c1", startedAt: 1_000, agents: 2, working: 1, runs: 2 }];
+    feed = [{ id: "a1", role: "assistant", text: "I asked Lode.", timestamp: 1, toolCallCount: 1, hasTrace: true }];
+    mount();
+    await waitFor(() => expect(container.querySelector(".feed-asked")).toBeTruthy());
+    expect(queryByRole(container, "link", { name: "Open conversation" })).toBeNull();
+  });
 });

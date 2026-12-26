@@ -63,6 +63,7 @@ const page = (body: object) => ({ user: { name: "Thinh Dinh" }, counts: { conver
 function mount(url = "/agent-conversations") {
   history.replaceState({}, "", url);
   dispose = render(() => <Router><Route path="/agent-conversations" component={AgentConversations} />
+    <Route path="/agent-conversations/:id" component={() => <p>Conversation page</p>} />
     <Route path="/settings/general" component={() => <p>Settings page</p>} /></Router>, container);
 }
 
@@ -111,7 +112,7 @@ afterEach(() => {
 
 const text = (element: Element) => element.textContent!.replace(/\s+/g, " ").trim();
 const group = (name: string) => getByRole(container, "region", { name: new RegExp(`^${name}`) });
-const title = (name: string) => getByRole(container, "button", { name });
+const title = (name: string) => queryByRole(container, "link", { name }) ?? getByRole(container, "button", { name });
 const entry = (name: string) => title(name).closest("article")!;
 const loaded = () => waitFor(() => title("Get Rooms ready to launch"));
 
@@ -131,8 +132,6 @@ describe("Conversations view", () => {
       expect.stringMatching(/^Lode2:00Fix ALG-898/),
       expect.stringMatching(/^Connie2:00Draft the notes/),
     ]);
-    // The first agent has no run, so its row opens nothing of its own.
-    expect(queryByRole(entry("Get Rooms ready to launch"), "button", { name: /^Iris/ })).toBeNull();
     const today = group("Earlier today");
     expect(text(today)).toContain("Jesse failed: Boursorama login expired.");
     expect(text(today)).not.toContain("stack");
@@ -258,69 +257,29 @@ describe("states", () => {
   });
 });
 
-const detail = (name: string) => getByRole(container, "region", { name: `${name}’s run` });
-const noDetail = () => expect(queryByRole(container, "region", { name: /’s run$/ })).toBeNull();
-const treeRow = (name: RegExp) => within(entry("Get Rooms ready to launch")).getByRole("button", { name });
+const treeRow = (name: RegExp) => within(entry("Get Rooms ready to launch")).getByRole("link", { name });
 
-describe("open run", () => {
-  it("opens a tree row beside the list, closes it on a second click, and Escape returns the focus", async () => {
+describe("links to the conversation page", () => {
+  const href = (element: Element) => element.getAttribute("href");
+
+  it("links an entry, the first agent and each tree row", async () => {
     mount();
     await loaded();
-    fireEvent.click(treeRow(/^.*Lode.*Fix ALG-898/));
-    await waitFor(() => detail("Lode"));
-    expect(treeRow(/Fix ALG-898/).getAttribute("aria-current")).toBe("true");
-    getByRole(container, "complementary", { name: "Agent run" });
-    fireEvent.click(treeRow(/Fix ALG-898/));
-    noDetail();
-    fireEvent.click(treeRow(/Fix ALG-898/));
-    await waitFor(() => detail("Lode"));
-    fireEvent.keyDown(detail("Lode"), { key: "Escape" });
-    noDetail();
-    await waitFor(() => expect(document.activeElement).toBe(treeRow(/Fix ALG-898/)));
+    const running = within(entry("Get Rooms ready to launch"));
+    expect(href(title("Get Rooms ready to launch"))).toBe("/agent-conversations/c1");
+    expect(running.getAllByRole("link").map(href)).toEqual([
+      "/agent-conversations/c1", "/agent-conversations/c1?run=first", "/agent-conversations/c1?run=pom1",
+      "/agent-conversations/c1?run=lode1", "/agent-conversations/c1?run=connie1",
+    ]);
   });
 
-  it("takes the list out of the tab order while the run covers it", async () => {
-    mount();
-    await loaded();
-    fireEvent.click(title("Get Rooms ready to launch"));
-    await waitFor(() => detail("Pom"));
-    expect(title("Get Rooms ready to launch").closest("[inert]")).not.toBeNull();
-    expect(detail("Pom").closest("[inert]")).toBeNull();
-    fireEvent.click(getByRole(detail("Pom"), "button", { name: "Close panel" }));
-    expect(title("Get Rooms ready to launch").closest("[inert]")).toBeNull();
-  });
-
-  it("opens the first run of an entry, and the failed run of a failed one", async () => {
-    mount();
-    await loaded();
-    fireEvent.click(title("Get Rooms ready to launch"));
-    await waitFor(() => detail("Pom"));
-    expect(title("Get Rooms ready to launch").getAttribute("aria-current")).toBe("true");
-    fireEvent.click(entry("Weekly portfolio review"));
-    await waitFor(() => detail("Jesse"));
-    fireEvent.click(getByRole(detail("Jesse"), "button", { name: "Close panel" }));
-    noDetail();
-    await waitFor(() => expect(document.activeElement).toBe(title("Weekly portfolio review")));
-  });
-
-  it("stops a run and reads the list again", async () => {
-    mount();
-    await loaded();
-    fireEvent.click(treeRow(/Draft the notes/));
-    await waitFor(() => detail("Connie"));
-    const before = requests.length;
-    await waitFor(() => getByRole(detail("Connie"), "button", { name: "Stop" }));
-    fireEvent.click(getByRole(detail("Connie"), "button", { name: "Stop" }));
-    await waitFor(() => expect(stopped).toEqual(["connie1"]));
-    await waitFor(() => expect(requests.length).toBeGreaterThan(before));
-  });
-
-  it("opens a table row with Enter", async () => {
+  it("links each table row, and a click on the row follows it", async () => {
     mount("/agent-conversations?view=runs");
-    await waitFor(() => table());
-    fireEvent.keyDown(rows()[0]!, { key: "Enter" });
-    await waitFor(() => detail("Pom"));
-    expect(rows()[0]!.getAttribute("aria-current")).toBe("true");
+    await waitFor(() => getByRole(container, "table"));
+    const table = getByRole(container, "table");
+    expect(href(within(table).getAllByRole("link")[0]!)).toContain("/agent-conversations/c1?run=");
+    fireEvent.click(within(table).getByText("Fix ALG-898"));
+    await waitFor(() => expect(location.pathname + location.search).toBe("/agent-conversations/c1?run=lode1"));
   });
 });
 

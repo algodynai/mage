@@ -109,6 +109,8 @@ export type DeviceAskDetails = {
   files?: AskFile[];
   runId: string;
   viaRunId?: string;
+  /** The run that asks. */
+  parentRunId?: string;
   requestedAt: number;
   endsAt: number;
   /** False while the link to the asking gateway is down. */

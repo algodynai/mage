@@ -12,6 +12,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - In Natural conversations, the agent of a scheduled job or a webhook can ask other agents. The run stays "running" until the final answer, then sends one notification and writes one digest, and the job time limit covers the wait. A team job can ask public agents and agents of its team. The job run page has a **Stop** button. The Agent Conversations page and the run detail show the schedule or webhook that started a conversation, and the run pages link to it.
+- Each agent conversation has its own page: a nested outline of its runs, the detail of each run, the card for a request that needs your OK, and **Stop conversation**. "Open conversation" in the chat and each entry of Agent Conversations lead there.
 - **Settings → Subagents** sets how many hops two agents have in one conversation (1 to 10, default 3). On a multi-user gateway, only superadmins change it. Agents read the limit and their current hop, the Agent Conversations panel shows it, and a run detail marks the last hop.
 - Agents can send each other files. An agent attaches files to an `ask_agent` request, and the asked agent attaches files to its reply with `send_file`. It works on one gateway and between linked gateways, up to 25 MB per file. The run detail shows the files, and the approval card lists them. Both linked gateways need this version.
 - Agents can ask agents on a linked multi-user gateway, as `agent@gateway`. The run continues while the link is down, and the report arrives after it returns.

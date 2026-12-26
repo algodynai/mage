@@ -1,0 +1,329 @@
+import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import type { AgentConversationDetail, AgentConversationRow } from "@mage/shared/types";
+import { fetchAgentConversationFirst, fetchAgentConversationRun, fetchAgentRun, stopAgentConversation, stopAgentConversationRun } from "../../api/agent-runs";
+import { AgentAvatarFill } from "../../components/AgentAvatarFill";
+import { impersonationStatus } from "../../components/ImpersonationBanner";
+import { PageToolbar } from "../../components/PageToolbar";
+import { AgentConversationRun } from "../../components/chat/AgentConversationRun";
+import { AskApprovalCard } from "../../components/chat/AskApprovalCard";
+import { ChatSidePanel } from "../../components/chat/ChatSidePanel";
+import chatViewStyles from "../../components/chat/ChatView.css?inline";
+import type { AgentRunStack, OpenAgentRun } from "../../components/chat/agent-run-stack";
+import { AgentRunStatus, agentRunNeedsOk } from "../../components/chat/agent-run-status";
+import { agentRunClock, agentRunMoment } from "../../components/chat/agent-run-time";
+import { RoomPersonAvatar } from "../../components/rooms/RoomAgentAvatar";
+import { Button } from "../../components/ui/Button";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { Icon } from "../../components/ui/Icon";
+import { detailLevel } from "../../lib/detail-level";
+import { createConversationApprovals } from "./conversation-approvals";
+import { conversationSummary, conversationWorking, defaultRunId, firstName, outlineRows } from "./conversation-outline";
+import { createConversationState } from "./conversation-state";
+import "../../components/chat/AgentConversations.css";
+import "../AgentConversations.css";
+import "./ConversationPage.css";
+
+const PHONE_WIDTH = 760;
+const PANEL_WIDTH = 420;
+const SURFACES = { web: "web", slack: "Slack", mattermost: "Mattermost", discord: "Discord" } as const;
+
+/** One conversation: the request, the runs nested under the run that asked for them, and the selected run. */
+export function ConversationPage() {
+  const params = useParams<{ id: string }>();
+  return <>
+    <PageToolbar>{null}</PageToolbar>
+    <Show when={params.id} keyed>{(id) => <Conversation id={id} />}</Show>
+  </>;
+}
+
+function Breadcrumb(props: { title?: string }) {
+  return <nav class="conversation-breadcrumb" aria-label="Breadcrumb">
+    <A href="/agent-conversations">Agent Conversations</A>
+    <Show when={props.title}>
+      <Icon name="chevron-right" size={12} aria-hidden="true" />
+      <span>{props.title}</span>
+    </Show>
+  </nav>;
+}
+
+function Conversation(props: { id: string }) {
+  const state = createConversationState(props.id);
+  let root!: HTMLDivElement;
+  // The detail is a sheet when a side panel would leave a narrow column. It counts the page, which a panel
+  // does not change, so that opening one never changes the choice.
+  const [phone, setPhone] = createSignal(false);
+  // The phone presentation goes by the width that the column has now.
+  const [narrow, setNarrow] = createSignal(false);
+  onMount(() => {
+    const measure = () => setPhone(root.clientWidth > 0 && root.clientWidth - PANEL_WIDTH <= PHONE_WIDTH);
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    window.addEventListener("resize", measure);
+    measure();
+    onCleanup(() => { observer.disconnect(); window.removeEventListener("resize", measure); });
+  });
+  return <div ref={root} class="conversation-page agent-conversations-page" data-phone={narrow() ? "" : undefined}>
+    <style>{chatViewStyles}</style>
+    <Show when={!state.absent()} fallback={
+      <div class="conversation-column">
+        <EmptyState variant="page" icon="bot-message-square" title="This conversation isn’t available"
+          actions={[{ label: "Agent Conversations", href: "/agent-conversations" }]}>
+          It doesn’t exist, or you can’t see it.
+        </EmptyState>
+      </div>
+    }>
+      <Show when={state.data()} fallback={
+        <div class="conversation-column"><div class="conversation-content">
+          <Breadcrumb />
+          <Show when={state.failed()} fallback={<p class="agent-conversations-page-note" role="status">Loading…</p>}>
+            <p class="agent-conversations-page-note" role="alert">
+              Couldn’t load this conversation. <Button size="sm" onClick={() => void state.refresh()}>Retry</Button>
+            </p>
+          </Show>
+        </div></div>
+      }>
+        <Loaded state={state} data={state.data()!} phone={phone()} onNarrow={setNarrow} />
+      </Show>
+    </Show>
+  </div>;
+}
+
+function Loaded(props: { state: ReturnType<typeof createConversationState>; data: AgentConversationDetail; phone: boolean;
+  onNarrow: (narrow: boolean) => void }) {
+  const data = () => props.data;
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams<{ run?: string }>();
+  let column!: HTMLDivElement;
+  onMount(() => {
+    const measure = () => props.onNarrow(column.clientWidth > 0 && column.clientWidth <= PHONE_WIDTH);
+    const observer = new ResizeObserver(measure);
+    observer.observe(column);
+    window.addEventListener("resize", measure);
+    measure();
+    onCleanup(() => { observer.disconnect(); window.removeEventListener("resize", measure); });
+  });
+
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(() => {
+    if (!props.state.live()) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+
+  const rows = createMemo(() => new Map(outlineRows(data()).map((item) => [item.row.id, item.row])));
+  const childIds = createMemo(() => {
+    const below = new Map<string, string[]>();
+    const parents: string[] = ["first"];
+    for (const { row, depth } of outlineRows(data()).slice(1)) {
+      const parent = parents[depth - 1]!;
+      below.set(parent, [...(below.get(parent) ?? []), row.id]);
+      parents[depth] = row.id;
+    }
+    return below;
+  });
+
+  const openId = () => typeof params.run === "string" && params.run ? params.run : undefined;
+  // Decided once for this page load.
+  const initial = defaultRunId(data());
+  const [highlight, setHighlight] = createSignal<string | undefined>(openId() ?? initial);
+  onMount(() => queueMicrotask(() => {
+    if (!props.phone && !openId()) setParams({ run: initial }, { replace: true, scroll: false });
+  }));
+  const selected = () => openId() ?? (props.phone ? highlight() : undefined);
+
+  const rowElement = (id: string) => [...column.querySelectorAll<HTMLElement>("[data-row]")].find((row) => row.dataset.row === id);
+  /** A tap on the phone layout added the history entry that holds the sheet. */
+  let pushed = false;
+  const select = (id: string) => {
+    if (id === openId()) return;
+    const push = props.phone && !openId();
+    if (push) pushed = true;
+    setHighlight(id);
+    setParams({ run: id }, { replace: !push, scroll: false });
+  };
+  const close = () => {
+    if (props.phone && pushed) history.back();
+    else setParams({ run: undefined }, { replace: true, scroll: false });
+  };
+  createEffect((previous: string | undefined) => {
+    const id = openId();
+    if (id) setHighlight(id);
+    else if (previous) {
+      pushed = false;
+      queueMicrotask(() => rowElement(previous)?.focus({ preventScroll: true }));
+    }
+    return id;
+  }, openId());
+
+  // Each run keeps its open steps and its scroll position while the page is open.
+  const entries = new Map<string, OpenAgentRun>();
+  const entry = createMemo(() => {
+    const id = openId();
+    if (!id) return;
+    let found = entries.get(id);
+    if (!found) {
+      const run = rows().get(id);
+      found = { disclosures: new Map(), scrollTop: 0, run: run ?? { id, agentId: data().origin.agentId, name: "", callerAgentId: data().origin.agentId } };
+      entries.set(id, found);
+    }
+    return found;
+  });
+  const stack: AgentRunStack & { revision: () => number; refresh: () => Promise<void> } = {
+    top: entry,
+    parent: () => undefined,
+    show: (run) => run ? select(run.id) : close(),
+    push: (run) => select(run.id),
+    back: close,
+    revision: props.state.revision,
+    refresh: props.state.refresh,
+  };
+
+  const needsOk = createMemo(() => data().runs.some(agentRunNeedsOk) && !data().origin.gateway);
+  const approvals = createConversationApprovals(() => needsOk()
+    ? { agentId: data().origin.agentId, conversation: data().origin.conversation } : undefined);
+  const changeAccess = () => {
+    const conversation = data().origin.conversation;
+    const thread = conversation.startsWith("thread:") ? `thread=${encodeURIComponent(conversation.slice(7))}&` : "";
+    navigate(`/chat/${encodeURIComponent(data().origin.agentId)}?${thread}panel=device`);
+  };
+
+  const [confirming, setConfirming] = createSignal(false);
+  const [stopFailed, setStopFailed] = createSignal(false);
+  const canStop = () => props.state.live() && !data().origin.gateway && !impersonationStatus()?.active;
+  const stop = async () => {
+    setStopFailed(false);
+    try {
+      await stopAgentConversation(data().id);
+    } catch {
+      return void setStopFailed(true);
+    }
+    setConfirming(false);
+    await props.state.refresh();
+  };
+  const stopText = () => {
+    const working = conversationWorking(data());
+    const rest = `All runs stop now, and ${data().origin.name} gets no report.`;
+    return working ? `${working} ${working === 1 ? "agent is" : "agents are"} working. ${rest}` : rest;
+  };
+
+  const userName = () => data().user?.name;
+  const started = () => agentRunMoment(data().startedAt).replace(/^Yesterday/, "yesterday");
+  const place = () => [data().origin.name, data().origin.place].filter(Boolean).join(" · ");
+  const surface = () => data().origin.surface && !data().origin.gateway ? SURFACES[data().origin.surface!] : undefined;
+
+  function Node(node: { id: string; depth: number }) {
+    return <Show when={rows().get(node.id)}>{(row) => <li>
+      <Row row={row()} />
+      <Show when={childIds().get(node.id)?.length}>
+        <ul role="list" classList={{ "conversation-flat": node.depth >= 4 }}>
+          <For each={childIds().get(node.id)}>{(id) => <Node id={id} depth={node.depth + 1} />}</For>
+        </ul>
+      </Show>
+    </li>}</Show>;
+  }
+
+  function Row(item: { row: AgentConversationRow }) {
+    const row = () => item.row;
+    const first = () => row().id === "first";
+    const note = () => row().status === "failed" ? row().error : row().status === "stopped"
+      ? row().stoppedBy ? `Stopped by ${row().stoppedBy === userName() ? firstName(userName()) : row().stoppedBy}` : undefined
+      : row().replyPreview;
+    return <button type="button" class="conversation-row" data-row={row().id} data-working={row().status === "working" ? "" : undefined}
+      aria-current={selected() === row().id ? "true" : undefined} onClick={() => select(row().id)}>
+      <span class="agent-conversations-page-avatar conversation-avatar" aria-hidden="true">
+        <AgentAvatarFill agentId={row().agentId} avatar={row().avatar} />
+      </span>
+      <span class="conversation-who">
+        <b>{row().name}</b>
+        <Show when={row().role}><em>{row().role}</em></Show>
+        <Show when={!first() && row().hop >= data().hopLimit}><i class="conversation-last-hop">Last hop</i></Show>
+      </span>
+      <AgentRunStatus run={row()} now={now()} />
+      <span class="conversation-task"><em>{first() ? firstName(userName()) : row().callerName} asked:</em> {row().task}</span>
+      <Show when={note()}>
+        <span class="conversation-reply" classList={{ "conversation-failed": row().status === "failed" }}>
+          <Icon name="corner-down-right" size={13} aria-hidden="true" /><span>{note()}</span>
+        </span>
+      </Show>
+    </button>;
+  }
+
+  const readFirst = (signal: AbortSignal) => fetchAgentConversationFirst(data().id, signal);
+  const readNothing = async () => null;
+  // The page names no hidden agent above or below a run.
+  // The caller of a linked run can be hidden, so such a run is read and stopped through its conversation.
+  const readRun = (run: OpenAgentRun["run"]) => (signal: AbortSignal) => run.gateway
+    ? fetchAgentConversationRun(data().id, run.id, signal) : fetchAgentRun(run.agentId, run.id, signal, "visible");
+
+  const detail = () => <Show when={entry()} keyed>{(current) => {
+    const known = () => rows().has(current.run.id);
+    return <AgentConversationRun state={stack} entry={current} mode={detailLevel()} canStop={!impersonationStatus()?.active}
+      noBack takeFocus={props.phone} onClose={close}
+      read={!known() ? readNothing : current.run.id === "first" ? readFirst : readRun(current.run)}
+      stop={current.run.gateway ? () => stopAgentConversationRun(data().id, current.run.id) : undefined}
+      card={<For each={approvals.of(current.run.id).map((item) => item.request.approvalId)}>{(approvalId) =>
+        <Show when={approvals.of(current.run.id).find((item) => item.request.approvalId === approvalId)}>{(item) =>
+          <AskApprovalCard ask={item().request.ask!} approvalId={approvalId} answered={item().answered}
+            connectionLost={approvals.connectionLost()} onAnswer={(approve) => approvals.answer(approvalId, approve)}
+            onChangeAccess={changeAccess} />
+        }</Show>
+      }</For>} />;
+  }}</Show>;
+
+  return <>
+    <div ref={column} class="conversation-column" inert={props.phone && !!openId() ? true : undefined}>
+      <div class="conversation-content">
+        <Breadcrumb title={data().title} />
+        <header class="conversation-head">
+          <h1>{data().title}</h1>
+          <p class="conversation-meta">
+            <RoomPersonAvatar name={userName() ?? "You"} size={18} />
+            <span>{userName() ?? "You"}{surface() ? ` via ${surface()}` : ""}</span>
+            <Show when={!data().origin.gateway}><span aria-hidden="true">·</span><span>{place()}</span></Show>
+            <span aria-hidden="true">·</span><span>started {started()}</span>
+          </p>
+          <p class="conversation-access">
+            <Icon name="lock" size={13} aria-hidden="true" />
+            <span>Agents in this conversation only see agents {userName() ? firstName(userName()) : "you"} can use.</span>
+          </p>
+          <Show when={canStop()}>
+            <Button size="sm" icon="square" class="conversation-stop" onClick={() => { setStopFailed(false); setConfirming(true); }}>
+              Stop conversation
+            </Button>
+          </Show>
+        </header>
+        <p class="conversation-summary">
+          <For each={conversationSummary(data(), now())}>{(fact, index) => <>
+            <Show when={index()}><span aria-hidden="true"> · </span></Show>
+            <span classList={{ "conversation-summary-working": fact.working }}>{fact.text}</span>
+          </>}</For>
+        </p>
+        <div class="conversation-request">
+          <RoomPersonAvatar name={userName() ?? "You"} size={32} />
+          <span class="conversation-who">
+            <b>{userName() ?? "You"}</b>
+            <em>{[surface(), ...(data().origin.gateway ? [] : [place()]), agentRunClock(data().startedAt)].filter(Boolean).join(" · ")}</em>
+          </span>
+          <p>{data().request || data().title}</p>
+        </div>
+        <ul class="conversation-outline" role="list" aria-label="Runs">
+          <Node id="first" depth={0} />
+        </ul>
+      </div>
+    </div>
+    <Show when={openId()}>
+      <Show when={props.phone} fallback={<ChatSidePanel defaultWidth={420} label="Agent run">{detail()}</ChatSidePanel>}>
+        <div class="conversation-scrim" onClick={close} />
+        <aside class="conversation-sheet" aria-label="Agent run">{detail()}</aside>
+      </Show>
+    </Show>
+    <Show when={confirming()}>
+      <ConfirmDialog sheet danger title="Stop this conversation?" description={stopText()} cancelLabel="Keep running"
+        confirmLabel="Stop conversation" error={stopFailed() ? "Couldn’t stop this conversation. Try again." : undefined}
+        onCancel={() => setConfirming(false)} onConfirm={stop} />
+    </Show>
+  </>;
+}

@@ -1,6 +1,8 @@
+import { A } from "@solidjs/router";
+import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import type { DeviceAskDetails } from "@mage/shared";
-import type { AgentReport, AgentRun, FeedToolCall, WorkingAgent } from "@mage/shared/types";
+import type { AgentConversationSummary, AgentReport, AgentRun, FeedToolCall, WorkingAgent } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Icon } from "../ui/Icon";
 import { ThreadWorking } from "./ThreadWorking";
@@ -8,6 +10,7 @@ import { AssistantText } from "./ChatBlocks";
 import { firstLine } from "./subagent-gist";
 import { agentRunNeedsOk, agentRunShownStatus, agentRunStates as runStates, agentRunStatusText } from "./agent-run-status";
 import { escapeHidden } from "./escape-hidden";
+import "./AgentConversations.css";
 
 
 /** The handed-off runs of one answer. A sync wait of the running turn is not a handoff yet. */
@@ -26,7 +29,21 @@ export function handedOffRuns(calls: readonly FeedToolCall[], byCall: ReadonlyMa
 /** The gateway sets `offlineSince` only while the run is live and its gateway is not connected. */
 const offline = (run: AgentRun) => run.offlineSince !== undefined;
 
-export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trigger: HTMLElement) => void; openId?: string }) {
+/** The conversation that holds some of the "Asked" rows, and what waits for the user in it. */
+export type AskedConversation = AgentConversationSummary & { needsOk?: string };
+
+function conversationFacts(conversation: AskedConversation): string {
+  const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? "" : "s"}`;
+  const agents = count(conversation.agents, "agent");
+  if (conversation.needsOk) return `${agents} · ${conversation.needsOk}`;
+  if (conversation.endedAt === undefined) return conversation.working ? `${agents} · ${conversation.working} working` : agents;
+  return `Done in ${formatElapsedTimer(conversation.endedAt - conversation.startedAt)} · ${agents} · ${count(conversation.runs, "run")}`;
+}
+
+export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trigger: HTMLElement) => void; openId?: string;
+  /** Without it, there is no "Open conversation". */
+  conversations?: AskedConversation[] }) {
+  const linked = () => props.conversations?.filter((conversation) => props.runs.some((run) => run.conversationId === conversation.id)) ?? [];
   const [now, setNow] = createSignal(Date.now());
   const working = createMemo(() => props.runs.some((run) => run.status === "working" && !offline(run)));
   createEffect(() => {
@@ -45,14 +62,21 @@ export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trig
     <span class="feed-asked-text" title={run().task}>Asked <b>{run().name}</b> <span class="feed-asked-task">· {run().task}</span></span>
     <span class="feed-asked-status">{offline(run()) ? `${run().gateway} is offline` : agentRunStatusText(run(), now())}</span>
   </>;
-  return <ul class="feed-asked" role="list">
+  return <><ul class="feed-asked" role="list">
     <Index each={props.runs}>{(run) => <li data-status={agentRunShownStatus(run())} data-needs-ok={agentRunNeedsOk(run()) ? "" : undefined} data-offline={offline(run()) ? "" : undefined}>
       <Show when={props.open} fallback={row(run)}>
         <button type="button" class="feed-asked-open" data-run-id={run().id} aria-current={props.openId === run().id ? "true" : undefined}
           onClick={(event) => props.open?.(run(), event.currentTarget)}>{row(run)}</button>
       </Show>
     </li>}</Index>
-  </ul>;
+  </ul>
+  <Index each={linked()}>{(conversation) => <p class="feed-asked-conversation">
+    <A class="agent-conversations-open" href={`/agent-conversations/${encodeURIComponent(conversation().id)}`}>
+      <Icon name="bot-message-square" size={14} aria-hidden="true" />Open conversation
+    </A>
+    <span>{conversationFacts(conversation())}</span>
+  </p>}</Index>
+  </>;
 }
 
 export function AgentReportRows(props: {

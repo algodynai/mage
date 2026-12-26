@@ -27,3 +27,19 @@ it("suffixes the askable agents of a linked gateway and keeps its instructions",
     instructions: "<available_agents>\n- gordon: Gordon\n</available_agents>",
   });
 });
+
+it("suffixes the agent IDs and avatar URLs of the path, the nested runs and the caller", () => {
+  const avatar = (id: string) => `/api/agents/${id}/avatar?v=1`;
+  const detail = {
+    callerAgentId: "lead", callerAvatar: avatar("lead"), user: { name: "Thinh" }, stoppedBy: "Thinh",
+    path: [{ agentId: "lead", name: "Lead", avatar: avatar("lead") }],
+    children: [{ agentId: "sam", callerAgentId: "pom", callerAvatar: avatar("pom") }],
+  };
+  const suffixed = (id: string) => `/api/agents/${id}%40Mac-Studio/avatar?v=1`;
+
+  expect(suffixAgentIds(detail, "Mac-Studio")).toEqual({
+    callerAgentId: "lead@Mac-Studio", callerAvatar: suffixed("lead"), user: { name: "Thinh" }, stoppedBy: "Thinh",
+    path: [{ agentId: "lead@Mac-Studio", name: "Lead", avatar: suffixed("lead") }],
+    children: [{ agentId: "sam@Mac-Studio", callerAgentId: "pom@Mac-Studio", callerAvatar: suffixed("pom") }],
+  });
+});

@@ -1331,6 +1331,20 @@ describe("desktop relay: chat relay", () => {
     }
   });
 
+  it("suffixes the agents that a linked agent can ask, and leaves its instructions unchanged", async () => {
+    const instructions = "<available_agents>\n- sam: Sam\n</available_agents>";
+    await withFakeGateway("crew", (_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ agents: [{ id: "sam", name: "Sam", avatar: "/api/agents/sam/avatar?v=1" }], instructions }));
+    }, async (fake) => {
+      const response = await fetch(`${localBase}/api/agents/${encodeURIComponent("pom@crew")}/askable-agents`);
+      expect(await response.json()).toEqual({
+        agents: [{ id: "sam@crew", name: "Sam", avatar: "/api/agents/sam%40crew/avatar?v=1" }], instructions,
+      });
+      expect(fake.requests.map((request) => request.url)).toContain("/api/agents/pom/askable-agents");
+    });
+  });
+
   it("subscribes again to a remote status link that closed and keeps delivering to the same page", async () => {
     await withFakeGateway("flaky", undefined, async (fake) => {
       const ws = await openPage(localBase);

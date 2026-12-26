@@ -506,6 +506,12 @@ function reportText(request: string, reports: AgentReport[]): string {
   ].join("\n\n");
 }
 
+/** A stored `stoppedBy` is an agent ID, "user", or "user:<name>", so a user name never reads as an agent ID. */
+export function stoppedByName(stoppedBy: string): string {
+  if (stoppedBy === "user") return stoppedBy;
+  return stoppedBy.startsWith("user:") ? stoppedBy.slice("user:".length) : getAgent(stoppedBy)?.name ?? stoppedBy;
+}
+
 /** The ID of an agent outside the store: `<id>@<gateway>` for a linked agent. */
 export function askedAgentWireId(run: AgentRunRecord): string {
   return run.askedPeer ? `${run.askedAgentId}@${run.askedGateway}` : run.askedAgentId;
@@ -523,8 +529,8 @@ export function callerAgentName(run: AgentRunRecord): string {
   return (run.callerPeer ? run.callerName : getAgent(run.callerAgentId)?.name) ?? run.callerAgentId;
 }
 
-function stoppedByName(run: AgentRunRecord): string | undefined {
-  return run.stoppedByLabel ?? (run.stoppedBy === undefined ? undefined : getAgent(run.stoppedBy)?.name ?? run.stoppedBy);
+function runStoppedBy(run: AgentRunRecord): string | undefined {
+  return run.stoppedByLabel ?? (run.stoppedBy === undefined ? undefined : stoppedByName(run.stoppedBy));
 }
 
 function snapshot(run: AgentRunRecord) {
@@ -532,6 +538,7 @@ function snapshot(run: AgentRunRecord) {
     runId: run.id, agent: askedAgentWireId(run), status: run.status,
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     ...(run.error === undefined ? {} : { error: run.error }),
+    ...(runStoppedBy(run) === undefined ? {} : { stoppedBy: runStoppedBy(run) }),
   };
 }
 
@@ -799,7 +806,7 @@ export class AgentRunsService {
       callerName: callerAgentName(run), askedAgentId: run.askedAgentId, askedName: askedAgentName(run),
       askedRole: getAgent(run.askedAgentId)?.role, toolCallId: run.toolCallId, task: run.task, status: run.status,
       startedAt: run.startedAt, endedAt: run.endedAt, hop: run.hop, error: run.error,
-      stoppedBy: stoppedByName(run), owed: this.owedTo(run.id),
+      stoppedBy: runStoppedBy(run), owed: this.owedTo(run.id),
       reply: run.reply, waits: this.store.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) => ({ startedAt, endedAt, runIds })),
     }));
   }
@@ -1106,7 +1113,7 @@ export class AgentRunsService {
       run: run.id, agentId: askedAgentWireId(run), name: askedAgentName(run),
       status: run.status as AgentReport["status"], text: run.reply ?? "", endedAt: run.endedAt!,
       ...(run.error === undefined ? {} : { error: run.error }),
-      ...(stoppedByName(run) === undefined ? {} : { stoppedBy: stoppedByName(run) }),
+      ...(runStoppedBy(run) === undefined ? {} : { stoppedBy: runStoppedBy(run) }),
     }));
     const requestId = "agent-report:" + turnKey;
     const release = await this.opts.enterIngress?.(owner);
@@ -1155,7 +1162,8 @@ export class AgentRunsService {
       const label = typeof by === "string" ? by : by.label;
       this.store.updateRun(target.id, { status: "stopped", endedAt: this.now(),
         ...(typeof by === "string" ? { stoppedBy: by } : { stoppedByLabel: label }),
-        ...(target.askedPeer && { stopPending: label }) });
+        // The linked gateway gets the name to show, not the stored form.
+        ...(target.askedPeer && { stopPending: typeof by === "string" ? stoppedByName(by) : label }) });
     }
     for (const target of targets) this.finished(target.id);
     // All stops register before the first await, so a resume waits for them.
@@ -1239,6 +1247,24 @@ export class AgentRunsService {
 
   /** The agents that run for this viewer now, in any chat. */
   workingAgentIds(viewerOwner: string): Set<string> { return this.store.workingAgentIds(viewerOwner); }
+
+  /** The runs from the first agent down to this run. */
+  pathOf(run: AgentRunRecord): AgentRunRecord[] {
+    const path = [run];
+    for (let parent = run.parentRunId; parent; parent = path[0].parentRunId) {
+      const above = this.store.getRun(parent);
+      if (!above) break;
+      path.unshift(above);
+    }
+    return path;
+  }
+
+  /** The runs that this run asked for, oldest first, with the visibility rule of the run list. */
+  async childrenOf(viewerOwner: string, run: AgentRunRecord): Promise<AgentRunRecord[]> {
+    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    return this.store.runsInConversation(run.conversationId)
+      .filter((child) => child.parentRunId === run.id && (child.askedPeer || visible.has(child.askedAgentId)));
+  }
 
   runById(runId: string) { return this.store.getRun(runId); }
   conversationById(id: string) { return this.store.getConversation(id); }

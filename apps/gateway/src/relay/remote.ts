@@ -188,7 +188,7 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   // Agent runs also name agents in the wait list and in the origin chat.
   if (Array.isArray(record.waitingFor)) record.waitingFor = suffixAgentIds(record.waitingFor, gatewayName);
   if (record.origin && typeof record.origin === "object") record.origin = suffixAgentIds(record.origin, gatewayName);
-  for (const key of ["items", "steps", "working", "owned", "shared", "dashboard"]) {
+  for (const key of ["items", "steps", "working", "path", "children", "owned", "shared", "dashboard"]) {
     if (record[key] && typeof record[key] === "object") record[key] = suffixAgentIds(record[key], gatewayName);
   }
   // The askable agents of an agent name each agent by `id`. The instructions stay raw: the remote model reads them.
@@ -197,8 +197,8 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
       ...suffixAgentIds(agent, gatewayName) as object, id: addGatewaySuffix(agent.id, gatewayName), gateway: gatewayName,
     }));
   }
-  if (typeof record.avatar === "string") {
-    record.avatar = suffixAvatarUrl(record.avatar, gatewayName);
+  for (const key of ["avatar", "callerAvatar"]) {
+    if (typeof record[key] === "string") record[key] = suffixAvatarUrl(record[key], gatewayName);
   }
   return record;
 }

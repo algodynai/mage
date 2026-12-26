@@ -17,6 +17,9 @@ Breaking changes are marked **⚠ BREAKING**.
 - An agent can hand work off with `ask_agent` `mode: "async"`, end its turn, and reply once when all reports are in. The chat shows who works and each report.
 - Mage now has a license: GNU AGPL 3.0. The extension SDK in `packages/shared` uses the MIT license.
 - Agents can run their memory keeper on demand with `memory_keeper_run`. A dry run (the default) shows the proposed topic changes and diagnostics without saving. A lookback of up to 24 hours replays recent turns. A live run applies the same changes as an automatic tick. Memory topics now carry creation and update dates. The keeper prompt includes the current time. A daily hygiene pass drops settled, status-only, and aged-out open loops. CLI runtime agents (Claude Code, Codex, Antigravity) also get `topics_get`, `topics_update`, and `memory_keeper_run`.
+- Each chat has an Agent Conversations panel when Natural conversations is on. It lists what the agent asked, what it was asked, and which agents it can ask. A run opens in the panel, live or finished, with its steps, its reply and the runs that it started.
+- You can stop a run and all runs below it from the panel. The agent that asked learns who stopped it.
+- The "Asked" rows and the line above the message box open the panel.
 
 ### Changed
 
@@ -34,6 +37,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - A job run opened through a linked gateway shows its conversation, and the Jobs panel shows its outcome line. A user without access now sees who can read the conversation, not "No conversation was saved".
+- The steps of a woken agent run stay visible while it works.
 - A subagent now starts on a model from the refreshed catalog (`models-store.json`) without a gateway restart. Before, the launch reported "Model not found" for a model that the `models` action listed.
 - A room or thread shows why a mentioned agent did not answer. A failed turn now posts one failure message from the agent in reply to the mention, also for an agent from a linked gateway. A stopped turn posts nothing.
 - Durable chats and rooms name an exhausted provider quota, and Mage sends the quota notice to the administrator channel. Before, they showed a general error.

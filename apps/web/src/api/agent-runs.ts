@@ -1,4 +1,4 @@
-import type { AgentRun, WorkingAgent } from "@mage/shared/types";
+import type { AgentRun, AgentRunDetail, AskableAgentsResponse, WorkingAgent } from "@mage/shared/types";
 import { API_BASE, apiFetch as fetch } from "./core";
 
 export async function fetchAgentRuns(agentId: string, conversation: string, signal?: AbortSignal): Promise<{ items: AgentRun[]; working?: WorkingAgent[] } | null> {
@@ -7,4 +7,35 @@ export async function fetchAgentRuns(agentId: string, conversation: string, sign
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Unable to load agent runs");
   return await response.json() as { items: AgentRun[]; working?: WorkingAgent[] };
+}
+
+const agentUrl = (agentId: string) => `${API_BASE}/agents/${encodeURIComponent(agentId)}`;
+
+/** All runs the agent asks or is asked, from all conversations. `null` when the gateway has no agent runs. */
+export async function fetchAgentRunList(agentId: string, signal?: AbortSignal): Promise<AgentRun[] | null> {
+  const response = await fetch(`${agentUrl(agentId)}/agent-runs?limit=200`, { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Unable to load agent runs");
+  return (await response.json() as { items?: AgentRun[] }).items ?? [];
+}
+
+/** `null` when the run does not exist or the user cannot use the agent. */
+export async function fetchAgentRun(agentId: string, runId: string, signal?: AbortSignal): Promise<AgentRunDetail | null> {
+  const response = await fetch(`${agentUrl(agentId)}/agent-runs/${encodeURIComponent(runId)}`, { signal });
+  if (response.status === 404 || response.status === 403) return null;
+  if (!response.ok) throw new Error("Unable to load the agent run");
+  return await response.json() as AgentRunDetail;
+}
+
+export async function stopAgentRun(agentId: string, runId: string): Promise<void> {
+  const response = await fetch(`${agentUrl(agentId)}/agent-runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
+  if (!response.ok) throw new Error("Unable to stop the agent run");
+}
+
+/** `null` when the gateway has no such route. */
+export async function fetchAskableAgents(agentId: string, signal?: AbortSignal): Promise<AskableAgentsResponse | null> {
+  const response = await fetch(`${agentUrl(agentId)}/askable-agents`, { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Unable to load the agents to ask");
+  return await response.json() as AskableAgentsResponse;
 }

@@ -1,3 +1,4 @@
+import type { AskableAgentsResponse } from "@mage/shared";
 import type { MiddlewareHandler } from "hono";
 import { resolveHomeDir } from "@mage/shared";
 import { getAgent, loadConfig } from "../config/index.js";
@@ -184,6 +185,18 @@ async function forward(
   let body = roomRoute ? suffixRoomFields(rawBody, gateway.name, roomSummary) : suffixAgentIds(rawBody, gateway.name);
   if (response.ok && request.method === "GET" && pathAndQuery.split("?")[0] === "/api/agents" && Array.isArray(body)) {
     body = (rawBody as RemoteAgent[]).filter(isRelayedAgent).map((agent) => suffixAgent(agent, gateway.name));
+  }
+  // The agents that can be asked name themselves by `id`. The instructions are prompt text and stay unchanged.
+  if (response.ok && request.method === "GET" && /^\/api\/agents\/[^/]+\/askable-agents$/.test(pathname)) {
+    const askable = rawBody as AskableAgentsResponse;
+    body = {
+      ...askable,
+      agents: askable.agents.map((agent) => ({
+        ...agent,
+        id: addGatewaySuffix(agent.id, gateway.name),
+        ...(agent.avatar ? { avatar: suffixAvatarUrl(agent.avatar, gateway.name) } : {}),
+      })),
+    };
   }
   if (
     response.ok &&

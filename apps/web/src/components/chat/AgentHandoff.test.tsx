@@ -5,6 +5,7 @@ import { createSignal, type ComponentProps } from "solid-js";
 import type { AgentRun, FeedDetail, FeedItem, FeedLive, FeedToolCall } from "@mage/shared/types";
 import { createFeedDetails, FeedTranscript } from "./FeedTranscript";
 import { createFeedWindow } from "./feed-window";
+import { AgentsWorkingLine } from "./AgentHandoff";
 import { createAppViews } from "./appViews";
 import type { AgentRunMaps } from "./Activity";
 
@@ -146,6 +147,13 @@ it("names the request above a finished reply when the user wrote something after
 it("shows no Reply to line without a later message", () => {
   mount({})([reports(false), reply]);
   expect(queryByRole(root, "button", { name: /Reply to/ })).toBeNull();
+});
+
+it("opens the list from the line above the message box", () => {
+  const open = vi.fn();
+  dispose = render(() => <AgentsWorkingLine working={[{ agentId: "pom", name: "Pom" }]} agentName="Iris" onOpen={open} />, root);
+  fireEvent.click(getByRole(root, "button", { name: /Agent Conversations/ }));
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
 it("shows that the gateway of a live run is offline, and leaves a local row as it was", async () => {

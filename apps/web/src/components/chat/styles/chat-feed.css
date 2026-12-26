@@ -1432,3 +1432,9 @@
     max-width: 88%;
   }
 }
+
+        .feed-asked-open { display: flex; flex: 1; align-items: center; gap: 8px; box-sizing: content-box; min-width: 0; min-height: 34px; margin: 0 -8px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+        .feed-asked-open:hover { background: var(--hover); }
+        .feed-asked-open[aria-current="true"] { background: var(--selected); }
+        .feed-asked-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+        @media (max-width: 768px) { .feed-asked-open { min-height: 44px; } }

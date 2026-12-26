@@ -1,31 +1,21 @@
 import { Icon } from "../ui/Icon";
-import { batch, createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { FeedDetail, FeedItem, FeedPart, FeedLive, FeedWindow } from "@mage/shared/types";
 import { fetchRoomMessage, stopRoomRun, type RoomScope } from "../../api/rooms";
 import type { RoomAgentProfile } from "../../lib/room-agents";
 import { Tooltip } from "../ui/Tooltip";
 import { useIsPhone } from "../../lib/viewport";
 import { mentionStatusLine, RoomMessageContent, watchRoomRun, type RoomRunSelection } from "./MentionPill";
-import { registerNova } from "../../lib/nova";
 import { Button } from "../ui/Button";
 import { RoomAgentAvatar } from "./RoomAgentAvatar";
-import { Activity } from "../chat/Activity";
-import { feedActivityRows, lastActivityFailed, markActive } from "../chat/FeedTranscript";
+import { RunNova, TraceView, type TraceDisclosures } from "../chat/TraceView";
 import { AssistantText } from "../chat/ChatBlocks";
 import { roomRunParts } from "./room-run-activity";
 import "./RoomRunPanel.css";
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 type UserMessage = Extract<FeedItem, { role: "user" }>;
-export type RoomRunDisclosures = Map<number, Map<string, boolean>>;
-const waitingGroup = -1;
-
-function RunNova() {
-  let host!: HTMLSpanElement;
-  return <span ref={host} class="room-run-nova" aria-hidden="true">
-    <canvas ref={(element) => onCleanup(registerNova(element, host))} />
-  </span>;
-}
+export type RoomRunDisclosures = TraceDisclosures;
 
 export function RoomRunPanel(props: {
   room: RoomScope;
@@ -100,34 +90,8 @@ export function RoomRunPanel(props: {
     return live ? [...confirmedRounds(), live] : confirmedRounds();
   };
   const disclosures: RoomRunDisclosures = props.disclosures ?? new Map();
-  function disclosureFor(group: number) {
-    const saved = disclosures.get(group);
-    if (saved) return saved;
-    const created = new Map<string, boolean>();
-    disclosures.set(group, created);
-    return created;
-  }
   const pendingLabel = () => working() ? liveRound()?.activity : undefined;
   const parts = createMemo(() => roomRunParts(rounds()));
-  const rows = createMemo(() => {
-    const mapped = feedActivityRows(parts(), {
-      timestamp: request()?.timestamp ?? openedAt, pendingLabel: pendingLabel(), showApps: false,
-    });
-    const groups = mapped.filter((row) => row.type === "activity");
-    const waiting = working() && !groups.some((group) => group.items.length);
-    if (waiting && !groups.length) mapped.push({ type: "activity", items: [] });
-    if (!waiting && groups.length) {
-      // The waiting disclosure belongs to the live group, even after CLI narration arrives.
-      const initial = disclosures.get(waitingGroup);
-      if (initial) {
-        disclosures.set(groups.length - 1, initial);
-        disclosures.delete(waitingGroup);
-      }
-    }
-    return { mapped, waiting };
-  });
-  const lastGroup = () => rows().mapped.findLastIndex((row) => row.type === "activity");
-
   function show(items: Pick<FeedDetail, "reasoning" | "toolCalls" | "parts">[], live: FeedLive | null) {
     batch(() => {
       setError("");
@@ -233,24 +197,9 @@ export function RoomRunPanel(props: {
       <Show when={stopError()}><p role="alert" class="room-error">{stopError()}</p></Show>
       <Show when={ended() && !replied()}><p class="room-ended-trace" role="status">Run ended.</p></Show>
       <Show when={error()} fallback={<>
-        <Index each={rows().mapped}>{(row, index) => {
-          const group = () => { const current = row(); return current.type === "activity" ? current : undefined; };
-          const narration = () => { const current = row(); return current.type === "text" ? current.text : undefined; };
-          const running = () => working() && index === lastGroup();
-          const groupPosition = () => rows().mapped.slice(0, index).filter((entry) => entry.type === "activity").length;
-          return <>
-            <Show when={group()}>{(activity) =>
-              <Show when={disclosureFor(rows().waiting ? waitingGroup : groupPosition())} keyed>{(disclosure) =>
-                <Activity steps={markActive(activity().items, running())} running={running()}
-                  stopped={stopped() && index === lastGroup()}
-                  failedWithoutReply={ended() && !replied() && index === lastGroup() && lastActivityFailed(parts())}
-                  liveGlyph={RunNova} defaultOpen={running()} mode={props.mode} pendingLabel={running() ? pendingLabel() : undefined}
-                  disclosures={disclosure} />
-              }</Show>
-            }</Show>
-            <Show when={narration()}>{(text) => <AssistantText class="room-run-reply markdown-content" text={text()} />}</Show>
-          </>;
-        }}</Index>
+        <TraceView parts={parts()} working={working()} stopped={stopped()}
+          failed={ended() && !replied()} timestamp={request()?.timestamp ?? openedAt} pendingLabel={pendingLabel()}
+          disclosures={disclosures} mode={props.mode} narrationClass="room-run-reply markdown-content" openWhileWorking />
         <Show when={answer()}>{(text) =>
           <AssistantText class="room-run-reply markdown-content" text={text()} options={{ copyCode: true }} />
         }</Show>

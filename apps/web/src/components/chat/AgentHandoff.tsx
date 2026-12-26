@@ -1,19 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
-import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import type { AgentReport, AgentRun, FeedToolCall, WorkingAgent } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Icon } from "../ui/Icon";
 import { ThreadWorking } from "./ThreadWorking";
 import { AssistantText } from "./ChatBlocks";
 import { firstLine } from "./subagent-gist";
+import { agentRunStates as runStates, agentRunStatusText } from "./agent-run-status";
 
-const runStates = {
-  working: { label: "Working", icon: undefined },
-  waiting: { label: "Waiting", icon: "hourglass" },
-  done: { label: "Done", icon: "circle-check" },
-  failed: { label: "Failed", icon: "circle-x" },
-  stopped: { label: "Stopped", icon: "circle-stop" },
-} as const;
 
 /** The handed-off runs of one answer. A sync wait of the running turn is not a handoff yet. */
 export function handedOffRuns(calls: readonly FeedToolCall[], byCall: ReadonlyMap<string, AgentRun> | undefined, turnRunning: boolean): AgentRun[] {
@@ -31,7 +24,7 @@ export function handedOffRuns(calls: readonly FeedToolCall[], byCall: ReadonlyMa
 /** The gateway sets `offlineSince` only while the run is live and its gateway is not connected. */
 const offline = (run: AgentRun) => run.offlineSince !== undefined;
 
-export function AskedRows(props: { runs: AgentRun[] }) {
+export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trigger: HTMLElement) => void; openId?: string }) {
   const [now, setNow] = createSignal(Date.now());
   const working = createMemo(() => props.runs.some((run) => run.status === "working" && !offline(run)));
   createEffect(() => {
@@ -40,26 +33,22 @@ export function AskedRows(props: { runs: AgentRun[] }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => clearInterval(timer));
   });
-  const statusText = (run: AgentRun) => {
-    if (offline(run)) return `${run.gateway} is offline`;
-    if (run.status === "working") return formatElapsedTimer(now() - run.startedAt);
-    if (run.status === "waiting") {
-      const names = run.waitingFor?.map((waited) => waited.name).join(", ");
-      return names ? `Waiting for ${names}` : "Waiting";
-    }
-    if (run.status === "done") return run.endedAt === undefined ? "Done" : `Done in ${formatElapsedTimer(run.endedAt - run.startedAt)}`;
-    return runStates[run.status].label;
-  };
+  const row = (run: () => AgentRun) => <>
+    <span class="feed-asked-glyph" role="img" aria-label={offline(run()) ? "Offline" : runStates[run().status].label}>
+      <Show when={offline(run()) ? "wifi-off" as const : runStates[run().status].icon} fallback={<ThreadWorking decorative />}>
+        {(icon) => <Icon name={icon()} size={15} aria-hidden="true" />}
+      </Show>
+    </span>
+    <span class="feed-agent-avatar" aria-hidden="true"><AgentAvatarFill agentId={run().agentId} avatar={run().avatar} /></span>
+    <span class="feed-asked-text" title={run().task}>Asked <b>{run().name}</b> <span class="feed-asked-task">· {run().task}</span></span>
+    <span class="feed-asked-status">{offline(run()) ? `${run().gateway} is offline` : agentRunStatusText(run(), now())}</span>
+  </>;
   return <ul class="feed-asked" role="list">
     <Index each={props.runs}>{(run) => <li data-status={run().status} data-offline={offline(run()) ? "" : undefined}>
-      <span class="feed-asked-glyph" role="img" aria-label={offline(run()) ? "Offline" : runStates[run().status].label}>
-        <Show when={offline(run()) ? "wifi-off" as const : runStates[run().status].icon} fallback={<ThreadWorking decorative />}>
-          {(icon) => <Icon name={icon()} size={15} aria-hidden="true" />}
-        </Show>
-      </span>
-      <span class="feed-agent-avatar" aria-hidden="true"><AgentAvatarFill agentId={run().agentId} avatar={run().avatar} /></span>
-      <span class="feed-asked-text" title={run().task}>Asked <b>{run().name}</b> <span class="feed-asked-task">· {run().task}</span></span>
-      <span class="feed-asked-status">{statusText(run())}</span>
+      <Show when={props.open} fallback={row(run)}>
+        <button type="button" class="feed-asked-open" data-run-id={run().id} aria-current={props.openId === run().id ? "true" : undefined}
+          onClick={(event) => props.open?.(run(), event.currentTarget)}>{row(run)}</button>
+      </Show>
     </li>}</Index>
   </ul>;
 }
@@ -105,22 +94,31 @@ export function AgentReportRows(props: {
 
 const namesList = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
-export function AgentsWorkingLine(props: { working: WorkingAgent[]; agentName?: string }) {
+export function AgentsWorkingLine(props: { working: WorkingAgent[]; agentName?: string; onOpen?: (trigger: HTMLElement) => void }) {
   const count = () => props.working.length;
   const agent = () => props.agentName || "the agent";
+  const line = () => <>
+    <span class="agents-working-avatars" aria-hidden="true">
+      <For each={props.working.slice(0, 3)}>{(working) =>
+        <span class="feed-agent-avatar"><AgentAvatarFill agentId={working.agentId} avatar={working.avatar} /></span>
+      }</For>
+    </span>
+    <span class="agents-working-text agents-working-long">
+      <b>{namesList(props.working.map((working) => working.name))}</b> {count() === 1 ? "is" : "are"} working for {agent()}
+    </span>
+    <span class="agents-working-text agents-working-short">
+      <b>{count() === 1 ? props.working[0]!.name : `${count()} agents`}</b> working for {agent()}
+    </span>
+  </>;
   return <Show when={count()}>
-    <div class="agents-working">
-      <span class="agents-working-avatars" aria-hidden="true">
-        <For each={props.working.slice(0, 3)}>{(working) =>
-          <span class="feed-agent-avatar"><AgentAvatarFill agentId={working.agentId} avatar={working.avatar} /></span>
-        }</For>
-      </span>
-      <span class="agents-working-text agents-working-long">
-        <b>{namesList(props.working.map((working) => working.name))}</b> {count() === 1 ? "is" : "are"} working for {agent()}
-      </span>
-      <span class="agents-working-text agents-working-short">
-        <b>{count() === 1 ? props.working[0]!.name : `${count()} agents`}</b> working for {agent()}
-      </span>
-    </div>
+    <Show when={props.onOpen} fallback={<div class="agents-working">{line()}</div>}>
+      <button type="button" class="agents-working agents-working-open" onClick={(event) => props.onOpen?.(event.currentTarget)}>
+        {line()}
+        <span class="agents-working-action">
+          <span class="agents-working-long">Agent Conversations</span><span class="agents-working-short">View</span>
+          <Icon name="chevron-right" size={14} aria-hidden="true" />
+        </span>
+      </button>
+    </Show>
   </Show>;
 }

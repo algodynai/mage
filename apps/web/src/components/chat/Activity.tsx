@@ -15,6 +15,9 @@ type ThoughtStep = Extract<ActivityStep, { type: "thinking" }>;
 export type AgentRunMaps = {
   byCall: () => ReadonlyMap<string, AgentRun>;
   byId: () => ReadonlyMap<string, AgentRun>;
+  /** Opens a run. Without it, rows and boxes are not buttons. */
+  open?: (run: AgentRun, trigger: HTMLElement) => void;
+  openId?: () => string | undefined;
 };
 type AnswerCall = { id?: string; name: string; arguments?: unknown };
 
@@ -30,16 +33,24 @@ type ActivityProps = {
   openKey?: string;
   disclosures?: Map<string, boolean>;
   agentRuns?: AgentRunMaps;
+  /** The agents for whose handed-off work this settled answer waits. */
+  waitingFor?: readonly string[];
+  /** Writes times as an agent run does: "8:20" for the work, "4s" and not "4.0s" for a step. */
+  runTimes?: boolean;
   /** All tool calls of the answer, when the answer has more than one activity line. */
   answerCalls?: readonly AnswerCall[];
 };
 
-function duration(steps: readonly ActivityStep[]) {
+function duration(steps: readonly ActivityStep[], format = formatStepDuration) {
   const starts = steps.flatMap((step) => step.startedAt === undefined ? [] : [step.startedAt]);
   const ends = steps.flatMap((step) => step.endedAt === undefined ? [] : [step.endedAt]);
   if (!starts.length || !ends.length) return undefined;
   const elapsed = Math.max(...ends) - Math.min(...starts);
-  return elapsed >= 0 ? formatStepDuration(elapsed) : undefined;
+  return elapsed >= 0 ? format(elapsed) : undefined;
+}
+
+function runStepDuration(ms: number) {
+  return formatStepDuration(ms).replace(".0s", "s");
 }
 
 function quantity(count: number, singular: string, plural = singular + "s") {
@@ -70,8 +81,8 @@ function remember(
   });
 }
 
-function StepTime(props: { step: ActivityStep; now?: number }) {
-  const elapsed = () => duration([{ ...props.step, endedAt: props.step.endedAt ?? props.now }]);
+function StepTime(props: { step: ActivityStep; now?: number; format?: (ms: number) => string }) {
+  const elapsed = () => duration([{ ...props.step, endedAt: props.step.endedAt ?? props.now }], props.format);
   return <Show when={elapsed()}>{(time) => <time>{time()}</time>}</Show>;
 }
 
@@ -151,7 +162,7 @@ type Ask = {
 };
 
 /** One question to another agent: who was asked, and the state of the answer. */
-function AskStep(props: { ask: Ask; now: number }) {
+function AskStep(props: { ask: Ask; now: number; runs?: AgentRunMaps }) {
   const elapsed = (end?: number) => props.ask.startedAt === undefined || end === undefined ? undefined : end - props.ask.startedAt;
   const offline = () => props.ask.run?.offlineSince !== undefined;
   const statusText = () => {
@@ -172,14 +183,7 @@ function AskStep(props: { ask: Ask; now: number }) {
     }
     return askStates[status];
   };
-  return <div class="yp-ask">
-    <div class="yp-ask__head">
-      <span class="yp-ask__title">Asking {props.ask.name}</span>
-      <Show when={props.ask.startedAt}>{(at) =>
-        <time datetime={new Date(at()).toISOString()}>{clockFormatter.format(at())}</time>
-      }</Show>
-    </div>
-    <div class="yp-askbox">
+  const box = () => <>
       <span class="yp-askbox__avatar" aria-hidden="true">
         <AgentAvatarFill agentId={props.ask.run?.agentId ?? props.ask.key} avatar={props.ask.run?.avatar} />
       </span>
@@ -193,7 +197,22 @@ function AskStep(props: { ask: Ask; now: number }) {
         </span>
         <span>{statusText()}</span>
       </span>
+  </>;
+  return <div class="yp-ask">
+    <div class="yp-ask__head">
+      <span class="yp-ask__title">Asking {props.ask.name}</span>
+      <Show when={props.ask.startedAt}>{(at) =>
+        <time datetime={new Date(at()).toISOString()}>{clockFormatter.format(at())}</time>
+      }</Show>
     </div>
+    <Show when={props.runs?.open && props.ask.run} fallback={<div class="yp-askbox">{box()}</div>}>
+      {(run) => <button type="button" class="yp-askbox yp-askbox--open" data-run-id={run().id}
+        aria-current={props.runs?.openId?.() === run().id ? "true" : undefined}
+        onClick={(event) => props.runs?.open?.(run(), event.currentTarget)}>
+        {box()}
+        <Icon name="chevron-right" size={13} aria-hidden="true" />
+      </button>}
+    </Show>
   </div>;
 }
 
@@ -213,6 +232,7 @@ export function Activity(props: ActivityProps) {
     remember(disclosures, `${props.openKey ?? ""}/${key}`, element, opened, key === "group" && !!props.defaultOpen);
   const [historyViewed, setHistoryViewed] = createSignal(false);
   const state = (call: ToolStep) => activityCallState(call, props.stopped);
+  const stepTime = () => props.runTimes ? runStepDuration : undefined;
   const askOf = (step: ActivityStep): Ask | undefined => {
     const args = step.type === "tool" ? askArgs(step) : undefined;
     if (step.type !== "tool" || !args) return;
@@ -300,6 +320,14 @@ export function Activity(props: ActivityProps) {
     onCleanup(() => clearInterval(timer));
   });
   const label = createMemo(() => {
+    const handedOff = !props.running && props.waitingFor?.length ? props.waitingFor : undefined;
+    if (handedOff) {
+      const { calls, steps } = model();
+      const asked = askedAgents(visible()).size;
+      const counted = props.mode === "simple" ? steps : calls;
+      return [`Waiting for ${handedOff.join(" and ")}`, counted > 0 && quantity(counted, props.mode === "simple" ? "step" : "tool call"),
+        asked > 0 && `${quantity(asked, "agent")} asked`].filter(Boolean).join(" · ");
+    }
     const waiting = waitingOnAgents();
     if (waiting) {
       const names = waiting.length === 2 ? waiting.join(" and ") : waiting.join(", ");
@@ -308,7 +336,7 @@ export function Activity(props: ActivityProps) {
     if (props.running) return activityLiveLabel(props.steps, props.pendingLabel, {
       stopped: props.stopped, templates: toolLabelTemplates(),
     });
-    const elapsed = duration(props.steps);
+    const elapsed = duration(props.steps, props.runTimes ? formatElapsedTimer : undefined);
     const { calls, retries, failed, steps } = model();
     const usedTools = props.steps.some((step) => step.type === "tool");
     if (!props.stopped && !usedTools && props.steps.length) return elapsed ? `Thought for ${elapsed}` : "Worked";
@@ -364,7 +392,7 @@ export function Activity(props: ActivityProps) {
           <Match when={outcome() === "running"}><span>{step().progress}</span></Match>
           <Match when={summary().text}><span>{summary().text}</span></Match>
         </Switch>
-        <StepTime step={step()} />
+        <StepTime step={step()} format={stepTime()} />
       </span>
       <Show when={canOpen()}><Icon name="chevron-right" class="yp-activity__chev" size={13} aria-hidden="true" /></Show>
     </>;
@@ -391,11 +419,12 @@ export function Activity(props: ActivityProps) {
   // A line that holds only repeated status checks has nothing to show.
   const empty = () => !props.running && props.steps.length > 0 && !visible().length;
 
-  return <Show when={!empty()}><details class="yp-activity" data-state={props.running ? (waitingOnAgents() ? "wait" : "run") : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
+  return <Show when={!empty()}><details class="yp-activity" data-state={props.running ? (waitingOnAgents() ? "wait" : "run") : props.waitingFor?.length ? "wait" : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
     <summary class="yp-activity__line">
       <span class="yp-activity__glyph">
-        <Show when={props.running} fallback={<Marker summary nova={nova}
-          state={props.stopped ? "stopped" : props.failedWithoutReply ? "failed" : "done"} />}>
+        <Show when={props.running} fallback={<Show when={!props.waitingFor?.length} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
+          <Marker summary nova={nova} state={props.stopped ? "stopped" : props.failedWithoutReply ? "failed" : "done"} />
+        </Show>}>
           <Show when={!waitingOnAgents()} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
             <Show when={props.liveGlyph || liveCall() || props.pendingLabel} fallback={<span class="yp-activity__pulse" aria-hidden="true" />}>{nova()}</Show>
           </Show>
@@ -424,14 +453,14 @@ export function Activity(props: ActivityProps) {
           const ask = () => askOf(keys().get(id)!);
           return <div class="yp-activity__step">
             <span class="yp-activity__node"><Marker state={ask() ? "done" : outcome()} nova={nova} /></span>
-            <Show when={!ask()} fallback={<AskStep ask={ask()!} now={askNow()} />}>
+            <Show when={!ask()} fallback={<AskStep ask={ask()!} now={askNow()} runs={props.agentRuns} />}>
             <div>
             <div class="yp-activity__row yp-activity__plain">
               <span class="yp-activity__say">{statement(keys().get(id) as ToolStep)}</span>
               <span class="yp-activity__meta">
                 <Show when={outcome() === "failed"}><span class="yp-activity__fail">Failed</span></Show>
                 <Show when={outcome() === "stopped"}><span>Stopped</span></Show>
-                <Show when={duration([...row(), ...settled()])}>{(time) => <time>{time()}</time>}</Show>
+                <Show when={duration([...row(), ...settled()], stepTime())}>{(time) => <time>{time()}</time>}</Show>
               </span>
             </div>
             <Refusal step={keys().get(id)!} />
@@ -450,13 +479,13 @@ export function Activity(props: ActivityProps) {
             <span class="yp-activity__node"><Marker state={thought() ? "thought" : ask() ? "done" : state(current() as ToolStep)} nova={nova} /></span>
             <div class="yp-activity__body">
               <Show when={thought()} fallback={
-                <Show when={ask()} fallback={<Tool id={key} />}><AskStep ask={ask()!} now={askNow()} /></Show>
+                <Show when={ask()} fallback={<Tool id={key} />}><AskStep ask={ask()!} now={askNow()} runs={props.agentRuns} /></Show>
               }>{(step) =>
                 <details class="yp-activity__tool" ref={(el) => bind(key, el, () => setThoughtViewed(true))}>
                   <summary class="yp-activity__row">
                     <span class="yp-activity__think">{thoughtLabel(step().content, { live: props.running && step().active }) ??
                       (props.running && step().active ? "Thinking…" : "Thought")}</span>
-                    <span class="yp-activity__meta"><StepTime step={step()} now={props.running && step().active ? now() : undefined} /></span>
+                    <span class="yp-activity__meta"><StepTime step={step()} now={props.running && step().active ? now() : undefined} format={stepTime()} /></span>
                     <Icon name="chevron-right" class="yp-activity__chev" size={13} aria-hidden="true" />
                   </summary>
                   <Show when={thoughtViewed()}>

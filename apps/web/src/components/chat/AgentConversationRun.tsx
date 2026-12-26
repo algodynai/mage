@@ -73,5 +73,5 @@ export function AgentConversationRun(props: {
       void props.state.refresh();
     } : undefined}
     footer={<><Icon name="lock" size={14} aria-hidden="true" />
-      Runs with {detail()?.user?.name ? `${detail()!.user!.name}’s` : "your"} access</>} />;
+      Runs with {detail()?.user?.name ? `${detail()!.user!.name.trim().split(/\s+/)[0]}’s` : "your"} access</>} />;
 }

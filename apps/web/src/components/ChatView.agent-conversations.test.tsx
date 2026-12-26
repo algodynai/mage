@@ -226,6 +226,19 @@ describe("Agent Conversations run", () => {
     expect(queryByRole(view(), "button", { name: "Stop" })).toBeNull();
   });
 
+  it("names the user by first name and initials, and times the work as the run status does", async () => {
+    const found = run({ startedAt: Date.now() - 500_000, endedAt: Date.now() });
+    runs = [found];
+    const timed = { ...tool("t1", "bash", { command: "ls" }), startedAt: found.startedAt, endedAt: found.startedAt + 500_000 };
+    details = { n2: detail(found, { user: { name: "Thinh Duong" }, reply: "Done.", steps: { items: [round(timed)], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Worked for 8:20 · 1 tool call"));
+    expect(view().querySelector('[aria-label="Path"] li')?.textContent).toBe("TDThinh");
+    getByText(view(), "Runs with Thinh’s access", { exact: false });
+  });
+
   it.each(["simple", "full"] as const)("shows a tool result as the Conversation detail setting says: %s", async (mode) => {
     setDetailLevel(mode);
     const found = run({});

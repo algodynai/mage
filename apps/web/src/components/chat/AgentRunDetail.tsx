@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import type { AgentRun, AgentRunDetail as Detail } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
-import { UserAvatar } from "../UserAvatar";
+import { RoomPersonAvatar } from "../rooms/RoomAgentAvatar";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { roomRunParts } from "../rooms/room-run-activity";
@@ -83,6 +84,7 @@ export function AgentRunDetail(props: {
     }
   }
   const userName = () => props.detail?.user?.name;
+  const firstName = () => userName()?.trim().split(/\s+/)[0];
 
   return <section class="panel-surface agent-run" aria-label={`${props.run.name}’s run`} onKeyDown={(event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
@@ -127,7 +129,7 @@ export function AgentRunDetail(props: {
           </div>
           <Show when={detail().path}>{(path) =>
             <ol class="agent-run-path" aria-label="Path">
-              <li><UserAvatar name={userName() ?? "You"} class="agent-run-path-avatar" />{userName() ?? "You"}</li>
+              <li><RoomPersonAvatar name={userName() ?? "You"} size={16} class="agent-run-path-avatar" />{firstName() ?? "You"}</li>
               <For each={path()}>{(step) => <li>
                 <Icon name="chevron-right" size={12} aria-hidden="true" />
                 <span class="agent-run-path-avatar" aria-hidden="true"><AgentAvatarFill agentId={step.agentId} avatar={step.avatar} /></span>
@@ -139,7 +141,8 @@ export function AgentRunDetail(props: {
           <TraceView parts={parts()} working={detail().status === "working"} stopped={detail().status === "stopped"}
             failed={detail().status === "failed"} timestamp={detail().startedAt} pendingLabel={detail().steps.live?.activity}
             disclosures={props.disclosures} mode={props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst
-            agentRuns={agentRuns} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined} />
+            agentRuns={agentRuns} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
+            formatDuration={formatElapsedTimer} />
           <Show when={detail().status === "done" && !parts().some((part) => part.type === "tool")}>
             <p class="agent-conversations-note">Replied without using a tool.</p>
           </Show>

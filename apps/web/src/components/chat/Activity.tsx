@@ -35,16 +35,18 @@ type ActivityProps = {
   agentRuns?: AgentRunMaps;
   /** The agents for whose handed-off work this settled answer waits. */
   waitingFor?: readonly string[];
+  /** How the summary writes the time of the work, in place of "8m 20s". */
+  formatDuration?: (ms: number) => string;
   /** All tool calls of the answer, when the answer has more than one activity line. */
   answerCalls?: readonly AnswerCall[];
 };
 
-function duration(steps: readonly ActivityStep[]) {
+function duration(steps: readonly ActivityStep[], format = formatStepDuration) {
   const starts = steps.flatMap((step) => step.startedAt === undefined ? [] : [step.startedAt]);
   const ends = steps.flatMap((step) => step.endedAt === undefined ? [] : [step.endedAt]);
   if (!starts.length || !ends.length) return undefined;
   const elapsed = Math.max(...ends) - Math.min(...starts);
-  return elapsed >= 0 ? formatStepDuration(elapsed) : undefined;
+  return elapsed >= 0 ? format(elapsed) : undefined;
 }
 
 function quantity(count: number, singular: string, plural = singular + "s") {
@@ -329,7 +331,7 @@ export function Activity(props: ActivityProps) {
     if (props.running) return activityLiveLabel(props.steps, props.pendingLabel, {
       stopped: props.stopped, templates: toolLabelTemplates(),
     });
-    const elapsed = duration(props.steps);
+    const elapsed = duration(props.steps, props.formatDuration);
     const { calls, retries, failed, steps } = model();
     const usedTools = props.steps.some((step) => step.type === "tool");
     if (!props.stopped && !usedTools && props.steps.length) return elapsed ? `Thought for ${elapsed}` : "Worked";

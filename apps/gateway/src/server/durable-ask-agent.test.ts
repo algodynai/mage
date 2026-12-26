@@ -5,8 +5,9 @@ import { PassThrough, type Readable, type Writable } from "node:stream";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Context } from "@earendil-works/chord/context";
-import type { FeedWindow, AgentRun, AgentRunDetail, AgentRuntime, ChannelMessageInput, ExtensionContext, RuntimeMcp } from "@mage/shared";
+import type { FeedWindow, AgentRun, AgentRunDetail, AgentRuntime, ChannelMessageInput, Extension, ExtensionContext, RuntimeMcp } from "@mage/shared";
 import { expect, it, vi } from "vitest";
+import { z } from "zod";
 import { post, restore, takeBackup } from "../test-utils/durable-backup.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
@@ -93,6 +94,9 @@ it("asks another agent, uses its answer in the same reply, and leaves its Main u
       task: "Count the pear crates.", status: "done", agentId: "scout", callerAgentId: "pilot", hop: 1,
       origin: { kind: "chat", agentId: "pilot", conversation: "main" },
     });
+    // The asked agent did not ask from its own chat, so its list for that chat is empty.
+    expect((await runs(gateway, "local", "scout")).body.items).toHaveLength(1);
+    expect((await runs(gateway, "local", "scout", "?conversation=main")).body.items).toEqual([]);
     const detail = await runDetail(gateway, "local", "pilot", list.body.items[0].id);
     expect(detail.response.status).toBe(200);
     expect(detail.body.reply).toBe("Seven pear crates.");
@@ -531,6 +535,229 @@ it("shows the steps of a run that lost its first entry in a crash", async () => 
     db.close();
     const detail = await runDetail(gateway, "local", "pilot", run.id);
     expect(JSON.stringify(detail.body.steps.items)).toContain("Nine plum crates.");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+/** Reports who the gateway says runs the turn. */
+const probe: Extension = {
+  id: "probe", displayName: "Probe", description: "Fixture", configSchema: z.object({}).passthrough(),
+  factory: true, dependencies: [], routePrefixes: [], validateConfig: () => ({ valid: true, errors: [] }),
+  registerRoutes() {}, async start() {}, async stop() {}, capabilities: () => [],
+  getAgentTools: () => [{
+    name: "who_runs", description: "Report who runs this turn.", core: true, parameters: { type: "object", properties: {} },
+    execute: (_args, { run }) => `source=${run?.source} sender=${run?.sender?.kind} background=${run?.background}`,
+  }],
+};
+
+it("runs the asked agent as a background agent run for the named user", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout], fixtureExtensions: [probe] });
+  try {
+    gateway.script(
+      { tool: "ask_agent", args: { action: "start", agent: "scout", message: "Who runs you?" } },
+      { tool: "who_runs" },
+      "Reported.",
+      "Done.",
+    );
+    expect((await gateway.send("alice", "Ask scout.", { clientSendId: "who-1" })).status).toBe(202);
+    const messages = JSON.stringify(gateway.requests.at(-2)?.messages);
+    expect(messages).toContain("[from pilot (agent), for alice, in Main]");
+    expect(messages).toContain("source=agent sender=agent background=true");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("hides a private agent, and applies removed access on the next call", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, bird] });
+  const setPublic = async (agent: string, isPublic: boolean) => {
+    const response = await gateway.request("alice", `/api/admin/forks/${agent}/visibility`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ public: isPublic }),
+    });
+    expect(response.status).toBe(200);
+  };
+  const ask = (agent: string) => ({ tool: "ask_agent", args: { action: "start", agent, message: "Count the figs." } });
+  try {
+    await setPublic("bird", false);
+    gateway.script(
+      ask("bird"),
+      ask("nobody"),
+      ask("scout"),
+      "Twelve figs.",
+      async () => { await setPublic("bird", true); await setPublic("scout", false); return "Access changes now."; },
+    );
+    expect((await gateway.send("bob", "Ask around.", { clientSendId: "access-1" })).status).toBe(202);
+    await gateway.waitForIdle("bob");
+    expect(gateway.prompt(0)).toContain("- scout:");
+    expect(gateway.prompt(0)).not.toContain("- bird:");
+
+    const [run] = (await runs(gateway, "bob", "pilot")).body.items;
+    expect(run).toBeUndefined();
+    gateway.script(ask("scout"), "Done.");
+    expect((await gateway.send("bob", "Ask scout again.", { clientSendId: "access-2" })).status).toBe(202);
+    await gateway.waitForIdle("bob");
+
+    const results = (await toolResult(gateway, "bob")).messages
+      .filter((m) => m.role === "toolResult" && m.toolName === "ask_agent")
+      .map((m) => ({ isError: m.isError, text: m.content?.map((c) => c.text).join("") ?? "" }));
+    expect(results).toHaveLength(4);
+    expect(results[0]).toMatchObject({ isError: true, text: expect.stringContaining('No agent \\"bird\\". You can ask: scout.') });
+    expect(results[1]).toMatchObject({ isError: true, text: expect.stringContaining('No agent \\"nobody\\". You can ask: scout.') });
+    expect(results[2]).toMatchObject({ isError: false, text: expect.stringContaining("Twelve figs.") });
+    expect(results[3]).toMatchObject({ isError: true, text: expect.stringContaining('No agent \\"scout\\". You can ask: bird.') });
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+/** Calls ask_agent through the MCP bridge, as a CLI runtime does. */
+async function bridgeAsk(mcp: RuntimeMcp, args: Record<string, unknown>, signal?: AbortSignal) {
+  const response = await fetch(mcp.url, {
+    method: "POST", signal, headers: { authorization: `Bearer ${mcp.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_agent", arguments: args } }),
+  });
+  const payload = await response.json() as { result?: { content?: Array<{ text?: string }> } };
+  return JSON.parse(payload.result?.content?.map((c) => c.text ?? "").join("") ?? "") as { runId: string; status: string; reply?: string };
+}
+
+async function cliCaller(script: (mcp: RuntimeMcp) => Promise<void>) {
+  const run = vi.fn<AgentRuntime["run"]>(async ({ host, onEvent }) => {
+    const mcp = await host.mcp?.();
+    if (!mcp) throw new Error("Missing runtime tools");
+    await script(mcp);
+    onEvent({ type: "text", data: "CLI final." });
+    return { text: "CLI final." };
+  });
+  return startDurableTestGateway({
+    extraYaml: "sdk: echo\ntoolDeferral: { enabled: false }",
+    additionalAgents: [scout],
+    fixtureExtensions: [runtimeFixture(run)],
+  });
+}
+
+it("gives a run that resumes right after a stop its own answer", async () => {
+  vi.stubEnv("MAGE_ASK_AGENT_WAIT_MS", "250");
+  const release = latch();
+  const seen: string[] = [];
+  const gateway = await cliCaller(async (mcp) => {
+    const first = await bridgeAsk(mcp, { action: "start", agent: "scout", message: "Slow question." });
+    const stopped = bridgeAsk(mcp, { action: "stop", runId: first.runId });
+    await vi.waitFor(async () => expect((await bridgeAsk(mcp, { action: "status", runId: first.runId })).status).toBe("stopped"));
+    const resumed = bridgeAsk(mcp, { action: "resume", runId: first.runId, message: "New question." });
+    setTimeout(release.resolve, 100);
+    await stopped;
+    let second = await resumed;
+    while (second.status === "working") second = await bridgeAsk(mcp, { action: "status", runId: second.runId, wait: true });
+    seen.push(`${second.status}:${second.reply ?? ""}`);
+  });
+  try {
+    // The first answer ignores the abort, so the stopped turn settles late.
+    gateway.script(async () => { await release.promise; return "Old answer."; }, "New answer.");
+    expect((await gateway.postMessage("local", "Ask scout.", { clientSendId: "resume-stop" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(seen).toEqual(["done:New answer."]);
+  } finally {
+    release.resolve();
+    vi.unstubAllEnvs();
+    await gateway.close();
+  }
+}, 30_000);
+
+it("keeps the run when a CLI client closes its call", async () => {
+  const entered = latch();
+  const release = latch();
+  const seen: string[] = [];
+  const gateway = await cliCaller(async (mcp) => {
+    const client = new AbortController();
+    const call = bridgeAsk(mcp, { action: "start", agent: "scout", message: "Slow question." }, client.signal).catch(() => "closed");
+    await entered.promise;
+    client.abort();
+    seen.push(String(await call));
+    const list = await bridgeAsk(mcp, { action: "list" }) as unknown as { items: { runId: string; status: string }[] };
+    seen.push(list.items[0]!.status);
+    release.resolve();
+    const done = await bridgeAsk(mcp, { action: "status", runId: list.items[0]!.runId, wait: true });
+    seen.push(`${done.status}:${done.reply ?? ""}`);
+  });
+  try {
+    gateway.script(async () => { entered.resolve(); await release.promise; return "Slow answer."; });
+    expect((await gateway.postMessage("local", "Ask scout.", { clientSendId: "closed-call" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(seen).toEqual(["closed", "working", "done:Slow answer."]);
+  } finally {
+    release.resolve();
+    vi.unstubAllEnvs();
+    await gateway.close();
+  }
+}, 30_000);
+
+it("answers as a CLI runtime agent that is asked", async () => {
+  const run = vi.fn<AgentRuntime["run"]>(async ({ onEvent }) => {
+    onEvent({ type: "text", data: "Echo counted nine." });
+    return { text: "Echo counted nine." };
+  });
+  const gateway = await startDurableTestGateway({
+    additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" }, extraYaml: "sdk: echo\n" }],
+    fixtureExtensions: [runtimeFixture(run)],
+  });
+  try {
+    gateway.script(
+      { tool: "ask_agent", args: { action: "start", agent: "scout", message: "Count the plums." } },
+      "Scout counted nine.",
+    );
+    expect((await gateway.send("local", "Ask scout.", { clientSendId: "cli-asked" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect((await runs(gateway, "local", "pilot")).body.items).toMatchObject([{ status: "done", agentId: "scout" }]);
+    const [id] = (await runs(gateway, "local", "pilot")).body.items.map((item) => item.id);
+    expect((await runDetail(gateway, "local", "pilot", id!)).body.reply).toBe("Echo counted nine.");
+    expect(run.mock.calls[0]![0].message).toContain("Count the plums.");
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("lets only hops under the limit pass when the calls are parallel", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout] });
+  try {
+    const ask = (message: string) => ({ tool: "ask_agent", args: { action: "start", agent: "scout", message } });
+    gateway.script([ask("q1"), ask("q2"), ask("q3"), ask("q4")], "a", "b", "c", "Done.");
+    expect((await gateway.send("local", "Ask four times at once.", { clientSendId: "parallel-1" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const items = (await runs(gateway, "local", "pilot")).body.items;
+    expect(items.map((item) => item.hop).sort()).toEqual([1, 2, 3]);
+    const results = (await toolResult(gateway, "local")).messages.filter((m) => m.role === "toolResult" && m.toolName === "ask_agent");
+    expect(results).toHaveLength(4);
+    expect(results.filter((m) => m.isError)).toHaveLength(1);
+    expect(JSON.stringify(results.find((m) => m.isError)!.content)).toContain("used all 3 hops");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it.each([true, false])("offers ask_agent and the agent list only with Natural conversations on (%s)", async (enableDurableMode) => {
+  let tools: string[] = [];
+  let prompt = "";
+  const run = vi.fn<AgentRuntime["run"]>(async ({ host, onEvent }) => {
+    const mcp = await host.mcp?.();
+    if (!mcp) throw new Error("Missing runtime tools");
+    const listed = await (await runtimeMcpRequest(mcp, "tools/list")).json() as { result: { tools: Array<{ name: string }> } };
+    tools = listed.result.tools.map((tool) => tool.name);
+    // A legacy CLI run has no host prompt, so it gets no instruction block at all.
+    prompt = (await host.systemPrompt?.())?.text ?? "";
+    onEvent({ type: "text", data: "CLI reply." });
+    return { text: "CLI reply." };
+  });
+  const gateway = await startDurableTestGateway({
+    extraYaml: "sdk: echo\ntoolDeferral: { enabled: false }", additionalAgents: [scout],
+    fixtureExtensions: [runtimeFixture(run)], enableDurableMode,
+  });
+  try {
+    expect((await gateway.postMessage("local", "Hello.", { clientSendId: "mode-1" })).status).toBeLessThan(300);
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    await vi.waitFor(() => expect(tools).not.toEqual([]));
+    expect(tools.includes("ask_agent")).toBe(enableDurableMode);
+    expect(prompt.includes("<available_agents>")).toBe(enableDurableMode);
   } finally {
     await gateway.close();
   }

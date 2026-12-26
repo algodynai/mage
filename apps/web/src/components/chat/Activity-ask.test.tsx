@@ -38,7 +38,7 @@ it.each([
   ["waiting", { status: "waiting", endedAt: undefined,
     waitingFor: [{ runId: "a", agentId: "connie", name: "Connie" }, { runId: "b", agentId: "sam", name: "Sam" }] },
   "Waiting", "Waiting for Connie, Sam"],
-  ["done", { status: "done" }, "Done", "Done in 1m 2s"],
+  ["done", { status: "done" }, "Done", "Done in 1:02"],
   ["done after an hour", { status: "done", endedAt: 3_724_000 }, "Done", "Done in 1:02:03"],
   ["failed", { status: "failed" }, "Failed", "Failed"],
   ["stopped", { status: "stopped" }, "Stopped", "Stopped"],
@@ -67,7 +67,7 @@ it("takes the question from the call when no run is known", () => {
   withActivity([ask({ startedAt: 1_000, endedAt: 5_000 })], undefined, (root) => {
     expect(getByText(root, "Asking pom")).toBeTruthy();
     expect(getByText(box(root), "Check the roadmap")).toBeTruthy();
-    expect(getByText(box(root), "Done in 4.0s")).toBeTruthy();
+    expect(getByText(box(root), "Done in 0:04")).toBeTruthy();
   });
 });
 
@@ -100,4 +100,11 @@ it("names only the agents that still work while the only live call checks asked 
     const summary = getByText(root, "Waiting for Connie · 2 agents asked").closest("summary")!;
     expect(getByRole(summary, "img", { name: "Waiting" })).toBeTruthy();
   }, { running: true });
+});
+
+it("does not count a question that the user stopped as a failed call", () => {
+  withActivity([ask({ status: "error", result: { text: "", isError: true }, startedAt: 1_000, endedAt: 5_000 })],
+    maps(run({ status: "stopped" })), (root) => {
+      expect(getByText(root, "Worked for 4.0s · 1 agent asked")).toBeTruthy();
+    });
 });

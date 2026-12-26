@@ -217,6 +217,8 @@ type ChildAdmission = {
   onCommitted?: () => void | Promise<void>;
   requestId?: string;
   noSeed?: boolean;
+  /** The agent that asks, for an agent run. */
+  caller?: string;
 };
 
 export type AgentCallerContext = Pick<AskToolInput, "owner" | "userName" | "caller">;
@@ -226,7 +228,7 @@ export class DurableHost {
   private readonly feed: DurableFeed;
   private readonly keeper: MemoryKeeper;
   private readonly rooms?: RoomConversations;
-  private readonly settlingChildren = new Map<ConversationId, Promise<RunAgentResult>>();
+  private readonly settlingChildren = new Map<Submission["id"], Promise<RunAgentResult>>();
   private readonly waitingDigests = new Set<string>();
   private readonly childKeys = new Map<ConversationId, string>();
   private readonly childKinds = new Map<ConversationId, BackgroundChild["kind"]>();
@@ -449,7 +451,7 @@ export class DurableHost {
         if (!service || !ctx) return { isError: true, error: "Tool is no longer available." };
         return service.execute({ callerAgentId: agent.id, owner: ctx.owner, userName: ctx.userName,
           toolCallId: callId, args, caller: ctx.caller, signal });
-      }, async (id) => host?.askableAgents(id));
+      }, async (id) => host?.askableAgents(id), async (id) => host?.askedBy(id));
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;
@@ -953,8 +955,13 @@ export class DurableHost {
     return this.isAgentRunConversation(id) ? this.childKeys.get(id) : undefined;
   }
 
-  async runAgentMessage({ sessionKey, owner, name, text, requestId }: Parameters<AgentRunTargetHost["runAgentMessage"]>[0]) {
-    const admitted = await this.admitChild({ key: sessionKey, scope: { owner }, kind: "agent", name, text, requestId, noSeed: true });
+  async askedBy(id: ConversationId) {
+    const key = this.agentRunSessionKeyOf(id);
+    return key === undefined ? undefined : (await this.harness.snapshot(MainMap, context))?.children?.[key]?.caller;
+  }
+
+  async runAgentMessage({ sessionKey, owner, callerAgentId, name, text, requestId }: Parameters<AgentRunTargetHost["runAgentMessage"]>[0]) {
+    const admitted = await this.admitChild({ key: sessionKey, scope: { owner }, kind: "agent", caller: callerAgentId, name, text, requestId, noSeed: true });
     if (!admitted) throw new Error("Agent run admission failed.");
     const firstEntry = (await admitted.submission.status(context)).entry as number | undefined;
     return { settled: this.agentOutcome(admitted.conversation, admitted.submission), firstEntry };
@@ -1009,7 +1016,7 @@ export class DurableHost {
     const owner = this.owners.get(id);
     // ask_agent does not exist in rooms, also in a room thread that a channel opens.
     if (!owner || this.rooms?.sessionRef(id) !== undefined) return;
-    const userName = owner === "local" ? localUserName() ?? "the user" : "the user";
+    const userName = (owner === "local" ? localUserName() : await accountName(owner)) ?? "the user";
     const sessionKey = this.agentRunSessionKeyOf(id);
     if (sessionKey !== undefined) return { owner, userName, caller: { kind: "agent-run", sessionKey } };
     if (!this.mainIds.has(id) && !(this.threadIds.has(id) && !this.sharedScopes.has(id))) return;
@@ -1072,7 +1079,7 @@ export class DurableHost {
     );
   }
 
-  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted, requestId = key, noSeed }: ChildAdmission) {
+  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted, requestId = key, noSeed, caller }: ChildAdmission) {
     const { owner, teamParent } = scope;
     signal?.throwIfAborted();
     const identity = await this.harness.commit(async (tx) => {
@@ -1088,7 +1095,7 @@ export class DurableHost {
         map.teamParents[teamParent] = { id: parentId, kind, name };
       }
       const child = existing ?? (map.children[key] = {
-        id: (await tx.createConversation({ ownership: { kind: "ownerless" } })).id, ...scope, kind, name,
+        id: (await tx.createConversation({ ownership: { kind: "ownerless" } })).id, ...scope, kind, name, ...(caller !== undefined && { caller }),
         ...(teamParent !== undefined && { createdAt: Date.now() }),
       });
       return { id: child.id, parentId };
@@ -1154,11 +1161,12 @@ export class DurableHost {
   }
 
   private waitForChild(conversation: Conversation, submission: Submission, owner: string) {
-    let result = this.settlingChildren.get(conversation.id);
+    // By submission: a resumed agent run uses the same conversation as the run before it.
+    let result = this.settlingChildren.get(submission.id);
     if (!result) {
       result = this.attachSubmission(conversation, submission, owner, false).then((wait) => wait())
-        .finally(() => this.settlingChildren.delete(conversation.id));
-      this.settlingChildren.set(conversation.id, result);
+        .finally(() => this.settlingChildren.delete(submission.id));
+      this.settlingChildren.set(submission.id, result);
     }
     return result;
   }
@@ -3199,6 +3207,12 @@ export class DurableHost {
 
 function sharedMemoryKey(parent: ConversationId) {
   return "shared:" + parent;
+}
+
+async function accountName(userId: string) {
+  const { getMultiUserRuntime, getUser } = await import("@mage/extension-multi-user");
+  const runtime = getMultiUserRuntime();
+  return runtime && getUser(runtime.db, userId)?.name.trim();
 }
 
 function answerEntryOf(status: object) {

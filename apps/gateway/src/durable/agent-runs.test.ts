@@ -9,7 +9,8 @@ vi.mock("../config/index.js", () => ({
   loadConfig: () => ({ agents }),
   getAgent: (id: string) => agents.find((agent) => agent.id === id),
 }));
-vi.mock("../durable-mode/resolve.js", () => ({ durableModeFor: async () => true }));
+const access = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
+vi.mock("../durable-mode/resolve.js", () => ({ durableModeFor: async () => { await access.gate; return true; } }));
 vi.mock("../extensions/runtime.js", () => ({ requireActorExecution: async () => {} }));
 vi.mock("../agent-management/cli-runtimes.js", () => ({ isCliRuntimeAgent: () => false, assertCliRuntimeRun: async () => {} }));
 
@@ -208,4 +209,127 @@ it("runs the local agent for the suffix of this gateway and records the suffix",
   expect(result).toMatchObject({ agent: "pom", status: "done", reply: "Loam." });
   expect(service.runById(result.runId)).toMatchObject({ askedAgentId: "pom", askedGateway: "Orchard-Mac" });
   vi.restoreAllMocks();
+});
+
+it("leaves no run of a stopped tree live, also while the hosts still stop", async () => {
+  let nested!: Promise<Result>;
+  let late!: Result;
+  let pomSession = "";
+  const fromPom = () => ({ callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: pomSession } as const });
+  hosts.pom!.onMessage = (message) => {
+    pomSession = message.sessionKey;
+    nested = start("zed", fromPom());
+  };
+  const root = start("pom");
+  await vi.waitFor(() => expect(hosts.zed!.messages).toHaveLength(1));
+  const rootId = hosts.pom!.messages[0]!.requestId;
+  // The nested run stops first. The root turn continues in this window.
+  hosts.zed!.stopAgentSession = async () => {
+    hosts.pom!.settle({ state: "done", reply: "Too late." });
+    late = await start("zed", { ...fromPom(), waitLimitMs: 30 });
+  };
+
+  await ask({ action: "stop", runId: rootId });
+
+  expect(late).toEqual({ isError: true, error: "Run not found." });
+  expect(await root).toMatchObject({ status: "stopped" });
+  expect(await nested).toMatchObject({ status: "stopped" });
+  expect(hosts.zed!.messages).toHaveLength(1);
+});
+
+it("refuses a question from a turn that was stopped", async () => {
+  hosts.pom!.answer = "Loam.";
+  await start("pom");
+
+  await service.stopTurn(chat.turnKey);
+
+  expect(await start("zed")).toEqual({ isError: true, error: "This turn was stopped." });
+  expect(hosts.zed!.messages).toEqual([]);
+});
+
+it("starts a resumed run only after the stop of its session ends", async () => {
+  const events: string[] = [];
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => { release = resolve; });
+  hosts.pom!.onMessage = (message) => {
+    events.push("message");
+    if (events.length === 1) void start("zed", { callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: message.sessionKey } });
+  };
+  hosts.pom!.stopAgentSession = async () => { events.push("stop"); };
+  // The nested run is slow to stop. The root host stop comes after it.
+  hosts.zed!.stopAgentSession = () => slow;
+  const root = start("pom", { waitLimitMs: 30 });
+  await vi.waitFor(() => expect(hosts.zed!.messages).toHaveLength(1));
+  const { runId } = await root;
+
+  const stopped = ask({ action: "stop", runId });
+  const resumed = ask({ action: "resume", runId, message: "And water?" }, { waitLimitMs: 30 });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await stopped;
+
+  expect(await resumed).toMatchObject({ status: "working" });
+  expect(events).toEqual(["message", "stop", "message"]);
+});
+
+it("refuses a call that is in progress when its run stops and resumes", async () => {
+  let session = "";
+  hosts.pom!.onMessage = (message) => { session = message.sessionKey; };
+  const root = await start("pom", { waitLimitMs: 30 });
+  let open!: () => void;
+  access.gate = new Promise<void>((resolve) => { open = resolve; });
+  const late = start("zed", { callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: session } });
+  // Only the late call waits at the gate.
+  access.gate = undefined;
+  const stopped = ask({ action: "stop", runId: root.runId });
+  const resumed = ask({ action: "resume", runId: root.runId, message: "And water?" }, { waitLimitMs: 30 });
+  await stopped;
+  await resumed;
+  open();
+
+  expect(await late).toEqual({ isError: true, error: "Run not found." });
+  expect(hosts.zed!.messages).toEqual([]);
+});
+
+it("does not stop a resumed run when the first admission ends late", async () => {
+  const events: string[] = [];
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => { release = resolve; });
+  const admit = hosts.pom!.runAgentMessage.bind(hosts.pom);
+  hosts.pom!.runAgentMessage = async (message) => {
+    if (!events.length) { events.push("admitting"); await slow; }
+    events.push("message");
+    return admit(message);
+  };
+  hosts.pom!.stopAgentSession = async () => { events.push("stop"); };
+  const root = start("pom", { waitLimitMs: 30 });
+  await vi.waitFor(() => expect(events).toEqual(["admitting"]));
+  const runId = changes[0]!.id;
+
+  const stopped = ask({ action: "stop", runId });
+  const resumed = ask({ action: "resume", runId, message: "And water?" }, { waitLimitMs: 30 });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await Promise.all([root, stopped, resumed]);
+
+  expect(events).toEqual(["admitting", "message", "stop", "message"]);
+});
+
+it("refuses a call of a stopped turn while the resumed run waits for the stop", async () => {
+  let session = "";
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => { release = resolve; });
+  hosts.pom!.onMessage = (message) => { session = message.sessionKey; };
+  hosts.pom!.stopAgentSession = () => slow;
+  const root = await start("pom", { waitLimitMs: 30 });
+  const stopped = ask({ action: "stop", runId: root.runId });
+  const resumed = ask({ action: "resume", runId: root.runId, message: "And water?" }, { waitLimitMs: 30 });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const late = await start("zed", { callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: session } });
+  release();
+  await Promise.all([stopped, resumed]);
+
+  expect(late).toEqual({ isError: true, error: "Run not found." });
+  expect(hosts.zed!.messages).toEqual([]);
 });

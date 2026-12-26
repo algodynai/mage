@@ -156,7 +156,7 @@ function AskStep(props: { ask: Ask; now: number }) {
     if (status === "done") {
       const time = elapsed(props.ask.endedAt);
       if (time === undefined) return "Done";
-      return `Done in ${time < 3_600_000 ? formatStepDuration(time) : formatElapsedTimer(time)}`;
+      return `Done in ${formatElapsedTimer(time)}`;
     }
     return askStates[status];
   };
@@ -253,7 +253,9 @@ export function Activity(props: ActivityProps) {
     const names = [...askedAgents(unfinished).values()];
     return names.length ? names : undefined;
   });
-  const model = createMemo(() => summarizeActivity(visible().map((step) => step.type === "tool" ? step : undefined), props.stopped));
+  /** A stopped question ends with a tool error. It is not a failed call. */
+  const counted = (step: ToolStep) => askOf(step)?.status === "stopped" ? { ...step, stopped: true as const } : step;
+  const model = createMemo(() => summarizeActivity(visible().map((step) => step.type === "tool" ? counted(step) : undefined), props.stopped));
   const nova = () => props.liveGlyph?.() ?? <ThreadWorking decorative />;
   const statement = (step: ToolStep) => {
     const previous = props.steps[props.steps.indexOf(step) - 1];

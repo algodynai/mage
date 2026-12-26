@@ -29,6 +29,8 @@ export type BackgroundChild = {
   teamParent?: string;
   name: string;
   kind: "job" | "webhook" | "agent";
+  /** The agent that asked, for an agent run. */
+  caller?: string;
   createdAt?: number;
 };
 

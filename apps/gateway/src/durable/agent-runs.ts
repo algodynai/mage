@@ -35,7 +35,7 @@ export type AgentChildOutcome =
   | { state: "stopped" };
 
 export interface AgentRunTargetHost {
-  runAgentMessage(input: { sessionKey: string; owner: string; name: string; text: string; requestId: string }):
+  runAgentMessage(input: { sessionKey: string; owner: string; callerAgentId: string; name: string; text: string; requestId: string }):
     Promise<{ settled: Promise<AgentChildOutcome>; firstEntry?: number }>;
   stopAgentSession(sessionKey: string): Promise<void>;
   agentSessionOutcome(sessionKey: string, requestId: string): Promise<AgentChildOutcome | "live" | undefined>;
@@ -258,8 +258,8 @@ export class AgentRunStore {
     const where = ["(runs.asked_agent = ? OR runs.caller_agent = ?)", "conversations.acting_user = ?"];
     const args: unknown[] = [agentId, agentId, actingUser];
     if (options.conversation !== undefined) {
-      where.push("conversations.origin_conversation = ?", "runs.parent_run_id IS NULL");
-      args.push(options.conversation);
+      where.push("conversations.origin_agent = ?", "conversations.origin_conversation = ?", "runs.parent_run_id IS NULL");
+      args.push(agentId, options.conversation);
     }
     if (options.before !== undefined) {
       where.push("(runs.started_at, runs.id) < (SELECT started_at, id FROM runs WHERE id = ?)");
@@ -324,6 +324,15 @@ export class AgentRunsService {
   private readonly pending = new Set<string>();
   private readonly waiters = new Map<string, Set<() => void>>();
   private reconciled?: Promise<void>;
+  /** A call that is in progress when its turn stops must not start a run. */
+  private readonly stoppedTurns = new Set<string>();
+  /**
+   * The last host operation of each session. Admissions and stops run one at a time,
+   * because a host stop aborts all work of its session.
+   */
+  private readonly sessionQueues = new Map<string, Promise<unknown>>();
+  /** The run that the host got last in each session. Its turn makes the calls of that session. */
+  private readonly admitted = new Map<string, string>();
 
   constructor(private readonly opts: {
     home: string;
@@ -378,9 +387,13 @@ export class AgentRunsService {
     return this.waitForRun(own, { parentRun: this.callerRun(input), signal: input.signal, waitLimitMs: input.waitLimitMs });
   }
 
+  /** The live run of an agent that calls from its own agent run. A stopped turn has none. */
   private callerRun({ caller, callerAgentId }: AskToolInput): AgentRunRecord | undefined {
     if (caller.kind !== "agent-run") return undefined;
-    return this.store.liveRunInSession(caller.sessionKey, callerAgentId) ?? this.store.latestSessionRun(caller.sessionKey, callerAgentId);
+    const id = this.admitted.get(caller.sessionKey);
+    // After a restart, the host continues the live run that it had.
+    const run = id === undefined ? this.store.liveRunInSession(caller.sessionKey, callerAgentId) : this.store.getRun(id);
+    return run && isLive(run) ? run : undefined;
   }
 
   private async start(input: AskToolInput, agent: string, message: string, resumed?: AgentRunRecord): Promise<unknown> {
@@ -389,6 +402,8 @@ export class AgentRunsService {
       ? { targetId: resumed.askedAgentId, askedGateway: resumed.askedGateway }
       : resolveAskedAgent(agent);
     if (!resumed && targetId === callerAgentId) return failure("You can't ask yourself.");
+    // Read it before any await: after a stop and a resume, the session has a different live run.
+    const parentRun = this.callerRun(input);
     const askable = await this.askable(owner, callerAgentId);
     const target = askable.find((candidate) => candidate.id === targetId);
     if (!target) return failure(`No agent "${agent}". You can ask: ${askable.map((candidate) => candidate.id).join(", ") || "none"}.`);
@@ -398,8 +413,8 @@ export class AgentRunsService {
       const busy = this.store.liveRunInSession(resumed.sessionKey, resumed.askedAgentId);
       if (busy) return failure(`That conversation is still working (run ${busy.id}). Call status with wait true to wait for it.`);
     }
-    const parentRun = this.callerRun(input);
-    if (caller.kind === "agent-run" && !parentRun) return failure(RUN_NOT_FOUND);
+    if (caller.kind === "agent-run" && (!parentRun || !isLive(this.store.getRun(parentRun.id)!))) return failure(RUN_NOT_FOUND);
+    if (caller.kind === "chat" && this.stoppedTurns.has(caller.turnKey)) return failure("This turn was stopped.");
     const conversation = caller.kind === "agent-run"
       ? this.store.getConversation(parentRun!.conversationId)!
       : this.store.conversationByTurnKey(caller.turnKey) ?? this.store.createConversation({
@@ -427,12 +442,16 @@ export class AgentRunsService {
       `Your final answer goes back to ${callerName}. The user does not read this conversation.\n\n${message}`;
     try {
       const host = await this.opts.hostFor(targetId);
-      // A stop can arrive before the host admits the message.
-      if (!isLive(this.store.getRun(runId)!)) return snapshot(this.store.getRun(runId)!);
-      const { settled, firstEntry } = await host.runAgentMessage({ sessionKey, owner, name: callerName, text, requestId: runId });
-      if (firstEntry !== undefined) this.store.updateRun(runId, { firstEntry });
-      this.follow(runId, settled);
-      if (this.store.getRun(runId)!.status === "stopped") await host.stopAgentSession(sessionKey).catch(() => {});
+      const admitted = await this.inSession(sessionKey, async () => {
+        // A stop can arrive before the host admits the message.
+        if (!isLive(this.store.getRun(runId)!)) return false;
+        this.admitted.set(sessionKey, runId);
+        const { settled, firstEntry } = await host.runAgentMessage({ sessionKey, owner, callerAgentId, name: callerName, text, requestId: runId });
+        if (firstEntry !== undefined) this.store.updateRun(runId, { firstEntry });
+        this.follow(runId, settled);
+        return true;
+      });
+      if (!admitted) return snapshot(this.store.getRun(runId)!);
     } catch (error) {
       this.settleRun(runId, { state: "failed", error: error instanceof Error ? error.message : String(error) });
       return snapshot(this.store.getRun(runId)!);
@@ -541,18 +560,33 @@ export class AgentRunsService {
     this.finished(runId);
   }
 
+  private inSession<T>(sessionKey: string, operation: () => Promise<T>): Promise<T> {
+    const result = (this.sessionQueues.get(sessionKey) ?? Promise.resolve()).then(operation);
+    const tail: Promise<void> = result.then(() => {}, () => {}).then(() => {
+      if (this.sessionQueues.get(sessionKey) === tail) this.sessionQueues.delete(sessionKey);
+    });
+    this.sessionQueues.set(sessionKey, tail);
+    return result;
+  }
+
+  private stopSession({ askedAgentId, sessionKey }: AgentRunRecord): Promise<void> {
+    return this.inSession(sessionKey, async () => (await this.opts.hostFor(askedAgentId)).stopAgentSession(sessionKey))
+      .catch(() => {});
+  }
+
   async stopRunTree(runId: string, stoppedBy: string): Promise<void> {
     const run = this.store.getRun(runId);
     if (!run) return;
-    for (const target of [...this.store.descendantsOf(runId), run].filter(isLive)) {
-      if (!isLive(this.store.getRun(target.id)!)) continue;
-      this.store.updateRun(target.id, { status: "stopped", stoppedBy, endedAt: this.now() });
-      this.finished(target.id);
-      await this.opts.hostFor(target.askedAgentId).then((host) => host.stopAgentSession(target.sessionKey)).catch(() => {});
-    }
+    const targets = [...this.store.descendantsOf(runId), run].filter(isLive);
+    // Mark all runs before a waiter wakes, so that no run of the tree can settle or start another.
+    for (const target of targets) this.store.updateRun(target.id, { status: "stopped", stoppedBy, endedAt: this.now() });
+    for (const target of targets) this.finished(target.id);
+    // All stops register before the first await, so a resume waits for them.
+    await Promise.all(targets.map((target) => this.stopSession(target)));
   }
 
   async stopTurn(turnKey: string, stoppedBy = "user"): Promise<void> {
+    this.stoppedTurns.add(turnKey);
     const conversation = this.store.conversationByTurnKey(turnKey);
     if (!conversation) return;
     // A finished root can still have live descendants.

@@ -50,6 +50,8 @@ export function createDurableTools(
   memoryTool?: (id: ConversationId, name: string, args: unknown) => Promise<unknown>,
   askAgent?: (id: ConversationId, args: unknown, callId: string, signal?: AbortSignal) => Promise<unknown>,
   askableFor?: (id: ConversationId) => Promise<readonly AskableAgent[] | undefined>,
+  /** The agent that asked for this run with ask_agent. */
+  askedBy?: (id: ConversationId) => Promise<string | undefined>,
 ) {
   async function authority(id: ConversationId) {
     const owner = ownerOf(id);
@@ -66,9 +68,10 @@ export function createDurableTools(
     const background = isBackground(id);
     const shared = team === true && !background;
     const sandboxed = agent.sandbox?.enabled === true;
+    const caller = await askedBy?.(id);
     const principal = team
       ? mainPrincipal(agentId, "local", config, background, sessionId, sandboxed)
-      : { ...mainPrincipal(agentId, owner!, config, background, DURABLE_MAIN_SESSION_ID, sandboxed), sessionId };
+      : { ...mainPrincipal(agentId, owner!, config, background, DURABLE_MAIN_SESSION_ID, sandboxed, caller), sessionId };
     if (principal.background) {
       await requireActorExecution(agentId, config, principal.userId, principal).catch(() => { throw new DurableAccessDenied(); });
     }

@@ -145,6 +145,43 @@ it("gives one answer to a member and an agent who mention a busy agent", async (
   }
 }, 40_000);
 
+it("counts a mention that joined a run as a hop, so the next ask in that conversation starts nobody", async () => {
+  const gateway = await startGateway({ extraConfig: { agentConversations: { hopLimit: 1 } } });
+  const release = latch();
+  try {
+    const { path } = await room(gateway);
+    const started = latch();
+    const read = play(gateway, {
+      pom: [async () => { started.resolve(); await release.promise; return { tool: "room_files_list" }; }, "Both done."],
+      jony: [async () => { await started.promise; return "@pom turn the jobs off first."; }, "@pom and the alerts?", "NO_REPLY"],
+    });
+    await say(gateway, "local", path, "@pom and @jony, look.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toContain("Jony: @pom turn the jobs off first."));
+    await vi.waitFor(async () => {
+      const ask = (await feed(gateway, "local", path)).find((item) => "text" in item && item.text === "@pom turn the jobs off first.");
+      expect(ask).toMatchObject({ mentions: [{ agentId: "pom", state: "received" }] });
+    }, { timeout: 10_000 });
+    release.resolve();
+    await vi.waitFor(() => expect(read.jony).toHaveLength(3), { timeout: 20_000 });
+    await settled(gateway, "local", path, (items) => expect(items[0]).toMatchObject({ mentions: [{ state: "replied" }, { state: "replied" }] }));
+    const items = await feed(gateway, "local", path);
+    const final = items.find((item) => "text" in item && item.text === "Both done.")!;
+    expect(items.find((item) => "text" in item && item.text === "@pom turn the jobs off first."))
+      .toMatchObject({ mentions: [{ agentId: "pom", state: "replied", replyId: final.id }] });
+    expect(items.find((item) => "text" in item && item.text === "@pom and the alerts?")).toMatchObject({
+      mentions: [{ agentId: "pom", state: "ended", notStarted: {
+        reason: "hop_limit", text: "Jony and Pom used all 1 hops in this conversation.",
+      } }],
+    });
+    expect(read.jony[2]!.at(-1)).toContain("- Pom: did not start. You used all 1 hops with Pom.");
+    // One turn of Pom, with its two model requests. The second ask starts no new turn.
+    expect(read.pom).toHaveLength(2);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
 it("ends all runs when agents ask each other in a circle", async () => {
   const gateway = await startGateway();
   try {

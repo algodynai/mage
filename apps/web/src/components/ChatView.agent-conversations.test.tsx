@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor, getAllByText } from "@testing-library/dom";
 import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentRun, AgentRunDetail } from "@mage/shared/types";
@@ -481,4 +481,89 @@ it("reads a run on a linked gateway through the local caller, which holds its co
   const urls = vi.mocked(fetch).mock.calls.map(([input]) => decodeURIComponent(String(input)));
   expect(urls).toContain("/api/agents/pom/agent-runs/n2");
   expect(urls).not.toContain("/api/agents/iris@ridge/agent-runs/n2");
+});
+
+describe("Agent Conversations of a run that needs the user's OK", () => {
+  // A run above the one that asks can still work.
+  const waiting = () => run({ status: "working", endedAt: undefined, needsOk: true });
+
+  it("says so in the list and in the run header, with the hourglass", async () => {
+    runs = [waiting()];
+    details = { n2: detail(waiting()) };
+    mount();
+    await openList();
+    await waitFor(() => getByText(row("n2"), "Needs your OK"));
+    getByRole(row("n2"), "img", { name: "Waiting" });
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view().querySelector("header")!, "Needs your OK"));
+    getByRole(view().querySelector("header")!, "img", { name: "Waiting" });
+  });
+
+  it("names the wait in the activity line, and keeps the request without an answer out of the steps", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const pending = { id: "ask-lode", name: "ask_agent", status: "running" as const, isError: false, arguments: { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug" } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" }))], live: { text: "", reasoning: [], toolCalls: [pending] } } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK · 1 tool call"));
+    getByRole(view().querySelector(".yp-activity__line")!, "img", { name: "Waiting" });
+    expect(queryByText(view(), /^Asking /)).toBeNull();
+    expect(queryByText(view(), "Fix the bug")).toBeNull();
+  });
+
+  it("keeps a request without an answer out of the steps also after its call returned", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const returned = { ...tool("ask-lode", "ask_agent", { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug", mode: "async" }), result: { text: '{"status":"waiting"}' } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" })), round(returned)], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK · 1 tool call"));
+    expect(queryByText(view(), /^Asking /)).toBeNull();
+  });
+
+  it("keeps a request without an answer out of an earlier activity line", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const returned = { ...tool("ask-lode", "ask_agent", { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug", mode: "async" }), result: { text: '{"status":"waiting"}' } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" }), returned), { ...round(), id: "r2", parts: [{ type: "text" as const, text: "I asked Lode.", timestamp: 2 }] }], live: round(tool("t2", "bash", { command: "pwd" })) } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    const lines = () => [...view().querySelectorAll(".yp-activity__label")].map((line) => line.textContent);
+    await waitFor(() => expect(lines()).toEqual(["Worked · 1 tool call", "Needs your OK · 1 tool call"]));
+  });
+
+  it("hides the status check of a waiting request, and keeps other calls", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const asked = { ...tool("ask-lode", "ask_agent", { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug", mode: "async" }), result: { text: '{"status":"waiting","runId":"pending-1"}' } };
+    const listed = tool("l1", "ask_agent", { action: "list" });
+    const checked = tool("s1", "ask_agent", { action: "status", runId: "pending-1", wait: true });
+    const other = tool("s2", "ask_agent", { action: "status", runId: "other-1" });
+    // A refused resume names the busy run in its error. That run does not wait for the user.
+    const refused = { ...tool("r1", "ask_agent", { action: "resume", runId: "other-1", message: "And water?" }), result: { text: '{"isError":true,"error":"That conversation is still working (run other-1)."}' } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" }), asked, listed, checked, refused, other)], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK · 1 tool call"));
+    fireEvent.click(view().querySelector(".yp-activity__line")!);
+    await waitFor(() => getByText(view(), "list"));
+    // The check of the earlier run stays. The check of the waiting request does not.
+    expect(getAllByText(view(), "status")).toHaveLength(1);
+  });
+
+  it("shows the wait for a run whose steps this computer does not have", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    details = { n2: detail(found, { steps: { items: [], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK"));
+  });
 });

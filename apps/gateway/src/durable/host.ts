@@ -1130,7 +1130,8 @@ export class DurableHost {
     return {
       owner, userName,
       caller: { kind: "chat", sessionRef: this.sessionRef(id), turnKey, requestText: request?.text ?? "",
-        ...(request && { requestId: request.id }), ...(conversationId && { conversationId }) },
+        ...(request && { requestId: request.id }), ...(conversationId && { conversationId }),
+        ...(this.deviceTurnTokens.has(id) && { deviceTurnToken: this.deviceTurnTokens.get(id) }) },
     };
   }
 

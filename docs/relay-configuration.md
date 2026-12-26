@@ -175,7 +175,10 @@ The ID is `<id>@<gateway name>`. A local agent with exactly that ID wins.
 - A stop that you make while the gateway is offline goes out after the link returns.
 - This gateway reads each unfinished run after a change, after each connection, and every 30 s (`MAGE_LINKED_RUN_POLL_MS`).
 - A gateway that does not announce support lists no agents. Rooms, device tools and files work as before.
-- A linked gateway in single-user mode lists no agents. Linked agents cannot ask agents on this computer.
+- A linked gateway in single-user mode lists no agents.
+- The other direction works too. An agent on the linked gateway can ask an agent on this computer, as `<id>@<device name>` (the device name without a final `.local`). This computer decides for each request. See [Let a remote agent ask your agents](linked-gateways.md#let-a-remote-agent-ask-your-agents).
+- `MAGE_ASK_APPROVAL_MS` changes the 1 hour that a card waits. Device calls keep 120 s.
+- `GET|PUT /api/relay/device-settings` reads and writes `askAgents`. For a local agent, send `agentId`, `chat` and `gateway=<link name>`, and write only `askAgents`.
 
 ## Remote requester context
 

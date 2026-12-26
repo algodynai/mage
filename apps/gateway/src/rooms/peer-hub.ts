@@ -52,6 +52,10 @@ export function lentAvatar({ avatar }: { avatar?: string }, version: string | un
 export function roomDeviceName(deviceName: string | undefined) {
   return deviceName?.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 64) || "device";
 }
+/** The gateway name of the agents of a linked computer: the device name that rooms use, without a final `.local`. */
+export function agentGatewayName(deviceName: string) {
+  return roomDeviceName(deviceName).replace(/\.local$/, "");
+}
 export type RoomFrame = { op: string; [key: string]: unknown };
 type Handler = (peer: RoomPeer, frame: RoomFrame, signal: AbortSignal) => unknown | Promise<unknown>;
 type Connection = {

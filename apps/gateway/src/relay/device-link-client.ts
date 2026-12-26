@@ -142,7 +142,8 @@ class DeviceLinkClient {
           type: "hello",
           protocolVersion: DEVICE_PROTOCOL_VERSION,
           deviceName: this.options.deviceName ?? os.hostname(),
-          rooms: capability,
+          // This gateway also runs its agents for requests that its user allows.
+          rooms: capability && { ...capability, agentRuns: true },
         })
       );
     });

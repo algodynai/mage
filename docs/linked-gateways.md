@@ -49,4 +49,22 @@ Your local gateway, not the remote one, picks the chat and its mode: it names th
 
 Device permissions belong to one link: a new link under the same name starts in Ask mode with background calls off. Queued messages keep their own permissions. A reset of a remote chat starts a fresh chat in Ask mode with no workspace folder. Reload keeps it and restores its pending approvals.
 
+Scheduled jobs: the switch that allows all calls of one remote agent for scheduled jobs also allows its requests to ask an agent here. See the next section.
+
 Scheduled jobs: a job gets the device tools only when its config has `requiresDevice: true` (set it in the `requiresDevice` field of `scheduler.create_job` or `scheduler.update_job`). A job with this flag stops at once, with the error code `device_offline`, when your device is not connected. You cannot combine the flag with `noAgent`. On a multi-user gateway, the job needs the credential mode `owner`.
+
+## Let a remote agent ask your agents
+
+An agent on a linked multi-user gateway can ask an agent on your computer with `ask_agent`. The ID is `<id>@<device name>`, for example `lode@Thinhs-MacBook`. Only the account that opened the link sees your agents, and only while your gateway is connected. Nothing runs on your computer before you allow it.
+
+**The card.** By default, each request shows a card in the chat where the conversation started. The card names the agent that asks and the agent that gets the request. It shows the whole request. Allow starts your agent once. Refuse gives the other agent an error. After 1 hour with no answer, the other agent gets a different error. A request with more than 20,000 characters gets a refusal. At most 20 requests wait for one linked gateway.
+
+What Allow means: your agent uses its own tools and the files on your computer, and asks you nothing about each command. What that agent does for the request, such as asking another local agent, needs no card. A new request from the remote gateway needs a new answer. A resume also needs a new answer.
+
+**The switch.** "Agents on <gateway> can ask agents here without your OK" allows the requests of one gateway in one chat. It is off by default. Threads and new links start with it off. In the chat of a remote agent, Full access includes it. When you turn it on, the requests that wait in that chat start. When you turn it off, it applies to the next request. Runs that already started continue, and you can stop them.
+
+**No chat.** A request with no chat on your computer, such as from a scheduled job or a Slack message, gets a refusal. It starts only when the switch for scheduled jobs of the asking agent is on.
+
+**Interruptions.** The card stays while the link is down, but you cannot answer until it returns. A restart of your computer removes the card, and the other agent gets an error. A stop of the work that asked removes the card.
+
+The permission is trust in the remote gateway: with the switch or Full access on, that gateway can start your agents in that chat. A conversation that starts on the remote gateway while the link is down has no chat here. Its later requests count as background requests.

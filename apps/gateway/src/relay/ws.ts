@@ -35,7 +35,7 @@ export class RelayWsBridge {
   private feedGateway: string | undefined;
   private feedRoomId: string | undefined;
   private feedThreadId: string | undefined;
-  /** The remote agent and local chat name of the page subscription. Device approvals for them go to the page. */
+  /** The agent and local chat name of the page subscription. Approvals for them go to the page. */
   private subscription: { agentId: string; chat: string } | undefined;
   private readonly sendLinks = new Set<RemoteLink>();
   /** Set while the page wants status messages. A status link that closes is opened again. */
@@ -151,10 +151,9 @@ export class RelayWsBridge {
       const chat = sessionId === DURABLE_MAIN_SESSION_ID && typeof deviceChat === "string" && deviceChat.startsWith("session:thread:")
         ? deviceChat
         : localChatName(message);
-      this.subscription = gateway
-        ? { agentId: message.agentId, chat }
-        : undefined;
-      if (gateway) this.sendPendingApprovals();
+      // A local agent chat also has cards: the requests of linked gateways to ask agents here.
+      this.subscription = { agentId: message.agentId, chat };
+      this.sendPendingApprovals();
     }
     if (!gateway) return false;
     const forwarded: PageMessage = { ...message, agentId: target.agentId };

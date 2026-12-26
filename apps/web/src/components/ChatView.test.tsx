@@ -1,3 +1,4 @@
+import type { FeedToolCall } from "@mage/shared/types";
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, getAllByRole, getByRole, getByText, getByTitle, queryAllByRole, queryAllByText, queryByLabelText, queryByRole, queryByText, queryByTitle, within } from "@testing-library/dom";
@@ -18,7 +19,7 @@ import { startAgentActivity } from "../lib/agent-activity";
 import type { FullHistoryMessage } from "../api/types";
 import type { AskableAgent } from "../api/agents";
 import type { FeedDetail, FeedItem, FeedWindow, McpAppFile, WsFeedMessage } from "@mage/shared/types";
-import type { WsDeviceApprovalRequest, WsSubagentChangedEvent } from "@mage/shared";
+import type { DeviceAskDetails, WsDeviceApprovalRequest, WsSubagentChangedEvent } from "@mage/shared";
 import { ToastHost } from "../lib/toast";
 import { formatFeedDay } from "./chat/FeedTranscript";
 import { defaultRibbonAvatar, ribbonAvatarUrl } from "../lib/ribbon-avatar";
@@ -1174,7 +1175,7 @@ describe("ChatView abort handling", () => {
   describe("device access of a remote agent", () => {
     type RelayState = {
       links: Array<{ name: string; connected: boolean }>;
-      settings: { workspaceFolder: string | null; full: boolean; mode: string };
+      settings: { workspaceFolder: string | null; full: boolean; mode: string; askAgents?: boolean };
       fullBackground: boolean;
       putError?: string;
       getFails?: boolean;
@@ -1219,6 +1220,7 @@ describe("ChatView abort handling", () => {
           }
           if ("workspaceFolder" in body) relay.settings.workspaceFolder = body.workspaceFolder;
           if ("full" in body) relay.settings.full = body.full;
+          if ("askAgents" in body) relay.settings.askAgents = body.askAgents;
           relay.settings.mode = relay.settings.full ? "full" : relay.settings.workspaceFolder ? "workspace" : "ask";
           const answer = json({ ...relay.settings });
           if ("workspaceFolder" in body && relay.hold) await relay.hold;
@@ -1897,7 +1899,7 @@ describe("ChatView abort handling", () => {
       if (!queryByRole(container, "region", { name: "Access to this Mac" })) {
         getByRole(container, "button", { name: "Access to this Mac" }).click();
       }
-      expect(getByText(container, "This new thread starts at Ask every time. Send its first message to change its access.")).toBeTruthy();
+      expect(getByText(container, "This new thread starts at Ask every time, with this off. Send its first message to change its access.")).toBeTruthy();
       expect(queryByRole(container, "radio")).toBeNull();
       expect(queryByRole(container, "button", { name: "Access to this Mac, Full access" })).toBeNull();
       expect(getByRole(container, "switch", { name: "Pom's scheduled jobs get full access" })).toBeTruthy();
@@ -1994,6 +1996,315 @@ describe("ChatView abort handling", () => {
       queryByRole(container, "switch", { name })!.click();
       await waitFor(() => expect(relay.calls.find((call) => call.method === "PUT" && call.url.includes("agent-settings"))?.body).toEqual({ fullBackground: false }));
       expect(relay.calls.some((call) => call.url.includes("agent-settings?agentId=pom%40ams"))).toBe(true);
+      dispose();
+    });
+
+    // ALG-1144: the approved seam is component tests on rendered screens with a mocked API (issue "Testing Decisions / Web").
+    const ask = (approvalId: string, patch: Partial<DeviceAskDetails> = {}, agentId = "pom@ams", chat = "key:main") => ({
+      type: "device_approval_request" as const, approvalId, gateway: "ams", agentId, chat, toolCallId: approvalId,
+      tool: "ask_agent", cwd: "", arguments: {},
+      ask: {
+        asking: { id: "pom@ams", name: "Pom" }, asked: { id: "lode", name: "Lode" },
+        message: "Fix ALG-898 and ALG-910. Open a PR for each and tag me when CI is green.",
+        runId: approvalId, requestedAt: 1_000, endsAt: 3_601_000, connected: true, ...patch,
+      } satisfies DeviceAskDetails,
+    });
+    const TITLE = "Pom wants to ask Lode on this Mac";
+
+    it("shows the card of a request to ask an agent in a linked agent's chat and answers it once", async () => {
+      const { container, dispose } = await renderRemote("Pom");
+      subscription.onDeviceApprovalRequest?.(ask("run-1", { message: "Run \u202Ecod.exe now" }));
+      await waitFor(() => expect(queryByRole(container, "group", { name: TITLE })).not.toBeNull());
+      const card = getByRole(container, "group", { name: TITLE });
+      expect(getByRole(card, "region", { name: "Request" }).textContent).toBe("Run \\u202Ecod.exe now");
+      expect(getByRole(card, "region", { name: "Request" }).tabIndex).toBe(0);
+      expect(getByText(card, "Lode uses its own tools and the files on this Mac, without asking you about each command.")).toBeTruthy();
+      expect(getByText(container, "Waiting for your OK…")).toBeTruthy();
+      expect(getByRole(card, "button", { name: "Change access" })).toBeTruthy();
+      const allow = getByRole(card, "button", { name: "Allow" }) as HTMLButtonElement;
+      allow.click();
+      expect(send).toHaveBeenCalledWith({ type: "device_approval_answer", approvalId: "run-1", approve: true });
+      await waitFor(() => expect(allow.disabled).toBe(true));
+      expect((getByRole(card, "button", { name: "Refuse" }) as HTMLButtonElement).disabled).toBe(true);
+      subscription.onDeviceApprovalResolved?.({ type: "device_approval_resolved", approvalId: "run-1", agentId: "pom@ams", chat: "key:main", outcome: "approved" });
+      await waitFor(() => expect(queryByRole(container, "group", { name: TITLE })).toBeNull());
+      dispose();
+    });
+
+    const runningAsk = (id: string, agent: string, message: string) => ({ id, name: "ask_agent", status: "running" as const,
+      isError: false, arguments: { action: "start", agent, message } });
+    async function renderLivePom(toolCalls: FeedToolCall[], runs: unknown[] = []) {
+      await seedDurableMode(true);
+      const feed = { ...feedWindow([feedMessage(1)]), live: { runId: "r", text: "", reasoning: [], toolCalls } };
+      const relayFetch = fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes("/feed?") ? Response.json(feed)
+          : String(input).includes("/agent-runs") ? Response.json({ items: runs, working: [] }) : relayFetch(input, init)));
+      return renderRemote("Pom", true);
+    }
+    const activityLine = (container: HTMLElement) => container.querySelector(".yp-activity__label")?.textContent;
+    const card = (message: string) => ask("run-1", { message }, "pom@ams", "session:durable-main");
+
+    it("shows only the OK line while a request of a linked agent's running call waits", async () => {
+      const { container, dispose } = await renderLivePom([runningAsk("t1", "lode@Thinhs-MacBook", "Fix it.")]);
+      await waitFor(() => expect(activityLine(container)).toBe("Waiting for lode@Thinhs-MacBook · 1 agent asked"));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(getByText(container, "Waiting for your OK…")).toBeTruthy());
+      expect(activityLine(container)).toBeUndefined();
+      subscription.onDeviceApprovalResolved?.({ type: "device_approval_resolved", approvalId: "run-1", agentId: "pom@ams", chat: "session:durable-main", outcome: "approved" });
+      await waitFor(() => expect(activityLine(container)).toBe("Waiting for lode@Thinhs-MacBook · 1 agent asked"));
+      dispose();
+    });
+
+    it("shows no step for a waiting request whose call already returned", async () => {
+      const { container, dispose } = await renderLivePom([
+        { id: "t0", name: "read_file", status: "done", isError: false, arguments: { path: "a" } },
+        { ...runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."), status: "done", result: { text: '{"status":"waiting"}' } },
+      ]);
+      await waitFor(() => expect(container.querySelector(".yp-activity__line")).toBeTruthy());
+      fireEvent.click(container.querySelector(".yp-activity__line")!);
+      await waitFor(() => expect(getByText(container, "Asking lode@Thinhs-MacBook")).toBeTruthy());
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(queryByText(container, "Asking lode@Thinhs-MacBook")).toBeNull());
+      dispose();
+    });
+
+    it("shows no status check of a waiting request after text that splits the steps", async () => {
+      await seedDurableMode(true);
+      const tools: FeedToolCall[] = [
+        { ...runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."), status: "done", result: { text: '{"status":"waiting","runId":"pending-1"}' } },
+        { id: "t2", name: "ask_agent", status: "running", isError: false, arguments: { action: "status", runId: "pending-1", wait: true } },
+      ];
+      const [asked, checked] = tools;
+      const answer = feedMessage(2);
+      const relayFetch = fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/agent-runs")) return Response.json({ items: [], working: [] });
+        if (!String(input).includes("/feed?")) return relayFetch(input, init);
+        return Response.json({ ...feedWindow([feedMessage(1)]), live: { runId: "r", text: "", reasoning: [], toolCalls: [],
+          parts: [{ type: "tool", call: asked }, { type: "text", text: "I asked Lode.", timestamp: answer.timestamp }, { type: "tool", call: checked }] } });
+      }));
+      const { container, dispose } = await renderRemote("Pom", true);
+      await waitFor(() => expect(container.querySelectorAll(".yp-activity__line")).toHaveLength(2));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(container.querySelectorAll(".yp-activity__line")).toHaveLength(0));
+      dispose();
+    });
+
+    it("shows only the OK line while a resumed request waits", async () => {
+      // The relay names an agent of this computer by its plain ID in the runs.
+      const earlier = { id: "r1", agentId: "lode", name: "Lode", status: "done", toolCallId: "t0", task: "Fix it.", startedAt: 1, endedAt: 2 };
+      const { container, dispose } = await renderLivePom([{ id: "t1", name: "ask_agent", status: "running", isError: false,
+        arguments: { action: "resume", runId: "r1", message: "Try again." } }], [earlier]);
+      await waitFor(() => expect(activityLine(container)).toBeDefined());
+      subscription.onDeviceApprovalRequest?.(card("Try again."));
+      await waitFor(() => expect(getByText(container, "Waiting for your OK…")).toBeTruthy());
+      await waitFor(() => expect(activityLine(container)).toBeUndefined());
+      dispose();
+    });
+
+    it("keeps the other running requests in the line while one waits for the OK", async () => {
+      const { container, dispose } = await renderLivePom([
+        runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."),
+        runningAsk("t2", "lode@Other-Mac", "Test it."),
+      ]);
+      await waitFor(() => expect(activityLine(container)).toContain("2 agents asked"));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(activityLine(container)).toBe("Waiting for lode@Other-Mac · 1 agent asked"));
+      dispose();
+    });
+
+    it("shows no live label for earlier steps while the only call left waits for the OK", async () => {
+      const { container, dispose } = await renderLivePom([
+        { id: "t0", name: "read_file", status: "done", isError: false, arguments: { path: "a" } },
+        runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."),
+      ]);
+      await waitFor(() => expect(activityLine(container)).toContain("1 agent asked"));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(activityLine(container)).toBe("Worked · 1 step"));
+      dispose();
+    });
+
+    it("turns the card off while the link is down, on the same card", async () => {
+      const { container, dispose } = await renderRemote("Pom");
+      subscription.onDeviceApprovalRequest?.(ask("run-1"));
+      await waitFor(() => expect(queryByRole(container, "group", { name: TITLE })).not.toBeNull());
+      const card = getByRole(container, "group", { name: TITLE });
+      subscription.onDeviceApprovalRequest?.(ask("run-1", { connected: false }));
+      await waitFor(() => expect(getByText(card, "The connection is lost. You cannot answer until it returns.")).toBeTruthy());
+      expect((getByRole(card, "button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
+      expect((getByRole(card, "button", { name: "Refuse" }) as HTMLButtonElement).disabled).toBe(true);
+      subscription.onDeviceApprovalRequest?.(ask("run-1"));
+      await waitFor(() => expect((getByRole(card, "button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(false));
+      expect(queryByText(card, "The connection is lost. You cannot answer until it returns.")).toBeNull();
+      expect(queryAllByRole(container, "group", { name: TITLE })).toHaveLength(1);
+      dispose();
+    });
+
+    it("shows several cards oldest first, announces each once, and says when one got no answer", async () => {
+      const { container, dispose } = await renderRemote("Pom");
+      const announced = () => container.querySelector('[aria-live="polite"].ask-announce')?.textContent;
+      subscription.onDeviceApprovalRequest?.(ask("run-2", { asking: { id: "grug@ams", name: "Grug" }, requestedAt: 2_000 }));
+      await waitFor(() => expect(announced()).toBe("Grug wants to ask Lode on this Mac"));
+      subscription.onDeviceApprovalRequest?.(ask("run-1"));
+      await waitFor(() => expect(announced()).toBe(TITLE));
+      expect(queryAllByRole(container, "group").map((card) => card.getAttribute("aria-label")).filter((name) => name?.includes("wants to ask")))
+        .toEqual([TITLE, "Grug wants to ask Lode on this Mac"]);
+      subscription.onDeviceApprovalResolved?.({ type: "device_approval_resolved", approvalId: "run-1", agentId: "pom@ams", chat: "key:main", outcome: "timeout" });
+      await waitFor(() => expect(getByText(container, "Pom's request to ask Lode got no answer in time.")).toBeTruthy());
+      expect(queryByRole(container, "group", { name: TITLE })).toBeNull();
+      dispose();
+    });
+
+    const askHere: Record<string, boolean> = {};
+    let askReads: "fail" | "ok" = "ok";
+    async function renderIris(links = [{ name: "Mac-Studio", connected: true, deviceName: "Thinh’s MacBook Pro.local" }], runs: unknown[] = []) {
+      await seedDurableMode(true);
+      for (const key of Object.keys(askHere)) delete askHere[key];
+      relay.links = links;
+      const relayFetch = fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname.endsWith("/agent-runs")) return json({ items: runs, working: [] });
+        const gateway = url.searchParams.get("gateway");
+        if (url.pathname !== "/api/relay/device-settings" || !gateway) return relayFetch(input, init);
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        relay.calls.push({ method: init?.method ?? "GET", url: String(input), body });
+        if (init?.method === "PUT") {
+          if (relay.putError) return json({ error: relay.putError }, 400);
+          askHere[gateway] = body.askAgents;
+        } else if (askReads === "fail") return json({ error: "down" }, 500);
+        return json({ agentId: "iris", chat: url.searchParams.get("chat"), askAgents: askHere[gateway] ?? false });
+      }));
+      routeState.agentId = "iris";
+      fetchAgentMock.mockResolvedValue({ id: "iris", name: "Iris", durable: true, model: { provider: "openai", model: "gpt-5" }, queueMode: "queue" });
+      subscribeToSessionMock.mockImplementation((_id, _key, next) => { subscription = next; return Object.assign(() => {}, { send }); });
+      const view = renderView();
+      await waitFor(() => expect(queryByRole(view.container, "button", { name: "More" })).not.toBeNull());
+      await tick(); await tick();
+      return view;
+    }
+    const irisAsk = (patch: Partial<DeviceAskDetails> = {}) =>
+      ask("run-1", { asking: { id: "pom@Mac-Studio", name: "Pom" }, ...patch }, "iris", "session:durable-main");
+
+    it("shows the card in a local agent's chat, names it above the message box, and moves the focus to it", async () => {
+      const pomRun = { id: "r1", agentId: "pom@Mac-Studio", name: "Pom", avatar: "/api/avatars/pom.png", status: "waiting", needsOk: true, toolCallId: "t1" };
+      const { container, dispose } = await renderIris(undefined, [pomRun]);
+      subscription.onDeviceApprovalRequest?.(irisAsk());
+      await waitFor(() => expect(queryByRole(container, "group", { name: TITLE })).not.toBeNull());
+      expect(queryByText(container, "Waiting for your OK…")).toBeNull();
+      const review = await within(container).findByRole("button", { name: "Pom needs your OK to ask Lode Review" });
+      await waitFor(() => expect(review.querySelector("img")?.getAttribute("src")).toBe("/api/avatars/pom.png"));
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+      review.click();
+      const card = getByRole(container, "group", { name: TITLE });
+      expect(document.activeElement).toBe(card);
+      expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([card]);
+      subscription.onDeviceApprovalResolved?.({ type: "device_approval_resolved", approvalId: "run-1", agentId: "iris", chat: "session:durable-main", outcome: "refused" });
+      await waitFor(() => expect(queryByRole(container, "button", { name: /needs your OK/ })).toBeNull());
+      dispose();
+    });
+
+    it("names the oldest of several cards above the message box", async () => {
+      const { container, dispose } = await renderIris();
+      subscription.onDeviceApprovalRequest?.(ask("run-2", { asking: { id: "grug@Mac-Studio", name: "Grug" }, requestedAt: 2_000 }, "iris", "session:durable-main"));
+      subscription.onDeviceApprovalRequest?.(irisAsk());
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Pom needs your OK to ask Lode Review" })).not.toBeNull());
+      expect(queryByRole(container, "button", { name: /Grug needs your OK/ })).toBeNull();
+      dispose();
+    });
+
+    it("has the laptop button in a local agent's chat, with one switch for the linked gateway and no access modes", async () => {
+      const { container, dispose } = await renderIris();
+      (await within(container).findByRole("button", { name: "Access to this Mac" })).click();
+      const panel = getByRole(container, "region", { name: "Access to this Mac" });
+      await waitFor(() => expect(panel.textContent).toContain("Thinh’s MacBook Pro · linked to Mac-Studio"));
+      expect(getByText(panel, "Connected")).toBeTruthy();
+      expect(getByRole(panel, "heading", { name: "Linked agents in this chat" })).toBeTruthy();
+      const toggle = () => getByRole(panel, "switch", { name: "Agents on Mac-Studio can ask agents here without your OK" }) as HTMLButtonElement;
+      await waitFor(() => expect(toggle().disabled).toBe(false));
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent).toBe("Off: you approve each request first.");
+      expect(getByText(panel, "Applies to this chat: Main. Threads start with this off.")).toBeTruthy();
+      expect(queryByRole(panel, "radio")).toBeNull();
+      expect(queryByText(panel, "Scheduled jobs")).toBeNull();
+      toggle().click();
+      await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
+      const write = relay.calls.find((call) => call.method === "PUT")!;
+      expect(write.url).toBe("/api/relay/device-settings?agentId=iris&chat=session%3Adurable-main&gateway=Mac-Studio");
+      expect(write.body).toEqual({ askAgents: true });
+      relay.putError = "The settings did not save.";
+      toggle().click();
+      await waitFor(() => expect(getByRole(panel, "alert").textContent).toBe("The settings did not save."));
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      dispose();
+    });
+
+    it("repeats the link row and the switch for each gateway, with one heading and one scope line", async () => {
+      const { container, dispose } = await renderIris([
+        { name: "Mac-Studio", connected: false, deviceName: "Thinh’s MacBook Pro" },
+        { name: "ams", connected: true, deviceName: "Thinh’s MacBook Pro" },
+      ]);
+      (await within(container).findByRole("button", { name: "Access to this Mac, needs attention" })).click();
+      const panel = getByRole(container, "region", { name: "Access to this Mac" });
+      expect(getByText(panel, "Offline")).toBeTruthy();
+      expect(getByText(panel, "Agents on Mac-Studio can't reach this Mac now. Your choice applies when it reconnects.")).toBeTruthy();
+      await waitFor(() => expect(queryAllByRole(panel, "switch")).toHaveLength(2));
+      expect(getByRole(panel, "switch", { name: "Agents on ams can ask agents here without your OK" })).toBeTruthy();
+      expect(queryAllByRole(panel, "heading", { name: "Linked agents in this chat" })).toHaveLength(1);
+      expect(queryAllByText(panel, "Applies to this chat: Main. Threads start with this off.")).toHaveLength(1);
+      dispose();
+    });
+
+    it("starts a new thread of a local agent with the switch off and no control", async () => {
+      const { container, dispose } = await renderIris();
+      (await within(container).findByRole("button", { name: "Access to this Mac" })).click();
+      getByRole(container, "button", { name: "New thread" }).click();
+      if (!queryByRole(container, "region", { name: "Access to this Mac" })) getByRole(container, "button", { name: "Access to this Mac" }).click();
+      expect(getByText(container, "This new thread starts with this off. Send its first message to change it.")).toBeTruthy();
+      expect(queryByRole(getByRole(container, "region", { name: "Access to this Mac" }), "switch")).toBeNull();
+      dispose();
+    });
+
+    it("shows the load error of a local agent's panel with a retry", async () => {
+      askReads = "fail";
+      const { container, dispose } = await renderIris();
+      (await within(container).findByRole("button", { name: "Access to this Mac, needs attention" })).click();
+      const panel = getByRole(container, "region", { name: "Access to this Mac" });
+      expect(getByRole(panel, "alert").textContent).toBe("The access settings did not load.");
+      askReads = "ok";
+      getByRole(panel, "button", { name: "Try again" }).click();
+      await waitFor(() => expect(queryByRole(panel, "switch")).not.toBeNull());
+      expect(queryByRole(panel, "alert")).toBeNull();
+      dispose();
+    });
+
+    it("shows no laptop button in a local agent's chat without a linked gateway", async () => {
+      const { container, dispose } = await renderIris([]);
+      await tick(); await tick();
+      expect(queryByRole(container, "button", { name: /Access to this Mac/ })).toBeNull();
+      dispose();
+    });
+
+    it("puts the switch of a linked agent under the access modes, and locks it on with Full access", async () => {
+      await seedDurableMode(true);
+      const { container, dispose } = await renderRemote("Pom", true);
+      (await within(container).findByRole("button", { name: "Access to this Mac" })).click();
+      const panel = getByRole(container, "region", { name: "Access to this Mac" });
+      const toggle = () => getByRole(panel, "switch", { name: "Agents on ams can ask agents here without your OK" }) as HTMLButtonElement;
+      await waitFor(() => expect(toggle().disabled).toBe(false));
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      const scope = getByText(panel, "Applies to this chat: Main. Threads start at Ask every time, with this off.");
+      const modes = getByRole(panel, "radiogroup", { name: "Access to this Mac" });
+      expect(modes.compareDocumentPosition(toggle()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(toggle().compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(getByText(panel, "Includes asking agents here. Off: a job that needs your OK is refused, since nobody is there to answer.")).toBeTruthy();
+      toggle().click();
+      await waitFor(() => expect(relay.calls.find((call) => call.method === "PUT")?.body).toEqual({ askAgents: true }));
+      getByRole(panel, "radio", { name: "Full access" }).click();
+      await waitFor(() => expect(toggle().disabled).toBe(true));
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      expect(document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent).toBe("Included in Full access.");
       dispose();
     });
   });
@@ -4064,6 +4375,17 @@ describe("ChatView abort handling", () => {
       type(composer, "bob@gordon.test");
       expect(menu(container)).toBeNull();
       expect(hint(container)).toBe("");
+    });
+
+    it("mentions an agent of this computer by its full name in the chat of a linked agent", async () => {
+      const { container, composer } = await renderMentionChat({
+        agentId: "pom@Mac-Studio", gateway: "Mac-Studio", agents: [{ id: "lode@Thinhs-MacBook", name: "Lode", gateway: "Thinhs-MacBook" }],
+      });
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@lo");
+      await waitFor(() => expect(queryAllByRole(container, "option")).toHaveLength(1));
+      key(composer, "Enter");
+      expect(composer.value).toBe("@lode@Thinhs-MacBook ");
     });
 
     it("says that no agent has an unknown name, and sends the text as it is", async () => {

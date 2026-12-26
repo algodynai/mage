@@ -14,7 +14,13 @@ export const agentRunStates = {
 
 export const agentRunIsLive = (run: AgentRun) => run.status === "working" || run.status === "waiting";
 
+/** This run, or a run below it, waits for the answer of the user. */
+export const agentRunNeedsOk = (run: AgentRun) => !!run.needsOk && agentRunIsLive(run);
+/** A run that needs the OK of the user shows as waiting. */
+export const agentRunShownStatus = (run: AgentRun) => agentRunNeedsOk(run) ? "waiting" : run.status;
+
 export function agentRunStatusText(run: AgentRun, now: number): string {
+  if (agentRunNeedsOk(run)) return "Needs your OK";
   if (run.status === "working") return formatElapsedTimer(now - run.startedAt);
   if (run.status === "waiting") {
     const names = run.waitingFor?.map((waited) => waited.name).join(", ");
@@ -26,14 +32,15 @@ export function agentRunStatusText(run: AgentRun, now: number): string {
 
 /** Glyph and text of a run, as the list and the run header show it. */
 export function AgentRunStatus(props: { run: AgentRun; now: number; named?: boolean }) {
-  return <span class="agent-run-status" data-status={props.run.status}>
-    <span class="agent-run-glyph" role="img" aria-label={agentRunStates[props.run.status].label}>
+  const shown = () => agentRunShownStatus(props.run);
+  return <span class="agent-run-status" data-status={shown()} data-needs-ok={agentRunNeedsOk(props.run) ? "" : undefined}>
+    <span class="agent-run-glyph" role="img" aria-label={agentRunStates[shown()].label}>
       <Switch>
-        <Match when={props.run.status === "working"}><ThreadWorking decorative /></Match>
-        <Match when={agentRunStates[props.run.status].icon}>{(icon) => <Icon name={icon()} size={14} aria-hidden="true" />}</Match>
+        <Match when={shown() === "working"}><ThreadWorking decorative /></Match>
+        <Match when={agentRunStates[shown()].icon}>{(icon) => <Icon name={icon()} size={14} aria-hidden="true" />}</Match>
       </Switch>
     </span>
-    <span>{props.named && props.run.status === "working" ? "Working · " : ""}{agentRunStatusText(props.run, props.now)}</span>
+    <span>{props.named && shown() === "working" ? "Working · " : ""}{agentRunStatusText(props.run, props.now)}</span>
   </span>;
 }
 

@@ -1790,12 +1790,14 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
   const role = run.askedPeer ? run.askedRole : asked?.role;
   const offlineSince = run.askedPeer && (run.status === "working" || run.status === "waiting")
     ? service.links?.offlineSince(run.askedPeer) : undefined;
+  // A request that the user did not allow is not a run.
+  const isRun = (runId: string) => !service.runById(runId)?.asking;
   const waits = service.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) =>
-    ({ startedAt, ...(endedAt === undefined ? {} : { endedAt }), runIds }));
+    ({ startedAt, ...(endedAt === undefined ? {} : { endedAt }), runIds: runIds.filter(isRun) }));
   const openRunIds = run.status === "working" || run.status === "waiting"
     ? new Set([...waits.filter((wait) => wait.endedAt === undefined).flatMap((wait) => wait.runIds), ...service.owedTo(run.id)])
     : new Set<string>();
-  const waitingFor = [...openRunIds].flatMap((runId) => {
+  const waitingFor = [...openRunIds].filter(isRun).flatMap((runId) => {
     const target = service.runById(runId);
     return target ? [{ runId, agentId: askedAgentWireId(target), name: askedAgentName(target) }] : [];
   });
@@ -1825,6 +1827,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     ...(run.error === undefined ? {} : { error: run.error }),
     ...(stoppedBy === undefined ? {} : { stoppedBy }),
     ...(run.handedOff ? { handedOff: true } : {}),
+    ...((run.status === "working" || run.status === "waiting") && service.needsOk(run.id) ? { needsOk: true as const } : {}),
   };
 }
 
@@ -1881,7 +1884,7 @@ api.get("/agents/:id/askable-agents", async (c) => {
   const { durableWeb, agent, owner } = request;
   const askable = await durableWeb.agentRuns.askableAll(owner, agent.id);
   const working = durableWeb.agentRuns.workingAgentIds(owner);
-  const agents = askable.map((entry) => {
+  const agents = askable.map(({ needsApproval: _needsApproval, ...entry }) => {
     const avatar = entry.gateway ? entry.avatar : resolveAvatarForApi(getAgent(entry.id));
     return { ...entry, ...(avatar ? { avatar } : {}), ...(working.has(entry.id) ? { working: true } : {}) };
   });

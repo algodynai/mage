@@ -1,0 +1,54 @@
+.ask-approval:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.ask-approval-request {
+  max-height: 168px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--field);
+  font: 400 14px/21px var(--font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.ask-approval-request:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+.ask-approval-note {
+  margin: 10px 0 0;
+  color: var(--ink-muted);
+  font: 400 13px/19px var(--font);
+  text-wrap: pretty;
+}
+
+.ask-approval .device-approval-actions { flex-wrap: wrap; }
+
+.ask-approval .device-approval-actions .ask-approval-access {
+  padding: 0 8px;
+  color: var(--ink-muted);
+}
+
+.ask-approval .device-approval-actions .ask-approval-access:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.ask-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .ask-approval-request { font-size: 16px; line-height: 24px; }
+  .ask-approval .device-approval-actions .ui-button {
+    flex: 1 1 30%;
+    justify-content: center;
+    height: 44px;
+    font-size: 14px;
+  }
+  .ask-approval .device-approval-actions .ask-approval-access { flex: 1 1 100%; margin: -2px 0 -10px; }
+}

@@ -31,6 +31,8 @@ export function TraceView(props: {
   openWhileWorking?: boolean;
   agentRuns?: AgentRunMaps;
   waitingFor?: readonly string[];
+  /** The run, or a run below it, waits for the answer of the user. */
+  needsOk?: boolean;
   runTimes?: boolean;
 }) {
   function disclosureFor(group: number) {
@@ -44,7 +46,7 @@ export function TraceView(props: {
     const mapped = feedActivityRows(props.parts, { timestamp: props.timestamp, pendingLabel: props.pendingLabel, showApps: false });
     const groups = mapped.filter((row) => row.type === "activity");
     const waiting = props.working && !groups.some((group) => group.items.length);
-    if ((waiting || props.waitingFor?.length) && !groups.length) mapped.push({ type: "activity", items: [] });
+    if ((waiting || props.waitingFor?.length || props.needsOk) && !groups.length) mapped.push({ type: "activity", items: [] });
     if (!waiting && groups.length) {
       // The waiting disclosure belongs to the live group, even after CLI narration arrives.
       const initial = props.disclosures.get(waitingGroup);
@@ -72,7 +74,8 @@ export function TraceView(props: {
             liveGlyph={RunNova} defaultOpen={props.openAtFirst || (props.openWhileWorking && running())} mode={props.mode}
             pendingLabel={running() ? props.pendingLabel : undefined} disclosures={disclosure}
             agentRuns={props.agentRuns} answerCalls={calls()} runTimes={props.runTimes}
-            waitingFor={index === lastGroup() ? props.waitingFor : undefined} />
+            waitingFor={index === lastGroup() ? props.waitingFor : undefined}
+            needsOk={props.needsOk} saysNeedsOk={index === lastGroup() && props.needsOk} />
         }</Show>
       }</Show>
       <Show when={narration()}>{(text) => <AssistantText class={props.narrationClass} text={text()} />}</Show>

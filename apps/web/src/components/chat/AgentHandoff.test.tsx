@@ -180,3 +180,11 @@ it("shows that the gateway of a live run is offline, and leaves a local row as i
   expect(getByRole(rows()[0]!, "img", { name: "Working" })).toBeTruthy();
   expect(getByText(rows()[0]!, /^1:0\d$/)).toBeTruthy();
 });
+
+it.each(["working", "waiting"] as const)("says Needs your OK on the Asked row of a %s run that waits for the user", async (status) => {
+  mount({ agentRuns: maps(run({ status, endedAt: undefined, needsOk: true, waitingFor: [{ runId: "a", agentId: "lode", name: "Lode" }] })) }, [call("async")])([answer(1)]);
+  const row = await waitFor(() => { expect(asked()).toBeTruthy(); return asked()!; });
+  expect(getByRole(row, "img", { name: "Waiting" })).toBeTruthy();
+  expect(getByText(row, "Needs your OK")).toBeTruthy();
+  expect(queryByText(row, "Waiting for Lode")).toBeNull();
+});

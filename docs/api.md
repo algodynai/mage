@@ -755,6 +755,9 @@ asked-agent check, so a page can have fewer items.
 `resumes`, `role`, `avatar`, `callerAvatar`, `waitingFor`, `endedAt`, `error`,
 `stoppedBy`, and `handedOff` (the caller does not wait for the run in its turn).
 `stoppedBy` is a display name: an agent name or a user name. It is absent for a stopped turn of an unknown user.
+`needsOk: true` is set on a live run that asks, and on all runs above it, while a
+request waits for the OK of the user. A request that has no answer yet, or that
+ended without one, is not a run: no list or detail shows it.
 
 A run on a [linked gateway](relay-configuration.md#agent-runs-on-linked-gateways)
 has `gateway` (the link name), and its `agentId` is `<id>@<gateway>`. A live run
@@ -801,6 +804,23 @@ for the viewer. It has the same access check as the agent run routes. It returns
 agent of a linked gateway has `gateway`, and its `id` is `<id>@<gateway>`. In
 the chat of a linked agent, the relay adds the gateway suffix to each `id` and
 avatar URL and sets `gateway`. It does not change `instructions`.
+
+A local relay changes the runs and `working` of a linked agent's chat: an agent of
+this computer has its local `id` and `avatar`, and no `gateway`. In
+`askable-agents`, its `id` and `gateway` stay and only its `avatar` is local.
+
+### Requests to ask a local agent
+
+A request of a linked agent reaches the page as a `device_approval_request` with
+`tool: "ask_agent"`, `toolCallId` (the run ID), empty `cwd` and `arguments`, and
+`ask`: `{ asking: { id, name }, asked: { id, name }, message, runId, viaRunId?,
+requestedAt, endsAt, connected }`. The same `approvalId` sent again updates the
+card. The page answers with `device_approval_answer`.
+
+`GET|PUT /api/relay/device-settings?agentId=<id@gateway>&chat=<chat>` also has
+`askAgents` (boolean). For a local agent, send `agentId=<id>&chat=<chat>&gateway=<link name>`.
+`GET` returns `{ agentId, chat, askAgents }`. `PUT` accepts only `{ askAgents }`,
+and any other body returns 400.
 
 ## Durable threads
 

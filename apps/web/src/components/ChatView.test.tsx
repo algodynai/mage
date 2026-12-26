@@ -1,3 +1,4 @@
+import type { FeedToolCall } from "@mage/shared/types";
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, getAllByRole, getByRole, getByText, getByTitle, queryAllByRole, queryAllByText, queryByLabelText, queryByRole, queryByText, queryByTitle, within } from "@testing-library/dom";
@@ -2027,6 +2028,65 @@ describe("ChatView abort handling", () => {
       expect((getByRole(card, "button", { name: "Refuse" }) as HTMLButtonElement).disabled).toBe(true);
       subscription.onDeviceApprovalResolved?.({ type: "device_approval_resolved", approvalId: "run-1", agentId: "pom@ams", chat: "key:main", outcome: "approved" });
       await waitFor(() => expect(queryByRole(container, "group", { name: TITLE })).toBeNull());
+      dispose();
+    });
+
+    const runningAsk = (id: string, agent: string, message: string) => ({ id, name: "ask_agent", status: "running" as const,
+      isError: false, arguments: { action: "start", agent, message } });
+    async function renderLivePom(toolCalls: FeedToolCall[], runs: unknown[] = []) {
+      await seedDurableMode(true);
+      const feed = { ...feedWindow([feedMessage(1)]), live: { runId: "r", text: "", reasoning: [], toolCalls } };
+      const relayFetch = fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes("/feed?") ? Response.json(feed)
+          : String(input).includes("/agent-runs") ? Response.json({ items: runs, working: [] }) : relayFetch(input, init)));
+      return renderRemote("Pom", true);
+    }
+    const activityLine = (container: HTMLElement) => container.querySelector(".yp-activity__label")?.textContent;
+    const card = (message: string) => ask("run-1", { message }, "pom@ams", "session:durable-main");
+
+    it("shows only the OK line while a request of a linked agent's running call waits", async () => {
+      const { container, dispose } = await renderLivePom([runningAsk("t1", "lode@Thinhs-MacBook", "Fix it.")]);
+      await waitFor(() => expect(activityLine(container)).toBe("Waiting for lode@Thinhs-MacBook · 1 agent asked"));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(getByText(container, "Waiting for your OK…")).toBeTruthy());
+      expect(activityLine(container)).toBeUndefined();
+      subscription.onDeviceApprovalResolved?.({ type: "device_approval_resolved", approvalId: "run-1", agentId: "pom@ams", chat: "session:durable-main", outcome: "approved" });
+      await waitFor(() => expect(activityLine(container)).toBe("Waiting for lode@Thinhs-MacBook · 1 agent asked"));
+      dispose();
+    });
+
+    it("shows only the OK line while a resumed request waits", async () => {
+      // The relay names an agent of this computer by its plain ID in the runs.
+      const earlier = { id: "r1", agentId: "lode", name: "Lode", status: "done", toolCallId: "t0", task: "Fix it.", startedAt: 1, endedAt: 2 };
+      const { container, dispose } = await renderLivePom([{ id: "t1", name: "ask_agent", status: "running", isError: false,
+        arguments: { action: "resume", runId: "r1", message: "Try again." } }], [earlier]);
+      await waitFor(() => expect(activityLine(container)).toBeDefined());
+      subscription.onDeviceApprovalRequest?.(card("Try again."));
+      await waitFor(() => expect(getByText(container, "Waiting for your OK…")).toBeTruthy());
+      await waitFor(() => expect(activityLine(container)).toBeUndefined());
+      dispose();
+    });
+
+    it("keeps the other running requests in the line while one waits for the OK", async () => {
+      const { container, dispose } = await renderLivePom([
+        runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."),
+        runningAsk("t2", "lode@Other-Mac", "Test it."),
+      ]);
+      await waitFor(() => expect(activityLine(container)).toContain("2 agents asked"));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(activityLine(container)).toBe("Waiting for lode@Other-Mac · 1 agent asked"));
+      dispose();
+    });
+
+    it("shows no live label for earlier steps while the only call left waits for the OK", async () => {
+      const { container, dispose } = await renderLivePom([
+        { id: "t0", name: "read_file", status: "done", isError: false, arguments: { path: "a" } },
+        runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."),
+      ]);
+      await waitFor(() => expect(activityLine(container)).toContain("1 agent asked"));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(activityLine(container)).toBe("Worked · 1 step"));
       dispose();
     });
 

@@ -18,6 +18,8 @@ export type AgentRunMaps = {
   /** Opens a run. Without it, rows and boxes are not buttons. */
   open?: (run: AgentRun, trigger: HTMLElement) => void;
   openId?: () => string | undefined;
+  /** True while a card asks the user about a request to this agent. */
+  awaitsOk?: (agent: string, message: string) => boolean;
 };
 type AnswerCall = { id?: string; name: string; arguments?: unknown };
 
@@ -280,17 +282,31 @@ export function Activity(props: ActivityProps) {
       return other?.action === "status" && other.runId === args.runId;
     });
   };
-  const visible = createMemo(() => props.steps.filter((step) => !repeatsAsk(step)));
+  /** A request that the card below waits for has no run yet. The card and its "OK" line stand for it. */
+  const onCard = (step: ActivityStep) => {
+    const args = step.type === "tool" ? askArgs(step) : undefined;
+    if (step.type !== "tool" || !args || state(step) !== "running" || props.agentRuns?.byCall().has(step.id ?? "")) return false;
+    // A resume names only the earlier run. In a run, an agent of this computer has no gateway suffix.
+    const earlier = args.runId ? props.agentRuns?.byId().get(args.runId)?.agentId : undefined;
+    const local = args.agent ? args.agent.includes("@") : !!earlier && !earlier.includes("@");
+    return local && !!props.agentRuns?.awaitsOk?.(args.agent ?? earlier!, args.message ?? "");
+  };
+  const shown = createMemo(() => props.steps.filter((step) => !onCard(step)));
+  const visible = createMemo(() => shown().filter((step) => !repeatsAsk(step)));
+  /** False also when the only running call is on the card: the user is the one who works then. */
+  // Read on use, not in a memo: a memo also runs while a plain transcript replaces its steps.
+  const running = () => !!props.running && (!props.agentRuns?.awaitsOk || !props.steps.some(onCard) ||
+    shown().some((step) => step.type === "tool" && state(step) === "running"));
   const askedAgents = (steps: readonly ActivityStep[]) => new Map(steps.flatMap((step) => {
     const ask = askOf(step);
     return ask ? [[ask.key, ask.name] as const] : [];
   }));
   /** The agent names, while every running call only waits for an asked agent. */
   const waitingOnAgents = createMemo(() => {
-    if (!props.running) return;
-    const live = props.steps.filter((step): step is ToolStep => step.type === "tool" && state(step) === "running");
+    if (!running()) return;
+    const live = shown().filter((step): step is ToolStep => step.type === "tool" && state(step) === "running");
     if (!live.length || !live.every(askOf)) return;
-    const unfinished = props.steps.filter((step) => {
+    const unfinished = shown().filter((step) => {
       const status = askOf(step)?.status;
       return status === "working" || status === "waiting";
     });
@@ -305,7 +321,7 @@ export function Activity(props: ActivityProps) {
     const previous = props.steps[props.steps.indexOf(step) - 1];
     return stepLabel(step, previous?.type === "thinking" ? previous.content : undefined, toolLabelTemplates());
   };
-  const liveCall = () => props.steps.findLast((step): step is ToolStep => step.type === "tool" && state(step) === "running");
+  const liveCall = () => shown().findLast((step): step is ToolStep => step.type === "tool" && state(step) === "running");
   const liveThought = () => props.steps.findLast((step): step is ThoughtStep => step.type === "thinking" && !!step.active);
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
@@ -334,9 +350,9 @@ export function Activity(props: ActivityProps) {
     const waiting = waitingOnAgents();
     if (waiting) {
       const names = waiting.length === 2 ? waiting.join(" and ") : waiting.join(", ");
-      return `Waiting for ${names} · ${quantity(askedAgents(props.steps).size, "agent")} asked`;
+      return `Waiting for ${names} · ${quantity(askedAgents(shown()).size, "agent")} asked`;
     }
-    if (props.running) return activityLiveLabel(props.steps, props.pendingLabel, {
+    if (running()) return activityLiveLabel(shown(), props.pendingLabel, {
       stopped: props.stopped, templates: toolLabelTemplates(),
     });
     const elapsed = duration(props.steps, props.runTimes ? formatElapsedTimer : undefined);
@@ -420,12 +436,12 @@ export function Activity(props: ActivityProps) {
   }
 
   // A line that holds only repeated status checks has nothing to show.
-  const empty = () => !props.running && props.steps.length > 0 && !visible().length;
+  const empty = () => !running() && props.steps.length > 0 && !visible().length;
 
-  return <Show when={!empty()}><details class="yp-activity" data-state={props.running ? (waitingOnAgents() ? "wait" : "run") : props.waitingFor?.length ? "wait" : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
+  return <Show when={!empty()}><details class="yp-activity" data-state={running() ? (waitingOnAgents() ? "wait" : "run") : props.waitingFor?.length ? "wait" : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
     <summary class="yp-activity__line">
       <span class="yp-activity__glyph">
-        <Show when={props.running} fallback={<Show when={!props.waitingFor?.length} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
+        <Show when={running()} fallback={<Show when={!props.waitingFor?.length} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
           <Marker summary nova={nova} state={props.stopped ? "stopped" : props.failedWithoutReply ? "failed" : "done"} />
         </Show>}>
           <Show when={!waitingOnAgents()} fallback={<Icon name="hourglass" size={14} role="img" aria-label="Waiting" />}>
@@ -438,7 +454,7 @@ export function Activity(props: ActivityProps) {
           <span class="is-out" data-label={previous()} aria-hidden="true" />
         }</Show>
         <For each={[label()]}>{(current) =>
-          <span classList={{ "yp-thinking__text": props.running && !waitingOnAgents() }}>{current}</span>
+          <span classList={{ "yp-thinking__text": running() && !waitingOnAgents() }}>{current}</span>
         }</For>
       </span>
       <Icon name="chevron-right" class="yp-activity__chev" size={13} aria-hidden="true" />

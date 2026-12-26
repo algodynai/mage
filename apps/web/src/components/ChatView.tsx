@@ -971,6 +971,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const oldestAsk = () => session.deviceApprovals()
     .filter((item) => item.request.ask && item.state !== "timeout" && session.isDeviceApprovalShown(item))
     .sort((a, b) => a.request.ask!.requestedAt - b.request.ask!.requestedAt)[0];
+  /** `target` is an agent of this computer: `<id>@<device name>` in a call, the plain ID in a run. */
+  const awaitsOk = (target: string, message: string) => {
+    const [id] = target.split("@");
+    return !!agent()?.gateway && session.deviceApprovals().some((item) =>
+      item.request.ask?.asked.id === id && item.request.ask.message.trim() === message.trim() && item.state !== "timeout" && session.isDeviceApprovalShown(item));
+  };
   const reviewAsk = (approvalId: string) => {
     const card = [...chatViewRef?.querySelectorAll<HTMLElement>("[data-approval-id]") ?? []]
       .find((element) => element.dataset.approvalId === approvalId);
@@ -1988,7 +1994,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
-              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, open: openRun, openId: () => conversations()?.top()?.run.id } : chat.agentRuns} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active

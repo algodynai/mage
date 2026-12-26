@@ -60,3 +60,28 @@ it("sits below the subagents strip, and leaves when nobody works", async () => {
     vi.useRealTimers();
   }
 });
+
+// The API leaves out the agents of an offline gateway. The line follows each change.
+it("drops the agents of a gateway that went offline, and leaves when no one else works", async () => {
+  vi.mocked(fetchAgentRuns).mockResolvedValue({ items: [], working: agents });
+  const root = document.createElement("div");
+  let runs!: ReturnType<typeof createChatAgentRuns>;
+  const dispose = render(() => {
+    runs = createChatAgentRuns("iris", "main");
+    return <AgentsWorkingLine working={runs.working()} agentName="Iris" />;
+  }, root);
+  const line = () => root.querySelector(".agents-working-long")?.textContent;
+  const change = async (working: typeof agents) => {
+    vi.mocked(fetchAgentRuns).mockResolvedValue({ items: [], working });
+    runs.changed({ type: "agent_run_changed", agentId: "iris" } as Parameters<typeof runs.changed>[0]);
+  };
+  try {
+    await waitFor(() => expect(line()).toBe("Connie, Lode and Gordon are working for Iris"));
+    await change(agents.slice(0, 1));
+    await waitFor(() => expect(line()).toBe("Connie is working for Iris"));
+    await change([]);
+    await waitFor(() => expect(root.querySelector(".agents-working")).toBeNull());
+  } finally {
+    dispose();
+  }
+});

@@ -110,6 +110,8 @@ export class RoomPeerHub {
   private readonly connected = new Set<(peer: RoomPeer) => void>();
   private readonly disconnected = new Set<(peer: RoomPeer) => void>();
   private handler?: Handler;
+  /** Frames with an `ask_` op belong to linked agent runs. All other frames belong to rooms. */
+  private askHandler?: Handler;
   private binaryHandler?: (peer: RoomPeer, bytes: Buffer, signal: AbortSignal) => void;
 
   peers(): RoomPeer[] {
@@ -146,6 +148,11 @@ export class RoomPeerHub {
   onFrame(handler: Handler) {
     this.handler = handler;
     return () => { if (this.handler === handler) this.handler = undefined; };
+  }
+
+  onAskFrame(handler: Handler) {
+    this.askHandler = handler;
+    return () => { if (this.askHandler === handler) this.askHandler = undefined; };
   }
 
   onBinary(handler: NonNullable<RoomPeerHub["binaryHandler"]>) {
@@ -246,7 +253,8 @@ export class RoomPeerHub {
     }
 
     try {
-      const value = await this.handler?.(connection.peer, payload.frame, connection.abort.signal);
+      const handler = payload.frame.op.startsWith("ask_") ? this.askHandler : this.handler;
+      const value = await handler?.(connection.peer, payload.frame, connection.abort.signal);
       if (requestId) this.sendTo(connection, { kind: "result", value }, requestId);
     } catch (error) {
       if (requestId) {

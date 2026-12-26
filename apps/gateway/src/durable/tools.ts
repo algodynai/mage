@@ -117,7 +117,7 @@ export function createDurableTools(
     ];
     if (askAgent && askableFor) {
       const askable = await askableFor(id).catch(() => undefined);
-      if (askable?.length) all.push({ ...ASK_AGENT_TOOL, kind: "core", extensionId: "core" });
+      if (askable) all.push({ ...ASK_AGENT_TOOL, kind: "core", extensionId: "core" });
     }
     return all.map(({ name, description, parameters, outputSchema, extensionId, kind, core, namespace, extensionDescription, mcp }) => claimToolDescriptor(
       { name, description, parameters, outputSchema, extensionId, kind, core, namespace, extensionDescription, mcp }, names,

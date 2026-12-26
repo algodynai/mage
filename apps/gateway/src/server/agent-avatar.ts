@@ -1,8 +1,26 @@
 import fs from "node:fs/promises";
+import { statSync } from "node:fs";
 import path from "node:path";
+import type { AgentConfig } from "@mage/shared";
 import { decodeRibbonAvatar } from "@mage/shared/ribbon-avatar";
 import { readAvatarState } from "../agent-management/files.js";
 import { resolveWorkspaceDir } from "../config/index.js";
+
+/** Give stored avatars a new URL when the file changes, including through a relay. */
+export function resolveAvatarForApi(agent: AgentConfig | undefined): string | undefined {
+  const avatar = agent?.avatar;
+  if (!avatar || !agent || isManagedDefaultAvatar(agent)) return undefined;
+  if (decodeRibbonAvatar(avatar)) return avatar;
+  if (/^\p{Emoji}/u.test(avatar) && avatar.length <= 4) return avatar;
+  if (/^https?:\/\//i.test(avatar)) return avatar;
+  const url = `/api/agents/${encodeURIComponent(agent.id)}/avatar`;
+  try {
+    const { mtimeMs, ino } = statSync(path.resolve(resolveWorkspaceDir(agent.workspace), avatar));
+    return `${url}?v=${mtimeMs}-${ino}`;
+  } catch {
+    return url;
+  }
+}
 
 export const AVATAR_MIME_TYPES: Record<string, string> = {
   ".png": "image/png",

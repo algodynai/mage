@@ -25,6 +25,8 @@ const DeviceHelloSchema = z.object({
   deviceName: z.string().optional(),
   rooms: z.object({
     files: z.literal(true).optional(),
+    /** The sender of this hello accepts requests to ask its agents. */
+    agentRuns: z.literal(true).optional(),
     agents: z.array(z.object({
       id: z.string(), name: z.string(), description: z.string().optional(), avatar: z.string().optional(),
       avatarVersion: z.string().optional(),

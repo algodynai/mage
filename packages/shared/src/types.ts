@@ -2945,6 +2945,10 @@ export type AgentRun = {
   hop: number;
   error?: string;
   stoppedBy?: string;
+  /** Link name of the gateway that runs this run. */
+  gateway?: string;
+  /** Only while the run is live and its gateway is not connected. */
+  offlineSince?: number;
 };
 
 export type AgentRunDetail = AgentRun & { reply?: string; steps: Pick<RoomRunTrace, "items" | "live"> };

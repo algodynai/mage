@@ -116,3 +116,15 @@ it("does not count a question that the user stopped as a failed call", () => {
       expect(getByText(root, "Worked for 4.0s · 1 agent asked")).toBeTruthy();
     });
 });
+
+it.each(["working", "waiting"] as const)("shows that the gateway of a %s question is offline, in both modes", (status) => {
+  const remote = run({ agentId: "pom@Mac-Studio", gateway: "Mac-Studio", offlineSince: Date.now(), status, endedAt: undefined });
+  for (const mode of ["full", "simple"] as const) {
+    withActivity([ask()], maps(remote), (root) => {
+      expect(getByText(root, "Asking Pom")).toBeTruthy();
+      expect(getByText(box(root), "Check the roadmap")).toBeTruthy();
+      expect(getByRole(box(root), "img", { name: "Offline" })).toBeTruthy();
+      expect(getByText(box(root), "Mac-Studio is offline")).toBeTruthy();
+    }, { mode });
+  }
+});

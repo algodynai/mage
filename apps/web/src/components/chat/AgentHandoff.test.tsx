@@ -1,7 +1,7 @@
 import { fireEvent, getByRole, getByText, queryByRole, queryByText, waitFor } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ComponentProps } from "solid-js";
+import { createSignal, type ComponentProps } from "solid-js";
 import type { AgentRun, FeedDetail, FeedItem, FeedLive, FeedToolCall } from "@mage/shared/types";
 import { createFeedDetails, FeedTranscript } from "./FeedTranscript";
 import { createFeedWindow } from "./feed-window";
@@ -146,4 +146,29 @@ it("names the request above a finished reply when the user wrote something after
 it("shows no Reply to line without a later message", () => {
   mount({})([reports(false), reply]);
   expect(queryByRole(root, "button", { name: /Reply to/ })).toBeNull();
+});
+
+it("shows that the gateway of a live run is offline, and leaves a local row as it was", async () => {
+  const startedAt = Date.now() - 65_000;
+  const remote = run({ agentId: "pom@Mac-Studio", gateway: "Mac-Studio", status: "working", startedAt, endedAt: undefined });
+  const local = run({ id: "run-connie", toolCallId: "ask-connie", agentId: "connie", name: "Connie", status: "working", startedAt, endedAt: undefined });
+  const [runs, setRuns] = createSignal([{ ...remote, offlineSince: Date.now() }, local]);
+  const agentRuns: AgentRunMaps = {
+    byCall: () => new Map(runs().map((item) => [item.toolCallId, item])),
+    byId: () => new Map(runs().map((item) => [item.id, item])),
+  };
+  mount({ agentRuns }, [call("async"), { ...call("async"), id: "ask-connie" }])([answer(2)]);
+  const rows = () => root.querySelectorAll<HTMLElement>(".feed-asked li");
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  const [pom, connie] = rows() as unknown as [HTMLElement, HTMLElement];
+  expect(getByRole(pom, "img", { name: "Offline" })).toBeTruthy();
+  expect(getByText(pom, "Mac-Studio is offline")).toBeTruthy();
+  expect(pom.textContent).toContain("Asked Pom · Check the roadmap");
+  expect(queryByText(pom, /^1:0\d$/)).toBeNull();
+  expect(getByRole(connie, "img", { name: "Working" })).toBeTruthy();
+  expect(getByText(connie, /^1:0\d$/)).toBeTruthy();
+
+  setRuns([remote, local]);
+  expect(getByRole(rows()[0]!, "img", { name: "Working" })).toBeTruthy();
+  expect(getByText(rows()[0]!, /^1:0\d$/)).toBeTruthy();
 });

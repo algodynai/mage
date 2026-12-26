@@ -753,6 +753,11 @@ asked-agent check, so a page can have fewer items.
 `failed`, or `stopped`), `waits`, `startedAt`, and `hop`. Optional fields are
 `resumes`, `role`, `avatar`, `waitingFor`, `endedAt`, `error`, `stoppedBy`, and
 `handedOff` (the caller does not wait for the run in its turn).
+
+A run on a [linked gateway](relay-configuration.md#agent-runs-on-linked-gateways)
+has `gateway` (the link name), and its `agentId` is `<id>@<gateway>`. A live run
+also has `offlineSince` while that gateway is not connected. Its detail has the
+`reply` and empty `steps`. `working` leaves out agents of an offline gateway.
 `AgentRunDetail` adds `reply` (optional) and `steps` (`items` and `live`).
 
 With `conversation`, the list also returns `working`: `{ agentId, name, avatar? }[]`.
@@ -766,6 +771,15 @@ The feed shows one `agent-reports` event for each report delivery, with
 The `agent_run_changed` WebSocket event contains `runId`, `status`, and
 optional `owner` and `agentId`. The gateway sends it for the caller of the run
 and for the agent where the conversation started. Multi-user gateways send it only to the owner.
+The gateway also sends it when the linked gateway of an unfinished run connects or disconnects.
+
+### Askable agents
+
+`GET /api/agents/:id/askable-agents` returns `{ agents, instructions }`. It returns
+404 when Durable mode is off. `agents` is the list in the prompt of the agent:
+`{ id, name, role?, avatar?, gateway?, working? }`. A linked agent has `gateway`,
+and its `id` is `<id>@<gateway>`. This route does not set `working`.
+`instructions` is the exact text of the agents block, or an empty string.
 
 ## Durable threads
 

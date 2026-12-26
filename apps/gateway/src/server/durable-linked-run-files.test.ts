@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DURABLE_MAIN_SESSION_ID, type AgentRun, type AgentRunDetail, type FeedWindow, type WsDeviceApprovalRequest } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
-import { deviceKey, json, latch, linkedGateways, roomDevice } from "../test-utils/linked-rooms.js";
+import { deviceKey, json, latch, linkedGateways, roomDevice, threadRoom } from "../test-utils/linked-rooms.js";
 
 /** The desktop has pilot (Iris) and scout (Lode). The other gateway has iris (Pom) for alice. */
 type Linked = Awaited<ReturnType<typeof linkedGateways>>;
@@ -26,8 +26,8 @@ const until = (check: () => Promise<unknown> | unknown) => vi.waitFor(check, { t
 const askTool = (agent: string, message: string, files: string[]) =>
   ({ tool: "ask_agent", args: { action: "start", agent, message, files } });
 
-async function start() {
-  linked = await linkedGateways({ switchable: true, lends: false });
+async function start({ lends = false } = {}) {
+  linked = await linkedGateways({ switchable: true, lends });
   const { desktop, hub } = linked;
   expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
   await until(async () => expect(JSON.stringify(await (await hub.request("alice", "/api/agents/iris/askable-agents")).json())).toContain(LODE));
@@ -270,7 +270,40 @@ it.each(["a lost link", "a restart of the laptop", "a restart of the other gatew
     await until(async () => expect(await localFeed(gateways)).toContain("The report is here."));
     expect((await fs.readFile(path.join(folder(desktop.dataDir, "pilot"), "big.md"))).equals(content)).toBe(true);
     expect((await listing(folder(desktop.dataDir, "pilot"))).filter((name) => name.startsWith("big"))).toEqual(["big.md"]);
+    // The requests so far are the ask and the report: the report itself names the path.
+    expect(await desktop.prompts()).toContain(`- big.md (25.0 MB): ${path.join(folder(desktop.dataDir, "pilot"), "big.md")}`);
+    // The next turn shows that no second report woke Iris.
+    await desktop.script("Nothing new.");
+    await say(gateways, "Anything else?");
+    await until(async () => expect(await localFeed(gateways)).toContain("Nothing new."));
+    const items = (await (await desktop.request("/api/agents/pilot/feed")).json() as FeedWindow).items;
+    const reports = items.flatMap((item) => item.role === "event" && item.kind === "agent-reports" ? item.reports : []);
+    expect(reports).toMatchObject([{ status: "done" }]);
   }, 120_000);
+
+it("delivers a room message and its live status while the copy of a file waits", async () => {
+  const gateways = await start({ lends: true });
+  const { hub, desktop } = gateways;
+  await workspace(hub.home, "iris", "big.md", Buffer.alloc(MB25, 1));
+  const room = await threadRoom(desktop);
+  const pom = await page(gateways, POM);
+  const answer = latch();
+  hub.script(askTool(LODE, "Big.", ["big.md"]), async () => { await answer.promise; return "The harvest starts Tuesday."; }, "Pom got it.");
+  await desktop.script("Lode read it.");
+  const copy = pauseHubCopy(gateways);
+  pom.send("Ask.");
+  pom.answer(await pom.card(), true);
+  await copy.firstChunk;
+  await room.post("during", "@iris when does the harvest start?");
+  await until(async () => expect((await room.feed()).roomRuns).toEqual([expect.objectContaining({ agentId: "iris@ridge" })]));
+  answer.resolve();
+  await room.answered("The harvest starts Tuesday.");
+  // The copy still waits: Lode has no run yet.
+  expect(await localRuns(gateways, "scout")).toEqual([]);
+  copy.resume();
+  await until(async () => expect(await hubHistory(gateways)).toContain("Pom got it."));
+  pom.close();
+}, 90_000);
 
 it("stops a copy of a reply file and brings no file", async () => {
   const gateways = await start();

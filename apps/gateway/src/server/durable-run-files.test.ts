@@ -181,16 +181,26 @@ it("never writes through a symlink in the folder of the asked agent", async () =
   expect(await fs.readFile(path.join(folder, "list-2.md"), "utf8")).toBe("rooms");
 }, 60_000);
 
-it("checks a file of send_file in an agent run before it attaches it", async () => {
+it.each([
+  ["a missing file", "gone.md", "“gone.md”: File not found. Nothing was sent."],
+  ["a file over the limit", "recording.mp4", "“recording.mp4” is larger than 25 MB, the limit per file. Nothing was sent."],
+  ["a type that can't be uploaded", "build.exe", "“build.exe” has a file type that can't be sent. Nothing was sent."],
+])("refuses %s from send_file in an agent run", async (_case, name, error) => {
   const { gateway } = await start({});
   gateway.script(
     ask([]),
-    { tool: "bash", args: { command: "true" } },
-    { tool: "send_file", args: { path: "missing.md" } },
+    async () => {
+      const key = createHash("sha256").update(JSON.stringify(["scout", null, "durable-main"])).digest("hex");
+      const folder = path.join(gateway.home, "conversation-files", key);
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(path.join(folder, "recording.mp4"), Buffer.alloc(25 * 1024 * 1024 + 1));
+      await fs.writeFile(path.join(folder, "build.exe"), "x");
+      return { tool: "send_file", args: { path: path.join(folder, name) } };
+    },
     "Done.",
     "Ok.",
   );
   await say(gateway, "one");
-  expect(JSON.stringify(gateway.requests.map((request) => request.messages))).toContain("“missing.md”: File not found. Nothing was sent.");
+  expect(JSON.stringify(gateway.requests.map((request) => request.messages))).toContain(error);
   expect((await detail(gateway, (await runs(gateway))[0]!.id)).replyFiles).toBeUndefined();
 }, 60_000);

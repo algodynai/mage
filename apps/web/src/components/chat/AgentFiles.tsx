@@ -27,6 +27,13 @@ function viewerKind(mimeType = ""): "image" | "pdf" | undefined {
   return IMAGE_TYPES.includes(type) ? "image" : undefined;
 }
 
+function download(href: string) {
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = "";
+  link.click();
+}
+
 function AgentFileChip(props: { file: AskFile & Partial<AgentRunFile>; form: "button" | "text" }) {
   const name = () => escapeHidden(props.file.name);
   const fileId = () => props.form === "button" ? props.file.fileId : undefined;
@@ -44,7 +51,7 @@ function AgentFileChip(props: { file: AskFile & Partial<AgentRunFile>; form: "bu
         const label = (verb: string) => [`${verb} ${name()}`, note()].filter(Boolean).join(", ");
         return (
           <Show when={viewerKind(props.file.mimeType)} fallback={
-            <a class="agent-file" href={href()} download="" title={name()} aria-label={label("Download")}>{content()}</a>
+            <button type="button" class="agent-file" title={name()} aria-label={label("Download")} onClick={() => download(href())}>{content()}</button>
           }>
             {(kind) => <>
               <button type="button" class="agent-file" title={name()} aria-label={label("Open")} onClick={(event) => {

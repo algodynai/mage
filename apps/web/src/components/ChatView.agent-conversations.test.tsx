@@ -692,10 +692,15 @@ describe("Agent Conversations run files", () => {
   it("downloads a text file, and keeps a file that was not copied as plain text with an escaped name", async () => {
     const lost = { name: "a\u202Egpj.exe", size: 10, mimeType: "application/octet-stream" };
     const view = await openRun({}, { reply: "Done.", files: [md, lost] });
-    const link = getByRole(view(), "link", { name: "Download rooms-checklist.md, 4.0 KB" });
-    expect(link.getAttribute("href")).toBe("/api/media/download/f-md");
-    expect(link.hasAttribute("download")).toBe(true);
-    expect(link.title).toBe("rooms-checklist.md");
+    const chip = getByRole(view(), "button", { name: "Download rooms-checklist.md, 4.0 KB" });
+    expect(chip.title).toBe("rooms-checklist.md");
+    const downloads: [string | null, boolean][] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push([this.getAttribute("href"), this.hasAttribute("download")]);
+    });
+    fireEvent.click(chip);
+    expect(downloads).toEqual([["/api/media/download/f-md", true]]);
+    click.mockRestore();
     const request = part(view(), ".agent-run-request");
     expect(names(request)[1]).toBe("a\\u202Egpj.exeNot copied");
     expect(getByTitle(request, "a\\u202Egpj.exe").closest("a, button")).toBeNull();

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js";
 import type { AgentRunDetail as Detail } from "@mage/shared/types";
 import { fetchAgentRun, stopAgentRun } from "../../api/agent-runs";
 import { Icon } from "../ui/Icon";
@@ -14,6 +14,16 @@ export function AgentConversationRun(props: {
   mode: "simple" | "full";
   canStop: boolean;
   onClose: () => void;
+  /** Replaces the read of a stored run: the first agent has none. */
+  read?: (signal: AbortSignal) => Promise<Detail | null>;
+  /** Replaces the Stop of the run on its agent route. */
+  stop?: () => Promise<void>;
+  /** The page shows its own outline, so the detail has no Back button. */
+  noBack?: boolean;
+  takeFocus?: boolean;
+  card?: JSX.Element;
+  /** Offers "Open conversation". */
+  linkConversation?: boolean;
 }) {
   const entry = props.entry;
   // The local caller holds the copy of a run on a linked gateway. The relay would send its asked agent to that gateway.
@@ -32,7 +42,8 @@ export function AgentConversationRun(props: {
     const current = ++reading;
     let next: Detail | null | undefined;
     try {
-      next = await fetchAgentRun(routeAgent, entry.run.id, AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]));
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
+      next = await (props.read ? props.read(signal) : fetchAgentRun(routeAgent, entry.run.id, signal));
     } catch {
       next = undefined;
     }
@@ -69,13 +80,16 @@ export function AgentConversationRun(props: {
     return parent ? `Back to ${parent.run.name}’s run` : "Back to Agent Conversations";
   };
   return <AgentRunDetail run={entry.run} detail={detail()} problem={detail() && problem() === "error" ? undefined : problem()}
-    disclosures={entry.disclosures} mode={props.mode} backLabel={backLabel()} focusRunId={focusRunId}
+    disclosures={entry.disclosures} mode={props.mode} backLabel={props.noBack ? undefined : backLabel()} focusRunId={focusRunId}
+    takeFocus={props.takeFocus} card={props.card}
+    openHref={props.linkConversation && detail()?.conversationId
+      ? `/agent-conversations/${encodeURIComponent(detail()!.conversationId)}?run=${encodeURIComponent(entry.run.id)}` : undefined}
     scrollTop={entry.scrollTop} onScroll={(top) => { entry.scrollTop = top; }}
     onBack={props.state.back} onClose={props.onClose} onRetry={() => { setProblem(undefined); void read(); }}
     onOpenRun={(run) => props.state.push(run)}
     // An older linked gateway sends no hop limit and has no stop route.
     onStop={props.canStop && detail()?.hopLimit !== undefined ? async () => {
-      await stopAgentRun(routeAgent, entry.run.id);
+      await (props.stop ? props.stop() : stopAgentRun(routeAgent, entry.run.id));
       await read();
       void props.state.refresh();
     } : undefined}

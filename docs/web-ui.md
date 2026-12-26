@@ -8,6 +8,7 @@ Gateway starts Solid.js UI by default. UI discovers enabled features from `/api/
 - `/agents` — agent catalog/list
 - `/chat/:agentId` — direct agent chat
 - `/agent-conversations` — all Agent Conversations of the signed-in user (Natural conversations only)
+- `/agent-conversations/:id` — one agent conversation (Natural conversations only)
 - `/shared/:token` — login-required, read-only shared chat (multi-user only)
 - `/p/:id` — personal Chat Project
 - `/teams` — opens Administration → Teams (`/settings/admin/teams`) for multi-user staff, Your teams (`/settings/teams`) for members, or Agents in single-user mode.
@@ -203,7 +204,7 @@ In Natural conversations, the rail item **Agent Conversations** follows **Agents
 - **All runs** shows a table with From → To, Task, Status, Started and Conversation.
 - The agent button and **Find a run** filter both views. The search covers the task, the agent names and the conversation title.
 - The URL keeps the view, agent and search, for example `?view=runs&agent=pom&q=crash`.
-- Select an entry, a tree row or a table row to open the run beside the list. You can read it and stop it there.
+- Each entry, tree row and table row is a link to the conversation page. A tree row and a table row select their run.
 - The page updates live. **Load more** reads older history.
 - When the list is 760 px wide or less, it uses the phone layout.
 
@@ -211,9 +212,22 @@ In the chat of a local agent, the Agent Conversations panel has a link to all ru
 
 A scheduled job or a webhook can start a conversation. Its entry and run detail show **Schedule** or **Webhook** in place of a person. The entry shows the schedule or the webhook name, and it links to the run page.
 
-The run page of that job or webhook shows **Open conversation** if the run asked at least one agent that you can see. The link searches the Agent Conversations page for the conversation title. A linked agent has no link.
+The run page of that job or webhook shows **Open conversation** if the run asked at least one agent that you can see. The link opens the conversation page, and an "Asked" row opens that run there. A linked agent has no link.
 
 While a job runs, its run page has **Stop** in place of **Run now**. Stop ends the job run and all runs below it. The button is absent while the check script runs.
+
+#### Conversation page
+
+`/agent-conversations/:id` shows one conversation: the request, then each run nested below the run that asked for it, with task, status and reply.
+
+- `?run=<run ID>` selects a run. `?run=first` selects the first agent. Without `run`, the page selects the run that needs your OK, else the first working run, else the first agent.
+- In a wide layout, the run detail opens beside the outline and the selection replaces the history entry. When the page without the 420 px panel is 760 px wide or less, the page only highlights the default run. A tap opens a bottom sheet and Back closes it.
+- The page updates while a run or the first agent is live. **Stop conversation** asks for confirmation, then stops all runs.
+- A request that needs your OK shows its card in the detail of the run that asks.
+- A conversation that a job or a webhook started names the schedule or webhook in place of a person, with a link to its run page. **Stop conversation** also ends that job or webhook run.
+- A conversation that started on a linked gateway has no **Stop conversation**.
+
+In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
 
 ### Rooms
 

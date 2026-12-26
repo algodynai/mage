@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRun, AgentRunDetail, ExtensionContext, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
+import type { AgentConversationsResponse, AgentRun, AgentRunDetail, ExtensionContext, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { json, linkedGateways } from "../test-utils/linked-rooms.js";
 
@@ -105,6 +105,7 @@ it("asks in the chat of a laptop conversation, starts the agent once after Allow
     ask: { asking: { id: "iris@ridge", name: "Iris" }, asked: { id: "scout", name: "scout" }, message: "Count the loaves.", connected: true },
   });
   expect(card.ask.endsAt - card.ask.requestedAt).toBe(3_600_000);
+  expect(card.ask.parentRunId).toBe((await localRuns(gateways)).find((run) => run.agentId === POM)!.id);
   // Nothing ran and nothing is stored or shown before the answer.
   expect(await localRuns(gateways, "scout")).toEqual([]);
   expect(await hubRuns(gateways, "iris")).toMatchObject([{ agentId: "iris", status: "waiting", needsOk: true }]);
@@ -568,4 +569,56 @@ it.each(["off", "on"])("gives no card for a job on the laptop whose linked agent
   expect([...iris.cards(), ...pom.cards()]).toEqual([]);
   iris.close();
   pom.close();
+}, 90_000);
+
+const conversationOn = async (request: () => Promise<Response>) => {
+  let id: string | undefined;
+  await until(async () => {
+    const body = await (await request()).json() as AgentConversationsResponse;
+    id = [...body.running, ...body.items][0]?.id;
+    expect(id).toBeDefined();
+  });
+  return id!;
+};
+const stopOnDesktop = async ({ desktop }: Linked) => {
+  const id = await conversationOn(() => desktop.request("/api/agent-conversations"));
+  return desktop.request(`/api/agent-conversations/${id}/stop`, json("POST", {}));
+};
+
+it("ends a waiting request with Stop conversation, and only the home gateway has that stop", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const iris = await page(gateways, "pilot");
+  hub.script(askTool(LODE, "Count the loaves."), "Must not be written.");
+  await desktop.script(askTool(POM, "Ask Lode."), "Must not be written.");
+  await say(gateways, "Ask Pom.");
+  const card = await iris.card();
+  const id = await conversationOn(() => hub.request("alice", "/api/agent-conversations"));
+  expect((await hub.request("alice", `/api/agent-conversations/${id}/stop`, json("POST", {}))).status).toBe(409);
+  expect(await (await hub.request("alice", `/api/agent-conversations/${id}`)).json()).toMatchObject({ origin: { gateway: expect.any(String) } });
+
+  expect(await (await stopOnDesktop(gateways)).json()).toEqual({ status: "stopped" });
+  await until(() => expect(iris.cards()).toEqual([]));
+  expect(iris.resolved.get(card.approvalId)).toBeDefined();
+  await until(async () => expect((await hubRuns(gateways)).map((run) => run.status)).toEqual(["stopped"]));
+  expect(await localRuns(gateways, "scout")).toEqual([]);
+  expect(await localFeed(gateways)).not.toContain("Must not be written.");
+  iris.close();
+}, 90_000);
+
+it("stops a linked run at once with its gateway offline, and tells that gateway later", async () => {
+  const gateways = await start();
+  const { hub, desktop, transport } = gateways;
+  const iris = await page(gateways, "pilot");
+  hub.script(askTool(LODE, "Count the loaves."), "Must not be written.");
+  await desktop.script(askTool(POM, "Ask Lode."), "Must not be written.");
+  await say(gateways, "Ask Pom.");
+  await iris.card();
+  transport.setOnline(false);
+  await until(() => expect(iris.cards()[0]?.ask.connected).toBe(false));
+  expect(await (await stopOnDesktop(gateways)).json()).toEqual({ status: "stopped" });
+  expect((await localRuns(gateways)).map((run) => run.status)).toEqual(["stopped"]);
+  transport.setOnline(true);
+  await until(async () => expect((await hubRuns(gateways)).map((run) => run.status)).toEqual(["stopped"]));
+  iris.close();
 }, 90_000);

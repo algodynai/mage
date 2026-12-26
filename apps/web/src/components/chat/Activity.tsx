@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, Switch, Match, type JSX } from "solid-js";
+import type { AskedConversation } from "./AgentHandoff";
 import { activityCallState, toolResultSummary, formatStepDuration, formatElapsedTimer, stepLabel, summarizeActivity, thoughtLabel, activityLiveLabel, type ActivityStep } from "@mage/shared/activity-summary";
 import { normalizeToolName, toolTarget } from "@mage/shared/tool-labels";
 import type { AgentRun } from "@mage/shared/types";
@@ -20,6 +21,8 @@ export type AgentRunMaps = {
   openId?: () => string | undefined;
   /** True while a card asks the user about a request to this agent. */
   awaitsOk?: (agent: string, message: string) => boolean;
+  /** The conversations behind the "Asked" rows. */
+  askedConversations?: () => AskedConversation[];
 };
 type AnswerCall = { id?: string; name: string; arguments?: unknown; result?: { text?: string } };
 

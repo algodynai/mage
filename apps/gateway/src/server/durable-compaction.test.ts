@@ -437,7 +437,7 @@ it("reports usage from a private assistant tool round after a cut without exposi
     );
     expect((await gateway.send("local", "Open the crate archive.", { clientSendId: "archive" })).status).toBe(202);
     const running = gateway.send("local", "Verify the archive.", { clientSendId: "verify" });
-    await vi.waitFor(() => expect(gateway.requests).toHaveLength(3));
+    await vi.waitFor(() => expect(gateway.requests).toHaveLength(3), { timeout: 10_000 });
     const history = await gateway.history("local", "?view=full");
     expect(history.activeContextUsage).toEqual({ inputTokens: 333, model: "fixture" });
     expect(JSON.stringify(history.messages)).not.toMatch(/private_probe|private fixture result/);

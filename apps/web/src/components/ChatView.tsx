@@ -623,6 +623,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
     if (!extensionsAgent() || !extensionsRequester().ready) return;
     const agentId = params.agentId;
+    // A chat of a local agent gets this panel only after its links are read.
+    if (panel === "device" && shell() && !extensionsGateway() && !agent()?.gateway && !askAccess.loaded()) {
+      panelQueryLink = undefined;
+      return;
+    }
     const link = [agentId, panel ?? "", tab ?? ""].join("\n");
     if (panelQueryLink === link) return;
     panelQueryLink = link;
@@ -985,6 +990,20 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const [id] = target.split("@");
     return !!agent()?.gateway && session.deviceApprovals().some((item) =>
       item.request.ask?.asked.id === id && item.request.ask.message.trim() === message.trim() && item.state !== "timeout" && session.isDeviceApprovalShown(item));
+  };
+  /** The lines below the "Asked" rows. This gateway does not hold the conversations of a linked agent. */
+  const askedConversations = () => {
+    const chat = feedChat();
+    if (!chat || agent.loading || chatGateway()) return [];
+    return chat.agentRuns.conversations().map((conversation) => {
+      const runs = chat.agentRuns.runs().filter((run) => run.conversationId === conversation.id);
+      const ids = new Set(runs.map((run) => run.id));
+      const ask = session.deviceApprovals().find((item) => item.state !== "timeout" && session.isDeviceApprovalShown(item)
+        && ids.has(item.request.ask?.parentRunId ?? item.request.ask?.viaRunId ?? ""))?.request.ask;
+      const waiting = runs.find((run) => run.needsOk && run.endedAt === undefined);
+      return { ...conversation, needsOk: ask ? `${ask.asking.name} needs your OK to ask ${ask.asked.name}`
+        : waiting ? `${waiting.name} needs your OK` : undefined };
+    });
   };
   const reviewAsk = (approvalId: string) => {
     const card = [...chatViewRef?.querySelectorAll<HTMLElement>("[data-approval-id]") ?? []]
@@ -2003,7 +2022,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
-              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active
@@ -2222,6 +2241,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <Show when={log()} keyed fallback={<Show when={!homePanel()}>
             <Show when={conversations()?.top()} keyed fallback={<PanelSurface host={panels} phone={isPhone()} />}>
               {(entry) => <AgentConversationRun state={conversations()!} entry={entry} mode={viewMode()}
+                linkConversation={!agent.loading && !chatGateway()}
                 canStop={!impersonationStatus()?.active} onClose={panels.closeFromSurface} />}
             </Show>
           </Show>}>

@@ -193,7 +193,7 @@ export class LinkedAskGate {
         asking: { id: addGatewaySuffix(start.callerId, link.name), name: start.callerName },
         asked: { id: start.agent, name: getAgent(start.agent)?.name ?? start.agent },
         message: start.message, ...(start.files?.length && { files: start.files.map(({ name, size }) => ({ name, size })) }),
-        runId: start.runId, ...(start.viaRunId && { viaRunId: start.viaRunId }),
+        runId: start.runId, ...(start.viaRunId && { viaRunId: start.viaRunId }), ...(parentRunId && { parentRunId }),
         requestedAt, endsAt: requestedAt + timeoutMs, connected: this.options.connected(peer.key),
       },
       page: undefined, signal: request.waiting.abort.signal, timeoutMs,

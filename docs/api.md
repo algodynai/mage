@@ -741,7 +741,7 @@ All these routes return 404 when Durable mode (Natural conversations) is off.
 | Request | Result |
 | --- | --- |
 | `GET /api/agents/:id/agent-runs` | `{ items: AgentRun[] }`, newest first. It includes the runs where the agent asks or is asked. |
-| `GET /api/agents/:id/agent-runs/:runId` | `AgentRunDetail`. An unknown run, a hidden run, or a run of other agents returns 404. |
+| `GET /api/agents/:id/agent-runs/:runId` | `AgentRunDetail`. An unknown run, a hidden run, or a run of other agents returns 404. With `?tree=visible` (used by the conversation page), the caller, path, children, waits and `ask_agent` steps name no hidden agent. |
 | `POST /api/agents/:id/agent-runs/:runId/stop` | `{ status: "stopped" \| "already_finished" }`. It stops the run and all runs below it. It returns the same 404 as the detail route. |
 | `POST /api/schedules/:agentId/:id/stop` | `{ status: "stopped" \| "already_finished" }`. It has the access rule of "Run now". It returns 409 while the check script runs. |
 
@@ -871,12 +871,24 @@ A local relay changes the runs and `working` of a linked agent's chat: an agent 
 this computer has its local `id` and `avatar`, and no `gateway`. In
 `askable-agents`, its `id` and `gateway` stay and only its `avatar` is local.
 
+### One conversation
+
+| Request | Result |
+| --- | --- |
+| `GET /api/agent-conversations/:id` | `AgentConversationDetail`: one conversation, with the row of the first agent (`first`) and its visible `runs`. Each row can have a `replyPreview` (plain text, at most 300 characters). |
+| `GET /api/agent-conversations/:id/first` | `AgentRunDetail` of the first agent. The steps and the reply come from the chat, or the job or webhook run, where the conversation started. |
+| `POST /api/agent-conversations/:id/stop` | `StopAgentConversationResponse`. It stops all runs and the turn of the first agent. For a conversation of a job or webhook it also ends that background run. No report wakes an agent. 409 for a conversation that started on a linked gateway. |
+| `GET /api/agent-conversations/:id/runs/:runId` | `AgentRunDetail` of one visible run, without the names of hidden agents. The page uses it for a run of a linked gateway. |
+| `POST /api/agent-conversations/:id/runs/:runId/stop` | Stops that run and the runs below it. |
+
+The three routes for one conversation give the same 404 body when Natural conversations is off, the ID is unknown, the conversation belongs to another user, or the viewer can see no run of it. `endedAt` of the page is absent while the page is live. `GET /api/agents/:id/agent-runs?conversation=…` also returns `conversations`: `{ id, startedAt, endedAt?, agents, working, runs }[]`, where `agents` and `runs` count the first agent.
+
 ### Requests to ask a local agent
 
 A request of a linked agent reaches the page as a `device_approval_request` with
 `tool: "ask_agent"`, `toolCallId` (the run ID), empty `cwd` and `arguments`, and
 `ask`: `{ asking: { id, name }, asked: { id, name }, message, files?, runId,
-viaRunId?, requestedAt, endsAt, connected }`. `files` is `{ name, size }[]`. The same `approvalId` sent again updates the
+viaRunId?, parentRunId?, requestedAt, endsAt, connected }`. `files` is `{ name, size }[]`. The same `approvalId` sent again updates the
 card. The page answers with `device_approval_answer`.
 
 `GET|PUT /api/relay/device-settings?agentId=<id@gateway>&chat=<chat>` also has

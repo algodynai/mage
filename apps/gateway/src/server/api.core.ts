@@ -64,7 +64,7 @@ import {
   getFullSessionHistory,
 } from "../agents/index.js";
 import type { FullHistoryMessage, SimpleHistoryMessage, HistoryViewMode } from "@mage/shared";
-import type { AgentConfig, AgentConversation, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun, AgentRunDetail, GatewayConfig } from "@mage/shared";
+import type { AgentConfig, AgentConversation, AgentConversationDetail, AgentConversationRow, StopAgentConversationResponse, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun, AgentRunDetail, GatewayConfig, RoomRunTrace } from "@mage/shared";
 import { stoppedByName } from "../durable/agent-runs.js";
 import { accountName } from "../durable/host.js";
 import { localUserName } from "../local-user/profile.js";
@@ -1842,6 +1842,11 @@ function toVisibleAgentRun(service: AgentRunsService, run: AgentRunRecord, conve
   visibleRunIds: Set<string>, userName?: string): AgentRun {
   const { waitingFor, ...item } = toAgentRun(service, run, conversation, userName);
   const shown = waitingFor?.filter((wait) => visibleRunIds.has(wait.runId));
+  // An agent that stopped a run is named only while the viewer sees it, as the first agent or in a visible run.
+  const by = run.stoppedByLabel === undefined && run.stoppedBy !== "user" && !run.stoppedBy?.startsWith("user:") ? run.stoppedBy : undefined;
+  if (by !== undefined && by !== conversation.originAgentId && ![...visibleRunIds].some((id) => service.runById(id)?.askedAgentId === by)) {
+    delete item.stoppedBy;
+  }
   return {
     ...item,
     waits: item.waits.map((wait) => ({ ...wait, runIds: wait.runIds.filter((id) => visibleRunIds.has(id)) })),
@@ -1942,6 +1947,115 @@ api.get("/agent-conversations/runs", async (c) => {
   return c.json(body);
 });
 
+/**
+ * A run of the visible tree. When the agent that asked for it is hidden, the run names the nearest visible run
+ * above it as its caller, and the first agent when there is none.
+ */
+function toTreeAgentRun(service: AgentRunsService, run: AgentRunRecord, runs: AgentRunRecord[], conversation: AgentConversationRecord,
+  first: AgentRef, userName?: string): AgentRun {
+  const item = toVisibleAgentRun(service, run, conversation, new Set(runs.map(({ id }) => id)), userName);
+  if (service.runById(run.id)!.parentRunId === run.parentRunId) return item;
+  const parent = runs.find(({ id }) => id === run.parentRunId);
+  const rest: AgentRun = { ...item };
+  delete rest.callerAvatar;
+  const avatar = parent ? (parent.askedPeer ? parent.askedAvatar : resolveAvatarForApi(getAgent(parent.askedAgentId))) : first.avatar;
+  return {
+    ...rest,
+    callerAgentId: parent ? askedAgentWireId(parent) : first.agentId,
+    callerName: parent ? askedAgentName(parent) : first.name,
+    ...(avatar ? { callerAvatar: avatar } : {}),
+  };
+}
+
+/** Plain text, one paragraph, at most 300 characters. */
+function replyPreview(reply: string | undefined) {
+  const text = reply?.replace(/^\s*(```.*|#{1,6}|>|[-*+](?=\s))\s*/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|`)/g, "").replace(/\s+/g, " ").trim();
+  if (!text) return {};
+  const characters = Array.from(text);
+  return { replyPreview: characters.length > 300 ? `${characters.slice(0, 299).join("")}…` : text };
+}
+
+/** The page of the conversation of the URL. Each reason for "not available" gives the same answer. */
+async function agentConversationPage(c: Context) {
+  const viewer = await agentConversationsViewer(c);
+  const view = viewer && await viewer.service.conversationView(viewer.owner, c.req.param("id")!);
+  if (!viewer || !view) return;
+  const { service, owner } = viewer;
+  const userName = await agentRunUserName(owner);
+  const facts = toAgentConversation(service, view, userName);
+  const { conversation, endedAt } = view;
+  const role = conversation.originGateway ? undefined : getAgent(conversation.originAgentId)?.role;
+  const waitingFor = view.first.waitingFor.map((run) => ({ runId: run.id, agentId: askedAgentWireId(run), name: askedAgentName(run) }));
+  const first: AgentConversationRow = {
+    id: "first", conversationId: conversation.id, parentRunId: null,
+    agentId: facts.origin.agentId, name: facts.origin.name,
+    ...(role ? { role } : {}),
+    ...(facts.origin.avatar ? { avatar: facts.origin.avatar } : {}),
+    callerAgentId: "user", callerName: userName ?? "You", toolCallId: "",
+    origin: { kind: "chat", agentId: facts.origin.agentId, conversation: conversation.originConversation,
+      request: conversation.request, title: conversation.title, source: facts.origin.source },
+    task: conversation.request,
+    status: view.first.status,
+    ...(waitingFor.length ? { waitingFor } : {}),
+    waits: [],
+    startedAt: conversation.startedAt,
+    ...(view.first.endedAt === undefined ? {} : { endedAt: view.first.endedAt }),
+    hop: 0,
+    ...replyPreview(view.first.reply),
+  };
+  const detail: AgentConversationDetail = {
+    ...facts,
+    ...(endedAt === undefined ? {} : { endedAt }),
+    origin: {
+      ...facts.origin, conversation: conversation.originConversation,
+      ...(conversation.surface && !conversation.originGateway ? { surface: conversation.surface } : {}),
+      ...(conversation.originGateway ? { gateway: conversation.originGateway } : {}),
+    },
+    ...(userName ? { user: { name: userName } } : {}),
+    first,
+    runs: view.runs.map((run) => ({
+      ...toTreeAgentRun(service, run, view.runs, conversation, facts.origin, userName), ...replyPreview(run.reply),
+    })),
+  };
+  return { ...viewer, view, detail, userName };
+}
+
+// GET /api/agent-conversations/:id - one conversation for its own page
+api.get("/agent-conversations/:id", async (c) => {
+  const page = await agentConversationPage(c);
+  return page ? c.json(page.detail) : c.json({ error: "Not found" }, 404);
+});
+
+// GET /api/agent-conversations/:id/first - the part of the first agent, as a run detail
+api.get("/agent-conversations/:id/first", async (c) => {
+  const page = await agentConversationPage(c);
+  if (!page) return c.json({ error: "Not found" }, 404);
+  const { view, detail } = page;
+  const { first } = detail;
+  const body: AgentRunDetail = {
+    ...first,
+    ...(view.first.reply === undefined ? {} : { reply: view.first.reply }),
+    steps: { items: view.first.steps, live: null },
+    ...(detail.user ? { user: detail.user } : {}),
+    path: [{ agentId: first.agentId, name: first.name, ...(first.avatar ? { avatar: first.avatar } : {}) }],
+    children: detail.runs.filter((run) => run.parentRunId === null && run.callerAgentId === first.agentId),
+  };
+  return c.json(body);
+});
+
+// POST /api/agent-conversations/:id/stop - stop all of one conversation
+api.post("/agent-conversations/:id/stop", async (c) => {
+  const page = await agentConversationPage(c);
+  if (!page) return c.json({ error: "Not found" }, 404);
+  const { service, view, detail, userName } = page;
+  if (view.conversation.originGateway) return c.json({ error: `Stop this conversation on ${view.conversation.originGateway}` }, 409);
+  const live = detail.endedAt === undefined;
+  if (live) await service.stopConversation(view.conversation.id, userName ? `user:${userName}` : "user");
+  const body: StopAgentConversationResponse = { status: live ? "stopped" : "already_finished" };
+  return c.json(body);
+});
+
 /** Agent runs exist only for a viewer in Durable mode. */
 async function agentRunsRequest(c: Context) {
   const durableWeb = (c.env as { durableWeb?: DurableWeb } | undefined)?.durableWeb;
@@ -1976,7 +2090,7 @@ api.get("/agents/:id/agent-runs", async (c) => {
   return c.json({
     items: runs.map((run) => toVisibleAgentRun(service, run, conversations.get(run.conversationId)!,
       visibleRunIds.get(run.conversationId)!, userName)),
-    ...(working ? { working } : {}),
+    ...(working ? { working, conversations: await service.conversationFacts(owner, runs) } : {}),
   });
 });
 
@@ -2014,11 +2128,10 @@ api.get("/agents/:id/askable-agents", async (c) => {
   return c.json({ agents, instructions, hopLimit });
 });
 
-// GET /api/agents/:id/agent-runs/:runId - one agent run with its steps
-api.get("/agents/:id/agent-runs/:runId", async (c) => {
-  const request = await agentRunRequest(c);
-  if ("error" in request) return c.json({ error: request.error }, 404);
-  const { durableWeb, owner, run, conversation } = request;
+/** `visibleOnly` names no hidden agent above or below the run. */
+async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
+  durableWeb: DurableWeb; owner: string; run: AgentRunRecord; conversation: AgentConversationRecord;
+}, visibleOnly: boolean): Promise<AgentRunDetail> {
   // A run of a linked gateway must never read the session of a local agent with the same ID.
   const asked = run.askedPeer ? undefined : getAgent(run.askedAgentId);
   let host: DurableHost | undefined;
@@ -2029,32 +2142,77 @@ api.get("/agents/:id/agent-runs/:runId", async (c) => {
       // The run stays readable without its steps.
     }
   }
-  const steps = host
+  const steps: Pick<RoomRunTrace, "items" | "live"> = host
     ? await host.agentRunTrace(run.sessionKey, run.firstEntry, durableWeb.agentRuns.lastEntryOf(run), run.requestId)
     : { items: [], live: null };
   const service = durableWeb.agentRuns;
   const userName = await agentRunUserName(owner);
+  // The conversation page asks for the visible tree: it names no hidden agent above or below the run.
+  const tree = visibleOnly ? await service.visibleTree(owner, conversation.id) : undefined;
+  const shown = tree?.runs.find(({ id }) => id === run.id);
   const visibleRunIds = await service.visibleRunIds(owner, run.conversationId);
-  const runPath = service.pathOf(run);
-  const shownPath = runPath.filter((step) => visibleRunIds.has(step.id));
-  const children = await service.childrenOf(owner, run);
+  const runPath = shown ? [shown] : service.pathOf(run);
+  for (let above = shown?.parentRunId; tree && above; above = runPath[0].parentRunId) {
+    runPath.unshift(tree.runs.find(({ id }) => id === above)!);
+  }
+  const shownPath = tree ? runPath : runPath.filter((step) => visibleRunIds.has(step.id));
+  const origin = toAgentConversation(service, { conversation, runs: [] }, userName).origin;
+  const item = (entry: AgentRunRecord) => tree
+    ? toTreeAgentRun(service, entry, tree.runs, conversation, origin, userName)
+    : toVisibleAgentRun(service, entry, conversation, visibleRunIds, userName);
+  const children = tree ? tree.runs.filter((child) => child.parentRunId === run.id) : await service.childrenOf(owner, run);
   const body: AgentRunDetail = {
-    ...toVisibleAgentRun(service, run, conversation, visibleRunIds, userName),
+    ...item(shown ?? run),
     ...(run.reply === undefined ? {} : { reply: run.reply }),
-    steps,
+    steps: tree ? tree.steps(steps, run.id) : steps,
     ...runDetailFiles(service.filesOf(run)),
     // A lower limit can leave a run with a higher hop. The detail never says "Hop 4 of 2".
     hopLimit: Math.max(hopLimitOf(conversation), run.hop),
     ...(userName ? { user: { name: userName } } : {}),
     path: [
-      { agentId: callerAgentWireId(runPath[0]), name: callerAgentName(runPath[0]),
+      tree ? { agentId: origin.agentId, name: origin.name, avatar: origin.avatar } : {
+        agentId: callerAgentWireId(runPath[0]), name: callerAgentName(runPath[0]),
         avatar: runPath[0].callerPeer ? undefined : resolveAvatarForApi(getAgent(runPath[0].callerAgentId)) },
       ...shownPath.map((step) => ({ agentId: askedAgentWireId(step), name: askedAgentName(step),
         avatar: step.askedPeer ? step.askedAvatar : resolveAvatarForApi(getAgent(step.askedAgentId)) })),
     ].map(({ avatar, ...step }) => ({ ...step, ...(avatar ? { avatar } : {}) })),
-    children: children.map((child) => toVisibleAgentRun(service, child, conversation, visibleRunIds, userName)),
+    children: children.map(item),
   };
-  return c.json(body);
+  return body;
+}
+
+// GET /api/agents/:id/agent-runs/:runId - one agent run with its steps
+api.get("/agents/:id/agent-runs/:runId", async (c) => {
+  const request = await agentRunRequest(c);
+  if ("error" in request) return c.json({ error: request.error }, 404);
+  // The conversation page asks for the visible tree.
+  return c.json(await agentRunDetailBody(request, c.req.query("tree") === "visible"));
+});
+
+/**
+ * A visible run of the conversation of the URL. A run on a linked gateway has no local agent for an agent route
+ * when its caller is hidden: a route of the asked agent would go to that gateway.
+ */
+async function agentConversationRunRequest(c: Context) {
+  const page = await agentConversationPage(c);
+  const runId = c.req.param("runId")!;
+  if (!page || !page.view.runs.some((run) => run.id === runId)) return;
+  const detail = await page.service.detailVisible(page.owner, runId);
+  return detail && { ...page, ...detail, durableWeb: (c.env as { durableWeb: DurableWeb }).durableWeb };
+}
+
+api.get("/agent-conversations/:id/runs/:runId", async (c) => {
+  const request = await agentConversationRunRequest(c);
+  return request ? c.json(await agentRunDetailBody(request, true)) : c.json({ error: "Not found" }, 404);
+});
+
+api.post("/agent-conversations/:id/runs/:runId/stop", async (c) => {
+  const request = await agentConversationRunRequest(c);
+  if (!request) return c.json({ error: "Not found" }, 404);
+  const { service, run, userName } = request;
+  const live = run.status === "working" || run.status === "waiting";
+  await service.stopRunTree(run.id, userName ? `user:${userName}` : "user");
+  return c.json({ status: live ? "stopped" : "already_finished" });
 });
 
 // POST /api/agents/:id/agent-runs/:runId/stop - stop a run and all runs below it

@@ -45,6 +45,8 @@ class FakeHost implements AgentRunTargetHost {
   agentSessionOutcome: AgentRunTargetHost["agentSessionOutcome"] = async () => this.outcome;
   watchAgentSession() { return new Promise<AgentChildOutcome>(() => {}); }
   async agentRunTrace() { return { items: [], live: null }; }
+  async chatTurns() { return []; }
+  async stopChatTurn() {}
   agentTurnLive: AgentRunTargetHost["agentTurnLive"] = async () => true;
   deliverAgentReport: AgentRunTargetHost["deliverAgentReport"] = async () => ({ state: "busy" });
 }
@@ -482,4 +484,128 @@ it("moves a run under its nearest visible parent, and drops waits on hidden runs
 
   const [entry] = (await service.conversationPage("local", { limit: 30 })).running;
   expect(entry!.runs.map((run) => [run.task, run.parentRunId])).toEqual([["Which seed?", null]]);
+});
+
+describe("Stop conversation and the page of a conversation", () => {
+  const latch = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  const conversationOfRun = (runId: string) => service.runById(runId)!.conversationId;
+
+  async function copies(directory: string): Promise<string[]> {
+    const entries = await fs.readdir(directory, { withFileTypes: true, recursive: true });
+    const files = entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+    const found = await Promise.all(files.map(async (file) => (await fs.readFile(file, "utf8")) === "Seed list" ? file : undefined));
+    return found.flatMap((file) => file && !file.includes(`${path.sep}workspace${path.sep}`) ? [file] : []);
+  }
+
+  async function fileAccess() {
+    const workspace = path.join(home, "workspace");
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.writeFile(path.join(workspace, "seeds.txt"), "Seed list");
+    return { workspace, conversationFiles: workspace, sandboxRequired: false };
+  }
+
+  it("shows no call of the first agent that names a run of a hidden agent", async () => {
+    hosts.pom!.answer = "Loam.";
+    hosts.zed!.answer = "Sand.";
+    const shown = await ask({ action: "start", agent: "pom", message: "Which soil?" }, { toolCallId: "start-pom" });
+    const hidden = await ask({ action: "start", agent: "zed", message: "Which sand?" }, { toolCallId: "start-zed" });
+    const call = async (id: string, args: unknown) => ({ id, name: "ask_agent", arguments: args, status: "done" as const, isError: false,
+      result: { text: JSON.stringify(await ask(args)) } });
+    const toolCalls = [await call("list", { action: "list" }), await call("status-zed", { action: "status", runId: hidden.runId }),
+      await call("status-pom", { action: "status", runId: shown.runId })];
+    const host: AgentRunTargetHost = hosts.pilot!;
+    host.chatTurns = async () => [{ state: "done", items: [{ id: "1", role: "assistant", text: "", timestamp: 1,
+      reasoning: [], toolCalls, toolCallCount: 3, parts: toolCalls.map((item) => ({ type: "tool" as const, call: item })) }] }];
+    access.removed.add("zed");
+
+    const view = await service.conversationView("local", conversationOfRun(shown.runId));
+
+    const steps = JSON.stringify(view!.first.steps);
+    expect(steps).toContain(shown.runId);
+    expect(steps).toContain("status-pom");
+    expect(steps).not.toContain(hidden.runId);
+    expect(steps).not.toContain("zed");
+    expect(steps).not.toContain("Which sand?");
+    expect(steps).not.toContain("Sand.");
+  });
+
+  it("stops a session before another chat can resume it", async () => {
+    const run = await start("pom", { waitLimitMs: 30 });
+    const turn = latch();
+    const events: string[] = [];
+    hosts.pilot!.stopChatTurn = () => turn.promise;
+    hosts.pom!.onMessage = () => events.push("message");
+    hosts.pom!.stopAgentSession = async () => { events.push("stop"); };
+
+    const stopping = service.stopConversation(conversationOfRun(run.runId), "user");
+    const resumed = ask({ action: "resume", runId: run.runId, message: "And water?" },
+      { caller: { ...chat, turnKey: "turn-2" }, toolCallId: "call-2", waitLimitMs: 30 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    turn.resolve();
+    await stopping;
+    await resumed;
+
+    expect(events).toEqual(["stop", "message"]);
+  });
+
+  it("refuses a start of the first agent and of a nested agent while the stop is in progress", async () => {
+    const run = await start("pom", { waitLimitMs: 30 });
+    const turn = latch();
+    hosts.pilot!.stopChatTurn = () => turn.promise;
+
+    const stopping = service.stopConversation(conversationOfRun(run.runId), "user");
+    const fromFirst = await start("zed", { waitLimitMs: 30 });
+    const fromNested = await start("zed", { callerAgentId: "pom", waitLimitMs: 30,
+      caller: { kind: "agent-run", sessionKey: hosts.pom!.messages[0]!.sessionKey } });
+    turn.resolve();
+    await stopping;
+
+    expect(fromFirst).toEqual({ isError: true, error: "This conversation was stopped." });
+    expect(fromNested).toEqual({ isError: true, error: "Run not found." });
+    expect(hosts.zed!.messages).toEqual([]);
+    expect((await service.conversationView("local", conversationOfRun(run.runId)))!.runs).toHaveLength(1);
+  });
+
+  it("keeps no file copy of a call that a stopped conversation refuses", async () => {
+    vi.stubEnv("MAGE_HOME", home);
+    try {
+      hosts.pom!.answer = "Loam.";
+      const run = await start("pom");
+      const conversationId = conversationOfRun(run.runId);
+      await service.stopConversation(conversationId, "user");
+
+      const late = await ask({ action: "start", agent: "pom", message: "Read it.", files: ["seeds.txt"] },
+        { caller: { ...chat, turnKey: "turn-2", conversationId }, fileAccess: await fileAccess() });
+
+      expect(late).toEqual({ isError: true, error: "This conversation was stopped." });
+      expect(await copies(home)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("removes the file copies of a request that Stop ends before the OK", async () => {
+    vi.stubEnv("MAGE_HOME", home);
+    try {
+      const lode = { id: "lode@studio", rawId: "lode", name: "Lode", peer: "studio-peer", gateway: "studio", needsApproval: true, files: true };
+      const links: Record<string, unknown> = { gatewayOf: () => ({ gateway: "studio", connected: true }), list: async () => [lode],
+        connected: () => true, fits: () => true, start: async () => ({ state: "waiting" }), sync: async () => {}, offlineSince: () => undefined };
+      service.links = new Proxy(links, { get: (target, key: string) => target[key] ?? (() => undefined) }) as unknown as NonNullable<AgentRunsService["links"]>;
+      const request = await ask({ action: "start", agent: "lode@studio", message: "Read it.", files: ["seeds.txt"] },
+        { fileAccess: await fileAccess(), waitLimitMs: 30 });
+      expect(await copies(home)).toHaveLength(1);
+      // The other computer said no, and nobody has read that answer yet.
+      service.denyRequest(request.runId, "Not allowed.");
+
+      await service.stopConversation(conversationOfRun(request.runId), "user");
+
+      await vi.waitFor(async () => expect(await copies(home)).toEqual([]));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

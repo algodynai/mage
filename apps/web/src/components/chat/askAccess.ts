@@ -14,6 +14,7 @@ export function createAskAccess(options: {
   refreshKey: () => number;
 }) {
   const [links, setLinks] = createSignal<DeviceLink[]>([]);
+  const [loaded, setLoaded] = createSignal(false);
   const [switches, setSwitches] = createSignal<ReadonlyMap<string, AskSwitch>>(new Map());
   let generation = 0;
   let linksRequest = 0;
@@ -43,9 +44,9 @@ export function createAskAccess(options: {
     const id = ++linksRequest;
     void fetchDeviceLinks().then((next) => {
       if (id !== linksRequest) return;
-      setLinks(next);
+      batch(() => { setLinks(next); setLoaded(true); });
       for (const link of next) readSwitch(link.name);
-    }, () => undefined);
+    }, () => setLoaded(true));
   };
 
   createEffect(on([options.agentId, options.enabled, options.chat, options.draft], () => {
@@ -82,6 +83,7 @@ export function createAskAccess(options: {
 
   return {
     links: () => options.enabled() ? links() : [],
+    loaded,
     switchOf: (gateway: string): AskSwitch => switches().get(gateway) ?? {},
     read, readSwitch, set,
   };

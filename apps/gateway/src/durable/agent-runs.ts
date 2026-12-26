@@ -98,7 +98,38 @@ export type AgentConversationRecord = {
   source?: string;
   /** 1 on a linked gateway, when a job or a webhook started the conversation on its own gateway. */
   background?: number;
+  /** Where the request message came from. */
+  surface?: "web" | "slack" | "mattermost" | "discord";
+  /** Request ID of the admission that started the turn of the request. */
+  turnRequest?: string;
+  /** Set by Stop conversation. A stopped conversation takes no new run. */
+  stoppedAt?: number;
+  stoppedBy?: string;
 };
+
+/** One turn of the first agent in the chat where the conversation started. */
+export type ChatTurn = {
+  state: "live" | "done" | "failed" | "stopped";
+  reply?: string;
+  endedAt?: number;
+  items: RoomRunTrace["items"];
+};
+
+/** The part of the first agent in a conversation. The gateway stores no run for it. */
+export type FirstAgentPart = {
+  status: AgentRunStatus;
+  reply?: string;
+  endedAt?: number;
+  steps: RoomRunTrace["items"];
+  /** Its own live runs that the viewer can see. */
+  waitingFor: AgentRunRecord[];
+  /** False: the chat cannot be read, so there are no steps and no reply. */
+  readable: boolean;
+};
+
+export type AgentConversationView = ConversationEntry & { first: FirstAgentPart };
+
+export type AgentConversationFacts = { id: string; startedAt: number; endedAt?: number; agents: number; working: number; runs: number };
 
 export type ConversationPageQuery = {
   /** An agent ID as the API gives it, asking or asked. */
@@ -222,6 +253,10 @@ export interface AgentRunTargetHost {
   /** `requestId` finds the first entry when `firstEntry` is absent. */
   agentRunTrace(sessionKey: string, firstEntry?: number, throughEntry?: number, requestId?: string):
     Promise<{ items: RoomRunTrace["items"]; live: RoomRunTrace["live"] }>;
+  /** The turns of these admissions, in their order. Undefined: the owner cannot read the chat. */
+  chatTurns(ref: string, owner: string, requestIds: string[]): Promise<ChatTurn[] | undefined>;
+  /** Stops the live turn of the chat, when one of these admissions started it. */
+  stopChatTurn(ref: string, owner: string, requestIds: string[]): Promise<void>;
 }
 
 export function askAgentWaitMs(): number {
@@ -291,7 +326,8 @@ const CONVERSATION_COLUMNS: Record<keyof AgentConversationRecord, string> = {
   id: "id", actingUser: "acting_user", firstAgentId: "first_agent", originAgentId: "origin_agent",
   originGateway: "origin_gateway", originConversation: "origin_conversation", request: "request",
   startedAt: "started_at", turnKey: "turn_key", requestId: "request_id", hopLimit: "hop_limit",
-  title: "title", threadTitle: "thread_title", source: "source", background: "background",
+  title: "title", threadTitle: "thread_title", source: "source", background: "background", surface: "surface", turnRequest: "turn_request",
+  stoppedAt: "stopped_at", stoppedBy: "stopped_by",
 };
 const GROUP_COLUMNS: Record<keyof AgentRunGroup, string> = {
   turnKey: "turn_key", conversationId: "conversation_id", callerAgentId: "caller_agent", parentRunId: "parent_run_id",
@@ -328,6 +364,45 @@ const CONVERSATION_SELECT = `SELECT ${select(CONVERSATION_COLUMNS, "conversation
 function record<T>(row: unknown): T {
   return Object.fromEntries(Object.entries(row as Record<string, unknown>)
     .filter(([key, value]) => value !== null || key === "parentRunId")) as T;
+}
+
+/**
+ * `ask_agent` calls name agents, tasks and replies. A call stays only when its run is visible,
+ * and a `list` result keeps only the visible runs.
+ */
+/** The part of a settled or live step that can name an agent. */
+type StepItem = Pick<ChatTurn["items"][number], "toolCalls" | "parts">;
+
+function visibleAskCalls<T extends StepItem>(items: T[], startedRuns: Map<string, string>,
+  visibleRun: (runId: string) => boolean): T[] {
+  const parsed = (text: string | undefined) => {
+    try {
+      return JSON.parse(text ?? "") as { runId?: string; items?: { runId: string }[] } | null;
+    } catch {
+      return null;
+    }
+  };
+  const shown = <C extends ChatTurn["items"][number]["toolCalls"][number]>(call: C): C | undefined => {
+    if (!call.name.endsWith("ask_agent")) return call;
+    const args = call.arguments as { action?: string; runId?: string } | undefined;
+    const result = parsed(call.result?.text);
+    if (args?.action === "list") {
+      if (!call.result) return call;
+      // A result that cannot be read can name anybody, so it goes away.
+      return { ...call, result: result?.items && { ...call.result, text: JSON.stringify({ items: result.items.filter((run) => visibleRun(run.runId)) }) } };
+    }
+    const runId = startedRuns.get(call.id) ?? result?.runId ?? args?.runId;
+    return runId !== undefined && visibleRun(runId) ? call : undefined;
+  };
+  return items.map((item) => {
+    const toolCalls = item.toolCalls.flatMap((call) => shown(call) ?? []);
+    const parts = item.parts?.flatMap((part): NonNullable<typeof item.parts> => {
+      if (part.type !== "tool") return [part];
+      const call = shown(part.call);
+      return call ? [{ ...part, call }] : [];
+    });
+    return { ...item, toolCalls, toolCallCount: toolCalls.length, ...(parts && { parts }) };
+  });
 }
 
 export class AgentRunStore {
@@ -388,6 +463,8 @@ export class AgentRunStore {
     this.addColumn("conversations", "source", "TEXT");
     this.addColumn("conversations", "background", "INTEGER");
     this.addColumn("report_groups", "report_request", "TEXT");
+    for (const column of ["surface", "turn_request", "stopped_by"]) this.addColumn("conversations", column, "TEXT");
+    this.addColumn("conversations", "stopped_at", "INTEGER");
     this.db.function("fold", { deterministic: true }, (text) => typeof text === "string" ? fold(text) : null);
     this.db.function("title_of", { deterministic: true }, (text) => typeof text === "string" ? conversationTitle(text) : null);
     this.backfillTitles();
@@ -452,6 +529,14 @@ export class AgentRunStore {
   private groups(where: string, ...args: unknown[]): AgentRunGroup[] {
     return this.db.prepare(`SELECT ${select(GROUP_COLUMNS, "report_groups")} FROM report_groups ${where}`)
       .all(...args).map((row) => record<AgentRunGroup>(row));
+  }
+
+  /** The groups of one conversation. A group without `parentRunId` belongs to the first agent. */
+  conversationGroups(conversationId: string) { return this.groups("WHERE conversation_id = ? ORDER BY rowid", conversationId); }
+
+  markStopped(conversationId: string, stoppedAt: number, stoppedBy: string): void {
+    this.db.prepare("UPDATE conversations SET stopped_at = ?, stopped_by = ? WHERE id = ? AND stopped_at IS NULL")
+      .run(stoppedAt, stoppedBy, conversationId);
   }
 
   group(turnKey: string) { return this.groups("WHERE turn_key = ?", turnKey)[0]; }
@@ -712,7 +797,8 @@ export type AskToolInput = {
   args: unknown;
   caller:
     /** `conversationId` is set in a wake-up turn: its calls stay in the conversation of the request. */
-    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string; deviceTurnToken?: string; threadTitle?: string }
+    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string; deviceTurnToken?: string; threadTitle?: string;
+      surface?: AgentConversationRecord["surface"]; turnRequest?: string }
     | { kind: "agent-run"; sessionKey: string; turnKey?: string }
     /** A turn of a job or webhook run. `source.run` is its key. */
     | { kind: "background"; source: AgentConversationSource; turnKey: string; requestText: string };
@@ -1054,6 +1140,7 @@ export class AgentRunsService {
       : caller.kind === "background" ? this.store.conversationOfBackground(owner, callerAgentId, caller.source.run)
       : (caller.conversationId === undefined ? undefined : this.store.getConversation(caller.conversationId)) ??
         this.store.conversationByTurnKey(caller.turnKey);
+    if (known?.stoppedAt !== undefined) return refuse(failure("This conversation was stopped."));
     const source = caller.kind === "background" ? caller.source : known && sourceOf(known);
     const rootAgentId = caller.kind === "background" ? callerAgentId : known?.originAgentId;
     // A stop of the job or webhook run can come during the awaits above.
@@ -1184,6 +1271,7 @@ export class AgentRunsService {
       originConversation: caller.sessionRef === "durable-main" ? "main" : caller.sessionRef,
       title: caller.threadTitle ?? conversationTitle(requestWords(caller.requestText)), threadTitle: caller.threadTitle,
       request: caller.requestText, requestId: caller.requestId, startedAt: this.now(), turnKey: caller.turnKey,
+      surface: caller.surface, turnRequest: caller.turnRequest,
     });
     if (caller.deviceTurnToken) this.links?.chat(owner, conversation.id, caller.deviceTurnToken);
     return conversation;
@@ -1479,6 +1567,8 @@ export class AgentRunsService {
     for (const remote of below) {
       let run = this.store.getRun(remote.id);
       if (!run) {
+        // Stop ends the conversation: a late snapshot adds no run.
+        if (this.store.getConversation(top.conversationId)?.stoppedAt !== undefined) continue;
         this.store.insertRun({
           id: remote.id, conversationId: top.conversationId, parentRunId: remote.parentRunId, resumes: remote.resumes,
           callerAgentId: remote.callerAgentId, callerPeer: peer, callerGateway: top.askedGateway, callerName: remote.callerName,
@@ -1819,19 +1909,25 @@ export class AgentRunsService {
     return result;
   }
 
-  private stopSession({ id, askedAgentId, askedPeer, sessionKey }: AgentRunRecord): Promise<void> {
-    if (askedPeer) return this.links?.sync(id).catch(() => {}) ?? Promise.resolve();
-    return this.inSession(sessionKey, async () => (await this.opts.hostFor(askedAgentId)).stopAgentSession(sessionKey))
-      .catch(() => {});
+  private stopSession({ id, askedAgentId, askedPeer, sessionKey }: AgentRunRecord, after = Promise.resolve()): Promise<void> {
+    if (askedPeer) return after.then(() => this.links?.sync(id)).catch(() => {});
+    return this.inSession(sessionKey, async () => {
+      await after;
+      await (await this.opts.hostFor(askedAgentId)).stopAgentSession(sessionKey);
+    }).catch(() => {});
   }
 
   async stopRunTree(runId: string, by: string | { label: string }): Promise<void> {
     const run = this.store.getRun(runId);
     if (!run) return;
-    // A run that only failed because of the offline limit can still work on its gateway.
     // The run goes first: a linked gateway that stops a child first lets the run above it go on with the child's result.
-    const targets = [run, ...this.store.descendantsOf(runId).reverse()]
-      .filter((target) => isLive(target) || (target.status === "failed" && target.openRemote));
+    await this.stopRuns([run, ...this.store.descendantsOf(runId).reverse()], by);
+  }
+
+  /** `beforeWake` runs after the stop is stored and before any caller that waits for these runs goes on. */
+  private async stopRuns(runs: AgentRunRecord[], by: string | { label: string }, beforeWake?: () => Promise<void>): Promise<void> {
+    // A run that only failed because of the offline limit can still work on its gateway.
+    const targets = runs.filter((target) => isLive(target) || (target.status === "failed" && target.openRemote));
     // Mark all runs before a waiter wakes, so that no run of the tree can settle or start another.
     for (const target of targets) {
       const label = typeof by === "string" ? by : by.label;
@@ -1840,13 +1936,156 @@ export class AgentRunsService {
         // The linked gateway gets the name to show, not the stored form.
         ...(target.askedPeer && { stopPending: typeof by === "string" ? stoppedByName(by) : label }) });
     }
-    for (const target of targets) this.finished(target.id);
-    // All stops register before the first await, so a resume waits for them.
+    // All stops register before the first await, so a resume waits for them. They run once `beforeWake` ends.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
     // A stop of a linked gateway can wait for the link, so the caller does not wait for it.
-    await Promise.all(targets.map((target) => {
-      const stopped = this.stopSession(target);
+    const stops = targets.map((target) => {
+      const stopped = this.stopSession(target, gate);
       return target.askedPeer ? undefined : stopped;
-    }));
+    });
+    try {
+      await beforeWake?.();
+      for (const target of targets) this.finished(target.id);
+    } finally {
+      release();
+    }
+    await Promise.all(stops);
+  }
+
+  /** The request IDs of the turns that count for the first agent: the request, then each report that woke it. */
+  private turnRequests(conversation: AgentConversationRecord): string[] {
+    const rootGroups = this.store.conversationGroups(conversation.id).filter((group) => !group.parentRunId);
+    const source = sourceOf(conversation);
+    // A job or webhook run admits its first input with its own key.
+    if (source) return [source.run, ...rootGroups.map((group) => "agent-report:" + group.turnKey)];
+    return [
+      // Old conversations have no request ID: the turn key names their first turn.
+      conversation.turnRequest ?? "turn:" + conversation.turnKey,
+      ...rootGroups.flatMap((group) => {
+        const id = "web:agent-report:" + group.turnKey;
+        // The report of a closed thread goes to Main with this suffix.
+        return conversation.originConversation === "main" ? [id] : [id, id + ":main"];
+      }),
+    ];
+  }
+
+  private async firstPart(conversation: AgentConversationRecord, runs: AgentRunRecord[], visible: Set<string>): Promise<FirstAgentPart> {
+    let turns: ChatTurn[] | undefined;
+    if (!conversation.originGateway && visible.has(conversation.originAgentId)) {
+      try {
+        const host = await this.opts.hostFor(conversation.originAgentId);
+        turns = await host.chatTurns(conversation.originConversation, conversation.actingUser, this.turnRequests(conversation));
+      } catch {
+        // The page stays readable without the chat.
+      }
+    }
+    const stored = new Map(this.store.runsInConversation(conversation.id).map((run) => [run.id, run]));
+    const waitingFor = runs.filter((run) => isLive(run) && stored.get(run.id)!.parentRunId === null);
+    // A report waits while its group is open and the first agent does not have each result.
+    const due = this.store.conversationGroups(conversation.id).some((group) => !group.parentRunId && !group.delivered &&
+      this.store.groupRuns(group.turnKey).some((run) => !run.collected));
+    const last = turns?.at(-1);
+    const writing = turns?.some((turn) => turn.state === "live") ?? false;
+    const status: AgentRunStatus = waitingFor.length ? "waiting" : writing ? "working" : due ? "waiting"
+      : conversation.stoppedAt !== undefined ? "stopped" : last && last.state !== "live" ? last.state : "done";
+    const settled = !writing && !due && !runs.some(isLive);
+    const ends = (turns ?? []).flatMap((turn) => turn.endedAt ?? []);
+    return {
+      status, waitingFor, readable: !!turns,
+      steps: this.visibleSteps(turns?.flatMap((turn) => turn.items) ?? [], conversation.id, null, visible),
+      ...(settled && last?.reply !== undefined && { reply: last.reply }),
+      ...(ends.length && status !== "working" && status !== "waiting" && { endedAt: Math.max(...ends) }),
+    };
+  }
+
+  /** The steps of one agent of a conversation without the calls that name a hidden run. */
+  private visibleSteps<T extends StepItem>(items: T[], conversationId: string, parentRunId: string | null, visible: Set<string>) {
+    const started = new Map(this.store.runsInConversation(conversationId)
+      .filter((run) => run.parentRunId === parentRunId).map((run) => [run.toolCallId, run.id]));
+    return visibleAskCalls(items, started, (runId) => {
+      const run = this.store.getRun(runId);
+      return !!run && (!!run.askedPeer || visible.has(run.askedAgentId));
+    });
+  }
+
+  /** The visible runs of a conversation, and the steps of one run without the calls that name a hidden run. */
+  async visibleTree(viewerOwner: string, conversationId: string) {
+    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    return {
+      runs: this.visibleRuns(conversationId, visible),
+      steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => ({
+        ...trace,
+        items: this.visibleSteps(trace.items, conversationId, runId, visible),
+        live: trace.live && this.visibleSteps([trace.live], conversationId, runId, visible)[0],
+      }),
+    };
+  }
+
+  /** One conversation for its own page. Undefined: the viewer may not see it. `endedAt` is absent while it is live. */
+  async conversationView(viewerOwner: string, id: string): Promise<AgentConversationView | undefined> {
+    const stored = this.store.getConversation(id);
+    if (!stored || !(await this.ownersOf(viewerOwner)).includes(stored.actingUser)) return;
+    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    if (!this.visibleRuns(id, visible).length) return;
+    // The runs are read after the chat, so that a run that started meanwhile is not missing.
+    let first = await this.firstPart(stored, this.visibleRuns(id, visible), visible);
+    const runs = this.visibleRuns(id, visible);
+    if (runs.some(isLive) && first.status !== "working" && first.status !== "waiting") first = await this.firstPart(stored, runs, visible);
+    const live = runs.some(isLive) || first.status === "working" || first.status === "waiting";
+    return {
+      conversation: this.titled(id, runs), runs, first,
+      ...(live ? {} : { endedAt: Math.max(first.endedAt ?? 0, ...runs.map((run) => run.endedAt ?? run.startedAt)) }),
+    };
+  }
+
+  /**
+   * Stops all of one conversation. The stop, the closed report groups and the stopped runs are stored before any wait,
+   * so nothing can start a run or deliver a report after it. The caller checked that the viewer can see it.
+   */
+  async stopConversation(id: string, by: string): Promise<void> {
+    const conversation = this.store.getConversation(id)!;
+    this.store.markStopped(id, this.now(), by);
+    const requests = this.turnRequests(conversation);
+    for (const group of this.store.conversationGroups(id)) {
+      this.store.closeGroup(group.turnKey);
+      this.store.collectRequests(group.turnKey);
+    }
+    // The groups are closed, so this only ends the job or webhook run. It is stored before any wait.
+    const source = sourceOf(conversation);
+    const backgroundEnded = source && this.stopBackground(conversation.originAgentId, source.run, stoppedByName(by));
+    const runs = this.store.runsInConversation(id);
+    await this.stopRuns(runs, by, async () => {
+      // The turn of the first agent stops before its ask_agent call can give it the stopped result.
+      try {
+        const host = await this.opts.hostFor(conversation.originAgentId);
+        await host.stopChatTurn(conversation.originConversation, conversation.actingUser, requests);
+      } catch (error) {
+        console.warn("[agent-runs] Could not stop the turn of the first agent", error);
+      }
+    });
+    await backgroundEnded;
+    this.purgeRequests();
+    const last = this.store.runsInConversation(id).filter((run) => !run.asking).at(-1);
+    if (last) this.changed(last.id);
+  }
+
+  /** The facts of the conversations of these runs, with the visibility of the page. */
+  async conversationFacts(viewerOwner: string, runs: AgentRunRecord[]): Promise<AgentConversationFacts[]> {
+    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    return [...new Set(runs.map((run) => run.conversationId))].flatMap((id) => {
+      const shown = this.visibleRuns(id, visible);
+      if (!shown.length) return [];
+      const conversation = this.store.getConversation(id)!;
+      const origin = conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId;
+      return [{
+        id, startedAt: conversation.startedAt,
+        ...(shown.some(isLive) ? {} : { endedAt: Math.max(...shown.map((run) => run.endedAt ?? run.startedAt)) }),
+        agents: new Set([origin, ...shown.flatMap((run) => [callerAgentWireId(run), askedAgentWireId(run)])]).size,
+        working: new Set(shown.filter((run) => run.status === "working").map(askedAgentWireId)).size,
+        runs: shown.length + 1,
+      }];
+    });
   }
 
   async stopTurn(turnKey: string, stoppedBy = "user"): Promise<void> {

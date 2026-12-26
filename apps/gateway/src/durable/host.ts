@@ -62,7 +62,7 @@ import { durableHistoryIds, durableSessionHistory, type ReadableConversation } f
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied } from "./tools.js";
 import { inputsFromRequester, isHumanInput, requesterOwner } from "./requester.js";
-import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
+import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
 import { describeThread, firstLine, SURFACE_THREAD_IDLE_MS, threadMessages, threadOrder, threadRef } from "./threads.js";
 import { durableStorePath } from "./store-path.js";
 import { DeliveryQueue, type DeliveryFixture } from "./outbox.js";
@@ -75,7 +75,7 @@ import type { RoomMembership, RoomStore } from "../rooms/store.js";
 
 import { handoffTranscript } from "./background.js";
 import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
-import type { AgentChildOutcome, AgentReportAdmission, AgentReportDelivery, AgentRunsService, AgentRunTargetHost, AskToolInput } from "./agent-runs.js";
+import type { AgentChildOutcome, AgentReportAdmission, AgentReportDelivery, AgentRunsService, AgentRunTargetHost, AskToolInput, ChatTurn } from "./agent-runs.js";
 import { localUserName } from "../local-user/profile.js";
 
 const CHILD_DIGEST_CHARS = 500;
@@ -1028,7 +1028,7 @@ export class DurableHost {
   }
 
   async stopAgentSession(sessionKey: string) {
-    const conversation = await this.agentRunChild(sessionKey);
+    const conversation = await this.reportingChild(sessionKey);
     if (!conversation) return;
     await this.mutateConversation(conversation.id, () => abortWithoutFallback(conversation));
   }
@@ -1090,6 +1090,135 @@ export class DurableHost {
     }
     const conversation = await this.reportingChild(ref);
     return conversation && { conversation, child: true };
+  }
+
+  /** The chat of the owner. Undefined: it is gone or the owner cannot read it. A closed thread stays readable. */
+  private async readableChat(ref: string, owner: string) {
+    if (!await this.mayReadFeed(owner, owner)) return;
+    if (ref === "main") return this.mainFor(owner);
+    const thread = await this.requireThread(owner, ref.slice("thread:".length)).catch((error: unknown) => {
+      if (error instanceof ThreadError && (error.status === 404 || error.status === 409)) return undefined;
+      throw error;
+    });
+    return thread && this.threadConversation(thread);
+  }
+
+  /** `ref` is a chat, or the key of the job or webhook run that holds the turns of the first agent. */
+  async chatTurns(ref: string, owner: string, requestIds: string[]): Promise<ChatTurn[] | undefined> {
+    const chat = ref === "main" || ref.startsWith("thread:");
+    const origin = chat ? await this.readableChat(ref, owner) : await this.reportingChild(ref);
+    // A report for a closed or deleted thread is in Main.
+    const main = ref.startsWith("thread:") && requestIds.some((id) => id.endsWith(":main")) ? await this.readableChat("main", owner) : undefined;
+    const turns: ChatTurn[] = [];
+    for (const requestId of requestIds) {
+      const conversation = ref.startsWith("thread:") && requestId.endsWith(":main") ? main : origin;
+      if (!conversation) continue;
+      if (requestId.startsWith("turn:")) {
+        const turn = await this.turnByKey(conversation, requestId.slice("turn:".length));
+        if (turn) turns.push(turn);
+        continue;
+      }
+      const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
+      const submission = record && await this.harness.submission(record.id, context);
+      if (!submission) continue;
+      const status = await this.agentRunStatus(conversation, submission);
+      const state = status.status === "done" ? "done" as const
+        : status.status !== "unanswered" ? "live" as const : status.reason === "aborted" ? "stopped" as const : "failed" as const;
+      const first = (await submission.status(context)).entry as EntryId | undefined;
+      if (first === undefined) {
+        turns.push({ state, items: [] });
+        continue;
+      }
+      const answer = answerEntryOf(status);
+      // Without an answer the turn ends before the next input of the chat.
+      const after = answer === undefined ? (await conversation.entries({ order: "ascending", minEntryId: (first + 1) as EntryId }, 500, undefined, context)).items : [];
+      const next = after.findIndex((entry) => InputEntry.is(entry));
+      const through = answer ?? (next === -1 ? after.at(-1)?.id : after[next - 1]?.id) ?? first;
+      const [last] = (await conversation.entries({ order: "ascending", minEntryId: through, maxEntryId: through }, 1, undefined, context)).items;
+      const message = last?.model?.[0];
+      const published = state === "done" && message?.role === "assistant" ? await this.publicAnswer(conversation, through) : undefined;
+      turns.push({
+        state, items: (await this.feed.traceBetween(conversation, first, state === "live" ? undefined : through)).items,
+        ...(published?.text && { reply: published.text }),
+        ...(state !== "live" && message && { endedAt: published?.timestamp ?? message.timestamp }),
+      });
+    }
+    return origin || turns.length ? turns : undefined;
+  }
+
+  /**
+   * The turn of a stored turn key, for conversations without the request ID of their first turn.
+   * A continue after Stop reuses the first entry, so the generation in the run ID sets which entries are its own.
+   */
+  private async turnByKey(conversation: Conversation, turnKey: string): Promise<ChatTurn | undefined> {
+    const [, id, runId = ""] = turnKey.split(":");
+    const [first, generation] = runId.split("-").map((part) => Number.parseInt(part, 10)) as [EntryId, number];
+    if (id !== String(conversation.id) || Number.isNaN(first) || Number.isNaN(generation)) return;
+    const run = (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run;
+    const live = !!run && await runIdFor(this.harness, conversation, run) === runId;
+    const aborted = [...(await this.harness.snapshot(AbortedRuns, conversation.id, context))?.byFirst[first] ?? []].sort((a, b) => a - b);
+    const after = (await conversation.entries({ order: "ascending", minEntryId: (first + 1) as EntryId }, 500, undefined, context)).items;
+    const next = after.findIndex((entry) => InputEntry.is(entry));
+    const turn = next === -1 ? [...after] : after.slice(0, next);
+    const startOfTaskAfter = (task: number | undefined) => task === undefined ? -1 : turn.findIndex((entry) =>
+      (RuntimeStoppedEntry.is(entry) ? entry.data.task : entry.byTaskId ?? 0) > task);
+    const from = generation ? startOfTaskAfter(aborted[generation - 1]) : 0;
+    const to = startOfTaskAfter(aborted[generation]);
+    const own = from === -1 ? [] : turn.slice(from, to === -1 ? undefined : to);
+    const last = [...own].reverse().find((entry) => RuntimeStoppedEntry.is(entry) || entry.model?.[0]?.role === "assistant");
+    const message = last?.model?.[0];
+    const reason = message?.role === "assistant" ? message.stopReason : undefined;
+    const state = live ? "live" as const
+      : generation < aborted.length || (last && RuntimeStoppedEntry.is(last)) || reason === "aborted" ? "stopped" as const
+      : reason === "stop" || reason === "length" ? "done" as const : "failed" as const;
+    const published = state === "done" && last ? await this.publicAnswer(conversation, last.id) : undefined;
+    return {
+      state,
+      items: (await this.feed.traceBetween(conversation, (generation ? own[0]?.id : undefined) ?? first,
+        live ? undefined : own.at(-1)?.id ?? first)).items,
+      ...(published?.text && { reply: published.text }),
+      ...(!live && message && { endedAt: published?.timestamp ?? message.timestamp }),
+    };
+  }
+
+  async stopChatTurn(ref: string, owner: string, requestIds: string[]): Promise<void> {
+    // Each turn of a job or webhook run belongs to that run, so whatever is live there stops.
+    if (ref !== "main" && !ref.startsWith("thread:")) return this.stopAgentSession(ref);
+    for (const target of ref === "main" ? [ref] : [ref, "main"]) {
+      const conversation = await this.readableChat(target, owner);
+      const run = conversation && (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run;
+      if (!conversation || !run) continue;
+      const runId = await runIdFor(this.harness, conversation, run);
+      const ids = requestIds.filter((id) => (ref !== "main" && id.endsWith(":main")) === (target !== ref));
+      const own = await conversation.commit(async (tx) => {
+        for (const requestId of ids) {
+          if (requestId.startsWith("turn:")) {
+            if (requestId.endsWith(`:${conversation.id}:${runId}`)) return true;
+            continue;
+          }
+          const record = await tx.submissionByRequest(conversation.id, requestId);
+          if (record && run.inputs.includes(record.id)) return true;
+        }
+        return false;
+      }, context);
+      if (own) await this.stopConversation(conversation, owner, () => true, { runId });
+    }
+  }
+
+  /** How the request of the live turn reached the chat. */
+  private async turnSource(id: ConversationId, inputs: readonly SubmissionId[]) {
+    return this.harness.commit(async (tx) => {
+      for (const input of inputs) {
+        const submission = await tx.submission(input);
+        const entry = submission?.entry === undefined ? undefined : await tx.entry(InputEntry, submission.entry);
+        if (!submission || !entry) continue;
+        const surface = entry.data.surface;
+        return {
+          ...(submission.requestId !== undefined && { turnRequest: submission.requestId }),
+          ...((surface === "web" || surface === "slack" || surface === "mattermost" || surface === "discord") && { surface }),
+        };
+      }
+    }, context);
   }
 
   async agentTurnLive(ref: string, owner: string, turnKey: string) {
@@ -1191,6 +1320,7 @@ export class DurableHost {
     if (sessionKey !== undefined) return { owner, userName, caller: { kind: "agent-run", sessionKey, turnKey } };
     const conversationId = live?.run ? await this.reportedConversation(id, live.run.inputs) : undefined;
     const request = feedItems((await this.feed.read(conversation)).records).filter((item) => item.role === "user").at(-1);
+    const source = live?.run ? await this.turnSource(id, live.run.inputs) : undefined;
     const threadId = this.threadIds.get(id);
     const threadTitle = threadId === undefined ? undefined : (await this.harness.snapshot(ThreadMap, context))?.threads[threadId]?.title;
     return {
@@ -1198,7 +1328,7 @@ export class DurableHost {
       caller: { kind: "chat", sessionRef: this.sessionRef(id), turnKey, requestText: request?.text ?? "",
         ...(request && { requestId: request.id }), ...(conversationId && { conversationId }),
         ...(this.deviceTurnTokens.has(id) && { deviceTurnToken: this.deviceTurnTokens.get(id) }),
-        ...(threadTitle && { threadTitle }) },
+        ...(threadTitle && { threadTitle }), ...source },
     };
   }
 

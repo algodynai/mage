@@ -364,7 +364,7 @@ describe("conversation page of a job or a webhook", () => {
   const job = { run: "job:brief:1", name: "Morning brief", kind: "job" as const, schedule: { cron: "15 10 * * 1-5", tz: "UTC" } };
   const fromSource = (source: NonNullable<AgentConversationDetail["origin"]["source"]>) => {
     const base = detail();
-    const origin = { ...base.first.origin, source };
+    const origin = { ...base.first.origin as Extract<AgentConversationDetail["first"]["origin"], { kind: "chat" }>, source };
     conversation = detail({ origin: { agentId: "iris", name: "Iris", conversation: source.run, source },
       first: { ...base.first, origin }, runs: base.runs.map((item) => ({ ...item, origin })) });
   };
@@ -408,5 +408,50 @@ describe("conversation page of a job or a webhook", () => {
     fromSource(job);
     mount("/agent-conversations/c1?run=first");
     await waitFor(() => getByText(container, /^Asked by a schedule/));
+  });
+});
+
+describe("conversation page of a room conversation", () => {
+  const origin = { kind: "room" as const, agentId: "iris", roomId: "launch", room: "Launch review", threadId: "th_1",
+    thread: "Picker colors", request: "Get Rooms ready", user: { name: "Lena Ortiz" } };
+  const inRoom = (canStop: boolean) => {
+    const base = detail();
+    conversation = detail({
+      origin: { agentId: "iris", name: "Iris", conversation: "thread:th_1", user: origin.user,
+        room: { id: "launch", name: "Launch review", threadId: "th_1", thread: "Picker colors" } },
+      user: origin.user, canStop,
+      first: { ...base.first, origin, callerName: "Lena Ortiz" }, runs: base.runs.map((item) => ({ ...item, origin })),
+    });
+  };
+
+  it("shows the room as origin and who can see it, and reads a run through the room", async () => {
+    inRoom(false);
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input) === "/api/rooms/launch/agent-runs/pom1"
+      ? Response.json({ ...(conversation as AgentConversationDetail).runs[0], canStop: false, hopLimit: 3, steps: { items: [], live: null }, children: [] })
+      : fallback(input, init)));
+    mount("/agent-conversations/c1?run=pom1");
+    await waitFor(() => expect(run()).toEqual(["Pom’s run"]));
+    await waitFor(() => expect(text()).toContain("Lena in # Launch review · Picker colors·started"));
+    expect(text()).toContain("Everyone in this room can see this run.");
+    expect(text()).not.toContain("you hear back once");
+    expect(text()).not.toContain("only see agents");
+    expect(queryByRole(container, "button", { name: "Stop conversation" })).toBeNull();
+    expect(queryByRole(container, "button", { name: "Stop" })).toBeNull();
+  });
+
+  it("offers Stop conversation to a member who can stop it", async () => {
+    inRoom(true);
+    mount();
+    await loaded();
+    fireEvent.click(getByRole(container, "button", { name: "Stop conversation" }));
+    fireEvent.click(getByRole(document.body.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]')!, "button", { name: "Stop conversation" }));
+    await waitFor(() => expect(stops).toBe(1));
+  });
+
+  it("says that a conversation is not available without access to the room", async () => {
+    conversation = 404;
+    mount();
+    await waitFor(() => getByText(container, "This conversation isn’t available"));
   });
 });

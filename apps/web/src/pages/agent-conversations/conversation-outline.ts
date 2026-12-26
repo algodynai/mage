@@ -25,7 +25,8 @@ const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? 
 export function conversationSummary(conversation: AgentConversationDetail, now: number): { text: string; working?: true }[] {
   const rows = outlineRows(conversation).map((item) => item.row);
   const agents = count(new Set(rows.map((row) => row.agentId)).size, "agent");
-  const linked = !!conversation.origin.gateway;
+  // Nobody gets a report from a linked gateway, or from a room: the answers are in the room.
+  const noReport = !!conversation.origin.gateway || !!conversation.origin.room;
   const maxed = conversation.runs.find((run) => run.hop >= conversation.hopLimit);
   const hops = maxed ? [{ text: `${maxed.callerName} and ${maxed.name} used all ${conversation.hopLimit} hops between them` }] : [];
   if (conversation.endedAt === undefined) {
@@ -33,7 +34,7 @@ export function conversationSummary(conversation: AgentConversationDetail, now: 
     return [
       { text: `${formatElapsedTimer(now - conversation.startedAt)} so far` }, { text: agents },
       ...(working ? [{ text: `${working} working`, working: true as const }] : []),
-      ...(linked ? [] : [{ text: `you hear back once, from ${conversation.origin.name}` }]),
+      ...(noReport ? [] : [{ text: `you hear back once, from ${conversation.origin.name}` }]),
       ...hops,
     ];
   }
@@ -46,7 +47,7 @@ export function conversationSummary(conversation: AgentConversationDetail, now: 
     { text: failed ? `Ended in ${time}` : stopped ? `Stopped after ${time}` : `Done in ${time}` },
     { text: agents }, { text: count(rows.length, "run") },
     ...(failedRuns ? [{ text: `${failedRuns} failed` }] : []),
-    ...(!linked && conversation.first.replyPreview && !(stopped && !failed) ? [{ text: "1 report to you" }] : []),
+    ...(!noReport && conversation.first.replyPreview && !(stopped && !failed) ? [{ text: "1 report to you" }] : []),
     ...hops,
   ];
 }

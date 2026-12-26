@@ -10,7 +10,7 @@ import { agentRunDay } from "./agent-run-time";
 import { firstLine } from "./subagent-gist";
 import "./AgentConversations.css";
 
-export function agentConversationsHint(state: AgentConversations): string {
+export function agentConversationsHint(state: Pick<AgentConversations, "workingCount" | "todayCount">): string {
   const working = state.workingCount();
   return `${working ? `${working} working` : "Nothing running"} · ${state.todayCount()} today`;
 }

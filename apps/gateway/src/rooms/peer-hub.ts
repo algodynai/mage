@@ -29,14 +29,14 @@ export async function canLendAgent(id: string, access: RoomDeviceEndpoint["canAc
 }
 
 export async function roomCapabilities(access: RoomDeviceEndpoint["canAccessAgent"]): Promise<RoomCapabilities> {
-  if (!getLoadedConfig()?.rooms?.lendAgents) return { files: true };
+  if (!getLoadedConfig()?.rooms?.lendAgents) return { files: true, agentMentions: true };
   const agents = await Promise.all(getActiveAgents().map(async (agent) => {
     if (!await canLendAgent(agent.id, access)) return undefined;
     // Same order as the agent list: role first, then description.
     const description = agent.role?.trim() || agent.description?.trim() || undefined;
     return { id: agent.id, name: agent.name, ...(description && { description }), ...await portableAvatar(agent) };
   }));
-  return { files: true, agents: agents.filter((agent) => agent !== undefined) };
+  return { files: true, agentMentions: true, agents: agents.filter((agent) => agent !== undefined) };
 }
 
 /**

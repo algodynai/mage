@@ -147,7 +147,10 @@ export function RoomComposer(props: {
             <Icon name="at-sign" aria-hidden="true" />
           </Button>
         </Show>}
-        actions={<ComposerSend type="submit" label="Send" disabled={sending() || (!message().trim() && !attachments.pendingFiles().length)} />}
+        actions={<>
+          <Show when={props.agents.length}><span class="room-comp-hint">Agents reply when you or another agent @mentions them.</span></Show>
+          <ComposerSend type="submit" label="Send" disabled={sending() || (!message().trim() && !attachments.pendingFiles().length)} />
+        </>}
       >
         <picker.Menu label="Agents in this room" empty={(query) => `No agent named "${query}" in this room`} />
         <div class="room-comp-field" classList={{ "room-comp-painted": paintingMentions() }}>
@@ -186,9 +189,6 @@ export function RoomComposer(props: {
             onKeyDown={keydown} />
         </div>
       </ComposerSurface>
-      <Show when={props.agents.length}>
-        <p class="room-comp-hint">Agents only reply when you @mention them. Everything else is context they read.</p>
-      </Show>
     </Show>
   </form>;
 }

@@ -25,6 +25,22 @@ function agentLine({ id, name, role }: AskableAgent) {
   return `- ${id}: ${name}${role ? `, ${role}` : ""}`;
 }
 
+/** The agents of a room that the reader can mention, followed by the hop rule. */
+export function roomAgentsBlock(agents: readonly AskableAgent[], limit: number) {
+  return [
+    "<room_agents>",
+    "These agents are in this room. To ask one, write @ and its id in your message. It answers in the room.",
+    "If it already works here, it reads your message in that run.",
+    ...agents.map(agentLine),
+    "Only your final message is posted. Put the mention there, with all that the agent needs.",
+    "To write about an agent without asking it, use its name without @.",
+    "When the agents that you asked are done, you get one message and can go on.",
+    "</room_agents>",
+    "",
+    hopsBlock({ limit, pairs: [] }),
+  ].join("\n");
+}
+
 /** The agents block of the prompt, followed by the hop rule. */
 export function askAgentsBlock(agents: readonly AskableAgent[], hops: AgentHops) {
   return [
@@ -41,6 +57,12 @@ export function askAgentsBlock(agents: readonly AskableAgent[], hops: AgentHops)
     ]),
     "</available_agents>",
     "",
+    hopsBlock(hops),
+  ].join("\n");
+}
+
+function hopsBlock(hops: AgentHops) {
+  return [
     "<agent_hops>",
     "A hop is one message to another agent and its reply.",
     `You can go back and forth with the same agent ${hops.limit} ${hops.limit === 1 ? "time" : "times"} in one conversation.`,
@@ -63,7 +85,7 @@ export async function durableInstructions(
   runtime: ExtensionRuntime,
   shared: boolean,
   deferralSummary?: string,
-  room?: { files: string; instructions?: string; notes: string },
+  room?: { files: string; instructions?: string; notes: string; agents?: string },
   agentsBlock?: string,
 ) {
   const workspaceDir = resolveWorkspaceDir(agent.workspaceDir ?? agent.workspace);
@@ -85,6 +107,7 @@ export async function durableInstructions(
     agent.codemode && codemodeGuidance(),
     deferralSummary,
     agentsBlock,
+    room?.agents,
     principal.sessionId === DURABLE_MAIN_SESSION_ID && turnPlanInstructions,
     "User messages carry a [from <name> via web] header.",
     activityInstructions,

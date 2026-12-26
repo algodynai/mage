@@ -226,6 +226,7 @@ While a job runs, its run page has **Stop** in place of **Run now**. Stop ends t
 - A request that needs your OK shows its card in the detail of the run that asks.
 - A conversation that a job or a webhook started names the schedule or webhook in place of a person, with a link to its run page. **Stop conversation** also ends that job or webhook run.
 - A conversation that started on a linked gateway has no **Stop conversation**.
+- A room conversation opens for each person who can open the room, and names the member and the room, for example "Thinh in # Launch review". Only that member and the room owner have **Stop conversation**.
 
 In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
 
@@ -233,7 +234,7 @@ In the chat of a local agent, **Open conversation** shows below the "Asked" rows
 
 The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top.
 
-Mention a room agent in the composer to request a reply. Open the mention pill to check its status or view the run, or use **View run** in the action row under an agent reply. Message actions show on hover or keyboard focus, and on tap without hover. The **Room** button opens people, agents, instructions, shared files, and notes. Owners can share rooms on multi-user gateways. Owners and editors can edit instructions and notes.
+Mention a room agent in the composer to request a reply. Agents can mention each other too, and the runs that they start show in the room and on the Agent Conversations page. Open the mention pill to check its status or view the run, or use **View run** in the action row under an agent reply. Message actions show on hover or keyboard focus, and on tap without hover. The **Room** button opens people, agents, instructions, shared files, and notes. Owners can share rooms on multi-user gateways. Owners and editors can edit instructions and notes.
 
 #### Room threads
 

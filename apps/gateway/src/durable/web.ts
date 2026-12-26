@@ -17,7 +17,9 @@ import { ProducerPins } from "../durable-mode/producer-pins.js";
 import { logError } from "../logging.js";
 import type { OpsMetrics } from "../server/ops-metrics.js";
 import type { DurableHostOptions } from "./host.js";
+import { localUserName } from "../local-user/profile.js";
 import { LinkedAgentRuns } from "./linked-agent-runs.js";
+import { RoomMentions } from "../rooms/mentions.js";
 import { getLinkedGateways } from "../relay/state.js";
 import { getDeviceLinkStates } from "../relay/device-links.js";
 import { AgentRunsService, type AgentRunRecord } from "./agent-runs.js";
@@ -58,13 +60,14 @@ export class DurableWeb {
   private recovered = false;
   private readonly linkedAgentRuns: LinkedAgentRuns;
   private readonly delivery?: DeliveryWorker;
+  readonly roomMentions?: RoomMentions;
   private readonly unsubscribeRooms?: () => void;
   private roomThreadSweep?: ReturnType<typeof setInterval>;
   private readonly pins = new ProducerPins(CONFIG_DIR);
   private readonly receipts = new ReceiptLedger(CONFIG_DIR);
   private readonly maintenance = new MaintenancePause();
   private readonly unregisterDrain = registerDurableDrain((owner) => this.quiescent(owner));
-  onAgentRunChanged?: (owner: string, run: AgentRunRecord, originAgentId: string) => void;
+  onAgentRunChanged?: (owner: string, run: AgentRunRecord, originAgentId: string, roomId?: string) => void;
   readonly agentRuns: AgentRunsService = new AgentRunsService({
     home: CONFIG_DIR,
     hostFor: async (agentId) => {
@@ -73,8 +76,8 @@ export class DurableWeb {
       return this.host(agent);
     },
     enterIngress: (owner) => ingressFence.enter(owner),
-    onChanged: (owner, run, originAgentId) => {
-      try { this.onAgentRunChanged?.(owner, run, originAgentId); } catch { /* A listener must not change the run. */ }
+    onChanged: (owner, run, originAgentId, roomId) => {
+      try { this.onAgentRunChanged?.(owner, run, originAgentId, roomId); } catch { /* A listener must not change the run. */ }
     },
   });
 
@@ -93,6 +96,16 @@ export class DurableWeb {
       this.roomThreadSweep.unref();
     }
     if (rooms) new LinkedRooms(rooms, this.roomPeers, this);
+    if (rooms) {
+      this.roomMentions = new RoomMentions(rooms, this.agentRuns, this.roomPeers, {
+        wake: (agentId, roomId, threadId) => this.wakeRoomAgent(agentId, roomId, threadId),
+        // The host already decided who can stop, so the stop runs as the room owner.
+        stopTurn: (agentId, roomId, runId, threadId) => this.stopRoomTurn(agentId, roomId, rooms.room(roomId)!.ownerUserId, runId, threadId),
+        cancelMention: (agentId, roomId, messageId, threadId) =>
+          this.cancelQueuedMention(roomId, agentId, messageId, rooms.room(roomId)!.ownerUserId, threadId),
+      });
+      rooms.decorate = (items, roomId, threadId) => this.roomMentions!.decorate(items, roomId, threadId);
+    }
     this.linkedAgentRuns = new LinkedAgentRuns(this.roomPeers, this.agentRuns, getLinkedGateways, getDeviceLinkStates);
     if (!channels) return;
     this.delivery = new DeliveryWorker(async (signal) => {
@@ -326,7 +339,7 @@ export class DurableWeb {
   private onRoomEvent(event: RoomEvent) {
     if (!this.rooms || this.closing || event.type === "accessChanged" || event.type === "agentStatus") return;
     const { roomId } = event;
-    const threadId = event.type === "threadAppended" ? event.threadId : undefined;
+    const threadId = event.type === "threadAppended" || event.type === "resume" ? event.threadId : undefined;
     // A reconnect also wakes the threads of the room, so an answer finished during the outage is published.
     const wake = (agentId: string, host: ReturnType<DurableWeb["host"]> | undefined) => {
       void host?.then((opened) => event.type === "mirrorSynced" ? opened.wakeRoomScopes(roomId) : opened.wakeRoom(roomId, threadId)).catch((error: unknown) => {
@@ -341,7 +354,7 @@ export class DurableWeb {
       if (!event.membership.peer) wake(event.agentId, this.hosts.get(event.agentId));
       return;
     }
-    const agentIds = event.type === "agentAdded" || event.type === "mirrorSynced" ? [event.agentId] : this.rooms.agentsForRoom(roomId);
+    const agentIds = event.type === "agentAdded" || event.type === "mirrorSynced" || event.type === "resume" ? [event.agentId] : this.rooms.agentsForRoom(roomId);
     for (const agentId of agentIds) {
       if (!this.rooms.localMembership(roomId, agentId)) continue;
       const agent = getAgent(agentId);
@@ -375,7 +388,33 @@ export class DurableWeb {
     if (durableAgentEligible(agent)) return (await this.host(agent)).roomRun(roomId, threadId, runId);
   }
 
+  private async roomUserName(userId: string) {
+    return (userId === "local" ? localUserName() : await (await import("./host.js")).accountName(userId)) ?? "the user";
+  }
+
+  private wakeRoomAgent(agentId: string, roomId: string, threadId?: string) {
+    const agent = getAgent(agentId);
+    if (this.closing || this.suspendedAgents.has(agentId) || !durableAgentEligible(agent)) return;
+    void this.host(agent).then((host) => host.wakeRoom(roomId, threadId))
+      .catch((error: unknown) => logError("Could not open Durable room agent", error, { agentId, roomId }));
+  }
+
+  /** Stops the run of an agent in a room, also a waiting one, and all runs below it. */
   async stopRoom(roomId: string, agentId: string, userId: string, runId?: string, threadId?: string): Promise<DurableStopResult | { forbidden: true } | undefined> {
+    const { rooms, roomMentions } = this;
+    // A replica follows the gateway that hosts the room.
+    if (!rooms || !roomMentions || rooms.room(roomId)?.hostPeer || !rooms.membership(roomId, agentId) || !rooms.mayAccess(roomId, userId)) {
+      return this.stopRoomTurn(agentId, roomId, userId, runId, threadId);
+    }
+    const anchor = roomMentions.runAnchorOf(roomId, agentId, threadId, runId);
+    if (anchor === undefined) return this.stopRoomTurn(agentId, roomId, userId, runId, threadId);
+    if (!roomMentions.mayStop(roomId, threadId, anchor, userId)) return { forbidden: true };
+    const by = await this.roomUserName(userId);
+    await roomMentions.stop(roomId, threadId, agentId, anchor, by);
+    return { status: "stopped" };
+  }
+
+  private async stopRoomTurn(agentId: string, roomId: string, userId: string, runId?: string, threadId?: string): Promise<DurableStopResult | { forbidden: true } | undefined> {
     const membership = this.rooms?.membership(roomId, agentId);
     if (!membership) return;
     const eligible = () => this.rooms?.membership(roomId, agentId)?.generation === membership.generation &&
@@ -390,13 +429,25 @@ export class DurableWeb {
   }
 
   async cancelRoomMention(roomId: string, agentId: string, messageId: string, userId: string, threadId?: string): Promise<"cancelled" | "forbidden" | "missing" | "conflict" | undefined> {
+    const result = await this.cancelQueuedMention(roomId, agentId, messageId, userId, threadId);
+    if (result === "cancelled" && this.roomMentions && !this.rooms?.room(roomId)?.hostPeer) {
+      const by = await this.roomUserName(userId);
+      this.roomMentions.cancelled(roomId, threadId, messageId, agentId, by);
+    }
+    return result;
+  }
+
+  private async cancelQueuedMention(roomId: string, agentId: string, messageId: string, userId: string, threadId?: string): Promise<"cancelled" | "forbidden" | "missing" | "conflict" | undefined> {
     const { rooms } = this;
     if (!rooms || this.closing) return "missing";
     const member = rooms.membership(roomId, agentId);
     if (member?.peer) {
       if (!rooms.mayAccess(roomId, userId) || !rooms.linked) return "missing";
+      // The host decides who can cancel: the gateway of the agent does not know who started the conversation.
+      const request = rooms.cancellableMention(roomId, messageId, agentId, userId, threadId);
+      if (request.status === "missing" || request.status === "forbidden") return request.status;
       return rooms.linked.command(member, {
-        op: "room_cancel_mention", messageId, threadId, requester: { id: userId, owner: member.ownerUserId === userId },
+        op: "room_cancel_mention", messageId, threadId, requester: { id: member.ownerUserId, owner: true },
       });
     }
     const findHost = () => {
@@ -410,7 +461,7 @@ export class DurableWeb {
     if (request.status !== "received") return request.status;
     const id = request.submissionId as SubmissionId | null;
     if (id === null) {
-      rooms.endUnsubmittedMention(roomId, messageId, agentId, threadId);
+      rooms.endReceivedMention(roomId, messageId, agentId, threadId);
       return "cancelled";
     }
 
@@ -437,7 +488,7 @@ export class DurableWeb {
     if (current.status !== "received") return current.status;
     if (current.submissionId !== id || (status && status !== "queued")) return "conflict";
     // Recovery withdraws this batch before it lets the agent resume.
-    rooms.updateSubmissionMentions(roomId, agentId, id, "ended", threadId);
+    rooms.endReceivedMention(roomId, messageId, agentId, threadId);
     return "cancelled";
   }
 
@@ -520,6 +571,7 @@ export class DurableWeb {
   resumeExisting(agents: readonly AgentConfig[]) {
     return this.recovering ??= this.openExisting(agents).finally(() => {
       this.recovered = true;
+      if (!this.closing) this.roomMentions?.start();
       if (!this.closing) void this.agentRuns.reconcile().catch((error) => logError("Could not reconcile agent runs", error));
     });
   }
@@ -639,6 +691,7 @@ export class DurableWeb {
       const host = await opening.catch(() => undefined);
       await host?.close();
     }));
+    this.roomMentions?.close();
     this.linkedAgentRuns.close();
     this.agentRuns.close();
     this.pins.close();

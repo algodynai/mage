@@ -26,7 +26,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { type FeedItem, DURABLE_MAIN_SESSION_ID, isPiSdk, resolveDefaultProjectManager, resolveHomeDir, resolveQueueMode } from "@mage/shared";
+import { type FeedItem, DURABLE_MAIN_SESSION_ID, isNoReply, isPiSdk, resolveDefaultProjectManager, resolveHomeDir, resolveQueueMode } from "@mage/shared";
 import { eligibleMainAgents } from "@mage/shared/main-agent";
 import { readMcpServerSources } from "../capabilities/catalog.js";
 import { aggregateMcpCandidates, readMcpIconCache, readSharedMcpServerSources, readTopExtensions, sanitizeTopExtensions, writeTopExtensions } from "../extensions/top-extensions.js";
@@ -131,7 +131,10 @@ import { durableAgentEligible, durableModeEnabledFor, durableModeFor } from "../
 import { feedWindowQuery } from "./feed-query.js";
 import { createArtifactRoutes } from "../artifacts/routes.js";
 import { createRoomRoutes } from "../rooms/routes.js";
+import { canUseRooms } from "../rooms/access.js";
+import { lentAvatar } from "../rooms/peer-hub.js";
 import type { RoomStore } from "../rooms/store.js";
+import type { RoomMessage } from "../rooms/projection.js";
 import { createChatProjectRoutes } from "../chat-projects/routes.js";
 import { createSkillRoutes } from "../skills/routes.js";
 import { getSkillContext, resolveSkillActor } from "../skills/context.js";
@@ -750,6 +753,7 @@ api.route("/", createRoomRoutes({
   isMultiUser: () => isExtensionLoaded("multiUser"),
   getSender: async (c) => durableWebSender(await getRequestAuthContext(c)),
   canAccessAgent: async (c, agentId) => !!getAgent(agentId) && await callerHasAgentAccess(c, agentId),
+  agentRuns: { list: listRoomAgentRuns, detail: roomAgentRunDetail, stop: stopRoomAgentRun },
 }));
 api.route("/", createChatProjectRoutes({
   getUserId: getRequestUserId,
@@ -1837,11 +1841,190 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
   };
 }
 
+/** What the projection of a room run needs, for one viewer. */
+type RoomRunViewer = {
+  durableWeb: DurableWeb;
+  rooms: RoomStore;
+  userId: string;
+  /** The rooms that the viewer can open now. */
+  names: Map<string, string>;
+  images: Map<string, string>;
+};
+
+async function roomRunViewer(c: Context): Promise<RoomRunViewer | undefined> {
+  const env = c.env as { durableWeb?: DurableWeb; rooms?: RoomStore } | undefined;
+  const signedIn = await getRequestUserId(c);
+  if (!env?.durableWeb || !env.rooms) return;
+  const userId = signedIn ?? "local";
+  const accessible = canUseRooms(signedIn, isExtensionLoaded("multiUser"))
+    ? [...await env.rooms.listAccessibleRooms(userId), ...await env.rooms.listAccessibleRooms(userId, { archived: true })] : [];
+  const images = new Map((await listDashboardRecipients()).flatMap(({ id, image }) => image ? [[id, image] as const] : []));
+  return { durableWeb: env.durableWeb, rooms: env.rooms, userId, images, names: new Map(accessible.map(({ id, name }) => [id, name])) };
+}
+
+/** The avatar route of an agent refuses a member who can't use it, so a room shows its agents through its own route. */
+function roomAvatar(roomId: string, agentId: string, avatar: string | undefined) {
+  const version = avatar === undefined ? null : /^\/api\/agents\/[^/]+\/avatar(?:\?v=(.*))?$/.exec(avatar);
+  return version ? `/api/rooms/${roomId}/agent-avatar?agent=${encodeURIComponent(agentId)}${version[1] ? "&v=" + version[1] : ""}` : avatar;
+}
+
+function roomAgentAvatar(viewer: RoomRunViewer, roomId: string, agentId: string) {
+  const member = viewer.rooms.membership(roomId, agentId);
+  if (member?.peer) {
+    const { avatar, avatarVersion } = viewer.rooms.linked?.advertised(member) ?? {};
+    return lentAvatar({ avatar }, avatarVersion, agentId, `/api/rooms/${roomId}/agent-avatar`).avatar;
+  }
+  return roomAvatar(roomId, agentId, resolveAvatarForApi(getAgent(agentId)));
+}
+
+function roomOrigin(viewer: RoomRunViewer, conversation: AgentConversationRecord) {
+  const roomId = conversation.roomId!;
+  const image = viewer.images.get(conversation.actingUser);
+  return {
+    room: viewer.names.get(roomId) ?? "",
+    user: { name: conversation.userName ?? "Someone", ...(image && { image }) },
+    thread: conversation.threadId === undefined ? undefined
+      : { threadId: conversation.threadId, thread: viewer.rooms.thread(roomId, conversation.threadId)?.title ?? "Thread" },
+  };
+}
+
+function toRoomAgentRun(viewer: RoomRunViewer, service: AgentRunsService, run: AgentRunRecord, conversation: AgentConversationRecord): AgentRun {
+  const roomId = conversation.roomId!;
+  const { room, user, thread } = roomOrigin(viewer, conversation);
+  const item = toAgentRun(service, run, conversation);
+  // The room has its own avatar route, and its own list of awaited agents.
+  delete item.waitingFor;
+  delete item.avatar;
+  delete item.callerAvatar;
+  const waitingFor = run.status === "waiting" || run.status === "working"
+    ? viewer.durableWeb.roomMentions?.storedWaitingFor(run, roomId, conversation.threadId) : undefined;
+  const avatar = roomAgentAvatar(viewer, roomId, run.askedAgentId);
+  const callerAvatar = roomAgentAvatar(viewer, roomId, run.callerAgentId);
+  const offlineSince = run.status === "working" || run.status === "waiting"
+    ? viewer.durableWeb.roomMentions?.offlineSince(roomId, run.askedAgentId) : undefined;
+  const mentionAt = viewer.durableWeb.roomMentions?.taskMentionAt(run, roomId, conversation.threadId);
+  return {
+    ...item,
+    ...(offlineSince !== undefined && { offlineSince }),
+    ...(avatar && { avatar }),
+    ...(callerAvatar && { callerAvatar }),
+    ...(waitingFor?.length && { waitingFor }),
+    origin: {
+      kind: "room", agentId: conversation.originAgentId, roomId, room, ...thread,
+      request: conversation.request, title: conversation.title, user, ...(mentionAt !== undefined && { mentionAt }),
+    },
+  };
+}
+
+/** The messages and steps of all turns of one room run, with the steps of its live turn. */
+async function roomRunSteps({ durableWeb, rooms }: RoomRunViewer, roomId: string, threadId: string | undefined, agentId: string, anchor: string) {
+  const messages = rooms.mentionLog.runMessages(roomId, threadId, agentId, anchor);
+  // Without its gateway the run keeps its messages but has no steps.
+  const traceOf = (ref: NonNullable<RoomMessage["ref"]>) =>
+    durableWeb.roomDetail(roomId, agentId, ref, threadId).catch(() => undefined);
+  const items: AgentRunDetail["steps"]["items"] = [];
+  // A turn without a message has no feed row. It comes after the message that was last when it ended.
+  const silent = rooms.mentionLog.silentTurns(roomId, threadId, agentId, anchor);
+  const addSilentBefore = async (seq: number) => {
+    while (silent.length && silent[0]!.afterSeq < seq) {
+      const turn = silent.shift()!;
+      const trace = turn.ref && await traceOf(turn.ref);
+      if (!trace) continue;
+      items.push({
+        role: "assistant", text: "", timestamp: turn.timestamp,
+        ...trace, id: turn.producerId, parts: trace.parts?.filter((part) => part.type !== "text" || !isNoReply(part.text)), toolCallCount: trace.toolCalls.length,
+      });
+    }
+  };
+  for (const message of messages) {
+    await addSilentBefore(message.seq);
+    const found = rooms.get(roomId, message.id, threadId);
+    if (!found?.source) continue;
+    const trace = await traceOf(found.source.ref);
+    // The trace has an ID of its own. The step keeps the message ID, which the asked runs name.
+    if (trace) items.push({ ...found.detail, ...trace, id: message.id, role: "assistant", toolCallCount: trace.toolCalls.length });
+  }
+  await addSilentBefore(Infinity);
+  const current = rooms.currentRun(roomId, agentId, threadId);
+  const live = current?.messageId === anchor
+    ? await durableWeb.roomRun(roomId, agentId, threadId, current!.runId).catch(() => undefined) : undefined;
+  return { messages, items: [...items, ...(live?.items ?? [])], live: live?.live ?? null };
+}
+
+/** Returns nothing when the viewer lost the room while the steps loaded. */
+async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, conversation: AgentConversationRecord): Promise<(AgentRunDetail & { canStop: boolean }) | undefined> {
+  const { durableWeb, rooms, userId } = viewer;
+  const service = durableWeb.agentRuns;
+  const roomId = conversation.roomId!;
+  const threadId = conversation.threadId;
+  const { messages, ...steps } = await roomRunSteps(viewer, roomId, threadId, run.askedAgentId, run.messageId!);
+  const runPath = service.pathOf(run);
+  const children = await service.childrenOf(userId, run);
+  // A finished run has no steps either while its gateway is away.
+  const offlineSince = durableWeb.roomMentions?.offlineSince(roomId, run.askedAgentId);
+  const agentStep = (agentId: string, name: string) => {
+    const avatar = roomAgentAvatar(viewer, roomId, agentId);
+    return { agentId, name, ...(avatar && { avatar }) };
+  };
+  if (!rooms.mayAccess(roomId, userId)) return;
+  return {
+    ...toRoomAgentRun(viewer, service, run, conversation),
+    ...(offlineSince !== undefined && { offlineSince }),
+    ...(messages.length && run.status !== "working" && run.status !== "waiting" ? { reply: messages.at(-1)!.text } : {}),
+    steps,
+    hopLimit: Math.max(hopLimitOf(conversation), run.hop),
+    user: { name: conversation.userName ?? "Someone" },
+    path: [agentStep(runPath[0].callerAgentId, callerAgentName(runPath[0])),
+      ...runPath.map((step) => agentStep(step.askedAgentId, askedAgentName(step)))],
+    children: children.map((child) => ({ ...toRoomAgentRun(viewer, service, child, conversation), turnId: child.messageId })),
+    canStop: !!durableWeb.roomMentions?.mayStop(roomId, threadId, run.messageId!, userId),
+  };
+}
+
+/** A run of this room. The room route checked the access of the viewer. */
+function roomRunOf(viewer: RoomRunViewer, roomId: string, runId: string) {
+  const run = viewer.durableWeb.agentRuns.runById(runId);
+  const conversation = run && viewer.durableWeb.agentRuns.conversationById(run.conversationId);
+  return run && run.roomRole === "run" && conversation?.roomId === roomId ? { run, conversation } : undefined;
+}
+
+async function listRoomAgentRuns(c: Context, roomId: string): Promise<Response> {
+  const viewer = await roomRunViewer(c);
+  if (!viewer?.names.has(roomId)) return c.json({ error: "Room not found" }, 404);
+  const service = viewer.durableWeb.agentRuns;
+  return c.json({ items: service.roomRuns(roomId).map((run) =>
+    toRoomAgentRun(viewer, service, run, service.conversationById(run.conversationId)!)) });
+}
+
+async function roomAgentRunDetail(c: Context, roomId: string, runId: string): Promise<Response> {
+  const viewer = await roomRunViewer(c);
+  const found = viewer?.names.has(roomId) ? roomRunOf(viewer, roomId, runId) : undefined;
+  const detail = viewer && found ? await roomRunDetail(viewer, found.run, found.conversation) : undefined;
+  return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
+}
+
+async function stopRoomRun(viewer: RoomRunViewer, run: AgentRunRecord, conversation: AgentConversationRecord) {
+  const { durableWeb, userId } = viewer;
+  const mentions = durableWeb.roomMentions;
+  if (!mentions?.mayStop(conversation.roomId!, conversation.threadId, run.messageId!, userId)) return;
+  if (run.status !== "working" && run.status !== "waiting") return "already_finished" as const;
+  await mentions.stop(conversation.roomId!, conversation.threadId, run.askedAgentId, run.messageId!, await agentRunUserName(userId) ?? "the user");
+  return "stopped" as const;
+}
+
+async function stopRoomAgentRun(c: Context, roomId: string, runId: string): Promise<Response> {
+  const viewer = await roomRunViewer(c);
+  const found = viewer?.names.has(roomId) ? roomRunOf(viewer, roomId, runId) : undefined;
+  if (!viewer || !found) return c.json({ error: "Run not found" }, 404);
+  const status = await stopRoomRun(viewer, found.run, found.conversation);
+  return status ? c.json({ status }) : c.json({ error: "Only the run starter or room owner can stop this run" }, 403);
+}
+
 /** Waits on runs that the viewer cannot see would name their agents. */
 function toVisibleAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation: AgentConversationRecord,
   visibleRunIds: Set<string>, userName?: string): AgentRun {
   const { waitingFor, ...item } = toAgentRun(service, run, conversation, userName);
-  const shown = waitingFor?.filter((wait) => visibleRunIds.has(wait.runId));
+  const shown = waitingFor?.filter((wait) => !wait.runId || visibleRunIds.has(wait.runId));
   // An agent that stopped a run is named only while the viewer sees it, as the first agent or in a visible run.
   const by = run.stoppedByLabel === undefined && run.stoppedBy !== "user" && !run.stoppedBy?.startsWith("user:") ? run.stoppedBy : undefined;
   if (by !== undefined && by !== conversation.originAgentId && ![...visibleRunIds].some((id) => service.runById(id)?.askedAgentId === by)) {
@@ -1861,7 +2044,9 @@ function toAgentRefs(agents: AgentRef[]) {
   });
 }
 
-function toAgentConversation(service: AgentRunsService, { conversation, runs, endedAt }: ConversationEntry, userName?: string): AgentConversation {
+function toAgentConversation(service: AgentRunsService, entry: ConversationEntry, userName?: string, viewer?: RoomRunViewer): AgentConversation {
+  if (entry.conversation.roomId !== undefined) return toRoomConversation(viewer!, service, entry);
+  const { conversation, runs, endedAt } = entry;
   const { originAgentId, originGateway, originConversation } = conversation;
   const agentId = originGateway ? `${originAgentId}@${originGateway}` : originAgentId;
   // The config knows no agent of a linked gateway. A run that it asked for has its name.
@@ -1884,6 +2069,28 @@ function toAgentConversation(service: AgentRunsService, { conversation, runs, en
     ...(endedAt === undefined ? {} : { endedAt }),
     hopLimit: Math.max(hopLimitOf(conversation), ...runs.map((run) => run.hop)),
     runs: runs.map((run) => toVisibleAgentRun(service, run, conversation, visibleRunIds, userName)),
+  };
+}
+
+function toRoomConversation(viewer: RoomRunViewer, service: AgentRunsService, { conversation, runs, endedAt }: ConversationEntry): AgentConversation {
+  const roomId = conversation.roomId!;
+  const { room, user, thread } = roomOrigin(viewer, conversation);
+  const avatar = roomAgentAvatar(viewer, roomId, conversation.originAgentId);
+  return {
+    id: conversation.id,
+    title: conversation.title ?? "",
+    origin: {
+      agentId: conversation.originAgentId,
+      name: viewer.rooms.memberName(roomId, conversation.originAgentId),
+      ...(avatar && { avatar }),
+      room: { id: roomId, name: room, ...(thread && { threadId: thread.threadId, thread: thread.thread }) },
+      user,
+    },
+    request: conversation.request,
+    startedAt: conversation.startedAt,
+    ...(endedAt === undefined ? {} : { endedAt }),
+    hopLimit: Math.max(hopLimitOf(conversation), ...runs.map((run) => run.hop)),
+    runs: runs.map((run) => toRoomAgentRun(viewer, service, run, conversation)),
   };
 }
 
@@ -1917,14 +2124,15 @@ api.get("/agent-conversations", async (c) => {
   const query = conversationPageQuery(c, 30);
   if (!query) return c.json({ error: "Invalid before" }, 400);
   const { service, owner } = viewer;
-  const { agents, running, items, ...page } = await service.conversationPage(owner, query);
+  const roomViewer = await roomRunViewer(c);
+  const { agents, running, items, ...page } = await service.conversationPage(owner, { ...query, rooms: [...roomViewer?.names.keys() ?? []] });
   const userName = await agentRunUserName(owner);
   const body: AgentConversationsResponse = {
     ...page,
     ...(userName ? { user: { name: userName } } : {}),
     agents: toAgentRefs(agents),
-    running: running.map((entry) => toAgentConversation(service, entry, userName)),
-    items: items.map((entry) => toAgentConversation(service, entry, userName)),
+    running: running.map((entry) => toAgentConversation(service, entry, userName, roomViewer)),
+    items: items.map((entry) => toAgentConversation(service, entry, userName, roomViewer)),
   };
   return c.json(body);
 });
@@ -1936,13 +2144,16 @@ api.get("/agent-conversations/runs", async (c) => {
   const query = conversationPageQuery(c, 50);
   if (!query) return c.json({ error: "Invalid before" }, 400);
   const { service, owner } = viewer;
-  const { agents, items, ...page } = await service.runPage(owner, query);
+  const roomViewer = await roomRunViewer(c);
+  const { agents, items, ...page } = await service.runPage(owner, { ...query, rooms: [...roomViewer?.names.keys() ?? []] });
   const userName = await agentRunUserName(owner);
   const body: AgentConversationRunsResponse = {
     ...page,
     ...(userName ? { user: { name: userName } } : {}),
     agents: toAgentRefs(agents),
-    items: items.map(({ run, conversation, visibleRunIds }) => toVisibleAgentRun(service, run, conversation, visibleRunIds, userName)),
+    items: items.map(({ run, conversation, visibleRunIds }) => conversation.roomId === undefined
+      ? toVisibleAgentRun(service, run, conversation, visibleRunIds, userName)
+      : toRoomAgentRun(roomViewer!, service, run, conversation)),
   };
   return c.json(body);
 });
@@ -1974,6 +2185,78 @@ function replyPreview(reply: string | undefined) {
   if (!text) return {};
   const characters = Array.from(text);
   return { replyPreview: characters.length > 300 ? `${characters.slice(0, 299).join("")}…` : text };
+}
+
+/**
+ * The page of the room conversation of the URL. Access to the room now decides, not the member who started it.
+ * The run of the first agent is not stored, so the room log gives its state and steps.
+ */
+async function roomConversationPage(c: Context) {
+  const viewer = await agentConversationsViewer(c);
+  const roomViewer = viewer && await roomRunViewer(c);
+  if (!viewer || !roomViewer) return;
+  const { service } = viewer;
+  const { durableWeb, rooms, userId, names } = roomViewer;
+  const view = () => service.roomConversationView(c.req.param("id")!, [...names.keys()]);
+  const found = view();
+  const mentions = durableWeb.roomMentions;
+  if (!found || !mentions) return;
+  const roomId = found.conversation.roomId!;
+  const { threadId, originAgentId: agentId, requestId: anchor } = found.conversation;
+  if (anchor === undefined) return;
+  const { messages, items, live } = await roomRunSteps(roomViewer, roomId, threadId, agentId, anchor);
+  // Read after the steps, so that a run that started meanwhile is not missing.
+  const entry = view();
+  const state = mentions.firstRun(roomId, threadId, agentId, anchor);
+  if (!entry || !state || !rooms.mayAccess(roomId, userId)) return;
+  const { conversation, runs } = entry;
+  const facts = toRoomConversation(roomViewer, service, entry);
+  const { room, user, thread } = roomOrigin(roomViewer, conversation);
+  const liveStatus = state.status === "working" || state.status === "waiting";
+  const firstEndedAt = liveStatus ? undefined : items.at(-1)?.timestamp;
+  const endedAt = liveStatus || entry.endedAt === undefined ? undefined : Math.max(entry.endedAt, firstEndedAt ?? 0);
+  const reply = state.status === "done" ? messages.at(-1)?.text : undefined;
+  const role = getAgent(agentId)?.role;
+  const first: AgentConversationRow = {
+    id: "first", conversationId: conversation.id, parentRunId: null,
+    agentId, name: facts.origin.name,
+    ...(role && { role }),
+    ...(facts.origin.avatar && { avatar: facts.origin.avatar }),
+    callerAgentId: "user", callerName: user.name, toolCallId: "",
+    origin: { kind: "room", agentId, roomId, room, ...thread, request: conversation.request, title: conversation.title, user },
+    task: conversation.request,
+    status: state.status,
+    ...(state.waitingFor.length && { waitingFor: state.waitingFor }),
+    ...(state.error !== undefined && { error: state.error }),
+    ...(state.stoppedByLabel !== undefined && { stoppedBy: state.stoppedByLabel }),
+    waits: [],
+    startedAt: conversation.startedAt,
+    ...(firstEndedAt !== undefined && { endedAt: firstEndedAt }),
+    hop: 0,
+    ...replyPreview(reply),
+  };
+  const detail: AgentConversationDetail = {
+    ...facts, endedAt,
+    origin: { ...facts.origin, conversation: conversation.originConversation },
+    user: { name: user.name },
+    canStop: mentions.mayStop(roomId, threadId, anchor, userId),
+    first,
+    runs: runs.map((run) => ({ ...toRoomAgentRun(roomViewer, service, run, conversation), ...replyPreview(run.reply) })),
+  };
+  const firstDetail: AgentRunDetail & { canStop: boolean } = {
+    ...first,
+    ...(reply !== undefined && { reply }),
+    steps: { items, live },
+    hopLimit: detail.hopLimit,
+    user: { name: user.name },
+    path: [{ agentId, name: first.name, ...(first.avatar && { avatar: first.avatar }) }],
+    children: runs.filter((run) => run.parentRunId === null && run.callerAgentId === agentId)
+      .map((run) => ({ ...toRoomAgentRun(roomViewer, service, run, conversation), turnId: run.messageId })),
+    // The first run stops with its conversation.
+    canStop: false,
+  };
+  const stop = async () => mentions.stop(roomId, threadId, agentId, anchor, await agentRunUserName(userId) ?? "the user");
+  return { roomViewer, detail, firstDetail, stop };
 }
 
 /** The page of the conversation of the URL. Each reason for "not available" gives the same answer. */
@@ -2023,12 +2306,14 @@ async function agentConversationPage(c: Context) {
 
 // GET /api/agent-conversations/:id - one conversation for its own page
 api.get("/agent-conversations/:id", async (c) => {
-  const page = await agentConversationPage(c);
+  const page = await roomConversationPage(c) ?? await agentConversationPage(c);
   return page ? c.json(page.detail) : c.json({ error: "Not found" }, 404);
 });
 
 // GET /api/agent-conversations/:id/first - the part of the first agent, as a run detail
 api.get("/agent-conversations/:id/first", async (c) => {
+  const roomPage = await roomConversationPage(c);
+  if (roomPage) return c.json(roomPage.firstDetail);
   const page = await agentConversationPage(c);
   if (!page) return c.json({ error: "Not found" }, 404);
   const { view, detail } = page;
@@ -2046,6 +2331,15 @@ api.get("/agent-conversations/:id/first", async (c) => {
 
 // POST /api/agent-conversations/:id/stop - stop all of one conversation
 api.post("/agent-conversations/:id/stop", async (c) => {
+  const roomPage = await roomConversationPage(c);
+  if (roomPage) {
+    const { detail, stop } = roomPage;
+    if (!detail.canStop) return c.json({ error: "Only the run starter or room owner can stop this conversation" }, 403);
+    const live = detail.endedAt === undefined;
+    if (live) await stop();
+    const body: StopAgentConversationResponse = { status: live ? "stopped" : "already_finished" };
+    return c.json(body);
+  }
   const page = await agentConversationPage(c);
   if (!page) return c.json({ error: "Not found" }, 404);
   const { service, view, detail, userName } = page;
@@ -2073,7 +2367,9 @@ api.get("/agents/:id/agent-runs", async (c) => {
   const { durableWeb, agent, owner } = request;
   const service = durableWeb.agentRuns;
   const limit = Number.parseInt(c.req.query("limit") ?? "", 10);
+  const viewer = await roomRunViewer(c);
   const runs = await service.listVisible(owner, agent.id, {
+    rooms: [...viewer?.names.keys() ?? []],
     conversation: c.req.query("conversation"),
     limit: Number.isNaN(limit) ? 50 : Math.min(200, Math.max(1, limit)),
     before: c.req.query("before"),
@@ -2088,8 +2384,12 @@ api.get("/agents/:id/agent-runs", async (c) => {
   const visibleRunIds = new Map(await Promise.all([...conversations.keys()]
     .map(async (id) => [id, await service.visibleRunIds(owner, id)] as const)));
   return c.json({
-    items: runs.map((run) => toVisibleAgentRun(service, run, conversations.get(run.conversationId)!,
-      visibleRunIds.get(run.conversationId)!, userName)),
+    items: runs.map((run) => {
+      const conversation = conversations.get(run.conversationId)!;
+      return conversation.roomId === undefined
+        ? toVisibleAgentRun(service, run, conversation, visibleRunIds.get(run.conversationId)!, userName)
+        : toRoomAgentRun(viewer!, service, run, conversation);
+    }),
     ...(working ? { working, conversations: await service.conversationFacts(owner, runs) } : {}),
   });
 });
@@ -2104,11 +2404,12 @@ async function agentRunRequest(c: Context) {
   const request = await agentRunsRequest(c);
   if (!request) return { error: "Agent not found" };
   const { durableWeb, agent, owner } = request;
-  const detail = await durableWeb.agentRuns.detailVisible(owner, c.req.param("runId")!);
+  const viewer = await roomRunViewer(c);
+  const detail = await durableWeb.agentRuns.detailVisible(owner, c.req.param("runId")!, [...viewer?.names.keys() ?? []]);
   if (!detail || (askedAgentWireId(detail.run) !== agent.id && callerAgentWireId(detail.run) !== agent.id)) {
     return { error: "Run not found" };
   }
-  return { ...request, ...detail };
+  return { ...request, ...detail, viewer };
 }
 
 // GET /api/agents/:id/askable-agents - the agents that this agent can ask, and the text of its agents block
@@ -2185,6 +2486,11 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
 api.get("/agents/:id/agent-runs/:runId", async (c) => {
   const request = await agentRunRequest(c);
   if ("error" in request) return c.json({ error: request.error }, 404);
+  const { run, conversation, viewer } = request;
+  if (conversation.roomId !== undefined) {
+    const detail = await roomRunDetail(viewer!, run, conversation);
+    return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
+  }
   // The conversation page asks for the visible tree.
   return c.json(await agentRunDetailBody(request, c.req.query("tree") === "visible"));
 });
@@ -2201,12 +2507,30 @@ async function agentConversationRunRequest(c: Context) {
   return detail && { ...page, ...detail, durableWeb: (c.env as { durableWeb: DurableWeb }).durableWeb };
 }
 
+/** A run of the room conversation of the URL. */
+async function roomConversationRun(c: Context) {
+  const page = await roomConversationPage(c);
+  const runId = c.req.param("runId")!;
+  const found = page && roomRunOf(page.roomViewer, page.detail.origin.room!.id, runId);
+  return found && found.conversation.id === page.detail.id ? { viewer: page.roomViewer, ...found } : undefined;
+}
+
 api.get("/agent-conversations/:id/runs/:runId", async (c) => {
+  const room = await roomConversationRun(c);
+  if (room) {
+    const detail = await roomRunDetail(room.viewer, room.run, room.conversation);
+    return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
+  }
   const request = await agentConversationRunRequest(c);
   return request ? c.json(await agentRunDetailBody(request, true)) : c.json({ error: "Not found" }, 404);
 });
 
 api.post("/agent-conversations/:id/runs/:runId/stop", async (c) => {
+  const room = await roomConversationRun(c);
+  if (room) {
+    const status = await stopRoomRun(room.viewer, room.run, room.conversation);
+    return status ? c.json({ status }) : c.json({ error: "Only the run starter or room owner can stop this run" }, 403);
+  }
   const request = await agentConversationRunRequest(c);
   if (!request) return c.json({ error: "Not found" }, 404);
   const { service, run, userName } = request;
@@ -2219,7 +2543,11 @@ api.post("/agent-conversations/:id/runs/:runId/stop", async (c) => {
 api.post("/agents/:id/agent-runs/:runId/stop", async (c) => {
   const request = await agentRunRequest(c);
   if ("error" in request) return c.json({ error: request.error }, 404);
-  const { durableWeb, owner, run } = request;
+  const { durableWeb, owner, run, conversation, viewer } = request;
+  if (conversation.roomId !== undefined) {
+    const status = await stopRoomRun(viewer!, run, conversation);
+    return status ? c.json({ status }) : c.json({ error: "Only the run starter or room owner can stop this run" }, 403);
+  }
   const live = run.status === "working" || run.status === "waiting";
   // A finished run can still have live runs below it.
   const userName = await agentRunUserName(owner);

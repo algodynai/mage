@@ -182,7 +182,9 @@ async function forward(
   catch { return Response.json({ error: "invalid_remote_response", gateway: gateway.name }, { status: 502 }); }
   const roomRoute = pathname === "/api/rooms" || pathname.startsWith("/api/rooms/");
   const roomSummary = pathname === "/api/rooms" || /^\/api\/rooms\/(?!recipients$)[^/]+$/.test(pathname);
-  let body = roomRoute ? suffixRoomFields(rawBody, gateway.name, roomSummary) : suffixAgentIds(rawBody, gateway.name);
+  // Room runs have the shape of agent runs.
+  const roomRunRoute = /^\/api\/rooms\/[^/]+\/agent-runs(?:\/|$)/.test(pathname);
+  let body = roomRoute && !roomRunRoute ? suffixRoomFields(rawBody, gateway.name, roomSummary) : suffixAgentIds(rawBody, gateway.name);
   if (response.ok && request.method === "GET" && pathAndQuery.split("?")[0] === "/api/agents" && Array.isArray(body)) {
     body = (rawBody as RemoteAgent[]).filter(isRelayedAgent).map((agent) => suffixAgent(agent, gateway.name));
   }

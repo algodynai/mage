@@ -49,7 +49,7 @@ const jobs = process.env.FIXTURE_JOBS === "1"
   ? (await import("../extensions/context.js")).createExtensionContext((await import("../config/index.js")).loadConfig())
   : undefined;
 const server = startServer(0, "127.0.0.1", undefined, { createModels: faux.createModels, channelContext: jobs });
-if (process.send) process.on("message", (message: { script?: Parameters<typeof faux.script>; gate?: string; count?: boolean; prompts?: boolean; tick?: Omit<Extract<JobTickInput, { owner: string }>, "signal"> }) => {
+if (process.send) process.on("message", (message: { script?: Parameters<typeof faux.script>; gate?: string; held?: Parameters<typeof faux.script>[0]; count?: boolean; prompts?: boolean; tick?: Omit<Extract<JobTickInput, { owner: string }>, "signal"> }) => {
   // The test reads the result of the job from the feed.
   if (message.tick) void jobs?.runJobTick?.({ ...message.tick, signal: new AbortController().signal }).catch((error: unknown) => console.warn(error));
   if (message.count) process.send?.({ count: faux.callCount() });
@@ -58,7 +58,7 @@ if (process.send) process.on("message", (message: { script?: Parameters<typeof f
     const gate = message.gate;
     faux.script(...message.script, ...(gate ? [async (_model: string, signal?: AbortSignal) => {
       while (!existsSync(gate)) await setTimeout(25, undefined, { signal });
-      return "The fixture continued.";
+      return (message.held ?? "The fixture continued.") as string;
     }] : []));
     process.send?.({ scripted: true });
   }

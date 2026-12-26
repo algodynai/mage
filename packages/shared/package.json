@@ -140,6 +140,11 @@
       "development": "./src/skill-id-wire.ts",
       "import": "./dist/skill-id-wire.js",
       "types": "./dist/skill-id-wire.d.ts"
+    },
+    "./agent-room-mentions": {
+      "development": "./src/agent-room-mentions.ts",
+      "import": "./dist/agent-room-mentions.js",
+      "types": "./dist/agent-room-mentions.d.ts"
     }
   },
   "scripts": {

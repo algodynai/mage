@@ -8,7 +8,7 @@
   height: var(--av, 28px);
   overflow: hidden;
   border-radius: 50%;
-  background: var(--raised);
+  background: var(--sunken);
   font-size: calc(var(--av, 28px) * .6);
   line-height: 1;
 }

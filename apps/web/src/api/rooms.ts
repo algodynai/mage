@@ -1,4 +1,4 @@
-import type { FeedDetail, FeedItem, FeedWindow, RoomRunTrace } from "@mage/shared/types";
+import type { AgentRun, AgentRunDetail, FeedDetail, FeedItem, FeedWindow, RoomRunTrace } from "@mage/shared/types";
 import { roomMentionId } from "@mage/shared/room-mentions";
 import type { ChatProjectFile } from "./chat-projects";
 import type { DashboardRecipient, DashboardShare } from "./dashboards";
@@ -121,8 +121,11 @@ function rawRoomAgent<T extends { agentId: string }>(record: T, gateway: Gateway
 }
 
 function normalizeRoomMessage<T extends FeedItem>(row: T, gateway: GatewayName): T {
-  return gateway !== undefined && row.role === "user" && row.mentions
-    ? { ...row, mentions: row.mentions.map((mention) => rawRoomAgent(mention, gateway)) } : row;
+  if (gateway === undefined || (row.role !== "user" && row.role !== "assistant")) return row;
+  const mentions = row.mentions?.map((mention) => rawRoomAgent({ ...mention,
+    live: mention.live && { ...mention.live, waitingFor: mention.live.waitingFor?.map((waited) => rawRoomAgent(waited, gateway)) } }, gateway));
+  return { ...row, ...(mentions && { mentions }),
+    ...(row.role === "assistant" && row.agentId && { agentId: rawAgentId(row.agentId, gateway) }) };
 }
 
 /** The relay qualifies agent IDs in snapshots and deltas, while message text contains raw @tokens. */
@@ -158,6 +161,46 @@ export const cancelRoomMention = (room: RoomScope, messageId: string, agentId: s
   roomRequest<{ ok: true }>(
     scopedPath(room, `/messages/${encodeURIComponent(messageId)}/mentions/${encodeURIComponent(roomAgentWireId(agentId, room.gateway))}`), { method: "DELETE" },
   );
+/** The agent IDs and avatars of a run of a linked gateway, as the room routes of this client name them. */
+function rawRoomRun<T extends AgentRun>(run: T, gateway: GatewayName): T {
+  if (gateway === undefined) return run;
+  const who = <A extends { agentId: string; avatar?: string }>(agent: A): A => roomAvatar(rawRoomAgent(agent, gateway), gateway);
+  return { ...who(run),
+    callerAgentId: rawAgentId(run.callerAgentId, gateway),
+    callerAvatar: run.callerAvatar?.startsWith("/api/rooms/") ? gatewayApiPath(gateway, run.callerAvatar) : run.callerAvatar,
+    waitingFor: run.waitingFor?.map((waited) => rawRoomAgent(waited, gateway)),
+    ...(run.origin.kind === "room" && { origin: { ...run.origin,
+      agentId: rawAgentId(run.origin.agentId, gateway), roomId: rawAgentId(run.origin.roomId, gateway) } }) };
+}
+/** The runs that agents started in the room and its threads. `null` when the gateway has no such route. */
+export async function fetchRoomAgentRuns(room: RoomRef, signal: AbortSignal) {
+  try {
+    const { items } = await roomRequest<{ items: AgentRun[] }>(roomPath(room, "/agent-runs"), { signal });
+    return (items ?? []).map((run) => rawRoomRun(run, room.gateway));
+  } catch (reason) {
+    if ((reason as { status?: number }).status === 404) return null;
+    throw reason;
+  }
+}
+export type RoomAgentRunDetail = AgentRunDetail & { canStop: boolean };
+/** `null` when the run does not exist or the user can't open the room. */
+export async function fetchRoomAgentRun(room: RoomRef, runId: string, signal: AbortSignal): Promise<RoomAgentRunDetail | null> {
+  try {
+    const detail = await roomRequest<RoomAgentRunDetail>(agentRunPath(room, runId), { signal });
+    const gateway = room.gateway;
+    if (gateway === undefined) return detail;
+    return { ...rawRoomRun(detail, gateway),
+      path: detail.path?.map((step) => roomAvatar(rawRoomAgent(step, gateway), gateway)),
+      children: detail.children?.map((child) => rawRoomRun(child, gateway)) };
+  } catch (reason) {
+    const status = (reason as { status?: number }).status;
+    if (status === 404 || status === 403) return null;
+    throw reason;
+  }
+}
+const agentRunPath = (room: RoomRef, runId: string) => roomPath(room, "/agent-runs/" + encodeURIComponent(runId));
+export const stopRoomAgentRun = (room: RoomRef, runId: string) =>
+  roomRequest<{ status: "stopped" | "already_finished" }>(agentRunPath(room, runId) + "/stop", { method: "POST" });
 export const fetchRoomText = (room: RoomRef, section: "instructions" | "notes") =>
   roomRequest<{ text: string }>(roomPath(room, "/" + section));
 export const saveRoomText = (room: RoomRef, section: "instructions" | "notes", text: string) =>

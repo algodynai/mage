@@ -6,6 +6,8 @@ import { RoomPersonAvatar } from "../rooms/RoomAgentAvatar";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { roomRunParts } from "../rooms/room-run-activity";
+import { agentGatewayName } from "../rooms/MentionPill";
+import "../rooms/MentionPill.css";
 import { agentRunIsLive, agentRunNeedsOk, AgentRunStatus, agentRunRow } from "./agent-run-status";
 import { agentRunMoment } from "./agent-run-time";
 import { AgentFiles } from "./AgentFiles";
@@ -69,21 +71,54 @@ export function AgentRunDetail(props: {
   // The gateway could not read the chat of the first agent.
   const unread = () => props.detail?.id === "first" && props.detail.status === "done" && props.detail.endedAt === undefined && !props.detail.reply;
 
-  const parts = createMemo(() => {
+  const rounds = createMemo(() => {
     const detail = props.detail;
     if (!detail) return [];
     const { items, live: round } = detail.steps;
-    const all = roomRunParts(round && agentRunIsLive(detail) ? [...items, round] : items);
+    const turns = (round && agentRunIsLive(detail) ? [...items, round] : items)
+      .map((turn) => ({ id: "id" in turn ? turn.id : undefined, parts: roomRunParts([turn]) }));
     // The chat of the first agent cannot be read: its runs still show as the calls that asked for them.
-    if (detail.id === "first" && !all.length) {
+    if (detail.id === "first" && !turns.some((turn) => turn.parts.length)) {
       // A run that came over a link has no call ID.
-      return (detail.children ?? []).map((child) => ({ type: "tool" as const, call: { id: child.toolCallId || child.id, name: "ask_agent",
-        arguments: { action: "start", agent: child.agentId, message: child.task }, status: "done" as const, isError: false } }));
+      return [{ id: undefined, parts: (detail.children ?? []).map((child) => ({ type: "tool" as const, call: {
+        id: child.toolCallId || child.id, name: "ask_agent",
+        arguments: { action: "start", agent: child.agentId, message: child.task }, status: "done" as const, isError: false } })) }];
     }
-    // The reply block shows the final text of a done run, so the steps leave it out.
-    return detail.status === "done" && all.at(-1)?.type === "text" ? all.slice(0, -1) : all;
+    return turns;
   });
-  const children = createMemo(() => props.detail?.children ?? []);
+  // The reply block shows the final text of a done run, so the steps leave it out. A turn without a message can
+  // come after that text.
+  const replyPart = () => {
+    if (props.detail?.status !== "done") return;
+    const all = rounds().flatMap((turn) => turn.parts);
+    const last = all.at(-1);
+    return last?.type === "text" ? last : [...all].reverse().find((part) => part.type === "text" && part.text === props.detail!.reply);
+  };
+  const steps = createMemo(() => {
+    const reply = replyPart();
+    return rounds().map(({ id, parts }) => ({ id, parts: parts.filter((part) => part !== reply) }));
+  });
+  // No tool call starts the run that a mention in a room starts, so each one gets its own "Asking" step, after
+  // the turn that asked it.
+  const roomChildren = () => props.detail?.origin.kind === "room" ? props.detail.children ?? [] : [];
+  const asking = (child: NonNullable<Detail["children"]>[number]) => ({ type: "tool" as const, call: {
+    id: child.id, name: "ask_agent", status: "done" as const, isError: false,
+    arguments: { action: "start", agent: child.agentId, message: child.task },
+  } });
+  const roomOrigin = () => props.detail?.origin.kind === "room" ? props.detail.origin : undefined;
+  const offlineGateway = () => roomOrigin() && props.detail?.offlineSince !== undefined && !rounds().some((turn) => turn.parts.length)
+    ? props.detail.gateway ?? agentGatewayName(props.detail.agentId) : undefined;
+  const parts = createMemo(() => {
+    // Without the steps of the run, an "Asking" step has no place to show.
+    if (offlineGateway()) return [];
+    const placed = new Set(steps().map((turn) => turn.id));
+    return [
+      ...steps().flatMap((turn) => [...turn.parts, ...roomChildren().filter((child) => turn.id !== undefined && child.turnId === turn.id).map(asking)]),
+      ...roomChildren().filter((child) => child.turnId === undefined || !placed.has(child.turnId)).map(asking),
+    ];
+  });
+  const children = createMemo(() => props.detail?.origin.kind === "room"
+    ? roomChildren().map((child) => ({ ...child, toolCallId: child.id })) : props.detail?.children ?? []);
   const agentRuns = {
     byCall: createMemo(() => new Map(children().map((child) => [child.toolCallId || child.id, child]))),
     byId: createMemo(() => new Map(children().map((child) => [child.id, child]))),
@@ -102,7 +137,18 @@ export function AgentRunDetail(props: {
       setStopping(false);
     }
   }
-  const userName = () => props.detail?.user?.name;
+  const userName = () => roomOrigin()?.user.name ?? props.detail?.user?.name;
+  /**
+   * The request of a room run is the message of the agent, which names the agent that it mentioned.
+   * That name shows as a plain pill. A mention at the start is not in the text at all.
+   */
+  const task = () => {
+    const detail = props.detail!;
+    const at = roomOrigin()?.mentionAt;
+    if (at === undefined || !detail.task.startsWith(detail.name, at)) return detail.task;
+    return <>{detail.task.slice(0, at)}<span class="room-mention-tag">
+      <span class="room-mention-at">@</span>{detail.name}</span>{detail.task.slice(at + detail.name.length)}</>;
+  };
   const firstName = () => userName()?.trim().split(/\s+/)[0];
 
   return <section class="panel-surface agent-run" data-background={props.detail?.origin.source || props.run.origin?.source ? "" : undefined} aria-label={`${props.run.name}’s run`} onKeyDown={(event) => {
@@ -147,13 +193,13 @@ export function AgentRunDetail(props: {
           <div class="agent-run-request">
             <span>Asked by {detail().id === "first" && detail().origin.source
               ? `a ${sourceKindLabel(detail().origin.source!).toLowerCase()}` : detail().callerName} · {agentRunMoment(detail().startedAt)}</span>
-            <p>{detail().task}</p>
+            <p>{task()}</p>
             <AgentFiles files={detail().files} form="button" />
           </div>
           <Show when={detail().path}>{(path) =>
             <ol class="agent-run-path" aria-label="Path">
               <li><Show when={detail().origin.source} fallback={<>
-                <RoomPersonAvatar name={userName() ?? "You"} size={16} class="agent-run-path-avatar" />{firstName() ?? "You"}
+                <RoomPersonAvatar name={userName() ?? "You"} image={roomOrigin()?.user.image} size={16} class="agent-run-path-avatar" />{firstName() ?? "You"}
               </>}>{(source) => <>
                 <SourceAvatar source={source()} />
                 <SourceLink agentId={detail().origin.agentId} source={source()} text={sourceKindLabel(source())} />
@@ -178,7 +224,9 @@ export function AgentRunDetail(props: {
           <Show when={unread()}>
             <p class="agent-conversations-note">The steps and the reply of {detail().name} aren’t available here.</p>
           </Show>
-          <Show when={!unread() && detail().status === "done" && !parts().some((part) => part.type === "tool")}>
+          <Show when={offlineGateway()}>{(gateway) =>
+            <p class="agent-conversations-note">The steps aren’t available while {gateway()} is offline.</p>}</Show>
+          <Show when={!unread() && detail().status === "done" && !parts().some((part) => part.type === "tool") && !offlineGateway()}>
             <p class="agent-conversations-note">Replied without using a tool.</p>
           </Show>
           <Show when={!unread() && detail().status === "done"}>

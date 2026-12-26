@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { roomMentionId, roomMentions, type ChannelAddress, type ChannelMessage, type ChannelSurface, type FeedDetail, type FeedWindow, type RoomMention, type RoomRunStatus, type SubagentCompletion } from "@mage/shared";
+import { isNoReply, NO_REPLY_TOKEN, roomMentionId, roomMentions, type ChannelAddress, type ChannelMessage, type ChannelSurface, type FeedDetail, type FeedWindow, type RoomMention, type RoomRunStatus, type SubagentCompletion } from "@mage/shared";
 import type { FeedSelector } from "../durable/feed.js";
 import type { RoomDeliveryRoute } from "../durable/delivery.js";
 import { snapshotDatabase } from "../durable-mode/backup.js";
 import type { WebSender } from "../durable/contract.js";
+import { GROUP_RESUMING, GROUP_WAITING, MentionLog, migrateMentionLog, type RoomResume } from "./mention-log.js";
 import { projectRoomMessage, type RoomMessage, type RoomMessageAttachment } from "./projection.js";
 import { ChatProjectStore, isSafeChatProjectId } from "../chat-projects/store.js";
 import { canUseRooms } from "./access.js";
@@ -14,6 +15,9 @@ import type { LinkedRooms } from "./linked-rooms.js";
 import { CONTAINER_PROJECT_FILES_DIR } from "../agents/container.js";
 import { attachRoomFile, executeRoomProjectTool, roomProjectPrompt, type RoomAttachment } from "./file-tools.js";
 import { threadDigest } from "../durable/memory.js";
+import { getAgent } from "../config/index.js";
+import { roomAgentsBlock } from "../durable/prompt.js";
+import { configuredHopLimit } from "../durable/hop-limit.js";
 import { firstLine, SURFACE_THREAD_IDLE_MS } from "../durable/threads.js";
 
 export type RoomChannelBinding = ChannelAddress & { id: string; roomId: string; boundBy: string; createdAt: number };
@@ -78,11 +82,19 @@ type ChannelMention = { agentId: string; delivery: RoomDeliveryRoute; message: C
 
 type RoomAuthor =
   | { kind: "user"; attachments?: RoomMessageAttachment[]; mentions?: string[]; surface?: ChannelSurface; channel?: ChannelMention }
-  | { kind: "agent"; agentId: string; ref?: NonNullable<RoomMessage["ref"]>; replyTo?: string[]; report?: true }
+  | { kind: "agent"; agentId: string; ref?: NonNullable<RoomMessage["ref"]>; replyTo?: string[]; report?: true;
+    /** The mention messages whose resume input this turn answered. */
+    resumed?: string[];
+    /** The text is a failure row: it fails the run. */
+    failed?: true }
   | { kind: "subagent"; agentId: string; completion: SubagentCompletion }
   | { kind: "digest" };
 
 type StoredMessage = Omit<RoomMessage, "mentions" | "ref" | "mentionStates" | "replyTo" | "completion" | "attachments"> & {
+  anchor?: string | null;
+  starter?: string | null;
+  waiting?: number | null;
+  notice?: number | null;
   completion: string | null;
   attachments: string | null;
   mentions: string;
@@ -102,7 +114,7 @@ function scopeOf(threadId?: string) {
 function projectedLog({ log, mentions, key }: typeof ROOM_SCOPE | typeof THREAD_SCOPE) {
   return `
   SELECT ${log}.*,
-    (SELECT json_group_array(json_object('agentId', agentId, 'state', state, 'replyId', replyId, 'runId', runId))
+    (SELECT json_group_array(json_object('agentId', agentId, 'state', state, 'replyId', replyId, 'runId', runId, 'reason', reason, 'note', note, 'pending', pending))
      FROM ${mentions} WHERE ${key} = ${log}.${key} AND messageId = ${log}.id) AS mentionStates,
     (SELECT json_group_array(messageId ORDER BY source.seq)
      FROM ${mentions} JOIN ${log} AS source ON source.${key} = ${mentions}.${key} AND source.id = messageId
@@ -119,13 +131,21 @@ export type RoomEvent =
   | { type: "mirrorSynced"; roomId: string; agentId: string }
   | { type: "agentRemoved"; roomId: string; agentId: string; membership: RoomMembership }
   | { type: "agentStatus"; roomId: string; threadId?: string; agentId?: string; messageIds?: string[] }
-  | { type: "roomDeleted"; roomId: string; memberships: RoomMembership[] };
+  | { type: "roomDeleted"; roomId: string; memberships: RoomMembership[] }
+  /** The host of a mirror room sent a resume input for a local agent. */
+  | { type: "resume"; roomId: string; threadId?: string; agentId: string };
 
-function decode({ mentions, ref, mentionStates, replyTo, completion, attachments, ...row }: StoredMessage): RoomMessage {
-  const states = mentionStates ? JSON.parse(mentionStates) as RoomMention[] : undefined;
+type StoredMention = RoomMention & { reason?: NonNullable<RoomMention["notStarted"]>["reason"]; note?: string; pending?: number };
+
+function decode({ mentions, ref, mentionStates, replyTo, completion, attachments, anchor, starter: _starter, waiting: _waiting, notice: _notice, ...row }: StoredMessage): RoomMessage {
+  const states = mentionStates ? JSON.parse(mentionStates) as StoredMention[] : undefined;
   return {
     ...row, ...(attachments && { attachments: JSON.parse(attachments) }), ...(completion && { completion: JSON.parse(completion) }), mentions: JSON.parse(mentions), ref: ref === null ? null : JSON.parse(ref),
-    mentionStates: states?.map(({ agentId, state, replyId, runId }) => ({ agentId, state, ...(replyId && { replyId }), ...(state === "ended" && runId && { runId }) })),
+    ...(anchor && { anchor }),
+    mentionStates: states?.map(({ agentId, state, replyId, runId, reason, note, pending }) => ({
+      agentId, state, ...(replyId && { replyId }), ...(state === "ended" && runId && { runId }),
+      ...(reason && { notStarted: { reason, text: note ?? "" } }), ...(pending === 1 && { pending: true as const }),
+    })),
     replyTo: replyTo ? JSON.parse(replyTo) : undefined,
   };
 }
@@ -167,11 +187,15 @@ function migrate(db: Database.Database) {
     const roomColumns = db.pragma("table_info(rooms)") as { name: string }[];
     if (!roomColumns.some(({ name }) => name === "hostPeer")) db.exec("ALTER TABLE rooms ADD COLUMN hostPeer TEXT");
     if (!roomColumns.some(({ name }) => name === "archivedAt")) db.exec("ALTER TABLE rooms ADD COLUMN archivedAt INTEGER");
+    migrateMentionLog(db);
   }).immediate();
 }
 
 export class RoomStore {
   linked?: LinkedRooms;
+  readonly mentionLog = new MentionLog(() => this.open());
+  /** Accepts or refuses the mentions of a stored agent message, before anybody hears of the message. */
+  agentMentioned?: (row: RoomMessage, threadId?: string) => void;
   /** Source of thread timestamps and idle checks. The Durable host replaces it with its injectable clock. */
   clock: () => number = Date.now;
   /** Display name of a registered agent. The Durable host supplies the configured name. */
@@ -409,7 +433,10 @@ export class RoomStore {
     return {
       filesPath: project.store.filesDirectory(id),
       attach: (source: RoomAttachment, name: string, mayWrite: () => boolean) => attachRoomFile(project, source, name, mayWrite),
-      prompt: () => roomProjectPrompt(project),
+      prompt: async () => {
+        const [prompt, agents] = [await roomProjectPrompt(project), this.agentsPrompt(id, agentId)];
+        return { ...prompt, ...(agents && { agents }) };
+      },
       execute: (name: string, args: unknown, author: string, mayWrite: () => boolean) =>
         executeRoomProjectTool(name, args, project, author, mayWrite),
     };
@@ -628,12 +655,13 @@ export class RoomStore {
 
   private deleteAgentRow({ roomId, agentId, generation }: RoomMembership) {
     const db = this.open();
+    const outcome = `failed: ${this.memberName(roomId, agentId)} left the room`;
     db.prepare("DELETE FROM room_agents WHERE roomId = ? AND agentId = ?").run(roomId, agentId);
     db.prepare("INSERT OR REPLACE INTO room_agent_generations VALUES (?, ?, ?)").run(roomId, agentId, generation);
-    db.prepare("UPDATE room_mentions SET state = 'ended' WHERE roomId = ? AND agentId = ? AND state IN ('received', 'working')")
-      .run(roomId, agentId);
-    db.prepare("UPDATE room_thread_mentions SET state = 'ended' WHERE roomId = ? AND agentId = ? AND state IN ('received', 'working')")
-      .run(roomId, agentId);
+    for (const table of ["room_mentions", "room_thread_mentions"]) {
+      db.prepare(`UPDATE ${table} SET state = 'ended', pending = 0, outcome = COALESCE(outcome, ?) WHERE roomId = ? AND agentId = ? AND state IN ('received', 'working')`)
+        .run(outcome, roomId, agentId);
+    }
   }
 
   private agentRemoved(membership: RoomMembership) {
@@ -672,6 +700,13 @@ export class RoomStore {
   }
 
   setRun(roomId: string, agentId: string, run?: RoomAgentRun, threadId?: string) {
+    if (run && !this.room(roomId)?.hostPeer) {
+      // A resumed turn and a joined mention show with the first mention of their run.
+      const anchor = this.liveRunAnchor(roomId, agentId, threadId) ?? run.messageId;
+      const starter = this.mentionLog.starterOf(roomId, threadId, anchor);
+      if (starter) run = { ...run, messageId: anchor, startedBy: { id: starter.id, name: starter.name } };
+      this.mentionLog.recordTurn(roomId, threadId, agentId, run.runId, anchor);
+    }
     const key = threadId === undefined ? roomId : "thread:" + threadId;
     const agents = this.runs.get(key) ?? new Map<string, RoomRunStatus>();
     const previous = agents.get(agentId);
@@ -713,7 +748,8 @@ export class RoomStore {
       `);
       return mentions.reduce((count, item) => count + update.run({ scope: threadId ?? roomId, agentId, ...item }).changes, 0);
     }).immediate();
-    const author = run && this.messageAuthor(roomId, run.messageId, threadId);
+    this.anchorMentions(roomId, agentId, threadId, mentions.filter(({ state }) => state === "working").map(({ messageId }) => messageId));
+    const author = run && this.mentionLog.starterOf(roomId, threadId, run.messageId);
     if (this.present(member)) {
       this.setRun(roomId, agentId, author && run ? { ...run, startedBy: { id: author.id, name: author.name } } : undefined, threadId);
     }
@@ -966,6 +1002,66 @@ export class RoomStore {
       .pluck().all(roomId, agentId) as string[];
   }
 
+  /** The present agents that a mention of an agent can reach: all but those of an older linked gateway. */
+  mentionableAgents(roomId: string): string[] {
+    return (this.open().prepare("SELECT agentId FROM room_agents WHERE roomId = ? AND agentMentions = 1 ORDER BY agentId")
+      .pluck().all(roomId) as string[]).filter((agentId) => !agentId.includes("@") || !!this.membership(roomId, agentId)?.peer);
+  }
+
+  /** What the gateway of a borrowed agent said, kept for the time while it is offline. */
+  /** Only with at least two agents that can mention each other. */
+  private agentsPrompt(roomId: string, reader: string): string | undefined {
+    const members = this.mentionableAgents(roomId).flatMap((id) => this.membership(roomId, id) ?? [])
+      .filter((member) => this.present(member));
+    if (members.length < 2 || !members.some(({ agentId }) => agentId === reader)) return;
+    return roomAgentsBlock(members.filter(({ agentId }) => agentId !== reader).map((member) => {
+      const id = member.agentId;
+      const role = member.peer ? this.linked?.advertised(member)?.description : getAgent(id)?.role;
+      return { id: roomMentionId(id), name: this.memberName(roomId, id), ...(role && { role }) };
+    }), configuredHopLimit());
+  }
+
+  setAgentMentions({ roomId, agentId }: RoomMembership, supported: boolean, displayName?: string) {
+    this.open().prepare("UPDATE room_agents SET agentMentions = ?, displayName = COALESCE(?, displayName) WHERE roomId = ? AND agentId = ?")
+      .run(Number(supported), displayName ?? null, roomId, agentId);
+  }
+
+  /** The name of an agent of this room, also while its gateway is offline. */
+  memberName(roomId: string, agentId: string): string {
+    const member = this.membership(roomId, agentId);
+    if (!member?.peer) return this.agentName(agentId);
+    return this.linked?.agentName(member) ?? this.open().prepare("SELECT displayName FROM room_agents WHERE roomId = ? AND agentId = ?")
+      .pluck().get(roomId, agentId) as string | null ?? roomMentionId(agentId);
+  }
+
+  /** The live turn of an agent in a room or thread. */
+  currentRun(roomId: string, agentId: string, threadId?: string): RoomRunStatus | undefined {
+    return this.runs.get(threadId === undefined ? roomId : "thread:" + threadId)?.get(agentId);
+  }
+
+  /**
+   * The one live run of an agent in a room or thread, as the message that started it. It comes from host records:
+   * a waiting run, else the oldest run of the requests that the agent works on and of the requests in `taken`,
+   * which a turn takes in now. The order that the gateway of a borrowed agent sends never decides it.
+   */
+  liveRunAnchor(roomId: string, agentId: string, threadId?: string, taken: readonly string[] = []): string | undefined {
+    const waiting = this.mentionLog.openGroupsOf(roomId, threadId, agentId)[0]?.anchor;
+    if (waiting) return waiting;
+    const position = (id: string) => Number(id.slice(id.indexOf("_") + 1));
+    const anchors = [...this.mentionLog.workingAnchors(roomId, threadId, agentId),
+      ...taken.map((id) => this.mentionLog.mention(threadId, roomId, id, agentId)?.anchor ?? id)];
+    return anchors.sort((a, b) => position(a) - position(b))[0];
+  }
+
+  private anchorMentions(roomId: string, agentId: string, threadId: string | undefined, messageIds: readonly string[]) {
+    const anchor = this.liveRunAnchor(roomId, agentId, threadId) ?? this.currentRun(roomId, agentId, threadId)?.messageId ??
+      this.liveRunAnchor(roomId, agentId, threadId, messageIds)!;
+    for (const messageId of messageIds) {
+      const mention = this.mentionLog.mention(threadId, roomId, messageId, agentId);
+      if (mention && !mention.anchor) this.mentionLog.update(mention, { anchor });
+    }
+  }
+
   append(roomId: string, producerId: string, author: WebSender, text: string, metadata: RoomAuthor = { kind: "user" }, threadId?: string) {
     if (this.room(roomId)?.hostPeer) throw new Error("Mirror rooms require a host append");
     const db = this.open();
@@ -977,6 +1073,15 @@ export class RoomStore {
         .get(scopeId, producerId) as StoredMessage | undefined;
       if (existing) return { row: decode(existing), duplicate: true };
 
+      const agentTurn = metadata.kind === "agent" ? this.mentionLog.agentTurn({
+        roomId, threadId, agentId: metadata.agentId, text, replyTo: metadata.replyTo ?? [], failed: metadata.failed,
+        agents: this.isArchived(roomId) || !this.mentionableAgents(roomId).includes(metadata.agentId) ? [] : this.mentionableAgents(roomId),
+        anchor: this.liveRunAnchor(roomId, metadata.agentId, threadId, metadata.replyTo),
+      }) : undefined;
+      const settle = (rowId?: string) => metadata.kind === "agent" && agentTurn ? this.mentionLog.settleTurn({
+        roomId, threadId, agentId: metadata.agentId, rowId, text, replyTo: metadata.replyTo ?? [], resumed: metadata.resumed ?? [],
+        anchor: agentTurn.anchor, mentions: agentTurn.mentions, failed: metadata.failed,
+      }) : 0;
       const seq = this.lastSeq(roomId, threadId) + 1;
       const timestamp = threadId === undefined ? Date.now() : this.clock();
       const row: StoredMessage = {
@@ -990,22 +1095,33 @@ export class RoomStore {
         ref: metadata.kind === "agent" && metadata.ref ? JSON.stringify(metadata.ref) : null,
         mentions: JSON.stringify(metadata.kind === "user"
           ? metadata.mentions ?? roomMentions(text, this.memberships(roomId).filter((member) => this.present(member) &&
-              (member.peer || !member.agentId.includes("@"))).map(({ agentId }) => agentId)) : []),
+              (member.peer || !member.agentId.includes("@"))).map(({ agentId }) => agentId)) : agentTurn?.mentions ?? []),
       };
       this.insertLog(row, threadId);
+      if (agentTurn?.anchor !== undefined) {
+        // A turn that only had refused mentions to read about must not start another such turn. A turn that also
+        // answered a mention did not start from the notice alone.
+        const notice = agentTurn.open.length > 0 && metadata.kind === "agent" && !metadata.replyTo?.length && agentTurn.open
+          .filter((group) => metadata.resumed?.includes(group.messageId))
+          .every((group) => this.mentionLog.mentionsOf(roomId, threadId, group.messageId).every((mention) => mention.reason));
+        db.prepare(`UPDATE ${log} SET anchor = ?, starter = ?, waiting = ?, notice = ? WHERE ${key} = ? AND id = ?`).run(
+          agentTurn.anchor, JSON.stringify(agentTurn.starter), agentTurn.mentions.length ? GROUP_WAITING : null,
+          Number(notice && !!metadata.resumed?.length), scopeId, row.id);
+        for (const agentId of agentTurn.mentions) {
+          const offline = Number(!this.present(this.membership(roomId, agentId)!));
+          db.prepare(`INSERT INTO ${mentions} (${key}, messageId, agentId, state, pending, offline${threadId === undefined ? "" : ", roomId"}) VALUES (?, ?, ?, 'received', 1, ?${threadId === undefined ? "" : ", ?"})`)
+            .run(scopeId, row.id, agentId, offline, ...(threadId === undefined ? [] : [roomId]));
+          mentionChanges++;
+        }
+      }
       if (threadId !== undefined) this.touchThread(threadId, row, metadata.kind === "user");
       if (metadata.kind === "user") {
         const insert = db.prepare(`INSERT INTO ${mentions} (${key}, messageId, agentId, state${threadId === undefined ? "" : ", roomId"}) VALUES (?, ?, ?, 'received'${threadId === undefined ? "" : ", ?"})`);
         for (const agentId of new Set(JSON.parse(row.mentions) as string[])) {
           mentionChanges += (threadId === undefined ? insert.run(scopeId, row.id, agentId) : insert.run(scopeId, row.id, agentId, roomId)).changes;
         }
-      } else if (metadata.kind === "agent" && metadata.replyTo?.length) {
-        const reply = db.prepare(`
-          UPDATE ${mentions} SET state = 'replied', replyId = ?
-          WHERE ${key} = ? AND messageId = ? AND agentId = ? AND state IN ('received', 'working')
-        `);
-        for (const messageId of metadata.replyTo) mentionChanges += reply.run(row.id, scopeId, messageId, metadata.agentId).changes;
       }
+      mentionChanges += settle(row.id);
       if (metadata.kind === "user" && metadata.channel && threadId === undefined) {
         const { delivery, agentId, message, history } = metadata.channel;
         const { bindingId, generation } = delivery.room;
@@ -1021,6 +1137,9 @@ export class RoomStore {
       }
       return { row: decode(row), duplicate: false };
     }).immediate();
+    if (!result.duplicate && metadata.kind === "agent" && result.row.mentions?.length) {
+      this.agentMentioned?.(result.row, threadId);
+    }
     if (!result.duplicate) {
       this.emit(threadId === undefined ? { type: "appended", roomId, row: result.row }
         : { type: "threadAppended", roomId, threadId, row: result.row });
@@ -1029,11 +1148,41 @@ export class RoomStore {
     return result;
   }
 
+  /**
+   * The IDs that the gateway of a borrowed agent may name: open requests that this agent got, and messages of
+   * its own that it has a resume for. Any other ID would let it choose who started its run.
+   */
+  ownTurnIds(roomId: string, agentId: string, { replyTo, resumed }: { replyTo?: string[]; resumed?: string[] }, threadId?: string) {
+    const resuming = this.mentionLog.openGroupsOf(roomId, threadId, agentId).filter((group) => group.waiting === GROUP_RESUMING);
+    return {
+      replyTo: replyTo?.filter((messageId) => {
+        const mention = this.mentionLog.mention(threadId, roomId, messageId, agentId);
+        return !!mention && !mention.pending && (mention.state === "received" || mention.state === "working");
+      }),
+      resumed: resumed?.filter((messageId) => resuming.some((group) => group.messageId === messageId)),
+    };
+  }
+
+  /** Ends what a turn answered without a message: an agent that has nothing to add posts none. */
+  settleSilentTurn(roomId: string, producerId: string, metadata: Extract<AgentRoomAuthor, { kind: "agent" }>, threadId?: string) {
+    const { agentId, replyTo = [], resumed = [] } = metadata;
+    const changes = this.open().transaction(() => {
+      const turn = this.mentionLog.agentTurn({ roomId, threadId, agentId, text: NO_REPLY_TOKEN, replyTo, agents: [],
+        anchor: this.liveRunAnchor(roomId, agentId, threadId, replyTo) });
+      if (!this.mentionLog.recordSilentTurn({ roomId, threadId, producerId, agentId, anchor: turn.anchor, ref: metadata.ref,
+        afterSeq: this.lastSeq(roomId, threadId), timestamp: Date.now() })) return;
+      return this.mentionLog.settleTurn({ roomId, threadId, agentId, text: NO_REPLY_TOKEN, replyTo, resumed, anchor: turn.anchor, mentions: [] });
+    }).immediate();
+    if (changes !== undefined && (changes || resumed.length)) this.mentionsChanged(roomId, threadId);
+  }
+
+  /** No row comes back for a `NO_REPLY` answer. */
   async appendFromAgent(roomId: string, agentId: string, producerId: string, author: WebSender, text: string, metadata: AgentRoomAuthor, threadId?: string) {
     if (this.room(roomId)?.hostPeer) {
       if (!this.linked) throw new Error("Linked rooms unavailable");
       return this.linked.append(roomId, agentId, producerId, author, text, metadata, threadId);
     }
+    if (metadata.kind === "agent" && isNoReply(text)) return void this.settleSilentTurn(roomId, producerId, metadata, threadId);
     return this.append(roomId, producerId, author, text, metadata, threadId).row;
   }
 
@@ -1232,6 +1381,7 @@ export class RoomStore {
       AND submissionId = @submissionId AND (state = 'received' OR (@state = 'ended' AND state = 'working'))
       RETURNING messageId
     `).pluck().all({ scope: threadId ?? roomId, agentId, submissionId, state, runId: runId ?? null }) as string[];
+    if (state === "working") this.anchorMentions(roomId, agentId, threadId, changed);
     if (changed.length) this.emit({ type: "agentStatus", roomId, ...(threadId !== undefined && { threadId }), agentId, messageIds: changed });
   }
 
@@ -1249,17 +1399,26 @@ export class RoomStore {
     const mention = this.open().prepare(`SELECT state, submissionId FROM ${mentions} WHERE ${key} = ? AND messageId = ? AND agentId = ?`)
       .get(threadId ?? roomId, messageId, agentId) as { state: RoomMention["state"]; submissionId: number | null } | undefined;
     if (!mention) return { status: "missing" } as const;
-    const author = this.messageAuthor(roomId, messageId, threadId);
+    const author = this.mentionLog.starterOf(roomId, threadId, messageId);
     if (role !== "owner" && (!author || author.surface || author.id !== userId)) return { status: "forbidden" } as const;
     if (mention.state !== "received") return { status: "conflict" } as const;
     return { status: "received", submissionId: mention.submissionId } as const;
   }
 
-  endUnsubmittedMention(roomId: string, messageId: string, agentId: string, threadId?: string) {
+  /** The requests that one queued submission still carries for this agent. */
+  openSubmissionMentions(roomId: string, agentId: string, submissionId: number, threadId?: string): string[] {
+    const { mentions, key } = scopeOf(threadId);
+    return this.open().prepare(`
+      SELECT messageId FROM ${mentions} WHERE ${key} = ? AND agentId = ? AND submissionId = ? AND state IN ('received', 'working')
+    `).pluck().all(threadId ?? roomId, agentId, submissionId) as string[];
+  }
+
+  /** Ends one request that no turn took in. */
+  endReceivedMention(roomId: string, messageId: string, agentId: string, threadId?: string) {
     const { mentions, key } = scopeOf(threadId);
     const { changes } = this.open().prepare(`
       UPDATE ${mentions} SET state = 'ended'
-      WHERE ${key} = ? AND messageId = ? AND agentId = ? AND state = 'received' AND submissionId IS NULL
+      WHERE ${key} = ? AND messageId = ? AND agentId = ? AND state = 'received'
     `).run(threadId ?? roomId, messageId, agentId);
     if (changes) this.emit({ type: "agentStatus", roomId, ...(threadId !== undefined && { threadId }), agentId, messageIds: [messageId] });
   }
@@ -1271,6 +1430,19 @@ export class RoomStore {
       WHERE ${key} = ? AND id = ? AND authorKind = 'user'
     `).get(threadId ?? roomId, messageId) as (WebSender & { surface: ChannelSurface | null }) | undefined;
   }
+
+  addResume(resume: RoomResume) {
+    this.mentionLog.addResume(resume);
+    this.emit({ type: "resume", roomId: resume.roomId, threadId: resume.threadId, agentId: resume.agentId });
+  }
+
+  /** Tells the feeds and linked gateways that mention states changed. */
+  mentionsChanged(roomId: string, threadId?: string) {
+    this.emit({ type: "agentStatus", roomId, ...(threadId !== undefined && { threadId }) });
+  }
+
+  /** Adds the live state of runs to the mentions of feed items. `RoomMentions` supplies it. */
+  decorate?: (items: FeedWindow["items"], roomId: string, threadId?: string) => FeedWindow["items"];
 
   window(roomId: string, limit: number): FeedWindow;
   window(roomId: string, limit: number, selector: FeedSelector | undefined, threadId?: string): FeedWindow | undefined;
@@ -1310,9 +1482,13 @@ export class RoomStore {
       return !member || this.present(member);
     });
     return {
-      items: this.events(roomId, start, end, threadId).map(projectRoomMessage),
+      items: this.decorated(this.events(roomId, start, end, threadId).map(projectRoomMessage), roomId, threadId),
       hasBefore: start > 0, hasAfter: end < last, live: null, roomRuns, roomQueued,
     };
+  }
+
+  private decorated(items: FeedWindow["items"], roomId: string, threadId?: string) {
+    return this.decorate?.(items, roomId, threadId) ?? items;
   }
 
   get(roomId: string, id: string, threadId?: string) {
@@ -1321,7 +1497,7 @@ export class RoomStore {
       .get(threadId ?? roomId, id) as StoredMessage | undefined;
     if (!row) return;
     const message = decode(row);
-    const detail: FeedDetail = { ...projectRoomMessage(message), reasoning: [], toolCalls: [] };
+    const detail: FeedDetail = { ...this.decorated([projectRoomMessage(message)], roomId, threadId)[0]!, reasoning: [], toolCalls: [] };
     const source = message.authorKind === "agent" && message.agentId && message.ref
       ? { agentId: message.agentId, ref: message.ref } : undefined;
     return { detail, source };

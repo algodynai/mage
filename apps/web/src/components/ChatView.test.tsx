@@ -4163,11 +4163,14 @@ describe("ChatView abort handling", () => {
       vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/askable-agents")
         ? new Promise<Response>((resolve) => { answer = resolve; })
         : Response.json({}));
+      const button = () => queryByRole(container, "button", { name: "Mention an agent" });
       type(composer, "@");
       await tick();
       expect(menu(container)).toBeNull();
+      expect(button()).toBeNull();
       answer(Response.json({ agents: [{ id: "lode", name: "Lode" }], instructions: "" }));
       await waitFor(() => expect(names(container)).toEqual(["Lode"]));
+      expect(button()).not.toBeNull();
       type(composer, "");
       type(composer, "@lo");
       await tick();

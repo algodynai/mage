@@ -51,9 +51,10 @@ export function createDirectMentions(props: {
       ...agent, wireId: agent.id, token: rawAgentId(agent.id, props.gateway()),
     }));
   });
+  // While a read runs there is no choice and no button. The hint and the pills keep the last list.
+  const choices = () => reading() ? [] : agents();
   const picker = createMentionPicker({
-    // The last list stays for the button, hint and pills, but it is never a choice while a new read runs.
-    agents: () => reading() ? [] : agents(), text: props.text, setText: props.setText, textarea: props.textarea, locked: props.locked, onPlaced: props.onPlaced,
+    agents: choices, text: props.text, setText: props.setText, textarea: props.textarea, locked: props.locked, onPlaced: props.onPlaced,
   });
   const chat = createMemo(props.chat);
   createEffect(on([props.agentId, chat], () => { picker.close(); load(); }));
@@ -61,7 +62,7 @@ export function createDirectMentions(props: {
   const typing = createMemo(picker.typing);
   createEffect(on(typing, (open) => { if (open) load(); }, { defer: true }));
 
-  const available = () => agents().length > 0;
+  const available = () => choices().length > 0;
   const tagged = createMemo<MentionAgent[]>(() => agents().map(({ token, name, wireId }) => ({ token, name, id: wireId })));
   const hint = createMemo(() => {
     const byToken = new Map(agents().map((agent) => [agent.token, agent.name]));

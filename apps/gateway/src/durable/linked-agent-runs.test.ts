@@ -41,7 +41,7 @@ async function fakePeer(answer: (frame: RoomFrame) => unknown, older = false) {
     return true;
   });
   cleanups.push(() => fs.rm(home, { recursive: true, force: true }), () => service.close(), () => links.close());
-  return { service, links, sent };
+  return { links, sent };
 }
 
 const start = (runId: string): RemoteStart => ({
@@ -52,20 +52,6 @@ it("lists no agents of a gateway that does not announce support, and sends it no
   const { links, sent } = await fakePeer(() => [{ id: "iris", name: "Iris" }], true);
   expect(await links.list()).toEqual([]);
   expect(sent).toEqual([]);
-});
-
-it("sends a stop only after the answer to the start", async () => {
-  let answerStart!: (value: unknown) => void;
-  const { links, service, sent } = await fakePeer((frame) =>
-    frame.op === "ask_start" ? new Promise((resolve) => { answerStart = resolve; }) : {});
-  const runId = randomUUID();
-  const started = links.start("ridge#1", start(runId));
-  const synced = links.sync(runId);
-  await vi.waitFor(() => expect(sent).toEqual(["ask_start"]));
-  answerStart({ ok: true });
-  expect(await started).toEqual({ state: "ok" });
-  await synced;
-  expect(service.runById(runId)).toBeUndefined();
 });
 
 it("keeps a start with no answer open, and reports a refusal as data", async () => {
@@ -197,6 +183,34 @@ it("keeps a run open after a lost answer, applies a repeated status once, and de
   await links.sync(runId);
   expect(service.runById(runId)).toMatchObject({ status: "stopped" });
   expect(service.runById(runId)!.reply).toBeUndefined();
+});
+
+it("stops a waiting turn at once, and sends one stop after the answer to the start", async () => {
+  const toPeer: RoomFrame[] = [];
+  let answerStart!: (value: unknown) => void;
+  const { ask, service, links } = await linkedService({ answer: (frame) => {
+    if (frame.op === "ask_list") return [{ id: "iris", name: "Iris" }];
+    toPeer.push(frame);
+    if (frame.op === "ask_start") return new Promise((resolve) => { answerStart = resolve; });
+    return frame.op === "ask_stop" ? { ok: true } : {};
+  } });
+  const waiting = ask({ action: "start", agent: "iris@ridge", message: "Count." });
+  await vi.waitFor(() => expect(toPeer.map((frame) => frame.op)).toEqual(["ask_start"]));
+  const runId = (toPeer[0] as { runId?: string }).runId!;
+
+  await service.stopTurn("turn");
+  expect(service.runById(runId)).toMatchObject({ status: "stopped", stoppedBy: "user" });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(toPeer.map((frame) => frame.op)).toEqual(["ask_start"]);
+
+  answerStart({ ok: true });
+  expect(await waiting).toMatchObject({ runId, status: "stopped" });
+  const stops = () => toPeer.filter((frame) => frame.op === "ask_stop");
+  const oneStop = [{ op: "ask_stop", runId, stoppedBy: "user" }];
+  // The service sends the stop. Only then does the test read the run again, to find a second stop.
+  await vi.waitFor(() => expect(stops()).toEqual(oneStop));
+  await links.sync(runId);
+  expect(stops()).toEqual(oneStop);
 });
 
 it("writes nothing of a status that is not one tree below the requested run", async () => {

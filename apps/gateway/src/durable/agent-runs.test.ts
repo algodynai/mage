@@ -398,6 +398,41 @@ describe("handoff reports", () => {
     await vi.waitFor(async () => expect((await ask({ action: "status", runId: manager.runId })).reply).toBe("Final."));
   });
 
+  it("wakes once when one run settles before the turn ends and another after it", async () => {
+    const delivered = idle();
+    let turnLive = true;
+    const seen: boolean[] = [];
+    hosts.pilot!.agentTurnLive = async () => { seen.push(turnLive); return turnLive; };
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    await ask({ action: "start", agent: "zed", message: "Water?", mode: "async" });
+    hosts.pom!.settle({ state: "done", reply: "Loam." });
+    await vi.waitFor(() => expect(seen).toContain(true), { timeout: 3000 });
+    turnLive = false;
+    await vi.waitFor(() => expect(seen).toContain(false), { timeout: 3000 });
+    expect(delivered).toEqual([]);
+    hosts.zed!.settle({ state: "done", reply: "Daily." });
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 3000 });
+    expect(delivered[0]!.reports.map((report) => report.text)).toEqual(["Loam.", "Daily."]);
+  });
+
+  it("reports a stopped run, and one that a restart interrupted", async () => {
+    const stopped = await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    const lost = await ask({ action: "start", agent: "zed", message: "Water?", mode: "async" });
+    await service.stopRunTree(stopped.runId, "user");
+    service.close();
+    hosts.zed!.outcome = undefined;
+    service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+    const delivered = idle();
+    await service.reconcile();
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 3000 });
+    expect(delivered[0]!.reports).toMatchObject([
+      { run: stopped.runId, status: "stopped", stoppedBy: "user" },
+      { run: lost.runId, status: "failed", error: "Interrupted by a gateway restart" },
+    ]);
+    expect(delivered[0]!.text).toContain("Stopped by user.");
+    expect(delivered[0]!.text).toContain("Interrupted by a gateway restart");
+  });
+
   it("never reports a run that was stored before handoffs existed", async () => {
     await start("pom", { waitLimitMs: 1 });
     service.close();

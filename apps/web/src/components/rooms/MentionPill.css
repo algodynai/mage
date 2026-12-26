@@ -1,6 +1,7 @@
 .room-mention { display: inline-block; vertical-align: 1px; }
 
-.room-mention-pill {
+.room-mention-pill,
+.room-mention-tag {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -15,11 +16,14 @@
   font-size: 15px;
   font-weight: 500;
   line-height: 24px;
-  cursor: pointer;
+  cursor: default;
   --e1: var(--accent);
   --e2: oklch(from var(--accent) calc(l + .1) calc(c * .75) h);
   --e3: oklch(from var(--accent) calc(l + .04) calc(c * .9) h);
 }
+
+.room-mention-pill { cursor: pointer; }
+.room-mention-tag { vertical-align: 1px; white-space: nowrap; }
 
 .room-mention-at { margin-right: -4px; color: var(--ink-faint); }
 .room-mention-pill[data-state="ended"] { color: var(--ink-muted); }

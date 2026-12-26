@@ -27,6 +27,7 @@ export function askAgentsBlock(agents: readonly AskableAgent[]) {
   return [
     "<available_agents>",
     "You can ask these agents for help with ask_agent.",
+    "When the user writes @ and one of these ids, bring that agent in with ask_agent. If you think that asking it will not help, say why and ask the user to confirm first. Never ignore a mention silently.",
     "Use mode sync for a short answer that you need now. Use mode async for long work: say who you asked, end your turn, and one later message brings all reports.",
     ...agents.filter((agent) => !agent.gateway).map(agentLine),
     ...[...new Set(agents.flatMap(({ gateway }) => gateway ? [gateway] : []))].flatMap((gateway) => [

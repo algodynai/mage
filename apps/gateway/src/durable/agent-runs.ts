@@ -265,6 +265,12 @@ export class AgentRunStore {
 
   group(turnKey: string) { return this.groups("WHERE turn_key = ?", turnKey)[0]; }
   openGroups() { return this.groups("WHERE delivered = 0 ORDER BY rowid"); }
+
+  workingAgentIds(actingUser: string): Set<string> {
+    const rows = this.db.prepare(`SELECT DISTINCT asked_agent FROM runs WHERE status = 'working'
+      AND conversation_id IN (SELECT id FROM conversations WHERE acting_user = ?)`).all(actingUser) as { asked_agent: string }[];
+    return new Set(rows.map((row) => row.asked_agent));
+  }
   groupRuns(turnKey: string) { return this.runs("WHERE turn_key = ? ORDER BY started_at, rowid", turnKey); }
 
   endTurn(turnKey: string): void {
@@ -1228,6 +1234,9 @@ export class AgentRunsService {
       .sort((a, b) => a.startedAt - b.startedAt);
     return runs.filter((run, index) => runs.findIndex((other) => askedAgentWireId(other) === askedAgentWireId(run)) === index);
   }
+
+  /** The agents that run for this viewer now, in any chat. */
+  workingAgentIds(viewerOwner: string): Set<string> { return this.store.workingAgentIds(viewerOwner); }
 
   runById(runId: string) { return this.store.getRun(runId); }
   conversationById(id: string) { return this.store.getConversation(id); }

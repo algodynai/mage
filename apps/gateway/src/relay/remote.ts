@@ -191,6 +191,12 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   for (const key of ["items", "steps", "working", "owned", "shared", "dashboard"]) {
     if (record[key] && typeof record[key] === "object") record[key] = suffixAgentIds(record[key], gatewayName);
   }
+  // The askable agents of an agent name each agent by `id`. The instructions stay raw: the remote model reads them.
+  if (typeof record.instructions === "string" && Array.isArray(record.agents)) {
+    record.agents = (record.agents as Array<Record<string, unknown> & { id: string }>).map((agent) => ({
+      ...suffixAgentIds(agent, gatewayName) as object, id: addGatewaySuffix(agent.id, gatewayName), gateway: gatewayName,
+    }));
+  }
   if (typeof record.avatar === "string") {
     record.avatar = suffixAvatarUrl(record.avatar, gatewayName);
   }

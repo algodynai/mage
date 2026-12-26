@@ -389,7 +389,7 @@ export function Activity(props: ActivityProps) {
   // A line that holds only repeated status checks has nothing to show.
   const empty = () => !props.running && props.steps.length > 0 && !visible().length;
 
-  return <Show when={!empty()}><details class="yp-activity" data-state={props.running ? "run" : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
+  return <Show when={!empty()}><details class="yp-activity" data-state={props.running ? (waitingOnAgents() ? "wait" : "run") : undefined} data-settled={firstLabel() ? "" : undefined} ref={(el) => bind("group", el, () => setHistoryViewed(true))}>
     <summary class="yp-activity__line">
       <span class="yp-activity__glyph">
         <Show when={props.running} fallback={<Marker summary nova={nova}
@@ -404,7 +404,7 @@ export function Activity(props: ActivityProps) {
           <span class="is-out" data-label={previous()} aria-hidden="true" />
         }</Show>
         <For each={[label()]}>{(current) =>
-          <span classList={{ "yp-thinking__text": props.running }}>{current}</span>
+          <span classList={{ "yp-thinking__text": props.running && !waitingOnAgents() }}>{current}</span>
         }</For>
       </span>
       <Icon name="chevron-right" class="yp-activity__chev" size={13} aria-hidden="true" />

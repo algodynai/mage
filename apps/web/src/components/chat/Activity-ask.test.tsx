@@ -104,6 +104,9 @@ it("names only the agents that still work while the only live call checks asked 
   ], maps(run(), connie), (root) => {
     const summary = getByText(root, "Waiting for Connie · 2 agents asked").closest("summary")!;
     expect(getByRole(summary, "img", { name: "Waiting" })).toBeTruthy();
+    // The waiting line stays muted: no sweep and no running ink.
+    expect(summary.querySelector(".yp-thinking__text")).toBeNull();
+    expect(summary.closest(".yp-activity")!.getAttribute("data-state")).toBe("wait");
   }, { running: true });
 });
 

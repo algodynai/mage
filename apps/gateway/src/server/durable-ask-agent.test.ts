@@ -53,6 +53,10 @@ it("asks another agent, uses its answer in the same reply, and leaves its Main u
   try {
     gateway.script("Noted.");
     expect((await gateway.send("local", "The orchard gate code is 42.", { clientSendId: "seed" })).status).toBe(202);
+    const scoutActivity = async () =>
+      (await (await gateway.request("local", "/api/me/agent-activity")).json()).agents.scout;
+    const scoutBefore = await scoutActivity();
+    expect(scoutBefore).toMatchObject({ unread: false, lastResponseAt: 0 });
     gateway.script(
       { tool: "ask_agent", args: { action: "start", agent: "scout", message: "Count the pear crates." } },
       "Seven pear crates.",
@@ -105,6 +109,10 @@ it("asks another agent, uses its answer in the same reply, and leaves its Main u
     const scoutFeed: FeedWindow = await (await gateway.request("local", "/api/agents/scout/feed")).json();
     expect(scoutFeed.items).toEqual([]);
     expect(scoutFeed.live).toBeNull();
+    expect(await scoutActivity()).toEqual(scoutBefore);
+    // The read works: the same call shows the unread reply of the caller.
+    expect((await (await gateway.request("local", "/api/me/agent-activity")).json()).agents.pilot)
+      .toMatchObject({ unread: true });
   } finally {
     await gateway.close();
   }

@@ -54,13 +54,18 @@ it.each([
   }
 });
 
-it("keeps a refused question as an ordinary failed row", () => {
-  withActivity([ask({ status: "error", result: { text: "Error: Not allowed", isError: true } })], maps(), (root) => {
-    expect(getByText(root, "Worked · 1 failed")).toBeTruthy();
-    expect(getByText(root, "Failed")).toBeTruthy();
-    expect(box(root)).toBeNull();
-    expect(queryByText(root, /Asking/)).toBeNull();
-  });
+it.each(["start", "resume"])("shows why a %s was refused, without the box, in both modes", (action) => {
+  const reason = "No agent \"ghost\". You can ask: connie, sam, alexander.";
+  for (const mode of ["full", "simple"] as const) {
+    withActivity([ask({ status: "error", arguments: { action, agent: "ghost", message: "Count" },
+      result: { text: JSON.stringify({ isError: true, error: reason }, null, 2), isError: true } })], maps(), (root) => {
+      expect(getByText(root, "Worked · 1 failed", { exact: false })).toBeTruthy();
+      expect(getByText(root, "Failed")).toBeTruthy();
+      expect(getByText(root, reason, { ignore: "pre" })).toBeTruthy();
+      expect(box(root)).toBeNull();
+      expect(queryByText(root, /Asking/)).toBeNull();
+    }, { mode });
+  }
 });
 
 it("takes the question from the call when no run is known", () => {

@@ -125,6 +125,16 @@ function askArgs(call: AnswerCall) {
   return { action: text("action"), agent: text("agent"), runId: text("runId"), message: text("message") };
 }
 
+/** The gateway sends a refusal as JSON with an `error` field. Other errors are plain text. */
+function refusalReason(text: string): string {
+  try {
+    const error: unknown = JSON.parse(text)?.error;
+    return typeof error === "string" ? error : text;
+  } catch {
+    return text;
+  }
+}
+
 const askStates = {
   working: "Working", waiting: "Waiting", done: "Done", failed: "Failed", stopped: "Stopped",
 } as const;
@@ -222,6 +232,15 @@ export function Activity(props: ActivityProps) {
       endedAt: run ? run.endedAt : step.endedAt,
     };
   };
+  /** Why a question was refused. The line under the row shows it, also when the row is closed. */
+  const refusal = (step: ActivityStep) => {
+    const args = step.type === "tool" ? askArgs(step) : undefined;
+    if (step.type !== "tool" || (args?.action !== "start" && args?.action !== "resume")) return;
+    if (state(step) !== "failed" || askOf(step) || !step.result?.text) return;
+    return refusalReason(step.result.text);
+  };
+  const Refusal = (refused: { step: ActivityStep }) =>
+    <Show when={refusal(refused.step)}>{(reason) => <p class="yp-activity__refusal">{reason()}</p>}</Show>;
   /** A status check repeats a question that the answer already shows. */
   const repeatsAsk = (step: ActivityStep) => {
     const args = step.type === "tool" ? askArgs(step) : undefined;
@@ -338,7 +357,7 @@ export function Activity(props: ActivityProps) {
       <span class="yp-activity__meta">
         <Switch>
           <Match when={outcome() === "failed"}><span><span class="yp-activity__fail">Failed</span>
-            {summary().text ? " · " + summary().text : ""}</span></Match>
+            {summary().text && !refusal(step()) ? " · " + summary().text : ""}</span></Match>
           <Match when={outcome() === "stopped"}><span>Stopped</span></Match>
           <Match when={outcome() === "running"}><span>{step().progress}</span></Match>
           <Match when={summary().text}><span>{summary().text}</span></Match>
@@ -357,6 +376,7 @@ export function Activity(props: ActivityProps) {
           <Show when={wellViewed()}><ToolWell step={step()} failed={outcome() === "failed"} /></Show>
         </details>
       </Show>
+      <Refusal step={step()} />
       <Show when={children().length || attempts().length}>
         <div class="yp-activity__kids">
           <For each={children()}>{(id) => <div class="yp-activity__kid"><Tool id={id} kind="nested" ancestors={branch()} /></div>}</For>
@@ -403,6 +423,7 @@ export function Activity(props: ActivityProps) {
           return <div class="yp-activity__step">
             <span class="yp-activity__node"><Marker state={ask() ? "done" : outcome()} nova={nova} /></span>
             <Show when={!ask()} fallback={<AskStep ask={ask()!} now={askNow()} />}>
+            <div>
             <div class="yp-activity__row yp-activity__plain">
               <span class="yp-activity__say">{statement(keys().get(id) as ToolStep)}</span>
               <span class="yp-activity__meta">
@@ -410,6 +431,8 @@ export function Activity(props: ActivityProps) {
                 <Show when={outcome() === "stopped"}><span>Stopped</span></Show>
                 <Show when={duration([...row(), ...settled()])}>{(time) => <time>{time()}</time>}</Show>
               </span>
+            </div>
+            <Refusal step={keys().get(id)!} />
             </div>
             </Show>
           </div>;

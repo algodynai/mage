@@ -183,6 +183,8 @@
 .yp-activity__meta time { font-size: 12px; color: var(--ink-faint); }
 .yp-activity__fail { font-weight: 500; color: var(--danger); }
 
+.yp-activity__refusal { margin: 0; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; color: var(--danger); }
+
 .yp-ask { min-width: 0; }
 .yp-ask__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .yp-ask__title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); }
@@ -212,8 +214,8 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* A long list of waited agents must leave room for the task on a narrow screen. */
-.yp-askbox__status > span:last-child { max-width: 45cqw; overflow: hidden; text-overflow: ellipsis; }
+/* The status takes the space first. Only a list that is wider than the box gets cut. */
+.yp-askbox__status > span:last-child { max-width: calc(100cqw - 110px); overflow: hidden; text-overflow: ellipsis; }
 .yp-askbox__glyph { display: grid; place-items: center; width: 14px; height: 14px; color: var(--ink-faint); }
 .yp-askbox__status[data-status="working"] { font-weight: 500; color: var(--accent-ink); }
 .yp-askbox__status[data-status="done"] .yp-askbox__glyph { color: var(--success); }

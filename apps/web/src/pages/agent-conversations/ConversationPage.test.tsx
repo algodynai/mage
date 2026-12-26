@@ -126,8 +126,12 @@ describe("conversation page", () => {
 
   it("selects the run that needs the OK, else the first agent", async () => {
     const base = detail();
-    conversation = detail({ runs: [base.runs[0]!, { ...base.runs[1]!, needsOk: true }] });
+    const working = row({ id: "connie1", agentId: "connie", name: "Connie" });
+    conversation = detail({ runs: [working, base.runs[0]!, { ...base.runs[1]!, needsOk: true }] });
     mount();
+    await loaded();
+    expect([...container.querySelectorAll<HTMLElement>("button[data-row]")].map((button) => button.dataset.row))
+      .toEqual(["first", "connie1", "pom1", "lode1"]);
     await waitFor(() => expect(location.search).toBe("?run=lode1"));
     dispose!();
     conversation = detail({ runs: [{ ...base.runs[0]!, status: "done" }] });
@@ -161,17 +165,26 @@ describe("conversation page", () => {
   it("adds a new run in place and keeps selection, focus and scroll", async () => {
     mount("/agent-conversations/c1?run=pom1");
     await loaded();
+    await waitFor(() => expect(run()).toEqual(["Pom’s run"]));
+    const pane = () => container.querySelector<HTMLElement>(".agent-run-body")!;
+    await waitFor(() => expect(pane().textContent).toContain("Clear the blockers"));
+    pane().scrollTop = 70;
+    fireEvent.scroll(pane());
     const pom = rowButton("pom1");
     pom.focus();
     const column = container.querySelector<HTMLElement>(".conversation-column")!;
     column.scrollTop = 40;
     const base = detail();
-    conversation = detail({ runs: [...base.runs, row({ id: "connie1", agentId: "connie", name: "Connie" })] });
+    conversation = detail({ runs: [{ ...base.runs[0]!, task: "Clear the last blocker" }, base.runs[1]!,
+      row({ id: "connie1", agentId: "connie", name: "Connie" })] });
     changed();
     await waitFor(() => expect(rowButton("connie1")).toBeTruthy());
+    // The detail reads the run again after the event. The scroll position must stay after that read too.
+    await waitFor(() => expect(pane().textContent).toContain("Clear the last blocker"));
     expect(rowButton("pom1")).toBe(pom);
     expect(document.activeElement).toBe(pom);
     expect(column.scrollTop).toBe(40);
+    expect(pane().scrollTop).toBe(70);
     expect(location.search).toBe("?run=pom1");
   });
 

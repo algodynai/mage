@@ -25,8 +25,11 @@
 .conversation-page ul { margin: 0; padding: 0; list-style: none; }
 .conversation-page .conversation-outline, .conversation-page .conversation-outline ul { margin-left: 44px; }
 .conversation-outline li { position: relative; }
+.conversation-page { --step: 44px; }
+.conversation-page[data-phone] { --step: 30px; }
 /* The guide lines go from the avatar of the parent to the avatar of each run below it. */
 .conversation-outline li::before { content: ""; position: absolute; top: 0; bottom: 0; left: -16px; width: 1px; background: var(--line-control); }
+.conversation-outline li::before, .conversation-outline li::after { z-index: 1; pointer-events: none; }
 .conversation-outline li:last-child::before { bottom: auto; height: 26px; }
 .conversation-outline li::after { content: ""; position: absolute; top: 26px; left: -16px; width: 28px; height: 1px; background: var(--line-control); }
 .conversation-page .conversation-outline ul.conversation-flat { margin-left: 0; }
@@ -36,6 +39,8 @@
   display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; box-sizing: border-box;
   width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--r-lg); background: none; color: var(--ink); text-align: left; cursor: pointer;
 }
+/* A row of the outline spans its full width: the indent is inside the row. */
+.conversation-outline .conversation-row { --pull: calc(var(--level) * var(--step)); width: calc(100% + var(--pull)); margin-left: calc(-1 * var(--pull)); padding-left: calc(12px + var(--pull)); }
 .conversation-row:hover { background: var(--hover); }
 .conversation-row[data-working] { background: var(--accent-wash); }
 .conversation-row[aria-current="true"] { border-color: var(--line); background: var(--surface); box-shadow: var(--elev-1); }
@@ -77,5 +82,5 @@
 .conversation-page[data-phone] .conversation-request::after { top: 38px; left: 24px; }
 /* A guide line also passes through the row of the parent, from its avatar down. */
 .conversation-row { position: relative; }
-.conversation-outline li:has(> ul:not(.conversation-flat)) > .conversation-row::after { content: ""; position: absolute; top: 44px; bottom: -1px; left: 27px; width: 1px; background: var(--line-control); }
-.conversation-page[data-phone] .conversation-outline li:has(> ul:not(.conversation-flat)) > .conversation-row::after { top: 36px; left: 23px; }
+.conversation-outline li:has(> ul:not(.conversation-flat)) > .conversation-row::after { content: ""; position: absolute; top: 44px; bottom: -1px; left: calc(var(--pull) + 27px); width: 1px; background: var(--line-control); }
+.conversation-page[data-phone] .conversation-outline li:has(> ul:not(.conversation-flat)) > .conversation-row::after { top: 36px; left: calc(var(--pull) + 23px); }

@@ -552,6 +552,24 @@ describe("Stop conversation and the page of a conversation", () => {
     expect(events).toEqual(["stop", "message"]);
   });
 
+  it("refuses a start of the first agent and of a nested agent while the stop is in progress", async () => {
+    const run = await start("pom", { waitLimitMs: 30 });
+    const turn = latch();
+    hosts.pilot!.stopChatTurn = () => turn.promise;
+
+    const stopping = service.stopConversation(conversationOfRun(run.runId), "user");
+    const fromFirst = await start("zed", { waitLimitMs: 30 });
+    const fromNested = await start("zed", { callerAgentId: "pom", waitLimitMs: 30,
+      caller: { kind: "agent-run", sessionKey: hosts.pom!.messages[0]!.sessionKey } });
+    turn.resolve();
+    await stopping;
+
+    expect(fromFirst).toEqual({ isError: true, error: "This conversation was stopped." });
+    expect(fromNested).toEqual({ isError: true, error: "Run not found." });
+    expect(hosts.zed!.messages).toEqual([]);
+    expect((await service.conversationView("local", conversationOfRun(run.runId)))!.runs).toHaveLength(1);
+  });
+
   it("keeps no file copy of a call that a stopped conversation refuses", async () => {
     vi.stubEnv("MAGE_HOME", home);
     try {

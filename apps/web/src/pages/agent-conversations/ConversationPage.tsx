@@ -215,7 +215,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   const surface = () => data().origin.surface && !data().origin.gateway ? SURFACES[data().origin.surface!] : undefined;
 
   function Node(node: { id: string; depth: number }) {
-    return <Show when={rows().get(node.id)}>{(row) => <li>
+    return <Show when={rows().get(node.id)}>{(row) => <li style={{ "--level": Math.min(node.depth, 4) + 1 }}>
       <Row row={row()} />
       <Show when={childIds().get(node.id)?.length}>
         <ul role="list" classList={{ "conversation-flat": node.depth >= 4 }}>

@@ -110,26 +110,43 @@ it("shows the first agent while a nested run works, while it writes, and after a
   }
 }, 90_000);
 
-it("stops two branches and a nested run, wakes nobody, and starts no run afterwards", async () => {
-  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird] });
+it("stops two branches and a nested run, wakes nobody, and keeps no run that starts during the stop", async () => {
+  const owl = { id: "owl", model: { provider: "faux", model: "fixture" } };
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird, owl] });
   const hold = latch();
-  const late = latch();
+  // One gate for each model call that is in progress when the stop starts and answers with an ask.
+  const first = { entered: latch(), release: latch() };
+  const nested = { entered: latch(), release: latch() };
   try {
     route(gateway, async (last) => {
-      if (last.includes("Watch the sky.")) { await hold.promise; return "Clear sky."; }
-      if (last.includes("Weigh the pears.")) { await late.promise; return ask("scout", "Too late.", "async"); }
+      if (last.includes("Weigh the pears.")) { await hold.promise; return "Two kilos."; }
+      if (last.includes("Watch the sky.") && !last.includes("Count the crates.")) {
+        nested.entered.resolve();
+        await nested.release.promise;
+        return ask("owl", "Too late from a nested agent.", "async");
+      }
       if (last.includes("Count the crates.")) return ask("bird", "Watch the sky.");
-      if (last.includes("Plan the harvest.")) return [ask("scout", "Count the crates."), ask("bird", "Weigh the pears.")];
-      return "Must not be written.";
+      if (last.includes("Plan the harvest.")) return [ask("scout", "Count the crates.", "async"), ask("bird", "Weigh the pears.", "async")];
+      // The call of the first agent after its two asks.
+      first.entered.resolve();
+      await first.release.promise;
+      return ask("owl", "Too late from the first agent.", "async");
     });
     expect((await gateway.postMessage("local", "Plan the harvest.", { clientSendId: "s-1" })).status).toBe(202);
     const id = await conversationId(gateway);
-    await until(async () => (await read(gateway, id)).runs.length === 3);
+    await first.entered.promise;
+    await nested.entered.promise;
+    expect((await read(gateway, id)).runs).toHaveLength(3);
 
-    // The models answer while the stop is in progress: the asks in those answers must start nothing.
-    const stopping = stop(gateway, id);
+    let answered = false;
+    const stopping = stop(gateway, id).then((response) => { answered = true; return response; });
     await until(async () => (await read(gateway, id)).runs.every((run) => run.status === "stopped"));
-    late.resolve();
+    // The stop is still in progress when each model call returns. agent-runs.test.ts covers the refused starts.
+    expect(answered).toBe(false);
+    nested.release.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(answered).toBe(false);
+    first.release.resolve();
     hold.resolve();
     expect(await (await stopping).json()).toEqual({ status: "stopped" });
     await gateway.waitForIdle("local");
@@ -142,12 +159,18 @@ it("stops two branches and a nested run, wakes nobody, and starts no run afterwa
 
     await gateway.restart();
     await new Promise((resolve) => setTimeout(resolve, 800));
-    expect((await read(gateway, id)).runs).toHaveLength(3);
-    expect(JSON.stringify((await gateway.waitForIdle("local")).items)).not.toContain("Must not be written.");
+    const restarted = await read(gateway, id);
+    expect(restarted.runs).toHaveLength(3);
+    expect(restarted.endedAt).toBeDefined();
+    const list = await (await gateway.request("local", "/api/agent-conversations")).json() as { running: unknown[]; items: unknown[] };
+    expect(list.running).toEqual([]);
+    expect(list.items).toHaveLength(1);
+    expect(JSON.stringify((await gateway.waitForIdle("local")).items)).not.toContain("Reports from the agents");
     expect(await (await stop(gateway, id)).json()).toEqual({ status: "already_finished" });
   } finally {
     hold.resolve();
-    late.resolve();
+    first.release.resolve();
+    nested.release.resolve();
     await gateway.close();
   }
 }, 90_000);

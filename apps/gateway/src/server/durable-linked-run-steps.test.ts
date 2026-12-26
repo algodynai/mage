@@ -345,3 +345,20 @@ it("names no hidden run below the linked run in its steps", async () => {
   expect(body).not.toHaveProperty("stepsMissing");
   expect(calls(body)).toEqual([]);
 }, 90_000);
+
+it("says that the steps are not available when the linked gateway never answers a steps read", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  // An older gateway answers this request with an error. All other requests work.
+  const { AgentRunsService } = await import("../durable/agent-runs.js");
+  const read = vi.spyOn(AgentRunsService.prototype, "stepsForViewer").mockRejectedValue(new Error("unknown request"));
+  hub.script(askBelow, "Nine kilos.", "Twelve crates.");
+  await desktop.script(askPom, "I asked Iris.", "Iris is done.");
+  await send(gateways, "Ask Iris.");
+  await until(async () => expect((await runs(gateways))[0]).toMatchObject({ status: "done" }));
+  const [pom] = await runs(gateways);
+  expect(await detail(gateways, pom!)).toMatchObject({
+    status: "done", stepsMissing: true, reply: "Twelve crates.", steps: { items: [], live: null },
+  });
+  expect(read).toHaveBeenCalled();
+}, 90_000);

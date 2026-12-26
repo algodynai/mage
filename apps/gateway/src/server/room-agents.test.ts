@@ -165,7 +165,7 @@ it("delivers ordered two-person steers, a late handoff and exactly-once context 
   try {
     const room = await roomFor(gateway, "alice");
     await post(gateway, "alice", room.path + "/agents", { agentId: "pilot" });
-    gateway.script({ tool: "hold_orchard" }, "Plant pears beside @scout.", "Scout checked the plan.", "Pilot has the update.");
+    gateway.script({ tool: "hold_orchard" }, "Plant pears beside `@scout`.", "Scout checked the plan.", "Pilot has the update.");
     await say(gateway, "alice", room.path, "background", "The orchard has two beds.");
     await say(gateway, "alice", room.path, "ask", "@pilot Check both beds.");
     await vi.waitFor(() => expect(tool.executions()).toBe(1));
@@ -181,7 +181,7 @@ it("delivers ordered two-person steers, a late handoff and exactly-once context 
     await vi.waitFor(() => expect(delivered.get("pilot")).toBe(4));
     release.resolve();
     await vi.waitFor(async () => expect((await feed(gateway, "bob", room.path)).at(-1)).toMatchObject({
-      id: "r_5", role: "assistant", sender: "pilot", text: "Plant pears beside @scout.",
+      id: "r_5", role: "assistant", sender: "pilot", text: "Plant pears beside `@scout`.",
     }));
     expect(modelInputs(gateway, 1)?.join("\n\n")).toBe([
       "[from alice via web]\nThe orchard has two beds.",
@@ -202,7 +202,7 @@ it("delivers ordered two-person steers, a late handoff and exactly-once context 
     watcher.send({ type: "subscribeRoomFeed", roomId: room.id });
     await vi.waitFor(() => expect(watcher.events[0]).toMatchObject({
       type: "feed_snapshot", items: expect.arrayContaining([
-        expect.objectContaining({ id: "r_5", text: "Plant pears beside @scout." }),
+        expect.objectContaining({ id: "r_5", text: "Plant pears beside `@scout`." }),
         expect.objectContaining({ id: "r_7", text: "The south path is clear." }),
       ]),
     }));
@@ -218,7 +218,7 @@ it("delivers ordered two-person steers, a late handoff and exactly-once context 
     expect(scoutInputs.join("\n\n")).toBe([
       "[from alice via web]\nUse the east bed first.",
       "[from bob via web]\n@pilot Add one pear tree.",
-      "[from pilot via web]\nPlant pears beside @scout.",
+      "[from pilot via web]\nPlant pears beside `@scout`.",
       "[from alice via web]\nThe gate is unlocked.",
       "[from bob via web]\nThe south path is clear.",
       "[from bob via web]\n@scout Check the orchard.",
@@ -228,12 +228,12 @@ it("delivers ordered two-person steers, a late handoff and exactly-once context 
       id: "r_11", role: "assistant", sender: "pilot", text: "Pilot has the update.",
     }));
     const log = await feed(gateway, "alice", room.path);
-    expect(log.filter(({ text }) => text === "Plant pears beside @scout.")).toHaveLength(1);
+    expect(log.filter(({ text }) => text === "Plant pears beside `@scout`.")).toHaveLength(1);
     const visibleToPilot = log.slice(0, -1).filter((item) => item.role === "user" || (item.role === "assistant" && item.sender === "scout"));
     expect(modelInputs(gateway, 3)?.join("\n\n")).toBe(visibleToPilot.map((item) =>
       `[from ${"sender" in item ? item.sender : ""} via web]\n${item.text}`).join("\n\n"));
     expect(gateway.requests[3]?.messages.filter(({ role }) => role === "assistant")).toContainEqual(
-      expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ text: "Plant pears beside @scout." })]) }),
+      expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ text: "Plant pears beside `@scout`." })]) }),
     );
   } finally {
     release.resolve();

@@ -364,7 +364,7 @@ describe("conversation page of a job or a webhook", () => {
   const job = { run: "job:brief:1", name: "Morning brief", kind: "job" as const, schedule: { cron: "15 10 * * 1-5", tz: "UTC" } };
   const fromSource = (source: NonNullable<AgentConversationDetail["origin"]["source"]>) => {
     const base = detail();
-    const origin = { ...base.first.origin, source };
+    const origin = { ...base.first.origin as Extract<AgentConversationDetail["first"]["origin"], { kind: "chat" }>, source };
     conversation = detail({ origin: { agentId: "iris", name: "Iris", conversation: source.run, source },
       first: { ...base.first, origin }, runs: base.runs.map((item) => ({ ...item, origin })) });
   };

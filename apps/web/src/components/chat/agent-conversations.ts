@@ -11,12 +11,11 @@ function startOfDay(daysAgo: number) {
   return date.getTime();
 }
 
-/** The Agent Conversations of one agent: its runs, whom it can ask, and the stack of open runs. */
-export function createAgentConversations(agentId: string) {
+/** A list of agent runs of the last 7 days, live ones first, with the stack of open runs above it. */
+export function createAgentRunList(read: (signal: AbortSignal) => Promise<AgentRun[] | null>) {
   const [runs, setRuns] = createSignal<AgentRun[]>();
   const [failed, setFailed] = createSignal(false);
   const [absent, setAbsent] = createSignal(false);
-  const [askable, setAskable] = createSignal<AskableAgentsResponse>();
   const [revision, setRevision] = createSignal(0);
   const list = { scrollTop: 0, instructionsOpen: false, returnTo: undefined as string | undefined };
   const stack = createAgentRunStack(list);
@@ -30,23 +29,15 @@ export function createAgentConversations(agentId: string) {
   let reading = 0;
   async function refresh() {
     if (lifetime.signal.aborted || absent()) return;
-    const read = ++reading;
+    const current = ++reading;
     try {
-      const items = await fetchAgentRunList(agentId, signal());
-      if (lifetime.signal.aborted || read !== reading) return;
+      const items = await read(signal());
+      if (lifetime.signal.aborted || current !== reading) return;
       setAbsent(items === null);
       setRuns(items ?? []);
       setFailed(false);
     } catch {
       if (!lifetime.signal.aborted) setFailed(true);
-    }
-  }
-  async function readAskable() {
-    try {
-      const value = await fetchAskableAgents(agentId, signal());
-      if (!lifetime.signal.aborted) setAskable(value?.agents ? value : undefined);
-    } catch {
-      // Keep the last answer.
     }
   }
   const live = createMemo(() => listed().some(agentRunIsLive));
@@ -58,18 +49,41 @@ export function createAgentConversations(agentId: string) {
   void refresh();
 
   return {
-    agentId, listed, list, failed, absent, askable, refresh, readAskable, revision,
+    listed, list, failed, absent, refresh, revision,
+    /** Makes the open run read its detail again. */
+    revise: () => setRevision((value) => value + 1),
     loaded: () => runs() !== undefined,
     workingCount: () => listed().filter((run) => run.status === "working").length,
     todayCount: () => listed().filter((run) => run.startedAt >= startOfDay(0)).length,
+    signal,
+    ...stack,
+  };
+}
+
+export type AgentRunList = ReturnType<typeof createAgentRunList>;
+
+/** The Agent Conversations of one agent: its runs, whom it can ask, and the stack of open runs. */
+export function createAgentConversations(agentId: string) {
+  const state = createAgentRunList((signal) => fetchAgentRunList(agentId, signal));
+  const [askable, setAskable] = createSignal<AskableAgentsResponse>();
+  async function readAskable() {
+    try {
+      const value = await fetchAskableAgents(agentId, state.signal());
+      if (!state.signal().aborted) setAskable(value?.agents ? value : undefined);
+    } catch {
+      // Keep the last answer.
+    }
+  }
+
+  return {
+    ...state, agentId, askable, readAskable,
     changed(event: WsAgentRunChangedEvent) {
       const involved = !event.agentId || event.agentId === agentId;
       // A nested run can be open although the chat agent has no part in it.
-      if (!involved && event.runId !== stack.top()?.run.id) return;
-      setRevision((value) => value + 1);
-      if (involved) void refresh();
+      if (!involved && event.runId !== state.top()?.run.id) return;
+      state.revise();
+      if (involved) void state.refresh();
     },
-    ...stack,
   };
 }
 

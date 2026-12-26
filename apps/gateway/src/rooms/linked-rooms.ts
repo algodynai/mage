@@ -1,6 +1,6 @@
 import { attachmentFrames, LinkedFiles, sendRoomFile } from "./linked-room-files.js";
 import { omitRemoteRoomFilePaths, type RoomAttachment } from "./file-tools.js";
-import { roomMentionId, type DurableStopResult, type FeedDetail, type RoomRunTrace } from "@mage/shared";
+import { isNoReply, roomMentionId, type DurableStopResult, type FeedDetail, type RoomRunTrace } from "@mage/shared";
 import { z } from "zod";
 import { getAgent } from "../config/index.js";
 import { readPortableAvatar } from "../server/agent-avatar.js";
@@ -45,7 +45,7 @@ const rowSchema = z.object({
   replyTo: z.array(z.string()).optional(),
 });
 const pullResult = z.object({ rows: z.array(rowSchema) });
-const prompt = z.object({ instructions: z.string().optional(), notes: z.string(), files: z.string() });
+const prompt = z.object({ instructions: z.string().optional(), notes: z.string(), files: z.string(), agents: z.string().optional() });
 const requester = z.object({ id: z.string(), owner: z.boolean() });
 const sender = z.object({ id: z.string(), name: z.string() });
 const run = z.object({ messageId: z.string(), runId: z.string(), startedBy: sender });
@@ -68,12 +68,14 @@ const frames = z.discriminatedUnion("op", [
   z.object({ op: z.literal("room_stop"), ...binding, ...threadScope, runId: z.string().optional(), requester }),
   z.object({ op: z.literal("room_cancel_mention"), ...binding, ...threadScope, messageId: z.string(), requester }),
   z.object({ op: z.literal("room_run"), ...binding, ...threadScope }),
+  z.object({ op: z.literal("room_resume"), ...binding, ...threadScope, messageId: z.string(), anchor: z.string(), text: z.string(), upTo: seq }),
   z.object({ op: z.literal("room_detail"), ...binding, ...threadScope, ref }),
   z.object({
     op: z.literal("room_append"), ...binding, ...threadScope, producerId: z.string().max(512), text: z.string(),
     author: z.object({ id: z.string().max(512), name: z.string().max(512) }),
     metadata: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("agent"), agentId: rawAgent, ref: ref.optional(), replyTo: z.array(z.string()).optional(), report: z.literal(true).optional() }),
+      z.object({ kind: z.literal("agent"), agentId: rawAgent, ref: ref.optional(), replyTo: z.array(z.string()).optional(), report: z.literal(true).optional(),
+        resumed: z.array(z.string()).optional(), failed: z.literal(true).optional() }),
       z.object({ kind: z.literal("subagent"), agentId: rawAgent, completion }),
       z.object({ kind: z.literal("digest") }),
     ]),
@@ -83,6 +85,7 @@ const frames = z.discriminatedUnion("op", [
 type Frame = z.infer<typeof frames>;
 type FrameBinding = z.infer<z.ZodObject<typeof binding>>;
 type Control = Extract<Frame, { op: "room_stop" | "room_cancel_mention" | "room_run" | "room_detail" }>;
+type Resume = Extract<Frame, { op: "room_resume" }>;
 type Command<T extends Control = Control> = T extends Control ? Omit<T, keyof FrameBinding> : never;
 type AnswerTrace = Pick<FeedDetail, "reasoning" | "toolCalls" | "parts">;
 type CancelResult = "cancelled" | "forbidden" | "missing" | "conflict" | undefined;
@@ -277,6 +280,7 @@ export class LinkedRooms {
       }
       case "room_ready": {
         const membership = this.hostMembership(peer, frame);
+        this.store.setAgentMentions(membership, !!peer.agentMentions, this.agentName(membership));
         const last = this.store.lastSeq(frame.roomId);
         if (frame.seededThrough !== undefined && frame.seededThrough <= Math.min(frame.seq, last)) {
           this.store.endSeededMentions(membership, frame.seededThrough);
@@ -292,6 +296,22 @@ export class LinkedRooms {
       }
       case "room_append":
         return this.receiveAppend(peer, frame);
+      case "room_resume":
+        return this.inReplicaLane(async () => {
+          signal.throwIfAborted();
+          this.mirrorMembership(peer, frame);
+          const { roomId, agent, threadId, messageId, anchor, text, upTo } = frame;
+          // The resume comes after the answers, so the replica reads up to them first.
+          if (threadId === undefined) {
+            if (this.store.lastSeq(roomId) < upTo) await this.pull(peer.key, frame, upTo, signal);
+          } else {
+            const thread = this.store.mirrorThread(roomId, threadId);
+            if (!thread) throw threadUnavailable();
+            if (this.store.lastSeq(roomId, threadId) < upTo) await this.pullThread(peer.key, frame, thread, upTo, signal);
+          }
+          this.store.addResume({ roomId, threadId, agentId: agent, messageId, anchor, text, upTo });
+          return true;
+        });
       case "room_status": {
         const membership = this.hostMembership(peer, frame);
         this.hostThread(frame.roomId, frame.threadId);
@@ -530,6 +550,7 @@ export class LinkedRooms {
     const frame = { op: "room_append", roomId, agent, generation, producerId, author, text, metadata, ...(threadId !== undefined && { threadId }) };
     frame.text = fitRoomText(text, (text) => fitsRoomFrame({ kind: "frame", frame: { ...frame, text } }));
     const response = await this.hub.request(peer, frame);
+    if (response === null) return;
     const row = rowSchema.parse(response);
     await this.inReplicaLane(async () => {
       if (this.store.room(roomId)?.hostPeer !== peer || this.store.localMembership(roomId, agent)?.generation !== generation) {
@@ -576,13 +597,19 @@ export class LinkedRooms {
   private receiveAppend(peer: RoomPeer, frame: Extract<Frame, { op: "room_append" }>) {
     const membership = this.hostMembership(peer, frame);
     const { roomId, agentId, generation } = membership;
-    const { metadata, threadId } = frame;
+    const { threadId } = frame;
+    let { metadata } = frame;
     this.hostThread(roomId, threadId);
     if (metadata.kind === "subagent" || (metadata.kind === "agent" && metadata.report)) {
       if (this.store.isArchived(roomId)) throw new Error("Linked room is archived");
       if (threadId !== undefined && this.store.threadClosed(roomId, threadId)) throw new Error("Linked room thread is closed");
     }
+    if (metadata.kind === "agent") metadata = { ...metadata, ...this.store.ownTurnIds(roomId, agentId, metadata, threadId) };
     const author = metadata.kind === "digest" ? frame.author : { id: agentId, name: this.agentName(membership) ?? agentId };
+    if (metadata.kind === "agent" && isNoReply(frame.text)) {
+      this.store.settleSilentTurn(roomId, `${peer.key}:${generation}:${frame.producerId}`, { ...metadata, agentId }, threadId);
+      return null;
+    }
     const { row } = this.store.append(roomId, `${peer.key}:${generation}:${frame.producerId}`, author, frame.text,
       metadata.kind === "digest" ? metadata : { ...metadata, agentId }, threadId);
     const projected = this.store.events(roomId, row.seq - 1, row.seq, threadId)[0]!;
@@ -600,7 +627,7 @@ export class LinkedRooms {
     }
   }
 
-  async command<T>(membership: RoomMembership, command: Command): Promise<T> {
+  async command<T>(membership: RoomMembership, command: Command | Omit<Resume, keyof FrameBinding>): Promise<T> {
     const { peer } = membership;
     if (!peer || !this.store.present(membership)) throw new PeerOfflineError();
     return this.hub.request<T>(peer, { ...memberDescriptor(membership), ...command });

@@ -14,7 +14,7 @@ import { feedWindowQuery } from "../server/feed-query.js";
 import type { RoomMessageAttachment } from "./projection.js";
 import { canUseRooms, roomPerson } from "./access.js";
 import { RoomAgentConflict, type RoomAgentInput, type RoomStore, type RoomSummary } from "./store.js";
-import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES } from "../server/agent-avatar.js";
+import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, readPortableAvatar } from "../server/agent-avatar.js";
 import { lentAvatar, PeerOfflineError, ROOM_FRAME_BYTES, type RoomPeer, type RoomPeerHub } from "./peer-hub.js";
 
 const roomFileRefs = z.array(z.object({ fileId: z.string().min(1) }));
@@ -32,6 +32,11 @@ export function createRoomRoutes(deps: {
   isMultiUser: () => boolean;
   getSender: (c: Context) => Promise<WebSender>;
   canAccessAgent: (c: Context, agentId: string) => Promise<boolean>;
+  agentRuns: {
+    list: (c: Context, roomId: string) => Promise<Response>;
+    detail: (c: Context, roomId: string, runId: string) => Promise<Response>;
+    stop: (c: Context, roomId: string, runId: string) => Promise<Response>;
+  };
 }) {
   const routes = new Hono();
 
@@ -115,6 +120,20 @@ export function createRoomRoutes(deps: {
   });
 
   /** Fetches the lender's stored image over the device link. Any failure is a 404, which an `<img>` shows as its default. */
+  async function localAvatarResponse(c: Context, agentId: string) {
+    const agent = getAgent(agentId);
+    const avatar = agent && await readPortableAvatar(agent);
+    return avatar ? avatarResponse(c, avatar.mime, Buffer.from(avatar.data, "base64"))
+      : c.body(null, 404, { "Cache-Control": "no-store" });
+  }
+
+  function avatarResponse(c: Context, mime: string, bytes: Buffer<ArrayBuffer>) {
+    return c.body(bytes, 200, {
+      "Content-Type": mime, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+      "Cache-Control": "private, max-age=3600", Vary: "Cookie, Authorization",
+    });
+  }
+
   async function lentAvatarResponse(c: Context, hub: RoomPeerHub, lender: { peer: RoomPeer; agent: string } | undefined) {
     const missing = () => c.body(null, 404, { "Cache-Control": "no-store" });
     if (!lender) return missing();
@@ -124,10 +143,7 @@ export function createRoomRoutes(deps: {
       if (typeof mime !== "string" || !Object.values(AVATAR_MIME_TYPES).includes(mime) || typeof data !== "string") return missing();
       const bytes = Buffer.from(data, "base64");
       if (bytes.length === 0 || bytes.length > MAX_AVATAR_BYTES) return missing();
-      return c.body(bytes, 200, {
-        "Content-Type": mime, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
-        "Cache-Control": "private, max-age=3600", Vary: "Cookie, Authorization",
-      });
+      return avatarResponse(c, mime, bytes);
     } catch {
       return missing();
     }
@@ -142,7 +158,8 @@ export function createRoomRoutes(deps: {
 
   routes.get("/rooms/:roomId/agent-avatar", roomRoute((c, rooms, room) => {
     const wireId = c.req.query("agent") ?? "";
-    const member = rooms.memberships(room.id).find((member) => member.agentId === wireId && member.peer && rooms.present(member));
+    const member = rooms.memberships(room.id).find((member) => member.agentId === wireId && rooms.present(member));
+    if (member && !member.peer) return localAvatarResponse(c, wireId);
     return lentAvatarResponse(c, deps.getDurableWeb(c).roomPeers, member && rooms.linked?.lender(member));
   }));
 
@@ -428,6 +445,14 @@ export function createRoomRoutes(deps: {
 
   routes.delete("/rooms/:roomId/messages/:messageId/mentions/:agentId", roomRoute((c, _rooms, room, userId) =>
     cancelMention(c, room, userId)));
+
+  routes.get("/rooms/:roomId/agent-runs", roomRoute((c, _rooms, room) => deps.agentRuns.list(c, room.id)));
+
+  routes.get("/rooms/:roomId/agent-runs/:runId", roomRoute((c, _rooms, room) =>
+    deps.agentRuns.detail(c, room.id, c.req.param("runId") ?? "")));
+
+  routes.post("/rooms/:roomId/agent-runs/:runId/stop", roomRoute((c, _rooms, room) =>
+    deps.agentRuns.stop(c, room.id, c.req.param("runId") ?? "")));
 
   routes.get("/rooms/:roomId/feed", roomRoute((c, rooms, room) => {
     const query = feedWindowQuery(c.req);

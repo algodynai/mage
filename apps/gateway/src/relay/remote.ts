@@ -200,6 +200,7 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   if (typeof record.agentId === "string") {
     record.agentId = addGatewaySuffix(record.agentId, gatewayName);
   }
+  if (typeof record.roomId === "string") record.roomId = addGatewaySuffix(record.roomId, gatewayName);
   const ownCaller = localAgentNamed(record.callerAgentId);
   if (typeof record.callerAgentId === "string") {
     record.callerAgentId = ownCaller?.id ?? addGatewaySuffix(record.callerAgentId, gatewayName);

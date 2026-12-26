@@ -1,10 +1,15 @@
 import { createSignal } from "solid-js";
 import type { AgentRun, AgentRunDetail } from "@mage/shared/types";
+import type { RoomRef } from "../../api/rooms";
 import type { TraceDisclosures } from "./TraceView";
 
 /** One run on the stack, with what Back must restore. */
 export type OpenAgentRun = {
-  run: Pick<AgentRun, "id" | "agentId" | "name" | "avatar" | "gateway" | "callerAgentId"> & Partial<Pick<AgentRun, "origin">>;
+  run: Pick<AgentRun, "id" | "agentId" | "name" | "avatar" | "gateway" | "callerAgentId"> & {
+    origin?: AgentRun["origin"];
+    /** Set when the run opens from a room pill, which has no origin. */
+    room?: RoomRef;
+  };
   disclosures: TraceDisclosures;
   scrollTop: number;
   detail?: AgentRunDetail;

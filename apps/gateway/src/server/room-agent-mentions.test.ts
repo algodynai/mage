@@ -1,0 +1,729 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { expect, it, vi } from "vitest";
+import type { AgentConversationsResponse, AgentRun, AgentRunDetail, FeedItem, FeedWindow } from "@mage/shared";
+import type { ScriptedFunction } from "../durable/faux.js";
+import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { runtimeFixture } from "../test-utils/durable-runtime.js";
+
+type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
+type User = Parameters<Gateway["request"]>[0];
+type Options = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
+type Request = Parameters<ScriptedFunction>[2];
+type Line = string | { tool: string } | { errorMessage: string };
+
+const IDS = ["pom", "jony", "lode"];
+
+function startGateway(options: Options = {}) {
+  return startDurableTestGateway({
+    enableDurableMode: false,
+    additionalAgents: IDS.map((id) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), model: { provider: "faux", model: "fixture" } })),
+    ...options,
+  });
+}
+
+async function post(gateway: Gateway, user: User, path: string, body: object = {}) {
+  const response = await gateway.request(user, path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  expect(response.ok).toBe(true);
+  return response.json();
+}
+
+async function room(gateway: Gateway, user: User = "local", agents = IDS) {
+  const { id } = await post(gateway, user, "/api/chat-projects", { name: "Launch review" }) as { id: string };
+  for (const agentId of agents) await post(gateway, user, `/api/rooms/${id}/agents`, { agentId });
+  return { id, path: "/api/rooms/" + id };
+}
+
+let sends = 0;
+const say = (gateway: Gateway, user: User, path: string, message: string) =>
+  post(gateway, user, path + "/messages", { clientSendId: "send-" + ++sends, message });
+
+async function feed(gateway: Gateway, user: User, path: string) {
+  return (await (await gateway.request(user, path + "/feed")).json() as FeedWindow).items;
+}
+
+const texts = (items: FeedItem[]) => items.map((item) => ("sender" in item ? item.sender + ": " : "") + ("text" in item ? item.text : ""));
+
+const userInputs = (request: Request) => request.messages.filter((item) => item.role === "user").map((item) =>
+  typeof item.content === "string" ? item.content : item.content.map((block) => block.type === "text" ? block.text : "").join(""));
+
+/** The agent of a model request: the one that its room block does not list. */
+function readerOf(prompt: string) {
+  const block = /<room_agents>[\s\S]*<\/room_agents>/.exec(prompt)?.[0] ?? "";
+  return IDS.find((id) => !block.includes(`- ${id}:`))!;
+}
+
+/**
+ * Answers each agent from its own list, in order, so that concurrent turns need no shared order.
+ * Returns the inputs that each turn of each agent read.
+ */
+function play(gateway: Gateway, lines: Record<string, (Line | ((signal?: AbortSignal) => Promise<Line>))[]>) {
+  const read: Record<string, string[][]> = { pom: [], jony: [], lode: [] };
+  const answer: ScriptedFunction = async (_model, signal, request) => {
+    const prompt = request.messages.filter((item) => item.role === "system")
+      .map((item) => JSON.stringify(item)).join("") || JSON.stringify(request);
+    const reader = readerOf(prompt.replaceAll("\\n", "\n"));
+    read[reader]!.push(userInputs(request));
+    const next = lines[reader]?.shift() ?? "NO_REPLY";
+    return typeof next === "function" ? next(signal) : next;
+  };
+  gateway.script(...Array<ScriptedFunction>(40).fill(answer));
+  return read;
+}
+
+const settled = (gateway: Gateway, user: User, path: string, check: (items: FeedItem[]) => void) =>
+  vi.waitFor(async () => check(await feed(gateway, user, path)), { timeout: 20_000, interval: 50 });
+
+it("starts an agent that another agent mentions, and resumes the asking agent once with the result", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    const read = play(gateway, {
+      pom: ["@jony can you check the picker?", "The picker is fine."],
+      jony: ["It works."],
+    });
+    await say(gateway, "local", path, "@pom check the launch.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toEqual([
+      "Local user: @pom check the launch.", "Pom: @jony can you check the picker?", "Jony: It works.", "Pom: The picker is fine.",
+    ]));
+    const [asked, request, answer, last] = await feed(gateway, "local", path);
+    expect(asked).toMatchObject({ mentions: [{ agentId: "pom", state: "replied", replyId: last!.id }] });
+    expect(request).toMatchObject({ agentId: "pom", mentions: [{ agentId: "jony", state: "replied", replyId: answer!.id }] });
+    expect(read.jony).toHaveLength(1);
+    expect(read.pom).toHaveLength(2);
+    expect(read.pom[1]!.at(-1)).toBe([
+      "[from Mage]",
+      "The agents that you mentioned in this room are done. Their messages are above.",
+      "- Jony: answered",
+      "You and Jony: hop 1 of 3.",
+      "Write a message if you have something to add or to finish. If not, reply with exactly NO_REPLY.",
+    ].join("\n"));
+    expect(read.pom[1]!.join("\n")).toContain("[from Jony via web]\nIt works.");
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+function latch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((release) => { resolve = release; });
+  return { promise, resolve };
+}
+
+it("gives one answer to a member and an agent who mention a busy agent", async () => {
+  const gateway = await startGateway();
+  const release = latch();
+  try {
+    const { path } = await room(gateway);
+    const started = latch();
+    const read = play(gateway, {
+      pom: [async () => { started.resolve(); await release.promise; return { tool: "room_files_list" }; }, "Both done."],
+      jony: [async () => { await started.promise; return "@pom turn the scheduled jobs off first."; }],
+    });
+    await say(gateway, "local", path, "@pom and @jony, look.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toContain("Jony: @pom turn the scheduled jobs off first."));
+    await vi.waitFor(async () => {
+      const jony = (await feed(gateway, "local", path)).at(-1) as Extract<FeedItem, { role: "assistant" }>;
+      expect(jony.mentions).toMatchObject([{ agentId: "pom", state: "received" }]);
+    }, { timeout: 10_000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release.resolve();
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toContain("Pom: Both done."));
+    // Jony asked Pom, so his run waits for this answer and ends after its resume.
+    await settled(gateway, "local", path, (items) => expect(items[0]).toMatchObject({ mentions: [{ state: "replied" }, { state: "replied" }] }));
+    const items = await feed(gateway, "local", path);
+    const final = items.find((item) => "text" in item && item.text === "Both done.")!;
+    expect(items[0]).toMatchObject({ mentions: [{ agentId: "jony", state: "replied" }, { agentId: "pom", state: "replied", replyId: final.id }] });
+    expect(read.pom).toHaveLength(2);
+    expect(final).toMatchObject({ replyTo: ["r_1", "r_2"] });
+    expect(read.pom[1]!.filter((input) => input.includes("turn the scheduled jobs off")).length).toBe(1);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("ends all runs when agents ask each other in a circle", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    const read = play(gateway, {
+      pom: ["@jony start.", "Red.", "Pom is done."],
+      jony: ["@lode go on.", "Jony is done."],
+      lode: ["@pom which color?", "Lode is done."],
+    });
+    await say(gateway, "local", path, "@pom pick a color.");
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Pom is done."));
+    expect(texts(await feed(gateway, "local", path))).toEqual([
+      "Local user: @pom pick a color.", "Pom: @jony start.", "Jony: @lode go on.", "Lode: @pom which color?",
+      "Pom: Red.", "Lode: Lode is done.", "Jony: Jony is done.", "Pom: Pom is done.",
+    ]);
+    expect([read.pom.length, read.jony.length, read.lode.length]).toEqual([3, 2, 2]);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("stops two agents at the hop limit, says why and posts nothing for NO_REPLY", async () => {
+  const gateway = await startGateway({ extraConfig: { agentConversations: { hopLimit: 2 } } });
+  try {
+    const { path } = await room(gateway);
+    const read = play(gateway, {
+      pom: ["@jony one.", "@jony two.", "@jony three.", "NO_REPLY"],
+      jony: ["Answer one.", "Answer two."],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(() => expect(read.pom).toHaveLength(4), { timeout: 20_000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const items = await feed(gateway, "local", path);
+    expect(texts(items)).toEqual([
+      "Local user: @pom go.", "Pom: @jony one.", "Jony: Answer one.", "Pom: @jony two.", "Jony: Answer two.", "Pom: @jony three.",
+    ]);
+    expect(items.at(-1)).toMatchObject({ mentions: [{ agentId: "jony", state: "ended", notStarted: {
+      reason: "hop_limit", text: "Pom and Jony used all 2 hops in this conversation.",
+    } }] });
+    expect(items[0]).toMatchObject({ mentions: [{ agentId: "pom", state: "replied", replyId: items.at(-1)!.id }] });
+    expect(read.pom[3]!.at(-1)).toContain(
+      "- Jony: did not start. You used all 2 hops with Jony. Answer with what you have and say what is missing.");
+    expect([read.pom.length, read.jony.length]).toEqual([4, 2]);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("lists the agents of the room in the prompt and does not offer ask_agent", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    play(gateway, { pom: ["Hello."] });
+    await say(gateway, "local", path, "@pom hello.");
+    await settled(gateway, "local", path, (items) => expect(items).toHaveLength(2));
+    const prompt = JSON.stringify(gateway.requests[0]!.messages);
+    expect(prompt).toContain("<room_agents>");
+    expect(prompt).toContain("- jony: Jony");
+    expect(prompt).not.toContain("- pom: Pom");
+    expect(prompt).toContain("You can go back and forth with the same agent 3 times in one conversation.");
+    expect(gateway.offeredTools(0)).not.toContain("ask_agent");
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("stops a waiting run and the runs below it, for the member who started it and not for another member", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  const release = latch();
+  try {
+    const { path, id } = await room(gateway, "alice", ["pom", "jony"]);
+    for (const user of ["bob", "carol"] as const) await post(gateway, "alice", path + "/members", { userId: gateway.accountId(user), mode: "read" });
+    const read = play(gateway, {
+      pom: ["@jony check.", "Never."],
+      jony: [async (signal) => {
+        await Promise.race([release.promise, new Promise((resolve) => signal?.addEventListener("abort", resolve))]);
+        return "Late.";
+      }],
+    });
+    await say(gateway, "bob", path, "@pom go.");
+    let runId = "";
+    await settled(gateway, "bob", path, (items) => {
+      const live = (items[0] as Extract<FeedItem, { role: "user" }>).mentions![0]!.live!;
+      expect(live).toMatchObject({ status: "waiting", waitingFor: [{ agentId: "jony", name: "Jony" }] });
+      runId = live.runId!;
+    });
+    const stop = (user: User) => gateway.request(user, `${path}/agents/pom/stop`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId }),
+    });
+    expect((await stop("carol")).status).toBe(403);
+    expect(await (await stop("bob")).json()).toEqual({ status: "stopped" });
+    release.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(texts(await feed(gateway, "bob", path))).toEqual(["bob: @pom go.", "Pom: @jony check."]);
+    expect([read.pom.length, read.jony.length]).toEqual([1, 1]);
+    expect(id).toBeTruthy();
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("resumes once after a restart while the agent waits", async () => {
+  const gateway = await startGateway();
+  const block = latch();
+  try {
+    const { path } = await room(gateway);
+    const read = play(gateway, {
+      pom: ["@jony check.", "Thanks."],
+      jony: [async (signal) => {
+        await Promise.race([block.promise, new Promise((resolve) => signal?.addEventListener("abort", resolve))]);
+        return "Lost.";
+      }],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(() => expect(read.jony).toHaveLength(1), { timeout: 10_000 });
+    const after = { pom: ["Thanks."], jony: ["Checked."] };
+    await gateway.restart(undefined, async () => { block.resolve(); });
+    const again = play(gateway, after);
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Thanks."));
+    expect(texts(await feed(gateway, "local", path)).filter((text) => text.startsWith("Pom: Thanks"))).toHaveLength(1);
+    expect(again.pom.length).toBeLessThanOrEqual(1);
+  } finally {
+    block.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+const agentRuns = async (gateway: Gateway, user: User, path: string) =>
+  (await (await gateway.request(user, path + "/agent-runs")).json() as { items: AgentRun[] }).items;
+const conversations = async (gateway: Gateway, user: User, query = "") =>
+  await (await gateway.request(user, "/api/agent-conversations" + query)).json() as AgentConversationsResponse;
+
+it("shows the runs to the people who can open the room, in every place, and to nobody else", async () => {
+  const gateway = await startGateway({ multiUser: true, enableDurableMode: true });
+  try {
+    const { path, id } = await room(gateway, "alice", ["pom", "jony"]);
+    await post(gateway, "alice", path + "/members", { userId: gateway.accountId("bob"), mode: "read" });
+    for (const user of ["alice", "bob"] as const) await gateway.setDurableMode(user, true);
+    const watchers = { alice: await gateway.socket("alice"), bob: await gateway.socket("bob"), carol: await gateway.socket("carol") };
+    play(gateway, { pom: ["@jony check the picker.", "Fine."], jony: ["It works."] });
+    await say(gateway, "alice", path, "@pom check the launch.");
+    await settled(gateway, "alice", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Fine."));
+    await vi.waitFor(async () => expect(await agentRuns(gateway, "bob", path)).toMatchObject([{ status: "done" }]));
+
+    const [run] = await agentRuns(gateway, "bob", path);
+    expect(run).toMatchObject({
+      agentId: "jony", callerAgentId: "pom", task: "Check the picker.", hop: 1,
+      origin: { kind: "room", roomId: id, room: "Launch review", agentId: "pom", request: "Check the launch.", user: { name: "alice" } },
+    });
+    const detail = await (await gateway.request("bob", `${path}/agent-runs/${run!.id}`)).json();
+    expect(detail).toMatchObject({ reply: "It works.", canStop: false, user: { name: "alice" }, path: [{ agentId: "pom" }, { agentId: "jony" }] });
+    const page = await conversations(gateway, "bob");
+    expect(page.items).toMatchObject([{ origin: { room: { id, name: "Launch review" }, user: { name: "alice" } }, runs: [{ agentId: "jony" }] }]);
+    expect((await conversations(gateway, "bob", "?q=picker")).items).toHaveLength(1);
+    expect((await conversations(gateway, "bob", "?agent=jony")).items).toHaveLength(1);
+    const received = (user: keyof typeof watchers) => watchers[user].events.filter((event) => event.type === "agent_run_changed");
+    expect(received("bob")).toContainEqual(expect.objectContaining({ roomId: id, runId: run!.id }));
+    expect(received("carol")).toEqual([]);
+
+    const hidden = async (user: User) => {
+      expect((await gateway.request(user, path + "/agent-runs")).status).toBe(404);
+      expect((await gateway.request(user, `${path}/agent-runs/${run!.id}`)).status).toBe(404);
+      const none = await conversations(gateway, user);
+      expect([none.items, none.running, none.agents, none.counts]).toEqual([[], [], [], { conversations: 0, agents: 0 }]);
+      expect((await conversations(gateway, user, "?q=picker")).items).toEqual([]);
+    };
+    await gateway.setDurableMode("carol", true);
+    await hidden("carol");
+    expect((await gateway.request("alice", `${path}/members/${gateway.accountId("bob")}`, { method: "DELETE" })).ok).toBe(true);
+    await hidden("bob");
+    // A new access key makes the page drop the older pages that it loaded.
+    expect((await conversations(gateway, "bob")).access).not.toBe(page.access);
+    expect((await gateway.request("alice", path, { method: "DELETE" })).ok).toBe(true);
+    expect((await conversations(gateway, "alice")).items).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("answers a mention that arrives as the turn ends with one later turn", async () => {
+  const gateway = await startGateway();
+  const release = latch();
+  try {
+    const { path } = await room(gateway);
+    const started = latch();
+    const read = play(gateway, {
+      pom: [async () => { started.resolve(); await release.promise; return "Draft."; }, "Read it."],
+      jony: [async () => { await started.promise; return "@pom wait."; }],
+    });
+    await say(gateway, "local", path, "@pom and @jony, look.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toContain("Jony: @pom wait."));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release.resolve();
+    await settled(gateway, "local", path, (items) => expect(texts(items).slice(2)).toEqual(["Pom: Draft.", "Pom: Read it."]));
+    expect(read.pom[1]!.filter((input) => input.includes("@pom wait.")).length).toBe(1);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("tells the asking agent that a run failed", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    const read = play(gateway, {
+      pom: ["@jony check.", "Noted."],
+      jony: [async () => ({ errorMessage: "invalid request: bad crate" })],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Noted."));
+    expect(read.pom[1]!.at(-1)).toMatch(/- Jony: failed: .+/);
+    expect(await agentRuns(gateway, "local", path)).toMatchObject([{ status: "failed" }]);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("fails the run of an asked agent that leaves the room, and keeps mentions in an archived room as text", async () => {
+  const gateway = await startGateway();
+  const release = latch();
+  try {
+    const { path, id } = await room(gateway);
+    const read = play(gateway, {
+      pom: ["@jony check.", "Noted."],
+      jony: [async (signal) => {
+        await Promise.race([release.promise, new Promise((resolve) => signal?.addEventListener("abort", resolve))]);
+        return "Late.";
+      }],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(() => expect(read.jony).toHaveLength(1), { timeout: 10_000 });
+    expect((await gateway.request("local", `${path}/agents/jony`, { method: "DELETE" })).ok).toBe(true);
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Noted."));
+    expect(read.pom[1]!.at(-1)).toContain("failed: Jony left the room");
+
+    play(gateway, { pom: [async () => {
+      expect((await gateway.request("local", `${path}/archive`, { method: "PUT" })).ok).toBe(true);
+      return "@lode take over.";
+    }] });
+    await say(gateway, "local", path, "@pom once more.");
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: @lode take over."));
+    expect((await feed(gateway, "local", path)).at(-1)).not.toHaveProperty("mentions");
+    expect(id).toBeTruthy();
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("keeps one run of an agent in the room and one in a thread", async () => {
+  const gateway = await startGateway();
+  const release = latch();
+  try {
+    const { path } = await room(gateway);
+    const thread = path + "/threads/" + (await post(gateway, "local", path + "/threads") as { id: string }).id;
+    let turns = 0;
+    const held = async () => { turns++; await release.promise; return "Done."; };
+    play(gateway, { pom: ["@jony here.", "@jony there.", "Ok.", "Ok."], jony: [held, held] });
+    await say(gateway, "local", path, "@pom go.");
+    await say(gateway, "local", thread, "@pom go.");
+    await vi.waitFor(() => expect(turns).toBe(2), { timeout: 15_000 });
+    release.resolve();
+    await vi.waitFor(async () => expect((await agentRuns(gateway, "local", path)).map((run) => run.status)).toEqual(["done", "done"]), { timeout: 15_000 });
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
+it.each([false, true])("keeps the other requests of a queued batch when one is cancelled, restart=%s", async (restart) => {
+  const release = latch();
+  const hold = latch();
+  const held = latch();
+  const batched = latch();
+  const gateway = await startGateway({
+    async beforeRoomCommit({ lastSeq }) {
+      if (lastSeq === 2) { held.resolve(); await hold.promise; }
+    },
+    afterRoomCommit({ lastSeq }) { if (lastSeq === 4) batched.resolve(); },
+  });
+  try {
+    const { path } = await room(gateway, "local", ["pom"]);
+    const hanging = async (signal?: AbortSignal) => {
+      await Promise.race([release.promise, new Promise((resolve) => signal?.addEventListener("abort", resolve))]);
+      return "First.";
+    };
+    const read = play(gateway, { pom: [hanging, "Second."] });
+    await say(gateway, "local", path, "@pom one.");
+    await vi.waitFor(() => expect(read.pom).toHaveLength(1), { timeout: 10_000 });
+    await say(gateway, "local", path, "Some context.");
+    await held.promise;
+    await say(gateway, "local", path, "@pom two.");
+    await say(gateway, "local", path, "@pom three.");
+    hold.resolve();
+    await batched.promise;
+    expect((await gateway.request("local", `${path}/messages/r_3/mentions/pom`, { method: "DELETE" })).status).toBe(200);
+    if (restart) {
+      await gateway.restart(undefined, async () => { release.resolve(); });
+      play(gateway, { pom: ["First.", "Second."] });
+    } else release.resolve();
+    await settled(gateway, "local", path, (items) => expect(items[3]).toMatchObject({ mentions: [{ agentId: "pom", state: "replied" }] }));
+    expect((await feed(gateway, "local", path))[2]).toMatchObject({ mentions: [{ agentId: "pom", state: "ended" }] });
+  } finally {
+    hold.resolve();
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("lets the member who started the conversation cancel a queued agent request, and shows no run for it", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  const release = latch();
+  try {
+    const { path } = await room(gateway, "alice");
+    for (const user of ["bob", "carol"] as const) await post(gateway, "alice", path + "/members", { userId: gateway.accountId(user), mode: "read" });
+    const read = play(gateway, {
+      jony: [async (signal) => {
+        await Promise.race([release.promise, new Promise((resolve) => signal?.addEventListener("abort", resolve))]);
+        return "Done for carol.";
+      }],
+      lode: ["@pom ask jony."],
+      pom: ["@jony check.", "@jony check again."],
+    });
+    await say(gateway, "carol", path, "@jony count.");
+    await vi.waitFor(() => expect(read.jony).toHaveLength(1), { timeout: 10_000 });
+    await say(gateway, "bob", path, "@lode go.");
+    await settled(gateway, "bob", path, (items) => expect(texts(items)).toContain("Pom: @jony check."));
+    await say(gateway, "bob", path, "@pom also this.");
+    await settled(gateway, "bob", path, (items) => expect(texts(items)).toContain("Pom: @jony check again."));
+
+    const items = await feed(gateway, "bob", path);
+    const asked = items.find((item) => "text" in item && item.text === "@jony check.") as Extract<FeedItem, { role: "assistant" }>;
+    expect(asked.mentions).toEqual([{ agentId: "jony", state: "received", cancelBy: gateway.accountId("bob") }]);
+    await vi.waitFor(async () => expect((await agentRuns(gateway, "bob", path)).find((run) => run.agentId === "pom")?.waitingFor)
+      .toEqual([{ agentId: "jony", name: "Jony" }]), { timeout: 10_000 });
+
+    const cancel = (user: User) => gateway.request(user, `${path}/messages/${asked.id}/mentions/jony`, { method: "DELETE" });
+    expect((await cancel("carol")).status).toBe(403);
+    expect((await cancel("bob")).status).toBe(200);
+    const after = (await feed(gateway, "bob", path)).find((item) => item.id === asked.id);
+    expect(after).toMatchObject({ mentions: [{ agentId: "jony", state: "ended" }] });
+    expect((after as Extract<FeedItem, { role: "assistant" }>).mentions![0]).not.toHaveProperty("agentRunId");
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("does not start a CLI agent for a conversation of a member who may not use it", async () => {
+  const run = vi.fn(async () => ({ text: "Never." }));
+  const gateway = await startGateway({
+    multiUser: true, fixtureExtensions: [runtimeFixture(run, { singleUserOnly: true })],
+    additionalAgents: [{ id: "pom", model: { provider: "faux", model: "fixture" } }, { id: "lode", name: "Lode", extraYaml: "sdk: echo", model: { provider: "faux", model: "fixture" } }],
+  });
+  try {
+    await fs.writeFile(path.join(gateway.home, "cli-runtimes.json"), JSON.stringify({ level: "superadmin", acceptances: [] }));
+    const { path: room_ } = await room(gateway, "alice", ["pom", "lode"]);
+    await post(gateway, "alice", room_ + "/members", { userId: gateway.accountId("bob"), mode: "read" });
+    gateway.script("@lode check.", "Noted.");
+    await say(gateway, "bob", room_, "@pom go.");
+    await settled(gateway, "bob", room_, (items) => expect(texts(items).at(-1)).toBe("pom: Noted."));
+    expect((await feed(gateway, "bob", room_))[1]).toMatchObject({
+      mentions: [{ agentId: "lode", state: "ended", notStarted: { reason: "not_allowed", text: "bob can’t use Lode." } }],
+    });
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+/** Where the gateway stops between an agent's message and the resume of that agent. */
+const stops = {
+  "after the append and before the row": async () => {
+    const { AgentRunsService } = await import("../durable/agent-runs.js");
+    return vi.spyOn(AgentRunsService.prototype, "insertRoomRun").mockImplementation(() => { throw new Error("Stopped."); });
+  },
+  "after the row and before the start": async () => {
+    const { AgentRunsService } = await import("../durable/agent-runs.js");
+    const insert = AgentRunsService.prototype.insertRoomRun;
+    return vi.spyOn(AgentRunsService.prototype, "insertRoomRun").mockImplementation(function (this: InstanceType<typeof AgentRunsService>, run) {
+      insert.call(this, run);
+      throw new Error("Stopped.");
+    });
+  },
+  "before the agent is resumed": async () => {
+    const { MentionLog } = await import("../rooms/mention-log.js");
+    return vi.spyOn(MentionLog.prototype, "resumes").mockReturnValue([]);
+  },
+};
+
+it.each(Object.keys(stops) as (keyof typeof stops)[])("gives one run, one delivery and one resume after a restart %s", async (when) => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    const read = play(gateway, { pom: ["@jony check.", "Thanks."], jony: ["Checked."] });
+    const stop = await stops[when]();
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled(), { timeout: 10_000 });
+    await gateway.restart(undefined, async () => { stop.mockRestore(); });
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Thanks."));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(texts(await feed(gateway, "local", path))).toEqual(["Local user: @pom go.", "Pom: @jony check.", "Jony: Checked.", "Pom: Thanks."]);
+    expect([read.pom.length, read.jony.length]).toEqual([2, 1]);
+    expect(await agentRuns(gateway, "local", path)).toMatchObject([{ agentId: "jony", status: "done", hop: 1 }]);
+  } finally {
+    vi.restoreAllMocks();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("does not let a stopped run go on with a resume that was queued behind its turn, and keeps other requests", async () => {
+  const gateway = await startGateway();
+  const release = latch();
+  try {
+    const { path } = await room(gateway);
+    const busy = latch();
+    const read = play(gateway, {
+      pom: ["@jony check.", async (signal) => {
+        busy.resolve();
+        await new Promise((resolve) => signal?.addEventListener("abort", resolve));
+        return "Never.";
+      }, "Fresh start."],
+      jony: [async () => { await release.promise; return "Checked."; }],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toContain("Pom: @jony check."));
+    await say(gateway, "local", path, "@pom more.");
+    await busy.promise;
+    release.resolve();
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toContain("Jony: Checked."));
+    // The resume of Pom is now queued behind the turn that runs.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await post(gateway, "local", path + "/agents/pom/stop");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(read.pom).toHaveLength(2);
+    expect(texts(await feed(gateway, "local", path))).not.toContain("Pom: Fresh start.");
+    await say(gateway, "local", path, "@pom again.");
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Fresh start."));
+    expect(read.pom[2]!.join("\n")).not.toContain("The agents that you mentioned in this room are done.");
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("says where the request of a run names the asked agent, and nothing when the mention was at its start", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    play(gateway, { pom: ["Please, @jony, look. @lode check what Lode wrote."], jony: ["Looked."], lode: ["Checked."] });
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(async () => expect(await agentRuns(gateway, "local", path)).toHaveLength(2), { timeout: 10_000 });
+    const runs = await agentRuns(gateway, "local", path);
+    const origin = (agentId: string) => runs.find((run) => run.agentId === agentId)!.origin;
+    expect(runs.find((run) => run.agentId === "jony")!.task).toBe("Please, Jony, look. Lode check what Lode wrote.");
+    expect(origin("jony")).toMatchObject({ mentionAt: 8 });
+    expect(origin("lode")).toMatchObject({ mentionAt: 20 });
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("names no place in the request for a mention at its start", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    play(gateway, { pom: ["@jony check what Jony wrote."], jony: ["Checked."] });
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(async () => expect(await agentRuns(gateway, "local", path)).toHaveLength(1), { timeout: 10_000 });
+    const [run] = await agentRuns(gateway, "local", path);
+    expect(run!.task).toBe("Check what Jony wrote.");
+    expect(run!.origin).not.toHaveProperty("mentionAt");
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("answers the first mention after a restart between the last refusal notice and the end of the run", async () => {
+  const gateway = await startGateway({ extraConfig: { agentConversations: { hopLimit: 1 } } });
+  try {
+    const { path } = await room(gateway);
+    play(gateway, { pom: ["@jony one.", "@jony two.", "@jony three."], jony: ["Answer."] });
+    const { MentionLog } = await import("../rooms/mention-log.js");
+    const finish = MentionLog.prototype.finishRun;
+    let stopped = false;
+    const stop = vi.spyOn(MentionLog.prototype, "finishRun").mockImplementation(function (this: InstanceType<typeof MentionLog>, ...args) {
+      if (args[2] !== "pom") return finish.apply(this, args);
+      stopped = true;
+      throw new Error("Stopped.");
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await vi.waitFor(() => expect(stopped).toBe(true), { timeout: 20_000 });
+    await gateway.restart(undefined, async () => { stop.mockRestore(); });
+    await settled(gateway, "local", path, (items) => expect(items[0]).toMatchObject({ mentions: [{ agentId: "pom", state: "replied" }] }));
+  } finally {
+    vi.restoreAllMocks();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("tells an agent that joined a turn who stopped it", async () => {
+  const gateway = await startGateway();
+  const release = latch();
+  try {
+    const { path } = await room(gateway);
+    const started = latch();
+    const read = play(gateway, {
+      pom: [async () => { started.resolve(); await release.promise; return { tool: "room_files_list" }; },
+        async (signal) => {
+          await new Promise((resolve) => signal?.addEventListener("abort", resolve));
+          return "Never.";
+        }],
+      lode: [async () => { await started.promise; return "@pom which shed?"; }, "Noted."],
+    });
+    await say(gateway, "local", path, "@pom and @lode, look.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toContain("Lode: @pom which shed?"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release.resolve();
+    // The second request of the turn has the message of Lode, so the turn took the mention in.
+    await vi.waitFor(() => expect(read.pom[1]?.join("\n")).toContain("@pom which shed?"), { timeout: 10_000 });
+    await post(gateway, "local", path + "/agents/pom/stop");
+    await vi.waitFor(() => expect(read.lode).toHaveLength(2), { timeout: 15_000 });
+    expect(read.lode[1]!.at(-1)).toContain("- Pom: stopped by ");
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("resumes an agent after a refusal when a member also started the turn that got the notice", async () => {
+  const gateway = await startGateway({ extraConfig: { agentConversations: { hopLimit: 1 } } });
+  const release = latch();
+  try {
+    const { path } = await room(gateway);
+    const started = latch();
+    const read = play(gateway, {
+      pom: ["@jony one.", "@jony two.", async () => { started.resolve(); await release.promise; return { tool: "room_files_list" }; },
+        "@jony three.", "Done."],
+      jony: ["Answer."],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await started.promise;
+    await say(gateway, "local", path, "@pom status?");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    release.resolve();
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Done."));
+    expect(read.pom[3]!.join("\n")).toContain("@pom status?");
+    expect(read.pom[4]!.at(-1)).toContain("- Jony: did not start.");
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("shows the steps of a turn that ended without a message in the run detail, and posts nothing for it", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    play(gateway, {
+      pom: ["@jony check.", "Thanks."],
+      jony: ["@lode check.", { tool: "room_files_list" }, "NO_REPLY"],
+      lode: ["Checked."],
+    });
+    await say(gateway, "local", path, "@pom go.");
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Thanks."));
+    const run = (await agentRuns(gateway, "local", path)).find((item) => item.agentId === "jony")!;
+    const detail = await (await gateway.request("local", `${path}/agent-runs/${run.id}`)).json() as AgentRunDetail;
+    expect(detail.steps.items.flatMap((item) => item.toolCalls.map((call) => call.name))).toEqual(["room_files_list"]);
+    expect(JSON.stringify(detail.steps.items.map((item) => item.parts))).not.toContain("NO_REPLY");
+    expect(detail.reply).toBe("@lode check.");
+    // The run that Jony asked for names the step of the turn that asked.
+    expect(detail.children).toMatchObject([{ agentId: "lode", turnId: detail.steps.items[0]!.id }]);
+    expect(detail.steps.items).toHaveLength(2);
+    expect(texts(await feed(gateway, "local", path))).toEqual([
+      "Local user: @pom go.", "Pom: @jony check.", "Jony: @lode check.", "Lode: Checked.", "Pom: Thanks.",
+    ]);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);

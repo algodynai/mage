@@ -97,8 +97,12 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
     if (end === undefined) return formatElapsedTimer(props.now - conversation().startedAt);
     return props.dated || daysAgo(end) <= 0 ? agentRunClock(end) : agentRunDay(end);
   };
+  // A room conversation names the member who started it, who is not always the viewer.
+  const person = () => conversation().origin.room ? conversation().origin.user : { name: props.userName ?? "You", image: undefined };
   const who = () => {
     const origin = conversation().origin;
+    const room = origin.room;
+    if (room) return `${origin.user?.name.trim().split(/\s+/)[0] || "Someone"} in # ${room.name}${room.thread ? ` · ${room.thread}` : ""}`;
     return `${props.userName?.trim().split(/\s+/)[0] || "You"} in ${origin.name}${origin.place ? ` · ${origin.place}` : ""}`;
   };
 
@@ -122,7 +126,7 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
     <div class="agent-conversations-page-meta">
       <Show when={conversation().origin.source} fallback={
         <span class="agent-conversations-page-who">
-          <span aria-hidden="true"><RoomPersonAvatar name={props.userName ?? "You"} size={16} /></span>
+          <span aria-hidden="true"><RoomPersonAvatar name={person()?.name ?? "Someone"} image={person()?.image} size={16} /></span>
           {who()}
         </span>
       }>{(source) =>

@@ -3,6 +3,8 @@
 .agent-conversations-section + .agent-conversations-section { margin-top: 28px; }
 .agent-conversations-section h3 { margin: 0 0 4px; color: var(--ink-muted); font: 600 13px/18px var(--font); }
 .agent-conversations-section h3 span { margin-left: 4px; color: var(--ink-faint); font-weight: 400; }
+.room-agent-runs .agent-conversations-section h3 span { margin-left: 8px; }
+.room-agent-runs .agent-conversations-who em { margin-left: 2px; font-size: 12.5px; }
 .agent-conversations-note { margin: 0 0 12px; color: var(--ink-muted); font: 400 13px/19px var(--font); }
 .agent-conversations li + li > .agent-conversations-row { border-top: 1px solid var(--line); }
 .agent-conversations-row {
@@ -58,6 +60,7 @@ span.agent-run-path-avatar:not([aria-hidden="false"]) { background: var(--sunken
 .agent-run-request { margin-bottom: 16px; padding: 10px 12px; border-radius: var(--r-md); background: var(--sunken); }
 .agent-run-request > span { display: block; margin-bottom: 3px; color: var(--ink-faint); font: 400 12px/16px var(--font); }
 .agent-run-request p { margin: 0; font: 400 14px/22px var(--font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-run-request .room-mention-tag { height: 22px; margin: 0 1px; font-size: 14px; line-height: 22px; }
 .agent-run-path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; padding: 0; list-style: none; color: var(--ink-muted); font: 400 13px/18px var(--font); }
 .agent-run-path li { display: flex; align-items: center; gap: 5px; }
 .agent-run-path li:last-child { color: var(--ink); font-weight: 600; }

@@ -1,11 +1,13 @@
 import { Icon } from "../ui/Icon";
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack } from "solid-js";
 import { insert } from "solid-js/web";
+import { agentRoomMentionTokens } from "@mage/shared/agent-room-mentions";
 import { roomMentionId, roomMentionTokens } from "@mage/shared/room-mentions";
 import type { FeedItem, FeedWindow, RoomMention, RoomRunStatus, RoomRunTrace } from "@mage/shared/types";
-import { cancelRoomMention, fetchRoomFeed, fetchRoomMessage, fetchRoomRun, stopRoomRun, type RoomScope } from "../../api/rooms";
+import { cancelRoomMention, fetchRoomFeed, fetchRoomMessage, fetchRoomRun, stopRoomAgentRun, stopRoomRun, type RoomScope } from "../../api/rooms";
 import { registerNova } from "../../lib/nova";
 import type { RoomAgentProfile } from "../../lib/room-agents";
+import { renderMarkdownCached } from "../../lib/markdown";
 import { renderUserMarkdown } from "../chat/ChatBlocks";
 import { RoomAgentAvatar } from "./RoomAgentAvatar";
 import { activityLiveLabel } from "@mage/shared/activity-summary";
@@ -14,8 +16,15 @@ import { toolLabelTemplates } from "../../lib/tool-labels";
 import { roomRunParts } from "./room-run-activity";
 import "./MentionPill.css";
 
-export type RoomRunSelection = { agentId: string; name: string; messageId: string } &
-  ({ runId: string; replyId?: undefined } | { replyId: string; runId?: undefined });
+export type RoomRunSelection = { agentId: string; name: string; messageId: string } & (
+  | { runId: string; replyId?: undefined; agentRunId?: undefined }
+  | { replyId: string; runId?: undefined; agentRunId?: undefined }
+  /** A run that an agent started: it opens as an agent run. */
+  | { agentRunId: string; runId?: undefined; replyId?: undefined }
+);
+
+/** A turn of a room run, which the room run panel shows. */
+export type RoomTurnSelection = Extract<RoomRunSelection, { agentRunId?: undefined }>;
 
 export function watchRoomRun(room: RoomScope, agentId: string, runId: string, callbacks: {
   onTrace: (trace: RoomRunTrace) => void;
@@ -48,7 +57,18 @@ export function watchRoomRun(room: RoomScope, agentId: string, runId: string, ca
   void refresh();
 }
 
-const statusLabel = { received: "Received", working: "Working", replied: "Replied", ended: "Ended" };
+const statusLabel = { received: "Received", working: "Working", waiting: "Waiting", replied: "Replied", ended: "Ended",
+  offline: "Offline", refused: "Not started" };
+
+/** What the pill shows. The state of a live run wins over the state of the mention. */
+function pillState(mention: RoomMention): keyof typeof statusLabel {
+  if (mention.notStarted) return mention.notStarted.reason === "offline" ? "offline" : "refused";
+  if (mention.live) return mention.live.offline ? "offline" : mention.live.status;
+  return mention.state;
+}
+
+/** The computer of a borrowed agent, from the suffix of its ID: the hostname before the first dot. */
+export const agentGatewayName = (agentId: string) => agentId.slice(agentId.lastIndexOf("@") + 1).split(".")[0];
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 export function formatElapsed(ms: number) {
@@ -91,8 +111,24 @@ function MentionPill(props: {
   const [error, setError] = createSignal("");
   const [now, setNow] = createSignal(Date.now());
   const [repliedAt, setRepliedAt] = createSignal<number>();
-  const state = () => props.mention.state;
-  const runId = () => props.run?.runId;
+  const state = () => pillState(props.mention);
+  const live = () => props.mention.live;
+  const runId = () => live() ? props.mention.agentRunId ?? live()!.runId ?? props.run?.runId : props.run?.runId;
+  const startedBy = () => live()?.startedBy ?? props.run?.startedBy;
+  const running = () => state() === "working" || state() === "waiting";
+  const statusLine = () => {
+    const mention = props.mention;
+    if (mention.notStarted) return mention.notStarted.text;
+    if (state() === "offline") return `${agentGatewayName(mention.agentId)} is offline. ${props.name} may still be working there.`;
+    if (state() === "waiting") {
+      const names = live()?.waitingFor?.map((waited) => waited.name).join(", ");
+      return names ? `Waiting for ${names}` : "Waiting";
+    }
+    return mentionStatusLine(state() === "working" ? "working" : mention.state, { elapsed: elapsed(), repliedAt: repliedAt() });
+  };
+  const opens = () => !!(live() ? props.mention.agentRunId || props.mention.replyId || runId()
+    : props.mention.agentRunId ?? (state() === "working" ? runId() : state() === "replied" ? props.mention.replyId
+      : state() === "ended" && !props.mention.notStarted ? props.mention.runId : undefined));
 
   function show() {
     clearTimeout(timer);
@@ -148,7 +184,8 @@ function MentionPill(props: {
   createEffect(() => {
     const currentRun = runId();
     setStep("");
-    if (!open() || state() !== "working" || !currentRun) return;
+    // An agent run has its own detail route, so the card shows no step for it.
+    if (!open() || state() !== "working" || !currentRun || props.mention.agentRunId) return;
     watchRoomRun(props.room, props.mention.agentId, currentRun, {
       onTrace(trace) {
         const pending = trace.live?.activity;
@@ -183,12 +220,13 @@ function MentionPill(props: {
   async function endRequest() {
     if (busy()) return;
     const currentRun = runId();
-    const working = state() === "working";
+    const working = running() || (state() === "offline" && !!live());
     if (working ? !props.canStop || !currentRun : state() !== "received" || !props.canCancel) return;
     setError("");
     setBusy(true);
     try {
-      if (working && currentRun) await stopRoomRun(props.room, props.mention.agentId, currentRun);
+      if (working && props.mention.agentRunId) await stopRoomAgentRun(props.room, props.mention.agentRunId);
+      else if (working && currentRun) await stopRoomRun(props.room, props.mention.agentId, currentRun);
       else await cancelRoomMention(props.room, props.messageId, props.mention.agentId);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not end the request.");
@@ -199,9 +237,15 @@ function MentionPill(props: {
     const base = { agentId: props.mention.agentId, name: props.name, messageId: props.messageId };
     const active = runId();
     const reply = props.mention.replyId;
-    if (state() === "working" && active) props.onOpenRun({ ...base, runId: active });
-    if (state() === "replied" && reply) props.onOpenRun({ ...base, replyId: reply });
-    if (state() === "ended" && props.mention.runId) props.onOpenRun({ ...base, runId: props.mention.runId });
+    const agentRunId = props.mention.agentRunId;
+    if (agentRunId) props.onOpenRun({ ...base, agentRunId });
+    else if (live()) {
+      // A waiting run has no live turn: show the turn that answered this mention.
+      if (state() === "waiting" && reply) props.onOpenRun({ ...base, replyId: reply });
+      else if (active) props.onOpenRun({ ...base, runId: active });
+    } else if (state() === "working" && active) props.onOpenRun({ ...base, runId: active });
+    else if (state() === "replied" && reply) props.onOpenRun({ ...base, replyId: reply });
+    else if (state() === "ended" && props.mention.runId) props.onOpenRun({ ...base, runId: props.mention.runId });
     hide();
   }
 
@@ -238,6 +282,9 @@ function MentionPill(props: {
       <Show when={state() === "replied"}>
         <Icon class="room-mention-check" name="check" role="img" aria-label="Replied" />
       </Show>
+      <Show when={state() === "waiting"}><Icon class="room-mention-glyph" name="hourglass" aria-hidden="true" /></Show>
+      <Show when={state() === "offline"}><Icon class="room-mention-glyph" name="wifi-off" aria-hidden="true" /></Show>
+      <Show when={state() === "refused"}><Icon class="room-mention-glyph" name="circle-slash" aria-hidden="true" /></Show>
     </button>
     <Show when={open()}>
       <span class="room-mention-card" ref={(element) => { card = element; queueMicrotask(positionCard); }}
@@ -245,13 +292,13 @@ function MentionPill(props: {
         <span class="room-mention-card-head">
           <Show when={props.agent}>{(agent) => <RoomAgentAvatar agent={agent()} size={28} />}</Show>
           <span><strong>{props.name}</strong>
-            <span class="room-mention-status">{mentionStatusLine(state(), { elapsed: elapsed(), repliedAt: repliedAt() })}</span></span>
+            <span class="room-mention-status">{statusLine()}</span></span>
         </span>
         <Show when={state() === "working" && step()}>
           <span class="room-mention-step">{step()}</span>
         </Show>
         <span class="room-mention-card-actions">
-          <Show when={(state() === "working" && runId()) || (state() === "replied" && props.mention.replyId) || (state() === "ended" && props.mention.runId)}>
+          <Show when={opens()}>
             <button type="button" class="room-mention-btn primary" onClick={openRun}>
               <Icon name="maximize-2" aria-hidden="true" />Open run
             </button>
@@ -259,15 +306,15 @@ function MentionPill(props: {
           <Show when={state() === "received" && props.canCancel}>
             <button type="button" class="room-mention-btn" disabled={busy()} onClick={() => void endRequest()}>Cancel request</button>
           </Show>
-          <Show when={state() === "working" && props.run}>
+          <Show when={(running() || (state() === "offline" && live())) && runId()}>
             <Show when={props.canStop}>
               <button type="button" class="room-mention-btn stop" disabled={busy()} onClick={() => void endRequest()}>
                 <span class="room-mention-stop-square" aria-hidden="true" />Stop
               </button>
             </Show>
           </Show>
-          <Show when={state() === "working" && props.run && !props.canStop}>
-            <span class="room-mention-lock"><Icon name="lock" aria-hidden="true" />Only {props.run?.startedBy.name} can stop it</span>
+          <Show when={running() && startedBy() && !props.canStop}>
+            <span class="room-mention-lock"><Icon name="lock" aria-hidden="true" />Only {startedBy()?.name} can stop it</span>
           </Show>
         </span>
         <Show when={error()}><span role="alert" class="room-mention-error">{error()}</span></Show>
@@ -276,11 +323,11 @@ function MentionPill(props: {
   </span>;
 }
 
-type UserMessage = Extract<FeedItem, { role: "user" }>;
+type Message = Extract<FeedItem, { role: "user" | "assistant" }>;
 
 export function RoomMessageContent(props: {
   room: RoomScope;
-  item: UserMessage;
+  item: Message;
   text?: string;
   agents: RoomAgentProfile[];
   status: Pick<FeedWindow, "roomRuns" | "roomQueued">;
@@ -289,7 +336,7 @@ export function RoomMessageContent(props: {
   preferAbove?: boolean;
   onOpenRun: (selection: RoomRunSelection) => void;
 }) {
-  const [refreshed, setRefreshed] = createSignal<{ source: UserMessage; message: UserMessage; verified: Map<string, string> }>();
+  const [refreshed, setRefreshed] = createSignal<{ source: Message; message: Message; verified: Map<string, string> }>();
   const currentRefresh = () => {
     const current = refreshed();
     return current?.source === props.item ? current : undefined;
@@ -300,7 +347,7 @@ export function RoomMessageContent(props: {
   const runIds = createMemo<Map<string, string>>((prior) => {
     const next = new Map<string, string>();
     for (const [agentId, mention] of mentions()) {
-      if (mention.state !== "working") continue;
+      if (mention.state !== "working" || mention.live) continue;
       const active = activeRuns().get(agentId);
       // A joined request can be working on a run started by a different message.
       // Keep that association until the mention changes state. A later run for
@@ -316,7 +363,7 @@ export function RoomMessageContent(props: {
     return run?.runId === runIds().get(id) ? run : undefined;
   };
   const stale = createMemo(() => [...mentions().values()].filter((mention) =>
-    (mention.state === "working" && props.status.roomRuns && !runFor(mention.agentId)) ||
+    (mention.state === "working" && !mention.live && props.status.roomRuns && !runFor(mention.agentId)) ||
     (mention.state === "received" && props.status.roomQueued &&
       !props.status.roomQueued.some(({ messageId, agentId }) => messageId === props.item.id && agentId === mention.agentId)),
   ).map(({ agentId, state }) => [agentId, state, activeRuns().get(agentId)?.runId].join(":")).join(","));
@@ -338,7 +385,7 @@ export function RoomMessageContent(props: {
         // run. History pages may have been produced before the socket's latest run.
         const page = candidates.length ? await fetchRoomFeed(props.room, { around: source.id }, 1, signal) : undefined;
         const item = page ? page.items.find(({ id }) => id === source.id) : await fetchRoomMessage(props.room, source.id, signal);
-        if (controller.signal.aborted || item?.role !== "user") return;
+        if (controller.signal.aborted || (item?.role !== "user" && item?.role !== "assistant")) return;
         const verified = new Map(candidates.flatMap(({ agentId, runId }) =>
           item.mentions?.some((mention) => mention.agentId === agentId && mention.state === "working") &&
           page?.roomRuns?.some((run) => run.agentId === agentId && run.runId === runId) &&
@@ -361,28 +408,60 @@ export function RoomMessageContent(props: {
     equals: (previous, next) => previous.length === next.length && previous.every((id, index) => id === next[index]),
   });
   const body = createMemo(on([text, agentIds], ([source, ids]) => {
+    const fromAgent = props.item.role === "assistant";
+    // The shared parser says which tokens of an agent message count.
+    const tokens: { agentId: string; literal: string }[] = [];
+    let marked = "";
+    // Stands for a mention while the Markdown renders. A message cannot guess it, also not with HTML entities.
+    const mark = "\uE000" + Math.random().toString(36).slice(2);
+    if (fromAgent) {
+      const seen = new Set<string>();
+      let end = 0;
+      for (const { agentId, index } of agentRoomMentionTokens(source, ids)) {
+        if (seen.has(agentId)) continue;
+        seen.add(agentId);
+        marked += source.slice(end, index) + `${mark}-${tokens.length}\uE001`;
+        end = index + roomMentionId(agentId).length + 1;
+        tokens.push({ agentId, literal: source.slice(index, end) });
+      }
+      marked += source.slice(end);
+    }
     const markdown = document.createElement("div");
     markdown.className = "markdown-content";
-    markdown.innerHTML = renderUserMarkdown(source);
+    markdown.innerHTML = fromAgent ? renderMarkdownCached(marked, { copyCode: true }) : renderUserMarkdown(source);
     const remaining = new Set(ids);
     const pill = (agentId: string, literal: string) => {
       const run = () => runFor(agentId);
       const mention = () => {
         const current = mentions().get(agentId)!;
-        return current.state === "working" && runIds().get(agentId) && !run()
+        return !current.live && current.state === "working" && runIds().get(agentId) && !run()
           ? { ...current, state: "ended" as const } : current;
       };
       const mount = document.createElement("span");
-      insert(mount, <MentionPill room={props.room} token={literal}
-        agent={agentOf(agentId)} name={agentOf(agentId)?.name ?? roomMentionId(agentId)}
+      const name = agentOf(agentId)?.name ?? roomMentionId(agentId);
+      insert(mount, <MentionPill room={props.room} token={fromAgent ? "@" + name : literal}
+        agent={agentOf(agentId)} name={name}
         requestedAt={props.item.timestamp} mention={mention()} messageId={props.item.id} run={run()}
-        canStop={props.owner || (!!props.viewerId && props.viewerId === run()?.startedBy.id)}
-        canCancel={props.owner || (!!props.viewerId && props.viewerId === props.item.senderId)}
+        canStop={props.owner || (!!props.viewerId && props.viewerId === (mention().live?.startedBy.id ?? run()?.startedBy.id))}
+        canCancel={props.owner || (!!props.viewerId && (props.viewerId === mention().cancelBy ||
+          (props.item.role === "user" && props.viewerId === props.item.senderId)))}
         preferAbove={props.preferAbove}
         onOpenRun={props.onOpenRun} />);
       return mount;
     };
     if (!remaining.size) return markdown;
+    if (fromAgent) {
+      const walker = document.createTreeWalker(markdown, NodeFilter.SHOW_TEXT);
+      const marks: Text[] = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if ((node as Text).data.includes(mark)) marks.push(node as Text);
+      }
+      for (const node of marks) {
+        const parts = node.data.split(new RegExp(mark + "-(\\d+)\uE001"));
+        node.replaceWith(...parts.map((part, index) => index % 2 ? pill(tokens[Number(part)].agentId, tokens[Number(part)].literal) : part));
+      }
+      return markdown;
+    }
 
     // Collect the original text nodes before inserting any live pill content.
     const walker = document.createTreeWalker(markdown, NodeFilter.SHOW_TEXT, {

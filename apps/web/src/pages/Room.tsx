@@ -8,7 +8,7 @@ import { getDurableMode, useDurableMode } from "../api/durable-mode";
 import { subscribeToRoomFeed } from "../api/feed";
 import { archiveRoom, fetchRoom, fetchRoomFeed, fetchRoomFiles, fetchRoomMessage, fetchRoomRecipients, markRoomRead, postRoomMessage,
   roomAgentMention, roomFileHref, roomHref, saveRoomSharing, uploadRoomFile, type RoomDetail, type RoomRef, type RoomScope, type RoomThread } from "../api/rooms";
-import { RoomMessageContent, type RoomRunSelection } from "../components/rooms/MentionPill";
+import { RoomMessageContent, type RoomRunSelection, type RoomTurnSelection } from "../components/rooms/MentionPill";
 import { RoomAgentAvatar, RoomFaces, RoomPersonAvatar } from "../components/rooms/RoomAgentAvatar";
 import { isSingleUser, useRequester } from "../lib/requester";
 import { PageToolbar } from "../components/PageToolbar";
@@ -19,6 +19,10 @@ import { createFeedDetails, FeedTranscript } from "../components/chat/FeedTransc
 import { DashboardAccessDialog } from "../components/DashboardAccessDialog";
 import { ChatSidePanel } from "../components/chat/ChatSidePanel";
 import { RoomRunPanel, type RoomRunDisclosures } from "../components/rooms/RoomRunPanel";
+import { RoomAgentRuns } from "../components/rooms/RoomAgentRuns";
+import { createRoomAgentRuns } from "../components/rooms/room-agent-runs";
+import { AgentConversationRun } from "../components/chat/AgentConversationRun";
+import { agentConversationsHint } from "../components/chat/AgentConversationsPanel";
 import { RoomThreadFork, RoomThreadLink } from "../components/rooms/RoomThreadParts";
 import { roomThreadApi } from "../components/rooms/room-threads";
 import { createDurableThreads, DurableThreadTabs } from "../components/chat/DurableThreadTabs";
@@ -79,7 +83,8 @@ function RoomNextStep(props: { icon: IconName; title: string; description: strin
 type RoomPanelState =
   | { kind: "room"; section?: "files" }
   | { kind: "docs"; edit?: "instructions" }
-  | { kind: "run"; selection: RoomRunSelection; disclosures: RoomRunDisclosures; back?: "room" };
+  | { kind: "runs" }
+  | { kind: "run"; selection: RoomTurnSelection; disclosures: RoomRunDisclosures; back?: "room" };
 
 function RoomView(props: { room: RoomRef }) {
   const room = props.room;
@@ -99,6 +104,7 @@ function RoomView(props: { room: RoomRef }) {
   const profiles = createMemo(() => detail()?.agents.map(directory.profile) ?? []);
   const [panel, setPanel] = createSignal<RoomPanelState>();
   const [filesRequest, setFilesRequest] = createSignal(0);
+  const agentRuns = createRoomAgentRuns(room);
   const [attempt, setAttempt] = createSignal(1);
   const [searchParams] = useSearchParams();
   const threadParam = createMemo(() => typeof searchParams.thread === "string" && searchParams.thread ? searchParams.thread : undefined);
@@ -202,7 +208,12 @@ function RoomView(props: { room: RoomRef }) {
     return selected?.kind === "run" ? selected.selection : undefined;
   });
   const openRoom = () => setPanel({ kind: "room" });
-  const openRun = (selection: RoomRunSelection, back?: "room") => setPanel((current) => {
+  function openRun(selection: RoomRunSelection, back?: "room") {
+    if (selection.agentRunId === undefined) return openTurn(selection, back);
+    agentRuns.show({ id: selection.agentRunId, agentId: selection.agentId, name: selection.name, callerAgentId: "", room });
+    setPanel({ kind: "runs" });
+  }
+  const openTurn = (selection: RoomTurnSelection, back?: "room") => setPanel((current) => {
     if (current?.kind !== "run" || current.selection.agentId !== selection.agentId ||
       current.selection.messageId !== selection.messageId) {
       return { kind: "run", selection, back, disclosures: new Map() };
@@ -217,6 +228,13 @@ function RoomView(props: { room: RoomRef }) {
   let input!: HTMLInputElement;
   let roomButton!: HTMLButtonElement;
   let instructionsButton!: HTMLButtonElement;
+  let runsButton: HTMLButtonElement | undefined;
+  const runsPressed = () => panel()?.kind === "runs";
+  function openRuns() {
+    agentRuns.show();
+    void agentRuns.refresh();
+    setPanel({ kind: "runs" });
+  }
   const showShare = () => requester().multiUser && detail()?.role === "owner";
   const shareDescription = () => {
     const mode = detail()?.shares.find((share) => share.kind === "all")?.mode;
@@ -257,7 +275,7 @@ function RoomView(props: { room: RoomRef }) {
   // A run panel belongs to the feed it was opened from.
   createEffect(on(pane, () => setPanel((current) => current?.kind === "run" ? undefined : current), { defer: true }));
   function closePanel() {
-    const trigger = instructionsPressed() ? instructionsButton : roomButton;
+    const trigger = instructionsPressed() ? instructionsButton : runsPressed() ? runsButton : roomButton;
     setPanel(undefined);
     trigger?.focus();
   }
@@ -412,6 +430,15 @@ function RoomView(props: { room: RoomRef }) {
               <Icon name="scroll-text" aria-hidden="true" />
             </button>
           </Tooltip>
+          <Show when={!agentRuns.absent()}>
+            <Tooltip label="Agent Conversations" detail={agentConversationsHint(agentRuns)} placement="bottom">
+              <button ref={runsButton} type="button" class="chat-toolbar-button"
+                aria-label="Agent Conversations" aria-pressed={runsPressed()}
+                onClick={() => runsPressed() ? closePanel() : openRuns()}>
+                <Icon name="bot-message-square" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          </Show>
         </div>
         <Show when={showShare()}>
           <Button size="sm" icon="user-plus" classList={{ "room-toolbar-share": true }} onClick={openShare}>Share</Button>
@@ -536,6 +563,10 @@ function RoomView(props: { room: RoomRef }) {
               preserveScroll();
             }));
             createEffect(() => setRoomStatus(feed.roomStatus()));
+            // A new or changed mention of an agent run means the list changed.
+            createEffect(on(() => JSON.stringify(feed.items().flatMap((item) => (item.role === "user" || item.role === "assistant")
+              ? (item.mentions ?? []).flatMap(({ agentRunId, state, live }) => agentRunId ? [[agentRunId, state, live?.status]] : []) : [])),
+              () => void agentRuns.refresh(), { defer: true }));
             // A run starting or ending in this feed changes which threads are working.
             createEffect(on(() => JSON.stringify([feed.roomStatus().roomRuns, feed.roomStatus().roomQueued]), () => threads.refresh(true), { defer: true }));
             const details = createFeedDetails((id, abort) => fetchRoomMessage(scope, id, abort), () => {});
@@ -676,6 +707,8 @@ function RoomView(props: { room: RoomRef }) {
                           name: profiles().find((agent) => agent.id === request().agentId)?.name ?? request().agentId })}>
                         <Icon name="list" aria-hidden="true" />
                       </button>}</Show>}
+                    assistantContent={(item, text) => <RoomMessageContent room={scope} item={item} text={text} agents={profiles()}
+                      status={feed.roomStatus()} viewerId={viewerId()} owner={context().role === "owner"} onOpenRun={openRun} />}
                     showAttachmentCards resolveUserAttachmentUrl={(file) => roomFileHref(room, file.fileId!)}
                     roomReplyFiles={(reply) => <For each={fileIdsByReply().get(reply.id)}>{(id) =>
                       <Show when={filesById().get(id)}>{(file) => <RoomFileCard file={file()} onOpen={openFiles} />}</Show>
@@ -766,7 +799,7 @@ function RoomView(props: { room: RoomRef }) {
           if (selected.length) void upload(selected);
         }} />
         <Show when={!!panel()}>
-          <ChatSidePanel label={instructionsPressed() ? "Instructions and notes" : facesPressed() ? "Room" : "Run"}
+          <ChatSidePanel label={instructionsPressed() ? "Instructions and notes" : facesPressed() ? "Room" : runsPressed() ? "Agent Conversations" : "Run"}
             durableShell={!isPhone()} phoneStage={isPhone()}>
             <div class="panel-surface">
               <Show when={roomState()}>
@@ -784,6 +817,12 @@ function RoomView(props: { room: RoomRef }) {
                   <RoomDocsPanel room={room} active={instructionsPressed()} editable={context().role !== "read"}
                     editInstructions={docsState()?.edit === "instructions"} onEditOpened={() => setPanel({ kind: "docs" })} onClose={closePanel} />
                 </div>
+              </Show>
+              <Show when={runsPressed()}>
+                <Show when={agentRuns.top()} keyed fallback={<RoomAgentRuns room={room} state={agentRuns} onClose={closePanel} />}>
+                  {(entry) => <AgentConversationRun state={agentRuns} entry={entry} mode={detailLevel()}
+                    canStop={!impersonationStatus()?.active} onClose={closePanel} />}
+                </Show>
               </Show>
               <Show when={selectedRun()} keyed>{(selection) =>
                 <RoomRunPanel room={{ ...room, threadId: threadParam() }} selection={selection} onClose={closePanel}

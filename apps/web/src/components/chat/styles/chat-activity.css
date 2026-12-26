@@ -295,3 +295,9 @@
   .yp-activity__pulse::after, .yp-activity .is-out { display: none; }
   .yp-activity *, .yp-activity::details-content, .yp-activity details::details-content { transition: none; }
 }
+
+.yp-askbox--open { grid-template-columns: 20px minmax(0, 1fr) auto auto; width: 100%; border: 0; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+.yp-askbox--open:hover { background: var(--hover); }
+.yp-askbox--open[aria-current="true"] { background: var(--selected); }
+.yp-askbox--open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (max-width: 768px) { .yp-askbox--open { min-height: 44px; } }

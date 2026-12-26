@@ -732,15 +732,16 @@ have no entries in personal feeds, threads, search, or memory.
 
 ### Agent runs
 
-An agent run is one `ask_agent` request from one agent to another. Both routes
+An agent run is one `ask_agent` request from one agent to another. These routes
 use the agent access check of `/api/agents/:id` on multi-user gateways. The
 viewer sees only their own runs, and only if they can use the asked agent.
-Both routes return 404 when Durable mode (Natural conversations) is off.
+All these routes return 404 when Durable mode (Natural conversations) is off.
 
 | Request | Result |
 | --- | --- |
 | `GET /api/agents/:id/agent-runs` | `{ items: AgentRun[] }`, newest first. It includes the runs where the agent asks or is asked. |
 | `GET /api/agents/:id/agent-runs/:runId` | `AgentRunDetail`. An unknown run, a hidden run, or a run of other agents returns 404. |
+| `POST /api/agents/:id/agent-runs/:runId/stop` | `{ status: "stopped" \| "already_finished" }`. It stops the run and all runs below it. It returns the same 404 as the detail route. |
 
 The list accepts `conversation` (`main` or `thread:<id>`), `limit` (default 50,
 maximum 200), and `before` (a run ID cursor). `conversation` selects only runs
@@ -751,14 +752,24 @@ asked-agent check, so a page can have fewer items.
 `callerAgentId`, `callerName`, `toolCallId`, `origin` (`kind`, `agentId`,
 `conversation`, `request`), `task`, `status` (`working`, `waiting`, `done`,
 `failed`, or `stopped`), `waits`, `startedAt`, and `hop`. Optional fields are
-`resumes`, `role`, `avatar`, `waitingFor`, `endedAt`, `error`, `stoppedBy`, and
-`handedOff` (the caller does not wait for the run in its turn).
+`resumes`, `role`, `avatar`, `callerAvatar`, `waitingFor`, `endedAt`, `error`,
+`stoppedBy`, and `handedOff` (the caller does not wait for the run in its turn).
+`stoppedBy` is a display name: an agent name or a user name. It is absent for a stopped turn of an unknown user.
 
 A run on a [linked gateway](relay-configuration.md#agent-runs-on-linked-gateways)
 has `gateway` (the link name), and its `agentId` is `<id>@<gateway>`. A live run
 also has `offlineSince` while that gateway is not connected. Its detail has the
 `reply` and empty `steps`. `working` leaves out agents of an offline gateway.
-`AgentRunDetail` adds `reply` (optional) and `steps` (`items` and `live`).
+
+`AgentRunDetail` adds `reply` (optional), `steps` (`items` and `live`),
+`hopLimit`, `user` (`{ name }`, absent when unknown), `path`
+(`{ agentId, name, avatar? }[]`, from the first agent to the agent of the run),
+and `children` (`AgentRun[]`, the runs that this run asked for, oldest first,
+with the same visibility rule). `steps` contains all turns of the run, also
+while a woken run works. A linked gateway with an older version sends none of
+`hopLimit`, `user`, `path`, and `children`, and has no stop or
+`askable-agents` route. The relay adds the gateway suffix to the agent IDs and
+avatar URLs of these fields. It leaves `instructions` unchanged.
 
 With `conversation`, the list also returns `working`: `{ agentId, name, avatar? }[]`.
 It names each agent with a `working` run at any depth below the handed-off runs
@@ -769,8 +780,8 @@ The feed shows one `agent-reports` event for each report delivery, with
 `endedAt`) and an optional `request` (`id`, `text`, `later`).
 
 The `agent_run_changed` WebSocket event contains `runId`, `status`, and
-optional `owner` and `agentId`. The gateway sends it for the caller of the run
-and for the agent where the conversation started. Multi-user gateways send it only to the owner.
+optional `owner` and `agentId`. The gateway sends it for the caller of the run,
+for the asked agent, and for the agent where the conversation started. Multi-user gateways send it only to the owner.
 The gateway also sends it when the linked gateway of an unfinished run connects or disconnects.
 
 ### Askable agents

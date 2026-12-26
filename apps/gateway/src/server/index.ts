@@ -456,7 +456,8 @@ function startLockedServer(
   const durableWeb = new DurableWeb(runtime, opsMetrics, durableOptions, durableOptions?.channelContext, rooms);
   durableWeb.onAgentRunChanged = (owner, run, originAgentId) => {
     // The chat where the conversation started also shows runs that other agents made.
-    for (const agentId of new Set([run.callerAgentId, originAgentId])) {
+    // The chat of the asked agent shows it too.
+    for (const agentId of new Set([run.callerAgentId, run.askedAgentId, originAgentId])) {
       agentEventBus.emit("agent_run.changed", {
         type: "agent_run_changed",
         owner: owner === "local" ? undefined : owner,

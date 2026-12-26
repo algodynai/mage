@@ -493,3 +493,8 @@
   .agents-working-long { display: none; }
   .agents-working-short { display: block; }
 }
+.agents-working-open { text-align: left; cursor: pointer; }
+.agents-working-open:hover { background: var(--hover); }
+.agents-working-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.agents-working-action { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; color: var(--accent-ink); }
+@media (max-width: 768px) { .agents-working-open { min-height: 44px; } }

@@ -17,7 +17,7 @@ import { createFirstChat } from "../desktop-setup/first-chat";
 import { setupRepairHref } from "../desktop-setup/repair";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
 import { MissingItems, MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
-import type { FileAttachment, McpAppViewReference, SubagentRun } from "@mage/shared/types";
+import type { AgentRun, FileAttachment, McpAppViewReference, SubagentRun } from "@mage/shared/types";
 import { decodeRouteParam } from "../lib/path";
 import { createChatSession } from "./chat/createChatSession";
 import { RemoteAgentMark } from "./RemoteAgentMark";
@@ -58,6 +58,9 @@ import { ChatSidePanel, canSplitPanel } from "./chat/ChatSidePanel";
 import { ChatPanelTabs } from "./chat/ChatPanelTabs";
 import { createChatSubagents } from "./chat/chat-subagents";
 import { createChatAgentRuns } from "./chat/chat-agent-runs";
+import { createAgentConversations } from "./chat/agent-conversations";
+import { AgentConversationsPanel, agentConversationsHint } from "./chat/AgentConversationsPanel";
+import { AgentConversationRun } from "./chat/AgentConversationRun";
 import { SubagentRunningStrip } from "./chat/SubagentRunningStrip";
 import { AgentsWorkingLine } from "./chat/AgentHandoff";
 import { ChatSubagentLog } from "./chat/ChatSubagentLog";
@@ -437,6 +440,19 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       data={memory()?.data} fetchedAt={memory()?.fetchedAt} loading={memoryRead.loading} error={memory()?.error}
       retry={() => void refreshMemory()} jump={jumpToMemoryRef} openThread={(id) => void threads.open(id)} dropTopic={dropTopic} />,
   };
+  const conversations = createMemo(on(() => shell() ? params.agentId : undefined,
+    (agentId) => agentId ? createAgentConversations(agentId) : undefined));
+  const conversationsPanel: PanelDefinition = {
+    id: "agent-conversations",
+    label: "Agent Conversations",
+    title: () => <>Agent Conversations <Show when={conversations()?.workingCount()}>
+      {(count) => <span class="agent-conversations-count">{count()} working</span>}</Show></>,
+    icon: () => <Icon name="bot-message-square" aria-hidden="true" />,
+    detail: () => { const state = conversations(); return state && agentConversationsHint(state); },
+    onOpen: () => { conversations()?.show(); void conversations()?.refresh(); void conversations()?.readAskable(); },
+    content: () => <Show when={conversations()} keyed>{(state) =>
+      <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} />}</Show>,
+  };
   const extensionsAgent = createMemo(() => {
     if (agent.state !== "ready" && agent.state !== "refreshing") return;
     if (agent.latest?.id === params.agentId) return agent.latest;
@@ -541,8 +557,21 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     extensionsPanel,
     ...(jobsAgentId() ? [jobsPanel] : []),
     ...(webhooksAgentId() ? [webhooksPanel] : []),
-    ...(shell() ? [artifactsPanel, memoryPanel] : []),
+    ...(shell() ? [artifactsPanel, ...(conversations() && !conversations()!.absent() ? [conversationsPanel] : []), memoryPanel] : []),
   ], "agent-chat");
+  createEffect(() => { if (!panels.isOpen(conversationsPanel.id)) conversations()?.show(); });
+  const openRun = (run: AgentRun, trigger: HTMLElement) => {
+    const state = conversations();
+    if (!state) return;
+    const show = () => state.show(run);
+    if (!panels.isOpen(conversationsPanel.id)) panels.open(conversationsPanel.id, trigger, show);
+    else if (state.top()?.run.id === run.id) panels.closeFromSurface();
+    else show();
+  };
+  const openRunList = (trigger: HTMLElement) => {
+    if (panels.isOpen(conversationsPanel.id)) conversations()?.show();
+    else panels.open(conversationsPanel.id, trigger);
+  };
   const openExtensions = (tab: ExtensionsTab = "extensions") => {
     requestedExtensionsTab = tab;
     setExtensionsTab(tab);
@@ -817,7 +846,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       threads.refresh();
       void subagents.refresh();
       void agentRuns.refresh();
-    }, subagents.changed, agentRuns.changed);
+    }, subagents.changed, (event) => { agentRuns.changed(event); conversations()?.changed(event); });
     onCleanup(() => {
       const tail = feed.tail();
       if (forbidden || feed.lost()) forget();
@@ -838,7 +867,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     durableLive: () => feed()?.live(),
     durableThreadId: threadId,
     onDurableSubagentChanged: (event) => feedChat()?.subagents.changed(event),
-    onDurableAgentRunChanged: (event) => feedChat()?.agentRuns.changed(event),
+    onDurableAgentRunChanged: (event) => { feedChat()?.agentRuns.changed(event); conversations()?.changed(event); },
     onDurableEvent: (type, id) => {
       if (!shell()) return;
       if (type === "history_updated") {
@@ -1920,7 +1949,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
-              sending={isStreaming()} subagents={chat.subagents} agentRuns={chat.agentRuns} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, open: openRun, openId: () => conversations()?.top()?.run.id } : chat.agentRuns} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active
@@ -1951,7 +1980,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <SubagentRunningStrip chat={chat} onShow={(id) => void jumpToSubagentDispatch(id)} />
         }</Show>
         <Show when={feedChat()?.agentRuns} keyed>{(runs) =>
-          <AgentsWorkingLine working={runs.working()} agentName={agent()?.name} />
+          <AgentsWorkingLine working={runs.working()} agentName={agent()?.name}
+            onOpen={conversations() && !conversations()!.absent() ? openRunList : undefined} />
         }</Show>
 
       <Show when={annotations.notes().length > 0}>
@@ -2129,7 +2159,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
               agentName={agentName()} onShowInChat={showArtifactInChat} home={homePanel()} phone={isPhone()} dashboards={shell() ? dashboards : undefined}
               homeSelected={artifactsHomeSelected()} onSelectHome={setArtifactsHomeSelected} onCloseHome={panels.closeFromSurface} />
           </div>
-          <Show when={log()} keyed fallback={<Show when={!homePanel()}><PanelSurface host={panels} phone={isPhone()} /></Show>}>
+          <Show when={log()} keyed fallback={<Show when={!homePanel()}>
+            <Show when={conversations()?.top()} keyed fallback={<PanelSurface host={panels} phone={isPhone()} />}>
+              {(entry) => <AgentConversationRun state={conversations()!} entry={entry} mode={viewMode()}
+                canStop={!impersonationStatus()?.active} onClose={panels.closeFromSurface} />}
+            </Show>
+          </Show>}>
             {(run) => <ChatSubagentLog chat={feedChat()!.subagents} run={run} />}
           </Show>
         </ChatSidePanel>

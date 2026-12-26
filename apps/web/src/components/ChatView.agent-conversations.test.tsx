@@ -1,0 +1,468 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor } from "@testing-library/dom";
+import { Route, Router } from "@solidjs/router";
+import { render } from "solid-js/web";
+import type { AgentRun, AgentRunDetail } from "@mage/shared/types";
+import { ChatView } from "./ChatView";
+import { ToolbarOnlyShell } from "./ChatView.test-shell";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+import { saveDurableMode } from "../api/durable-mode";
+import { setDetailLevel } from "../lib/detail-level";
+import { PageNavigationContext } from "../api/core";
+
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+
+const run = (patch: Partial<AgentRun>): AgentRun => ({
+  id: "n2", conversationId: "c1", parentRunId: null, agentId: "pom", name: "Pom", callerAgentId: "iris", callerName: "Iris",
+  toolCallId: "ask-pom", origin: { kind: "chat", agentId: "iris", conversation: "main", request: "Roadmap check\nmore" },
+  task: "Check the roadmap", status: "done", waits: [], startedAt: Date.now() - 300_000, endedAt: Date.now() - 30_000,
+  hop: 1, ...patch,
+});
+const lode = (patch: Partial<AgentRun> = {}) => run({ id: "n3", parentRunId: "n2", agentId: "lode", name: "Lode",
+  callerAgentId: "pom", callerName: "Pom", toolCallId: "ask-lode", task: "Read the changelog", hop: 2, ...patch });
+
+let runs: AgentRun[];
+let chatAgent: string;
+let askableStatus: number;
+let details: Record<string, AgentRunDetail | number>;
+let listStatus: number;
+let stopped: string[];
+let stopStatus: number;
+let feed: unknown[];
+let container: HTMLDivElement;
+let dispose: (() => void) | undefined;
+
+function installFetch() {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = decodeURIComponent(String(input).split("?")[0]!);
+    const chat = `/api/agents/${chatAgent}`;
+    if (path === chat) return Response.json({ id: chatAgent, name: "Pom", durable: true, model: { provider: "openai", model: "gpt" } });
+    if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs }) : Response.json({}, { status: listStatus });
+    if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon." });
+    const stop = path!.match(/agent-runs\/([^/]+)\/stop$/);
+    if (stop && init?.method === "POST") { stopped.push(stop[1]!); return Response.json({ status: "stopped" }, { status: stopStatus }); }
+    const detail = path!.match(/^\/api\/agents\/([^/]+)\/agent-runs\/([^/]+)$/);
+    if (detail) {
+      let found = details[detail[2]!] ?? 404;
+      // A run on a linked gateway has its local copy under the caller.
+      if (typeof found !== "number" && (found.gateway ? found.callerAgentId : found.agentId) !== detail[1]) found = 404;
+      return typeof found === "number" ? Response.json({}, { status: found }) : Response.json(found);
+    }
+    if (path === "/api/me/durable-mode") return Response.json({ enabled: true });
+    if (path!.endsWith("/feed")) return Response.json({ items: feed, hasBefore: false, hasAfter: false, live: null });
+    if (path!.endsWith("/feed/messages/a1")) return Response.json({ id: "a1", timestamp: 1, text: "I asked Lode.", reasoning: [],
+      toolCalls: [{ id: "ask-lode", name: "ask_agent", status: "done", isError: false, arguments: { action: "start", agent: "lode", message: "Read the changelog", mode: "async" } }] });
+    if (path!.endsWith("/memory")) return Response.json({ topics: [], plan: { goals: [], nextSteps: [], updatedAt: null }, gauge: { inputTokens: 0, ceilingTokens: null } });
+    if (path!.endsWith("/history")) return Response.json({ messages: [], isStreaming: false, activeTurn: null });
+    if (path!.endsWith("/extensions")) return Response.json({ extensions: [] });
+    if (path!.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [], system: { extensions: [], mcp: [] } });
+    if (path!.endsWith("/artifacts")) return Response.json({ items: [], total: 0, agentTotal: 0, nextCursor: null });
+    if (/\/(threads|suggestions|dashboards|webhooks|schedules)$/.test(path!)) return Response.json([]);
+    if (path === "/api/agents/sessions") return Response.json({ items: [] });
+    return Response.json({});
+  }));
+}
+
+function mount() {
+  installFetch();
+  history.replaceState({}, "", `/chat/${chatAgent}`);
+  dispose = render(() => <PageNavigationContext.Provider value={() => false}>
+    <Router><Route path="/chat/:agentId/:view?" component={() => <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>} /></Router>
+  </PageNavigationContext.Provider>, container);
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  vi.stubGlobal("WebSocket", class { static readonly OPEN = 1; readonly readyState = 0; close() {} });
+  vi.stubGlobal("fetch", async () => Response.json({ enabled: true }));
+  await saveDurableMode(true);
+  setCapabilitiesForTests({ multiUser: true, user: { id: "conversations", role: "superadmin" } });
+  setDetailLevel("full");
+  runs = [];
+  chatAgent = "pom";
+  askableStatus = 200;
+  details = {};
+  listStatus = 200;
+  stopped = [];
+  stopStatus = 200;
+  feed = [];
+  container = document.createElement("div");
+  document.body.append(container);
+});
+
+afterEach(() => {
+  dispose?.();
+  container.remove();
+  resetCapabilitiesForTests();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const button = (name: string | RegExp) => getByRole(container, "button", { name });
+const panel = () => getByRole(container, "region", { name: "Agent Conversations" });
+async function openList() {
+  await waitFor(() => button(/^Agent Conversations/));
+  await waitFor(() => expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) => String(url).includes("/agent-runs?"))).toBe(true));
+  fireEvent.click(button(/^Agent Conversations/));
+  await waitFor(() => panel());
+}
+
+describe("Agent Conversations list", () => {
+  it("lists what the agent asked and was asked, live runs first, and whom it can ask", async () => {
+    runs = [
+      run({ id: "k2", agentId: "kit", name: "Kit", callerAgentId: "pom", callerName: "Pom", task: "Old done", startedAt: Date.now() - 60_000 }),
+      run({ id: "g1", agentId: "gordon", name: "Gordon", callerAgentId: "pom", callerName: "Pom", task: "Still working", status: "working", startedAt: Date.now() - 120_000 }),
+      run({ id: "old", callerAgentId: "pom", task: "Too old", startedAt: Date.now() - 9 * 86_400_000 }),
+      run({ id: "n2", agentId: "pom", task: "Check the roadmap" }),
+    ];
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "Pom asked"));
+    const rows = getAllByRole(panel(), "button").flatMap((row) => row.textContent!.match(/Still working|Old done|Check the roadmap/) ?? []);
+    expect(rows).toEqual(["Still working", "Old done", "Check the roadmap"]);
+    getByText(panel(), "1 working");
+    getByText(panel(), "Asked of Pom");
+    expect(panel().textContent).not.toContain("Too old");
+    await waitFor(() => getByText(panel(), "Pom can ask"));
+    getByText(panel(), "@Mac-Studio");
+    getByText(panel(), "You can ask Gordon.");
+  });
+
+  it("says that there is nothing to show", async () => {
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), /No agent conversations this week/));
+  });
+
+  it("offers Retry after a failed first read and counts runs in the tooltip", async () => {
+    listStatus = 500;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "Couldn’t load agent conversations."));
+    runs = [run({ status: "working", endedAt: undefined, startedAt: Date.now() - 1000 })];
+    listStatus = 200;
+    fireEvent.click(getByRole(panel(), "button", { name: "Retry" }));
+    await waitFor(() => getByText(panel(), "Asked of Pom"));
+    getByRole(panel(), "img", { name: "Working" });
+    const icon = button(/^Agent Conversations/);
+    fireEvent.pointerOver(icon, { pointerType: "mouse" });
+    await waitFor(() => getByText(document.body, "1 working · 1 today"));
+  });
+
+  it("has no panel when the run list is not there", async () => {
+    listStatus = 404;
+    mount();
+    await waitFor(() => button("Memory"));
+    await waitFor(() => expect(queryByRole(container, "button", { name: /^Agent Conversations/ })).toBeNull());
+  });
+});
+
+const tool = (id: string, name: string, args: unknown) => ({ id, name, status: "done" as const, isError: false, arguments: args, result: { text: "ok" } });
+const round = (...toolCalls: ReturnType<typeof tool>[]) => ({ role: "assistant" as const, id: "r1", text: "", timestamp: 1, toolCallCount: toolCalls.length, reasoning: [], toolCalls });
+const askLode = tool("ask-lode", "ask_agent", { action: "start", agent: "lode", message: "Read the changelog", mode: "async" });
+const detail = (base: AgentRun, patch: Partial<AgentRunDetail> = {}): AgentRunDetail => ({
+  ...base, hopLimit: 3, user: { name: "Thinh" }, children: [],
+  path: [{ agentId: "iris", name: "Iris" }, { agentId: base.agentId, name: base.name }],
+  steps: { items: [round(tool("t1", "bash", { command: "ls" }))], live: null }, ...patch,
+});
+const row = (id: string) => container.querySelector<HTMLButtonElement>(`[data-run-id="${id}"]`)!;
+async function openRow(id: string, name: string) {
+  await waitFor(() => expect(row(id)).toBeTruthy());
+  fireEvent.click(row(id));
+  await waitFor(() => getByRole(container, "region", { name: `${name}’s run` }));
+  return () => getByRole(container, "region", { name: `${name}’s run` });
+}
+
+describe("Agent Conversations run", () => {
+  it("shows a waiting run, follows its step to the run below, and goes back with focus", async () => {
+    const child = lode({ status: "working", endedAt: undefined, handedOff: true });
+    const parent = run({ status: "waiting", endedAt: undefined, waitingFor: [{ runId: "n3", agentId: "lode", name: "Lode" }] });
+    runs = [parent];
+    details = {
+      n2: detail(parent, { children: [child], steps: { items: [round(tool("t1", "bash", { command: "ls" }), askLode)], live: null } }),
+      n3: detail(child),
+    };
+    mount();
+    await openList();
+    const pom = await openRow("n2", "Pom");
+    expect(document.activeElement).toBe(getByRole(pom(), "button", { name: "Back to Agent Conversations" }));
+    await waitFor(() => expect(pom().querySelector(".yp-activity__label")?.textContent).toBe("Waiting for Lode · 1 tool call · 1 agent asked"));
+    getByText(pom(), "Asked by Iris", { exact: false });
+    getByText(pom(), "Hop 1 of 3 with Iris");
+    getByText(pom(), "Runs with Thinh’s access", { exact: false });
+    await waitFor(() => expect(row("n3")).toBeTruthy());
+    fireEvent.click(row("n3"));
+    const below = await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    getByRole(below, "button", { name: "Back to Pom’s run" });
+    fireEvent.keyDown(below, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(row("n3")));
+    fireEvent.keyDown(pom(), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(row("n2")));
+    fireEvent.keyDown(panel(), { key: "Escape" });
+    await waitFor(() => expect(queryByRole(container, "region", { name: "Agent Conversations" })).toBeNull());
+  });
+
+  it.each([
+    [{ status: "done" }, { reply: "All **merged**." }, "Done in 4:30", "Reply"],
+    [{ status: "failed", error: "Login expired." }, {}, "Failed", "Login expired."],
+    [{ status: "stopped", stoppedBy: "Thinh" }, {}, "Stopped", "Stopped by Thinh"],
+    [{ status: "stopped" }, {}, "Stopped", "This run was stopped."],
+  ] as const)("shows a finished run: %o", async (patch, extra, status, text) => {
+    const found = run({ startedAt: Date.now() - 270_000, endedAt: Date.now(), ...patch });
+    runs = [found];
+    details = { n2: detail(found, extra) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view(), text));
+    getByText(view().querySelector("header")!, status);
+    expect(queryByRole(view(), "button", { name: "Stop" })).toBeNull();
+  });
+
+  it.each(["simple", "full"] as const)("shows a tool result as the Conversation detail setting says: %s", async (mode) => {
+    setDetailLevel(mode);
+    const found = run({});
+    runs = [found];
+    const listing = { ...tool("t1", "bash", { command: "ls" }), result: { text: "total 42" } };
+    details = { n2: detail(found, { reply: "Done.", steps: { items: [round(listing)], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    const step = await waitFor(() => getByText(view(), /\bls\b/));
+    fireEvent.click(step);
+    if (mode === "full") await waitFor(() => expect(queryAllByText(view(), /total 42/).length).toBeGreaterThan(0));
+    else expect(queryByText(view(), /total 42/)).toBeNull();
+  });
+
+  it("offers Retry when a run does not load, and says when it used no tool", async () => {
+    const found = run({});
+    runs = [found];
+    details = { n2: 500 };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view(), "Couldn’t load this run."));
+    details = { n2: detail(found, { reply: "Nothing to do.", steps: { items: [], live: null } }) };
+    getByRole(view(), "button", { name: "Retry" }).focus();
+    fireEvent.click(getByRole(view(), "button", { name: "Retry" }));
+    await waitFor(() => getByText(view(), "Replied without using a tool."));
+    getByText(view(), "Nothing to do.");
+    expect(document.activeElement).toBe(getByRole(view(), "button", { name: "Back to Agent Conversations" }));
+  });
+
+  it("says when a run is not available", async () => {
+    runs = [run({})];
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view(), "This run isn’t available."));
+    getByRole(view(), "button", { name: "Close panel" });
+  });
+
+  it.each([403, 404])("removes the last detail of a run that answers %i", async (code) => {
+    const found = run({ status: "working", endedAt: undefined });
+    runs = [found];
+    details = { n2: detail(found) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByRole(view(), "button", { name: "Stop" }));
+    details = { n2: code };
+    await waitFor(() => getByText(view(), "This run isn’t available."), { timeout: 4500 });
+    expect(queryByRole(view(), "button", { name: "Stop" })).toBeNull();
+    expect(queryByText(view(), "Working")).toBeNull();
+    expect(queryByText(view(), "Runs with", { exact: false })).toBeNull();
+    expect(queryByText(view(), "Check the roadmap")).toBeNull();
+  }, 10_000);
+
+  it("keeps the last detail when a later read fails", async () => {
+    const found = run({ status: "working", endedAt: undefined });
+    runs = [found];
+    details = { n2: detail(found) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByRole(view(), "button", { name: "Stop" }));
+    details = { n2: 500 };
+    const reads = () => (fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => String(url).endsWith("/agent-runs/n2")).length;
+    const before = reads();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 4500 });
+    getByText(view(), "Check the roadmap");
+    getByRole(view(), "button", { name: "Stop" });
+  }, 10_000);
+
+  it("reads an open run again at once when it changes, also when the chat agent has no part in it", async () => {
+    const sockets: { onopen?: () => void; onmessage?: (event: { data: string }) => void; readyState: number }[] = [];
+    vi.stubGlobal("WebSocket", class {
+      static readonly OPEN = 1;
+      readyState = 0;
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      constructor() { sockets.push(this); queueMicrotask(() => { this.readyState = 1; this.onopen?.(); }); }
+      send() {}
+      close() {}
+    });
+    const found = run({});
+    const child = lode();
+    runs = [found];
+    details = { n2: detail(found, { children: [child], steps: { items: [round(askLode)], live: null } }), n3: detail(child) };
+    mount();
+    await openList();
+    await openRow("n2", "Pom");
+    await waitFor(() => expect(row("n3")).toBeTruthy());
+    fireEvent.click(row("n3"));
+    const below = await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    await waitFor(() => getByText(below, "Read the changelog"));
+    details.n3 = detail(child, { task: "Read the changelog again" });
+    for (const socket of sockets) socket.onmessage?.({ data: JSON.stringify({ type: "agent_run_changed", agentId: "lode", runId: "n3", status: "done" }) });
+    await waitFor(() => getByText(below, "Read the changelog again"));
+  });
+
+  it("stops a live run and says when that fails", async () => {
+    const found = run({ status: "working", endedAt: undefined });
+    runs = [found];
+    details = { n2: detail(found) };
+    stopStatus = 500;
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    fireEvent.click(await waitFor(() => getByRole(view(), "button", { name: "Stop" })));
+    await waitFor(() => getByText(view(), "Couldn’t stop this run. Try again."));
+    stopStatus = 200;
+    details = { n2: detail(run({ status: "stopped", stoppedBy: "Thinh" })) };
+    const stopButton = getByRole(view(), "button", { name: "Stop" });
+    stopButton.focus();
+    fireEvent.click(stopButton);
+    await waitFor(() => getByText(view(), "Stopped by Thinh"));
+    expect(stopped).toEqual(["n2", "n2"]);
+    // The Stop button is gone, so focus stays in the run and Escape still goes back.
+    await waitFor(() => expect(document.activeElement).toBe(getByRole(view(), "button", { name: "Back to Agent Conversations" })));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(queryByRole(container, "region", { name: "Pom’s run" })).toBeNull());
+  });
+
+  it("keeps opened steps when a live run updates and after Back", async () => {
+    const found = run({ status: "working", endedAt: undefined });
+    const child = lode();
+    runs = [found];
+    details = { n2: detail(found, { children: [child], steps: { items: [round(tool("t1", "bash", { command: "ls -la" }), askLode)], live: null } }), n3: detail(child) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    const step = () => view().querySelector<HTMLDetailsElement>("details.yp-activity__tool")!;
+    await waitFor(() => expect(step()).toBeTruthy());
+    fireEvent.click(step().querySelector("summary")!);
+    details.n2 = { ...(details.n2 as AgentRunDetail), task: "Check the roadmap again" };
+    await waitFor(() => getByText(view(), "Check the roadmap again"), { timeout: 4500 });
+    expect(step().open).toBe(true);
+    fireEvent.click(row("n3"));
+    fireEvent.click(await waitFor(() => getByRole(container, "button", { name: "Back to Pom’s run" })));
+    await waitFor(() => expect(step()?.open).toBe(true));
+  }, 10_000);
+});
+
+describe("Agent Conversations from the chat", () => {
+  it("opens a run from its Asked row, marks the row, and closes on a second click", async () => {
+    const child = lode({ callerAgentId: "pom", toolCallId: "ask-lode", handedOff: true });
+    runs = [child];
+    details = { n3: detail(child) };
+    feed = [{ id: "a1", role: "assistant", text: "I asked Lode.", timestamp: 1, toolCallCount: 1, hasTrace: true }];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) { queueMicrotask(() => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)); }
+      unobserve() {}
+      disconnect() {}
+    });
+    mount();
+    const asked = () => container.querySelector<HTMLButtonElement>(".feed-asked button")!;
+    await waitFor(() => expect(asked()).toBeTruthy());
+    fireEvent.click(asked());
+    const view = await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    expect(asked().getAttribute("aria-current")).toBe("true");
+    fireEvent.click(getByRole(view, "button", { name: "Back to Agent Conversations" }));
+    // Back focuses the list row of the run, so that Escape closes the panel.
+    await waitFor(() => expect(document.activeElement?.closest("[data-run-id='n3']")).toBeTruthy());
+    expect(panel().contains(document.activeElement)).toBe(true);
+    fireEvent.click(asked());
+    await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    fireEvent.click(asked());
+    await waitFor(() => expect(queryByRole(container, "region", { name: /run$|Agent Conversations/ })).toBeNull());
+  });
+
+  it("keeps focus in the panel after Back from a run that the list leaves out", async () => {
+    const child = lode({ callerAgentId: "pom", toolCallId: "ask-lode", handedOff: true });
+    runs = [{ ...child, status: "done", startedAt: Date.now() - 9 * 86_400_000 }];
+    details = { n3: detail(child) };
+    feed = [{ id: "a1", role: "assistant", text: "I asked Lode.", timestamp: 1, toolCallCount: 1, hasTrace: true }];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) { queueMicrotask(() => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)); }
+      unobserve() {}
+      disconnect() {}
+    });
+    mount();
+    const asked = () => container.querySelector<HTMLButtonElement>(".feed-asked button")!;
+    await waitFor(() => expect(asked()).toBeTruthy());
+    fireEvent.click(asked());
+    const view = await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    fireEvent.click(getByRole(view, "button", { name: "Back to Agent Conversations" }));
+    await waitFor(() => expect(document.activeElement).toBe(getByRole(panel(), "button", { name: "Close panel" })));
+  });
+});
+
+describe("Agent Conversations of a linked agent", () => {
+  const pom = () => run({ agentId: "pom@Mac-Studio", callerAgentId: "iris@Mac-Studio" });
+  const below = () => lode({ agentId: "lode@Mac-Studio", callerAgentId: "pom@Mac-Studio" });
+
+  it("opens a run and the run below it under the suffixed agent IDs", async () => {
+    chatAgent = "pom@Mac-Studio";
+    runs = [pom()];
+    details = {
+      n2: detail(pom(), { children: [below()], steps: { items: [round(askLode)], live: null } }),
+      n3: detail(below(), { reply: "Read it." }),
+    };
+    mount();
+    await openList();
+    await openRow("n2", "Pom");
+    await waitFor(() => expect(row("n3")).toBeTruthy());
+    fireEvent.click(row("n3"));
+    const view = await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    await waitFor(() => getByText(view, "Read it."));
+  });
+
+  it("shows the list and a run of an older linked gateway without the new fields", async () => {
+    chatAgent = "pom@Mac-Studio";
+    askableStatus = 404;
+    runs = [pom()];
+    details = { n2: { ...pom(), reply: "Old reply.", steps: { items: [round(tool("t1", "bash", { command: "ls" }), askLode)], live: null } } };
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "Asked of Pom"));
+    expect(panel().textContent).not.toContain("can ask");
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view(), "Old reply."));
+    expect(view().querySelector("[aria-label='Path']")).toBeNull();
+    expect(queryByText(view(), /^Hop /)).toBeNull();
+    expect(row("n3")).toBeNull();
+    getByText(view(), "Runs with your access", { exact: false });
+  });
+});
+
+it("reads a run on a linked gateway through the local caller, which holds its copy", async () => {
+  runs = [run({ agentId: "iris@ridge", name: "Iris", gateway: "ridge", callerAgentId: "pom", callerName: "Pom", status: "done", endedAt: Date.now() })];
+  details = { n2: detail(runs[0]!, { reply: "Weighed." }) };
+  mount();
+  await openList();
+  const view = await openRow("n2", "Iris");
+  await waitFor(() => getByText(view(), "Weighed."));
+  const urls = vi.mocked(fetch).mock.calls.map(([input]) => decodeURIComponent(String(input)));
+  expect(urls).toContain("/api/agents/pom/agent-runs/n2");
+  expect(urls).not.toContain("/api/agents/iris@ridge/agent-runs/n2");
+});

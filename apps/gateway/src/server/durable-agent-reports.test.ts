@@ -1,4 +1,4 @@
-import { type FeedWindow, type AgentRun, type AgentRuntime } from "@mage/shared";
+import { type FeedWindow, type AgentRun, type AgentRunDetail, type AgentRuntime, type AskableAgentsResponse } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
@@ -290,6 +290,177 @@ it("counts the calls of wake-up turns in the hop limit of the request", async ()
     await until(async () => (await feed(gateway)).items.some((item) => item.text.includes("No hops left.")));
     expect(refused).toContain("used all 3 hops");
     expect((await runs(gateway)).items.map((run) => run.hop)).toEqual([3, 2, 1]);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+async function detail(gateway: Gateway, agentId: string, runId: string) {
+  return await (await gateway.request("local", `/api/agents/${agentId}/agent-runs/${runId}`)).json() as AgentRunDetail;
+}
+
+const stepCalls = (run: AgentRunDetail) =>
+  [...run.steps.items, ...(run.steps.live ? [run.steps.live] : [])].flatMap((item) => item.toolCalls.map((call) => call.name));
+
+it("shows a nested run with its path and children, and keeps all steps while it is woken", async () => {
+  const pictured = { ...scout, extraYaml: "avatar: 🌱\n" };
+  const gateway = await startDurableTestGateway({ additionalAgents: [pictured, bird], extraConfig: { localUser: { name: "Thinh" } } });
+  const release = latch(), woken = latch(), finish = latch();
+  try {
+    route(gateway, async (last) => {
+      if (last.includes("Watch the sky.")) { await release.promise; return "Clear sky."; }
+      if (last.includes("Reports from the agents")) {
+        if (last.includes("Final from scout")) return "Done for you.";
+        woken.resolve();
+        await finish.promise;
+        return "Final from scout: clear.";
+      }
+      if (last.includes("Manage the sky.")) return handOff("bird", "Watch the sky.");
+      if (last.includes("Start the chain.")) return handOff("scout", "Manage the sky.");
+      return "Interim answer.";
+    });
+    expect((await gateway.send("local", "Start the chain.", { clientSendId: "d-1" })).status).toBe(202);
+    await until(async () => (await runs(gateway)).items[0]?.status === "waiting");
+    const root = (await runs(gateway)).items[0];
+    const waiting = await detail(gateway, "scout", root.id);
+    expect(stepCalls(waiting)).toEqual(["ask_agent"]);
+    expect(waiting).toMatchObject({ hopLimit: 3, user: { name: "Thinh" }, path: [{ agentId: "pilot" }, { agentId: "scout", avatar: "🌱" }] });
+    expect(waiting.children).toMatchObject([{ agentId: "bird", parentRunId: root.id, callerAgentId: "scout", callerAvatar: "🌱" }]);
+
+    const child = await detail(gateway, "bird", waiting.children![0].id);
+    expect(child.path!.map((step) => step.agentId)).toEqual(["pilot", "scout", "bird"]);
+    expect(child.children).toEqual([]);
+
+    release.resolve();
+    await woken.promise;
+    expect(stepCalls(await detail(gateway, "scout", root.id))).toEqual(["ask_agent"]);
+    finish.resolve();
+    await until(async () => (await runs(gateway)).items[0]?.status === "done");
+    expect(stepCalls(await detail(gateway, "scout", root.id))).toEqual(["ask_agent"]);
+  } finally {
+    release.resolve();
+    finish.resolve();
+    await gateway.close();
+  }
+}, 90_000);
+
+const stop = async (gateway: Gateway, user: "local" | "alice" | "bob", agentId: string, runId: string) => {
+  const response = await gateway.request(user, `/api/agents/${agentId}/agent-runs/${runId}/stop`, { method: "POST" });
+  return { status: response.status, body: await response.json() };
+};
+
+const untilAborted = (signal?: AbortSignal) => new Promise<string>((resolve) => {
+  signal?.addEventListener("abort", () => resolve("interrupted"), { once: true });
+});
+
+it.each(["Thinh", "pom"])("stops a handed-off run with the run below it, and tells the caller that %s stopped it", async (userName) => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird, { id: "pom", name: "Gordon", model: scout.model }], extraConfig: { localUser: { name: userName } } });
+  try {
+    let wake = "";
+    route(gateway, (last, _all, signal) => {
+      if (last.includes("Reports from the agents")) { wake = last; return "Noted the stop."; }
+      if (last.includes("Watch the sky.")) return untilAborted(signal);
+      if (last.includes("Manage the sky.")) return handOff("bird", "Watch the sky.");
+      if (last.includes("Start the chain.")) return handOff("scout", "Manage the sky.");
+      return "Interim answer.";
+    });
+    const socket = await gateway.socket("local");
+    expect((await gateway.send("local", "Start the chain.", { clientSendId: "x-1" })).status).toBe(202);
+    await until(async () => (await runs(gateway)).items[0]?.status === "waiting");
+    const root = (await runs(gateway)).items[0];
+    const childId = (await detail(gateway, "scout", root.id)).children![0].id;
+    // The chat of the asked agent learns about a run that another agent asks of it.
+    expect(socket.events).toContainEqual(expect.objectContaining({ type: "agent_run_changed", agentId: "bird", runId: childId }));
+
+    expect(await stop(gateway, "local", "scout", root.id)).toEqual({ status: 200, body: { status: "stopped" } });
+    expect(await detail(gateway, "scout", root.id)).toMatchObject({ status: "stopped", stoppedBy: userName });
+    expect(await detail(gateway, "bird", childId)).toMatchObject({ status: "stopped", stoppedBy: userName });
+    await until(async () => wake !== "");
+    expect(wake).toContain(`Stopped by ${userName}.`);
+    expect(await stop(gateway, "local", "scout", root.id)).toEqual({ status: 200, body: { status: "already_finished" } });
+    expect((await stop(gateway, "local", "scout", "unknown")).status).toBe(404);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("gives a waiting caller the name of the user who stopped its run", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout] });
+  const entered = latch();
+  try {
+    let result = "";
+    route(gateway, (last, _all, signal) => {
+      if (last.includes("toolResult")) { result = last; return "He was stopped."; }
+      if (last.includes("Count the crates.") && !last.includes("Ask scout.")) { entered.resolve(); return untilAborted(signal); }
+      return { tool: "ask_agent", args: { action: "start", agent: "scout", message: "Count the crates." } };
+    });
+    expect((await gateway.postMessage("alice", "Ask scout.", { clientSendId: "w-1" })).status).toBe(202);
+    await entered.promise;
+    const [run] = ((await (await gateway.request("alice", "/api/agents/pilot/agent-runs")).json()) as { items: AgentRun[] }).items;
+
+    expect(await stop(gateway, "bob", "scout", run.id)).toEqual({ status: 404, body: { error: "Run not found" } });
+    expect(await stop(gateway, "alice", "scout", run.id)).toEqual({ status: 200, body: { status: "stopped" } });
+    await gateway.waitForIdle("alice");
+    expect(result).toContain('\\"stoppedBy\\":\\"alice\\"');
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("lists the agents that an agent can ask, with the text of its prompt", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [{ ...scout, extraYaml: "role: Counts crates\navatar: 🌱\n" }, bird] });
+  const askable = async (user: "local" | "alice" | "bob") => {
+    const response = await gateway.request(user, "/api/agents/pilot/askable-agents");
+    return { status: response.status, body: await response.json() as AskableAgentsResponse };
+  };
+  try {
+    const hidden = await gateway.request("alice", "/api/admin/forks/bird/visibility", {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ public: false }),
+    });
+    expect(hidden.status).toBe(200);
+    gateway.script("Hello.");
+    expect((await gateway.send("bob", "Hello.", { clientSendId: "l-1" })).status).toBe(202);
+    const { body } = await askable("bob");
+    expect(body.agents).toEqual([{ id: "scout", name: "scout", role: "Counts crates", avatar: "🌱" }]);
+    expect(body.instructions).toContain("- scout: scout, Counts crates");
+    expect(body.instructions).not.toContain("bird");
+    expect(gateway.prompt(0).match(/<available_agents>[\s\S]*<\/available_agents>/)?.[0]).toBe(body.instructions);
+
+    await gateway.setDurableMode("bob", false);
+    expect((await askable("bob")).status).toBe(404);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("stops the run a caller waits for in its turn, with the live run below it", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird], extraConfig: { localUser: { name: "Thinh" } } });
+  const entered = latch();
+  try {
+    let result = "";
+    route(gateway, (last, _all, signal) => {
+      if (last.includes("toolResult")) {
+        if (_all.includes("Start the chain.")) result = last;
+        return "He was stopped.";
+      }
+      if (last.includes("Watch the sky.") && !last.includes("Manage the sky.")) { entered.resolve(); return untilAborted(signal); }
+      if (last.includes("Manage the sky.") && !last.includes("Start the chain.")) {
+        return { tool: "ask_agent", args: { action: "start", agent: "bird", message: "Watch the sky." } };
+      }
+      return { tool: "ask_agent", args: { action: "start", agent: "scout", message: "Manage the sky." } };
+    });
+    expect((await gateway.postMessage("local", "Start the chain.", { clientSendId: "s-1" })).status).toBe(202);
+    await entered.promise;
+    const [root] = (await runs(gateway)).items.filter((run) => run.agentId === "scout");
+    const childId = (await detail(gateway, "scout", root.id)).children![0].id;
+
+    expect(await stop(gateway, "local", "scout", root.id)).toEqual({ status: 200, body: { status: "stopped" } });
+    await gateway.waitForIdle("local");
+    expect(result).toContain(root.id);
+    expect(result).not.toContain(childId);
+    expect(result).toContain('\\"stoppedBy\\":\\"Thinh\\"');
+    expect(await detail(gateway, "scout", root.id)).toMatchObject({ status: "stopped", stoppedBy: "Thinh" });
+    expect(await detail(gateway, "bird", childId)).toMatchObject({ status: "stopped", stoppedBy: "Thinh" });
   } finally {
     await gateway.close();
   }

@@ -1072,7 +1072,7 @@ export function FeedTranscript(props: TranscriptProps & {
             </div>
           </Show>
           <Show when={bubble.footer && plan()}>{(current) => <TurnChecklist plan={current()} settled={settled()} running={isRunning()} />}</Show>
-          <Show when={bubble.footer && asked().length}><AskedRows runs={asked()} /></Show>
+          <Show when={bubble.footer && asked().length}><AskedRows runs={asked()} open={props.agentRuns?.open} openId={props.agentRuns?.openId?.()} /></Show>
           <Show when={(!quiet(bubble) && replyTime() !== undefined && !assistantSender())
             || (bubble.footer && timedAssistant() && (direct() && !quiet(bubble) || assistant()?.stopped || assistant()?.deliveries?.length))}>
             <div class="message-time" classList={{ "feed-reply-foot": direct() && bubble.footer, "feed-narration-time": direct() && !bubble.footer }}>

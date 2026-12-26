@@ -2934,6 +2934,7 @@ export type AgentRun = {
   avatar?: string;
   callerAgentId: string;
   callerName: string;
+  callerAvatar?: string;
   toolCallId: string;
   origin: { kind: "chat"; agentId: string; conversation: string; request: string };
   task: string;
@@ -2951,7 +2952,24 @@ export type AgentRun = {
   offlineSince?: number;
 };
 
-export type AgentRunDetail = AgentRun & { reply?: string; steps: Pick<RoomRunTrace, "items" | "live"> };
+/** An older linked gateway sends none of the optional fields. */
+export type AgentRunDetail = AgentRun & {
+  reply?: string;
+  steps: Pick<RoomRunTrace, "items" | "live">;
+  hopLimit?: number;
+  /** The user behind the conversation. Absent when unknown. */
+  user?: { name: string };
+  /** From the first agent to the agent of this run. */
+  path?: { agentId: string; name: string; avatar?: string }[];
+  /** The runs that this run asked for, oldest first. */
+  children?: AgentRun[];
+};
+
+export type AskableAgentsResponse = {
+  agents: { id: string; name: string; role?: string; avatar?: string; gateway?: string; working?: true }[];
+  /** The exact agents block of the prompt. Empty when the list is empty. */
+  instructions: string;
+};
 
 export type WsAgentRunChangedEvent = {
   type: "agent_run_changed";

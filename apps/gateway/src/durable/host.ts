@@ -1007,7 +1007,13 @@ export class DurableHost {
     }
     if (firstEntry === undefined) return { items: [], live: null };
     const trace = throughEntry === undefined ? await this.feed.roomRun(conversation) : undefined;
-    if (trace?.live) return { items: trace.items, live: trace.live };
+    if (trace?.live) {
+      // A woken run works in a later turn. Its earlier turns stay in the trace. The run ID starts with the first entry of the turn.
+      const turnFirst = Number.parseInt(trace.runId!, 10);
+      const earlier = turnFirst > (firstEntry as number)
+        ? (await this.feed.traceBetween(conversation, firstEntry as EntryId, (turnFirst - 1) as EntryId)).items : [];
+      return { items: [...earlier, ...trace.items], live: trace.live };
+    }
     return this.feed.traceBetween(conversation, firstEntry as EntryId, throughEntry as EntryId | undefined);
   }
 

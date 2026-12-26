@@ -32,7 +32,8 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   const discard = createDiscardPrompt(dirty, "Discard unsaved changes?");
   createEffect(() => { if (!active()) setActiveId(undefined); });
 
-  function open(id: string, trigger?: HTMLElement) {
+  /** `opened` runs after the panel opens, so it is skipped when the user keeps unsaved changes. */
+  function open(id: string, trigger?: HTMLElement, opened?: () => void) {
     if (busy() || activeId() === id || !panels().some((panel) => panel.id === id)) return;
     discard.request(() => {
       const panel = panels().find((entry) => entry.id === id);
@@ -42,6 +43,7 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
       if (sessionKey) lastUsedPanels.set(sessionKey, id);
       setActiveId(id);
       panel.onOpen?.();
+      opened?.();
     });
   }
   function close(then?: () => void) {

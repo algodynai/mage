@@ -821,6 +821,10 @@ In Durable chats, the `ask_agent` tool lets an agent ask another agent. The acti
 - The asked agent is a background principal. It has no device tools, memory tools, or async subagents.
 - The Stop button stops the runs that the stopped turn started, and all runs below them. It wakes nobody for them.
 - After a restart, a live run resumes or fails as interrupted. It never stays at working.
+- The user can stop one run and all runs below it from the API. The caller gets the name in `stoppedBy`, in the tool result or in the report.
+- The trace of a run contains all its turns, also while a woken run works.
+- `askable-agents` returns the same list and text (`askAgentsBlock`) as the prompt.
+- In the web app, the Agent Conversations panel of a chat lists the runs that the agent asked or was asked, and the agents that it can ask. A run opens in the panel with its steps, path, nested runs and Stop.
 
 Runs are in `$MAGE_HOME/agent-runs.sqlite`, which is part of the [Durable backup](durable-operations.md#back-up-durable). See [Agent runs](api.md#agent-runs) for the API routes. The service is `apps/gateway/src/durable/agent-runs.ts`.
 

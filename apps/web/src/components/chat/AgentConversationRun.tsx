@@ -1,0 +1,77 @@
+import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import type { AgentRunDetail as Detail } from "@mage/shared/types";
+import { fetchAgentRun, stopAgentRun } from "../../api/agent-runs";
+import { Icon } from "../ui/Icon";
+import type { AgentConversations, OpenAgentRun } from "./agent-conversations";
+import { agentRunIsLive } from "./agent-run-status";
+import { AgentRunDetail } from "./AgentRunDetail";
+
+/** Reads the run on top of the stack and keeps it current while it is live. */
+export function AgentConversationRun(props: {
+  state: AgentConversations;
+  entry: OpenAgentRun;
+  mode: "simple" | "full";
+  canStop: boolean;
+  onClose: () => void;
+}) {
+  const entry = props.entry;
+  // The local caller holds the copy of a run on a linked gateway. The relay would send its asked agent to that gateway.
+  const routeAgent = entry.run.gateway && !entry.run.callerAgentId.includes("@") ? entry.run.callerAgentId : entry.run.agentId;
+  const [detail, setDetail] = createSignal(entry.detail);
+  const [problem, setProblem] = createSignal<"error" | "unavailable">();
+  const focusRunId = entry.returnTo;
+  entry.returnTo = undefined;
+  const lifetime = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let reading = 0;
+  onCleanup(() => { lifetime.abort(); clearTimeout(timer); });
+
+  async function read() {
+    clearTimeout(timer);
+    const current = ++reading;
+    let next: Detail | null | undefined;
+    try {
+      next = await fetchAgentRun(routeAgent, entry.run.id, AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]));
+    } catch {
+      next = undefined;
+    }
+    if (lifetime.signal.aborted || current !== reading) return;
+    const before = detail();
+    const wasLive = !!before && agentRunIsLive(before);
+    if (next === null) {
+      entry.detail = undefined;
+      setDetail(undefined);
+      return void setProblem("unavailable");
+    }
+    if (next === undefined) {
+      setProblem("error");
+      if (wasLive) timer = setTimeout(() => void read(), 3000);
+      return;
+    }
+    entry.detail = next;
+    setProblem(undefined);
+    setDetail(() => next);
+    if (agentRunIsLive(next)) timer = setTimeout(() => void read(), 3000);
+    // The last steps can land just after the status, so an ended run is read once more.
+    else if (wasLive) timer = setTimeout(() => void read(), 500);
+  }
+  createEffect(on(props.state.revision, () => void read()));
+
+  const backLabel = () => {
+    const parent = props.state.parent();
+    return parent ? `Back to ${parent.run.name}’s run` : "Back to Agent Conversations";
+  };
+  return <AgentRunDetail run={entry.run} detail={detail()} problem={detail() && problem() === "error" ? undefined : problem()}
+    disclosures={entry.disclosures} mode={props.mode} backLabel={backLabel()} focusRunId={focusRunId}
+    scrollTop={entry.scrollTop} onScroll={(top) => { entry.scrollTop = top; }}
+    onBack={props.state.back} onClose={props.onClose} onRetry={() => { setProblem(undefined); void read(); }}
+    onOpenRun={(run) => props.state.push(run)}
+    // An older linked gateway sends no hop limit and has no stop route.
+    onStop={props.canStop && detail()?.hopLimit !== undefined ? async () => {
+      await stopAgentRun(routeAgent, entry.run.id);
+      await read();
+      void props.state.refresh();
+    } : undefined}
+    footer={<><Icon name="lock" size={14} aria-hidden="true" />
+      Runs with {detail()?.user?.name ? `${detail()!.user!.name}’s` : "your"} access</>} />;
+}

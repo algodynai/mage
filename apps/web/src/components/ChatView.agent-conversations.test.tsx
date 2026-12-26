@@ -11,7 +11,8 @@ import { saveDurableMode } from "../api/durable-mode";
 import { setDetailLevel } from "../lib/detail-level";
 import { PageNavigationContext } from "../api/core";
 
-vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+const signedIn = vi.hoisted(() => ({ role: undefined as string | undefined }));
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: signedIn.role ? { user: { id: "conversations", role: signedIn.role } } : null }) }));
 
 const run = (patch: Partial<AgentRun>): AgentRun => ({
   id: "n2", conversationId: "c1", parentRunId: null, agentId: "pom", name: "Pom", callerAgentId: "iris", callerName: "Iris",
@@ -25,6 +26,7 @@ const lode = (patch: Partial<AgentRun> = {}) => run({ id: "n3", parentRunId: "n2
 let runs: AgentRun[];
 let chatAgent: string;
 let askableStatus: number;
+let askableLimit: number | undefined;
 let details: Record<string, AgentRunDetail | number>;
 let listStatus: number;
 let stopped: string[];
@@ -39,7 +41,7 @@ function installFetch() {
     const chat = `/api/agents/${chatAgent}`;
     if (path === chat) return Response.json({ id: chatAgent, name: "Pom", durable: true, model: { provider: "openai", model: "gpt" } });
     if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs }) : Response.json({}, { status: listStatus });
-    if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon." });
+    if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon.", ...(askableLimit && { hopLimit: askableLimit }) });
     const stop = path!.match(/agent-runs\/([^/]+)\/stop$/);
     if (stop && init?.method === "POST") { stopped.push(stop[1]!); return Response.json({ status: "stopped" }, { status: stopStatus }); }
     const detail = path!.match(/^\/api\/agents\/([^/]+)\/agent-runs\/([^/]+)$/);
@@ -88,6 +90,8 @@ beforeEach(async () => {
   runs = [];
   chatAgent = "pom";
   askableStatus = 200;
+  askableLimit = 3;
+  signedIn.role = undefined;
   details = {};
   listStatus = 200;
   stopped = [];
@@ -565,5 +569,51 @@ describe("Agent Conversations of a run that needs the user's OK", () => {
     await openList();
     const view = await openRow("n2", "Pom");
     await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK"));
+  });
+});
+
+// Web seam, listed under Testing Decisions of ALG-1139.
+describe("Agent Conversations hop limit", () => {
+  const link = () => queryByRole(panel(), "link", { name: "Change in Settings" });
+
+  it.each([
+    ["the owner of a single-user gateway", { multiUser: false }, "/settings/subagents"],
+    ["a superadmin", { multiUser: true, user: { id: "conversations", role: "superadmin" } }, "/settings/admin/agent-management"],
+    ["an admin", { multiUser: true, user: { id: "conversations", role: "admin" } }, null],
+    ["a member", { multiUser: true, user: { id: "conversations", role: "user" } }, null],
+  ] as const)("shows the limit to %s, with the link only when it can change it", async (_who, capabilities, href) => {
+    setCapabilitiesForTests(capabilities);
+    signedIn.role = "user" in capabilities ? capabilities.user.role : undefined;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "3 hops per pair of agents in a conversation."));
+    expect(link()?.getAttribute("href") ?? null).toBe(href);
+  });
+
+  it("says one hop, and shows no line for a gateway that sends no limit", async () => {
+    askableLimit = 1;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "1 hop per pair of agents in a conversation."));
+    dispose!();
+    container.replaceChildren();
+    askableLimit = undefined;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "Pom can ask"));
+    expect(panel().textContent).not.toContain("per pair of agents");
+  });
+
+  it.each([
+    [3, 3, "Hop 3 of 3 with Iris · last hop"],
+    [3, 4, "Hop 3 of 4 with Iris"],
+  ])("marks hop %i of %i", async (hop, hopLimit, text) => {
+    const found = run({ hop });
+    runs = [found];
+    details = { n2: detail(found, { hopLimit }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => getByText(view(), text));
   });
 });

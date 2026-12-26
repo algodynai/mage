@@ -811,7 +811,9 @@ Durable Web chat joins native start and resume calls to the current run by `tool
 In Durable chats, the `ask_agent` tool lets an agent ask another agent. The actions are `start`, `resume`, `status`, `stop`, and `list`. `start` and `resume` take `mode`: `sync` (default) waits for the answer, `async` hands the work off. Durable mode (Natural conversations) off means no tool.
 
 - A user can mention an agent in a direct chat with `@<agent id>`. The `<available_agents>` block tells the caller to bring that agent in, or to say why not and ask first. The gateway starts no run from a mention. `listedMentions` in `packages/shared/src/room-mentions.ts` finds the mentions.
-- Each pair of agents has 3 hops per conversation, counted in both directions. After that, `start` and `resume` return an error. The error tells the caller to answer with what it has.
+- Each pair of agents has a hop limit per conversation, counted in both directions: `agentConversations.hopLimit`, 1 to 10, default 3. `durable/hop-limit.ts` says which limit applies. A local conversation reads the setting at each call. A conversation of another gateway uses the value that `ask_start` and `ask_status` sent.
+- The `<agent_hops>` block follows the agents block. An agent run also gets a `You and <name>: hop N of M.` line per pair. Main and threads get those lines in the report text, which keeps their prompt cache. Results of `ask_agent` carry `hop` and `hopLimit`.
+- After the limit, `start` and `resume` return an error. The error tells the caller to answer with what it has.
 - A CLI runtime caller waits at most 45 s (`MAGE_ASK_AGENT_WAIT_MS`). Then the result says the run is still working. Call `status` with `wait: true` to wait again, or end the turn and get the report later.
 - A turn hands off its `async` runs and each run whose result it did not get. When all of them are done, failed or stopped, one report input starts a new turn in the same conversation. A report never joins a running turn. A closed or deleted thread gets its report in Main.
 - A result that a tool call already gave to the caller is not reported again.

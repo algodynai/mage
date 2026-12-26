@@ -32,7 +32,7 @@ export function latch<T = void>() {
   return { promise, resolve };
 }
 
-export async function startDesktop(origin: string, key: string, linkName: string) {
+export async function startDesktop(origin: string, key: string, linkName: string, extraConfig?: Record<string, unknown>) {
   fastDeviceLinks();
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "mage-room-desktop-"));
   await fs.mkdir(path.join(home, ".mage"));
@@ -44,7 +44,7 @@ export async function startDesktop(origin: string, key: string, linkName: string
       cwd: fileURLToPath(new URL("../..", import.meta.url)),
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       env: { ...process.env, FIXTURE_HOME: home, FIXTURE_AGENTS: "pilot,scout,Iris", FIXTURE_LEND_ROOMS: "1",
-        FIXTURE_REPLY: "Checked by the local pilot." },
+        FIXTURE_REPLY: "Checked by the local pilot.", FIXTURE_CONFIG: JSON.stringify(extraConfig ?? {}) },
     });
     const exited = once(child, "exit");
     const stop = async () => {
@@ -95,6 +95,12 @@ export async function startDesktop(origin: string, key: string, linkName: string
       return socket;
     },
     script: (...script: Steps) => loadScript(script),
+    /** The messages of each model request of this run of the process. */
+    async prompts() {
+      const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });
+      running.child.send({ prompts: true });
+      return (await answer)[0].prompts as string;
+    },
     async callCount() {
       const answer = once(running.child, "message", { signal: AbortSignal.timeout(3_000) });
       running.child.send({ count: true });
@@ -160,16 +166,16 @@ export async function deviceKey(hub: Gateway, user: "alice" | "bob") {
 
 type LinkFixtureOptions = Pick<NonNullable<Parameters<typeof startDurableTestGateway>[0]>, "afterRoomCommit" | "fixture" | "startChannels">
   & { user?: "alice" | "bob"; switchable?: boolean; lends?: boolean; linkName?: string; irisYaml?: string; irisFiles?: Record<string, Buffer>;
-    hubAgents?: string[]; hubExtensions?: Extension[] };
+    hubAgents?: string[]; hubExtensions?: Extension[]; hubConfig?: Record<string, unknown>; desktopConfig?: Record<string, unknown> };
 
 export async function linkedGateways(
-  { user = "alice", switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, hubAgents = [], hubExtensions = [],
+  { user = "alice", switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, hubAgents = [], hubExtensions = [], hubConfig, desktopConfig,
     ...options }: LinkFixtureOptions = {},
 ) {
   fastDeviceLinks();
   const hub = await startDurableTestGateway({
     multiUser: true,
-    extraConfig: lends ? { rooms: { lendAgents: true } } : {},
+    extraConfig: { ...(lends && { rooms: { lendAgents: true } }), ...hubConfig },
     ...options,
     fixtureExtensions: async () => [(await import("../session-history/index.js")).sessionHistoryExtension, ...hubExtensions],
     additionalAgents: [{
@@ -182,7 +188,7 @@ export async function linkedGateways(
   try {
     const { origin, key } = await deviceKey(hub, user);
     transport = switchable ? await switchableLink(new URL(origin)) : undefined;
-    desktop = await startDesktop(transport?.url ?? origin, key, linkName);
+    desktop = await startDesktop(transport?.url ?? origin, key, linkName, desktopConfig);
     return { hub, desktop, links: desktop.links, transport };
   } catch (error) {
     await desktop?.close();
@@ -226,7 +232,7 @@ export async function threadRoom(desktop: Awaited<ReturnType<typeof startDesktop
   return { room, path, thread: thread.id, present, feed, post, answered };
 }
 
-export async function roomDevice(origin: string, agent: string, key?: string) {
+export async function roomDevice(origin: string, agent: string, key?: string, { agentRuns }: { agentRuns?: true } = {}) {
   const socket = new WebSocket(origin.replace(/^http/, "ws") + "/ws/device", {
     headers: key ? { Authorization: "Bearer " + key } : undefined,
   });
@@ -237,12 +243,18 @@ export async function roomDevice(origin: string, agent: string, key?: string) {
     if (message?.type === "room" && message.payload.kind === "frame" && message.payload.frame.op === "room_attach_check") {
       socket.send(JSON.stringify({ type: "room", requestId: message.requestId, payload: { kind: "result", value: true } }));
     }
+    // With `agentRuns`, the device lists its agent and takes each request to run it.
+    if (message?.type === "room" && message.payload.kind === "frame") {
+      const value = message.payload.frame.op === "ask_list" ? [{ id: agent, name: agent }]
+        : message.payload.frame.op === "ask_start" ? { ok: true } : undefined;
+      if (value) socket.send(JSON.stringify({ type: "room", requestId: message.requestId, payload: { kind: "result", value } }));
+    }
   });
   await once(socket, "open", { signal: AbortSignal.timeout(3_000) });
   const send = (value: unknown) => socket.send(JSON.stringify(value));
   send({
     type: "hello", protocolVersion: DEVICE_PROTOCOL_VERSION, deviceName: "orchard-desktop",
-    rooms: { agents: [{ id: agent, name: agent }] },
+    rooms: { agents: [{ id: agent, name: agent }], agentRuns },
   });
   const hello = await vi.waitFor(() => {
     const frame = messages.find((message) => message.type === "hello");
@@ -259,7 +271,7 @@ export async function roomDevice(origin: string, agent: string, key?: string) {
           message.payload.kind === "frame" && message.payload.frame.op === op);
         if (message?.type !== "room") throw new Error("Missing room frame: " + op);
         return message;
-      });
+      }, { timeout: 10_000 });
     },
     async request(frame: { op: string; [key: string]: unknown }) {
       const requestId = randomUUID();

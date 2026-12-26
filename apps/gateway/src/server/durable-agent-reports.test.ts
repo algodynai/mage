@@ -424,7 +424,7 @@ it("lists the agents that an agent can ask, with the text of its prompt", async 
     expect(body.agents).toEqual([{ id: "scout", name: "scout", role: "Counts crates", avatar: "🌱" }]);
     expect(body.instructions).toContain("- scout: scout, Counts crates");
     expect(body.instructions).not.toContain("bird");
-    expect(gateway.prompt(0).match(/<available_agents>[\s\S]*<\/available_agents>/)?.[0]).toBe(body.instructions);
+    expect(gateway.prompt(0).match(/<available_agents>[\s\S]*<\/agent_hops>/)?.[0]).toBe(body.instructions);
 
     await gateway.setDurableMode("bob", false);
     expect((await askable("bob")).status).toBe(404);

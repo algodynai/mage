@@ -186,3 +186,25 @@ it("keeps the original bytes and mode after a reload failure or a write from an 
   expect((await request("PUT", url, { enabled: false })).status).toBe(200);
   expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
 });
+
+// Settings seam, listed under Testing Decisions of ALG-1139.
+it("reads and saves the hop limit, drops the key at the default and refuses bad values", async () => {
+  const config = async () => JSON.parse(await fs.readFile(file, "utf8"));
+  const save = (hopLimit: unknown) => request("PUT", settings + "/hop-limit", { hopLimit });
+  const before = await config();
+  // The setting does nothing without Natural conversations, so the field is absent.
+  expect(await (await request("GET", settings)).json()).not.toHaveProperty("hopLimit");
+  expect((await request("PUT", "/api/me/durable-mode", { enabled: true })).status).toBe(200);
+  expect(await (await request("GET", settings)).json()).toMatchObject({ hopLimit: 3 });
+  expect((await save(7)).status).toBe(200);
+  expect((await config()).agentConversations).toEqual({ hopLimit: 7 });
+  expect(await (await request("GET", settings)).json()).toMatchObject({ hopLimit: 7 });
+  for (const bad of [0, 11, 2.5, "4", undefined]) {
+    const response = await save(bad);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_body" });
+  }
+  expect((await config()).agentConversations).toEqual({ hopLimit: 7 });
+  expect((await save(3)).status).toBe(200);
+  expect(await config()).toEqual(before);
+});

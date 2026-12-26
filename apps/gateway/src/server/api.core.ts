@@ -65,7 +65,7 @@ import {
 } from "../agents/index.js";
 import type { FullHistoryMessage, SimpleHistoryMessage, HistoryViewMode } from "@mage/shared";
 import type { AgentConfig, AgentRun, AgentRunDetail, GatewayConfig } from "@mage/shared";
-import { ASK_AGENT_HOP_LIMIT, stoppedByName } from "../durable/agent-runs.js";
+import { stoppedByName } from "../durable/agent-runs.js";
 import { accountName } from "../durable/host.js";
 import { localUserName } from "../local-user/profile.js";
 import {
@@ -91,6 +91,7 @@ import type { DurableWeb } from "../durable/web.js";
 import { askedAgentName, askedAgentWireId, callerAgentName, callerAgentWireId,
   type AgentRunRecord, type AgentRunsService, type AgentConversationRecord } from "../durable/agent-runs.js";
 import { askAgentsBlock } from "../durable/prompt.js";
+import { configuredHopLimit, hopLimitOf } from "../durable/hop-limit.js";
 import { resolveAvatarForApi } from "./agent-avatar.js";
 import type { OpsMetrics } from "./ops-metrics.js";
 import { normalizeRunRequest, requestUserContext } from "./run-request.js";
@@ -995,6 +996,10 @@ api.route("/", createMcpAppRoutes({ getConfig: loadConfig, getRuntime: getExtens
 
 api.route("/", createSubagentsSettingsRoutes({
   isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin, showsLocalClis, listModels: modelAccess.listModels,
+  naturalConversations: async (c) => {
+    const owner = await agentRunOwner(c);
+    return durableModeEnabledFor(owner === "local" ? undefined : owner);
+  },
 }));
 
 const modelQuotaBody = z.object({ enabled: z.boolean().optional(), display: z.enum(["used", "left"]).optional() })
@@ -1888,7 +1893,10 @@ api.get("/agents/:id/askable-agents", async (c) => {
     const avatar = entry.gateway ? entry.avatar : resolveAvatarForApi(getAgent(entry.id));
     return { ...entry, ...(avatar ? { avatar } : {}), ...(working.has(entry.id) ? { working: true } : {}) };
   });
-  return c.json({ agents, instructions: askable.length ? askAgentsBlock(askable) : "" });
+  const hopLimit = configuredHopLimit();
+  // The panel belongs to no conversation, so the text names no pair.
+  const instructions = askable.length ? askAgentsBlock(askable, { limit: hopLimit, pairs: [] }) : "";
+  return c.json({ agents, instructions, hopLimit });
 });
 
 // GET /api/agents/:id/agent-runs/:runId - one agent run with its steps
@@ -1917,7 +1925,8 @@ api.get("/agents/:id/agent-runs/:runId", async (c) => {
     ...toAgentRun(service, run, conversation, userName),
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     steps,
-    hopLimit: conversation.hopLimit ?? ASK_AGENT_HOP_LIMIT,
+    // A lower limit can leave a run with a higher hop. The detail never says "Hop 4 of 2".
+    hopLimit: Math.max(hopLimitOf(conversation), run.hop),
     ...(userName ? { user: { name: userName } } : {}),
     path: [
       { agentId: callerAgentWireId(runPath[0]), name: callerAgentName(runPath[0]),

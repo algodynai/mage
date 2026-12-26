@@ -777,8 +777,11 @@ describe("browser link between two real gateways", () => {
     await owner("DELETE", profiles + "?name=linked-review", 200);
     expect(await json(await owner("GET", subagents, 200))).toMatchObject({ profiles: [] });
     await owner("GET", subagents + "/models", 200);
+    await owner("PUT", subagents + "/hop-limit", 200, { hopLimit: 5 });
+    await admin("PUT", subagents + "/hop-limit", 403, { hopLimit: 6 });
     await member("GET", subagents, 403);
     await member("PUT", subagents + "/builtin-models", 403, { enabled: false });
+    await member("PUT", subagents + "/hop-limit", 403, { hopLimit: 6 });
 
     const currentMode = await json<{ mode: string }>(await owner("GET", management, 200));
     expect(await json(await owner("PUT", management, 200, { mode: "admin" }))).toMatchObject({ mode: "admin" });

@@ -1,3 +1,4 @@
+import { HopLimitSchema } from "@mage/shared";
 import { splitGatewaySuffix, addGatewaySuffix, isSupportedRemoteAgentId } from "@mage/shared/agent-id-wire";
 import { z } from "zod";
 import { envLimit } from "../config/limits.js";
@@ -50,12 +51,12 @@ const frames = z.discriminatedUnion("op", [
   z.object({ op: z.literal("ask_list") }),
   z.object({
     op: z.literal("ask_start"), runId: z.string().uuid(), conversationId: z.string().uuid(), agent: agentId, message: z.string(),
-    callerId: agentId, callerName: name, resumes: z.string().uuid().optional(), hop: z.number().int(), hopLimit: z.number().int().positive(),
+    callerId: agentId, callerName: name, resumes: z.string().uuid().optional(), hop: z.number().int(), hopLimit: HopLimitSchema,
     parentRunId: z.string().uuid().optional(), viaRunId: z.string().uuid().optional(),
   }),
   z.object({ op: z.literal("ask_chat"), conversationId: z.string().uuid(), turnToken: z.string().min(1).max(200) }),
   z.object({ op: z.literal("ask_stop"), runId: id, stoppedBy: name }),
-  z.object({ op: z.literal("ask_status"), runId: id }),
+  z.object({ op: z.literal("ask_status"), runId: id, hopLimit: HopLimitSchema.optional() }),
   z.object({ op: z.literal("ask_changed"), runId: id }),
 ]);
 
@@ -113,6 +114,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   /** The gateway name that each account used last, so a call to an offline computer says so. */
   private readonly computers = new Map<string, string>();
   private readonly gate: LinkedAskGate;
+  /** The hop limit that the other gateway last got for each run. */
+  private readonly sentLimits = new Map<string, number>();
 
   constructor(private readonly hub: RoomPeerHub, private readonly service: AgentRunsService, private readonly gateways: () => RemoteGateway[],
     private readonly linkStates: () => { name: string; connected: boolean }[] = () => [],
@@ -248,6 +251,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   }
 
   start(peer: string, start: RemoteStart) {
+    this.sentLimits.set(start.runId, start.hopLimit);
     return this.inRun(start.runId, async () => {
       try {
         const answer = startResult.parse(await this.hub.request(peer, { op: "ask_start", ...start }));
@@ -279,7 +283,9 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
       }
       run = this.service.runById(runId);
       if (!run?.openRemote) return;
-      const { runs, pending, denied, error } = statusResult.parse(await this.hub.request(peer, { op: "ask_status", runId }));
+      const hopLimit = this.service.hopLimitFor(runId);
+      this.sentLimits.set(runId, hopLimit);
+      const { runs, pending, denied, error } = statusResult.parse(await this.hub.request(peer, { op: "ask_status", runId, hopLimit }));
       if (this.closed || pending) return;
       if (run.asking) {
         if (denied) return this.service.denyRequest(runId, await this.denialText(run, denied, error));
@@ -341,7 +347,14 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     if (now - this.lastPoll >= envLimit("MAGE_LINKED_RUN_POLL_MS", POLL_MS)) {
       this.lastPoll = now;
       this.syncRuns(open);
+    } else {
+      // A new hop limit reaches the runs under way at once. An offline gateway reads it after the reconnect.
+      const stale = open.filter((run) => this.sentLimits.has(run.id) && this.sentLimits.get(run.id) !== this.service.hopLimitFor(run.id));
+      // Note the new limit now, so that a slow or offline gateway does not queue one read for each tick.
+      for (const run of stale) this.sentLimits.set(run.id, this.service.hopLimitFor(run.id));
+      this.syncRuns(stale);
     }
+    for (const id of this.sentLimits.keys()) if (!open.some((run) => run.id === id)) this.sentLimits.delete(id);
   }
 
   private async onFrame(peer: RoomPeer, frame: z.infer<typeof frames>) {
@@ -379,7 +392,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
         await this.service.stopForPeer(peer.key, frame.runId, frame.stoppedBy);
         return { ok: true };
       case "ask_status": {
-        const request = this.gate.status(peer.key, frame.runId);
+        if (frame.hopLimit !== undefined) this.service.applyHopLimit(peer.key, frame.runId, frame.hopLimit);
+        const request = this.gate.status(peer.key, frame.runId, frame.hopLimit);
         if (request) return request;
         const runs = this.service.runsForPeer(peer.key, frame.runId);
         return runs ? fitStatus(runs.map((run) => ({ ...run, askedAvatar: resolveAvatarForApi(getAgent(run.askedAgentId)) }))) : {};

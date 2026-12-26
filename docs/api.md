@@ -73,12 +73,13 @@ nothing until the request carries `warningAccepted: true`.
 
 ### Subagent settings
 
-- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis }`.
+- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis, hopLimit? }`. `hopLimit` is absent when Natural conversations is off for the account.
+- `PUT /api/admin/subagents/hop-limit` takes `{ hopLimit }`, an integer from 1 to 10. Other values return 400 `invalid_body`. It saves `agentConversations.hopLimit` also when the extension is off.
 - `GET /api/admin/subagents/models` returns the agent picker catalog with Device models limited to installed, allowed Pi CLI, Codex CLI and Claude Code runtimes.
 - `PUT /api/admin/subagents/builtin-models` takes `{ enabled }`.
 - `POST /api/admin/subagents/profiles` takes `{ profile }`. Edit with `PUT` or remove with `DELETE` at `/api/admin/subagents/profiles?name=<current name>`.
 
-Single-user owners and multi-user superadmins can use these routes on the selected gateway. Writes reload `mage.json` and return 409 `subagents_off` when the extension is off. Profile validation returns 400 `invalid_profile` with field errors. Edits preserve other keys on the stored profile.
+Single-user owners and multi-user superadmins can use these routes on the selected gateway. Writes reload `mage.json`. Profile and built-in model writes return 409 `subagents_off` when the extension is off. Profile validation returns 400 `invalid_profile` with field errors. Edits preserve other keys on the stored profile.
 
 ### Agent listing
 
@@ -765,7 +766,7 @@ also has `offlineSince` while that gateway is not connected. Its detail has the
 `reply` and empty `steps`. `working` leaves out agents of an offline gateway.
 
 `AgentRunDetail` adds `reply` (optional), `steps` (`items` and `live`),
-`hopLimit`, `user` (`{ name }`, absent when unknown), `path`
+`hopLimit` (the limit that applies, never lower than the `hop` of the run), `user` (`{ name }`, absent when unknown), `path`
 (`{ agentId, name, avatar? }[]`, from the first agent to the agent of the run),
 and `children` (`AgentRun[]`, the runs that this run asked for, oldest first,
 with the same visibility rule). `steps` contains all turns of the run, also
@@ -796,7 +797,8 @@ for the viewer. It has the same access check as the agent run routes. It returns
 ```ts
 {
   agents: { id: string; name: string; role?: string; avatar?: string; gateway?: string; working?: true }[];
-  instructions: string; // the <available_agents> block of the agent, "" without agents
+  instructions: string; // the <available_agents> and <agent_hops> blocks of a new chat, "" without agents
+  hopLimit: number; // the setting of this gateway; absent from an older linked gateway
 }
 ```
 

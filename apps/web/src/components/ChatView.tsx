@@ -3,6 +3,7 @@ import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
 import { ExtensionsPanel, type ExtensionsTab } from "./chat/ExtensionsPanel";
 import { useRequester } from "../lib/requester";
+import { adminHref } from "../lib/settings-nav";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { Icon } from "./ui/Icon";
 import { createPanelHost, PanelButtons, PanelSurface, type PanelDefinition } from "./ui/PanelHost";
@@ -452,7 +453,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     detail: () => { const state = conversations(); return state && agentConversationsHint(state); },
     onOpen: () => { conversations()?.show(); void conversations()?.refresh(); void conversations()?.readAskable(); },
     content: () => <Show when={conversations()} keyed>{(state) =>
-      <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} />}</Show>,
+      <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} hopSettingsHref={hopSettingsHref()} />}</Show>,
   };
   const extensionsAgent = createMemo(() => {
     if (agent.state !== "ready" && agent.state !== "refreshing") return;
@@ -460,6 +461,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   });
   const extensionsGateway = createMemo(() => extensionsAgent()?.gateway);
   const extensionsRequester = useRequester(extensionsGateway);
+  /** The page with the hop limit of the gateway that serves the agent, for a user who can change it there. */
+  const hopSettingsHref = () => {
+    const requester = extensionsRequester();
+    if (!extensionsAgent() || !requester.ready || requester.unknown) return;
+    if (!requester.multiUser) return requester.gateway === undefined ? "/settings/subagents" : undefined;
+    return requester.isSuperadmin ? adminHref("agent-management", requester.gateway) : undefined;
+  };
   const extensions = createAgentExtensions(createMemo(() => extensionsAgent()?.id), extensionsGateway, extensionsRequester);
   const dashboards = createAgentDashboards({
     agent: () => { const found = extensionsAgent(); return found && { id: found.id, gateway: found.gateway }; },

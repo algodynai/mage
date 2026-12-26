@@ -3,7 +3,6 @@ import type { AgentRun, AgentRunDetail, Extension, FeedWindow } from "@mage/shar
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { deviceKey, json, latch, linkedGateways, roomDevice } from "../test-utils/linked-rooms.js";
 
 type Linked = Awaited<ReturnType<typeof linkedGateways>>;

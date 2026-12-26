@@ -7,6 +7,7 @@ Gateway starts Solid.js UI by default. UI discovers enabled features from `/api/
 - `/` — main agent home or agent list
 - `/agents` — agent catalog/list
 - `/chat/:agentId` — direct agent chat
+- `/agent-conversations` — all Agent Conversations of the signed-in user (Natural conversations only)
 - `/shared/:token` — login-required, read-only shared chat (multi-user only)
 - `/p/:id` — personal Chat Project
 - `/teams` — opens Administration → Teams (`/settings/admin/teams`) for multi-user staff, Your teams (`/settings/teams`) for members, or Agents in single-user mode.
@@ -193,6 +194,20 @@ All previews and downloads use the existing authenticated media route.
 ### Mention an agent in a direct chat
 
 In a Natural conversations chat, type `@` or press the @ button. The picker lists the agents that the current agent can ask. A hint names who the agent will bring in. In the sent message, the mention shows as a pill with the name of the agent. There is no picker when the list is empty or the gateway does not offer it.
+
+### Agent Conversations
+
+In Natural conversations, the rail item **Agent Conversations** follows **Agents**. It opens `/agent-conversations`. The page lists the conversations in which one of your agents asked another. The item is hidden while Natural conversations is off.
+
+- **Conversations** shows running conversations first, with a tree that gives the status of each run. Ended conversations are grouped by the day of their end.
+- **All runs** shows a table with From → To, Task, Status, Started and Conversation.
+- The agent button and **Find a run** filter both views. The search covers the task, the agent names and the conversation title.
+- The URL keeps the view, agent and search, for example `?view=runs&agent=pom&q=crash`.
+- Select an entry, a tree row or a table row to open the run beside the list. You can read it and stop it there.
+- The page updates live. **Load more** reads older history.
+- When the list is 760 px wide or less, it uses the phone layout.
+
+In the chat of a local agent, the Agent Conversations panel has a link to all runs of that agent, such as **All of Pom's runs**. The link opens the table. The chat of a linked agent has no link. The page does not list conversations that exist only on a linked gateway.
 
 ### Rooms
 

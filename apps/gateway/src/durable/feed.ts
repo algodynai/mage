@@ -2,7 +2,7 @@ import type { RuntimeLiveTools } from "./runtime.js";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AgentDoc, AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, type Conversation, type ConversationId, type ConversationView, type Cursor, type EntryId, type EntryQuery, type EntryRecord, type Harness, type LiveState, type RunFailure, type Storage, type SubmissionId, type Tx } from "@earendil-works/pi-durable";
 import type { AgentConfig, DeliveryFile, FeedItem, FeedLive, FeedPart, FeedWindow, RoomRunTrace, TurnPlan } from "@mage/shared";
-import { activeDurableContextUsage, feedBoundary, feedDetail, answerEndedAt, feedItems, isFeedMessage, projectLive, projectRecords, projectReplyRounds, projectRunRounds, publicText, closedThreadEvent, subagentReportAsUser, type PublicRecord } from "./feed-projection.js";
+import { ATTACHMENTS_ONLY, activeDurableContextUsage, feedBoundary, feedDetail, answerEndedAt, feedItems, isFeedMessage, projectLive, projectRecords, projectReplyRounds, projectRunRounds, publicText, closedThreadEvent, subagentReportAsUser, type PublicRecord } from "./feed-projection.js";
 import { ThreadError } from "./contract.js";
 import { AbortedRuns, ChildInputEntry, InputEntry, isPrivateThread, ReviewDoc, RoomInput, RuntimeStoppedEntry, RuntimeToolsEntry, StoppedRoomRuns, ThreadMap, ThreadNoteEntry, type FinishedRuntimeRound } from "./state.js";
 import type { DeliveryQueue } from "./outbox.js";
@@ -10,8 +10,7 @@ import type { DeliveryQueue } from "./outbox.js";
 export const emptyFeedWindow: FeedWindow = { items: [], hasBefore: false, hasAfter: false, live: null };
 
 function activityExcerpt(text: string) {
-  // The web composer supplies this placeholder when it sends only attachments.
-  const attachment = /^(?:Attached file\(s\)\.\r?\n\r?\n)?Attachments: ([^\r\n]+)$/.exec(text.trim());
+  const attachment = ATTACHMENTS_ONLY.exec(text.trim());
   if (attachment) return ("Sent " + attachment[1]).replace(/\s+/g, " ").slice(0, 120);
   return text.replace(/`([^`]*)`/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")

@@ -1,0 +1,538 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
+import { Route, Router } from "@solidjs/router";
+import { render } from "solid-js/web";
+import type { AgentConversation, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun } from "@mage/shared/types";
+import { AgentConversations } from "./AgentConversations";
+
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+
+const minute = 60_000;
+/** A fixed local noon, so that the day groups do not depend on the time of the test run. */
+const NOW = new Date(2026, 11, 18, 12, 0, 0).getTime();
+
+const run = (patch: Partial<AgentRun> & Pick<AgentRun, "id" | "agentId" | "name">): AgentRun => ({
+  conversationId: "c1", parentRunId: null, callerAgentId: "iris", callerName: "Iris", toolCallId: patch.id,
+  origin: { kind: "chat", agentId: "iris", conversation: "main", request: "Get Rooms ready", title: "Get Rooms ready to launch" },
+  task: "Clear the blockers", status: "working", waits: [], startedAt: NOW - 2 * minute, hop: 1, ...patch,
+});
+const conversation = (patch: Partial<AgentConversation> & Pick<AgentConversation, "id" | "title" | "runs">): AgentConversation => ({
+  origin: { agentId: "iris", name: "Iris", place: "Main" }, request: patch.title, startedAt: NOW - 18 * minute - 24_000, hopLimit: 3, ...patch,
+});
+
+const rooms = () => conversation({ id: "c1", title: "Get Rooms ready to launch", runs: [
+  run({ id: "pom1", agentId: "pom", name: "Pom", status: "waiting", task: "Clear the blockers", waitingFor: [{ runId: "lode1", agentId: "lode", name: "Lode" }] }),
+  run({ id: "lode1", parentRunId: "pom1", agentId: "lode", name: "Lode", callerAgentId: "pom", callerName: "Pom", task: "Fix ALG-898" }),
+  run({ id: "connie1", agentId: "connie", name: "Connie", task: "Draft the notes" }),
+] });
+const review = () => conversation({ id: "c2", title: "Weekly portfolio review", startedAt: NOW - 100 * minute, endedAt: NOW - 92 * minute, runs: [
+  run({ id: "ray1", agentId: "ray", name: "Ray", status: "done", endedAt: NOW - 95 * minute }),
+  run({ id: "jesse1", agentId: "jesse", name: "Jesse", status: "failed", error: "Boursorama login expired.\nstack", endedAt: NOW - 92 * minute }),
+] });
+const brief = () => conversation({ id: "c3", title: "Morning brief", startedAt: NOW - 3 * 86_400_000 - 440_000, endedAt: NOW - 3 * 86_400_000, runs: [
+  run({ id: "gordon1", agentId: "gordon", name: "Gordon", callerAgentId: "iris", status: "done", hop: 3, endedAt: NOW - 3 * 86_400_000 }),
+] });
+
+const agents = [{ agentId: "connie", name: "Connie" }, { agentId: "iris", name: "Iris" }, { agentId: "pom", name: "Pom" }];
+let listResponse: (query: URLSearchParams) => Partial<AgentConversationsResponse> | number;
+let runsResponse: (query: URLSearchParams) => Partial<AgentConversationRunsResponse> | number;
+let requests: string[];
+let stopped: string[];
+let sockets: FakeSocket[];
+let container: HTMLDivElement;
+let dispose: (() => void) | undefined;
+
+class FakeSocket {
+  static readonly OPEN = 1;
+  readyState = 1;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor() { sockets.push(this); queueMicrotask(() => this.onopen?.()); }
+  send() {}
+  close() {}
+}
+const changed = (runId = "lode1") => {
+  for (const socket of sockets) socket.onmessage?.({ data: JSON.stringify({ type: "agent_run_changed", runId, status: "done" }) });
+};
+
+const page = (body: object) => ({ user: { name: "Thinh Dinh" }, counts: { conversations: 1, agents: 2 }, agents, ...body });
+
+function mount(url = "/agent-conversations") {
+  history.replaceState({}, "", url);
+  dispose = render(() => <Router><Route path="/agent-conversations" component={AgentConversations} />
+    <Route path="/settings/general" component={() => <p>Settings page</p>} /></Router>, container);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+  requests = [];
+  stopped = [];
+  sockets = [];
+  listResponse = () => ({ running: [rooms()], items: [review(), brief()] });
+  runsResponse = () => ({ items: rooms().runs });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), location.origin);
+    const path = decodeURIComponent(url.pathname);
+    const list = path === "/api/agent-conversations" ? listResponse : path === "/api/agent-conversations/runs" ? runsResponse : undefined;
+    if (list) {
+      requests.push(path + url.search);
+      const body = list(url.searchParams);
+      return typeof body === "number" ? Response.json({}, { status: body }) : Response.json(page(body));
+    }
+    const stop = path.match(/agent-runs\/([^/]+)\/stop$/);
+    if (stop && init?.method === "POST") { stopped.push(stop[1]!); return Response.json({ status: "stopped" }); }
+    const detail = path.match(/^\/api\/agents\/([^/]+)\/agent-runs\/([^/]+)$/);
+    if (detail) {
+      const found = [...rooms().runs, ...review().runs, ...brief().runs].find((entry) => entry.id === detail[2]);
+      return found ? Response.json({ ...found, hopLimit: 3, steps: { items: [], live: null }, children: found.id === "pom1" ? [rooms().runs[1]] : [] })
+        : Response.json({}, { status: 404 });
+    }
+    return Response.json({});
+  }));
+  container = document.createElement("div");
+  document.body.append(container);
+});
+
+afterEach(() => {
+  dispose?.();
+  container.remove();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const text = (element: Element) => element.textContent!.replace(/\s+/g, " ").trim();
+const group = (name: string) => getByRole(container, "region", { name: new RegExp(`^${name}`) });
+const title = (name: string) => getByRole(container, "button", { name });
+const entry = (name: string) => title(name).closest("article")!;
+const loaded = () => waitFor(() => title("Get Rooms ready to launch"));
+
+describe("Conversations view", () => {
+  it("shows the counts, running conversations with their tree, and ended ones by day", async () => {
+    mount();
+    await loaded();
+    getByText(container, "1 conversation running · 2 agents working");
+    expect(text(group("Running now"))).toContain("Running now1");
+    expect(text(entry("Get Rooms ready to launch"))).toContain("18:24");
+    expect(text(entry("Get Rooms ready to launch"))).toContain("Thinh in Iris · Main·4 agents · 2 working");
+    expect(getAllByRole(entry("Get Rooms ready to launch"), "img", { name: "Working" }).length).toBeGreaterThan(0);
+    const tree = within(entry("Get Rooms ready to launch")).getAllByRole("listitem").map(text);
+    expect(tree).toEqual([
+      expect.stringContaining("IrisWaiting for Pom, Connie"),
+      expect.stringMatching(/^PomWaiting for LodeClear the blockers/),
+      expect.stringMatching(/^Lode2:00Fix ALG-898/),
+      expect.stringMatching(/^Connie2:00Draft the notes/),
+    ]);
+    // The first agent has no run, so its row opens nothing of its own.
+    expect(queryByRole(entry("Get Rooms ready to launch"), "button", { name: /^Iris/ })).toBeNull();
+    const today = group("Earlier today");
+    expect(text(today)).toContain("Jesse failed: Boursorama login expired.");
+    expect(text(today)).not.toContain("stack");
+    getByRole(today, "img", { name: "Failed" });
+    expect(text(group("Earlier this week"))).toContain("Done in 7:20 · Iris and Gordon used all 3 hops");
+  });
+});
+
+const table = () => getByRole(container, "table");
+const rows = () => within(table()).getAllByRole("row").slice(1);
+const search = () => getByRole(container, "searchbox", { name: "Find a run" }) as HTMLInputElement;
+const type = (value: string) => fireEvent.input(search(), { target: { value } });
+const choose = (name: string) => {
+  fireEvent.click(title(`Agent: ${new URLSearchParams(location.search).get("agent") ? "Pom" : "Any agent"}`));
+  fireEvent.click(getByRole(container, "menuitemradio", { name }));
+};
+const last = () => requests.at(-1)!;
+
+describe("URL and views", () => {
+  it("lists all runs in a table", async () => {
+    runsResponse = () => ({ items: [
+      run({ id: "old", agentId: "gordon", name: "Gordon", task: "Old task", status: "done", startedAt: NOW - 9 * 86_400_000, endedAt: NOW - 9 * 86_400_000 + 1000 }),
+      run({ id: "lode1", agentId: "lode", name: "Lode", callerAgentId: "pom", callerName: "Pom", task: "Fix ALG-898" }),
+    ] });
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => table());
+    expect(within(table()).getAllByRole("columnheader").map(text)).toEqual(["From → To", "Task", "Status", "Started", "Conversation"]);
+    expect(rows().map(text)).toEqual([
+      "PomLodeFix ALG-8982:0011:58 AMGet Rooms ready to launch",
+      "IrisGordonOld taskDone in 0:01Dec 9Get Rooms ready to launch",
+    ]);
+  });
+
+  it("keeps the view, the agent and the search in the URL, and Back restores them", async () => {
+    mount();
+    await loaded();
+    const start = history.length;
+    fireEvent.click(getByRole(container, "radio", { name: "All runs" }));
+    await waitFor(() => table());
+    choose("Pom");
+    await waitFor(() => expect(last()).toBe("/api/agent-conversations/runs?agent=pom"));
+    expect(location.search).toBe("?view=runs&agent=pom");
+    expect(history.length).toBe(start + 2);
+    const before = requests.length;
+    type("cra");
+    await vi.advanceTimersByTimeAsync(200);
+    type("crash");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(requests.length).toBe(before);
+    await vi.advanceTimersByTimeAsync(100);
+    await waitFor(() => expect(last()).toBe("/api/agent-conversations/runs?agent=pom&q=crash"));
+    // Typing replaces the entry.
+    expect(history.length).toBe(start + 2);
+    history.back();
+    await waitFor(() => expect(location.search).toBe("?view=runs"));
+    await waitFor(() => expect(search().value).toBe(""));
+  });
+
+  it("restores a copied address, and clears agent and search after no match", async () => {
+    listResponse = (query) => query.get("q") ? { running: [], items: [] } : { running: [rooms()], items: [] };
+    mount("/agent-conversations?agent=pom&q=zebra");
+    await waitFor(() => getByText(container, "No runs match."));
+    expect(search().value).toBe("zebra");
+    expect(requests[0]).toBe("/api/agent-conversations?agent=pom&q=zebra");
+    title("Agent: Pom");
+    expect(queryByText(container, "Running now")).toBeNull();
+    fireEvent.click(title("Clear filters"));
+    await loaded();
+    expect(location.search).toBe("");
+    expect(search().value).toBe("");
+    expect(document.activeElement).toBe(search());
+  });
+
+  it("shows the avatar of the agent from a copied address in the agent button", async () => {
+    listResponse = () => ({ running: [rooms()], items: [], agents: [{ agentId: "pom", name: "Pom", avatar: "data:image/png;base64,cG9t" }] });
+    mount("/agent-conversations?agent=pom");
+    await waitFor(() => expect(title("Agent: Pom").querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,cG9t"));
+  });
+});
+
+describe("states", () => {
+  it("shows Loading, then an error with Retry", async () => {
+    listResponse = () => 500;
+    mount();
+    getByRole(container, "heading", { name: "Agent Conversations" });
+    getByText(container, "Loading…");
+    await waitFor(() => getByText(container, "Couldn’t load agent conversations."));
+    listResponse = () => ({ running: [rooms()], items: [] });
+    fireEvent.click(title("Retry"));
+    await loaded();
+  });
+
+  it("explains an empty Conversations view", async () => {
+    listResponse = () => ({ counts: { conversations: 0, agents: 0 }, running: [], items: [] });
+    mount();
+    await waitFor(() => getByText(container, "Nothing running right now."));
+    getByText(container, "Nothing running");
+    expect(text(group("Running now"))).toContain("When one agent asks another, their conversation shows up here while it works.");
+  });
+
+  it("explains an empty All runs view", async () => {
+    runsResponse = () => ({ counts: { conversations: 0, agents: 0 }, items: [] });
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => getByText(container, "No runs yet."));
+  });
+
+  it("names a stopped conversation and an untitled thread of an unknown user", async () => {
+    listResponse = () => ({ user: undefined, running: [], items: [
+      { ...review(), origin: { agentId: "pom", name: "Pom", place: "Thread" }, runs: [run({ id: "s1", agentId: "lode", name: "Lode", status: "stopped", stoppedBy: "Thinh", endedAt: NOW })] },
+    ] });
+    mount();
+    await waitFor(() => getByRole(container, "img", { name: "Stopped" }));
+    expect(text(entry("Weekly portfolio review"))).toContain("You in Pom · Thread·Stopped by Thinh");
+  });
+
+  it("says that the page is not available while Natural conversations is off", async () => {
+    listResponse = () => 404;
+    mount();
+    await waitFor(() => getByText(container, "Agent Conversations isn’t available"));
+    getByText(container, "Turn on Natural conversations in Settings to use it.");
+    fireEvent.click(getByRole(container, "link", { name: "Open Settings" }));
+    await waitFor(() => getByText(container, "Settings page"));
+  });
+});
+
+const detail = (name: string) => getByRole(container, "region", { name: `${name}’s run` });
+const noDetail = () => expect(queryByRole(container, "region", { name: /’s run$/ })).toBeNull();
+const treeRow = (name: RegExp) => within(entry("Get Rooms ready to launch")).getByRole("button", { name });
+
+describe("open run", () => {
+  it("opens a tree row beside the list, closes it on a second click, and Escape returns the focus", async () => {
+    mount();
+    await loaded();
+    fireEvent.click(treeRow(/^.*Lode.*Fix ALG-898/));
+    await waitFor(() => detail("Lode"));
+    expect(treeRow(/Fix ALG-898/).getAttribute("aria-current")).toBe("true");
+    getByRole(container, "complementary", { name: "Agent run" });
+    fireEvent.click(treeRow(/Fix ALG-898/));
+    noDetail();
+    fireEvent.click(treeRow(/Fix ALG-898/));
+    await waitFor(() => detail("Lode"));
+    fireEvent.keyDown(detail("Lode"), { key: "Escape" });
+    noDetail();
+    await waitFor(() => expect(document.activeElement).toBe(treeRow(/Fix ALG-898/)));
+  });
+
+  it("takes the list out of the tab order while the run covers it", async () => {
+    mount();
+    await loaded();
+    fireEvent.click(title("Get Rooms ready to launch"));
+    await waitFor(() => detail("Pom"));
+    expect(title("Get Rooms ready to launch").closest("[inert]")).not.toBeNull();
+    expect(detail("Pom").closest("[inert]")).toBeNull();
+    fireEvent.click(getByRole(detail("Pom"), "button", { name: "Close panel" }));
+    expect(title("Get Rooms ready to launch").closest("[inert]")).toBeNull();
+  });
+
+  it("opens the first run of an entry, and the failed run of a failed one", async () => {
+    mount();
+    await loaded();
+    fireEvent.click(title("Get Rooms ready to launch"));
+    await waitFor(() => detail("Pom"));
+    expect(title("Get Rooms ready to launch").getAttribute("aria-current")).toBe("true");
+    fireEvent.click(entry("Weekly portfolio review"));
+    await waitFor(() => detail("Jesse"));
+    fireEvent.click(getByRole(detail("Jesse"), "button", { name: "Close panel" }));
+    noDetail();
+    await waitFor(() => expect(document.activeElement).toBe(title("Weekly portfolio review")));
+  });
+
+  it("stops a run and reads the list again", async () => {
+    mount();
+    await loaded();
+    fireEvent.click(treeRow(/Draft the notes/));
+    await waitFor(() => detail("Connie"));
+    const before = requests.length;
+    await waitFor(() => getByRole(detail("Connie"), "button", { name: "Stop" }));
+    fireEvent.click(getByRole(detail("Connie"), "button", { name: "Stop" }));
+    await waitFor(() => expect(stopped).toEqual(["connie1"]));
+    await waitFor(() => expect(requests.length).toBeGreaterThan(before));
+  });
+
+  it("opens a table row with Enter", async () => {
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => table());
+    fireEvent.keyDown(rows()[0]!, { key: "Enter" });
+    await waitFor(() => detail("Pom"));
+    expect(rows()[0]!.getAttribute("aria-current")).toBe("true");
+  });
+});
+
+describe("live update and pages", () => {
+  it("reads again after an event and keeps the focused row", async () => {
+    mount();
+    await loaded();
+    const row = treeRow(/Fix ALG-898/);
+    row.focus();
+    const moved = rooms();
+    moved.runs[1] = { ...moved.runs[1]!, status: "done", endedAt: NOW };
+    listResponse = () => ({ running: [moved], items: [review()] });
+    changed();
+    await waitFor(() => expect(text(treeRow(/Fix ALG-898/))).toContain("Done in 2:00"));
+    expect(treeRow(/Fix ALG-898/)).toBe(row);
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("loads more, merges by ID, and reads the loaded pages again when a live entry ended", async () => {
+    listResponse = (query) => query.get("before") === "p2" ? { running: [], items: [brief()] } : { running: [rooms()], items: [review()], next: "p2" };
+    mount();
+    await loaded();
+    // The last group is not complete, so it has no count.
+    expect(text(group("Earlier today")).startsWith("Earlier todayWeekly")).toBe(true);
+    fireEvent.click(title("Load more"));
+    await waitFor(() => title("Morning brief"));
+    expect(queryByRole(container, "button", { name: "Load more" })).toBeNull();
+    changed();
+    await vi.advanceTimersByTimeAsync(1100);
+    title("Morning brief");
+    expect(getAllByRole(container, "article")).toHaveLength(3);
+    const ended = { ...rooms(), endedAt: NOW, runs: rooms().runs.map((item) => ({ ...item, status: "done" as const, endedAt: NOW })) };
+    // The new first page does not hold it, so the page reads both loaded pages again.
+    listResponse = (query) => query.get("before") === "p3" ? { running: [], items: [ended, brief()] } : { running: [], items: [review()], next: "p3" };
+    requests.length = 0;
+    changed();
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(requests).toContain("/api/agent-conversations?before=p3"));
+    await waitFor(() => expect(text(group("Earlier today"))).toContain("Get Rooms ready to launch"));
+    expect(getAllByRole(container, "article")).toHaveLength(3);
+  });
+
+  it("drops an entry that the refreshed range no longer holds", async () => {
+    listResponse = () => ({ running: [], items: [review(), brief()], next: "p2" });
+    mount();
+    await waitFor(() => title("Weekly portfolio review"));
+    listResponse = () => ({ running: [], items: [brief()], next: "p2" });
+    changed();
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(queryByRole(container, "button", { name: "Weekly portfolio review" })).toBeNull());
+    title("Morning brief");
+  });
+
+  it("drops an older entry that a rename takes out of the search", async () => {
+    listResponse = (query) => query.get("before") ? { running: [], items: [brief()] } : { running: [], items: [review()], next: "p2" };
+    mount("/agent-conversations?q=br");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => title("Morning brief"));
+    listResponse = (query) => query.get("before") ? { running: [], items: [] } : { running: [], items: [review()], next: "p2" };
+    changed("gordon1");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(queryByRole(container, "button", { name: "Morning brief" })).toBeNull());
+    title("Weekly portfolio review");
+  });
+
+  it("shows an older entry that a rename adds to the search", async () => {
+    listResponse = (query) => query.get("before") ? { running: [], items: [brief()] } : { running: [], items: [review()], next: "p2" };
+    mount("/agent-conversations?q=br");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => title("Morning brief"));
+    const renamed = { ...review(), id: "c9", title: "Harvest brief", endedAt: NOW - 4 * 86_400_000,
+      runs: [run({ id: "ray9", agentId: "ray", name: "Ray", conversationId: "c9", status: "done" })] };
+    listResponse = (query) => query.get("before")
+      ? { running: [], items: [brief(), renamed] } : { running: [], items: [review()], next: "p2" };
+    changed("ray9");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => title("Harvest brief"));
+    title("Morning brief");
+  });
+
+  it("keeps the last loaded row when a live run ends and moves the page limits", async () => {
+    const at = (id: string, task: string, minutes: number, status: AgentRun["status"] = "done") =>
+      run({ id, agentId: "pom", name: "Pom", task, status, startedAt: NOW - minutes * minute });
+    const [newest, middle, oldest] = [at("a", "Newest task", 10), at("b", "Middle task", 20), at("c", "Oldest task", 30)];
+    runsResponse = (query) => query.get("before") ? { items: [oldest] } : { items: [at("l", "Live task", 1, "working"), newest, middle], next: "p2" };
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("Oldest task"));
+    // The ended run now takes a place of the first page, so two pages no longer reach the oldest run.
+    const pages: Record<string, object> = { q2: { items: [middle], next: "q3" }, q3: { items: [oldest] } };
+    runsResponse = (query) => pages[query.get("before") ?? ""] ?? { items: [at("l", "Live task", 1), newest], next: "q2" };
+    changed("l");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(rows().map(text).join()).toMatch(/Live task.*Newest task.*Middle task.*Oldest task/));
+  });
+
+  it("shows an older run that a rename adds to the search, when the event names a loaded run", async () => {
+    const at = (id: string, task: string, minutes: number) =>
+      run({ id, agentId: "pom", name: "Pom", task, status: "done", startedAt: NOW - minutes * minute });
+    // Only the older run is of another conversation.
+    const [newest, renamed] = [at("n", "Crash report", 1), at("r", "Renamed thread run", 20)].map((item) => ({ ...item, conversationId: "c2" }));
+    const older = at("o", "Crash notes", 9);
+    runsResponse = (query) => query.get("before") ? { items: [older] } : { items: [newest], next: "p2" };
+    mount("/agent-conversations?view=runs&q=crash");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("Crash notes"));
+    runsResponse = (query) => query.get("before") ? { items: [older, renamed] } : { items: [newest], next: "p2" };
+    changed("n");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(text(table())).toContain("Renamed thread run"));
+  });
+
+  it("keeps runs of the same millisecond when a live run ends and moves the page limits", async () => {
+    // The gateway orders equal start times by ID, highest first.
+    const at = (id: string, task: string, status: AgentRun["status"] = "done") =>
+      run({ id, agentId: "pom", name: "Pom", task, status, startedAt: NOW - 10 * minute });
+    const [c, b, a] = [at("c", "Third task"), at("b", "Second task"), at("a", "First task")];
+    runsResponse = (query) => query.get("before") ? { items: [a] } : { items: [at("d", "Live task", "working"), c, b], next: "p2" };
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("First task"));
+    const pages: Record<string, object> = { q2: { items: [b], next: "q3" }, q3: { items: [a] } };
+    runsResponse = (query) => pages[query.get("before") ?? ""] ?? { items: [at("d", "Live task"), c], next: "q2" };
+    changed("d");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(rows().map(text).join()).toMatch(/Live task.*Third task.*Second task.*First task/));
+  });
+
+  it("reads older run pages again when an event names a run that is not loaded", async () => {
+    const newest = run({ id: "n1", agentId: "pom", name: "Pom", task: "Newest task", status: "done" });
+    const older = run({ id: "o1", agentId: "pom", name: "Pom", task: "Older task", status: "done", startedAt: NOW - 90 * minute });
+    runsResponse = (query) => query.get("before") ? { items: [older] } : { items: [newest], next: "p2" };
+    mount("/agent-conversations?view=runs&agent=pom");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("Older task"));
+    runsResponse = (query) => query.get("before") ? { items: [] } : { items: [newest], next: "p2" };
+    changed("last-run-of-another-agent");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(text(table())).not.toContain("Older task"));
+  });
+
+  it("reads new pages until they reach the loaded ones after many runs ended", async () => {
+    listResponse = () => ({ running: [], items: [brief()], next: "old" });
+    mount();
+    await waitFor(() => title("Morning brief"));
+    const newer = (id: string, name: string, minutes: number) => ({ ...review(), id, title: name, endedAt: NOW - minutes * minute });
+    listResponse = (query) => query.get("before") === "n2"
+      ? { running: [], items: [newer("n2", "Second new one", 2), brief()], next: "n3" }
+      : { running: [], items: [newer("n1", "First new one", 1)], next: "n2" };
+    changed();
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => title("Second new one"));
+    title("First new one");
+    title("Morning brief");
+  });
+
+  it("disables Load more until the loaded pages answer the filter", async () => {
+    listResponse = () => ({ running: [], items: [review()], next: "p2" });
+    mount();
+    await waitFor(() => title("Load more"));
+    const answer = fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("q=crash") ? new Promise<Response>(() => {}) : answer(input, init)));
+    type("crash");
+    await vi.advanceTimersByTimeAsync(300);
+    expect((title("Load more") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("returns the focus to the title when the last live run ends", async () => {
+    mount();
+    await loaded();
+    treeRow(/Fix ALG-898/).focus();
+    const ended = { ...rooms(), endedAt: NOW, runs: rooms().runs.map((item) => ({ ...item, status: "done" as const, endedAt: NOW })) };
+    listResponse = () => ({ running: [], items: [ended, review()] });
+    changed();
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(document.activeElement).toBe(title("Get Rooms ready to launch")));
+  });
+
+  it("drops a search that still waits when Back changes the address", async () => {
+    mount();
+    await loaded();
+    fireEvent.click(getByRole(container, "radio", { name: "All runs" }));
+    await waitFor(() => table());
+    type("crash");
+    history.back();
+    await waitFor(() => expect(location.search).toBe(""));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(location.search).toBe("");
+    expect(search().value).toBe("");
+  });
+
+  it("reports a failed Load more", async () => {
+    listResponse = (query) => query.get("before") ? 500 : { running: [], items: [review()], next: "p2" };
+    mount();
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => getByText(container, "Couldn’t load more. Try again."));
+    title("Weekly portfolio review");
+  });
+
+  it("reads every 5 seconds while something is live", async () => {
+    mount();
+    await loaded();
+    const before = requests.length;
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(requests.length).toBe(before + 1);
+  });
+});

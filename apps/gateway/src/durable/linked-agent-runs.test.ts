@@ -507,3 +507,48 @@ it("lets 20 requests wait for one link, and gives one more an error", async () =
   expect(await gateway.request(gateway.back())).toEqual({ denied: "busy" });
   expect(gateway.cards()).toHaveLength(20);
 });
+
+const pageQuery = { limit: 30 };
+
+it("lists a conversation with linked runs, and finds them by their names", async () => {
+  const { service, runId } = await handedOff((frame) => frame.op === "ask_start" ? { ok: true } : undefined);
+  const below = child(runId, { callerName: "Iris", startedAt: Date.now() + 1000 });
+  service.applyRemote(runId, [remoteTop(runId), below]);
+
+  const page = await service.conversationPage("local", { ...pageQuery, agent: "scout@ridge", q: "iris" });
+  expect(page.running).toHaveLength(1);
+  expect(page.running[0]!.runs.map((run) => [run.id, run.parentRunId])).toEqual([[runId, null], [below.id, runId]]);
+  expect(page.running[0]!.conversation.title).toBe("Count.");
+  expect(page.counts).toEqual({ conversations: 1, agents: 2 });
+  expect(page.agents.map((agent) => agent.agentId)).toEqual(["iris@ridge", "pilot", "scout@ridge"]);
+  expect((await service.runPage("local", { ...pageQuery, q: "scout" })).items.map((item) => item.run.id)).toEqual([below.id]);
+});
+
+it("lists a conversation that a linked gateway started, titled by the message of its first run", async () => {
+  const { service, request } = await accepting();
+  await request(incoming("Count the plums. Then report."));
+
+  const page = await service.conversationPage("alice", { ...pageQuery, q: "plums" });
+  expect(page.running).toHaveLength(1);
+  expect(page.running[0]!.conversation).toMatchObject({ title: "Count the plums.", originGateway: "ridge", request: "" });
+  expect(page.agents.map((agent) => agent.agentId)).toContain("pilot@ridge");
+  expect((await service.conversationPage("local", pageQuery)).running).toEqual([]);
+});
+
+it("leaves a request that waits for the user's OK out of the lists, the counts, the agent filter and the search", async () => {
+  const gateway = await linkedService({ key: "alice", userId: "alice", answer: (frame) =>
+    frame.op === "ask_list" ? [{ id: "iris", name: "Iris" }] : frame.op === "ask_start" ? { pending: true } : {} });
+  const { runId } = await gateway.ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }, "alice") as { runId: string };
+
+  for (const query of [pageQuery, { ...pageQuery, q: "count" }, { ...pageQuery, agent: "iris@ridge" }]) {
+    expect(await gateway.service.conversationPage("alice", query)).toMatchObject({
+      counts: { conversations: 0, agents: 0 }, agents: [], running: [], items: [],
+    });
+    expect((await gateway.service.runPage("alice", query)).items).toEqual([]);
+  }
+
+  // After the OK it is a run.
+  gateway.service.approveRequest(runId);
+  expect((await gateway.service.conversationPage("alice", pageQuery)).running.map((entry) => entry.runs.map((run) => run.id))).toEqual([[runId]]);
+  expect((await gateway.service.runPage("alice", pageQuery)).items.map((item) => item.run.id)).toEqual([runId]);
+});

@@ -2,7 +2,10 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-d
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
-function daysAgo(timestamp: number) {
+export const agentRunClock = (timestamp: number) => clock.format(timestamp);
+
+/** Whole calendar days before today, in the time zone of the browser. */
+export function daysAgo(timestamp: number) {
   const day = (value: number) => new Date(value).setHours(0, 0, 0, 0);
   return Math.round((day(Date.now()) - day(timestamp)) / 86_400_000);
 }

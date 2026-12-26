@@ -39,7 +39,7 @@ function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = decodeURIComponent(String(input).split("?")[0]!);
     const chat = `/api/agents/${chatAgent}`;
-    if (path === chat) return Response.json({ id: chatAgent, name: "Pom", durable: true, model: { provider: "openai", model: "gpt" } });
+    if (path === chat) return Response.json({ id: chatAgent, name: "Pom", gateway: chatAgent.split("@")[1], durable: true, model: { provider: "openai", model: "gpt" } });
     if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs }) : Response.json({}, { status: listStatus });
     if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon.", ...(askableLimit && { hopLimit: askableLimit }) });
     const stop = path!.match(/agent-runs\/([^/]+)\/stop$/);
@@ -615,5 +615,35 @@ describe("Agent Conversations hop limit", () => {
     await openList();
     const view = await openRow("n2", "Pom");
     await waitFor(() => getByText(view(), text));
+  });
+});
+
+describe("Agent Conversations panel link and titles", () => {
+  it("links to all runs of the agent, also without runs this week", async () => {
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), /No agent conversations this week/));
+    expect(getByRole(panel(), "link", { name: "All of Pom's runs" }).getAttribute("href")).toBe("/agent-conversations?view=runs&agent=pom");
+  });
+
+  it("has no link in the chat of a linked agent", async () => {
+    chatAgent = "pom@Mac-Studio";
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), /No agent conversations this week/));
+    expect(queryByRole(panel(), "link", { name: /All of/ })).toBeNull();
+  });
+
+  it("shows the conversation title in a row, and the first line of the request without one", async () => {
+    runs = [
+      run({ id: "a", origin: { kind: "chat", agentId: "iris", conversation: "main", request: "Roadmap check\nmore", title: "Plan the roadmap" } }),
+      run({ id: "b", startedAt: Date.now() - 600_000 }),
+    ];
+    mount();
+    await openList();
+    await waitFor(() => expect(row("a")).toBeTruthy());
+    expect(row("a").textContent).toContain("· Plan the roadmap");
+    expect(row("b").textContent).toContain("· Roadmap check");
+    expect(row("b").textContent).not.toContain("more");
   });
 });

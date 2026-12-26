@@ -1,18 +1,8 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import type { AgentRun, AgentRunDetail, AskableAgentsResponse, WsAgentRunChangedEvent } from "@mage/shared/types";
+import type { AgentRun, AskableAgentsResponse, WsAgentRunChangedEvent } from "@mage/shared/types";
 import { fetchAgentRunList, fetchAskableAgents } from "../../api/agent-runs";
 import { agentRunIsLive } from "./agent-run-status";
-import type { TraceDisclosures } from "./TraceView";
-
-/** One run on the stack, with what Back must restore. */
-export type OpenAgentRun = {
-  run: Pick<AgentRun, "id" | "agentId" | "name" | "avatar" | "gateway" | "callerAgentId">;
-  disclosures: TraceDisclosures;
-  scrollTop: number;
-  detail?: AgentRunDetail;
-  /** The run whose row gets the focus when this run shows again. */
-  returnTo?: string;
-};
+import { createAgentRunStack } from "./agent-run-stack";
 
 function startOfDay(daysAgo: number) {
   const date = new Date();
@@ -27,9 +17,9 @@ export function createAgentConversations(agentId: string) {
   const [failed, setFailed] = createSignal(false);
   const [absent, setAbsent] = createSignal(false);
   const [askable, setAskable] = createSignal<AskableAgentsResponse>();
-  const [stack, setStack] = createSignal<OpenAgentRun[]>([]);
   const [revision, setRevision] = createSignal(0);
   const list = { scrollTop: 0, instructionsOpen: false, returnTo: undefined as string | undefined };
+  const stack = createAgentRunStack(list);
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
   const signal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(4500)]);
@@ -67,8 +57,6 @@ export function createAgentConversations(agentId: string) {
   });
   void refresh();
 
-  const entry = (run: OpenAgentRun["run"]): OpenAgentRun => ({ run, disclosures: new Map(), scrollTop: 0 });
-
   return {
     agentId, listed, list, failed, absent, askable, refresh, readAskable, revision,
     loaded: () => runs() !== undefined,
@@ -77,26 +65,11 @@ export function createAgentConversations(agentId: string) {
     changed(event: WsAgentRunChangedEvent) {
       const involved = !event.agentId || event.agentId === agentId;
       // A nested run can be open although the chat agent has no part in it.
-      if (!involved && event.runId !== stack().at(-1)?.run.id) return;
+      if (!involved && event.runId !== stack.top()?.run.id) return;
       setRevision((value) => value + 1);
       if (involved) void refresh();
     },
-    top: () => stack().at(-1),
-    parent: () => stack().at(-2),
-    /** Replaces the stack: one run, or the list. */
-    show(run?: OpenAgentRun["run"]) {
-      if (run) list.returnTo = run.id;
-      else if (!stack().length) return;
-      setStack(run ? [entry(run)] : []);
-    },
-    /** Puts a run on top of the list or of the open run. */
-    push(run: OpenAgentRun["run"]) {
-      const current = stack().at(-1);
-      if (current) current.returnTo = run.id;
-      else list.returnTo = run.id;
-      setStack([...stack(), entry(run)]);
-    },
-    back() { setStack(stack().slice(0, -1)); },
+    ...stack,
   };
 }
 

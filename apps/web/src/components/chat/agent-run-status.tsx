@@ -12,14 +12,16 @@ export const agentRunStates = {
   stopped: { label: "Stopped", icon: "circle-stop" },
 } as const;
 
-export const agentRunIsLive = (run: AgentRun) => run.status === "working" || run.status === "waiting";
+export const agentRunIsLive = (run: Pick<AgentRun, "status">) => run.status === "working" || run.status === "waiting";
+
+type StatusRun = Pick<AgentRun, "status" | "startedAt" | "endedAt" | "waitingFor" | "needsOk">;
 
 /** This run, or a run below it, waits for the answer of the user. */
-export const agentRunNeedsOk = (run: AgentRun) => !!run.needsOk && agentRunIsLive(run);
+export const agentRunNeedsOk = (run: StatusRun) => !!run.needsOk && agentRunIsLive(run);
 /** A run that needs the OK of the user shows as waiting. */
-export const agentRunShownStatus = (run: AgentRun) => agentRunNeedsOk(run) ? "waiting" : run.status;
+export const agentRunShownStatus = (run: StatusRun) => agentRunNeedsOk(run) ? "waiting" : run.status;
 
-export function agentRunStatusText(run: AgentRun, now: number): string {
+export function agentRunStatusText(run: StatusRun, now: number): string {
   if (agentRunNeedsOk(run)) return "Needs your OK";
   if (run.status === "working") return formatElapsedTimer(now - run.startedAt);
   if (run.status === "waiting") {
@@ -31,7 +33,7 @@ export function agentRunStatusText(run: AgentRun, now: number): string {
 }
 
 /** Glyph and text of a run, as the list and the run header show it. */
-export function AgentRunStatus(props: { run: AgentRun; now: number; named?: boolean }) {
+export function AgentRunStatus(props: { run: StatusRun; now: number; named?: boolean }) {
   const shown = () => agentRunShownStatus(props.run);
   return <span class="agent-run-status" data-status={shown()} data-needs-ok={agentRunNeedsOk(props.run) ? "" : undefined}>
     <span class="agent-run-glyph" role="img" aria-label={agentRunStates[shown()].label}>

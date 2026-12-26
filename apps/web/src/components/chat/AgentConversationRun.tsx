@@ -1,14 +1,15 @@
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import type { AgentRunDetail as Detail } from "@mage/shared/types";
 import { fetchAgentRun, stopAgentRun } from "../../api/agent-runs";
 import { Icon } from "../ui/Icon";
-import type { AgentConversations, OpenAgentRun } from "./agent-conversations";
+import type { AgentRunStack, OpenAgentRun } from "./agent-run-stack";
 import { agentRunIsLive } from "./agent-run-status";
 import { AgentRunDetail } from "./AgentRunDetail";
 
 /** Reads the run on top of the stack and keeps it current while it is live. */
 export function AgentConversationRun(props: {
-  state: AgentConversations;
+  /** The stack that holds the run, and the list below it. */
+  state: AgentRunStack & { revision: Accessor<number>; refresh: () => Promise<void> };
   entry: OpenAgentRun;
   mode: "simple" | "full";
   canStop: boolean;

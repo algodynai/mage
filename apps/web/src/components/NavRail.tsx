@@ -21,9 +21,10 @@ import { SidebarAccountMenu } from "./SidebarAccountMenu";
 import { sectionSidebars } from "./SectionSidebars";
 import "./NavRail.css";
 
-const destinations: { label: string; icon: IconName; section: SectionId; enabled?: () => boolean }[] = [
+const destinations: { label: string; icon: IconName; section: SectionId; enabled?: () => boolean; naturalOnly?: true }[] = [
   { label: "Orchestrator", icon: "workflow", section: "orchestrator", enabled: () => isExtensionEnabled("orchestrator") },
   { label: "Agents", icon: "contact", section: "agents" },
+  { label: "Agent Conversations", icon: "bot-message-square", section: "agent-conversations", naturalOnly: true },
   { label: "Skills", icon: "book-open", section: "skills" },
   { label: "Dashboards", icon: "chart-line", section: "dashboards" },
   { label: "Artifacts", icon: "shapes", section: "artifacts" },
@@ -61,7 +62,7 @@ export function NavRail(props: {
     const agents = item.section === "agents";
     const current = () => section() === item.section;
     return (
-      <Show when={item.enabled?.() ?? true}>
+      <Show when={(!item.naturalOnly || durable()) && (item.enabled?.() ?? true)}>
         <Tooltip label={item.label} placement="right" disabled={() => props.peekedSection === item.section}>
           <a link href={withBase(destinationHref(item.section))} class="nav-rail-button"
             aria-current={current() ? "page" : undefined}

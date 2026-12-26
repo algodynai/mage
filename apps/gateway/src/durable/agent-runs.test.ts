@@ -10,8 +10,11 @@ vi.mock("../config/index.js", () => ({
   loadConfig: () => ({ agents }),
   getAgent: (id: string) => agents.find((agent) => agent.id === id),
 }));
-const access = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
-vi.mock("../durable-mode/resolve.js", () => ({ durableModeFor: async () => { await access.gate; return true; } }));
+const access = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined, removed: new Set<string>() }));
+vi.mock("../durable-mode/resolve.js", () => ({ durableModeFor: async (_user: string | undefined, agent: { id: string }) => {
+  await access.gate;
+  return !access.removed.has(agent.id);
+} }));
 vi.mock("../extensions/runtime.js", () => ({ requireActorExecution: async () => {} }));
 vi.mock("../agent-management/cli-runtimes.js", () => ({ isCliRuntimeAgent: () => false, assertCliRuntimeRun: async () => {} }));
 
@@ -60,6 +63,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  access.removed.clear();
   service.close();
   await fs.rm(home, { recursive: true, force: true });
 });
@@ -464,4 +468,17 @@ describe("handoff reports", () => {
     expect(delivered).toEqual([]);
     expect((await ask({ action: "list" }) as unknown as { items: unknown[] }).items).toHaveLength(1);
   });
+});
+
+it("moves a run under its nearest visible parent, and drops waits on hidden runs", async () => {
+  const asPom = { callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: "", turnKey: "turn-pom" } } as const;
+  hosts.pom!.onMessage = (message) => {
+    void ask({ action: "start", agent: "zed", message: "Which seed?" }, { ...asPom, caller: { ...asPom.caller, sessionKey: message.sessionKey } });
+  };
+  await start("pom", { waitLimitMs: 1 });
+  await vi.waitFor(() => expect(hosts.zed!.messages).toHaveLength(1));
+  access.removed.add("pom");
+
+  const [entry] = (await service.conversationPage("local", { limit: 30 })).running;
+  expect(entry!.runs.map((run) => [run.task, run.parentRunId])).toEqual([["Which seed?", null]]);
 });

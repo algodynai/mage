@@ -8,6 +8,8 @@
 .room-agent-runs .agent-conversations-who { height: 18px; }
 .room-agent-runs .agent-conversations-task { margin-top: 3px; }
 .room-agent-runs .agent-conversations-state { gap: 4px; }
+.room-agent-runs .agent-run-status { gap: 6px; }
+.room-agent-runs .agent-run-glyph { width: 15px; }
 .room-agent-runs .agent-conversations-who em { margin-left: 2px; font-size: 12.5px; }
 .agent-conversations-note { margin: 0 0 12px; color: var(--ink-muted); font: 400 13px/19px var(--font); }
 .agent-conversations li + li > .agent-conversations-row { border-top: 1px solid var(--line); }
@@ -16,9 +18,12 @@
   border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
 .agent-conversations-row:hover { background: var(--hover); }
+.room-agent-runs li + li > .agent-conversations-row { border-top: 0; box-shadow: 0 -1px 0 var(--line); }
+.room-agent-runs .agent-conversations-row { border-radius: var(--r-md); }
+.room-agent-runs li > .agent-conversations-row:hover, .room-agent-runs li:hover + li > .agent-conversations-row { box-shadow: none; }
 .agent-conversations-row:focus-visible, .agent-run-head button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .agent-conversations-avatar, .agent-run-avatar, .agent-conversations-small, .agent-run-path-avatar {
-  display: grid; flex: none; place-items: center; width: 28px; height: 28px; overflow: hidden; border-radius: var(--r-full);
+  display: grid; flex: none; place-items: center; width: 28px; height: 28px; overflow: hidden; border-radius: var(--r-full); background: var(--sunken);
 }
 .agent-run-avatar { width: 24px; height: 24px; }
 .agent-conversations-small { width: 22px; height: 22px; }

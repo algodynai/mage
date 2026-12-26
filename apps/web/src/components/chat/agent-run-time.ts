@@ -20,3 +20,10 @@ export function agentRunDay(timestamp: number): string {
 export function agentRunMoment(timestamp: number): string {
   return daysAgo(timestamp) <= 0 ? clock.format(timestamp) : `${agentRunDay(timestamp)}, ${clock.format(timestamp)}`;
 }
+
+/** When a gateway went offline: "at 10:19", "yesterday at 16:40" or "on Dec 24 at 16:40". */
+export function agentRunSince(timestamp: number): string {
+  const days = daysAgo(timestamp);
+  const day = days <= 0 ? "" : days === 1 ? "yesterday " : `on ${shortDate.format(timestamp)} `;
+  return `${day}at ${clock.format(timestamp)}`;
+}

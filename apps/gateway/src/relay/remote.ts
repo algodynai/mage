@@ -199,6 +199,10 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   }
   if (typeof record.agentId === "string") {
     record.agentId = addGatewaySuffix(record.agentId, gatewayName);
+    // An agent run: it runs on the linked gateway. The agent of a room run can be on another computer.
+    if (typeof record.conversationId === "string" && (record.origin as { kind?: unknown } | undefined)?.kind !== "room") {
+      record.gateway ??= gatewayName;
+    }
   }
   if (typeof record.roomId === "string") record.roomId = addGatewaySuffix(record.roomId, gatewayName);
   const ownCaller = localAgentNamed(record.callerAgentId);

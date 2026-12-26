@@ -771,7 +771,15 @@ ended without one, is not a run: no list or detail shows it.
 A run on a [linked gateway](relay-configuration.md#agent-runs-on-linked-gateways)
 has `gateway` (the link name), and its `agentId` is `<id>@<gateway>`. A live run
 also has `offlineSince` while that gateway is not connected. Its detail has the
-`reply` and empty `steps`. `working` leaves out agents of an offline gateway.
+`reply` and the last steps that this gateway read over the link. `working` leaves out agents of an offline gateway.
+
+An agent run can also have these fields:
+
+- `offline`: the periods without a connection to its gateway that overlap the run, as `{ startedAt, endedAt? }`. Periods shorter than 5 seconds are not kept.
+- `stepsMissing` (detail): this gateway has no steps of the run.
+- `fullView: false` (detail): the gateway that runs the run does not allow tool details for this account.
+
+A detail request for a run on a linked gateway waits at most 2 seconds for new steps. Then it answers with the kept steps.
 
 `AgentRunDetail` adds `reply` (optional), `steps` (`items` and `live`),
 `hopLimit` (the limit that applies, never lower than the `hop` of the run), `user` (`{ name }`, absent when unknown), `path`

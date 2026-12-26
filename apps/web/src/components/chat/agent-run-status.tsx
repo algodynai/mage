@@ -14,7 +14,11 @@ export const agentRunStates = {
 
 export const agentRunIsLive = (run: Pick<AgentRun, "status">) => run.status === "working" || run.status === "waiting";
 
-type StatusRun = Pick<AgentRun, "status" | "startedAt" | "endedAt" | "waitingFor" | "needsOk">;
+type StatusRun = Pick<AgentRun, "status" | "startedAt" | "endedAt" | "waitingFor" | "needsOk" | "gateway" | "offlineSince">;
+
+/** The gateway of a live run is not connected. This state comes before each other live state. */
+export const agentRunOffline = (run: Pick<AgentRun, "status" | "offlineSince" | "gateway">) =>
+  run.gateway !== undefined && run.offlineSince !== undefined && agentRunIsLive(run);
 
 /** This run, or a run below it, waits for the answer of the user. */
 export const agentRunNeedsOk = (run: StatusRun) => !!run.needsOk && agentRunIsLive(run);
@@ -35,14 +39,16 @@ export function agentRunStatusText(run: StatusRun, now: number): string {
 /** Glyph and text of a run, as the list and the run header show it. */
 export function AgentRunStatus(props: { run: StatusRun; now: number; named?: boolean }) {
   const shown = () => agentRunShownStatus(props.run);
-  return <span class="agent-run-status" data-status={shown()} data-needs-ok={agentRunNeedsOk(props.run) ? "" : undefined}>
-    <span class="agent-run-glyph" role="img" aria-label={agentRunStates[shown()].label}>
+  const offline = () => agentRunOffline(props.run);
+  return <span class="agent-run-status" data-status={offline() ? "offline" : shown()} data-needs-ok={!offline() && agentRunNeedsOk(props.run) ? "" : undefined}>
+    <span class="agent-run-glyph" role="img" aria-label={offline() ? "Offline" : agentRunStates[shown()].label}>
       <Switch>
+        <Match when={offline()}><Icon name="wifi-off" size={14} aria-hidden="true" /></Match>
         <Match when={shown() === "working"}><ThreadWorking decorative /></Match>
         <Match when={agentRunStates[shown()].icon}>{(icon) => <Icon name={icon()} size={14} aria-hidden="true" />}</Match>
       </Switch>
     </span>
-    <span>{props.named && shown() === "working" ? "Working · " : ""}{agentRunStatusText(props.run, props.now)}</span>
+    <span>{offline() ? `${props.run.gateway} is offline` : <>{props.named && shown() === "working" ? "Working · " : ""}{agentRunStatusText(props.run, props.now)}</>}</span>
   </span>;
 }
 

@@ -1,7 +1,7 @@
 import { createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js";
 import type { AgentRunDetail as Detail } from "@mage/shared/types";
 import { rawAgentId } from "../../api/gateway";
-import { fetchAgentRun, stopAgentRun } from "../../api/agent-runs";
+import { fetchAgentConversationRun, fetchAgentRun, stopAgentConversationRun, stopAgentRun } from "../../api/agent-runs";
 import { fetchRoomAgentRun, stopRoomAgentRun } from "../../api/rooms";
 import { Icon } from "../ui/Icon";
 import type { AgentRunStack, OpenAgentRun } from "./agent-run-stack";
@@ -28,10 +28,12 @@ export function AgentConversationRun(props: {
   card?: JSX.Element;
   /** Offers "Open conversation". */
   linkConversation?: boolean;
+  /** The chat of an agent of a linked gateway. That gateway has the runs, so the agent routes reach them. */
+  linkedChat?: boolean;
 }) {
   const entry = props.entry;
-  // The local caller holds the copy of a run on a linked gateway. The relay would send its asked agent to that gateway.
-  const routeAgent = entry.run.gateway && !entry.run.callerAgentId.includes("@") ? entry.run.callerAgentId : entry.run.agentId;
+  // In the chat of a local agent, this gateway holds the copy of a run on a linked gateway under its conversation.
+  const conversation = entry.run.gateway && !props.linkedChat ? entry.run.conversationId : undefined;
   const origin = entry.run.origin;
   // A room run is read through the room routes: access to the room decides, not access to the agent.
   // The room is on the gateway that listed the run. `run.gateway` names the computer of the asked agent.
@@ -53,7 +55,8 @@ export function AgentConversationRun(props: {
     try {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
       next = await (props.read ? props.read(signal)
-        : room ? fetchRoomAgentRun(room, entry.run.id, signal) : fetchAgentRun(routeAgent, entry.run.id, signal));
+        : room ? fetchRoomAgentRun(room, entry.run.id, signal) : conversation
+          ? fetchAgentConversationRun(conversation, entry.run.id, signal) : fetchAgentRun(entry.run.agentId, entry.run.id, signal));
     } catch {
       next = undefined;
     }
@@ -99,7 +102,8 @@ export function AgentConversationRun(props: {
     onOpenRun={(run) => props.state.push({ ...run, room })}
     // An older linked gateway sends no hop limit and has no stop route.
     onStop={props.canStop && (room ? detail()?.canStop : detail()?.hopLimit !== undefined) ? async () => {
-      await (props.stop ? props.stop() : room ? stopRoomAgentRun(room, entry.run.id) : stopAgentRun(routeAgent, entry.run.id));
+      await (props.stop ? props.stop() : room ? stopRoomAgentRun(room, entry.run.id) : conversation
+        ? stopAgentConversationRun(conversation, entry.run.id) : stopAgentRun(entry.run.agentId, entry.run.id));
       await read();
       void props.state.refresh();
     } : undefined}

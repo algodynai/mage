@@ -87,7 +87,8 @@ it("waits for a linked agent, resumes it, and leaves the Main of that agent empt
   const main = await (await hub.request("alice", "/api/agents/iris/feed")).json() as FeedWindow;
   expect(main.items).toEqual([]);
   const detail = await (await desktop.request(`/api/agents/pilot/agent-runs/${first!.id}`)).json();
-  expect(detail).toMatchObject({ reply: "Twelve pear crates.", steps: { items: [], live: null } });
+  expect(detail).toMatchObject({ reply: "Twelve pear crates.", steps: { live: null } });
+  expect(detail).not.toHaveProperty("stepsMissing");
 
   // The pilot of the linked gateway has the same ID as the caller. The runs are not its runs.
   hub.script({ tool: "ask_agent", args: { action: "list" } },

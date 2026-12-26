@@ -2241,7 +2241,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <Show when={log()} keyed fallback={<Show when={!homePanel()}>
             <Show when={conversations()?.top()} keyed fallback={<PanelSurface host={panels} phone={isPhone()} />}>
               {(entry) => <AgentConversationRun state={conversations()!} entry={entry} mode={viewMode()}
-                linkConversation={!agent.loading && !chatGateway()}
+                linkConversation={!agent.loading && !chatGateway()} linkedChat={!!chatGateway()}
                 canStop={!impersonationStatus()?.active} onClose={panels.closeFromSurface} />}
             </Show>
           </Show>}>

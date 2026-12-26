@@ -242,6 +242,17 @@ The switch **Outline / Timeline** at the right end of the summary line changes t
 
 In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
 
+#### Runs on a linked gateway
+
+A run of an agent on a linked gateway shows its steps and files in the run detail, as a local run does.
+
+- The Outline row and the run header show `@<gateway>` after the agent name.
+- In the chat of a local agent, the panel reads and stops such a run through its conversation. In the chat of a linked agent, it uses the agent routes.
+- This gateway keeps the last known steps. If it has no steps, the detail shows the known "Asking" rows and says that the steps are not available.
+- The detail shows the Full view only when the linked gateway also allows it.
+- While the gateway of a live run is offline, the run status shows a wifi-off icon and `<gateway> is offline`. This status comes before **Needs your OK** and the elapsed time.
+- While the gateway is offline, a note in the run detail gives the time it went offline. It also says what occurs next. **Stop** stays available.
+
 ### Rooms
 
 The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top.

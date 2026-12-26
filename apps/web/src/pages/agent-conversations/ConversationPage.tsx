@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import type { AgentConversationDetail, AgentConversationRow } from "@mage/shared/types";
 import { fetchAgentConversationFirst, fetchAgentConversationRun, fetchAgentRun, stopAgentConversation, stopAgentConversationRun } from "../../api/agent-runs";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
+import { RemoteAgentMark } from "../../components/RemoteAgentMark";
 import { impersonationStatus } from "../../components/ImpersonationBanner";
 import { PageToolbar } from "../../components/PageToolbar";
 import { AgentConversationRun } from "../../components/chat/AgentConversationRun";
@@ -203,7 +204,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     let found = entries.get(id);
     if (!found) {
       const run = rows().get(id);
-      found = { disclosures: new Map(), scrollTop: 0, run: run ?? { id, agentId: data().origin.agentId, name: "", callerAgentId: data().origin.agentId } };
+      found = { disclosures: new Map(), scrollTop: 0, run: run ?? { id, agentId: data().origin.agentId, name: "", conversationId: data().id } };
       entries.set(id, found);
     }
     return found;
@@ -290,6 +291,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
       </span>
       <span class="conversation-who">
         <b>{row().name}</b>
+        <RemoteAgentMark gateway={row().gateway} />
         <Show when={row().role}><em>{row().role}</em></Show>
         <Show when={!first() && row().hop >= data().hopLimit}><i class="conversation-last-hop">Last hop</i></Show>
       </span>

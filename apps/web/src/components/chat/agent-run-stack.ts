@@ -5,7 +5,7 @@ import type { TraceDisclosures } from "./TraceView";
 
 /** One run on the stack, with what Back must restore. */
 export type OpenAgentRun = {
-  run: Pick<AgentRun, "id" | "agentId" | "name" | "avatar" | "gateway" | "callerAgentId"> & {
+  run: Pick<AgentRun, "id" | "agentId" | "name" | "avatar" | "gateway" | "conversationId"> & {
     origin?: AgentRun["origin"];
     /** Set when the run opens from a room pill, which has no origin. */
     room?: RoomRef;

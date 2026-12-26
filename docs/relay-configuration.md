@@ -175,6 +175,10 @@ The ID is `<id>@<gateway name>`. A local agent with exactly that ID wins.
 - A call to an offline gateway fails at once. A live run continues there, and the report arrives after the link returns.
 - After 1 hour offline, the run fails. `MAGE_LINKED_RUN_OFFLINE_MS` changes this limit. A later reply is stored and wakes no agent.
 - A stop that you make while the gateway is offline goes out after the link returns.
+- The computer that opened the link reads and keeps the steps of a run on the linked gateway. The `ask_steps` request reads them.
+- The kept steps stay readable while the link is down, and after you remove the link.
+- The linked gateway does not have the steps of a run that runs on your computer. The detail of that run has `stepsMissing`.
+- An older gateway cannot answer `ask_steps`. The detail then has `stepsMissing`.
 - This gateway reads each unfinished run after a change, after each connection, and every 30 s (`MAGE_LINKED_RUN_POLL_MS`).
 - A gateway that does not announce support lists no agents. Rooms, device tools and files work as before.
 - A linked gateway in single-user mode lists no agents.

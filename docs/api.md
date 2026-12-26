@@ -779,6 +779,11 @@ With `conversation`, the list also returns `working`: `{ agentId, name, avatar? 
 It names each agent with a `working` run at any depth below the handed-off runs
 of that chat, once, oldest run first.
 
+`AgentRunDetail` also has optional `files` (of the request) and `replyFiles`:
+`{ fileId?, name, size, mimeType }[]`. `fileId` is a media ID of the gateway
+that answers, for `GET /api/media/download/:id`. It is absent for a file that
+could not be copied. A live or stopped run has no `replyFiles`.
+
 The feed shows one `agent-reports` event for each report delivery, with
 `reports` (`run`, `agentId`, `name`, `status`, `text`, `error?`, `stoppedBy?`,
 `endedAt`) and an optional `request` (`id`, `text`, `later`).
@@ -862,8 +867,8 @@ this computer has its local `id` and `avatar`, and no `gateway`. In
 
 A request of a linked agent reaches the page as a `device_approval_request` with
 `tool: "ask_agent"`, `toolCallId` (the run ID), empty `cwd` and `arguments`, and
-`ask`: `{ asking: { id, name }, asked: { id, name }, message, runId, viaRunId?,
-requestedAt, endsAt, connected }`. The same `approvalId` sent again updates the
+`ask`: `{ asking: { id, name }, asked: { id, name }, message, files?, runId,
+viaRunId?, requestedAt, endsAt, connected }`. `files` is `{ name, size }[]`. The same `approvalId` sent again updates the
 card. The page answers with `device_approval_answer`.
 
 `GET|PUT /api/relay/device-settings?agentId=<id@gateway>&chat=<chat>` also has

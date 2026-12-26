@@ -1,4 +1,4 @@
-import { attachmentFrames, LinkedRoomFiles } from "./linked-room-files.js";
+import { attachmentFrames, LinkedFiles, sendRoomFile } from "./linked-room-files.js";
 import { omitRemoteRoomFilePaths, type RoomAttachment } from "./file-tools.js";
 import { roomMentionId, type DurableStopResult, type FeedDetail, type RoomRunTrace } from "@mage/shared";
 import { z } from "zod";
@@ -95,14 +95,18 @@ type Controls = {
 const notAuthorized = () => new Error("Linked room membership is unavailable");
 
 /** Projects authoritative rooms onto the Durable gateways that run their borrowed agents. */
+const fileKey = ({ roomId, agent, generation }: { roomId: string; agent: string; generation: number }) =>
+  JSON.stringify(["room", roomId, agent, generation]);
+
 export class LinkedRooms {
-  private readonly files = new LinkedRoomFiles();
+  private readonly files: LinkedFiles;
   private readonly replicaAgents = new Map<string, Map<string, string>>();
   private replicaWork: Promise<unknown> = Promise.resolve();
   private readonly unsubscribes: (() => void)[];
 
   constructor(private readonly store: RoomStore, private readonly hub: RoomPeerHub, private readonly controls: Controls) {
     this.store.linked = this;
+    this.files = LinkedFiles.of(hub);
     this.unsubscribes = [
       store.onEvent((event) => this.onEvent(event)),
       hub.onConnect((peer) => {
@@ -112,7 +116,6 @@ export class LinkedRooms {
       hub.onDisconnect((peer) => {
         for (const membership of this.membershipsFor(peer)) this.store.setReady(membership, false);
       }),
-      hub.onBinary((_peer, bytes, signal) => this.files.receiveBinary(bytes, signal)),
       hub.onFrame((peer, frame, signal) => this.onFrame(peer, frames.parse(frame), signal)),
     ];
   }
@@ -315,14 +318,11 @@ export class LinkedRooms {
           const current = this.store.membership(roomId, agentId);
           return !signal.aborted && current?.peer === peer.key && current.generation === generation;
         };
-        return this.files.begin(this.hub.fileLink(peer.key), frame, mayWrite, this.store.projectAccess(roomId, ownerUserId, agentId).attach);
+        return this.files.begin(this.hub.fileLink(peer.key), fileKey(frame), frame, mayWrite, this.store.projectAccess(roomId, ownerUserId, agentId).attach);
       }
       case "room_file_commit":
       case "room_file_abort":
-        return this.files.finish(frame, signal);
-      case "room_file_ack":
-        this.files.ack(frame, signal);
-        return;
+        return this.files.finish(fileKey(frame), frame.transferId, frame.op === "room_file_abort", signal);
       case "room_tool": {
         const membership = this.hostMembership(peer, frame);
         const { roomId, ownerUserId, agentId, generation } = membership;
@@ -556,7 +556,7 @@ export class LinkedRooms {
     const peer = this.store.room(roomId)?.hostPeer;
     const membership = this.store.localMembership(roomId, agent);
     if (!peer || !membership) throw notAuthorized();
-    return this.files.attach(this.hub, peer, { roomId, agent, generation: membership.generation }, source, name, mayWrite, signal);
+    return sendRoomFile(this.hub, peer, { roomId, agent, generation: membership.generation }, source, name, mayWrite, signal);
   }
 
   async project(roomId: string, agent: string) {

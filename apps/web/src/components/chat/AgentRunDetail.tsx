@@ -7,6 +7,7 @@ import { Icon } from "../ui/Icon";
 import { roomRunParts } from "../rooms/room-run-activity";
 import { agentRunIsLive, agentRunNeedsOk, AgentRunStatus, agentRunRow } from "./agent-run-status";
 import { agentRunMoment } from "./agent-run-time";
+import { AgentFiles } from "./AgentFiles";
 import { AssistantText } from "./ChatBlocks";
 import { TraceView, type TraceDisclosures } from "./TraceView";
 import "./AgentConversations.css";
@@ -125,6 +126,7 @@ export function AgentRunDetail(props: {
           <div class="agent-run-request">
             <span>Asked by {detail().callerName} · {agentRunMoment(detail().startedAt)}</span>
             <p>{detail().task}</p>
+            <AgentFiles files={detail().files} form="button" />
           </div>
           <Show when={detail().path}>{(path) =>
             <ol class="agent-run-path" aria-label="Path">
@@ -148,10 +150,13 @@ export function AgentRunDetail(props: {
           <Show when={detail().status === "done"}>
             <div class="agent-run-outcome"><h3>Reply</h3>
               <AssistantText class="agent-run-reply markdown-content" text={detail().reply ?? ""} options={{ copyCode: true }} />
+              <AgentFiles files={detail().replyFiles} form="button" />
             </div>
           </Show>
           <Show when={detail().status === "failed"}>
-            <div class="agent-run-outcome"><h3>Error</h3><p class="agent-run-error">{detail().error}</p></div>
+            <div class="agent-run-outcome"><h3>Error</h3><p class="agent-run-error">{detail().error}</p>
+              <AgentFiles files={detail().replyFiles} form="button" />
+            </div>
           </Show>
           <Show when={detail().status === "stopped"}>
             <div class="agent-run-outcome"><h3>Stopped</h3>

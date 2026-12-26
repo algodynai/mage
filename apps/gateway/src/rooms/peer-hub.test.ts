@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseDeviceLinkMessage } from "@mage/shared";
 import { clearConfigCacheForTests } from "../config/index.js";
 import { lendingHome } from "../test-utils/lending-home.js";
-import { LinkedRoomFiles } from "./linked-room-files.js";
+import { LinkedFiles, sendRoomFile } from "./linked-room-files.js";
 import { PeerOfflineError, RoomPeerHub, roomCapabilities } from "./peer-hub.js";
 
 it("rejects an unanswered room request when its connection drops", async () => {
@@ -177,7 +177,7 @@ it("routes binary and text through the bound connection in both directions", asy
 
 it("holds linked attachments at 2 MiB until the host acknowledges disk writes", async () => {
   const hub = new RoomPeerHub();
-  const files = new LinkedRoomFiles();
+  const files = LinkedFiles.of(hub);
   const id = "39b68d3a-12f3-4753-b3f6-a379e0a1a1ac";
   const binding = { roomId: "92fad89d-bdc8-4cf4-8e69-472ada67e671", agent: "pilot", generation: 1 };
   let received = 0;
@@ -197,7 +197,7 @@ it("holds linked attachments at 2 MiB until the host acknowledges disk writes", 
   async function* bytes() {
     for (let index = 0; index < 12; index++) yield Buffer.alloc(256 * 1024, 17);
   }
-  const done = files.attach(hub, "host", binding, { size: 3 * 1024 * 1024, bytes: bytes() }, "video.mp4", () => true);
+  const done = sendRoomFile(hub, "host", binding, { size: 3 * 1024 * 1024, bytes: bytes() }, "video.mp4", () => true);
   try {
     await vi.waitFor(() => expect(received).toBe(2097152));
     hold = false;
@@ -212,7 +212,7 @@ it("holds linked attachments at 2 MiB until the host acknowledges disk writes", 
   const send = vi.fn(() => true);
   const binary = vi.fn(async () => true);
   hub.connect({ key: "old", name: "old", userId: "local" }, send, binary);
-  await expect(files.attach(hub, "old", binding, { size: 0, bytes: bytes() }, "video.mp4", () => true))
+  await expect(sendRoomFile(hub, "old", binding, { size: 0, bytes: bytes() }, "video.mp4", () => true))
     .rejects.toThrow("The room's gateway must be updated to receive files from linked agents.");
   expect(binary).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
@@ -222,7 +222,6 @@ it("aborts an unacknowledged attachment while the peer remains available for tex
   vi.useFakeTimers();
   try {
     const hub = new RoomPeerHub();
-    const files = new LinkedRoomFiles();
     const binding = { roomId: "92fad89d-bdc8-4cf4-8e69-472ada67e671", agent: "pilot", generation: 1 };
     const seen: string[] = [];
     const remote = hub.connect({ key: "host", name: "host", userId: "local", files: true }, (text) => {
@@ -237,7 +236,7 @@ it("aborts an unacknowledged attachment while the peer remains available for tex
       return true;
     }, async () => true);
     async function* bytes() { yield Buffer.from("orchard"); }
-    const attachment = files.attach(hub, "host", binding, { size: 7, bytes: bytes() }, "orchard.txt", () => true);
+    const attachment = sendRoomFile(hub, "host", binding, { size: 7, bytes: bytes() }, "orchard.txt", () => true);
     const failure = expect(attachment).rejects.toThrow("Nothing was added. Try again.");
     await vi.advanceTimersByTimeAsync(30_001);
     await failure;

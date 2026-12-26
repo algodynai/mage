@@ -11,6 +11,7 @@ import { durableModeFor } from "../durable-mode/resolve.js";
 import { ATTACHMENTS_ONLY } from "./feed-projection.js";
 import { requireActorExecution } from "../extensions/runtime.js";
 import { hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
+import { deliverRunFiles, discardRunFiles, parseRunFiles, removeRunFiles, runFileList, snapshotRunFiles, type RunFile, type RunFileSource } from "./run-files.js";
 
 export type AgentRunStatus = "working" | "waiting" | "done" | "failed" | "stopped";
 
@@ -43,6 +44,13 @@ export type AgentRunRecord = {
   collected?: number;
   /** 1: a request that the user of a linked computer did not allow. It is not a run, and no list or panel shows it. */
   asking?: number;
+  /** JSON lists of `RunFile`: the files of the request, and the files of the reply. */
+  files?: string;
+  replyFiles?: string;
+  /** A request whose files are copied to the other gateway. 2: the commit of the last file is sent. */
+  copying?: number;
+  /** 1: the linked caller can receive reply files. */
+  callerFiles?: number;
 };
 
 /** The chat of this computer where the user answers the requests of one conversation of a linked gateway. */
@@ -139,7 +147,10 @@ function conversationTitle(text: string): string {
 /** `needsApproval`: the user of its computer must allow each request. */
 export type AskableAgent = { id: string; name: string; role?: string; avatar?: string; gateway?: string; needsApproval?: true };
 
-export type LinkedAgent = AskableAgent & { gateway: string; rawId: string; peer: string };
+export type LinkedAgent = AskableAgent & { gateway: string; rawId: string; peer: string; files?: true };
+
+/** A file as one gateway announces it to the other. */
+export type WireFile = { fileId: string; name: string; size: number };
 
 export type RemoteStart = {
   runId: string; conversationId: string; agent: string; message: string; callerId: string; callerName: string;
@@ -148,6 +159,9 @@ export type RemoteStart = {
   parentRunId?: string;
   /** The nearest run above the new run that the receiving gateway asked for. */
   viaRunId?: string;
+  files?: WireFile[];
+  /** The asking gateway can receive reply files. */
+  takesFiles?: true;
 };
 
 /** The link that carries a request. `name` is the gateway name of its agents, and `userId` is the user who owns the runs. */
@@ -159,7 +173,7 @@ export type RemoteRun = {
   id: string; parentRunId: string | null; resumes?: string; callerAgentId: string; callerName: string;
   askedAgentId: string; askedName: string; askedRole?: string; askedAvatar?: string; toolCallId: string; task: string;
   status: AgentRunStatus; startedAt: number; endedAt?: number; hop: number; error?: string; stoppedBy?: string;
-  reply?: string; owed: string[]; waits: { startedAt: number; endedAt?: number; runIds: string[] }[];
+  reply?: string; files?: WireFile[]; owed: string[]; waits: { startedAt: number; endedAt?: number; runIds: string[] }[];
 };
 
 /** What the service needs from the gateway links. */
@@ -234,6 +248,7 @@ export const ASK_AGENT_TOOL = {
       agent: { type: "string", description: "ID of the agent to ask (start)." },
       runId: { type: "string", description: "Run ID (resume, status, stop)." },
       message: { type: "string", description: "Request for the agent (start, resume)." },
+      files: { type: "array", items: { type: "string" }, description: "Files to attach." },
       wait: { type: "boolean", description: "Wait for the answer (status)." },
       mode: { type: "string", enum: ["sync", "async"], description: "sync waits, async hands off (start, resume)." },
     },
@@ -259,7 +274,7 @@ const RUN_COLUMNS: Record<keyof AgentRunRecord, string> = {
   hop: "hop", firstEntry: "first_entry", answerEntry: "answer_entry",
   turnKey: "turn_key", handedOff: "handed_off", collected: "collected", asking: "asking",
   askedPeer: "asked_peer", callerPeer: "caller_peer", askedName: "asked_name", askedRole: "asked_role",
-  askedAvatar: "asked_avatar", callerName: "caller_name", openRemote: "open_remote", stopPending: "stop_pending", acked: "acked",
+  askedAvatar: "asked_avatar", callerName: "caller_name", files: "files", replyFiles: "reply_files", copying: "copying", callerFiles: "caller_files", openRemote: "open_remote", stopPending: "stop_pending", acked: "acked",
 };
 const CONVERSATION_COLUMNS: Record<keyof AgentConversationRecord, string> = {
   id: "id", actingUser: "acting_user", firstAgentId: "first_agent", originAgentId: "origin_agent",
@@ -346,10 +361,12 @@ export class AgentRunStore {
     this.addColumn("runs", "collected", "INTEGER");
     this.addColumn("conversations", "request_id", "TEXT");
     this.addColumn("conversations", "hop_limit", "INTEGER");
-    for (const column of ["asked_peer", "caller_peer", "asked_name", "asked_role", "asked_avatar", "caller_name", "stop_pending", "stopped_by_label", "owed_run_ids"]) {
+    for (const column of ["asked_peer", "caller_peer", "asked_name", "asked_role", "asked_avatar", "caller_name", "stop_pending", "stopped_by_label", "owed_run_ids", "files", "reply_files"]) {
       this.addColumn("runs", column, "TEXT");
     }
     this.addColumn("runs", "open_remote", "INTEGER");
+    this.addColumn("runs", "copying", "INTEGER");
+    this.addColumn("runs", "caller_files", "INTEGER");
     this.addColumn("runs", "acked", "INTEGER");
     this.addColumn("conversations", "title", "TEXT");
     this.addColumn("conversations", "thread_title", "TEXT");
@@ -453,17 +470,20 @@ export class AgentRunStore {
   }
 
   /** Deletes each ended request that the asking agent has. A stop that the other gateway does not know yet stays. */
-  purgeRequests(): void {
-    this.db.prepare(`DELETE FROM runs WHERE asking = 1 AND collected = 1 AND stop_pending IS NULL AND NOT ${LIVE}`).run();
+  purgeRequests(): RunFile[] {
+    const ended = `asking = 1 AND collected = 1 AND stop_pending IS NULL AND NOT ${LIVE}`;
+    const files = this.runs(`WHERE ${ended}`).flatMap((run) => parseRunFiles(run.files));
+    this.db.prepare(`DELETE FROM runs WHERE ${ended}`).run();
+    return files;
   }
 
   /** One transaction: a restart sees the old request with an open group, or the new request. */
-  markDelivered(turnKey: string, parentRunId: string | undefined, requestId: string): void {
-    this.db.transaction(() => {
+  markDelivered(turnKey: string, parentRunId: string | undefined, requestId: string): RunFile[] {
+    return this.db.transaction(() => {
       if (parentRunId !== undefined) this.updateRun(parentRunId, { requestId });
       this.closeGroup(turnKey);
       this.collectRequests(turnKey);
-      this.purgeRequests();
+      return this.purgeRequests();
     })();
   }
 
@@ -651,11 +671,13 @@ export type AskToolInput = {
     | { kind: "agent-run"; sessionKey: string; turnKey?: string };
   waitLimitMs?: number;
   signal?: AbortSignal;
+  /** Reads the files that the asking agent attaches. */
+  fileAccess?: RunFileSource;
 };
 
 type AskArgs =
-  | { action: "start"; agent: string; message: string; handOff: boolean }
-  | { action: "resume"; runId: string; message: string; handOff: boolean }
+  | { action: "start"; agent: string; message: string; handOff: boolean; files: string[] }
+  | { action: "resume"; runId: string; message: string; handOff: boolean; files: string[] }
   | { action: "status"; runId: string; wait: boolean }
   | { action: "stop"; runId: string }
   | { action: "list" };
@@ -665,9 +687,13 @@ function parseAskArgs(value: unknown): AskArgs | string {
   const text = (key: string) => typeof args[key] === "string" && (args[key] as string).trim() ? args[key] as string : undefined;
   const agent = text("agent")?.trim(), runId = text("runId")?.trim(), message = text("message");
   const handOff = args.mode === "async";
+  const files = args.files ?? [];
+  if (!Array.isArray(files) || !files.every((file): file is string => typeof file === "string" && !!file.trim())) {
+    return "files must be a list of paths.";
+  }
   switch (args.action) {
-    case "start": return agent && message ? { action: "start", agent, message, handOff } : "start needs agent and message.";
-    case "resume": return runId && message ? { action: "resume", runId, message, handOff } : "resume needs runId and message.";
+    case "start": return agent && message ? { action: "start", agent, message, handOff, files } : "start needs agent and message.";
+    case "resume": return runId && message ? { action: "resume", runId, message, handOff, files } : "resume needs runId and message.";
     case "status": return runId ? { action: "status", runId, wait: args.wait === true } : "status needs runId.";
     case "stop": return runId ? { action: "stop", runId } : "stop needs runId.";
     case "list": return { action: "list" };
@@ -679,6 +705,7 @@ const failure = (error: string) => ({ isError: true as const, error });
 const RUN_NOT_FOUND = "Run not found.";
 const NOT_ANSWERED_HINT = "The user did not answer the request yet. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
 const HANDED_OFF_HINT = "Tell the user who you asked, then end your turn. Do not poll: one message will bring all reports.";
+const COPYING_HINT = "The files are still being copied. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
 const STILL_WORKING_HINT = "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later.";
 
 function callerRef(caller: AskToolInput["caller"]): string {
@@ -686,13 +713,24 @@ function callerRef(caller: AskToolInput["caller"]): string {
   return caller.sessionRef === "durable-main" ? "main" : caller.sessionRef;
 }
 
-function reportText(request: string, reports: AgentReport[], hops: AgentHops): string {
+const waitingHint = (run: AgentRunRecord) => run.copying ? COPYING_HINT : NOT_ANSWERED_HINT;
+
+/** The reply files that the asking agent gets. A stopped run brings none. */
+function replyFilesOf(run: AgentRunRecord): RunFile[] {
+  return isLive(run) || run.status === "stopped" || run.callerPeer ? [] : parseRunFiles(run.replyFiles);
+}
+
+const wireFiles = (files: RunFile[]): WireFile[] =>
+  files.flatMap(({ fileId, name, size }) => fileId ? [{ fileId, name, size }] : []);
+
+function reportText(request: string, reports: AgentReport[], files: ReadonlyMap<string, string>, hops: AgentHops): string {
   return [
     "Reports from the agents that you asked. The user did not write this message. Write one reply to the user.",
     `Original request:\n${request}`,
     ...reports.map((report) => [
       `## ${report.name} (run ${report.run}): ${report.status}`,
       report.status === "done" ? report.text : "",
+      files.get(report.run) ?? "",
       report.error ? `Error: ${report.error}` : "",
       report.stoppedBy ? `Stopped by ${report.stoppedBy}.` : "",
     ].filter(Boolean).join("\n")),
@@ -730,7 +768,11 @@ function runStoppedBy(run: AgentRunRecord): string | undefined {
 
 /** A run for the result of `ask_agent`. The instructions of a turn don't change, so the hop numbers are here too. */
 function snapshot(run: AgentRunRecord, hopLimit: number) {
+  const files = replyFilesOf(run);
+  const failed = files.filter((file) => !file.path);
   return {
+    ...(files.length && { files: files.flatMap(({ name, size, path }) => path ? [{ name, size, path }] : []) }),
+    ...(failed.length && { filesNotCopied: failed.map(({ name, error }) => `“${name}” could not be copied: ${error}`) }),
     runId: run.id, agent: askedAgentWireId(run), status: run.status, hop: run.hop, hopLimit,
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     ...(run.error === undefined ? {} : { error: run.error }),
@@ -815,10 +857,10 @@ export class AgentRunsService {
         })),
       };
     }
-    if (args.action === "start") return this.start(input, args.agent, args.message, args.handOff);
+    if (args.action === "start") return this.start(input, args.agent, args.message, args.files, args.handOff);
     const own = this.store.findOwnRun(args.runId, callerAgentId, owner);
     if (!own) return failure(RUN_NOT_FOUND);
-    if (args.action === "resume") return this.start(input, askedAgentWireId(own), args.message, args.handOff, own);
+    if (args.action === "resume") return this.start(input, askedAgentWireId(own), args.message, args.files, args.handOff, own);
     if (args.action === "stop") {
       await this.stopRunTree(own.id, callerAgentId);
       return this.give(input, own.id);
@@ -860,10 +902,10 @@ export class AgentRunsService {
       !(group.turnOver && group.turnKey === input.caller.turnKey))) {
       this.store.updateRun(runId, { collected: 1 });
     }
-    this.store.purgeRequests();
+    this.purgeRequests();
     return {
       ...this.snapshot(run),
-      ...(run.asking && isLive(run) ? { hint: NOT_ANSWERED_HINT } : {}),
+      ...(run.asking && isLive(run) ? { hint: waitingHint(run) } : {}),
       // A request that ended without a run is a failed call, not an answer.
       ...(run.asking && run.status === "failed" ? { isError: true as const } : {}),
     };
@@ -878,7 +920,7 @@ export class AgentRunsService {
     return run && isLive(run) ? run : undefined;
   }
 
-  private async start(input: AskToolInput, agent: string, message: string, handOff: boolean, resumed?: AgentRunRecord): Promise<unknown> {
+  private async start(input: AskToolInput, agent: string, message: string, paths: string[], handOff: boolean, resumed?: AgentRunRecord): Promise<unknown> {
     const { callerAgentId, owner, caller } = input;
     // A local agent with exactly that ID wins. Then a linked gateway name. Then the suffix of this gateway.
     const link = !getAgent(agent) ? this.links?.gatewayOf(owner, agent) : undefined;
@@ -897,14 +939,30 @@ export class AgentRunsService {
     const target = remote ? linked : askable.find((candidate) => candidate.id === localId);
     if (!target || (resumed?.askedPeer && linked?.peer !== resumed.askedPeer)) return unknown();
     const targetId = linked?.rawId ?? localId;
+    if (linked && paths.length && !linked.files) return failure(`${linked.gateway} must be updated to receive files. Nothing was sent.`);
+    const userId = owner === "local" ? undefined : owner;
+    let files: RunFile[] = [];
+    if (paths.length) {
+      if (!input.fileAccess) return failure("Files can't be attached here.");
+      try {
+        files = await snapshotRunFiles(paths, input.fileAccess, { agentId: callerAgentId, userId });
+      } catch (error) {
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    }
+    /** The call failed: nothing keeps the snapshots. */
+    const refuse = async <T>(result: T) => {
+      await removeRunFiles(files);
+      return result;
+    };
 
     // No await from here to the insert, so the busy check and the hop count stay true.
     if (resumed) {
       const busy = this.store.liveRunInSession(resumed.sessionKey, resumed.askedAgentId);
-      if (busy) return failure(`That conversation is still working (run ${busy.id}). Call status with wait true to wait for it.`);
+      if (busy) return refuse(failure(`That conversation is still working (run ${busy.id}). Call status with wait true to wait for it.`));
     }
-    if (caller.kind === "agent-run" && (!parentRun || !isLive(this.store.getRun(parentRun.id)!))) return failure(RUN_NOT_FOUND);
-    if (caller.kind === "chat" && this.stoppedTurns.has(caller.turnKey)) return failure("This turn was stopped.");
+    if (caller.kind === "agent-run" && (!parentRun || !isLive(this.store.getRun(parentRun.id)!))) return refuse(failure(RUN_NOT_FOUND));
+    if (caller.kind === "chat" && this.stoppedTurns.has(caller.turnKey)) return refuse(failure("This turn was stopped."));
     const known = caller.kind === "agent-run"
       ? this.store.getConversation(parentRun!.conversationId)!
       : (caller.conversationId === undefined ? undefined : this.store.getConversation(caller.conversationId)) ??
@@ -917,19 +975,23 @@ export class AgentRunsService {
     const callerName = getAgent(callerAgentId)?.name ?? callerAgentId;
     const remoteStart: RemoteStart | undefined = linked && {
       runId, conversationId: conversation.id, agent: targetId, message, callerId: callerAgentId, callerName,
-      resumes: resumed?.id, hop: limit, hopLimit: limit, parentRunId: parentRun?.id, viaRunId: this.askedFrom(parentRun, linked.peer),
+      resumes: resumed?.id, hop: limit, hopLimit: limit, takesFiles: true, parentRunId: parentRun?.id, viaRunId: this.askedFrom(parentRun, linked.peer),
+      ...(files.length && { files: wireFiles(files) }),
     };
-    if (remoteStart && !this.links!.fits(remoteStart)) return failure(`The message is too large to send to ${linked!.gateway}.`);
+    // A request with files is not a run until the other gateway has them.
+    const requested = !!linked && (!!linked.needsApproval || files.length > 0);
+    if (remoteStart && !this.links!.fits(remoteStart)) return refuse(failure(`The message is too large to send to ${linked!.gateway}.`));
     const inserted = this.store.insertRunWithHop({
       id: runId, conversationId: conversation.id, parentRunId: parentRun?.id ?? null, resumes: resumed?.id,
       callerAgentId, askedAgentId: targetId, askedGateway: linked?.gateway ?? localGateway, sessionKey, requestId: runId,
       toolCallId: input.toolCallId, task: message, status: "working", startedAt: this.now(),
       turnKey: caller.turnKey, ...(handOff ? { handedOff: 1 } : {}),
       ...(linked && { askedPeer: linked.peer, askedName: linked.name, askedRole: linked.role, askedAvatar: linked.avatar, openRemote: 1 }),
-      ...(linked?.needsApproval && { asking: 1, status: "waiting" }),
+      ...(files.length && { files: JSON.stringify(files) }),
+      ...(requested && { asking: 1, status: "waiting", ...(!linked!.needsApproval && { copying: 1 }) }),
     }, limit);
     if (!inserted.ok) {
-      return failure(`You and ${target.name} have used all ${limit} hops in this conversation. Answer with what you have and say what is missing.`);
+      return refuse(failure(`You and ${target.name} have used all ${limit} hops in this conversation. Answer with what you have and say what is missing.`));
     }
     if (caller.turnKey !== undefined) {
       this.store.openGroup({ turnKey: caller.turnKey, conversationId: conversation.id, callerAgentId,
@@ -945,13 +1007,13 @@ export class AgentRunsService {
         this.pending.delete(runId);
         this.store.deleteRun(runId);
         this.changed(parentRun?.id ?? runId);
-        return unknown();
+        return refuse(unknown());
       }
       if (answer.state === "denied") {
         this.pending.delete(runId);
         this.store.deleteRun(runId);
         this.changed(parentRun?.id ?? runId);
-        return failure(answer.error);
+        return refuse(failure(answer.error));
       }
       if (answer.state === "failed") {
         this.settleRun(runId, { state: "failed", error: answer.error });
@@ -962,14 +1024,22 @@ export class AgentRunsService {
       if (answer.state === "ok") this.approveRequest(runId);
     } else {
       const origin = conversation.originConversation === "main" ? "Main" : "a thread";
-      const text = `[from ${callerName} (agent), for ${input.userName}, in ${origin}]\n` +
-        `Your final answer goes back to ${callerName}. The user does not read this conversation.\n\n${message}`;
+      let copies: RunFile[];
+      try {
+        copies = await deliverRunFiles(files, { agentId: targetId, userId });
+      } catch (error) {
+        this.settleRun(runId, { state: "failed", error: error instanceof Error ? error.message : String(error) });
+        return this.give(input, runId);
+      }
+      const text = [`[from ${callerName} (agent), for ${input.userName}, in ${origin}]\n` +
+        `Your final answer goes back to ${callerName}. The user does not read this conversation. ` +
+        `send_file attaches files to your answer.\n\n${message}`, runFileList(copies)].filter(Boolean).join("\n\n");
       if (!await this.admit(runId, targetId, sessionKey, owner, callerAgentId, callerName, text)) return this.give(input, runId);
     }
     const current = this.store.getRun(runId)!;
     if (handOff && isLive(current)) {
       return { runId, agent: askedAgentWireId(current), status: current.status, hop: inserted.hop, hopLimit: limit,
-        hint: current.asking ? `${NOT_ANSWERED_HINT} ${HANDED_OFF_HINT}` : HANDED_OFF_HINT };
+        hint: current.asking ? `${waitingHint(current)} ${HANDED_OFF_HINT}` : HANDED_OFF_HINT };
     }
     return this.waitForRun(input, this.store.getRun(runId)!, parentRun);
   }
@@ -1051,7 +1121,7 @@ export class AgentRunsService {
   }
 
   /** Starts a run that an agent of a linked gateway asks for. */
-  async accept(peer: AgentRunPeer, start: RemoteStart, userName: string): Promise<AgentRunAcceptance> {
+  async accept(peer: AgentRunPeer, start: RemoteStart, userName: string, files: RunFile[] = []): Promise<AgentRunAcceptance> {
     const refusal = await this.acceptance(peer, start);
     if (refusal) return refusal;
     const parentRunId = await this.parentOf(start);
@@ -1074,7 +1144,7 @@ export class AgentRunsService {
       id: start.runId, conversationId: conversation.id, parentRunId: parentRunId ?? (kept ? start.viaRunId! : null), resumes: start.resumes,
       callerAgentId: start.callerId, callerGateway: peer.name, callerPeer: key, callerName: start.callerName,
       askedAgentId: start.agent, sessionKey, requestId: start.runId, toolCallId: "", task: start.message,
-      status: "working" as const, startedAt: this.now(),
+      status: "working" as const, startedAt: this.now(), ...(files.length && { files: JSON.stringify(files) }), ...(start.takesFiles && { callerFiles: 1 }),
     };
     // The gateway that keeps the conversation holds the hop limit.
     const limit = hopLimitOf(conversation);
@@ -1085,9 +1155,10 @@ export class AgentRunsService {
     this.pending.add(start.runId);
     this.changed(start.runId);
     const name = start.callerName;
-    const text = `[from ${name} (agent) on ${peer.name}, for ${userName}]\n` +
+    const text = [`[from ${name} (agent) on ${peer.name}, for ${userName}]\n` +
       `${name} is on another computer and can't open your files. Your final answer goes back to ${name} and must contain what ${name} needs. ` +
-      `The user does not read this conversation.\n\n${start.message}`;
+      `send_file attaches files to your answer. The user does not read this conversation.\n\n${start.message}`, runFileList(files)]
+      .filter(Boolean).join("\n\n");
     // The sender keeps the gateway name: a local agent can have the same ID.
     void this.admit(start.runId, start.agent, sessionKey, userId, `${start.callerId}@${peer.name}`, name, text).catch(() => {});
     return { ok: true };
@@ -1121,13 +1192,91 @@ export class AgentRunsService {
       askedRole: getAgent(run.askedAgentId)?.role, toolCallId: run.toolCallId, task: run.task, status: run.status,
       startedAt: run.startedAt, endedAt: run.endedAt, hop: run.hop, error: run.error,
       stoppedBy: runStoppedBy(run), owed: this.owedTo(run.id),
-      reply: run.reply, waits: this.store.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) => ({ startedAt, endedAt, runIds })),
+      reply: run.reply, ...(run === top && run.status !== "stopped" && run.replyFiles && { files: wireFiles(parseRunFiles(run.replyFiles)) }),
+      waits: this.store.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) => ({ startedAt, endedAt, runIds })),
     }));
   }
 
   async stopForPeer(peer: string, runId: string, stoppedBy: string): Promise<void> {
     // The link can also stop each run below a run that it asked for.
     if (this.askedFrom(this.store.getRun(runId), peer) !== undefined) await this.stopRunTree(runId, { label: stoppedBy });
+  }
+
+  /** The files of the request and of the reply, for the run detail. A stopped run brings no reply files. */
+  filesOf(run: AgentRunRecord) {
+    const reply = isLive(run) || run.status === "stopped" ? [] : parseRunFiles(run.replyFiles);
+    return { files: parseRunFiles(run.files), replyFiles: reply };
+  }
+
+  /** The run that a `send_file` call of this agent run adds to. */
+  replyTarget(sessionKey: string, askedAgentId: string) {
+    const id = this.admitted.get(sessionKey);
+    const run = id === undefined ? this.store.liveRunInSession(sessionKey, askedAgentId) : this.store.getRun(id);
+    if (!run || !isLive(run) || run.askedAgentId !== askedAgentId) return;
+    const userId = this.store.getConversation(run.conversationId)!.actingUser;
+    return {
+      userId: userId === "local" ? undefined : userId,
+      refusal: run.callerPeer && !run.callerFiles
+        ? `${run.callerGateway} must be updated to receive files. Nothing was sent.` : undefined,
+      attach: async (file: RunFile) => {
+        // A caller on this gateway gets its copy now. A linked caller asks for the file later.
+        const [copy] = run.callerPeer ? [file]
+          : await deliverRunFiles([file], { agentId: run.callerAgentId, userId: userId === "local" ? undefined : userId });
+        this.addReplyFile(run.id, copy!);
+      },
+    };
+  }
+
+  /** A stopped run of a linked gateway brings no reply files: removes the ones that arrived. */
+  dropReplyFiles(runId: string): void {
+    const run = this.store.getRun(runId);
+    if (!run?.askedPeer) return;
+    const files = parseRunFiles(run.replyFiles);
+    if (!files.length) return;
+    this.store.updateRun(runId, { replyFiles: "[]" });
+    const userId = this.store.getConversation(run.conversationId)!.actingUser;
+    void discardRunFiles(files, { agentId: run.callerAgentId, userId: userId === "local" ? undefined : userId })
+      .catch((error: unknown) => console.warn("[agent-runs] Could not delete run files", error));
+  }
+
+  addReplyFile(runId: string, file: RunFile): void {
+    const files = parseRunFiles(this.store.getRun(runId)?.replyFiles)
+      .filter((other) => file.remoteId === undefined || other.remoteId !== file.remoteId);
+    this.store.updateRun(runId, { replyFiles: JSON.stringify([...files, file]) });
+  }
+
+  /** A file that this link may read: of a live request to it, or of the ended reply of a run that it asked for. */
+  fileForPeer(peer: string, runId: string, fileId: string): RunFile | undefined {
+    const run = this.store.getRun(runId);
+    if (!run) return;
+    const request = run.askedPeer === peer && !run.callerPeer && !!run.asking && isLive(run);
+    const reply = run.callerPeer === peer && !run.askedPeer && !isLive(run) && run.status !== "stopped";
+    if (!request && !reply) return;
+    return parseRunFiles(request ? run.files : run.replyFiles).find((file) => file.fileId === fileId);
+  }
+
+  /** The files of a request are on their way. It then needs no OK. */
+  requestCopying(runId: string, committed = false): void {
+    const run = this.store.getRun(runId);
+    if (!run?.asking || !isLive(run) || run.copying === 2 || (run.copying === 1 && !committed)) return;
+    this.store.updateRun(runId, { copying: committed ? 2 : 1 });
+    this.changedAbove(runId);
+  }
+
+  /** The copy of a request failed. A stop keeps the other gateway from a late start. */
+  dropRequest(runId: string, error: string): void {
+    const run = this.store.getRun(runId);
+    if (!run?.asking || !isLive(run)) return;
+    this.store.updateRun(runId, { stopPending: run.askedGateway });
+    this.denyRequest(runId, error);
+  }
+
+  private purgeRequests() {
+    this.removeFiles(this.store.purgeRequests());
+  }
+
+  private removeFiles(files: RunFile[]) {
+    if (files.length) void removeRunFiles(files).catch((error: unknown) => console.warn("[agent-runs] Could not delete run files", error));
   }
 
   /** The user of the linked computer allowed the request: it is a run now. */
@@ -1151,7 +1300,7 @@ export class AgentRunsService {
 
   /** True while a request below the run waits for the answer of the user. */
   needsOk(runId: string): boolean {
-    return this.store.descendantsOf(runId).some((run) => run.asking && isLive(run)) || !!this.links?.needsOk(runId);
+    return this.store.descendantsOf(runId).some((run) => run.asking && !run.copying && isLive(run)) || !!this.links?.needsOk(runId);
   }
 
   /** True when the agent asked for a run, so it can still read and stop it. */
@@ -1163,7 +1312,7 @@ export class AgentRunsService {
 
   stopSent(runId: string): void {
     this.store.clearStopPending(runId);
-    this.store.purgeRequests();
+    this.purgeRequests();
   }
 
   /** Sends the change of a linked run to the listeners, for example when its gateway disconnects. */
@@ -1303,7 +1452,7 @@ export class AgentRunsService {
       this.resumeCaller(parentRun!.id);
     }
     const current = this.store.getRun(run.id)!;
-    return isLive(current) ? { ...this.snapshot(current), hint: current.asking ? NOT_ANSWERED_HINT : STILL_WORKING_HINT } : this.give(input, run.id);
+    return isLive(current) ? { ...this.snapshot(current), hint: current.asking ? waitingHint(current) : STILL_WORKING_HINT } : this.give(input, run.id);
   }
 
   /** Asks the host about a run that no host promise follows. */
@@ -1469,11 +1618,12 @@ export class AgentRunsService {
       ...(run.error === undefined ? {} : { error: run.error }),
       ...(runStoppedBy(run) === undefined ? {} : { stoppedBy: runStoppedBy(run) }),
     }));
+    const lists = new Map(runs.map((run) => [run.id, runFileList(replyFilesOf(run))]));
     const requestId = "agent-report:" + turnKey;
     const release = await this.opts.enterIngress?.(owner);
     const result = await host.deliverAgentReport({
       owner: conversation.actingUser, ref: group.callerRef, requestId, reports, conversationId: conversation.id,
-      text: reportText(parent ? parent.task : conversation.request, reports, this.hops(conversation, group.callerAgentId)),
+      text: reportText(parent ? parent.task : conversation.request, reports, lists, this.hops(conversation, group.callerAgentId)),
       ...(!parent && conversation.requestId && group.callerRef === conversation.originConversation ? { request: { id: conversation.requestId, text: conversation.request } } : {}),
       due: () => !this.closed && !this.store.group(turnKey)?.delivered,
     }).finally(release);
@@ -1481,7 +1631,7 @@ export class AgentRunsService {
       if (result.state === "unavailable") this.undeliverable.add(turnKey);
       return result.state === "busy";
     }
-    this.store.markDelivered(turnKey, parent?.id, requestId);
+    this.removeFiles(this.store.markDelivered(turnKey, parent?.id, requestId));
     if (parent && result.settled) {
       this.held.delete(parent.id);
       this.resumeCaller(parent.id);
@@ -1535,7 +1685,7 @@ export class AgentRunsService {
     // A finished run can still have live descendants.
     for (const run of this.store.groupRuns(turnKey)) await this.stopRunTree(run.id, stoppedBy);
     this.store.collectRequests(turnKey);
-    this.store.purgeRequests();
+    this.purgeRequests();
   }
 
   reconcile(): Promise<void> {

@@ -1,0 +1,25 @@
+.agent-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.agent-files li { display: flex; min-width: 0; max-width: 100%; }
+.agent-file { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); font: 400 13px/18px var(--font); text-decoration: none; }
+.agent-file svg { flex: none; color: var(--ink-faint); }
+.agent-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-file-size { flex: none; color: var(--ink-faint); font-size: 12px; }
+
+.agent-files--button .agent-file {
+  position: relative;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+}
+
+.agent-files--button a.agent-file, .agent-files--button button.agent-file { cursor: pointer; }
+.agent-files--button a.agent-file:hover, .agent-files--button button.agent-file:hover { background: var(--hover); }
+.agent-files--button .agent-file:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+@media (max-width: 768px) {
+  .agent-files--button .agent-file { height: 36px; }
+  /* A 44px touch area around the 36px chip. */
+  .agent-files--button .agent-file::after { content: ""; position: absolute; inset: -5px 0; }
+}

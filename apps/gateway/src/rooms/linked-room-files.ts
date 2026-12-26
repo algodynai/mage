@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { MAX_UPLOAD_SIZE_BYTES } from "../media/upload.js";
 import { ROOM_FILE_CHUNK_BYTES as CHUNK_BYTES, roomAttachmentMetadata, type RoomAttachment } from "./file-tools.js";
-import { PeerOfflineError, type RoomPeerHub } from "./peer-hub.js";
+import { PeerOfflineError, type RoomFrame, type RoomPeerHub } from "./peer-hub.js";
 
 const WINDOW_BYTES = 2 * 1024 * 1024;
 const HEADER_BYTES = 16;
@@ -16,10 +16,10 @@ export const attachmentFrames = [
   z.object({ op: z.literal("room_file_begin"), ...binding, name: z.string().max(200), size: written }),
   z.object({ op: z.literal("room_file_commit"), ...binding, transferId }),
   z.object({ op: z.literal("room_file_abort"), ...binding, transferId }),
-  z.object({ op: z.literal("room_file_ack"), transferId, written: written.optional(), error: z.string().max(1000).optional() }),
 ] as const;
-type Ack = z.infer<(typeof attachmentFrames)[3]>;
-type Binding = z.infer<z.ZodObject<typeof binding>>;
+/** The one frame of the engine. It only names the transfer, so rooms and agent runs share it. */
+const ackFrame = z.object({ op: z.literal("room_file_ack"), transferId, written: written.optional(), error: z.string().max(1000).optional() });
+type Ack = z.infer<typeof ackFrame>;
 type Link = ReturnType<RoomPeerHub["fileLink"]>;
 type Attach = (source: RoomAttachment, name: string, mayWrite: () => boolean) => Promise<unknown>;
 
@@ -41,7 +41,8 @@ class IncomingFile {
 
   constructor(
     readonly link: Link,
-    readonly binding: Binding,
+    /** What the file belongs to. Only a commit or abort with the same key reaches it. */
+    readonly key: string,
     readonly id: string,
     private readonly size: number,
     name: string,
@@ -194,42 +195,66 @@ class OutgoingFile {
   }
 }
 
-export class LinkedRoomFiles {
+export type LinkedFileSend = {
+  /** The begin request, without the size. */
+  begin: RoomFrame;
+  commit: (transferId: string) => RoomFrame;
+  abort: (transferId: string) => RoomFrame;
+};
+
+const engines = new WeakMap<RoomPeerHub, LinkedFiles>();
+
+/**
+ * The chunk engine of one hub. Rooms and agent runs share it, because a hub has one binary handler.
+ * Each user brings its own begin, commit and abort frames.
+ */
+export class LinkedFiles {
   private readonly incoming = new Map<string, IncomingFile>();
   private readonly outgoing = new WeakMap<AbortSignal, Map<string, OutgoingFile>>();
 
-  receiveBinary(bytes: Buffer, signal: AbortSignal) {
+  static of(hub: RoomPeerHub): LinkedFiles {
+    let engine = engines.get(hub);
+    if (!engine) engines.set(hub, engine = new LinkedFiles(hub));
+    return engine;
+  }
+
+  private constructor(private readonly hub: RoomPeerHub) {
+    hub.onBinary((_peer, bytes, signal) => this.receiveBinary(bytes, signal));
+    hub.onFileAck((_peer, frame, signal) => this.ack(frame, signal));
+  }
+
+  ack(frame: RoomFrame, signal: AbortSignal) {
+    const ack = ackFrame.parse(frame);
+    this.outgoing.get(signal)?.get(ack.transferId)?.ack(ack);
+  }
+
+  private receiveBinary(bytes: Buffer, signal: AbortSignal) {
     if (bytes.length < HEADER_BYTES) return;
     const transfer = this.incoming.get(bytes.toString("hex", 0, HEADER_BYTES));
     if (transfer?.link.signal === signal) transfer.push(bytes.subarray(HEADER_BYTES));
   }
 
-  async begin(link: Link, frame: Binding & { size: number; name: string }, mayWrite: () => boolean, attach: Attach) {
-    roomAttachmentMetadata(frame.name);
+  async begin(link: Link, key: string, file: { size: number; name: string }, mayWrite: () => boolean, attach: Attach) {
+    roomAttachmentMetadata(file.name);
     const id = randomUUID();
-    const key = id.replaceAll("-", "");
-    const transfer = new IncomingFile(link, frame, id, frame.size, frame.name, mayWrite, attach, () => this.incoming.delete(key));
-    this.incoming.set(key, transfer);
+    const slot = id.replaceAll("-", "");
+    const transfer = new IncomingFile(link, key, id, file.size, file.name, mayWrite, attach, () => this.incoming.delete(slot));
+    this.incoming.set(slot, transfer);
     await transfer.ready;
     return { transferId: id };
   }
 
-  finish(frame: Binding & { transferId: string; op: "room_file_commit" | "room_file_abort" }, signal: AbortSignal) {
-    const transfer = this.incoming.get(frame.transferId.replaceAll("-", ""));
-    if (transfer?.link.signal !== signal || transfer.binding.roomId !== frame.roomId ||
-        transfer.binding.agent !== frame.agent || transfer.binding.generation !== frame.generation) {
-      if (frame.op === "room_file_commit") throw new Error("Room file transfer is unavailable. Try again.");
+  finish(key: string, transferId: string, abort: boolean, signal: AbortSignal) {
+    const transfer = this.incoming.get(transferId.replaceAll("-", ""));
+    if (transfer?.link.signal !== signal || transfer.key !== key) {
+      if (!abort) throw new Error("File transfer is unavailable. Try again.");
       return;
     }
-    if (frame.op === "room_file_abort") {
-      transfer.fail(new Error("Room file transfer was cancelled."), false);
+    if (abort) {
+      transfer.fail(new Error("File transfer was cancelled."), false);
       return;
     }
     return transfer.commit();
-  }
-
-  ack(frame: Ack, signal: AbortSignal) {
-    this.outgoing.get(signal)?.get(frame.transferId)?.ack(frame);
   }
 
   prune() {
@@ -242,17 +267,17 @@ export class LinkedRoomFiles {
     for (const transfer of this.incoming.values()) transfer.fail(dropped(), false);
   }
 
-  async attach(hub: RoomPeerHub, peer: string, binding: Binding, source: RoomAttachment, name: string, mayWrite: () => boolean, signal?: AbortSignal) {
+  /** Sends one file. It returns the answer of the commit. */
+  async send(peer: string, frames: LinkedFileSend, source: RoomAttachment, mayWrite: () => boolean, signal?: AbortSignal, onCommit?: () => void) {
     let link: Link;
     try {
-      link = hub.fileLink(peer);
+      link = this.hub.fileLink(peer);
     } catch (error) {
       if (error instanceof PeerOfflineError) throw dropped();
       throw error;
     }
-    if (!link.peer.files) throw new Error("The room's gateway must be updated to receive files from linked agents.");
     if (!mayWrite() || signal?.aborted) throw membershipEnded();
-    const begin = await link.request({ ...binding, op: "room_file_begin", name, size: source.size }).catch((error: unknown) => {
+    const begin = await link.request({ ...frames.begin, size: source.size }).catch((error: unknown) => {
       if (error instanceof PeerOfflineError) throw dropped();
       throw error;
     });
@@ -267,13 +292,26 @@ export class LinkedRoomFiles {
       await transfer.send(id, source, mayWrite, signal);
       if (link.signal.aborted) throw dropped();
       if (!mayWrite() || signal?.aborted) throw membershipEnded();
-      return await link.request({ ...binding, op: "room_file_commit", transferId: id }, COMMIT_MS, () => { committing = true; });
+      return await link.request(frames.commit(id), COMMIT_MS, () => { committing = true; onCommit?.(); });
     } catch (error) {
-      if (!committing) link.send({ ...binding, op: "room_file_abort", transferId: id });
+      if (!committing) link.send(frames.abort(id));
       if (error instanceof PeerOfflineError) throw committing ? unknownOutcome() : dropped();
       throw error;
     } finally {
       outgoing.delete(id);
     }
   }
+}
+
+/** A room file goes to the gateway that hosts the room, bound to the membership of the agent. */
+export async function sendRoomFile(hub: RoomPeerHub, peer: string, binding: { roomId: string; agent: string; generation: number },
+  source: RoomAttachment, name: string, mayWrite: () => boolean, signal?: AbortSignal) {
+  if (hub.peers().some((entry) => entry.key === peer && !entry.files)) {
+    throw new Error("The room's gateway must be updated to receive files from linked agents.");
+  }
+  return LinkedFiles.of(hub).send(peer, {
+    begin: { ...binding, op: "room_file_begin", name },
+    commit: (transferId) => ({ ...binding, op: "room_file_commit", transferId }),
+    abort: (transferId) => ({ ...binding, op: "room_file_abort", transferId }),
+  }, source, mayWrite, signal);
 }

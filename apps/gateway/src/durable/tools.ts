@@ -13,6 +13,8 @@ import { executeExtensionAgentTool, getExtensionAgentTools } from "../extensions
 import { oneLine } from "../history/condense.js";
 import { getMcpAppView, mageFileView } from "../mcp-apps/capture.js";
 import { withRoomFileSource } from "./room-file-source.js";
+import { snapshotRunFiles, type RunFileSource } from "./run-files.js";
+import type { AgentRunsService } from "./agent-runs.js";
 import { roomFileTools, roomNotesTool } from "../rooms/file-tools.js";
 import type { RuntimeTool } from "../runtime-tools/server.js";
 import type { RoomStore } from "../rooms/store.js";
@@ -24,6 +26,25 @@ import { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { mainPrincipal } from "./principal.js";
 import { claimToolDescriptor, defineGatewayTool, gatewayToolResult } from "./tool-definition.js";
 import { TURN_PLAN, turnPlanNudge } from "./turn-plan.js";
+
+type ReplyTarget = NonNullable<ReturnType<AgentRunsService["replyTarget"]>>;
+
+/** `send_file` in an agent run: the file joins the reply, with the limits of a request file. */
+async function attachToReply(args: unknown, reply: ReplyTarget, folder: { hostPath: string; runtimePath: string }, agentId: string, signal?: AbortSignal) {
+  const requested = (args as { path?: unknown } | undefined)?.path;
+  if (typeof requested !== "string" || !requested.trim()) return { isError: true, error: "Provide a file path." };
+  if (reply.refusal) return { isError: true, error: reply.refusal };
+  // A sandboxed agent names the file inside its sandbox.
+  const file = requested.startsWith(`${folder.runtimePath}/`) ? folder.hostPath + requested.slice(folder.runtimePath.length) : requested;
+  try {
+    const [snapshot] = await snapshotRunFiles([file], { workspace: folder.hostPath, conversationFiles: folder.hostPath, sandboxRequired: false, signal },
+      { agentId, userId: reply.userId });
+    await reply.attach(snapshot!);
+    return "File attached to your reply";
+  } catch (error) {
+    return { isError: true, error: error instanceof Error ? error.message : "Could not attach the file." };
+  }
+}
 
 export class DurableAccessDenied extends Error {
   constructor() { super("Agent access denied"); }
@@ -48,10 +69,12 @@ export function createDurableTools(
   reportConversationRef?: (id: ConversationId) => Promise<string | undefined>,
   containerEnvironment?: (id: ConversationId) => Promise<ContainerExecutionEnv | undefined>,
   memoryTool?: (id: ConversationId, name: string, args: unknown) => Promise<unknown>,
-  askAgent?: (id: ConversationId, args: unknown, callId: string, signal?: AbortSignal) => Promise<unknown>,
+  askAgent?: (id: ConversationId, args: unknown, callId: string, signal: AbortSignal | undefined, fileAccess: RunFileSource) => Promise<unknown>,
   askableFor?: (id: ConversationId) => Promise<readonly AskableAgent[] | undefined>,
   /** The agent that asked for this run with ask_agent. */
   askedBy?: (id: ConversationId) => Promise<string | undefined>,
+  /** Set in an agent run: `send_file` attaches to the reply of that run. */
+  replyTarget?: (id: ConversationId) => Promise<ReplyTarget | undefined>,
 ) {
   async function authority(id: ConversationId) {
     const owner = ownerOf(id);
@@ -162,7 +185,13 @@ export function createDurableTools(
       if (!askAgent) return { isError: true, error: "Tool is no longer available." };
       // No abort check here: the service uses the signal to end only the wait.
       try {
-        return await askAgent(id, args, callId, signal);
+        return await askAgent(id, args, callId, signal, {
+          workspace: agent.workspaceDir ?? agent.workspace,
+          conversationFiles: principal.conversationFiles.hostPath,
+          sandbox: sandboxFileAccess?.(),
+          sandboxRequired: agent.sandbox?.enabled === true,
+          signal,
+        });
       } catch (error) {
         if (signal?.aborted) throw error;
         return { isError: true, error: error instanceof Error ? error.message : String(error) };
@@ -176,6 +205,8 @@ export function createDurableTools(
       if (instructionEdit && shared && config.extensions?.multiUser?.enabled !== true) {
         throw new Error("Instruction changes require a human chat requester.");
       }
+      const reply = canonicalName === "send_file" ? await replyTarget?.(id) : undefined;
+      if (reply) return attachToReply(args, reply, principal.conversationFiles, agent.id, signal);
       const nonHumanInput = instructionEdit ? await runHasNonHumanInput?.(id) : undefined;
       return executeDurableCoreTool(canonicalName, args, config, { ...principal, nonHumanInput }, agent.id, callId, signal);
     }

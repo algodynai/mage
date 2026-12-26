@@ -56,7 +56,7 @@ span.agent-run-path-avatar:not([aria-hidden="false"]) { background: var(--sunken
 .agent-run-alert { margin: 0; padding: 8px 20px; color: var(--danger); font: 400 13px/18px var(--font); }
 .agent-run-body { overscroll-behavior: contain; }
 .agent-run-request { margin-bottom: 16px; padding: 10px 12px; border-radius: var(--r-md); background: var(--sunken); }
-.agent-run-request span { display: block; margin-bottom: 3px; color: var(--ink-faint); font: 400 12px/16px var(--font); }
+.agent-run-request > span { display: block; margin-bottom: 3px; color: var(--ink-faint); font: 400 12px/16px var(--font); }
 .agent-run-request p { margin: 0; font: 400 14px/22px var(--font); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-run-path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; padding: 0; list-style: none; color: var(--ink-muted); font: 400 13px/18px var(--font); }
 .agent-run-path li { display: flex; align-items: center; gap: 5px; }

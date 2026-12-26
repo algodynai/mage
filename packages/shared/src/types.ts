@@ -2965,9 +2965,18 @@ export type AgentRun = {
   needsOk?: true;
 };
 
+/** A file that one agent gave to another. Without `fileId`, the gateway could not copy it. `fileId` is a media ID. */
+export type AgentRunFile = { fileId?: string; name: string; size: number; mimeType: string };
+
+/** A file of a request that waits for the OK of the user. */
+export type AskFile = Pick<AgentRunFile, "name" | "size">;
+
 /** An older linked gateway sends none of the optional fields. */
 export type AgentRunDetail = AgentRun & {
   reply?: string;
+  /** Files of the request. */
+  files?: AgentRunFile[];
+  replyFiles?: AgentRunFile[];
   steps: Pick<RoomRunTrace, "items" | "live">;
   hopLimit?: number;
   /** The user behind the conversation. Absent when unknown. */

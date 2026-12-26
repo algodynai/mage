@@ -116,6 +116,7 @@ export class RoomPeerHub {
   private handler?: Handler;
   /** Frames with an `ask_` op belong to linked agent runs. All other frames belong to rooms. */
   private askHandler?: Handler;
+  private fileAckHandler?: Handler;
   private binaryHandler?: (peer: RoomPeer, bytes: Buffer, signal: AbortSignal) => void;
 
   peers(): RoomPeer[] {
@@ -157,6 +158,12 @@ export class RoomPeerHub {
   onAskFrame(handler: Handler) {
     this.askHandler = handler;
     return () => { if (this.askHandler === handler) this.askHandler = undefined; };
+  }
+
+  /** The acknowledgement of a file transfer. It belongs to the file engine, not to rooms or runs. */
+  onFileAck(handler: Handler) {
+    this.fileAckHandler = handler;
+    return () => { if (this.fileAckHandler === handler) this.fileAckHandler = undefined; };
   }
 
   onBinary(handler: NonNullable<RoomPeerHub["binaryHandler"]>) {
@@ -257,7 +264,8 @@ export class RoomPeerHub {
     }
 
     try {
-      const handler = payload.frame.op.startsWith("ask_") ? this.askHandler : this.handler;
+      const handler = payload.frame.op === "room_file_ack" ? this.fileAckHandler
+        : payload.frame.op.startsWith("ask_") ? this.askHandler : this.handler;
       const value = await handler?.(connection.peer, payload.frame, connection.abort.signal);
       if (requestId) this.sendTo(connection, { kind: "result", value }, requestId);
     } catch (error) {

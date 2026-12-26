@@ -65,6 +65,8 @@ What Allow means: your agent uses its own tools and the files on your computer, 
 
 **No chat.** A request with no chat on your computer, such as from a scheduled job or a Slack message, gets a refusal. It starts only when the switch for scheduled jobs of the asking agent is on.
 
+**Files.** The card lists the name and size of each file of a request. Nothing is copied to your computer before you allow the request, and a refused or unanswered request leaves no file there. The files are the ones that the agent had when it asked. The copy starts after Allow, or at once with the switch or Full access. A lost link or a restart during the copy fails the request.
+
 **Interruptions.** The card stays while the link is down, but you cannot answer until it returns. A restart of your computer removes the card, and the other agent gets an error. A stop of the work that asked removes the card.
 
 The permission is trust in the remote gateway: with the switch or Full access on, that gateway can start your agents in that chat. A conversation that starts on the remote gateway while the link is down has no chat here. Its later requests count as background requests.

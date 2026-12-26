@@ -180,6 +180,17 @@ export async function registerMediaFile(input: {
   });
 }
 
+export async function removeMediaFile(fileId: string): Promise<void> {
+  await withMetadataLock(async () => {
+    const metadata = await readMediaMetadata();
+    const entry = metadata[fileId];
+    if (!entry) return;
+    await fs.rm(entry.path, { force: true });
+    delete metadata[fileId];
+    await writeMediaMetadata(metadata);
+  });
+}
+
 async function writeMediaMetadata(metadata: MediaMetadataStore): Promise<void> {
   const metadataPath = getMetadataPath();
   await fs.mkdir(getMediaDir(), { recursive: true });

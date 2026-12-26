@@ -132,14 +132,15 @@ it("titles a thread conversation by its thread, also when the title comes or cha
   }
 }, 90_000);
 
-it("cuts a long title between characters", async () => {
-  const gateway = await startDurableTestGateway({ additionalAgents: [scout] });
+it("cuts a long title between characters, and gives the configured hop limit", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout], extraConfig: { agentConversations: { hopLimit: 5 } } });
   try {
     route(gateway, (last) => last.includes("Count the crates.") ? "Seven." : last.includes("aaaa") ? ask("scout", "Count the crates.") : "Noted.");
     // The 79th character is an emoji, which takes two UTF-16 units.
     expect((await gateway.send("local", `${"a".repeat(78)}🍐${"a".repeat(10)}`, { clientSendId: "e-1" })).status).toBe(202);
     await until(async () => (await list(gateway)).items.length === 1);
     expect((await list(gateway)).items[0]!.title).toBe(`${"a".repeat(78)}🍐…`);
+    expect((await list(gateway)).items[0]!.hopLimit).toBe(5);
   } finally {
     await gateway.close();
   }

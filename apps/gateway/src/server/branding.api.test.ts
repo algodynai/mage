@@ -83,6 +83,7 @@ describe("branding icon and manifest API", () => {
     ["/branding/apple-touch-icon", "apple-touch-icon.png", "image/png"],
     ["/branding/default/icon-192.png", "icon-192.png", "image/png"],
     ["/branding/default/icon-512.png", "icon-512.png", "image/png"],
+    ["/branding/default/mark.png", "mark.png", "image/png"],
   ])("serves the Mage icon at %s when no icon is configured", async (route, file, type) => {
     const { api, tmpDir } = await setup();
     dirs.push(tmpDir);

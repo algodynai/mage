@@ -12,6 +12,7 @@ export const DEFAULT_BRAND_ICONS = {
   appleTouch: "apple-touch-icon.png",
   manifest192: "icon-192.png",
   manifest512: "icon-512.png",
+  mark: "mark.png",
 } as const;
 
 export type DefaultBrandIcon = (typeof DEFAULT_BRAND_ICONS)[keyof typeof DEFAULT_BRAND_ICONS];

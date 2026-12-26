@@ -45,6 +45,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Durable chats and rooms name an exhausted provider quota, and Mage sends the quota notice to the administrator channel. Before, they showed a general error.
 - The chat no longer jumps when an agent starts to answer: your message and the "Thinking…" line keep their place from the moment you send.
 - The checkmark of the "Worked for…" line in chats and rooms is centered on its text.
+- The Mage logo on the sign-in, approval, device link and account pairing pages lines up with the text below it. There and in the setup of the Mac app it has no light tile in dark mode. A configured logo or icon looks as before.
 - Search in the sidebar keeps its size and its last hits while you type.
 - A focus of the window no longer blanks the app on a multi-user gateway.
 - Scrolling in a chat no longer jumps back when activity details load.

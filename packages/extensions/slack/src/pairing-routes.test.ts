@@ -49,7 +49,7 @@ describe("Slack pairing web routes", () => {
     const html = await (await app.request(url)).text();
     expect(html).toContain("<title>Connect Slack to Mage</title>");
     expect(html).toContain('href="/api/theme.css"');
-    expect(html).toContain('src="/api/branding/apple-touch-icon"');
+    expect(html).toContain('src="/api/branding/default/mark.png"');
     expect(html).not.toContain("/api/branding/logo");
     expect(html).not.toContain("fonts.googleapis.com");
   });

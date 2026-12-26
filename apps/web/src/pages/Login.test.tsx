@@ -70,6 +70,20 @@ it("uses the current platform name for sign-in text and the logo's accessible na
   expect(getByText(root, "Mage")).toBeTruthy();
 });
 
+it.each([
+  ["Mage's mark without branding", undefined, "/api/branding/default/mark.png", "28"],
+  ["Mage's mark with only a custom name", { name: "Acme" }, "/api/branding/default/mark.png", "28"],
+  ["the configured icon", { icon: "/api/branding/icon" }, "/api/branding/apple-touch-icon", "36"],
+  ["the configured logo before the icon", { logo: "/api/branding/logo", icon: "/api/branding/icon" }, "/api/branding/logo", "36"],
+])("shows %s", (_label, branding, src, size) => {
+  setCapabilitiesForTests({ multiUser: true, branding });
+  mount();
+  const image = root.querySelector(".ui-access__brand img")!;
+  expect(image.getAttribute("src")).toBe(src);
+  expect(image.getAttribute("width")).toBe(size);
+  expect(image.classList.contains("ui-access__mark--custom")).toBe(size === "36");
+});
+
 it("titles the page by mode, shows one Google button on a Google-only gateway, and labels password fields", () => {
   setCapabilitiesForTests({ multiUser: true, authMethods: { google: true, emailAndPassword: false } });
   mount();

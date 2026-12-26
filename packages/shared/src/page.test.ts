@@ -34,4 +34,12 @@ describe("shared gateway page", () => {
     }
     expect(declaredSystemDark).toEqual(declaredDark);
   });
+
+  it.each([
+    ["Mage's mark without branding", undefined, '<img src="/api/branding/default/mark.png" alt="Mage" width="28" height="28">'],
+    ["the configured icon", { icon: "icon.png" }, '<img class="custom" src="/api/branding/apple-touch-icon" alt="Mage" width="36" height="36">'],
+    ["the configured logo before the icon", { logo: "logo.svg", icon: "icon.png" }, '<img class="custom" src="/api/branding/logo" alt="Mage" width="36" height="36">'],
+  ])("shows %s", (_label, branding, image) => {
+    expect(renderPage({ surface: "Slack", branding, cookie: null, content: "" })).toContain(image);
+  });
 });

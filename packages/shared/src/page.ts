@@ -5,7 +5,7 @@ export type Theme = "light" | "dark";
 export interface PageOptions {
   /** Surface name in the title, for example "Slack" or "Mattermost". */
   surface: string;
-  branding?: { name?: string | null; logo?: string | null } | null;
+  branding?: { name?: string | null; logo?: string | null; icon?: string | null } | null;
   /** The request Cookie header. The mage-theme cookie selects the theme. */
   cookie?: string | null;
   content: string;
@@ -98,7 +98,8 @@ body { font-family: var(--font); background: var(--canvas); color: var(--ink); -
 main { min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: min(16vh, 140px) 24px 48px; background: var(--canvas); color: var(--ink); }
 .col { width: 100%; max-width: 380px; overflow-wrap: anywhere; }
 .brand { display: flex; align-items: center; gap: 10px; margin: 0 0 28px; font: 600 16px/22px var(--font); }
-.brand img { display: block; width: 36px; height: 36px; border-radius: 9px; object-fit: contain; flex: none; }
+.brand img { display: block; width: 28px; height: 28px; object-fit: contain; flex: none; }
+.brand img.custom { width: 36px; height: 36px; border-radius: 9px; }
 h1 { margin: 0 0 24px; font: 600 24px/30px var(--font); letter-spacing: -0.01em; color: var(--ink); }
 .lead { margin: -12px 0 0; font: 400 15px/23px var(--font); color: var(--ink); }
 .lead--icon { display: flex; gap: 8px; align-items: flex-start; }
@@ -130,6 +131,10 @@ export function renderPage(options: PageOptions): string {
   const surface = escapeHtml(options.surface);
   const theme = parseThemeCookie(options.cookie);
   const themeAttribute = theme ? ` data-theme="${theme}"` : "";
-  const logo = options.branding?.logo ? "/api/branding/logo" : "/api/branding/apple-touch-icon";
-  return `<!doctype html><html lang="en"${themeAttribute}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect ${surface} to ${name}</title><style>${PAGE_STYLE}</style><link rel="stylesheet" href="/api/theme.css"></head><body><main><div class="col"><div class="brand"><img src="${logo}" alt="${name}" width="36" height="36"><span>${name}</span></div><h1>Connect ${surface} to ${name}</h1>${options.content}</div></main></body></html>`;
+  // A configured logo or icon keeps its rounded tile. Mage's own mark is transparent and cropped tight.
+  const custom = options.branding?.logo ? "/api/branding/logo" : options.branding?.icon ? "/api/branding/apple-touch-icon" : undefined;
+  const logo = custom
+    ? `<img class="custom" src="${custom}" alt="${name}" width="36" height="36">`
+    : `<img src="/api/branding/default/mark.png" alt="${name}" width="28" height="28">`;
+  return `<!doctype html><html lang="en"${themeAttribute}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect ${surface} to ${name}</title><style>${PAGE_STYLE}</style><link rel="stylesheet" href="/api/theme.css"></head><body><main><div class="col"><div class="brand">${logo}<span>${name}</span></div><h1>Connect ${surface} to ${name}</h1>${options.content}</div></main></body></html>`;
 }

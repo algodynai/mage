@@ -2,14 +2,17 @@ import { Show, type JSX } from "solid-js";
 import { capabilities, configuredPlatformName } from "../lib/capabilities";
 import "./AccessPage.css";
 
+/** The configured logo or icon in a rounded tile, or Mage's own mark: transparent and cropped tight, so it lines up with the text. */
 export function BrandMark(props: { large?: boolean; class?: string; alt?: string }) {
+  const custom = () => capabilities.branding?.logo || (capabilities.branding?.icon ? "/api/branding/apple-touch-icon" : undefined);
+  const size = () => custom() ? (props.large ? 40 : 36) : (props.large ? 32 : 28);
   return (
     <img
-      class={["ui-access__mark", props.large ? "ui-access__mark--lg" : "", props.class ?? ""].filter(Boolean).join(" ")}
-      src={capabilities.branding?.logo || "/api/branding/apple-touch-icon"}
+      class={["ui-access__mark", custom() ? "ui-access__mark--custom" : "", props.large ? "ui-access__mark--lg" : "", props.class ?? ""].filter(Boolean).join(" ")}
+      src={custom() ?? "/api/branding/default/mark.png"}
       alt={props.alt ?? configuredPlatformName()}
-      width={props.large ? 40 : 36}
-      height={props.large ? 40 : 36}
+      width={size()}
+      height={size()}
     />
   );
 }

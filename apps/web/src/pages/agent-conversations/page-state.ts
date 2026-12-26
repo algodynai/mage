@@ -105,6 +105,8 @@ export function createAgentConversationsPage() {
   const [moreState, setMoreState] = createSignal<"idle" | "loading" | "failed">("idle");
   const [revision, setRevision] = createSignal(0);
   const lifetime = new AbortController();
+  // The access changed, and the loaded pages are not read again yet.
+  let outdated = false;
 
   async function read({ view, agent, q }: AgentConversationsFilter, before?: string): Promise<Read | null> {
     const query = { agent, q, before };
@@ -112,6 +114,7 @@ export function createAgentConversationsPage() {
     const response = await fetchAgentConversationPage(view, query, signal);
     if (!response) return null;
     const { user, counts, agents, access, next } = response;
+    if (meta() && meta()!.access !== access) outdated = true;
     return {
       meta: { user, counts, agents, access },
       next,
@@ -172,6 +175,7 @@ export function createAgentConversationsPage() {
       setFailed(false);
       const rest = keep && below(keep, result);
       const older = !!rest && rest.conversations.length + rest.runs.length > 0;
+      outdated = false;
       setLoaded({
         filter: wanted,
         conversations: merge(rest?.conversations ?? [], result.conversations, byConversation),
@@ -182,7 +186,8 @@ export function createAgentConversationsPage() {
       if (stale()) return;
       setFailed(true);
       // Old entries of another filter would read as the answer to this one.
-      if (loaded() && filterKey(loaded()!.filter) !== filterKey(wanted)) setLoaded(undefined);
+      // After an access change, they can hold runs that the viewer can no longer see.
+      if (outdated || (loaded() && filterKey(loaded()!.filter) !== filterKey(wanted))) setLoaded(undefined);
     } finally {
       if (current === generation) {
         reading = false;

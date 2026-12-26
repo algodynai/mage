@@ -484,21 +484,41 @@ describe("live update and pages", () => {
     expect(text(table())).toContain("Newest task");
   });
 
+  it("drops loaded runs when the read after an access change fails", async () => {
+    const newest = run({ id: "n1", agentId: "pom", name: "Pom", task: "Newest task", status: "done" });
+    const older = run({ id: "o1", agentId: "bird", name: "Bird", conversationId: "c2", task: "Guard the nest", status: "done", startedAt: NOW - 90 * minute });
+    const counts = { conversations: 0, agents: 0 };
+    runsResponse = (query) => query.get("before")
+      ? { access: "bird,pom", counts, items: [older] } : { access: "bird,pom", counts, items: [newest], next: "p2" };
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("Guard the nest"));
+    runsResponse = (query) => query.get("before") ? 500 : { access: "pom", counts, items: [newest], next: "p2" };
+    changed("n1");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => getByText(container, "Couldn’t load agent conversations."));
+    expect(queryByText(container, "Guard the nest")).toBeNull();
+  });
+
   it("drops loaded runs when Load more shows that the access changed", async () => {
     const at = (id: string, task: string, minutes: number) =>
       run({ id, agentId: "pom", name: "Pom", task, status: "done", startedAt: NOW - minutes * minute });
-    const [newest, restricted, oldest] = [at("n", "Newest task", 1), at("r", "Guard the nest", 20), at("o", "Oldest task", 30)];
+    const [newest, restricted, oldest] = [at("n", "Newest task", 1),
+      { ...at("r", "Guard the nest", 20), agentId: "bird", name: "Bird" }, at("o", "Older task", 30)];
+    const counts = { conversations: 0, agents: 0 };
     runsResponse = (query) => query.get("before")
-      ? { access: "bird,pom", items: [restricted], next: "p3" } : { access: "bird,pom", items: [newest], next: "p2" };
+      ? { access: "bird,pom", counts, items: [restricted], next: "p3" } : { access: "bird,pom", counts, items: [newest], next: "p2" };
     mount("/agent-conversations?view=runs");
     await waitFor(() => title("Load more"));
     fireEvent.click(title("Load more"));
     await waitFor(() => expect(text(table())).toContain("Guard the nest"));
     // No event and no live run: only the next page tells that Bird is gone.
     runsResponse = (query) => query.get("before")
-      ? { access: "pom", items: [oldest] } : { access: "pom", items: [newest], next: "p2" };
+      ? { access: "pom", counts, items: [oldest] } : { access: "pom", counts, items: [newest], next: "p2" };
     fireEvent.click(title("Load more"));
     await waitFor(() => expect(text(table())).not.toContain("Guard the nest"));
+    await waitFor(() => expect(text(table())).toContain("Older task"));
     expect(text(table())).toContain("Newest task");
   });
 

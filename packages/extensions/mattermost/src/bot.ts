@@ -263,8 +263,11 @@ function createBot(params: {
             const threadKey = post.root_id || post.id;
             const unlocked = !realMention && !typed && !bound && route.threadUnlock && !!post.root_id && !isBotPost(post) &&
               (mentionedThreads.has(threadKey) || (await rootIsOwnPost(route, post.root_id)));
+            // Admission only: the conversation stays the shared place.
+            const pairedUserId = ctx.getConfig().extensions?.multiUser?.enabled === true && !isBotPost(post)
+              ? getSurfaceLinkService()?.resolve("mattermost", server, post.user_id) : undefined;
             const result = await ctx.submitChannelInput({
-              ...input, surface, text: gate.text, ...(threadRoot && { threadRoot }),
+              ...input, surface, text: gate.text, ...(threadRoot && { threadRoot }), ...(pairedUserId && { pairedUserId }),
               mentioned: realMention || unlocked,
               message: { id: post.id, timestamp: post.create_at }, requestId: `mm:${server}:${post.id}`, externallyShared,
             });

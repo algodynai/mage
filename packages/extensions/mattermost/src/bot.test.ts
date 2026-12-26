@@ -857,6 +857,37 @@ describe("Mattermost bot", () => {
     }
   });
 
+  it.each([
+    ["channel", "O", "paired", true, false, "account-orchard-alice"],
+    ["group", "G", "paired", true, false, "account-orchard-alice"],
+    ["channel", "O", "unpaired", true, false, undefined],
+    ["channel", "O", "bot", true, true, undefined],
+    ["channel", "O", "single-user", false, false, undefined],
+  ] as const)("names the paired account on a %s post (%s, %s author)", async (kind, type, _case, multiUser, fromBot, expected) => {
+    const ctx = await startComponent({ [CHANNEL]: { agent: "support", allowBots: true } }, { allowBots: true });
+    const config = ctx.getConfig();
+    ctx.getConfig = () => ({ ...config, extensions: { ...config.extensions, ...(multiUser && { multiUser: { enabled: true, sessionSecret: "mattermost-pairing-test-secret" } }) } });
+    const submit = vi.fn().mockResolvedValue({ status: "admitted", duplicate: false });
+    ctx.submitChannelInput = submit;
+    server.channels.get(CHANNEL)!.type = type;
+    const unregister = registerSurfaceLinkService({ baseUrl: "https://gateway.example.test",
+      issue: vi.fn(), inspect: vi.fn(), redeem: vi.fn(), unlink: vi.fn(), list: vi.fn(),
+      resolve: vi.fn((surface: string, scope: string, externalId: string) =>
+        surface === "mattermost" && scope === URL_ && externalId === ALICE.id && _case !== "unpaired" ? "account-orchard-alice" : undefined),
+    });
+    try {
+      const post = userPost("@mage Where are the pear trays?", fromBot ? { props: { from_bot: "true" } } : {});
+      await bot!.handleEvent({ event: "posted", data: { post: JSON.stringify(post), channel_type: type, sender_name: "@alice" } });
+      expect(submit).toHaveBeenCalledOnce();
+      const input = submit.mock.calls[0]![0];
+      expect(input.kind).toBe(kind);
+      expect(input.pairedUserId).toBe(expected);
+      expect(input.owner).toBeUndefined();
+    } finally {
+      unregister();
+    }
+  });
+
   it("uses the DM route for unconfigured groups across live and reconnect events", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
     try {

@@ -86,11 +86,6 @@ export function assertCliRuntimeInput(agent: AgentConfig, role: string | undefin
   if (!levelExempt && !cliRuntimeAllowed(mode, role)) throw new UserFacingError(CLI_RUNTIME_DENIED);
 }
 
-/** An interactive channel or DM author with no Mage account gets no CLI turn on a multi-user gateway. */
-export function cliRuntimeNeedsAccount(agent: AgentConfig | undefined, config: GatewayConfig = loadConfig()): boolean {
-  return !!agent && config.extensions?.multiUser?.enabled === true && isCliRuntimeAgent(agent);
-}
-
 const nonInteractiveSources = new Set(["web", "scheduler", "cli", "heartbeat", "webhook", "agent"]);
 
 /**

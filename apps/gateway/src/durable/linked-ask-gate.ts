@@ -23,7 +23,7 @@ type Request = {
   peer: AgentRunPeer;
   start: RemoteStart;
   waiting: { approvalId: string; abort: AbortController; parentRunId?: string };
-  /** The link came back. A switch applies when the other gateway shows that it still asks. */
+  /** The link came back. The card and a switch wait until the other gateway shows that it still asks. */
   reconnected?: boolean;
 };
 
@@ -130,6 +130,7 @@ export class LinkedAskGate {
     if (!request || request.peer.key !== peer) return;
     if (request.reconnected) {
       request.reconnected = false;
+      this.approvals.setAskConnected(request.waiting.approvalId, true);
       this.applySwitch(request);
     }
     return { pending: true };
@@ -162,8 +163,8 @@ export class LinkedAskGate {
   connection(peer: string, connected: boolean) {
     for (const request of this.requests.values()) {
       if (request.peer.key !== peer) continue;
-      this.approvals.setAskConnected(request.waiting.approvalId, connected);
-      // The other gateway can have stopped the request while the link was down, so a switch does not apply yet.
+      // The other gateway can have stopped the request while the link was down, so nothing can allow it yet.
+      if (!connected) this.approvals.setAskConnected(request.waiting.approvalId, false);
       request.reconnected = connected;
     }
   }

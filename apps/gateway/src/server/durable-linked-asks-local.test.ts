@@ -365,3 +365,97 @@ it("lets Lode ask a local agent and Pom without a card, and asks again when Pom 
   await until(async () => expect(await localFeed(gateways)).toContain("Iris done."));
   iris.close();
 }, 90_000);
+
+it("keeps the card of a laptop conversation when the other gateway restarts, and answers after Allow", async () => {
+  const gateways = await start();
+  const { hub, desktop, transport } = gateways;
+  const iris = await page(gateways, "pilot");
+  hub.script(askTool(LODE, "Survive."), "Pom is done.");
+  await desktop.script(askTool(POM, "Ask Lode."), "Lode survived.", "Iris is done.", "Iris woke.");
+  await say(gateways, "Ask Pom.");
+  const card = await iris.card("Survive.");
+  transport.setOnline(false);
+  await hub.restart();
+  transport.setTarget(new URL((await hub.request("alice", "/health")).url));
+  hub.script("Pom is done.", "Pom is done.");
+  transport.setOnline(true);
+  await until(() => expect(iris.cards()[0]).toMatchObject({ approvalId: card.approvalId, ask: { connected: true } }));
+  iris.answer(iris.cards()[0]!, true);
+  await until(async () => expect(await localRuns(gateways, "scout")).toHaveLength(1));
+  await until(async () => expect((await hubRuns(gateways)).map((run) => run.status)).toEqual(["done", "done"]));
+  await until(async () => expect((await localRuns(gateways))[0]).toMatchObject({ status: "done" }));
+  iris.close();
+}, 90_000);
+
+it("ends a waiting request of a laptop conversation when the laptop restarts", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const iris = await page(gateways, "pilot");
+  hub.script(askTool(LODE, "Lost here."), "Pom goes on.");
+  await desktop.script(askTool(POM, "Ask Lode."), "Iris is done.");
+  await say(gateways, "Ask Pom.");
+  await iris.card("Lost here.");
+  iris.close();
+  await desktop.stop();
+  await desktop.start();
+  await desktop.script("Iris is done.", "Iris woke.");
+  await until(async () => expect(JSON.stringify(hub.requests.map((request) => request.messages)))
+    .toContain("orchard-desktop restarted before alice answered. scout did not get the request."));
+  await until(async () => expect((await hubRuns(gateways)).map((run) => [run.agentId, run.status])).toEqual([["iris", "done"]]));
+  const after = await page(gateways, "pilot");
+  expect(await localRuns(gateways, "scout")).toEqual([]);
+  expect(after.cards()).toEqual([]);
+  after.close();
+}, 90_000);
+
+it("lets a live run go on and stop after the switch goes off, and asks for the next request", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const pom = await page(gateways, POM);
+  await settings(gateways, POM, { askAgents: true });
+  hub.script(askTool(LODE, "Long work."), "Unused.");
+  await desktop.pauseAfter();
+  pom.send("Ask.");
+  await until(async () => expect(await localRuns(gateways, "scout")).toMatchObject([{ status: "working" }]));
+  await settings(gateways, POM, { askAgents: false });
+  expect(await localRuns(gateways, "scout")).toMatchObject([{ status: "working" }]);
+  await say(gateways, "/stop", undefined, POM);
+  await until(async () => expect(await localRuns(gateways, "scout")).toMatchObject([{ status: "stopped" }]));
+  hub.script(askTool(LODE, "Next."), "Unused.");
+  pom.send("Again.");
+  await pom.card("Next.");
+  expect(await localRuns(gateways, "scout")).toHaveLength(1);
+  pom.close();
+}, 90_000);
+
+it("keeps a thread asking when Main has the switch on", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const thread = await (await desktop.request("/api/agents/pilot/threads", json("POST", { title: "Loaves" }))).json() as { id: string };
+  expect((await settings(gateways, "pilot", { askAgents: true })).status).toBe(200);
+  expect(await (await settings(gateways, "pilot", undefined, `session:thread:${thread.id}`)).json()).toMatchObject({ askAgents: false });
+  const inThread = await page(gateways, "pilot", thread.id);
+  hub.script(askTool(LODE, "Thread request."), "Unused.");
+  await desktop.script(askTool(POM, "Ask Lode."), "Unused.");
+  await say(gateways, "Ask Pom.", `thread:${thread.id}`);
+  await inThread.card("Thread request.");
+  expect(await localRuns(gateways, "scout")).toEqual([]);
+  inThread.close();
+}, 90_000);
+
+it("holds the hop limit of the other gateway for a pair that asks in both directions", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const pom = await page(gateways, POM);
+  await settings(gateways, POM, { askAgents: true });
+  // Pom -> Lode -> Pom -> Lode are the 3 hops. Lode then asks Pom a fourth time.
+  hub.script(askTool(LODE, "Hop 1."), askTool(LODE, "Hop 3."), "Pom answers Lode.", "Chain done.");
+  await desktop.script(askTool(POM, "Hop 2."), askTool(POM, "Hop 4."), "No hop left.", "Lode done.");
+  pom.send("Start.");
+  await until(async () => expect(await hubFeed(gateways)).toContain("Chain done."));
+  expect((await hubRuns(gateways)).map((run) => run.task).sort()).toEqual(["Hop 1.", "Hop 2.", "Hop 3."]);
+  const lodeRuns = await Promise.all((await localRuns(gateways, "scout")).map(async (run) =>
+    JSON.stringify(await (await desktop.request(`/api/agents/scout/agent-runs/${run.id}`)).json())));
+  expect(lodeRuns.join()).toContain("used all 3 hops");
+  pom.close();
+}, 90_000);

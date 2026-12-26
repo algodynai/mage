@@ -1325,7 +1325,8 @@ export class AgentRunsService {
     const run = this.store.getRun(runId);
     if (!run) return;
     // A run that only failed because of the offline limit can still work on its gateway.
-    const targets = [...this.store.descendantsOf(runId), run]
+    // The run goes first: a linked gateway that stops a child first lets the run above it go on with the child's result.
+    const targets = [run, ...this.store.descendantsOf(runId)]
       .filter((target) => isLive(target) || (target.status === "failed" && target.openRemote));
     // Mark all runs before a waiter wakes, so that no run of the tree can settle or start another.
     for (const target of targets) {

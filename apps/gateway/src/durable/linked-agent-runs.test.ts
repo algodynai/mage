@@ -401,6 +401,26 @@ it("lets a switch that was turned on while the link was down apply only to a req
   expect(gateway.callers).toHaveLength(1);
 });
 
+it("takes no Allow after a reconnection until the other gateway shows that it still asks", async () => {
+  const gateway = await keptHere();
+  const stopped = gateway.back();
+  const waiting = gateway.back();
+  await gateway.request(stopped);
+  await gateway.request(waiting);
+  const [first, second] = gateway.cards();
+  gateway.connect(linkedRoomPeerKey(ridge)).close();
+  const link = gateway.connect(linkedRoomPeerKey(ridge));
+  // The user stopped this request during the outage, and the stop is still on its way.
+  gateway.approvals.answer(first!.approvalId, true);
+  await link.request({ op: "ask_stop", runId: stopped.runId, stoppedBy: "Pilot" });
+  expect(gateway.callers).toEqual([]);
+
+  expect(gateway.approvals.answer(second!.approvalId, true)).toBe(false);
+  await link.request({ op: "ask_status", runId: waiting.runId });
+  expect(gateway.approvals.answer(second!.approvalId, true)).toBe(true);
+  await vi.waitFor(() => expect(gateway.callers).toEqual(["iris@ridge"]));
+});
+
 it("gives the asking agent a refusal that comes later as a tool error", async () => {
   let runId = "";
   const { ask, links } = await linkedService({ key: "alice", userId: "alice", answer: (frame) => {

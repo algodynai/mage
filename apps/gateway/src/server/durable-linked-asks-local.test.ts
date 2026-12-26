@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRun, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
+import type { AgentRun, AgentRunDetail, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { json, linkedGateways } from "../test-utils/linked-rooms.js";
 
@@ -110,6 +110,10 @@ it("asks in the chat of a laptop conversation, starts the agent once after Allow
   expect(await hubRuns(gateways, "iris")).toMatchObject([{ agentId: "iris", status: "waiting", needsOk: true }]);
   expect((await hubRuns(gateways))[0]!.waitingFor).toBeUndefined();
   await until(async () => expect(await localRuns(gateways)).toMatchObject([{ agentId: POM, needsOk: true }]));
+  // The run of Pom shows no run below it before the answer.
+  const [pom] = (await localRuns(gateways)).filter((run) => run.agentId === POM);
+  const hubPom = await (await hub.request("alice", `/api/agents/iris/agent-runs/${pom!.id}`)).json() as AgentRunDetail;
+  expect(hubPom).toMatchObject({ agentId: "iris", needsOk: true, children: [] });
 
   const other = await page(gateways, "pilot");
   expect((await other.card()).approvalId).toBe(card.approvalId);

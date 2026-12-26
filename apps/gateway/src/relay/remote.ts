@@ -200,8 +200,9 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   if (typeof record.agentId === "string") {
     record.agentId = addGatewaySuffix(record.agentId, gatewayName);
   }
+  const ownCaller = localAgentNamed(record.callerAgentId);
   if (typeof record.callerAgentId === "string") {
-    record.callerAgentId = localAgentNamed(record.callerAgentId)?.id ?? addGatewaySuffix(record.callerAgentId, gatewayName);
+    record.callerAgentId = ownCaller?.id ?? addGatewaySuffix(record.callerAgentId, gatewayName);
   }
   // Agent runs also name agents in the wait list and in the origin chat.
   if (Array.isArray(record.waitingFor)) record.waitingFor = suffixAgentIds(record.waitingFor, gatewayName);
@@ -222,6 +223,7 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   for (const key of ["avatar", "callerAvatar"]) {
     if (typeof record[key] === "string") record[key] = suffixAvatarUrl(record[key], gatewayName);
   }
+  if (ownCaller) record.callerAvatar = resolveAvatarForApi(ownCaller);
   return record;
 }
 

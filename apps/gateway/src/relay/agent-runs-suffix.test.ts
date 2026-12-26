@@ -82,3 +82,9 @@ it("keeps the name of an askable agent of this computer, with its local avatar",
     instructions: "text",
   });
 });
+
+it("keeps the local avatar of a caller that is an agent of this computer", () => {
+  const body = { agentId: "pom", callerAgentId: "scout@orchard-desktop", callerAvatar: "/api/agents/scout%40orchard-desktop/avatar" };
+
+  expect(suffixAgentIds(body, "Mac-Studio")).toEqual({ agentId: "pom@Mac-Studio", callerAgentId: "scout", callerAvatar: "🦉" });
+});

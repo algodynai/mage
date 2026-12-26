@@ -1436,7 +1436,8 @@ export class AgentRunsService {
   async childrenOf(viewerOwner: string, run: AgentRunRecord): Promise<AgentRunRecord[]> {
     const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
     return this.store.runsInConversation(run.conversationId)
-      .filter((child) => child.parentRunId === run.id && (child.askedPeer || visible.has(child.askedAgentId)));
+      // A request without an answer is not a run.
+      .filter((child) => !child.asking && child.parentRunId === run.id && (child.askedPeer || visible.has(child.askedAgentId)));
   }
 
   runById(runId: string) { return this.store.getRun(runId); }

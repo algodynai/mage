@@ -2056,6 +2056,19 @@ describe("ChatView abort handling", () => {
       dispose();
     });
 
+    it("shows no step for a waiting request whose call already returned", async () => {
+      const { container, dispose } = await renderLivePom([
+        { id: "t0", name: "read_file", status: "done", isError: false, arguments: { path: "a" } },
+        { ...runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."), status: "done", result: { text: '{"status":"waiting"}' } },
+      ]);
+      await waitFor(() => expect(container.querySelector(".yp-activity__line")).toBeTruthy());
+      fireEvent.click(container.querySelector(".yp-activity__line")!);
+      await waitFor(() => expect(getByText(container, "Asking lode@Thinhs-MacBook")).toBeTruthy());
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(queryByText(container, "Asking lode@Thinhs-MacBook")).toBeNull());
+      dispose();
+    });
+
     it("shows only the OK line while a resumed request waits", async () => {
       // The relay names an agent of this computer by its plain ID in the runs.
       const earlier = { id: "r1", agentId: "lode", name: "Lode", status: "done", toolCallId: "t0", task: "Fix it.", startedAt: 1, endedAt: 2 };

@@ -1,4 +1,4 @@
-import type { WebCompletion, WsFeedMessage, WsRoomFeedMessage, WsSubagentChangedEvent } from "@mage/shared/types";
+import type { WebCompletion, WsAgentRunChangedEvent, WsFeedMessage, WsRoomFeedMessage, WsSubagentChangedEvent } from "@mage/shared/types";
 import { getWsUrl, type WsStreamEvent } from "./ws";
 
 export type RealtimeInterest =
@@ -8,6 +8,7 @@ export type RealtimeInterest =
   | { type: "status" }
   | { type: "project"; projectId?: string }
   | { type: "subagents" }
+  | { type: "agent_runs" }
   | { type: "orchestrator" };
 
 export type RealtimeEvent =
@@ -22,6 +23,7 @@ export type RealtimeEvent =
   | { type: "agent_activity"; agentId: string }
   | { type: "agent_changed"; projectId: string }
   | WsSubagentChangedEvent
+  | WsAgentRunChangedEvent
   | { type: `orchestrator.${string}`; [key: string]: unknown }
   | WsStreamEvent
   | WsFeedMessage
@@ -74,6 +76,9 @@ function shouldDeliver(
   }
   if (event.type === "subagent_changed") {
     return hasInterest(interests, "subagents");
+  }
+  if (event.type === "agent_run_changed") {
+    return hasInterest(interests, "agent_runs");
   }
   if (event.type.startsWith("orchestrator.")) {
     return hasInterest(interests, "orchestrator");

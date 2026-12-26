@@ -4,6 +4,7 @@ import { selfImprovementPrompt } from "../agents/self-improvement.js";
 import { ensureWorkspaceFiles, FIRST_RUN_BOOTSTRAP_PROMPT } from "../agents/workspace.js";
 import { resolveWorkspaceDir } from "../config/index.js";
 import type { ExtensionRuntime } from "../extensions/runtime.js";
+import type { AskableAgent } from "./agent-runs.js";
 import { durableExtensionEnv } from "./env.js";
 import type { mainPrincipal } from "./principal.js";
 
@@ -17,6 +18,15 @@ const turnPlanInstructions = [
   "Add a short step `note` when a mid-task user message changes that step. If a step may be unfinished, for example after a restart, set it to `attention` with a short note and leave it out of completed steps.",
   "Single-command answers and plain conversation need no plan. Use `plan_update` for long-lived goals and `turn_plan` for this turn's steps.",
 ].join("\n");
+
+export function askAgentsBlock(agents: readonly AskableAgent[]) {
+  return [
+    "<available_agents>",
+    "You can ask these agents for help with ask_agent.",
+    ...agents.map(({ id, name, role }) => `- ${id}: ${name}${role ? `, ${role}` : ""}`),
+    "</available_agents>",
+  ].join("\n");
+}
 
 export function durablePromptContributions(
   agent: AgentConfig, config: GatewayConfig, principal: ReturnType<typeof mainPrincipal>, runtime: ExtensionRuntime, shared: boolean,
@@ -32,6 +42,7 @@ export async function durableInstructions(
   shared: boolean,
   deferralSummary?: string,
   room?: { files: string; instructions?: string; notes: string },
+  askAgents?: readonly AskableAgent[],
 ) {
   const workspaceDir = resolveWorkspaceDir(agent.workspaceDir ?? agent.workspace);
   const firstRun = await ensureWorkspaceFiles(workspaceDir);
@@ -51,6 +62,7 @@ export async function durableInstructions(
     room?.files && `## Room files\n${room.files}`,
     agent.codemode && codemodeGuidance(),
     deferralSummary,
+    askAgents?.length && askAgentsBlock(askAgents),
     principal.sessionId === DURABLE_MAIN_SESSION_ID && turnPlanInstructions,
     "User messages carry a [from <name> via web] header.",
     activityInstructions,

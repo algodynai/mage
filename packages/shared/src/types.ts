@@ -2845,7 +2845,7 @@ export type TurnPlan = {
 };
 
 export type FeedItem = FeedMessage & (
-  | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook"; run?: string; senderId?: string; mentions?: RoomMention[] }
+  | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[] }
   | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[] }
   | { role: "failure"; kind: RunFailureKind }
   | { role: "seam"; reason: "manual" | "threshold" | "overflow"; carried: { firstKept: string; indexed: number } }
@@ -2905,6 +2905,40 @@ export type RoomRunTrace = {
   stopped?: true;
 };
 
+export type AgentRun = {
+  id: string;
+  conversationId: string;
+  parentRunId: string | null;
+  resumes?: string;
+  agentId: string;
+  name: string;
+  role?: string;
+  avatar?: string;
+  callerAgentId: string;
+  callerName: string;
+  toolCallId: string;
+  origin: { kind: "chat"; agentId: string; conversation: string; request: string };
+  task: string;
+  status: "working" | "waiting" | "done" | "failed" | "stopped";
+  waitingFor?: { runId: string; agentId: string; name: string }[];
+  waits: { startedAt: number; endedAt?: number; runIds: string[] }[];
+  startedAt: number;
+  endedAt?: number;
+  hop: number;
+  error?: string;
+  stoppedBy?: string;
+};
+
+export type AgentRunDetail = AgentRun & { reply?: string; steps: Pick<RoomRunTrace, "items" | "live"> };
+
+export type WsAgentRunChangedEvent = {
+  type: "agent_run_changed";
+  owner?: string;
+  agentId?: string;
+  runId: string;
+  status: AgentRun["status"];
+};
+
 export type FeedWindow = {
   items: FeedItem[];
   hasBefore: boolean;
@@ -2935,6 +2969,7 @@ export type WsServerMessage =
   | { type: "agent_activity"; agentId: string }
   | WsAgentChangedEvent
   | WsSubagentChangedEvent
+  | WsAgentRunChangedEvent
   | WsActiveTurnSnapshot
   | WsDeviceApprovalRequest
   | WsDeviceApprovalResolved;

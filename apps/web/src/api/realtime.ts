@@ -1,5 +1,5 @@
 import type { McpAppView, McpAppViewReference } from "@mage/shared/types";
-import type { WsSubagentChangedEvent } from "@mage/shared/types";
+import type { WsAgentRunChangedEvent, WsSubagentChangedEvent } from "@mage/shared/types";
 import type { WsDeviceApprovalRequest, WsDeviceApprovalResolved } from "@mage/shared";
 import type { ActiveTurn } from "./agents";
 import { dispatchWsEvent, wsDebug, type WsStreamEvent } from "./ws";
@@ -36,6 +36,7 @@ export type SubscriptionCallbacks = {
   onDone?: () => void;
   onHistoryUpdated?: (sessionId?: string) => void;
   onSubagentChanged?: (event: WsSubagentChangedEvent) => void;
+  onAgentRunChanged?: (event: WsAgentRunChangedEvent) => void;
   onError?: (error: string) => void;
   onDeviceApprovalRequest?: (request: WsDeviceApprovalRequest) => void;
   onDeviceApprovalResolved?: (resolved: WsDeviceApprovalResolved) => void;
@@ -55,7 +56,8 @@ export function subscribeToSession(
 ): RealtimeSubscription {
   return subscribeToRealtime({
     interests: [{ type: "session", agentId, sessionKey, sessionId, deviceChat },
-      ...(callbacks.onSubagentChanged ? [{ type: "subagents" as const }] : [])],
+      ...(callbacks.onSubagentChanged ? [{ type: "subagents" as const }] : []),
+      ...(callbacks.onAgentRunChanged ? [{ type: "agent_runs" as const }] : [])],
     reconnect,
     onOpen: () => {
       callbacks.onConnected?.();
@@ -65,6 +67,10 @@ export function subscribeToSession(
     onEvent: (event) => {
       if (event.type === "subagent_changed") {
         callbacks.onSubagentChanged?.(event);
+        return;
+      }
+      if (event.type === "agent_run_changed") {
+        callbacks.onAgentRunChanged?.(event);
         return;
       }
       const message = event as { type: string };

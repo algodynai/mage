@@ -4012,6 +4012,7 @@ describe("ChatView abort handling", () => {
       if (url.endsWith("/threads")) return threadListError?.() ? new Response(null, { status: 502 }) : Response.json(threads);
       if (url.endsWith("/messages") && init?.method === "POST") return post(url, JSON.parse(String(init.body)));
       if (url.includes("/subagents?")) return Response.json({ error: "extension_disabled" }, { status: 404 });
+      if (url.includes("/agent-runs?")) return new Response(null, { status: 404 });
       return readFeed();
     });
     const { container } = renderView();

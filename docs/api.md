@@ -730,6 +730,33 @@ that can open the child transcript, including runs older than the latest 20.
 Pass that key as a URL-encoded query value. Team histories are read-only and
 have no entries in personal feeds, threads, search, or memory.
 
+### Agent runs
+
+An agent run is one `ask_agent` request from one agent to another. Both routes
+use the agent access check of `/api/agents/:id` on multi-user gateways. The
+viewer sees only their own runs, and only if they can use the asked agent.
+Both routes return 404 when Durable mode (Natural conversations) is off.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/agents/:id/agent-runs` | `{ items: AgentRun[] }`, newest first. It includes the runs where the agent asks or is asked. |
+| `GET /api/agents/:id/agent-runs/:runId` | `AgentRunDetail`. An unknown run, a hidden run, or a run of other agents returns 404. |
+
+The list accepts `conversation` (`main` or `thread:<id>`), `limit` (default 50,
+maximum 200), and `before` (a run ID cursor). `conversation` selects only runs
+asked directly from a chat with that ID. The gateway applies `limit` before the
+asked-agent check, so a page can have fewer items.
+
+`AgentRun` contains `id`, `conversationId`, `parentRunId`, `agentId`, `name`,
+`callerAgentId`, `callerName`, `toolCallId`, `origin` (`kind`, `agentId`,
+`conversation`, `request`), `task`, `status` (`working`, `waiting`, `done`,
+`failed`, or `stopped`), `waits`, `startedAt`, and `hop`. Optional fields are
+`resumes`, `role`, `avatar`, `waitingFor`, `endedAt`, `error`, and `stoppedBy`.
+`AgentRunDetail` adds `reply` (optional) and `steps` (`items` and `live`).
+
+The `agent_run_changed` WebSocket event contains `runId`, `status`, and
+optional `owner` and `agentId`. Multi-user gateways send it only to the owner.
+
 ## Durable threads
 
 Threads are private to the caller and their agent. Enable Durable mode for

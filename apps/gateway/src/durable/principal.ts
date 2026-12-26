@@ -16,12 +16,14 @@ export function mainIdentity(owner: string, config: GatewayConfig) {
   };
 }
 
-export function mainPrincipal(agentId: string, owner: string, config: GatewayConfig, background = false, sessionId = DURABLE_MAIN_SESSION_ID, container = false) {
+/** `askedBy` is the agent that asked for a background run. Without it, the scheduler started the run. */
+export function mainPrincipal(agentId: string, owner: string, config: GatewayConfig, background = false, sessionId = DURABLE_MAIN_SESSION_ID, container = false, askedBy?: string) {
   const identity = mainIdentity(owner, config);
   return {
     ...identity, background, sessionId,
-    source: background ? "scheduler" as const : identity.source,
-    sender: background ? { kind: "scheduler" as const } : identity.sender,
+    ...(askedBy !== undefined ? { source: "agent" as const, sender: { kind: "agent" as const, agentId: askedBy } }
+      : background ? { source: "scheduler" as const, sender: { kind: "scheduler" as const } }
+      : { source: identity.source, sender: identity.sender }),
     conversationFiles: getConversationFiles(agentId, sessionId, identity.userId, container),
   };
 }

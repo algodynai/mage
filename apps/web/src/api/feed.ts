@@ -1,4 +1,4 @@
-import type { FeedDetail, FeedHit, FeedWindow, WsFeedMessage, WsRoomFeedMessage, WsSubagentChangedEvent } from "@mage/shared/types";
+import type { FeedDetail, FeedHit, FeedWindow, WsFeedMessage, WsRoomFeedMessage, WsSubagentChangedEvent, WsAgentRunChangedEvent } from "@mage/shared/types";
 import { addGatewaySuffix } from "@mage/shared/agent-id-wire";
 import { normalizeRoomFeed, type RoomScope } from "./rooms";
 import { API_BASE, apiFetch } from "./core";
@@ -63,13 +63,16 @@ export function subscribeToFeed(
   onClose: () => void,
   onReconnect?: () => void,
   onSubagentChanged?: (event: WsSubagentChangedEvent) => void,
+  onAgentRunChanged?: (event: WsAgentRunChangedEvent) => void,
 ) {
   const stop = subscribeToRealtime({
-    interests: [{ type: "feed", agentId, limit }, ...(onSubagentChanged ? [{ type: "subagents" as const }] : [])],
+    interests: [{ type: "feed", agentId, limit }, ...(onSubagentChanged ? [{ type: "subagents" as const }] : []),
+      ...(onAgentRunChanged ? [{ type: "agent_runs" as const }] : [])],
     onClose,
     onReconnect,
     onEvent: (event) => {
       if (event.type === "subagent_changed") onSubagentChanged?.(event);
+      if (event.type === "agent_run_changed") onAgentRunChanged?.(event);
       if (event.type === "feed_snapshot" || event.type === "feed_delta" || event.type === "feed_end") {
         if (!("agentId" in event)) return;
         onFrame(event);

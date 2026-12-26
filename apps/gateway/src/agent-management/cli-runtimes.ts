@@ -91,7 +91,7 @@ export function cliRuntimeNeedsAccount(agent: AgentConfig | undefined, config: G
   return !!agent && config.extensions?.multiUser?.enabled === true && isCliRuntimeAgent(agent);
 }
 
-const nonInteractiveSources = new Set(["web", "scheduler", "cli", "heartbeat", "webhook"]);
+const nonInteractiveSources = new Set(["web", "scheduler", "cli", "heartbeat", "webhook", "agent"]);
 
 /**
  * `assertCliRuntimeInput` for a run's actor. A user actor is checked by account role. A service actor

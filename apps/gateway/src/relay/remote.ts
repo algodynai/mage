@@ -182,7 +182,13 @@ export function suffixAgentIds(value: unknown, gatewayName: string): unknown {
   if (typeof record.agentId === "string") {
     record.agentId = addGatewaySuffix(record.agentId, gatewayName);
   }
-  for (const key of ["items", "owned", "shared", "dashboard"]) {
+  if (typeof record.callerAgentId === "string") {
+    record.callerAgentId = addGatewaySuffix(record.callerAgentId, gatewayName);
+  }
+  // Agent runs also name agents in the wait list and in the origin chat.
+  if (Array.isArray(record.waitingFor)) record.waitingFor = suffixAgentIds(record.waitingFor, gatewayName);
+  if (record.origin && typeof record.origin === "object") record.origin = suffixAgentIds(record.origin, gatewayName);
+  for (const key of ["items", "steps", "owned", "shared", "dashboard"]) {
     if (record[key] && typeof record[key] === "object") record[key] = suffixAgentIds(record[key], gatewayName);
   }
   if (typeof record.avatar === "string") {

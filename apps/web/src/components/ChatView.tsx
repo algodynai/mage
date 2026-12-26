@@ -56,6 +56,7 @@ import { load as loadPanelTabs } from "./chat/appViewStorage";
 import { ChatSidePanel, canSplitPanel } from "./chat/ChatSidePanel";
 import { ChatPanelTabs } from "./chat/ChatPanelTabs";
 import { createChatSubagents } from "./chat/chat-subagents";
+import { createChatAgentRuns } from "./chat/chat-agent-runs";
 import { SubagentRunningStrip } from "./chat/SubagentRunningStrip";
 import { ChatSubagentLog } from "./chat/ChatSubagentLog";
 import { fetchAgentModels } from "../api/agent-management";
@@ -782,6 +783,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const feed = createFeedWindow(read, preserveFeedScroll, peekCached(cacheKey));
     const details = createFeedDetails((id, signal) => fetchFeedDetail(agentId, id, signal, thread), preserveFeedScroll);
     const subagents = createChatSubagents(agentId, thread ? `thread:${thread}` : "main", (run) => void jumpToSubagentReport(run), panels.close);
+    const agentRuns = createChatAgentRuns(agentId, thread ? `thread:${thread}` : "main");
     const scope = currentSession();
     let offlineNotice: ReturnType<typeof durableSendNotice>;
     const watch = thread ? watchThreadFeed(agentId, () => {
@@ -790,13 +792,19 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       return read();
     }, (frame) => {
       feed.onFrame(frame);
-      if (frame.type === "feed_snapshot") void subagents.refresh();
+      if (frame.type === "feed_snapshot") {
+        void subagents.refresh();
+        void agentRuns.refresh();
+      }
       if (offlineNotice) setDurableSendNotice((notice) => notice === offlineNotice ? undefined : notice);
     }) : undefined;
     const stop = thread ? undefined : subscribeToFeed(agentId, FEED_PAGE_SIZE, (frame) => {
       if (frame.type === "feed_end" && frame.reason === "forbidden") forbidden = true;
       feed.onFrame(frame);
-      if (frame.type === "feed_snapshot") void subagents.refresh();
+      if (frame.type === "feed_snapshot") {
+        void subagents.refresh();
+        void agentRuns.refresh();
+      }
       if (agentId === jobsAgentId()) {
         const items = frame.type === "feed_snapshot" ? frame.items : frame.type === "feed_delta" ? frame.upsert : [];
         for (const item of items) {
@@ -806,7 +814,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }, feed.disconnected, () => {
       threads.refresh();
       void subagents.refresh();
-    }, subagents.changed);
+      void agentRuns.refresh();
+    }, subagents.changed, agentRuns.changed);
     onCleanup(() => {
       const tail = feed.tail();
       if (forbidden || feed.lost()) forget();
@@ -816,7 +825,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       watch?.stop();
       stop?.();
     });
-    return { feed, details, watch, subagents };
+    return { feed, details, watch, subagents, agentRuns };
   }));
   const feed = () => feedChat()?.feed;
 
@@ -827,6 +836,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     durableLive: () => feed()?.live(),
     durableThreadId: threadId,
     onDurableSubagentChanged: (event) => feedChat()?.subagents.changed(event),
+    onDurableAgentRunChanged: (event) => feedChat()?.agentRuns.changed(event),
     onDurableEvent: (type, id) => {
       if (!shell()) return;
       if (type === "history_updated") {
@@ -837,7 +847,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         }
       }
       if (threadId() && (id === selectedSessionId() || !id)) {
-        if (!id && type === "history_updated") void feedChat()?.subagents.refresh();
+        if (!id && type === "history_updated") {
+          void feedChat()?.subagents.refresh();
+          void feedChat()?.agentRuns.refresh();
+        }
         feedChat()?.watch?.refresh(type === "history_updated");
       }
     },
@@ -1883,7 +1896,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
-              sending={isStreaming()} subagents={chat.subagents} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              sending={isStreaming()} subagents={chat.subagents} agentRuns={chat.agentRuns} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active

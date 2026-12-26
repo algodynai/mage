@@ -1,6 +1,7 @@
 import { cliRuntimeNeedsAccount } from "../agent-management/cli-runtimes.js";
 import fs from "node:fs/promises";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { SubmissionId } from "@earendil-works/pi-durable";
 import { channelWorkspace, type AgentConfig, type ChannelAddress, type ChannelAdmission, type ChannelCommand, type ChannelMessageInput, type DurableStopResult, type FeedDetail, type HistoryViewMode, type RoomRunTrace } from "@mage/shared";
@@ -9,13 +10,14 @@ import type { GatewayExtensionContext } from "../extensions/context.js";
 import { requireActorExecution, type ExtensionRuntime } from "../extensions/runtime.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { ingressFence } from "../durable-mode/fence.js";
-import { backupHome, roomDatabase, snapshotAgents } from "../durable-mode/backup.js";
+import { agentRunDatabase, backupHome, roomDatabase, snapshotAgents, snapshotDatabase } from "../durable-mode/backup.js";
 import { MaintenancePause } from "../durable-mode/maintenance.js";
 import { registerDurableDrain } from "../durable-mode/flip.js";
 import { ProducerPins } from "../durable-mode/producer-pins.js";
 import { logError } from "../logging.js";
 import type { OpsMetrics } from "../server/ops-metrics.js";
 import type { DurableHostOptions } from "./host.js";
+import { AgentRunsService, type AgentRunRecord } from "./agent-runs.js";
 import { durableStorePath } from "./store-path.js";
 import { channelAddress, DeliveryWorker, matchesChannel, mayDeliverToRoom, mayUseChannel, mayUseSharedPlace, sharedPlaceEligible, type RoomDeliveryRoute } from "./delivery.js";
 import { channelHistoryContext, readChannelHistory } from "./channel-history.js";
@@ -41,6 +43,18 @@ export class DurableWeb {
   private readonly receipts = new ReceiptLedger(CONFIG_DIR);
   private readonly maintenance = new MaintenancePause();
   private readonly unregisterDrain = registerDurableDrain((owner) => this.quiescent(owner));
+  onAgentRunChanged?: (owner: string, run: AgentRunRecord) => void;
+  readonly agentRuns: AgentRunsService = new AgentRunsService({
+    home: CONFIG_DIR,
+    hostFor: async (agentId) => {
+      const agent = getAgent(agentId);
+      if (!agent) throw new Error("Agent not found");
+      return this.host(agent);
+    },
+    onChanged: (owner, run) => {
+      try { this.onAgentRunChanged?.(owner, run); } catch { /* A listener must not change the run. */ }
+    },
+  });
 
   constructor(
     private readonly runtime: ExtensionRuntime,
@@ -426,8 +440,12 @@ export class DurableWeb {
     if (!host) {
       host = import("./host.js").then(({ DurableHost }) => DurableHost.open(CONFIG_DIR, agent, this.runtime, this.metrics, {
         ...this.options,
+        agentRuns: this.agentRuns,
         receipts: this.receipts,
         maintenance: this.maintenance,
+        onTurnStopped: (agentId, conversationId, turnRunId) =>
+          this.agentRuns.stopTurn(`${agentId}:${conversationId}:${turnRunId}`)
+            .catch((error) => logError("Could not stop agent runs for turn", error, { agentId })),
         onActivity: (owner) => {
           for (const listener of this.activityListeners) listener(agent.id, owner);
         },
@@ -476,7 +494,10 @@ export class DurableWeb {
   }
 
   resumeExisting(agents: readonly AgentConfig[]) {
-    return this.recovering ??= this.openExisting(agents).finally(() => { this.recovered = true; });
+    return this.recovering ??= this.openExisting(agents).finally(() => {
+      this.recovered = true;
+      if (!this.closing) void this.agentRuns.reconcile().catch((error) => logError("Could not reconcile agent runs", error));
+    });
   }
 
   private async openExisting(agents: readonly AgentConfig[]) {
@@ -508,16 +529,32 @@ export class DurableWeb {
         await this.options.afterBackupAgentSnapshots?.(signal);
         signal.throwIfAborted();
         const roomSequences = await rooms.backup(path.join(root, roomDatabase), signal);
+        const agentRuns = await this.snapshotAgentRuns(root, signal);
         const watermarks = [];
         for (const host of openHosts) {
           if (host) watermarks.push(...await host.roomWatermarks());
         }
-        return { agents, watermarks, roomSequences };
+        return { agents, watermarks, roomSequences, agentRuns };
       }, this.options.backupPauseMs),
     ).finally(() => {
       this.backupTask = undefined;
       this.delivery?.wake();
     });
+  }
+
+  private async snapshotAgentRuns(root: string, signal: AbortSignal) {
+    const source = path.join(CONFIG_DIR, agentRunDatabase);
+    const present = await fs.stat(source).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!present) return;
+    const db = new Database(source, { readonly: true });
+    try {
+      await snapshotDatabase(db, path.join(root, agentRunDatabase), signal);
+    } finally {
+      db.close();
+    }
+    return agentRunDatabase;
   }
 
   async deliveryMetrics() {
@@ -578,6 +615,7 @@ export class DurableWeb {
       const host = await opening.catch(() => undefined);
       await host?.close();
     }));
+    this.agentRuns.close();
     this.pins.close();
     this.receipts.close();
   }

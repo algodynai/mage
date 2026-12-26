@@ -828,6 +828,8 @@ In Durable chats, the `ask_agent` tool lets an agent ask another agent. The acti
 - `askable-agents` returns the same list and text (`askAgentsBlock`) as the prompt.
 - In the web app, the Agent Conversations panel of a chat lists the runs that the agent asked or was asked, and the agents that it can ask. A run opens in the panel with its steps, path, nested runs and Stop.
 
+`GET /api/agent-conversations` and `GET /api/agent-conversations/runs` list the conversations and runs of the signed-in user across all agents ([API](api.md#agent-conversations)). The run store keeps `title` and `thread_title` with each conversation, so search and paging run in SQL. The Durable host calls `AgentRunsService.setThreadTitle` after a rename or a generated thread title.
+
 Runs are in `$MAGE_HOME/agent-runs.sqlite`, which is part of the [Durable backup](durable-operations.md#back-up-durable). See [Agent runs](api.md#agent-runs) for the API routes. The service is `apps/gateway/src/durable/agent-runs.ts`.
 
 `apps/gateway/src/durable/linked-agent-runs.ts` asks agents of linked gateways over the device link ([behavior](relay-configuration.md#agent-runs-on-linked-gateways)). It owns the `ask_` frames of `RoomPeerHub` on both sides, the list of linked agents, the offline clock and the sync of unfinished runs. An agent is its ID plus its gateway: `askedPeer` and `callerPeer` in the run store hold the link, and all comparisons include them. The linked gateway announces `rooms.agentRuns` in its device hello. State moves on one path: `ask_changed` carries no state, and the home gateway reads `ask_status` and applies it, so applying twice changes nothing.

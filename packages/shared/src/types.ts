@@ -2946,7 +2946,8 @@ export type AgentRun = {
   callerName: string;
   callerAvatar?: string;
   toolCallId: string;
-  origin: { kind: "chat"; agentId: string; conversation: string; request: string };
+  /** `title` is the title of the conversation. An older linked gateway sends none. */
+  origin: { kind: "chat"; agentId: string; conversation: string; request: string; title?: string };
   task: string;
   status: "working" | "waiting" | "done" | "failed" | "stopped";
   waitingFor?: { runId: string; agentId: string; name: string }[];
@@ -2975,6 +2976,44 @@ export type AgentRunDetail = AgentRun & {
   path?: { agentId: string; name: string; avatar?: string }[];
   /** The runs that this run asked for, oldest first. */
   children?: AgentRun[];
+};
+
+export type AgentConversation = {
+  id: string;
+  title: string;
+  /** `place` is "Main", the thread title or "Thread". It is absent for a conversation of a linked gateway. */
+  origin: { agentId: string; name: string; avatar?: string; place?: string };
+  request: string;
+  startedAt: number;
+  /** Absent while a run is working or waiting. */
+  endedAt?: number;
+  hopLimit: number;
+  /** All runs that the viewer can see, oldest first. */
+  runs: AgentRun[];
+};
+
+type AgentConversationPage = {
+  user?: { name: string };
+  /** Running conversations, and distinct agents with a `working` run. Both ignore the filter and the search. */
+  counts: { conversations: number; agents: number };
+  /** Every agent in the visible runs, by name. It ignores the filter and the search. */
+  agents: { agentId: string; name: string; avatar?: string }[];
+  /** The agents that the viewer can use. When it changes, older loaded pages can be out of date. */
+  access: string;
+  /** Cursor for `before`. */
+  next?: string;
+};
+
+export type AgentConversationsResponse = AgentConversationPage & {
+  /** All running conversations. Empty on a page with `before`. */
+  running: AgentConversation[];
+  /** Ended conversations, one page. */
+  items: AgentConversation[];
+};
+
+export type AgentConversationRunsResponse = AgentConversationPage & {
+  /** Live runs first, all on the first page, then one page of ended runs. */
+  items: AgentRun[];
 };
 
 export type AskableAgentsResponse = {

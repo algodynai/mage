@@ -64,7 +64,7 @@ import {
   getFullSessionHistory,
 } from "../agents/index.js";
 import type { FullHistoryMessage, SimpleHistoryMessage, HistoryViewMode } from "@mage/shared";
-import type { AgentConfig, AgentRun, AgentRunDetail, GatewayConfig } from "@mage/shared";
+import type { AgentConfig, AgentConversation, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun, AgentRunDetail, GatewayConfig } from "@mage/shared";
 import { stoppedByName } from "../durable/agent-runs.js";
 import { accountName } from "../durable/host.js";
 import { localUserName } from "../local-user/profile.js";
@@ -89,7 +89,8 @@ import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableSto
 import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { askedAgentName, askedAgentWireId, callerAgentName, callerAgentWireId,
-  type AgentRunRecord, type AgentRunsService, type AgentConversationRecord } from "../durable/agent-runs.js";
+  type AgentRunRecord, type AgentRunsService, type AgentConversationRecord,
+  parsePagePosition, type AgentRef, type ConversationEntry, type ConversationPageQuery } from "../durable/agent-runs.js";
 import { askAgentsBlock } from "../durable/prompt.js";
 import { configuredHopLimit, hopLimitOf } from "../durable/hop-limit.js";
 import { resolveAvatarForApi } from "./agent-avatar.js";
@@ -1821,7 +1822,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     callerName: callerAgentName(run),
     ...(callerAvatar ? { callerAvatar } : {}),
     toolCallId: run.toolCallId,
-    origin: { kind: "chat", agentId: conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId, conversation: conversation.originConversation, request: conversation.request },
+    origin: { kind: "chat", agentId: conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId, conversation: conversation.originConversation, request: conversation.request, title: conversation.title },
     task: run.task,
     status: run.status,
     ...(waitingFor.length ? { waitingFor } : {}),
@@ -1835,6 +1836,110 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     ...((run.status === "working" || run.status === "waiting") && service.needsOk(run.id) ? { needsOk: true as const } : {}),
   };
 }
+
+/** Waits on runs that the viewer cannot see would name their agents. */
+function toVisibleAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation: AgentConversationRecord,
+  visibleRunIds: Set<string>, userName?: string): AgentRun {
+  const { waitingFor, ...item } = toAgentRun(service, run, conversation, userName);
+  const shown = waitingFor?.filter((wait) => visibleRunIds.has(wait.runId));
+  return {
+    ...item,
+    waits: item.waits.map((wait) => ({ ...wait, runIds: wait.runIds.filter((id) => visibleRunIds.has(id)) })),
+    ...(shown?.length ? { waitingFor: shown } : {}),
+  };
+}
+
+function toAgentRefs(agents: AgentRef[]) {
+  return agents.map(({ agentId, name, localId, avatar }) => {
+    const shown = localId === undefined ? avatar : resolveAvatarForApi(getAgent(localId));
+    return { agentId, name, ...(shown ? { avatar: shown } : {}) };
+  });
+}
+
+function toAgentConversation(service: AgentRunsService, { conversation, runs, endedAt }: ConversationEntry, userName?: string): AgentConversation {
+  const { originAgentId, originGateway, originConversation } = conversation;
+  const agentId = originGateway ? `${originAgentId}@${originGateway}` : originAgentId;
+  // The config knows no agent of a linked gateway. A run that it asked for has its name.
+  const asked = originGateway ? runs.find((run) => callerAgentWireId(run) === agentId) : undefined;
+  const local = originGateway ? undefined : getAgent(originAgentId);
+  const avatar = resolveAvatarForApi(local);
+  const visibleRunIds = new Set(runs.map((run) => run.id));
+  return {
+    id: conversation.id,
+    title: conversation.title ?? "",
+    origin: {
+      agentId,
+      name: (asked ? callerAgentName(asked) : local?.name) ?? originAgentId,
+      ...(avatar ? { avatar } : {}),
+      ...(originGateway ? {} : { place: originConversation === "main" ? "Main" : conversation.threadTitle ?? "Thread" }),
+    },
+    request: conversation.request,
+    startedAt: conversation.startedAt,
+    ...(endedAt === undefined ? {} : { endedAt }),
+    hopLimit: Math.max(hopLimitOf(conversation), ...runs.map((run) => run.hop)),
+    runs: runs.map((run) => toVisibleAgentRun(service, run, conversation, visibleRunIds, userName)),
+  };
+}
+
+/** Undefined: Natural conversations is off for the signed-in user. */
+async function agentConversationsViewer(c: Context) {
+  const durableWeb = (c.env as { durableWeb?: DurableWeb } | undefined)?.durableWeb;
+  if (!durableWeb) return;
+  const owner = await agentRunOwner(c);
+  if (!await durableModeEnabledFor(owner === "local" ? undefined : owner)) return;
+  return { service: durableWeb.agentRuns, owner };
+}
+
+/** Undefined: `before` is not a cursor. */
+function conversationPageQuery(c: Context, defaultLimit: number): ConversationPageQuery | undefined {
+  const cursor = c.req.query("before");
+  const before = cursor === undefined ? undefined : parsePagePosition(cursor);
+  if (cursor !== undefined && !before) return;
+  const limit = Number.parseInt(c.req.query("limit") ?? "", 10);
+  return {
+    agent: c.req.query("agent") || undefined,
+    q: c.req.query("q") || undefined,
+    limit: Number.isNaN(limit) ? defaultLimit : Math.min(100, Math.max(1, limit)),
+    before,
+  };
+}
+
+// GET /api/agent-conversations - the conversations between agents of the signed-in user
+api.get("/agent-conversations", async (c) => {
+  const viewer = await agentConversationsViewer(c);
+  if (!viewer) return c.json({ error: "Not found" }, 404);
+  const query = conversationPageQuery(c, 30);
+  if (!query) return c.json({ error: "Invalid before" }, 400);
+  const { service, owner } = viewer;
+  const { agents, running, items, ...page } = await service.conversationPage(owner, query);
+  const userName = await agentRunUserName(owner);
+  const body: AgentConversationsResponse = {
+    ...page,
+    ...(userName ? { user: { name: userName } } : {}),
+    agents: toAgentRefs(agents),
+    running: running.map((entry) => toAgentConversation(service, entry, userName)),
+    items: items.map((entry) => toAgentConversation(service, entry, userName)),
+  };
+  return c.json(body);
+});
+
+// GET /api/agent-conversations/runs - the same runs as one list
+api.get("/agent-conversations/runs", async (c) => {
+  const viewer = await agentConversationsViewer(c);
+  if (!viewer) return c.json({ error: "Not found" }, 404);
+  const query = conversationPageQuery(c, 50);
+  if (!query) return c.json({ error: "Invalid before" }, 400);
+  const { service, owner } = viewer;
+  const { agents, items, ...page } = await service.runPage(owner, query);
+  const userName = await agentRunUserName(owner);
+  const body: AgentConversationRunsResponse = {
+    ...page,
+    ...(userName ? { user: { name: userName } } : {}),
+    agents: toAgentRefs(agents),
+    items: items.map(({ run, conversation, visibleRunIds }) => toVisibleAgentRun(service, run, conversation, visibleRunIds, userName)),
+  };
+  return c.json(body);
+});
 
 /** Agent runs exist only for a viewer in Durable mode. */
 async function agentRunsRequest(c: Context) {
@@ -1864,8 +1969,9 @@ api.get("/agents/:id/agent-runs", async (c) => {
     return { agentId: askedAgentWireId(run), name: askedAgentName(run), ...(avatar ? { avatar } : {}) };
   });
   const userName = await agentRunUserName(owner);
+  const conversations = await service.conversationsOf(owner, runs);
   return c.json({
-    items: runs.map((run) => toAgentRun(service, run, service.conversationById(run.conversationId)!, userName)),
+    items: runs.map((run) => toAgentRun(service, run, conversations.get(run.conversationId)!, userName)),
     ...(working ? { working } : {}),
   });
 });

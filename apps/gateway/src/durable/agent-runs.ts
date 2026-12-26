@@ -8,6 +8,7 @@ import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-
 import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
 import { durableModeFor } from "../durable-mode/resolve.js";
+import { ATTACHMENTS_ONLY } from "./feed-projection.js";
 import { requireActorExecution } from "../extensions/runtime.js";
 import { hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
 
@@ -76,7 +77,64 @@ export type AgentConversationRecord = {
   hopLimit?: number;
   /** Feed id of the user message of the request. */
   requestId?: string;
+  /**
+   * Stored, so that search and paging run in SQL. It is the thread title when the thread has one.
+   * Empty without a request text: the title then comes from the first run that the viewer can see.
+   */
+  title?: string;
+  threadTitle?: string;
 };
+
+export type ConversationPageQuery = {
+  /** An agent ID as the API gives it, asking or asked. */
+  agent?: string;
+  q?: string;
+  limit: number;
+  /** A position from `parsePagePosition`. */
+  before?: PagePosition;
+};
+
+export type PagePosition = { time: number; id: string };
+
+export function parsePagePosition(cursor: string): PagePosition | undefined {
+  const match = /^(\d+)_([\w-]+)$/.exec(cursor);
+  return match ? { time: Number(match[1]), id: match[2]! } : undefined;
+}
+
+const pageCursor = ({ time, id }: PagePosition) => `${time}_${id}`;
+
+export type ConversationEntry = {
+  conversation: AgentConversationRecord;
+  /** Visible runs, oldest first. `parentRunId` is the nearest visible parent. */
+  runs: AgentRunRecord[];
+  endedAt?: number;
+};
+
+export type AgentRef = { agentId: string; name: string; localId?: string; avatar?: string };
+
+export type AgentRunOverview = {
+  counts: { conversations: number; agents: number };
+  agents: AgentRef[];
+  /** The local agents that the viewer can use. It changes when the visible runs can change for that reason. */
+  access: string;
+  next?: string;
+};
+
+/** Empty when the request has only files. */
+function requestWords(request: string): string {
+  return ATTACHMENTS_ONLY.test(request.trim()) ? "" : request.trim();
+}
+
+/** The first sentence of the text, on one line, at most 80 characters. */
+function conversationTitle(text: string): string {
+  const line = text.trim().replace(/\s+/g, " ");
+  const sentence = /^.*?[.!?](?= |$)/.exec(line)?.[0] ?? line;
+  const characters = Array.from(sentence);
+  if (characters.length <= 80) return sentence;
+  const cut = characters.slice(0, 80).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : characters.slice(0, 79).join("")).trimEnd()}…`;
+}
 
 /** `needsApproval`: the user of its computer must allow each request. */
 export type AskableAgent = { id: string; name: string; role?: string; avatar?: string; gateway?: string; needsApproval?: true };
@@ -207,6 +265,7 @@ const CONVERSATION_COLUMNS: Record<keyof AgentConversationRecord, string> = {
   id: "id", actingUser: "acting_user", firstAgentId: "first_agent", originAgentId: "origin_agent",
   originGateway: "origin_gateway", originConversation: "origin_conversation", request: "request",
   startedAt: "started_at", turnKey: "turn_key", requestId: "request_id", hopLimit: "hop_limit",
+  title: "title", threadTitle: "thread_title",
 };
 const GROUP_COLUMNS: Record<keyof AgentRunGroup, string> = {
   turnKey: "turn_key", conversationId: "conversation_id", callerAgentId: "caller_agent", parentRunId: "parent_run_id",
@@ -215,6 +274,27 @@ const GROUP_COLUMNS: Record<keyof AgentRunGroup, string> = {
 
 const select = (columns: Record<string, string>, table: string) =>
   Object.entries(columns).map(([key, column]) => `${table}.${column} AS ${key}`).join(", ");
+/** Wire IDs, as `askedAgentWireId` and `callerAgentWireId` give them. */
+const ASKED_WIRE = "CASE WHEN runs.asked_peer IS NULL THEN runs.asked_agent ELSE runs.asked_agent || '@' || runs.asked_gateway END";
+const CALLER_WIRE = "CASE WHEN runs.caller_peer IS NULL THEN runs.caller_agent ELSE runs.caller_agent || '@' || runs.caller_gateway END";
+/** A run that the viewer can see: the asked agent is linked, or the viewer can use it. A request is not a run. */
+const VISIBLE = "(runs.asking IS NOT 1 AND (runs.asked_peer IS NOT NULL OR runs.asked_agent IN (SELECT value FROM json_each(@visible))))";
+/** The stored title, or else the title from the first visible run. A hidden task must not show or match. */
+const SHOWN_TITLE = `COALESCE(NULLIF(conversations.title, ''), title_of((SELECT runs.task FROM runs
+  WHERE runs.conversation_id = conversations.id AND ${VISIBLE} ORDER BY runs.started_at, runs.rowid LIMIT 1)))`;
+const VISIBLE_RUNS = `FROM runs JOIN conversations ON conversations.id = runs.conversation_id
+  WHERE conversations.acting_user = @user AND ${VISIBLE}`;
+const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = @agent) AND (@q IS NULL
+  OR instr(fold(runs.task), @q) OR instr(fold(${SHOWN_TITLE}), @q)
+  OR (runs.asked_peer IS NULL AND runs.asked_agent IN (SELECT value FROM json_each(@named)))
+  OR (runs.caller_peer IS NULL AND runs.caller_agent IN (SELECT value FROM json_each(@named)))
+  OR instr(fold(runs.asked_name), @q) OR instr(fold(runs.caller_name), @q)))`;
+
+/** `named` are the local agents whose name contains `q`. Their names are in the config, not here. */
+type PageFilter = { user: string; visible: string; agent: string | null; q: string | null; named: string };
+
+const fold = (text: string) => text.toLocaleLowerCase();
+
 const RUN_SELECT = `SELECT ${select(RUN_COLUMNS, "runs")} FROM runs`;
 const CONVERSATION_SELECT = `SELECT ${select(CONVERSATION_COLUMNS, "conversations")} FROM conversations`;
 
@@ -271,6 +351,57 @@ export class AgentRunStore {
     }
     this.addColumn("runs", "open_remote", "INTEGER");
     this.addColumn("runs", "acked", "INTEGER");
+    this.addColumn("conversations", "title", "TEXT");
+    this.addColumn("conversations", "thread_title", "TEXT");
+    this.db.function("fold", { deterministic: true }, (text) => typeof text === "string" ? fold(text) : null);
+    this.db.function("title_of", { deterministic: true }, (text) => typeof text === "string" ? conversationTitle(text) : null);
+    this.backfillTitles();
+  }
+
+  /** Conversations from before titles were stored. */
+  private backfillTitles(): void {
+    const untitled = this.db.prepare("SELECT id, request FROM conversations WHERE title IS NULL").all() as { id: string; request: string }[];
+    const update = this.db.prepare("UPDATE conversations SET title = ? WHERE id = ?");
+    this.db.transaction(() => { for (const { id, request } of untitled) update.run(conversationTitle(requestWords(request)), id); })();
+  }
+
+  /** Returns the conversations of the thread. */
+  setThreadTitle(actingUser: string, agentId: string, conversation: string, title: string): string[] {
+    return (this.db.prepare(`UPDATE conversations SET title = ?, thread_title = ?
+      WHERE acting_user = ? AND origin_agent = ? AND origin_gateway IS NULL AND origin_conversation = ? RETURNING id`)
+      .all(title, title, actingUser, agentId, conversation) as { id: string }[]).map((row) => row.id);
+  }
+
+  pageCounts(filter: PageFilter): { conversations: number; agents: number } {
+    return this.db.prepare(`SELECT COUNT(DISTINCT CASE WHEN ${LIVE} THEN runs.conversation_id END) AS conversations,
+      COUNT(DISTINCT CASE WHEN status = 'working' THEN ${ASKED_WIRE} END) AS agents ${VISIBLE_RUNS}`)
+      .get(filter) as { conversations: number; agents: number };
+  }
+
+  /** One run of each agent that asks or is asked in a visible run: the latest one. */
+  pageAgentRuns(filter: PageFilter): { asked: AgentRunRecord[]; caller: AgentRunRecord[] } {
+    const latest = (wire: string) => this.runs(`WHERE runs.rowid IN (SELECT MAX(runs.rowid) ${VISIBLE_RUNS} GROUP BY ${wire})`, filter);
+    return { asked: latest(ASKED_WIRE), caller: latest(CALLER_WIRE) };
+  }
+
+  /** `live` conversations by start, or ended ones by end, newest first. A negative limit gives all. */
+  conversationPositions(filter: PageFilter, live: boolean, limit: number, before?: PagePosition): PagePosition[] {
+    return this.db.prepare(`SELECT id, time FROM (
+      SELECT conversations.id AS id, MAX(${LIVE}) AS live, MAX(${MATCHES}) AS matched,
+        CASE WHEN MAX(${LIVE}) THEN conversations.started_at ELSE MAX(COALESCE(runs.ended_at, runs.started_at)) END AS time
+      ${VISIBLE_RUNS} GROUP BY conversations.id
+    ) WHERE live = @live AND matched AND (@beforeId IS NULL OR (time, id) < (@beforeTime, @beforeId))
+    ORDER BY time DESC, id DESC LIMIT @limit`)
+      .all({ ...filter, live: Number(live), limit, beforeTime: before?.time ?? null, beforeId: before?.id ?? null }) as PagePosition[];
+  }
+
+  /** Live or other matching runs, newest start first. A negative limit gives all. */
+  pageRuns(filter: PageFilter, live: boolean, limit: number, before?: PagePosition): AgentRunRecord[] {
+    return this.runs(`JOIN (SELECT runs.id AS id ${VISIBLE_RUNS} AND ${MATCHES} AND (${LIVE}) = @live
+        AND (@beforeId IS NULL OR (runs.started_at, runs.id) < (@beforeTime, @beforeId))
+        ORDER BY runs.started_at DESC, runs.id DESC LIMIT @limit) AS page ON page.id = runs.id
+      ORDER BY runs.started_at DESC, runs.id DESC`,
+      { ...filter, live: Number(live), limit, beforeTime: before?.time ?? null, beforeId: before?.id ?? null });
   }
 
   private addColumn(table: string, column: string, type: string): void {
@@ -516,7 +647,7 @@ export type AskToolInput = {
   args: unknown;
   caller:
     /** `conversationId` is set in a wake-up turn: its calls stay in the conversation of the request. */
-    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string; deviceTurnToken?: string }
+    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string; deviceTurnToken?: string; threadTitle?: string }
     | { kind: "agent-run"; sessionKey: string; turnKey?: string };
   waitLimitMs?: number;
   signal?: AbortSignal;
@@ -848,6 +979,7 @@ export class AgentRunsService {
     const conversation = this.store.createConversation({
       id: randomUUID(), actingUser: owner, firstAgentId: callerAgentId, originAgentId: callerAgentId,
       originConversation: caller.sessionRef === "durable-main" ? "main" : caller.sessionRef,
+      title: caller.threadTitle ?? conversationTitle(requestWords(caller.requestText)), threadTitle: caller.threadTitle,
       request: caller.requestText, requestId: caller.requestId, startedAt: this.now(), turnKey: caller.turnKey,
     });
     if (caller.deviceTurnToken) this.links?.chat(owner, conversation.id, caller.deviceTurnToken);
@@ -934,7 +1066,7 @@ export class AgentRunsService {
     if (conversation) this.store.setHopLimit(conversation.id, start.hopLimit);
     conversation ??= this.store.createConversation({
       id: start.conversationId, actingUser: userId, firstAgentId: start.callerId, originAgentId: start.callerId,
-      originGateway: peer.name, originConversation: "main", request: "", startedAt: this.now(),
+      originGateway: peer.name, originConversation: "main", request: "", title: "", startedAt: this.now(),
       turnKey: `peer:${start.conversationId}`, hopLimit: start.hopLimit,
     });
     const sessionKey = resumed?.sessionKey ?? `agent:${randomUUID()}`;
@@ -1431,12 +1563,112 @@ export class AgentRunsService {
     return this.store.listForAgent(agentId, viewerOwner, options).filter((run) => run.askedPeer || visible.has(run.askedAgentId));
   }
 
+  /** The thread of a conversation got a title or a new one. */
+  setThreadTitle(owner: string, agentId: string, conversation: string, title: string): void {
+    for (const id of this.store.setThreadTitle(owner, agentId, conversation, title)) {
+      const last = this.store.runsInConversation(id).filter((run) => !run.asking).at(-1);
+      if (last) this.changed(last.id);
+    }
+  }
+
+  private async pageFilter(owner: string, { agent, q }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
+    const visible = new Set((await this.askable(owner, "__none__")).map((entry) => entry.id));
+    const needle = q ? fold(q) : null;
+    const named = needle === null ? [] : loadConfig().agents.filter((entry) => fold(entry.name).includes(needle)).map((entry) => entry.id);
+    return { visible, filter: { user: owner, visible: JSON.stringify([...visible]), agent: agent ?? null, q: needle, named: JSON.stringify(named) } };
+  }
+
+  /** The counts and the agent filter of the pages. Both ignore the filter and the search. */
+  private overview(filter: PageFilter): Omit<AgentRunOverview, "next"> {
+    const all = { ...filter, agent: null, q: null, named: "[]" };
+    const { asked, caller } = this.store.pageAgentRuns(all);
+    const agents = new Map<string, AgentRef>();
+    for (const run of caller) {
+      agents.set(callerAgentWireId(run), { agentId: callerAgentWireId(run), name: callerAgentName(run),
+        ...(!run.callerPeer && { localId: run.callerAgentId }) });
+    }
+    // A run that asks an agent also has its avatar.
+    for (const run of asked) {
+      agents.set(askedAgentWireId(run), { agentId: askedAgentWireId(run), name: askedAgentName(run),
+        ...(run.askedPeer ? { avatar: run.askedAvatar } : { localId: run.askedAgentId }) });
+    }
+    return { counts: this.store.pageCounts(all), agents: [...agents.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      access: (JSON.parse(filter.visible) as string[]).sort().join() };
+  }
+
+  /** The runs of a conversation that the viewer can see, each under its nearest visible parent. */
+  private visibleRuns(conversationId: string, visible: Set<string>): AgentRunRecord[] {
+    const all = this.store.runsInConversation(conversationId);
+    const byId = new Map(all.map((run) => [run.id, run]));
+    const shown = new Set(all.filter((run) => !run.asking && (run.askedPeer || visible.has(run.askedAgentId))).map((run) => run.id));
+    return all.filter((run) => shown.has(run.id)).map((run) => {
+      let parent = run.parentRunId;
+      while (parent && !shown.has(parent)) parent = byId.get(parent)?.parentRunId ?? null;
+      return { ...run, parentRunId: parent };
+    });
+  }
+
+  /** `runs` are the visible runs of the conversation, oldest first. */
+  private titled(id: string, runs: AgentRunRecord[]): AgentConversationRecord {
+    const conversation = this.store.getConversation(id)!;
+    return conversation.title ? conversation : { ...conversation, title: conversationTitle(runs[0]?.task ?? "") };
+  }
+
+  private conversationEntry(id: string, visible: Set<string>): ConversationEntry {
+    const runs = this.visibleRuns(id, visible);
+    return {
+      conversation: this.titled(id, runs), runs,
+      ...(runs.some(isLive) ? {} : { endedAt: Math.max(...runs.map((run) => run.endedAt ?? run.startedAt)) }),
+    };
+  }
+
+  /** All running conversations on the first page, then one page of ended ones. */
+  async conversationPage(owner: string, query: ConversationPageQuery):
+    Promise<AgentRunOverview & { running: ConversationEntry[]; items: ConversationEntry[] }> {
+    const { filter, visible } = await this.pageFilter(owner, query);
+    const entry = ({ id }: PagePosition) => this.conversationEntry(id, visible);
+    const running = query.before ? [] : this.store.conversationPositions(filter, true, -1);
+    const ended = this.store.conversationPositions(filter, false, query.limit + 1, query.before);
+    const page = ended.slice(0, query.limit);
+    return {
+      ...this.overview(filter), running: running.map(entry), items: page.map(entry),
+      ...(ended.length > page.length && { next: pageCursor(page.at(-1)!) }),
+    };
+  }
+
+  /** All live runs on the first page, then one page of the others. */
+  async runPage(owner: string, query: ConversationPageQuery):
+    Promise<AgentRunOverview & { items: { run: AgentRunRecord; conversation: AgentConversationRecord; visibleRunIds: Set<string> }[] }> {
+    const { filter, visible } = await this.pageFilter(owner, query);
+    const live = query.before ? [] : this.store.pageRuns(filter, true, -1);
+    const rest = this.store.pageRuns(filter, false, query.limit + 1, query.before);
+    const page = rest.slice(0, query.limit);
+    const conversations = new Map<string, AgentRunRecord[]>();
+    const items = [...live, ...page].map((found) => {
+      const runs = conversations.get(found.conversationId) ?? this.visibleRuns(found.conversationId, visible);
+      conversations.set(found.conversationId, runs);
+      return { run: runs.find((run) => run.id === found.id)!, conversation: this.titled(found.conversationId, runs),
+        visibleRunIds: new Set(runs.map((run) => run.id)) };
+    });
+    const last = page.at(-1);
+    return { ...this.overview(filter), items, ...(rest.length > page.length && { next: pageCursor({ time: last!.startedAt, id: last!.id }) }) };
+  }
+
   async detailVisible(viewerOwner: string, runId: string): Promise<{ run: AgentRunRecord; conversation: AgentConversationRecord } | undefined> {
     const run = this.store.getRun(runId);
     const conversation = run && this.store.getConversation(run.conversationId);
     if (!run || !conversation || conversation.actingUser !== viewerOwner) return undefined;
     const visible = await this.askable(viewerOwner, "__none__");
-    return !run.asking && (run.askedPeer || visible.some((agent) => agent.id === run.askedAgentId)) ? { run, conversation } : undefined;
+    const ids = new Set(visible.map((agent) => agent.id));
+    return !run.asking && (run.askedPeer || ids.has(run.askedAgentId))
+      ? { run, conversation: this.titled(conversation.id, this.visibleRuns(conversation.id, ids)) } : undefined;
+  }
+
+  /** The conversations of these runs by ID, each with the title that this viewer can see. */
+  async conversationsOf(viewerOwner: string, runs: AgentRunRecord[]): Promise<Map<string, AgentConversationRecord>> {
+    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    return new Map([...new Set(runs.map((run) => run.conversationId))]
+      .map((id) => [id, this.titled(id, this.visibleRuns(id, visible))] as const));
   }
 
   /** The last entry that belongs to the run. Undefined for an unanswered run that is the latest in its session. */

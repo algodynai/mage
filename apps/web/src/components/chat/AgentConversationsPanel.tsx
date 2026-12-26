@@ -20,6 +20,8 @@ export function AgentConversationsPanel(props: {
   agentName: string;
   /** Where the user changes the hop limit. Absent for a user who can't change it. */
   hopSettingsHref?: string;
+  /** All runs of the agent on the Agent Conversations page. Absent when that page does not hold them. */
+  runsHref?: string;
 }) {
   let root!: HTMLDivElement;
   const [now, setNow] = createSignal(Date.now());
@@ -61,7 +63,7 @@ export function AgentConversationsPanel(props: {
               <button type="button" class="agent-conversations-row" data-run-id={run().id} onClick={() => props.state.push(run())}>
                 <span class="agent-conversations-avatar" aria-hidden="true"><AgentAvatarFill agentId={other().id} avatar={other().avatar} /></span>
                 <span class="agent-conversations-lines">
-                  <span class="agent-conversations-who"><em>{section.direction}</em> <b>{other().name}</b> <em>· {firstLine(run().origin.request)}</em></span>
+                  <span class="agent-conversations-who"><em>{section.direction}</em> <b>{other().name}</b> <em>· {run().origin.title ?? firstLine(run().origin.request)}</em></span>
                   <span class="agent-conversations-task">{run().task}</span>
                 </span>
                 <span class="agent-conversations-state">
@@ -87,6 +89,9 @@ export function AgentConversationsPanel(props: {
         <Section title={`${props.agentName} asked`} runs={asked()} direction="To" />
         <Section title={`Asked of ${props.agentName}`} runs={askedOf()} direction="From" />
       </Show>
+      <Show when={props.runsHref}>{(href) =>
+        <A href={href()} class="agent-conversations-all">All of {props.agentName}'s runs<Icon name="arrow-right" size={14} aria-hidden="true" /></A>
+      }</Show>
     </Show>
     <Show when={props.state.askable()}>{(askable) =>
       <section class="agent-conversations-section">

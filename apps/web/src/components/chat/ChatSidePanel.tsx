@@ -43,7 +43,9 @@ function holdHiddenRows(container: HTMLElement): () => void {
   };
 }
 
-export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boolean; phoneStage?: boolean; label?: string; defaultWidth?: number; keepConversation?: boolean }) {
+export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boolean; phoneStage?: boolean; label?: string; defaultWidth?: number; keepConversation?: boolean;
+  /** Says if the panel covers its row instead of sharing it. */
+  onOverlay?: (overlay: boolean) => void }) {
   let panel!: HTMLElement;
   const [width, setWidth] = createSignal(0);
   const [overlay, setOverlay] = createSignal(false);
@@ -65,6 +67,7 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
     function measure() {
       setAvailable(container.getBoundingClientRect().width);
       setOverlay(!canSplitPanel(available()));
+      props.onOverlay?.(overlay());
       setWidth(clamp(resized ? width() : initial()));
     }
     const observer = new ResizeObserver(measure);

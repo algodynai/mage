@@ -903,3 +903,30 @@ it("places the peekable Artifacts section after Dashboards and marks it current 
     dispose();
   }
 });
+
+it("shows Agent Conversations right after Agents only while Natural conversations is on", async () => {
+  setCapabilitiesForTests({});
+  const { saveDurableMode } = await import("../api/durable-mode");
+  let enabled = false;
+  const history = createMemoryHistory();
+  const dispose = mountShell((path) => path.endsWith("/me/durable-mode") ? { enabled } : { items: [] }, history);
+  try {
+    await saveDurableMode(false);
+    const rail = within(getByRole(document.body, "navigation", { name: "Primary" }));
+    expect(rail.queryByRole("link", { name: "Agent Conversations" })).toBeNull();
+    enabled = true;
+    await saveDurableMode(true);
+    const item = await rail.findByRole("link", { name: "Agent Conversations" });
+    const links = rail.getAllByRole("link");
+    expect(links[links.indexOf(rail.getByRole("link", { name: "Agents" })) + 1]).toBe(item);
+    item.click();
+    await vi.waitFor(() => expect(item.getAttribute("aria-current")).toBe("page"));
+    expect(history.get()).toBe("/agent-conversations");
+    // The section has no sidebar: the page takes the full width.
+    expect(queryByRole(document.body, "complementary")).toBeNull();
+  } finally {
+    enabled = false;
+    await saveDurableMode(false);
+    dispose();
+  }
+});

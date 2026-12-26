@@ -1127,11 +1127,14 @@ export class DurableHost {
     if (sessionKey !== undefined) return { owner, userName, caller: { kind: "agent-run", sessionKey, turnKey } };
     const conversationId = live?.run ? await this.reportedConversation(id, live.run.inputs) : undefined;
     const request = feedItems((await this.feed.read(conversation)).records).filter((item) => item.role === "user").at(-1);
+    const threadId = this.threadIds.get(id);
+    const threadTitle = threadId === undefined ? undefined : (await this.harness.snapshot(ThreadMap, context))?.threads[threadId]?.title;
     return {
       owner, userName,
       caller: { kind: "chat", sessionRef: this.sessionRef(id), turnKey, requestText: request?.text ?? "",
         ...(request && { requestId: request.id }), ...(conversationId && { conversationId }),
-        ...(this.deviceTurnTokens.has(id) && { deviceTurnToken: this.deviceTurnTokens.get(id) }) },
+        ...(this.deviceTurnTokens.has(id) && { deviceTurnToken: this.deviceTurnTokens.get(id) }),
+        ...(threadTitle && { threadTitle }) },
     };
   }
 
@@ -1562,6 +1565,7 @@ export class DurableHost {
         thread.title = clean;
         return { ...thread };
       }, context);
+      this.options.agentRuns?.setThreadTitle(owner, this.agent.id, threadRef(id), clean);
       if (this.listeners.has(owner) && await this.mayReadFeed(owner, owner)) {
         this.publish(owner, { type: "history_updated", agentId: this.agent.id, sessionId: threadRef(id) });
       }
@@ -2460,6 +2464,7 @@ export class DurableHost {
           stored.title = title;
           return true;
         }, context);
+        if (changed) this.options.agentRuns?.setThreadTitle(thread.owner, this.agent.id, sessionId, title);
         if (changed && this.listeners.has(thread.owner) && await this.mayReadFeed(thread.owner, thread.owner)) {
           this.publish(thread.owner, { type: "history_updated", agentId: this.agent.id, sessionId });
         }

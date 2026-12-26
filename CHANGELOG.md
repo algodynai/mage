@@ -23,6 +23,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Each chat has an Agent Conversations panel when Natural conversations is on. It lists what the agent asked, what it was asked, and which agents it can ask. A run opens in the panel, live or finished, with its steps, its reply and the runs that it started.
 - You can stop a run and all runs below it from the panel. The agent that asked learns who stopped it.
 - The "Asked" rows and the line above the message box open the panel.
+- The Agent Conversations page, in the rail after Agents, lists all your conversations between agents and all their runs. You can filter by agent, search, open a run beside the list and stop it. The panel of an agent links to its runs there.
 
 ### Changed
 

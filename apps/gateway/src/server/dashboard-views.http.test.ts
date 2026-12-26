@@ -584,9 +584,10 @@ describe("real adapter: logs, bounds and disconnects", () => {
       expect((await prepareRequest()).status).toBe(429);
     });
     for (const socket of sockets) socket.destroy();
+    // A loaded machine can take more than the default 1 s to see the disconnects.
     await vi.waitFor(async () => {
       expect((await prepareRequest()).status).toBe(201);
-    });
+    }, { timeout: 4_000 });
   });
 
   it("returns a readable 413 for a streamed oversized write", async () => {

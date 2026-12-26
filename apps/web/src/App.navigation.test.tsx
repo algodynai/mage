@@ -536,3 +536,13 @@ it("reads a page while the pointer is on its link, and opens it without another 
   link.click();
   expect(await findByRole(root, "heading", { name: "Your skills" })).toBeTruthy();
 });
+
+it("opens the Agent Conversations page at its address and names the document after it", async () => {
+  durableMode = true;
+  multiUser = true;
+  history.replaceState({}, "", "/agent-conversations");
+  dispose = render(() => <App />, root);
+  await shellSettled();
+  await findByRole(root, "heading", { name: "Agent Conversations", level: 1 });
+  await waitFor(() => expect(document.title).toMatch(/Agent Conversations — /));
+});

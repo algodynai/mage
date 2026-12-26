@@ -1,7 +1,7 @@
 import { RUN_ROUTE_PATTERN } from "./path";
 
 export type SectionId =
-  | "chats" | "agents" | "orchestrator"
+  | "chats" | "agents" | "agent-conversations" | "orchestrator"
   | "skills" | "dashboards" | "artifacts" | "settings";
 
 export type Section = { id: SectionId; title: string };
@@ -9,6 +9,7 @@ export type Section = { id: SectionId; title: string };
 const titles: Record<SectionId, string> = {
   chats: "Chats",
   agents: "Agents",
+  "agent-conversations": "Agent Conversations",
   orchestrator: "Orchestrator",
   skills: "Skills",
   dashboards: "Dashboards",
@@ -19,6 +20,7 @@ const titles: Record<SectionId, string> = {
 const homes: Record<SectionId, string> = {
   chats: "/",
   agents: "/agents",
+  "agent-conversations": "/agent-conversations",
   orchestrator: "/orchestrator",
   skills: "/skills",
   dashboards: "/dashboards",
@@ -35,6 +37,7 @@ export function sectionHome(section: SectionId): string {
 // so rooms, projects, shared chats, Archive, Teams and extension routes keep the agent list.
 const owners: Record<string, SectionId> = {
   agents: "agents",
+  "agent-conversations": "agent-conversations",
   orchestrator: "orchestrator",
   skills: "skills",
   dashboards: "dashboards",

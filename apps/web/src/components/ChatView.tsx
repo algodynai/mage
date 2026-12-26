@@ -453,7 +453,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     detail: () => { const state = conversations(); return state && agentConversationsHint(state); },
     onOpen: () => { conversations()?.show(); void conversations()?.refresh(); void conversations()?.readAskable(); },
     content: () => <Show when={conversations()} keyed>{(state) =>
-      <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} hopSettingsHref={hopSettingsHref()} />}</Show>,
+      <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} hopSettingsHref={hopSettingsHref()}
+        runsHref={agent.loading || chatGateway() ? undefined : `/agent-conversations?view=runs&agent=${encodeURIComponent(params.agentId)}`} />}</Show>,
   };
   const extensionsAgent = createMemo(() => {
     if (agent.state !== "ready" && agent.state !== "refreshing") return;

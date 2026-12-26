@@ -44,6 +44,7 @@ import { RemovedFeature } from "./pages/RemovedFeature";
 import { SharedChat } from "./pages/SharedChat";
 import { Dashboards } from "./pages/Dashboards";
 import { Artifacts } from "./pages/Artifacts";
+import { AgentConversations } from "./pages/AgentConversations";
 import { Dashboard } from "./pages/Dashboard";
 import { Skills } from "./pages/Skills";
 import { AccountConnections } from "./pages/AccountConnections";
@@ -392,6 +393,7 @@ export default function App() {
         <Route path="/agents" component={AgentsRoute} preload={preloadAgents} />
         <Route path="/dashboards" component={Dashboards} preload={preloadDashboards} />
         <Route path="/artifacts" component={Artifacts} />
+        <Route path="/agent-conversations" component={AgentConversations} />
         <Route path={["/dashboards/:id", "/remote-dashboards/:gateway/:id"]} component={Dashboard} preload={preloadDashboards} />
         <Route path={["/skills", "/skills/:id"]} component={Skills} preload={preloadSkills} />
         <Route path="/teams" component={TeamsRoute} />

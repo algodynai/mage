@@ -157,7 +157,8 @@ describe("desktop relay: chat relay", () => {
     await new Promise<void>((resolve) => localServer?.close(() => resolve()));
     if (remote?.child.pid) process.kill(-remote.child.pid, "SIGTERM");
     process.env = previousEnv;
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    // The gateway can still write a file while it stops.
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   function chat(base: string, agentId: string, message: string, sessionKey = "main"): Promise<WsEvent[]> {

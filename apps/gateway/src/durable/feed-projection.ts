@@ -34,6 +34,9 @@ type PublicToolCall = ToolCallBlock & { view?: McpAppViewReference; label?: stri
 type PublicBlock = Exclude<ContentBlock, ToolCallBlock> | PublicToolCall;
 type ToolResult = { message: PublicResult; startedAt?: number; aborted?: true; nested: Array<{ call: PublicToolCall; message: PublicResult; startedAt?: number; endedAt?: number }> };
 type PublicAssistant = Omit<Extract<FullHistoryMessage, { role: "assistant" }>, "content"> & { content: PublicBlock[] };
+/** The text of a request with files and no words. The web composer adds the first line. The names are group 1. */
+export const ATTACHMENTS_ONLY = /^(?:Attached file\(s\)\.\r?\n\r?\n)?Attachments: ([^\r\n]+)$/;
+
 export type PublicRecord =
   | UserRecord
   | { kind: "failure"; id: string; message: PublicAssistant & { meta: { failure: NonNullable<ModelMeta["failure"]>; stopReason: "error" } } }

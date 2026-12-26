@@ -751,7 +751,7 @@ asked-agent check, so a page can have fewer items.
 
 `AgentRun` contains `id`, `conversationId`, `parentRunId`, `agentId`, `name`,
 `callerAgentId`, `callerName`, `toolCallId`, `origin` (`kind`, `agentId`,
-`conversation`, `request`), `task`, `status` (`working`, `waiting`, `done`,
+`conversation`, `request`, and the conversation `title`), `task`, `status` (`working`, `waiting`, `done`,
 `failed`, or `stopped`), `waits`, `startedAt`, and `hop`. Optional fields are
 `resumes`, `role`, `avatar`, `callerAvatar`, `waitingFor`, `endedAt`, `error`,
 `stoppedBy`, and `handedOff` (the caller does not wait for the run in its turn).
@@ -787,6 +787,53 @@ The `agent_run_changed` WebSocket event contains `runId`, `status`, and
 optional `owner` and `agentId`. The gateway sends it for the caller of the run,
 for the asked agent, and for the agent where the conversation started. Multi-user gateways send it only to the owner.
 The gateway also sends it when the linked gateway of an unfinished run connects or disconnects.
+When a thread gets or changes its title, the gateway sends it for the last run of each conversation of the thread.
+
+### Agent conversations
+
+A conversation holds the runs that one request caused. These routes read only the
+conversations of the signed-in user, from the store of this gateway. They return
+404 when Natural conversations is off for that user.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/agent-conversations` | `AgentConversationsResponse`: `running` (all running conversations, only without `before`) and `items` (one page of ended ones). |
+| `GET /api/agent-conversations/runs` | `AgentConversationRunsResponse`: `items` (`AgentRun[]`). The first page has all live runs and one page of the others. |
+
+Both responses have `counts` (`conversations` that run, and distinct `agents`
+with a `working` run), `agents` (`{ agentId, name, avatar? }[]`, every agent in
+the visible runs, by name), `access`, and optional `user` (`{ name }`) and `next`.
+`counts` and `agents` ignore `agent` and `q`. `access` names the agents that the
+viewer can use. When it changes, read the older pages again.
+
+| Query | Meaning |
+| --- | --- |
+| `agent` | An agent ID as the API gives it (`pom` or `pom@ridge`). The agent asks or is asked. |
+| `q` | Text in the task, in the name of either agent, or in the title. Case does not count. `%` and `_` are plain characters. |
+| `limit` | Ended conversations (default 30) or runs that are not live (default 50) on one page, at most 100. |
+| `before` | The `next` value of the page before. An invalid value returns 400. |
+
+- A run is visible when its asked agent is linked or the viewer can use it.
+  Hidden runs are not in the lists, counts, `agents` or search. `parentRunId`
+  is the nearest visible parent, or `null`.
+- A request that waits for the OK of the user is not a run. It is not in the
+  lists, counts, `agents` or search.
+- A conversation is listed when it has a visible run. It matches when one
+  visible run matches both `agent` and `q`. It then has all its visible runs,
+  oldest first.
+- A conversation runs while a visible run is `working` or `waiting`. Running
+  ones come by newest start. Ended ones come by newest end.
+- Runs come live first, then the others, each by newest start. A run that ends
+  between two pages can be on both. Join the pages by run ID.
+
+An `AgentConversation` has `id`, `title`, `origin` (`agentId`, `name`,
+`avatar?`, `place?`), `request`, `startedAt`, `endedAt?`, `hopLimit`, and
+`runs`. `place` is `Main`, the thread title or `Thread`. A conversation that a
+linked gateway started has no `place` and an empty `request`.
+
+The title is the thread title, if the thread has one. If not, it is the first
+sentence of the request, at most 80 characters. Line breaks count as spaces. A
+request without text uses the message of the first run that the viewer can see.
 
 ### Askable agents
 

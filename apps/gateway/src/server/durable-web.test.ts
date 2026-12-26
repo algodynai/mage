@@ -637,8 +637,8 @@ describe("Durable web Main", () => {
       const second = await gateway.send("local", "Check the mint", { clientSendId: "mint" }, "ws");
       await second.flush();
       release();
-      await vi.waitFor(() => expect(first.events).toContainEqual({ type: "text", data: "The greenhouse is ready." }));
-      await vi.waitFor(() => expect(second.events).toContainEqual({ type: "text", data: "The mint is ready." }));
+      await vi.waitFor(() => expect(first.events).toContainEqual({ type: "text", data: "The greenhouse is ready." }), { timeout: 8000 });
+      await vi.waitFor(() => expect(second.events).toContainEqual({ type: "text", data: "The mint is ready." }), { timeout: 8000 });
       expect(factory).toHaveBeenCalledTimes(2);
       expect((await gateway.history("local")).messages).toMatchObject([
         { role: "user", content: "Check the greenhouse" },

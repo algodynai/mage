@@ -99,7 +99,8 @@ describe("requester extension API tokens", () => {
     expect(JSON.stringify(tool)).not.toContain("alice-rotated");
     expect(JSON.stringify(config)).not.toContain("alice-token");
     for (const file of fs.readdirSync(path.join(state.dir, "credentials"))) {
-      expect(fs.readFileSync(path.join(state.dir, "credentials", file), "utf8")).not.toMatch(/alice|bob|apiKey|apiToken/);
+      // Random ciphertext can spell a bare name, but never a hyphen or a quoted key.
+      expect(fs.readFileSync(path.join(state.dir, "credentials", file), "utf8")).not.toMatch(/-token|-rotated|"(alice|bob|apiKey|apiToken)"/);
     }
   });
 

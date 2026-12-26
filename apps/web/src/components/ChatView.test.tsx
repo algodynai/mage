@@ -2069,6 +2069,28 @@ describe("ChatView abort handling", () => {
       dispose();
     });
 
+    it("shows no status check of a waiting request after text that splits the steps", async () => {
+      await seedDurableMode(true);
+      const tools: FeedToolCall[] = [
+        { ...runningAsk("t1", "lode@Thinhs-MacBook", "Fix it."), status: "done", result: { text: '{"status":"waiting","runId":"pending-1"}' } },
+        { id: "t2", name: "ask_agent", status: "running", isError: false, arguments: { action: "status", runId: "pending-1", wait: true } },
+      ];
+      const [asked, checked] = tools;
+      const answer = feedMessage(2);
+      const relayFetch = fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/agent-runs")) return Response.json({ items: [], working: [] });
+        if (!String(input).includes("/feed?")) return relayFetch(input, init);
+        return Response.json({ ...feedWindow([feedMessage(1)]), live: { runId: "r", text: "", reasoning: [], toolCalls: [],
+          parts: [{ type: "tool", call: asked }, { type: "text", text: "I asked Lode.", timestamp: answer.timestamp }, { type: "tool", call: checked }] } });
+      }));
+      const { container, dispose } = await renderRemote("Pom", true);
+      await waitFor(() => expect(container.querySelectorAll(".yp-activity__line")).toHaveLength(2));
+      subscription.onDeviceApprovalRequest?.(card("Fix it."));
+      await waitFor(() => expect(container.querySelectorAll(".yp-activity__line")).toHaveLength(0));
+      dispose();
+    });
+
     it("shows only the OK line while a resumed request waits", async () => {
       // The relay names an agent of this computer by its plain ID in the runs.
       const earlier = { id: "r1", agentId: "lode", name: "Lode", status: "done", toolCallId: "t0", task: "Fix it.", startedAt: 1, endedAt: 2 };

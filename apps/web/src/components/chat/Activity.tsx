@@ -21,7 +21,7 @@ export type AgentRunMaps = {
   /** True while a card asks the user about a request to this agent. */
   awaitsOk?: (agent: string, message: string) => boolean;
 };
-type AnswerCall = { id?: string; name: string; arguments?: unknown };
+type AnswerCall = { id?: string; name: string; arguments?: unknown; result?: { text?: string } };
 
 type ActivityProps = {
   steps: readonly ActivityStep[];
@@ -140,6 +140,15 @@ function askArgs(call: AnswerCall) {
   const args = (call.arguments ?? {}) as Record<string, unknown>;
   const text = (key: string) => typeof args[key] === "string" ? args[key] as string : undefined;
   return { action: text("action"), agent: text("agent"), runId: text("runId"), message: text("message") };
+}
+
+/** The run that the result of a request is about. A refused request names none. */
+function resultRunId(text = ""): unknown {
+  try {
+    return JSON.parse(text)?.runId;
+  } catch {
+    return;
+  }
 }
 
 /** The gateway sends a refusal as JSON with an `error` field. Other errors are plain text. */
@@ -286,17 +295,36 @@ export function Activity(props: ActivityProps) {
       return other?.action === "status" && other.runId === args.runId;
     });
   };
-  /** A request that the card below waits for has no run yet. The card and its "OK" line stand for it. */
-  const onCard = (step: ActivityStep) => {
-    const args = step.type === "tool" ? askArgs(step) : undefined;
-    // The call can return before the answer: an async question, or a long wait.
-    if (step.type !== "tool" || !args || state(step) === "failed" || props.agentRuns?.byCall().has(step.id ?? "")) return false;
-    // In a run that needs the OK of the user, the request without an answer is not a step yet.
-    if (props.needsOk) return args.action !== "status";
+  /** A card waits for this request to an agent of this computer. */
+  const asksForOk = (args: NonNullable<ReturnType<typeof askArgs>>) => {
     // A resume names only the earlier run. In a run, an agent of this computer has no gateway suffix.
     const earlier = args.runId ? props.agentRuns?.byId().get(args.runId)?.agentId : undefined;
     const local = args.agent ? args.agent.includes("@") : !!earlier && !earlier.includes("@");
     return local && !!props.agentRuns?.awaitsOk?.(args.agent ?? earlier!, args.message ?? "");
+  };
+  /** A request that the card below waits for has no run yet. The card and its "OK" line stand for it. */
+  const startOnCard = (step: ActivityStep) => {
+    const args = step.type === "tool" ? askArgs(step) : undefined;
+    // The call can return before the answer: an async question, or a long wait.
+    if (step.type !== "tool" || !args || state(step) === "failed" || props.agentRuns?.byCall().has(step.id ?? "")) return false;
+    // In a run that needs the OK of the user, the request without an answer is not a step yet.
+    if (props.needsOk) return args.action === "start" || args.action === "resume";
+    return asksForOk(args);
+  };
+  /**
+   * The run is a request without an answer: the result of its call names it.
+   * Text can split the request and its status check into two lines, so this reads the whole answer.
+   */
+  const waitsForOk = (runId: string) => (props.answerCalls ?? props.steps.filter((step): step is ToolStep => step.type === "tool")).some((call) => {
+    const args = askArgs(call);
+    return (args?.action === "start" || args?.action === "resume") && !props.agentRuns?.byCall().has(call.id ?? "") &&
+      (!!props.needsOk || asksForOk(args)) && resultRunId(call.result?.text) === runId;
+  });
+  /** A status check of a request without an answer has no run either. */
+  const onCard = (step: ActivityStep) => {
+    const args = step.type === "tool" ? askArgs(step) : undefined;
+    if (step.type !== "tool" || args?.action !== "status") return startOnCard(step);
+    return !!args.runId && state(step) !== "failed" && waitsForOk(args.runId);
   };
   const shown = createMemo(() => props.steps.filter((step) => !onCard(step)));
   const visible = createMemo(() => shown().filter((step) => !repeatsAsk(step)));

@@ -122,6 +122,22 @@ it("names the busy run on resume, then resumes in the same session", async () =>
   expect((await service.detailVisible("local", second.runId))!.run.resumes).toBe(first.runId);
 });
 
+it("stops each run before the runs below it", async () => {
+  const stopped: string[] = [];
+  for (const [id, host] of Object.entries(hosts)) host.stopAgentSession = async () => { stopped.push(id); };
+  const askBelow = (callerAgentId: string, agent: string, sessionKey: string) => ask(
+    { action: "start", agent, message: "Soil?", mode: "async" },
+    { callerAgentId, caller: { kind: "agent-run", sessionKey } },
+  );
+  const root = await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+  await askBelow("pom", "zed", hosts.pom!.messages[0]!.sessionKey);
+  await askBelow("zed", "pilot", hosts.zed!.messages[0]!.sessionKey);
+
+  await service.stopRunTree(root.runId, "user");
+
+  expect(stopped).toEqual(["pom", "zed", "pilot"]);
+});
+
 it("hides a run from a different caller", async () => {
   hosts.pom!.answer = "Loam.";
   const { runId } = await start("pom");

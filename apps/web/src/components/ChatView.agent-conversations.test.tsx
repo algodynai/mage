@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryAllByText, queryByText, waitFor, getAllByText } from "@testing-library/dom";
 import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentRun, AgentRunDetail } from "@mage/shared/types";
@@ -535,6 +535,26 @@ describe("Agent Conversations of a run that needs the user's OK", () => {
     const view = await openRow("n2", "Pom");
     const lines = () => [...view().querySelectorAll(".yp-activity__label")].map((line) => line.textContent);
     await waitFor(() => expect(lines()).toEqual(["Worked · 1 tool call", "Needs your OK · 1 tool call"]));
+  });
+
+  it("hides the status check of a waiting request, and keeps other calls", async () => {
+    const found = run({ status: "waiting", endedAt: undefined, needsOk: true });
+    runs = [found];
+    const asked = { ...tool("ask-lode", "ask_agent", { action: "start", agent: "lode@Thinhs-MacBook", message: "Fix the bug", mode: "async" }), result: { text: '{"status":"waiting","runId":"pending-1"}' } };
+    const listed = tool("l1", "ask_agent", { action: "list" });
+    const checked = tool("s1", "ask_agent", { action: "status", runId: "pending-1", wait: true });
+    const other = tool("s2", "ask_agent", { action: "status", runId: "other-1" });
+    // A refused resume names the busy run in its error. That run does not wait for the user.
+    const refused = { ...tool("r1", "ask_agent", { action: "resume", runId: "other-1", message: "And water?" }), result: { text: '{"isError":true,"error":"That conversation is still working (run other-1)."}' } };
+    details = { n2: detail(found, { steps: { items: [round(tool("t1", "bash", { command: "ls" }), asked, listed, checked, refused, other)], live: null } }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Pom");
+    await waitFor(() => expect(view().querySelector(".yp-activity__label")?.textContent).toBe("Needs your OK · 1 tool call"));
+    fireEvent.click(view().querySelector(".yp-activity__line")!);
+    await waitFor(() => getByText(view(), "list"));
+    // The check of the earlier run stays. The check of the waiting request does not.
+    expect(getAllByText(view(), "status")).toHaveLength(1);
   });
 
   it("shows the wait for a run whose steps this computer does not have", async () => {

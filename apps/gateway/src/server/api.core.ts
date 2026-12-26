@@ -2337,10 +2337,12 @@ api.get("/agent-conversations/:id", async (c) => {
     const { detail, viewerStarted } = room;
     // Only the timeline names the lane of the viewer "You".
     const origin = viewerStarted ? { ...detail.origin, user: { ...detail.origin.user!, viewer: true as const } } : detail.origin;
-    // A stopped first agent waited past its last message: its lane ends with its last bar.
-    const end = timeline.bars.first?.at(-1)?.endedAt;
-    const first = detail.first.status === "stopped" && end !== undefined && end > (detail.first.endedAt ?? end)
-      ? { ...detail.first, endedAt: end } : detail.first;
+    // A stopped first agent waited past its last message: its lane ends with its last bar. Without a known stop it has no end.
+    const last = timeline.bars.first?.at(-1);
+    const end = last?.kind === "unknown" ? undefined : last?.endedAt;
+    const first = detail.first.status !== "stopped" ? detail.first
+      : last?.kind === "unknown" ? { ...detail.first, endedAt: undefined }
+      : end !== undefined && end > (detail.first.endedAt ?? end) ? { ...detail.first, endedAt: end } : detail.first;
     return c.json({ ...detail, origin, first, timeline });
   }
   const page = await agentConversationPage(c);

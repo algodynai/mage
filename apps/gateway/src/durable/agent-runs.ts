@@ -459,13 +459,13 @@ function timelineSteps(items: StepItem[], templates: ToolLabelTemplates): Timeli
 }
 
 /**
- * The text of the live line of the run detail, without the label of a call that is not stored yet.
- * Such a label can name a hidden agent, and there is no call to check.
+ * The text of the live line of the run detail. The label of a call that is not stored yet can name a hidden agent, and
+ * there is no call to check. So `pending` is true only when no agent is hidden from the viewer.
  */
-function timelineLiveLabel(live: StepItem | undefined, templates: ToolLabelTemplates): string {
+function timelineLiveLabel(live: StepItem & { activity?: string } | undefined, templates: ToolLabelTemplates, pending: boolean): string {
   const parts = live?.parts ?? live?.toolCalls.map((call) => ({ type: "tool" as const, call })) ?? [];
   return activityLiveLabel(parts.flatMap((part, index): ActivityStep[] => part.type === "tool" ? [{ ...part.call, type: "tool" }]
-    : part.type === "thinking" ? [{ type: "thinking", content: part.thinking, active: index === parts.length - 1 }] : []), undefined, { templates });
+    : part.type === "thinking" ? [{ type: "thinking", content: part.thinking, active: index === parts.length - 1 }] : []), pending ? live?.activity : undefined, { templates });
 }
 
 /** The run that an `ask_agent` call waits for in its turn. Undefined: the call does not wait. */
@@ -2234,6 +2234,8 @@ export class AgentRunsService {
     const live = view.endedAt === undefined;
     const from = conversation.startedAt, to = view.endedAt ?? now;
     const shown = new Set(runs.map((run) => run.id));
+    const config = loadConfig();
+    const pending = !config.extensions?.multiUser?.enabled || config.agents.every((agent) => visible.has(agent.id));
     const all = this.store.runsInConversation(conversation.id);
     const byId = new Map(all.map((run) => [run.id, run]));
     const awaited = (runId: string) => {
@@ -2262,7 +2264,7 @@ export class AgentRunsService {
         turns: [{ startedAt: run.startedAt, endedAt: run.endedAt }],
         waits, run: awaited,
         steps: timelineSteps(steps ?? [], templates),
-        ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ? steps!.at(-1) : undefined, templates) }),
+        ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ? steps!.at(-1) : undefined, templates, pending) }),
       });
     }
 
@@ -2301,7 +2303,8 @@ export class AgentRunsService {
       from, to, live: first.status === "working" || first.status === "waiting",
       turns: [...spans, ...gaps].sort((a, b) => a.startedAt - b.startedAt),
       waits: [...waits, ...gaps], run: awaited, steps: timelineSteps(steps, templates),
-      ...(liveTurn && { liveLabel: timelineLiveLabel(liveTurn.live ? steps.at(-1) : undefined, templates) }),
+      // The run detail of the first agent has no live part, so it never shows the label of a pending call.
+      ...(liveTurn && { liveLabel: timelineLiveLabel(liveTurn.live ? steps.at(-1) : undefined, templates, false) }),
     });
 
     let asides: AgentConversationTimeline["asides"];
@@ -2339,7 +2342,7 @@ export class AgentRunsService {
       const steps = trace ? [...trace.items, ...(trace.live ? [trace.live] : [])] : [];
       return cutTimelineBars({
         from, to, live: running, turns, waits, run: awaited, steps: timelineSteps(steps, templates),
-        ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ?? undefined, templates) }),
+        ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ?? undefined, templates, true) }),
       });
     };
     const bars: AgentConversationTimeline["bars"] = {};
@@ -2365,7 +2368,10 @@ export class AgentRunsService {
     if (firstEndedAt !== undefined && waits.some((wait) => wait.endedAt! > firstEndedAt!)) {
       const stops = first.status !== "stopped" ? [] : runs.filter((run) => run.parentRunId === null && run.status === "stopped" &&
         run.stoppedByLabel === first.stoppedByLabel).flatMap((run) => run.endedAt ?? []);
-      firstEndedAt = stops.length ? Math.max(...stops) : undefined;
+      // A stop before the last wait ended is another stop, not the stop of the first agent.
+      const lastWait = Math.max(...waits.map((wait) => wait.endedAt ?? 0));
+      const stoppedAt = Math.max(0, ...stops);
+      firstEndedAt = stoppedAt >= lastWait ? stoppedAt : undefined;
     }
     bars.first = !first.complete || (!running && firstEndedAt === undefined) ? unknown(from, to, running)
       : cut(running, [{ startedAt: from, endedAt: firstEndedAt }], waits, first);

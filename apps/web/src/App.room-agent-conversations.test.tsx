@@ -7,7 +7,8 @@ import { resetCapabilitiesForTests } from "./lib/capabilities";
 
 let root: HTMLElement;
 let dispose: (() => void) | undefined;
-const now = Date.now();
+// Noon: the count of today's runs must not change when the test runs just after midnight.
+const now = new Date(2026, 11, 18, 12).getTime();
 const startedBy = { id: "local", name: "Thinh Dinh" };
 const agents = [{ id: "pom", name: "Pom" }, { id: "lode", name: "Lode" }, { id: "jony", name: "Jony" }];
 const room = { id: "launch", name: "Launch review", role: "owner", ownerUserId: "local",
@@ -60,6 +61,7 @@ function routes(handler?: (url: string, init?: RequestInit) => Response | undefi
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now });
   localStorage.clear();
   sessionStorage.clear();
   runs = [jonyRun, lodeRun];
@@ -77,6 +79,7 @@ afterEach(() => {
   root.remove();
   resetCapabilitiesForTests();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("shows the mention of an agent as a pill, and leaves the one in code as text", async () => {

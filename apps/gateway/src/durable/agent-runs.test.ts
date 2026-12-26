@@ -8,15 +8,15 @@ import { AgentRunStore, AgentRunsService, localGatewayName, type AgentChildOutco
 const agents = vi.hoisted(() => [{ id: "pilot", name: "Pilot" }, { id: "pom", name: "Pom" }, { id: "zed", name: "Zed" }]);
 vi.mock("../config/index.js", async (original) => ({
   ...await original<typeof import("../config/index.js")>(),
-  loadConfig: () => ({ agents }),
+  loadConfig: () => ({ agents, ...(access.multiUser && { extensions: { multiUser: { enabled: true } } }) }),
   getAgent: (id: string) => agents.find((agent) => agent.id === id),
 }));
-const access = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined, removed: new Set<string>() }));
+const access = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined, removed: new Set<string>(), multiUser: false }));
 vi.mock("../durable-mode/resolve.js", () => ({ durableModeFor: async (_user: string | undefined, agent: { id: string }) => {
   await access.gate;
   return !access.removed.has(agent.id);
 } }));
-vi.mock("../extensions/runtime.js", () => ({ requireActorExecution: async () => {} }));
+vi.mock("../extensions/runtime.js", () => ({ requireActorExecution: async () => {}, userMayReadTeamRuns: async () => false }));
 vi.mock("../agent-management/cli-runtimes.js", () => ({ isCliRuntimeAgent: () => false, assertCliRuntimeRun: async () => {} }));
 
 type Message = Parameters<AgentRunTargetHost["runAgentMessage"]>[0];
@@ -68,6 +68,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   access.removed.clear();
+  access.multiUser = false;
   service.close();
   await fs.rm(home, { recursive: true, force: true });
 });
@@ -816,14 +817,57 @@ describe("timeline", () => {
     expect((await rowOf("zed")).map((bar) => bar.kind)).toEqual(["work"]);
   });
 
-  it("does not show the label of a pending call, which the gateway cannot check", async () => {
-    hosts.pom!.agentRunTrace = async () => ({ items: [], live: {
-      id: "1", role: "assistant", text: "", timestamp: clock, reasoning: [], toolCalls: [], toolCallCount: 0, activity: "Asking Owl about pears",
-    } });
+  const pendingCall = async () => ({ items: [], live: {
+    id: "1", role: "assistant" as const, text: "", timestamp: clock, reasoning: [], toolCalls: [], toolCallCount: 0, activity: "Asking Zed about pears",
+  } });
+
+  it("says the label of a pending call, as the run detail does", async () => {
+    hosts.pom!.agentRunTrace = pendingCall;
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    clock += second;
+
+    expect((await rowOf("pom"))[0]!.label).toBe("Asking Zed about pears…");
+  });
+
+  it("hides the label of a pending call from a viewer who cannot use each agent", async () => {
+    access.multiUser = true;
+    access.removed.add("zed");
+    hosts.pom!.agentRunTrace = pendingCall;
     await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
     clock += second;
 
     expect((await rowOf("pom"))[0]!.label).toBe("Thinking…");
+  });
+
+  it("does not say the label of a pending call of the first agent, which its run detail does not show", async () => {
+    const startedAt = clock;
+    const pilot: AgentRunTargetHost = hosts.pilot!;
+    pilot.chatTurns = async () => [{ requestId: "turn:turn-1", startedAt, state: "live", items: [], live: (await pendingCall()).live }];
+    const { runId } = await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    const { conversation } = (await service.detailVisible("local", runId))!;
+    clock += second;
+
+    const { bars } = await service.timeline("local", (await service.conversationView("local", conversation.id))!);
+
+    expect(bars.first!.at(-1)!.label).toBe("Thinking…");
+  });
+
+  it("does not end a stopped room agent at a stop that is older than its last wait", async () => {
+    // Ada stops Pom at 5 s. Zed finishes at 9 s. Ada then stops the first agent, and no run has that time.
+    const run = (id: string, status: "stopped" | "done", endedAt: number) => ({
+      id, askedAgentId: id, requestId: id, parentRunId: null, messageId: "m1", status, startedAt: 2_000, endedAt,
+      ...(status === "stopped" && { stoppedByLabel: "Ada" }),
+    }) as AgentRunRecord;
+
+    const { bars } = await service.roomTimeline({
+      view: { conversation: { id: "c1", startedAt: 1_000 }, runs: [run("pom", "stopped", 5_000), run("zed", "done", 9_000)] } as never,
+      endedAt: 12_000,
+      first: { items: [{ id: "m1", role: "assistant", text: "", timestamp: 2_000, reasoning: [], toolCalls: [], toolCallCount: 0 }],
+        live: null, complete: true, status: "stopped", stoppedByLabel: "Ada" },
+      stepsOf: async () => undefined,
+    });
+
+    expect(bars.first).toEqual([{ kind: "unknown", startedAt: 1_000, endedAt: 12_000 }]);
   });
 
   it("keeps the wait of the first agent for a run that got its OK after the turn ended", async () => {

@@ -830,6 +830,41 @@ it("serves the page of a room conversation by room access, and lets only its sta
   }
 }, 60_000);
 
+it("claims no stop time for a stopped room agent when no record holds it", async () => {
+  const gateway = await startGateway({ multiUser: true, enableDurableMode: true });
+  const release = latch();
+  try {
+    const { path } = await room(gateway, "alice", ["pom", "jony"]);
+    await gateway.setDurableMode("alice", true);
+    // Jony finishes. Pom then works on the answer and is stopped before it writes a message.
+    let woken = false;
+    play(gateway, {
+      pom: ["@jony check the picker.", (signal?: AbortSignal) => { woken = true; return holds(release.promise, "Late.")(signal); }],
+      jony: [later("Checked.")],
+    });
+    await say(gateway, "alice", path, "@pom check the launch.");
+    let conversationId = "";
+    await vi.waitFor(async () => {
+      const [run] = await agentRuns(gateway, "alice", path);
+      expect(run).toMatchObject({ status: "done" });
+      expect(woken).toBe(true);
+      conversationId = run!.conversationId;
+    }, { timeout: 15_000 });
+    expect(await stopConversation(gateway, "alice", conversationId)).toEqual({ status: "stopped" });
+
+    let page: AgentConversationDetail | undefined;
+    await vi.waitFor(async () => {
+      page = await (await gateway.request("alice", `/api/agent-conversations/${conversationId}?view=timeline`)).json() as AgentConversationDetail;
+      expect(page.first.status).toBe("stopped");
+    }, { timeout: 15_000 });
+    expect(page!.timeline!.bars.first).toEqual([{ kind: "unknown", startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+    expect(page!.first.endedAt).toBeUndefined();
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
 it("cuts the waits of a room conversation into the bars of its timeline", async () => {
   const gateway = await startGateway({ multiUser: true, enableDurableMode: true });
   const release = latch();

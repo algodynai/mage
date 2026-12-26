@@ -9,7 +9,7 @@ import { RoomPersonAvatar } from "../../components/rooms/RoomAgentAvatar";
 import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { conversationReported, outlineRows } from "./conversation-outline";
+import { conversationReported, firstName, outlineRows } from "./conversation-outline";
 import {
   barBox, personWords, placeBarWords, quietCenter, timelineArrows, timelineScale, timelineTicks,
   PERSON_LANE, RUN_LANE, type TimelineScale,
@@ -112,6 +112,10 @@ function Lanes(props: Parameters<typeof ConversationTimeline>[0] & {
   const source = () => data().origin.source;
   const linked = () => !!data().origin.gateway;
   const barsOf = (id: string) => timeline().bars[id] ?? [];
+  /** A room keeps the answers, so its page claims no report. */
+  const room = () => data().origin.room;
+  /** The member who started a room conversation. Absent when it is the viewer. */
+  const member = () => room() && !data().origin.user?.viewer ? data().origin.user : undefined;
 
   const events = createMemo(() => {
     const list = [{ key: "ask", time: data().startedAt, fin: false,
@@ -126,17 +130,18 @@ function Lanes(props: Parameters<typeof ConversationTimeline>[0] & {
     const places = personWords(list.map((event) => ({ x: props.scale.x(event.time), width: props.measure(event.text) })), props.scale.width);
     return list.map((event, index) => ({ ...event, ...places[index]! }));
   });
-  const quiet = () => linked() ? undefined : reported() ? "Nothing reached you until the report"
+  // An ended room conversation has no report: its answers are in the room.
+  const quiet = () => linked() || (room() && !live()) ? undefined : reported() ? "Nothing reached you until the report"
     : live() ? "Nothing from the agents reaches you while it runs" : "Nothing reached you";
   const quietAt = () => quiet() === undefined ? undefined : quietCenter([
     props.scale.x(data().startedAt), props.scale.x(end()),
     ...(timeline().asides ?? []).flatMap((aside) => [props.scale.x(aside.startedAt), props.scale.x(aside.endedAt ?? aside.startedAt)]),
   ], props.measure(quiet()!, 400));
-  const personName = () => source() ? sourceKindLabel(source()!) : "You";
+  const personName = () => source() ? sourceKindLabel(source()!) : member() ? firstName(member()!.name) : "You";
   const personText = () => {
     const asked = source() ? `A ${source()!.kind === "job" ? "schedule" : "webhook"} started ${data().first.name}.`
-      : `You asked ${data().first.name}.`;
-    if (live() || linked()) return asked;
+      : `${personName()} asked ${data().first.name}.`;
+    if (live() || linked() || room()) return asked;
     if (!reported()) return `${asked} No result reached you.`;
     return `${asked} The result came after ${formatElapsedTimer(data().endedAt! - data().startedAt)}.`;
   };
@@ -225,7 +230,7 @@ function Lanes(props: Parameters<typeof ConversationTimeline>[0] & {
     </div>
     <div class="timeline-person" style={{ height: `${PERSON_LANE}px` }}>
       <span class="timeline-name" aria-hidden="true">
-        <Show when={source()} fallback={<RoomPersonAvatar name={data().user?.name ?? "You"} size={22} />}>
+        <Show when={source()} fallback={<RoomPersonAvatar name={data().user?.name ?? "You"} image={data().origin.user?.image} size={22} />}>
           {(value) => <SourceAvatar source={value()} />}
         </Show>
         <b>{personName()}</b>

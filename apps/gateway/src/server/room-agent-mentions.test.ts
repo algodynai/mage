@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
-import type { AgentConversationsResponse, AgentRun, AgentRunDetail, FeedItem, FeedWindow } from "@mage/shared";
+import type { AgentConversationDetail, AgentConversationsResponse, AgentRun, AgentRunDetail, FeedItem, FeedWindow } from "@mage/shared";
 import type { ScriptedFunction } from "../durable/faux.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
@@ -795,7 +795,9 @@ it("serves the page of a room conversation by room access, and lets only its sta
       first: { agentId: "pom", status: "waiting", task: "Check the launch.", waitingFor: [{ agentId: "jony" }] },
       runs: [{ id: runId, agentId: "jony" }],
     }), { timeout: 15_000 });
-    expect(await get("bob")).toMatchObject({ canStop: true });
+    expect(await get("bob", "?view=timeline")).toMatchObject({ canStop: true, origin: { user: { name: "bob", viewer: true } } });
+    expect((await get<AgentConversationDetail>("carol", "?view=timeline")).origin.user).not.toHaveProperty("viewer");
+    expect((await get<AgentConversationDetail>("bob")).origin.user).not.toHaveProperty("viewer");
     expect(await get("alice")).toMatchObject({ canStop: true });
     const first = await get<AgentRunDetail>("carol", "/first");
     expect(first).toMatchObject({ agentId: "pom", children: [{ id: runId }] });
@@ -806,15 +808,68 @@ it("serves the page of a room conversation by room access, and lets only its sta
 
     // The member who started it loses the room, and with it the page.
     expect((await gateway.request("alice", `${path}/members/${gateway.accountId("bob")}`, { method: "DELETE" })).ok).toBe(true);
-    for (const at of ["", "/first", "/runs/" + runId]) expect((await gateway.request("bob", url + at)).status).toBe(404);
+    for (const at of ["", "?view=timeline", "/first", "/runs/" + runId]) expect((await gateway.request("bob", url + at)).status).toBe(404);
     expect((await stop("bob")).status).toBe(404);
     expect((await stop("bob", "/runs/" + runId)).status).toBe(404);
 
+    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(await (await stop("alice")).json()).toEqual({ status: "stopped" });
     await vi.waitFor(async () => expect(await get("carol")).toMatchObject({
       endedAt: expect.any(Number), first: { status: "stopped" }, runs: [{ status: "stopped" }],
     }), { timeout: 15_000 });
+    const stoppedPage = await get<AgentConversationDetail>("carol", "?view=timeline");
+    const wait = stoppedPage.timeline!.bars.first!.find((bar) => bar.kind === "wait");
+    // The lane ends where its last bar ends, not at the message that asked.
+    expect(stoppedPage.first.endedAt).toBe(wait!.endedAt);
+    expect(wait).toMatchObject({ runs: [{ runId, name: "Jony" }] });
+    expect(wait!.endedAt! - wait!.startedAt).toBeGreaterThanOrEqual(300);
     expect(await (await stop("alice")).json()).toEqual({ status: "already_finished" });
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("cuts the waits of a room conversation into the bars of its timeline", async () => {
+  const gateway = await startGateway({ multiUser: true, enableDurableMode: true });
+  const release = latch();
+  try {
+    const { path } = await room(gateway, "alice");
+    await gateway.setDurableMode("alice", true);
+    play(gateway, {
+      // The last turns take time, so that they have a bar.
+      pom: ["@jony check the picker.", later("Fine.")],
+      jony: ["@lode check the mockup.", later("It works.")],
+      lode: [holds(release.promise, "It matches.")],
+    });
+    await say(gateway, "alice", path, "@pom check the launch.");
+    let runs: AgentRun[] = [];
+    await vi.waitFor(async () => {
+      runs = await agentRuns(gateway, "alice", path);
+      expect(runs.map((run) => run.status).sort()).toEqual(["waiting", "working"]);
+    }, { timeout: 15_000 });
+    const jony = runs.find((run) => run.agentId === "jony")!;
+    const lode = runs.find((run) => run.agentId === "lode")!;
+    const url = `/api/agent-conversations/${jony.conversationId}?view=timeline`;
+    const get = async () => await (await gateway.request("alice", url)).json() as AgentConversationDetail;
+
+    await vi.waitFor(async () => {
+      const { timeline } = await get();
+      expect(timeline?.bars[jony.id]?.at(-1)).toEqual({ kind: "wait", startedAt: expect.any(Number), runs: [{ runId: lode.id, name: "Lode" }] });
+      expect(timeline?.bars.first?.at(-1)).toEqual({ kind: "wait", startedAt: expect.any(Number), runs: [{ runId: jony.id, name: "Jony" }] });
+      expect(timeline?.bars.first?.[0]).toMatchObject({ kind: "work" });
+    }, { timeout: 15_000 });
+
+    release.resolve();
+    await vi.waitFor(async () => {
+      const body = await get();
+      expect(body.endedAt).toEqual(expect.any(Number));
+      for (const id of [jony.id, "first"]) {
+        expect(body.timeline!.bars[id]!.map((bar) => bar.kind)).toEqual(["work", "wait", "work"]);
+        expect(body.timeline!.bars[id]!.every((bar) => bar.endedAt !== undefined)).toBe(true);
+      }
+      expect(body.timeline!.bars[lode.id]!.map((bar) => bar.kind)).toEqual(["work"]);
+    }, { timeout: 15_000 });
   } finally {
     release.resolve();
     await gateway.close();
@@ -826,6 +881,8 @@ const holds = (release: Promise<void>, text: string, onStop?: () => void) => asy
   await Promise.race([release, new Promise<void>((resolve) => signal?.addEventListener("abort", () => { onStop?.(); resolve(); }))]);
   return text;
 };
+
+const later = (text: string) => () => new Promise<string>((resolve) => setTimeout(() => resolve(text), 100));
 
 const stopConversation = async (gateway: Gateway, user: User, conversationId: string) =>
   (await gateway.request(user, `/api/agent-conversations/${conversationId}/stop`, { method: "POST" })).json();
@@ -886,6 +943,77 @@ it("keeps the resume of another starter's conversation when one conversation of 
     await settled(gateway, "carol", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Carol, Lode is done."));
     expect(read.pom[3]!.at(-1)).toContain("- Lode: answered");
   } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("shows the step label of a room run, and `unknown` while a trace of the row is missing", async () => {
+  const gateway = await startGateway({ enableDurableMode: true });
+  try {
+    const { path } = await room(gateway, "local", ["pom", "jony"]);
+    play(gateway, {
+      pom: ["@jony check the picker.", "Fine."],
+      jony: [async () => { await new Promise((resolve) => setTimeout(resolve, 100)); return { tool: "room_files_list" }; }, later("It works.")],
+    });
+    await say(gateway, "local", path, "@pom check the launch.");
+    await settled(gateway, "local", path, (items) => expect(texts(items).at(-1)).toBe("Pom: Fine."));
+    await vi.waitFor(async () => expect(await agentRuns(gateway, "local", path)).toMatchObject([{ status: "done" }]));
+    const [run] = await agentRuns(gateway, "local", path);
+    const get = async () => (await (await gateway.request("local",
+      `/api/agent-conversations/${run!.conversationId}?view=timeline`)).json() as AgentConversationDetail).timeline!.bars;
+
+    const { DurableWeb } = await import("../durable/web.js");
+    const missing = vi.spyOn(DurableWeb.prototype, "roomDetail").mockResolvedValue(undefined);
+    const without = await get();
+    expect(without[run!.id]).toEqual([{ kind: "unknown", startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+    expect(without.first).toEqual([{ kind: "unknown", startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+    missing.mockRestore();
+    expect((await get())[run!.id]).toEqual([expect.objectContaining({ kind: "work", label: "Room files list" })]);
+  } finally {
+    vi.restoreAllMocks();
+    await gateway.close();
+  }
+}, 40_000);
+
+it("adds a CLI agent that is accepted after the wait began to that wait", async () => {
+  const release = latch();
+  const authorize = latch();
+  const gateway = await startGateway({
+    multiUser: true, enableDurableMode: true,
+    fixtureExtensions: [runtimeFixture(async () => { await release.promise; return { text: "Checked." }; }, { singleUserOnly: true })],
+    additionalAgents: [...["pom", "jony"].map((id) => ({ id, model: { provider: "faux", model: "fixture" } })),
+      { id: "lode", name: "Lode", extraYaml: "sdk: echo", model: { provider: "faux", model: "fixture" } }],
+  });
+  try {
+    await fs.writeFile(path.join(gateway.home, "cli-runtimes.json"), JSON.stringify({ level: "superadmin", acceptances: [] }));
+    const { path: room_ } = await room(gateway, "alice");
+    await gateway.setDurableMode("alice", true);
+    // Held from the turn of Jony on, so that only the check of his mention waits.
+    const cli = await import("../agent-management/cli-runtimes.js");
+    const check = cli.assertCliRuntimeRun;
+    play(gateway, { pom: ["@jony check."], jony: [async () => {
+      vi.spyOn(cli, "assertCliRuntimeRun").mockImplementation((...args) => authorize.promise.then(() => check(...args)));
+      return "@lode check.";
+    }] });
+    await say(gateway, "alice", room_, "@pom go.");
+    let jony: AgentRun | undefined;
+    await vi.waitFor(async () => {
+      jony = (await agentRuns(gateway, "alice", room_)).find((run) => run.agentId === "jony");
+      expect(jony).toMatchObject({ status: "waiting" });
+    }, { timeout: 15_000 });
+    const get = async () => (await (await gateway.request("alice",
+      `/api/agent-conversations/${jony!.conversationId}?view=timeline`)).json() as AgentConversationDetail).timeline!.bars[jony!.id]!;
+    const before = (await get()).at(-1)!;
+    expect(before).toEqual({ kind: "wait", startedAt: expect.any(Number) });
+    const { startedAt } = before;
+    authorize.resolve();
+    await vi.waitFor(async () => expect((await get()).at(-1)).toEqual({
+      kind: "wait", startedAt, runs: [{ runId: expect.any(String), name: "Lode" }],
+    }), { timeout: 15_000 });
+  } finally {
+    vi.restoreAllMocks();
+    authorize.resolve();
     release.resolve();
     await gateway.close();
   }

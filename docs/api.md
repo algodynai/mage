@@ -896,6 +896,8 @@ A bar is `work` (with an optional `label` from the tool step with the longest ti
 
 A conversation starts at the time of its request message. A run that needed an OK or a file copy starts when it becomes a run.
 
+A room conversation also takes `?view=timeline`, with the access rule of the room. It has no `asides`. The waits of the first agent run from each of its messages to the end of the runs that the message asked for. Labels come from the steps of the run detail. A row without the necessary data is `unknown`. `origin.user.viewer` is true when the signed-in user started the room conversation.
+
 ### Requests to ask a local agent
 
 A request of a linked agent reaches the page as a `device_approval_request` with

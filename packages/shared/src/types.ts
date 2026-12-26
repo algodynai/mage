@@ -3021,7 +3021,9 @@ export type AgentConversation = {
   /** `place` is "Main", the thread title or "Thread". It is absent for a conversation of a linked gateway. */
   /** `room` and `user` (who started it) are set for a room conversation, which has no `place` and no `source`. */
   origin: { agentId: string; name: string; avatar?: string; place?: string; source?: AgentConversationSource;
-    room?: { id: string; name: string; threadId?: string; thread?: string }; user?: { name: string; image?: string } };
+    room?: { id: string; name: string; threadId?: string; thread?: string };
+    /** `viewer`: the signed-in user is the member who started the room conversation. */
+    user?: { name: string; image?: string; viewer?: true } };
   request: string;
   startedAt: number;
   /** Absent while a run is working or waiting. */

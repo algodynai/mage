@@ -276,6 +276,31 @@ describe("conversation timeline", () => {
     expect(dots()[0]).toMatch(/^starts at /);
   });
 
+  it.each([
+    ["the viewer", true, "You", "You asked Iris."],
+    ["another member", undefined, "Nina", "Nina asked Iris."],
+  ])("shows the member who started a room conversation in the first lane, as %s", async (_who, viewer, name, text) => {
+    stored_timeline();
+    const base = finished();
+    conversation = { ...base, user: { name: "Nina Okafor" }, origin: { ...base.origin,
+      room: { id: "r1", name: "Launch review" }, user: { name: "Nina Okafor", ...(viewer && { viewer }) } } };
+    mount();
+    await lanes();
+    expect(person().querySelector("b")!.textContent).toBe(name);
+    expect(dots()).toEqual(["asks Iris"]);
+    expect(person().querySelector(".timeline-person-text")!.textContent).toBe(text);
+    expect(person().textContent).not.toContain("Nothing");
+  });
+
+  it("says on the line of a live room conversation that nothing reaches the member yet", async () => {
+    stored_timeline();
+    const base = detail({ timeline: timeline() });
+    conversation = { ...base, origin: { ...base.origin, room: { id: "r1", name: "Launch review" }, user: { name: "Nina Okafor" } } };
+    mount();
+    await lanes();
+    expect(person().textContent).toContain("Nothing from the agents reaches you while it runs");
+  });
+
   it("claims no end and writes nothing on the line for a conversation of a linked gateway", async () => {
     stored_timeline();
     const base = finished();

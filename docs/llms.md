@@ -838,6 +838,8 @@ In Durable chats, the `ask_agent` tool lets an agent ask another agent. The acti
 
 `?view=timeline` adds the bars of the Timeline view. The gateway cuts them (`durable/timeline-bars.ts`), and the browser derives no wait. A run that waits after its turn for reports has one open row in `waits` with `handed_off`. A report that starts its next turn, or the end of the run, closes the row. The run status frame of a link carries the flag. Labels come from the stored tool steps. A linked run has no steps here, so its work bars have no label.
 
+A room conversation uses `AgentRunsService.roomTimeline`. `settleRoomRun` opens the `handed_off` wait when the room stores `waiting`, and the next status closes it. The store has no run for the first agent, so its waits come from the message times and the runs that each message asked for.
+
 Runs are in `$MAGE_HOME/agent-runs.sqlite`, which is part of the [Durable backup](durable-operations.md#back-up-durable). See [Agent runs](api.md#agent-runs) for the API routes. The service is `apps/gateway/src/durable/agent-runs.ts`.
 
 A job or webhook turn can use `ask_agent` (caller kind `background`). The run key is the caller ref, and one key is one conversation with `source`. `DurableHost.waitForBackground` is the one place that decides if the run is over: it goes on while `AgentRunsService.backgroundState` shows a group without a delivered report, and the answer is that of the last report turn. The digest waits for that turn. `stopBackground` drops the groups and stops the runs below. A report that can't be delivered fails the run. Team runs have the owner `team:<job agent>` (`durable/team-run-owner.ts`), which no user ID can equal. `canTeamRunUseAgent` in the multi-user extension decides which agents they can ask.

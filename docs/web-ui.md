@@ -238,6 +238,7 @@ The switch **Outline / Timeline** at the right end of the summary line changes t
 - Arrows show when an agent asked another agent, and when a report came back.
 - A lane opens the same run detail as an Outline row. Each lane gives the agent, the status and the duration to a screen reader.
 - While the conversation is live, the timeline grows each second on the clock of the gateway.
+- For a room conversation, the first lane shows the member who started it: **You**, or the first name. It has no last dot, because the answers are in the room.
 
 In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
 

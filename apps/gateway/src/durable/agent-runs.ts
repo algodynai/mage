@@ -12,7 +12,7 @@ import { getAgent, loadConfig } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { ATTACHMENTS_ONLY } from "./feed-projection.js";
 import { readToolLabels } from "../maintenance/tool-labels.js";
-import { cutTimelineBars, type TimelineStep, type TimelineWait } from "./timeline-bars.js";
+import { cutTimelineBars, type TimelineSpan, type TimelineStep, type TimelineWait } from "./timeline-bars.js";
 import { requireActorExecution, userMayReadTeamRuns } from "../extensions/runtime.js";
 import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
 import { hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
@@ -791,8 +791,11 @@ export class AgentRunStore {
     this.db.prepare("UPDATE waits SET ended_at = ? WHERE id = ? AND ended_at IS NULL").run(endedAt, id);
   }
 
-  /** At most one handoff wait of a run is open. */
+  /** At most one handoff wait of a run is open. A run that is accepted later joins it, and its start stays. */
   openHandoffWait(runId: string, startedAt: number, runIds: string[]): void {
+    this.db.prepare(`UPDATE waits SET run_ids = (SELECT json_group_array(value) FROM
+        (SELECT value FROM json_each(waits.run_ids) UNION SELECT value FROM json_each(@runIds)))
+      WHERE run_id = @runId AND handed_off = 1 AND ended_at IS NULL`).run({ runId, runIds: JSON.stringify(runIds) });
     this.db.prepare(`INSERT INTO waits (run_id, started_at, run_ids, handed_off) SELECT @runId, @startedAt, @runIds, 1
       WHERE NOT EXISTS (SELECT 1 FROM waits WHERE run_id = @runId AND handed_off = 1 AND ended_at IS NULL)`)
       .run({ runId, startedAt, runIds: JSON.stringify(runIds) });
@@ -1171,11 +1174,11 @@ export class AgentRunsService {
 
   /** A room conversation, created once for its key. */
   roomConversation(input: { key: string; actingUser: string; firstAgentId: string; roomId: string; threadId?: string;
-    request: string; requestId: string; userName: string; userSurface?: string }): AgentConversationRecord {
-    const { key, ...conversation } = input;
+    request: string; requestId: string; requestedAt: number; userName: string; userSurface?: string }): AgentConversationRecord {
+    const { key, requestedAt, ...conversation } = input;
     return this.store.conversationByTurnKey(key) ?? this.store.createConversation({
       ...conversation, id: randomUUID(), originAgentId: input.firstAgentId, originConversation: input.threadId === undefined ? "main" : "thread:" + input.threadId,
-      title: conversationTitle(requestWords(input.request)), startedAt: this.now(), turnKey: key,
+      title: conversationTitle(requestWords(input.request)), startedAt: requestedAt, turnKey: key,
     });
   }
 
@@ -1194,6 +1197,11 @@ export class AgentRunsService {
     const run = this.store.getRun(runId);
     if (!run) return;
     const roomRole = state.roomRole ?? run.roomRole;
+    // The room waits after a turn for the agents that it mentioned. At most one such wait is open.
+    if (state.status === "waiting") {
+      this.store.openHandoffWait(runId, this.now(), this.store.runsInConversation(run.conversationId)
+        .filter((child) => child.parentRunId === runId && isLive(child)).map((child) => child.id));
+    } else this.store.closeHandoffWait(runId, this.now());
     if (run.status === state.status && run.roomRole === roomRole && run.error === state.error && run.reply === state.reply) return;
     const live = state.status === "working" || state.status === "waiting";
     this.store.setRoomRun(runId, { status: state.status, roomRole, reply: state.reply, error: state.error,
@@ -2304,16 +2312,77 @@ export class AgentRunsService {
     return { now, bars, ...(asides?.length && { asides }) };
   }
 
-  /** Undefined: the steps are not here, as for a linked run. The steps of an ended run are read once. */
-  private async timelineTrace(run: AgentRunRecord) {
-    if (run.askedPeer || !getAgent(run.askedAgentId)) return;
+  /**
+   * The bars of one room conversation page. The caller checked the access to the room, so names and labels are those
+   * of the run detail. The room does not store the run of the first agent: its waits come from the runs that its
+   * messages asked for.
+   */
+  async roomTimeline({ view: { conversation, runs }, endedAt, first, stepsOf }: {
+    view: ConversationEntry;
+    endedAt?: number;
+    /** `complete`: each turn and message of the first agent has its steps. */
+    first: Pick<RoomRunTrace, "items" | "live"> & { complete: boolean; status: AgentRunStatus; stoppedByLabel?: string };
+    /** The steps that the run detail of the run shows. Undefined: they are not here. */
+    stepsOf: (run: AgentRunRecord) => Promise<Pick<RoomRunTrace, "items" | "live"> & { complete: boolean } | undefined>;
+  }): Promise<AgentConversationTimeline> {
+    const templates = await readToolLabels();
+    const now = this.now();
+    const from = conversation.startedAt, to = endedAt ?? now;
+    const byId = new Map(runs.map((run) => [run.id, run]));
+    const awaited = (runId: string) => {
+      const run = byId.get(runId);
+      return run && { name: askedAgentName(run), startedAt: run.startedAt, live: isLive(run), shown: true };
+    };
+    const unknown = (startedAt: number, end: number, running: boolean): AgentConversationTimelineBar[] =>
+      [{ kind: "unknown", startedAt: Math.max(from, startedAt), ...(!running && { endedAt: Math.min(to, end) }) }];
+    const cut = (running: boolean, turns: TimelineSpan[], waits: TimelineWait[], trace?: Pick<RoomRunTrace, "items" | "live">) => {
+      const steps = trace ? [...trace.items, ...(trace.live ? [trace.live] : [])] : [];
+      return cutTimelineBars({
+        from, to, live: running, turns, waits, run: awaited, steps: timelineSteps(steps, templates),
+        ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ?? undefined, templates) }),
+      });
+    };
+    const bars: AgentConversationTimeline["bars"] = {};
+    for (const run of runs) {
+      const running = isLive(run);
+      const waits = this.store.waitsFor(run.id);
+      // A run that asked and ended without a stored wait is older than the stored waits.
+      const unrecorded = !running && !waits.some((wait) => wait.handed_off) && runs.some((child) => child.parentRunId === run.id);
+      const trace = unrecorded ? undefined : await this.keptTrace(run, () => stepsOf(run));
+      bars[run.id] = trace
+        ? cut(running, [{ startedAt: run.startedAt, endedAt: run.endedAt }], waits, trace)
+        : unknown(run.startedAt, run.endedAt ?? now, running);
+    }
+    const waits = first.items.flatMap((item): TimelineWait[] => {
+      const asked = runs.filter((run) => run.parentRunId === null && run.messageId === item.id);
+      if (!asked.length || item.timestamp === undefined) return [];
+      const endedAt = asked.some(isLive) ? undefined : Math.max(...asked.map((run) => run.endedAt ?? run.startedAt));
+      return [{ startedAt: item.timestamp, endedAt, runIds: asked.map((run) => run.id) }];
+    });
+    const running = first.status === "working" || first.status === "waiting";
+    let firstEndedAt = running ? undefined : first.items.at(-1)?.timestamp;
+    // A stopped agent can have the asking message as its last one. The runs that stopped with it have the time of the stop.
+    if (firstEndedAt !== undefined && waits.some((wait) => wait.endedAt! > firstEndedAt!)) {
+      const stops = first.status !== "stopped" ? [] : runs.filter((run) => run.parentRunId === null && run.status === "stopped" &&
+        run.stoppedByLabel === first.stoppedByLabel).flatMap((run) => run.endedAt ?? []);
+      firstEndedAt = stops.length ? Math.max(...stops) : undefined;
+    }
+    bars.first = !first.complete || (!running && firstEndedAt === undefined) ? unknown(from, to, running)
+      : cut(running, [{ startedAt: from, endedAt: firstEndedAt }], waits, first);
+    return { now, bars };
+  }
+
+  /** The steps of an ended run are read once. Without them the row stays readable, without its labels. */
+  private async keptTrace(run: AgentRunRecord,
+    load: () => Promise<Pick<RoomRunTrace, "items" | "live"> & { complete?: boolean } | undefined>) {
     const key = `${run.id}:${run.requestId}`;
     const kept = this.endedTraces.get(key);
     if (kept) return kept;
     try {
-      const trace = await (await this.opts.hostFor(run.askedAgentId))
-        .agentRunTrace(run.sessionKey, run.firstEntry, this.lastEntryOf(run), run.requestId);
-      if (!isLive(run)) {
+      const trace = await load();
+      // An incomplete trace is not used and not kept, so a later read can have all of it.
+      if (trace?.complete === false) return;
+      if (trace && !isLive(run)) {
         this.endedTraces.set(key, trace);
         if (this.endedTraces.size > ENDED_TRACE_LIMIT) this.endedTraces.delete(this.endedTraces.keys().next().value!);
       }
@@ -2321,6 +2390,13 @@ export class AgentRunsService {
     } catch {
       // The row stays readable without its labels.
     }
+  }
+
+  /** Undefined: the steps are not here, as for a linked run. */
+  private async timelineTrace(run: AgentRunRecord) {
+    if (run.askedPeer || !getAgent(run.askedAgentId)) return;
+    return this.keptTrace(run, async () => (await this.opts.hostFor(run.askedAgentId))
+      .agentRunTrace(run.sessionKey, run.firstEntry, this.lastEntryOf(run), run.requestId));
   }
 
   /**

@@ -38,7 +38,7 @@ const name = z.string().max(512);
 /** A status carries the local IDs of the other gateway. The relay path rules do not apply to them. */
 const runAgentId = z.string().min(1).max(512);
 const status = z.enum(["working", "waiting", "done", "failed", "stopped"]);
-const wait = z.object({ startedAt: z.number(), endedAt: z.number().optional(), runIds: z.array(id) });
+const wait = z.object({ startedAt: z.number(), endedAt: z.number().optional(), runIds: z.array(id), handed_off: z.literal(true).optional() });
 const wireFile = z.object({ fileId: z.string().uuid(), name: z.string().max(1_000), size: z.number().int().nonnegative() });
 const fileRef = { runId: z.string().uuid(), fileId: z.string().uuid() };
 const remoteRun = z.object({

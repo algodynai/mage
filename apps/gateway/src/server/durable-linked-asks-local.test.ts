@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentConversationsResponse, AgentRun, AgentRunDetail, ExtensionContext, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
+import type { AgentConversationDetail, AgentConversationsResponse, AgentRun, AgentRunDetail, ExtensionContext, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { json, linkedGateways } from "../test-utils/linked-rooms.js";
 
@@ -620,5 +620,64 @@ it("stops a linked run at once with its gateway offline, and tells that gateway 
   expect((await localRuns(gateways)).map((run) => run.status)).toEqual(["stopped"]);
   transport.setOnline(true);
   await until(async () => expect((await hubRuns(gateways)).map((run) => run.status)).toEqual(["stopped"]));
+  iris.close();
+}, 90_000);
+
+const timelineOf = async ({ desktop }: Linked) => {
+  const list = await (await desktop.request("/api/agent-conversations")).json() as AgentConversationsResponse;
+  const { id } = [...list.running, ...list.items][0]!;
+  return await (await desktop.request(`/api/agent-conversations/${id}?view=timeline`)).json() as AgentConversationDetail;
+};
+
+it("shows on the home gateway that a linked run waits for the OK, then for the start, then for the run", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const iris = await page(gateways, "pilot");
+  let finish!: () => void;
+  const counting = new Promise<void>((resolve) => { finish = resolve; });
+  hub.script(askTool(LODE, "Count the loaves.", { mode: "async" }), "I asked Lode.", "Pom got: nine loaves.");
+  await desktop.script(askTool(POM, "Ask Lode.", { mode: "async" }), "I asked Pom.",
+    async () => { await counting; return "Nine loaves."; }, "Iris reports nine.");
+  await say(gateways, "Ask Pom.");
+  const card = await iris.card();
+  const pomBars = async () => {
+    const page = await timelineOf(gateways);
+    return { row: page.runs.find((run) => run.agentId === POM)!, bars: page.timeline!.bars[page.runs.find((run) => run.agentId === POM)!.id]! };
+  };
+  await until(async () => {
+    const { row, bars } = await pomBars();
+    expect(row.needsOk).toBe(true);
+    expect(bars.at(-1)).toEqual({ kind: "wait", startedAt: expect.any(Number) });
+  });
+  await new Promise((resolve) => setTimeout(resolve, 3_500));
+
+  iris.answer(card, true);
+
+  await until(async () => {
+    const { bars } = await pomBars();
+    const waits = bars.filter((bar) => bar.kind === "wait");
+    expect(waits.map((bar) => [bar.beforeStart, bar.runs?.map((run) => run.name)])).toEqual([[true, ["scout"]], [undefined, ["scout"]]]);
+  });
+  finish();
+  await until(async () => expect((await timelineOf(gateways)).endedAt).toBeDefined());
+  expect((await pomBars()).bars.every((bar) => bar.endedAt !== undefined && bar.label === undefined)).toBe(true);
+  iris.close();
+}, 90_000);
+
+it("ends the wait of a linked run for a refused request, without a lane for it", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const iris = await page(gateways, "pilot");
+  hub.script(askTool(LODE, "Refuse me.", { mode: "async" }), "I asked Lode.", "Going on.");
+  await desktop.script(askTool(POM, "Ask Lode.", { mode: "async" }), "I asked Pom.", "Iris reports.");
+  await say(gateways, "Ask Pom.");
+
+  iris.answer(await iris.card("Refuse me."), false);
+
+  await until(async () => expect((await timelineOf(gateways)).endedAt).toBeDefined());
+  const page_ = await timelineOf(gateways);
+  expect(page_.runs.map((run) => run.agentId)).toEqual([POM]);
+  const bars = page_.timeline!.bars[page_.runs[0]!.id]!;
+  expect(bars.every((bar) => bar.endedAt !== undefined && !bar.runs)).toBe(true);
   iris.close();
 }, 90_000);

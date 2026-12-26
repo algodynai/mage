@@ -1,4 +1,4 @@
-import type { AgentConversationDetail, AgentRunDetail, ExtensionContext } from "@mage/shared";
+import type { AgentConversationDetail, AgentConversationTimelineBar, AgentRunDetail, ExtensionContext } from "@mage/shared";
 import Database from "better-sqlite3";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 type User = "local" | "alice" | "bob";
-type Answer = string | { tool: string; args: Record<string, string> } | { tool: string; args: Record<string, string> }[];
+type Answer = string | { tool: string; args: Record<string, string> } | { tool: string; args: Record<string, string> }[] | (string | { tool: string; args: Record<string, string> })[];
 
 const scout = { id: "scout", model: { provider: "faux", model: "fixture" } };
 const bird = { id: "bird", model: { provider: "faux", model: "fixture" } };
@@ -42,6 +42,12 @@ async function conversationId(gateway: Gateway, user: User = "local") {
 
 async function read(gateway: Gateway, id: string, user: User = "local") {
   const response = await gateway.request(user, `/api/agent-conversations/${id}`);
+  expect(response.status).toBe(200);
+  return await response.json() as AgentConversationDetail;
+}
+
+async function readTimeline(gateway: Gateway, id: string, user: User = "local") {
+  const response = await gateway.request(user, `/api/agent-conversations/${id}?view=timeline`);
   expect(response.status).toBe(200);
   return await response.json() as AgentConversationDetail;
 }
@@ -238,6 +244,9 @@ it("keeps the row of the first agent without steps and reply when its thread is 
     expect(gone.first.replyPreview).toBeUndefined();
     expect(gone.first.endedAt).toBeUndefined();
     expect((await firstDetail(gateway, id)).steps.items).toEqual([]);
+    const { timeline } = await readTimeline(gateway, id);
+    expect(timeline!.bars.first.map((bar) => bar.kind)).toEqual(["unknown"]);
+    expect(timeline!.asides).toBeUndefined();
   } finally {
     await gateway.close();
   }
@@ -253,13 +262,13 @@ it("gives one answer for a conversation of another user, without a visible run, 
       : last.includes("Plan the harvest.") ? [ask("scout", "Count the crates."), ask("bird", "Watch the sky.")] : "Noted.");
     expect((await gateway.send("bob", "Plan the harvest.", { clientSendId: "p-1" })).status).toBe(202);
     const id = await conversationId(gateway, "bob");
-    const answers = async (user: User, conversation: string) => Promise.all(([["", "GET"], ["/first", "GET"], ["/stop", "POST"]] as const)
+    const answers = async (user: User, conversation: string) => Promise.all(([["", "GET"], ["?view=timeline", "GET"], ["/first", "GET"], ["/stop", "POST"]] as const)
       .map(async ([suffix, method]) => {
         const response = await gateway.request(user, `/api/agent-conversations/${conversation}${suffix}`, { method });
         return [response.status, await response.text()];
       }));
     const unknown = await answers("bob", "00000000-0000-4000-8000-000000000000");
-    expect(unknown.map(([status]) => status)).toEqual([404, 404, 404]);
+    expect(unknown.map(([status]) => status)).toEqual([404, 404, 404, 404]);
     expect(await answers("alice", id)).toEqual(unknown);
 
     await hide("bird");
@@ -339,7 +348,51 @@ it("names no hidden agent between visible ones: not as a caller, in the path, or
     const above = await (await gateway.request("bob", `/api/agents/scout/agent-runs/${asked.id}?tree=visible`)).json() as AgentRunDetail;
     expect(above.children!.map((child) => child.agentId)).toEqual(["bird"]);
     expect(JSON.stringify([page, body, above])).not.toMatch(/owl/i);
+    const whole = await readTimeline(gateway, id, "bob");
+    expect(Object.keys(whole.timeline!.bars).sort()).toEqual(["first", asked.id, below.id].sort());
+    // scout waited only for the run of owl, which bob cannot see.
+    expect(whole.timeline!.bars[asked.id].filter((bar) => bar.kind === "wait")).toMatchObject([{ kind: "wait" }]);
+    expect(whole.timeline!.bars[asked.id].some((bar) => bar.runs)).toBe(false);
+    expect(JSON.stringify(whole)).not.toMatch(/owl|Weigh the pears/i);
   } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("gives no ID and no label of a hidden live run, and no handoff wait in the plain answer", async () => {
+  const owl = { id: "owl", model: { provider: "faux", model: "fixture" } };
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, owl] });
+  const hold = latch();
+  try {
+    let asked = false;
+    route(gateway, async (last) => {
+      if (last.includes("Weigh the pears.") && !last.includes("Count the crates.")) { await hold.promise; return "Two kilos."; }
+      if (last.includes("Count the crates.") && !asked) {
+        asked = true;
+        return ["» Tallying the quince ledger\n", ask("owl", "Weigh the pears.", "async")];
+      }
+      if (last.includes("Plan the harvest.")) return ask("scout", "Count the crates.");
+      return "I asked.";
+    });
+    expect((await gateway.postMessage("bob", "Plan the harvest.", { clientSendId: "l-1" })).status).toBe(202);
+    const id = await conversationId(gateway, "bob");
+    await until(async () => (await read(gateway, id, "bob")).runs[0]?.status === "waiting" &&
+      (await read(gateway, id, "bob")).runs.length === 2);
+    const hidden = (await read(gateway, id, "bob")).runs[1].id;
+    expect((await gateway.request("alice", "/api/admin/forks/owl/visibility", {
+      method: "PATCH", headers: json, body: JSON.stringify({ public: false }),
+    })).status).toBe(200);
+
+    const page = await read(gateway, id, "bob");
+    expect(page.runs).toHaveLength(1);
+    expect(page.runs[0].waits).toEqual([]);
+    const live = await readTimeline(gateway, id, "bob");
+    expect(live.timeline!.bars[page.runs[0].id].at(-1)).toMatchObject({ kind: "wait" });
+    const whole = JSON.stringify([page, live]);
+    expect(whole).not.toContain(hidden);
+    expect(whole).not.toMatch(/owl|Weigh the pears|quince/i);
+  } finally {
+    hold.resolve();
     await gateway.close();
   }
 }, 90_000);
@@ -483,6 +536,12 @@ it.each(["job", "webhook"] as const)("shows the first agent of a %s conversation
     expect(live.origin.source).toMatchObject(source);
     expect(live.first.origin.source).toMatchObject(source);
     expect(live.first.status).toBe("waiting");
+    const { timeline } = await readTimeline(gateway, id);
+    const waiting = timeline!.bars.first.at(-1)!;
+    expect(waiting).toMatchObject({ kind: "wait", runs: [{ name: "scout" }] });
+    expect(waiting.endedAt).toBeUndefined();
+    expect(waiting.chatFree).toBeUndefined();
+    expect(timeline!.asides).toBeUndefined();
 
     expect(await (await stop(gateway, id)).json()).toEqual({ status: "stopped" });
     expect(await outcome).toBe("stopped");
@@ -494,6 +553,116 @@ it.each(["job", "webhook"] as const)("shows the first agent of a %s conversation
     expect(stopped.runs.map((run) => run.status)).toEqual(["stopped", "stopped"]);
     expect(reports).toBe(0);
   } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+const kinds = (bars: AgentConversationTimelineBar[]) => bars.map((bar) => bar.kind);
+
+it("cuts a sync answer into work and waiting, starts at the request, and changes nothing without view=timeline", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout] });
+  let sent = 0;
+  try {
+    route(gateway, async (last) => {
+      if (last.includes("Count the crates.")) { await new Promise((resolve) => setTimeout(resolve, 200)); return "Seven."; }
+      if (last.includes("Unrelated question.")) return "Unrelated answer.";
+      if (last.includes("Plan the harvest.")) {
+        // The first agent works before it asks.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return ask("scout", "Count the crates.");
+      }
+      return "Seven crates.";
+    });
+    sent = Date.now();
+    expect((await gateway.send("local", "Plan the harvest.", { clientSendId: "w-1" })).status).toBe(202);
+    const id = await conversationId(gateway);
+    await until(async () => (await read(gateway, id)).first.status === "done");
+    const plain = await read(gateway, id);
+    expect(plain).not.toHaveProperty("timeline");
+    expect(plain.startedAt - sent).toBeLessThan(250);
+    expect(plain.runs[0].startedAt - plain.startedAt).toBeGreaterThanOrEqual(300);
+
+    const { timeline, ...rest } = await readTimeline(gateway, id);
+    expect(rest).toEqual(plain);
+    const first = timeline!.bars.first;
+    expect(kinds(first)).toEqual(["work", "wait", "work"]);
+    expect(first[0].startedAt).toBe(plain.startedAt);
+    expect(first[1].runs).toEqual([{ runId: plain.runs[0].id, name: "scout" }]);
+    expect(first.at(-1)!.endedAt).toBeLessThanOrEqual(plain.endedAt!);
+    expect(timeline!.bars[plain.runs[0].id]).toEqual(
+      [{ kind: "work", startedAt: plain.runs[0].startedAt, endedAt: plain.runs[0].endedAt }]);
+    expect(timeline!.asides).toBeUndefined();
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("shows one wait for two sync questions at once", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird] });
+  try {
+    route(gateway, async (last) => {
+      if (last.includes("Count the crates.") || last.includes("Watch the sky.")) {
+        if (!last.includes("Plan the harvest.")) { await new Promise((resolve) => setTimeout(resolve, 200)); return "Done."; }
+      }
+      if (last.includes("Plan the harvest.")) return [ask("scout", "Count the crates."), ask("bird", "Watch the sky.")];
+      return "Noted.";
+    });
+    expect((await gateway.send("local", "Plan the harvest.", { clientSendId: "b-1" })).status).toBe(202);
+    const id = await conversationId(gateway);
+    await until(async () => (await read(gateway, id)).first.status === "done");
+    const { timeline } = await readTimeline(gateway, id);
+    const waits = timeline!.bars.first.filter((bar) => bar.kind === "wait");
+    expect(waits).toHaveLength(1);
+    expect(waits[0].runs!.map((run) => run.name).sort()).toEqual(["bird", "scout"]);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("shows a free chat between handoffs, an aside, and the live label of the woken turn", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird] });
+  const count = latch();
+  const watch = latch();
+  const write = latch();
+  try {
+    route(gateway, async (last) => {
+      if (last.includes("Watch the sky.")) { await watch.promise; return "Clear sky."; }
+      if (last.includes("Clear sky.")) { await write.promise; return "Seven crates, clear sky."; }
+      if (last.includes("Reports from the agents")) return ask("bird", "Watch the sky.", "async");
+      if (last.includes("Count the crates.")) { await count.promise; return "Seven."; }
+      if (last.includes("Unrelated question.")) return "Unrelated answer.";
+      if (last.includes("Plan the harvest.")) return ask("scout", "Count the crates.", "async");
+      return "I asked.";
+    });
+    expect((await gateway.send("local", "Plan the harvest.", { clientSendId: "a-1" })).status).toBe(202);
+    const id = await conversationId(gateway);
+    await gateway.waitForIdle("local").catch(() => {});
+    expect((await gateway.send("local", "Unrelated question.", { clientSendId: "a-2" })).status).toBe(202);
+    await until(async () => !!(await readTimeline(gateway, id)).timeline!.asides?.[0]?.endedAt);
+    const handed = (await readTimeline(gateway, id)).timeline!;
+    expect(handed.asides).toHaveLength(1);
+    expect(handed.bars.first.at(-1)).toMatchObject({ kind: "wait", chatFree: true, runs: [{ name: "scout" }] });
+    expect(handed.bars.first.at(-1)!.endedAt).toBeUndefined();
+
+    count.resolve();
+    await until(async () => (await read(gateway, id)).runs.length === 2 &&
+      !!(await readTimeline(gateway, id)).timeline!.bars.first.at(-1)!.runs?.some((run) => run.name === "bird"));
+    watch.resolve();
+    await until(async () => (await read(gateway, id)).first.status === "working");
+    const live = (await readTimeline(gateway, id)).timeline!.bars.first.at(-1)!;
+    expect(live).toMatchObject({ kind: "work", label: "Thinking…" });
+    expect(live.endedAt).toBeUndefined();
+
+    write.resolve();
+    await until(async () => (await read(gateway, id)).first.status === "done");
+    const ended = (await readTimeline(gateway, id)).timeline!;
+    expect(kinds(ended.bars.first)).toEqual(["work", "wait", "work", "wait", "work"]);
+    expect(ended.bars.first.filter((bar) => bar.kind === "wait").map((bar) => bar.runs!.map((run) => run.name))).toEqual([["scout"], ["bird"]]);
+    expect(ended.asides).toHaveLength(1);
+  } finally {
+    count.resolve();
+    watch.resolve();
+    write.resolve();
     await gateway.close();
   }
 }, 90_000);

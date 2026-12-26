@@ -14,7 +14,7 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { type AgentConversationSource, type Schedule,
+import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
   type InTurnMode, type ExtensionInput, type ExtensionInputResult, type SubagentReportInput, type SubagentReportResult,
@@ -1066,15 +1066,21 @@ export class DurableHost {
       firstEntry = (await found?.submission.status(context))?.entry as number | undefined;
     }
     if (firstEntry === undefined) return { items: [], live: null };
-    const trace = throughEntry === undefined ? await this.feed.roomRun(conversation) : undefined;
+    if (throughEntry !== undefined) return this.feed.traceBetween(conversation, firstEntry as EntryId, throughEntry as EntryId);
+    return this.openTrace(conversation, firstEntry as EntryId);
+  }
+
+  /** The trace from one entry to now, with the live part of a live turn. */
+  private async openTrace(conversation: Conversation, firstEntry: EntryId): Promise<{ items: RoomRunTrace["items"]; live: RoomRunTrace["live"] }> {
+    const trace = await this.feed.roomRun(conversation);
     if (trace?.live) {
       // A woken run works in a later turn. Its earlier turns stay in the trace. The run ID starts with the first entry of the turn.
       const turnFirst = Number.parseInt(trace.runId!, 10);
-      const earlier = turnFirst > (firstEntry as number)
-        ? (await this.feed.traceBetween(conversation, firstEntry as EntryId, (turnFirst - 1) as EntryId)).items : [];
+      const earlier = turnFirst > firstEntry
+        ? (await this.feed.traceBetween(conversation, firstEntry, (turnFirst - 1) as EntryId)).items : [];
       return { items: [...earlier, ...trace.items], live: trace.live };
     }
-    return this.feed.traceBetween(conversation, firstEntry as EntryId, throughEntry as EntryId | undefined);
+    return this.feed.traceBetween(conversation, firstEntry);
   }
 
   /** The chat or agent run that made a call. `threadGone`: a report for a closed thread goes to Main. */
@@ -1115,7 +1121,7 @@ export class DurableHost {
       if (!conversation) continue;
       if (requestId.startsWith("turn:")) {
         const turn = await this.turnByKey(conversation, requestId.slice("turn:".length));
-        if (turn) turns.push(turn);
+        if (turn) turns.push({ requestId, ...turn });
         continue;
       }
       const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
@@ -1126,7 +1132,7 @@ export class DurableHost {
         : status.status !== "unanswered" ? "live" as const : status.reason === "aborted" ? "stopped" as const : "failed" as const;
       const first = (await submission.status(context)).entry as EntryId | undefined;
       if (first === undefined) {
-        turns.push({ state, items: [] });
+        turns.push({ requestId, startedAt: Date.now(), state, items: [] });
         continue;
       }
       const answer = answerEntryOf(status);
@@ -1137,8 +1143,11 @@ export class DurableHost {
       const [last] = (await conversation.entries({ order: "ascending", minEntryId: through, maxEntryId: through }, 1, undefined, context)).items;
       const message = last?.model?.[0];
       const published = state === "done" && message?.role === "assistant" ? await this.publicAnswer(conversation, through) : undefined;
+      const trace = await this.feed.traceBetween(conversation, first, state === "live" ? undefined : through);
+      const open = state === "live" ? (await this.feed.roomRun(conversation))?.live : undefined;
       turns.push({
-        state, items: (await this.feed.traceBetween(conversation, first, state === "live" ? undefined : through)).items,
+        requestId, startedAt: await this.inputTime(conversation, first), state, items: trace.items,
+        ...(open && { live: open }),
         ...(published?.text && { reply: published.text }),
         ...(state !== "live" && message && { endedAt: published?.timestamp ?? message.timestamp }),
       });
@@ -1146,11 +1155,56 @@ export class DurableHost {
     return origin || turns.length ? turns : undefined;
   }
 
+  /** The time of the input that started a turn. */
+  private async inputTime(conversation: Conversation, first: EntryId): Promise<number> {
+    const [entry] = (await conversation.entries({ order: "ascending", minEntryId: first, maxEntryId: first }, 1, undefined, context)).items;
+    if (entry && (InputEntry.is(entry) || ChildInputEntry.is(entry))) return entry.data.timestamp;
+    return entry?.model?.[0]?.timestamp ?? Date.now();
+  }
+
+  /** The messages of the user that started their own turn, without the turns that count for the conversation. */
+  async chatAsides(ref: string, owner: string, from: number, to: number, requestIds: string[]) {
+    const conversation = await this.readableChat(ref, owner);
+    if (!conversation) return [];
+    const counted = new Set<EntryId>();
+    for (const requestId of requestIds) {
+      if (requestId.startsWith("turn:")) counted.add(Number.parseInt(requestId.split(":")[3] ?? "", 10) as EntryId);
+      const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
+      const submission = record && await this.harness.submission(record.id, context);
+      const entry = (await submission?.status(context))?.entry as EntryId | undefined;
+      if (entry !== undefined) counted.add(entry);
+    }
+    // Newest first, page by page, back to the start of the conversation.
+    const newest = [];
+    let cursor: Cursor | undefined;
+    let reachedStart = false;
+    do {
+      const page = await conversation.entries({ order: "descending" }, 500, cursor, context);
+      newest.push(...page.items);
+      cursor = page.next;
+      reachedStart = page.items.some((entry) => InputEntry.is(entry) && entry.data.timestamp <= from);
+    } while (cursor !== undefined && !reachedStart);
+    const entries = newest.reverse();
+    return entries.flatMap((entry, index) => {
+      if (!InputEntry.is(entry) || counted.has(entry.id)) return [];
+      const data = entry.data;
+      // A report, a note and a steered message start no turn of the user.
+      if (("agentReports" in data && data.agentReports) || ("extension" in data && data.extension) ||
+        ("subagent" in data && data.subagent) || ("inTurn" in data && data.inTurn === "steer")) return [];
+      if (data.timestamp <= from || data.timestamp > to) return [];
+      const after = entries.slice(index + 1);
+      const next = after.findIndex((later) => InputEntry.is(later));
+      const answer = [...(next === -1 ? after : after.slice(0, next))].reverse().find((later) => later.model?.[0]?.role === "assistant")?.model?.[0];
+      const done = answer?.role === "assistant" && answer.stopReason !== "toolUse";
+      return [{ startedAt: data.timestamp, ...(done && { endedAt: answer.timestamp }) }];
+    });
+  }
+
   /**
    * The turn of a stored turn key, for conversations without the request ID of their first turn.
    * A continue after Stop reuses the first entry, so the generation in the run ID sets which entries are its own.
    */
-  private async turnByKey(conversation: Conversation, turnKey: string): Promise<ChatTurn | undefined> {
+  private async turnByKey(conversation: Conversation, turnKey: string): Promise<Omit<ChatTurn, "requestId"> | undefined> {
     const [, id, runId = ""] = turnKey.split(":");
     const [first, generation] = runId.split("-").map((part) => Number.parseInt(part, 10)) as [EntryId, number];
     if (id !== String(conversation.id) || Number.isNaN(first) || Number.isNaN(generation)) return;
@@ -1172,10 +1226,14 @@ export class DurableHost {
       : generation < aborted.length || (last && RuntimeStoppedEntry.is(last)) || reason === "aborted" ? "stopped" as const
       : reason === "stop" || reason === "length" ? "done" as const : "failed" as const;
     const published = state === "done" && last ? await this.publicAnswer(conversation, last.id) : undefined;
+    const ownFirst = (generation ? own[0]?.id : undefined) ?? first;
+    const trace = await this.feed.traceBetween(conversation, ownFirst, live ? undefined : own.at(-1)?.id ?? first);
+    const open = live ? (await this.feed.roomRun(conversation))?.live : undefined;
     return {
       state,
-      items: (await this.feed.traceBetween(conversation, (generation ? own[0]?.id : undefined) ?? first,
-        live ? undefined : own.at(-1)?.id ?? first)).items,
+      startedAt: await this.inputTime(conversation, first),
+      items: trace.items,
+      ...(open && { live: open }),
       ...(published?.text && { reply: published.text }),
       ...(!live && message && { endedAt: published?.timestamp ?? message.timestamp }),
     };
@@ -1326,6 +1384,7 @@ export class DurableHost {
     return {
       owner, userName,
       caller: { kind: "chat", sessionRef: this.sessionRef(id), turnKey, requestText: request?.text ?? "",
+        ...(request && { requestAt: request.timestamp }),
         ...(request && { requestId: request.id }), ...(conversationId && { conversationId }),
         ...(this.deviceTurnTokens.has(id) && { deviceTurnToken: this.deviceTurnTokens.get(id) }),
         ...(threadTitle && { threadTitle }), ...source },
@@ -1354,7 +1413,7 @@ export class DurableHost {
     const source: AgentConversationSource = child.kind === "job"
       ? { run, name: child.name, kind: "job", schedule: JSON.parse(child.schedule!) as Schedule } : { run, name: child.name, kind: "webhook" };
     if (child.teamParent !== undefined) source.team = true;
-    return { kind: "background", source, turnKey, requestText: first?.data.text ?? "" };
+    return { kind: "background", source, turnKey, requestText: first?.data.text ?? "", ...(first && { requestAt: first.data.timestamp }) };
   }
 
   /** The agents that the turn in this conversation can ask with ask_agent. */

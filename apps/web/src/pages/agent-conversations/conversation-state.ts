@@ -1,11 +1,13 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, on, onCleanup } from "solid-js";
 import type { AgentConversationDetail } from "@mage/shared/types";
 import { fetchAgentConversation } from "../../api/agent-runs";
 import { subscribeToRealtime } from "../../api/realtime-client";
 
 /** The loaded conversation and its live refresh. */
-export function createConversationState(id: string) {
+export function createConversationState(id: string, timeline: () => boolean) {
   const [data, setData] = createSignal<AgentConversationDetail>();
+  // The browser time of the last answer. The clock of its timeline counts from here.
+  const [readAt, setReadAt] = createSignal(0);
   const [absent, setAbsent] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const [revision, setRevision] = createSignal(0);
@@ -18,10 +20,11 @@ export function createConversationState(id: string) {
     if (reading) { again = true; return; }
     reading = true;
     try {
-      const next = await fetchAgentConversation(id, AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]));
+      const next = await fetchAgentConversation(id, AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]), timeline());
       if (lifetime.signal.aborted) return;
       setFailed(false);
       setAbsent(next === null);
+      setReadAt(Date.now());
       setData(next ?? undefined);
     } catch {
       if (!lifetime.signal.aborted) setFailed(true);
@@ -63,7 +66,9 @@ export function createConversationState(id: string) {
     clearTimeout(timer);
     unsubscribe();
   });
-  void refresh();
+  createEffect(on(timeline, (wanted) => { if (wanted) void refresh(); }, { defer: true }));
+  // After the mount of the page, which tells a narrow column apart.
+  queueMicrotask(() => void refresh());
 
-  return { data, absent, failed, revision, live, refresh };
+  return { data, readAt, absent, failed, revision, live, refresh };
 }

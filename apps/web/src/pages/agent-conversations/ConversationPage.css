@@ -12,7 +12,9 @@
 .conversation-head .conversation-stop { grid-row: 1; grid-column: 2; align-self: start; height: 28px; }
 .conversation-stop .lucide { width: 9px; height: 9px; fill: currentColor; }
 .conversation-stop:hover:enabled { color: var(--danger); }
-.conversation-summary { margin: 20px 0 12px; color: var(--ink-muted); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; }
+.conversation-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 20px 0 12px; }
+.conversation-bar .conversation-summary { flex: 1; min-width: 0; }
+.conversation-summary { margin: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; }
 .conversation-summary-working { color: var(--accent-ink); font-weight: 500; }
 
 .conversation-request { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 10px 12px; }

@@ -1802,14 +1802,17 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     ? service.links?.offlineSince(run.askedPeer) : undefined;
   // A request that the user did not allow is not a run.
   const isRun = (runId: string) => !service.runById(runId)?.asking;
-  const waits = service.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) =>
+  // A handoff wait is for the timeline and the link. `owedTo` gives its runs for the status.
+  const waits = service.waitsFor(run.id).filter((wait) => !wait.handed_off).map(({ startedAt, endedAt, runIds }) =>
     ({ startedAt, ...(endedAt === undefined ? {} : { endedAt }), runIds: runIds.filter(isRun) }));
   const openRunIds = run.status === "working" || run.status === "waiting"
     ? new Set([...waits.filter((wait) => wait.endedAt === undefined).flatMap((wait) => wait.runIds), ...service.owedTo(run.id)])
     : new Set<string>();
   const waitingFor = [...openRunIds].filter(isRun).flatMap((runId) => {
     const target = service.runById(runId);
-    return target ? [{ runId, agentId: askedAgentWireId(target), name: askedAgentName(target) }] : [];
+    // A handoff wait keeps the runs that already ended.
+    return target && (target.status === "working" || target.status === "waiting")
+      ? [{ runId, agentId: askedAgentWireId(target), name: askedAgentName(target) }] : [];
   });
   return {
     id: run.id,
@@ -2306,8 +2309,12 @@ async function agentConversationPage(c: Context) {
 
 // GET /api/agent-conversations/:id - one conversation for its own page
 api.get("/agent-conversations/:id", async (c) => {
-  const page = await roomConversationPage(c) ?? await agentConversationPage(c);
-  return page ? c.json(page.detail) : c.json({ error: "Not found" }, 404);
+  const room = await roomConversationPage(c);
+  if (room) return c.json(room.detail);
+  const page = await agentConversationPage(c);
+  if (!page) return c.json({ error: "Not found" }, 404);
+  if (c.req.query("view") !== "timeline") return c.json(page.detail);
+  return c.json({ ...page.detail, timeline: await page.service.timeline(page.owner, page.view) });
 });
 
 // GET /api/agent-conversations/:id/first - the part of the first agent, as a run detail

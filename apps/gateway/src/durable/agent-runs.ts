@@ -3,12 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { isPiSdk, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace } from "@mage/shared";
+import { activityLiveLabel, stepLabel, type ActivityStep } from "@mage/shared/activity-summary";
+import type { ToolLabelTemplates } from "@mage/shared/tool-labels";
+import { isPiSdk, type AgentConversationTimeline, type AgentConversationTimelineBar, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace } from "@mage/shared";
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { ATTACHMENTS_ONLY } from "./feed-projection.js";
+import { readToolLabels } from "../maintenance/tool-labels.js";
+import { cutTimelineBars, type TimelineStep, type TimelineWait } from "./timeline-bars.js";
 import { requireActorExecution, userMayReadTeamRuns } from "../extensions/runtime.js";
 import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
 import { hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
@@ -121,6 +125,11 @@ export type AgentConversationRecord = {
 
 /** One turn of the first agent in the chat where the conversation started. */
 export type ChatTurn = {
+  /** The admission of the turn. */
+  requestId: string;
+  startedAt: number;
+  /** The part of a live turn that is not in `items` yet. */
+  live?: RoomRunTrace["live"];
   state: "live" | "done" | "failed" | "stopped";
   reply?: string;
   endedAt?: number;
@@ -137,6 +146,7 @@ export type FirstAgentPart = {
   waitingFor: AgentRunRecord[];
   /** False: the chat cannot be read, so there are no steps and no reply. */
   readable: boolean;
+  turns: ChatTurn[];
 };
 
 export type AgentConversationView = ConversationEntry & { first: FirstAgentPart };
@@ -223,11 +233,14 @@ export type AgentRunPeer = { key: string; userId: string; name: string };
 
 export type AgentRunAcceptance = { ok: true } | { refused: true } | { error: string };
 
+/** `handed_off`: the run waits after its turn for the reports of runs that it handed off. */
+export type RunWait = { startedAt: number; endedAt?: number; runIds: string[]; handed_off?: true };
+
 export type RemoteRun = {
   id: string; parentRunId: string | null; resumes?: string; callerAgentId: string; callerName: string;
   askedAgentId: string; askedName: string; askedRole?: string; askedAvatar?: string; toolCallId: string; task: string;
   status: AgentRunStatus; startedAt: number; endedAt?: number; hop: number; error?: string; stoppedBy?: string;
-  reply?: string; files?: WireFile[]; owed: string[]; waits: { startedAt: number; endedAt?: number; runIds: string[] }[];
+  reply?: string; files?: WireFile[]; owed: string[]; waits: RunWait[];
 };
 
 /** What the service needs from the gateway links. */
@@ -271,6 +284,9 @@ export interface AgentRunTargetHost {
   chatTurns(ref: string, owner: string, requestIds: string[]): Promise<ChatTurn[] | undefined>;
   /** Stops the live turn of the chat, when one of these admissions started it. */
   stopChatTurn(ref: string, owner: string, requestIds: string[]): Promise<void>;
+  /** The other messages of the user in the chat that started a turn of their own. Only their times. */
+  chatAsides(ref: string, owner: string, from: number, to: number, requestIds: string[]):
+    Promise<{ startedAt: number; endedAt?: number }[]>;
 }
 
 export function askAgentWaitMs(): number {
@@ -320,6 +336,8 @@ const INTERRUPTED = "Interrupted by a gateway restart";
 const POLL_MS = 250;
 // About one minute of polls, so a short error does not end a run.
 const DELIVERY_ERROR_LIMIT = 240;
+
+const wireWait = ({ startedAt, endedAt, runIds, handed_off }: RunWait): RunWait => ({ startedAt, endedAt, runIds, handed_off });
 
 function isLive(run: AgentRunRecord): boolean {
   return run.status === "working" || run.status === "waiting";
@@ -423,6 +441,47 @@ function visibleAskCalls<T extends StepItem>(items: T[], startedRuns: Map<string
   });
 }
 
+const ENDED_TRACE_LIMIT = 500;
+
+/** The tool steps with their times, and the words of the run detail for each. */
+function timelineSteps(items: StepItem[], templates: ToolLabelTemplates): TimelineStep[] {
+  return items.flatMap((item) => {
+    const parts = item.parts ?? item.toolCalls.map((call) => ({ type: "tool" as const, call }));
+    return parts.flatMap((part, index) => {
+      if (part.type !== "tool" || part.call.startedAt === undefined) return [];
+      const previous = parts[index - 1];
+      return [{
+        startedAt: part.call.startedAt, endedAt: part.call.endedAt, ask: part.call.name.endsWith("ask_agent"),
+        label: stepLabel(part.call, previous?.type === "thinking" ? previous.thinking : undefined, templates),
+      }];
+    });
+  });
+}
+
+/**
+ * The text of the live line of the run detail, without the label of a call that is not stored yet.
+ * Such a label can name a hidden agent, and there is no call to check.
+ */
+function timelineLiveLabel(live: StepItem | undefined, templates: ToolLabelTemplates): string {
+  const parts = live?.parts ?? live?.toolCalls.map((call) => ({ type: "tool" as const, call })) ?? [];
+  return activityLiveLabel(parts.flatMap((part, index): ActivityStep[] => part.type === "tool" ? [{ ...part.call, type: "tool" }]
+    : part.type === "thinking" ? [{ type: "thinking", content: part.thinking, active: index === parts.length - 1 }] : []), undefined, { templates });
+}
+
+/** The run that an `ask_agent` call waits for in its turn. Undefined: the call does not wait. */
+function syncWaitRunId(call: ChatTurn["items"][number]["toolCalls"][number], started: Map<string, string>): string | undefined {
+  if (!call.name.endsWith("ask_agent")) return;
+  const args = call.arguments as { action?: string; mode?: string; wait?: boolean; runId?: string } | undefined;
+  const waits = args?.action === "status" ? args.wait === true
+    : (args?.action === "start" || args?.action === "resume") && args.mode !== "async";
+  if (!waits) return;
+  try {
+    return started.get(call.id) ?? (JSON.parse(call.result?.text ?? "") as { runId?: string } | null)?.runId ?? args?.runId;
+  } catch {
+    return args?.runId;
+  }
+}
+
 export class AgentRunStore {
   private readonly db: Database.Database;
 
@@ -476,6 +535,7 @@ export class AgentRunStore {
     this.addColumn("runs", "copying", "INTEGER");
     this.addColumn("runs", "caller_files", "INTEGER");
     this.addColumn("runs", "acked", "INTEGER");
+    this.addColumn("waits", "handed_off", "INTEGER");
     this.addColumn("conversations", "title", "TEXT");
     this.addColumn("conversations", "thread_title", "TEXT");
     this.addColumn("conversations", "source", "TEXT");
@@ -602,9 +662,12 @@ export class AgentRunStore {
   }
 
   /** One transaction: a restart sees the old request with an open group, or the new request. */
-  markDelivered(turnKey: string, parentRunId: string | undefined, requestId: string): RunFile[] {
+  markDelivered(turnKey: string, parentRunId: string | undefined, requestId: string, deliveredAt: number): RunFile[] {
     return this.db.transaction(() => {
-      if (parentRunId !== undefined) this.updateRun(parentRunId, { requestId });
+      if (parentRunId !== undefined) {
+        this.updateRun(parentRunId, { requestId });
+        this.closeHandoffWait(parentRunId, deliveredAt);
+      }
       this.db.prepare("UPDATE report_groups SET report_request = ? WHERE turn_key = ?").run(requestId, turnKey);
       this.closeGroup(turnKey);
       this.collectRequests(turnKey);
@@ -696,8 +759,8 @@ export class AgentRunStore {
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM waits WHERE run_id = ?").run(runId);
       for (const wait of waits) {
-        this.db.prepare("INSERT INTO waits (run_id, started_at, ended_at, run_ids) VALUES (?,?,?,?)")
-          .run(runId, wait.startedAt, wait.endedAt ?? null, JSON.stringify(wait.runIds));
+        this.db.prepare("INSERT INTO waits (run_id, started_at, ended_at, run_ids, handed_off) VALUES (?,?,?,?,?)")
+          .run(runId, wait.startedAt, wait.endedAt ?? null, JSON.stringify(wait.runIds), wait.handed_off ? 1 : null);
       }
     })();
   }
@@ -728,14 +791,27 @@ export class AgentRunStore {
     this.db.prepare("UPDATE waits SET ended_at = ? WHERE id = ? AND ended_at IS NULL").run(endedAt, id);
   }
 
-  waitsFor(runId: string): { id: number; runId: string; startedAt: number; endedAt?: number; runIds: string[] }[] {
-    return (this.db.prepare("SELECT id, run_id AS runId, started_at AS startedAt, ended_at AS endedAt, run_ids AS runIds FROM waits WHERE run_id = ? ORDER BY id")
-      .all(runId) as { id: number; runId: string; startedAt: number; endedAt: number | null; runIds: string }[])
-      .map(({ endedAt, runIds, ...wait }) => ({ ...wait, ...(endedAt === null ? {} : { endedAt }), runIds: JSON.parse(runIds) as string[] }));
+  /** At most one handoff wait of a run is open. */
+  openHandoffWait(runId: string, startedAt: number, runIds: string[]): void {
+    this.db.prepare(`INSERT INTO waits (run_id, started_at, run_ids, handed_off) SELECT @runId, @startedAt, @runIds, 1
+      WHERE NOT EXISTS (SELECT 1 FROM waits WHERE run_id = @runId AND handed_off = 1 AND ended_at IS NULL)`)
+      .run({ runId, startedAt, runIds: JSON.stringify(runIds) });
   }
 
+  closeHandoffWait(runId: string, endedAt: number): void {
+    this.db.prepare("UPDATE waits SET ended_at = ? WHERE run_id = ? AND handed_off = 1 AND ended_at IS NULL").run(endedAt, runId);
+  }
+
+  waitsFor(runId: string): ({ id: number; runId: string } & RunWait)[] {
+    return (this.db.prepare("SELECT id, run_id AS runId, started_at AS startedAt, ended_at AS endedAt, run_ids AS runIds, handed_off AS handedOff FROM waits WHERE run_id = ? ORDER BY id")
+      .all(runId) as { id: number; runId: string; startedAt: number; endedAt: number | null; runIds: string; handedOff: number | null }[])
+      .map(({ endedAt, runIds, handedOff, ...wait }) => ({ ...wait, ...(endedAt === null ? {} : { endedAt }),
+        runIds: JSON.parse(runIds) as string[], ...(handedOff ? { handed_off: true as const } : {}) }));
+  }
+
+  /** The sync waits on a run. A handoff wait does not end with one of its runs. */
   openWaitsContaining(runId: string): { id: number; runId: string }[] {
-    return this.db.prepare(`SELECT id, run_id AS runId FROM waits WHERE ended_at IS NULL
+    return this.db.prepare(`SELECT id, run_id AS runId FROM waits WHERE ended_at IS NULL AND handed_off IS NOT 1
       AND EXISTS (SELECT 1 FROM json_each(waits.run_ids) WHERE value = ?)`).all(runId) as { id: number; runId: string }[];
   }
 
@@ -848,11 +924,11 @@ export type AskToolInput = {
   args: unknown;
   caller:
     /** `conversationId` is set in a wake-up turn: its calls stay in the conversation of the request. */
-    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestId?: string; conversationId?: string; deviceTurnToken?: string; threadTitle?: string;
+    | { kind: "chat"; sessionRef: string; turnKey: string; requestText: string; requestAt?: number; requestId?: string; conversationId?: string; deviceTurnToken?: string; threadTitle?: string;
       surface?: AgentConversationRecord["surface"]; turnRequest?: string }
     | { kind: "agent-run"; sessionKey: string; turnKey?: string }
     /** A turn of a job or webhook run. `source.run` is its key. */
-    | { kind: "background"; source: AgentConversationSource; turnKey: string; requestText: string };
+    | { kind: "background"; source: AgentConversationSource; turnKey: string; requestText: string; requestAt?: number };
   waitLimitMs?: number;
   signal?: AbortSignal;
   /** Reads the files that the asking agent attaches. */
@@ -974,6 +1050,8 @@ export class AgentRunsService {
   private readonly pending = new Set<string>();
   private readonly waiters = new Map<string, Set<() => void>>();
   private reconciled?: Promise<void>;
+  /** The steps of ended runs, for the timeline of a live page. */
+  private readonly endedTraces = new Map<string, Pick<RoomRunTrace, "items" | "live">>();
   /** A call that is in progress when its turn stops must not start a run. */
   private readonly stoppedTurns = new Set<string>();
   /**
@@ -1316,10 +1394,10 @@ export class AgentRunsService {
 
   private createBackgroundConversation({ callerAgentId, owner, caller }: AskToolInput): AgentConversationRecord {
     if (caller.kind !== "background") throw new Error("Only a job or webhook turn starts this conversation");
-    const { source, requestText, turnKey } = caller;
+    const { source, requestText, requestAt, turnKey } = caller;
     return this.store.createConversation({
       id: randomUUID(), actingUser: owner, firstAgentId: callerAgentId, originAgentId: callerAgentId,
-      originConversation: source.run, request: requestText, startedAt: this.now(), turnKey,
+      originConversation: source.run, request: requestText, startedAt: Math.min(requestAt ?? this.now(), this.now()), turnKey,
       title: source.kind === "job" ? source.name : conversationTitle(requestText), source: JSON.stringify(source),
     });
   }
@@ -1357,7 +1435,8 @@ export class AgentRunsService {
       id: randomUUID(), actingUser: owner, firstAgentId: callerAgentId, originAgentId: callerAgentId,
       originConversation: caller.sessionRef === "durable-main" ? "main" : caller.sessionRef,
       title: caller.threadTitle ?? conversationTitle(requestWords(caller.requestText)), threadTitle: caller.threadTitle,
-      request: caller.requestText, requestId: caller.requestId, startedAt: this.now(), turnKey: caller.turnKey,
+      request: caller.requestText, requestId: caller.requestId,
+      startedAt: Math.min(caller.requestAt ?? this.now(), this.now()), turnKey: caller.turnKey,
       surface: caller.surface, turnRequest: caller.turnRequest,
     });
     if (caller.deviceTurnToken) this.links?.chat(owner, conversation.id, caller.deviceTurnToken);
@@ -1501,7 +1580,7 @@ export class AgentRunsService {
       startedAt: run.startedAt, endedAt: run.endedAt, hop: run.hop, error: run.error,
       stoppedBy: runStoppedBy(run), owed: this.owedTo(run.id),
       reply: run.reply, ...(run === top && run.status !== "stopped" && run.replyFiles && { files: wireFiles(parseRunFiles(run.replyFiles)) }),
-      waits: this.store.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) => ({ startedAt, endedAt, runIds })),
+      waits: this.store.waitsFor(run.id).map(wireWait),
     }));
   }
 
@@ -1592,7 +1671,8 @@ export class AgentRunsService {
   approveRequest(runId: string): void {
     const run = this.store.getRun(runId);
     if (!run?.asking || !isLive(run)) return;
-    this.store.updateRun(runId, { asking: 0, status: "working" });
+    // Only now the request is a run.
+    this.store.updateRun(runId, { asking: 0, status: "working", startedAt: this.now() });
     this.changed(runId);
     this.changedAbove(runId);
   }
@@ -1677,8 +1757,7 @@ export class AgentRunsService {
     // A stopped run stays stopped, also when the other side finished in the meantime.
     if (run.status === "stopped") return;
     const final = remote.status !== "working" && remote.status !== "waiting";
-    const waits = this.store.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) => ({ startedAt, endedAt, runIds }));
-    const waitsChanged = JSON.stringify(waits) !== JSON.stringify(remote.waits.map(({ startedAt, endedAt, runIds }) => ({ startedAt, endedAt, runIds })));
+    const waitsChanged = JSON.stringify(this.store.waitsFor(run.id).map(wireWait)) !== JSON.stringify(remote.waits.map(wireWait));
     if (waitsChanged) this.store.replaceWaits(run.id, remote.waits);
     const owedRunIds = JSON.stringify(remote.owed);
     const owedChanged = owedRunIds !== (run.owedRunIds ?? "[]");
@@ -1808,6 +1887,7 @@ export class AgentRunsService {
   /** Closes the waits on a run that reached a terminal status, and wakes its waiters. */
   private finished(runId: string): void {
     this.pending.delete(runId);
+    this.store.closeHandoffWait(runId, this.now());
     for (const wait of this.store.openWaitsContaining(runId)) {
       this.store.closeWait(wait.id, this.now());
       this.resumeCaller(wait.runId);
@@ -1850,6 +1930,8 @@ export class AgentRunsService {
     for (const group of owed) this.store.endTurn(group.turnKey);
     this.held.add(runId);
     this.pending.add(runId);
+    this.store.openHandoffWait(runId, this.now(), owed.flatMap((group) => this.store.groupRuns(group.turnKey))
+      .filter((run) => !run.collected).map((run) => run.id));
     this.store.updateRun(runId, { status: "waiting" });
     this.changed(runId);
     for (const group of owed) for (const run of this.store.groupRuns(group.turnKey)) this.changed(run.id);
@@ -1964,7 +2046,7 @@ export class AgentRunsService {
       if (result.state === "unavailable") await this.cannotDeliver(conversation, group);
       return result.state === "busy";
     }
-    this.removeFiles(this.store.markDelivered(turnKey, parent?.id, requestId));
+    this.removeFiles(this.store.markDelivered(turnKey, parent?.id, requestId, this.now()));
     if (parent && result.settled) {
       this.held.delete(parent.id);
       this.resumeCaller(parent.id);
@@ -2079,7 +2161,7 @@ export class AgentRunsService {
     const settled = !writing && !due && !runs.some(isLive);
     const ends = (turns ?? []).flatMap((turn) => turn.endedAt ?? []);
     return {
-      status, waitingFor, readable: !!turns,
+      status, waitingFor, readable: !!turns, turns: turns ?? [],
       steps: this.visibleSteps(turns?.flatMap((turn) => turn.items) ?? [], conversation.id, null, visible),
       ...(settled && last?.reply !== undefined && { reply: last.reply }),
       ...(ends.length && status !== "working" && status !== "waiting" && { endedAt: Math.max(...ends) }),
@@ -2133,6 +2215,112 @@ export class AgentRunsService {
     if (stored?.roomId === undefined || !rooms.includes(stored.roomId)) return;
     const entry = this.conversationEntry(id, new Set());
     return entry.runs.length ? entry : undefined;
+  }
+
+  /** The bars of the rows of one conversation page. Waits come from all runs, names only from the visible ones. */
+  async timeline(viewerOwner: string, view: AgentConversationView): Promise<AgentConversationTimeline> {
+    const { conversation, runs, first } = view;
+    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const templates = await readToolLabels();
+    const now = this.now();
+    const live = view.endedAt === undefined;
+    const from = conversation.startedAt, to = view.endedAt ?? now;
+    const shown = new Set(runs.map((run) => run.id));
+    const all = this.store.runsInConversation(conversation.id);
+    const byId = new Map(all.map((run) => [run.id, run]));
+    const awaited = (runId: string) => {
+      const run = byId.get(runId);
+      return run && !run.asking ? { name: askedAgentName(run), startedAt: run.startedAt, live: isLive(run), shown: shown.has(runId) } : undefined;
+    };
+    const unknown = (startedAt: number, endedAt: number, running: boolean): AgentConversationTimelineBar[] =>
+      [{ kind: "unknown", startedAt: Math.max(from, startedAt), ...(!running && { endedAt: Math.min(to, endedAt) }) }];
+    const groups = this.store.conversationGroups(conversation.id);
+    const bars: AgentConversationTimeline["bars"] = {};
+
+    for (const run of runs) {
+      const running = isLive(run);
+      const waits = this.store.waitsFor(run.id);
+      // An older run whose turn ended while it waited for a report has no stored wait.
+      const unrecorded = !waits.some((wait) => wait.handed_off) && groups.some((group) => group.parentRunId === run.id && group.turnOver &&
+        this.store.groupRuns(group.turnKey).some((child) => child.handedOff && !child.collected));
+      if (unrecorded) {
+        bars[run.id] = unknown(run.startedAt, run.endedAt ?? now, running);
+        continue;
+      }
+      const trace = await this.timelineTrace(run);
+      const steps = trace && this.visibleSteps([...trace.items, ...(trace.live ? [trace.live] : [])], conversation.id, run.id, visible);
+      bars[run.id] = cutTimelineBars({
+        from, to, live: running,
+        turns: [{ startedAt: run.startedAt, endedAt: run.endedAt }],
+        waits, run: awaited,
+        steps: timelineSteps(steps ?? [], templates),
+        ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ? steps!.at(-1) : undefined, templates) }),
+      });
+    }
+
+    if (!first.readable) return { now, bars: { ...bars, first: unknown(from, to, live) } };
+    const rootRuns = all.filter((run) => run.parentRunId === null);
+    const turns = first.turns;
+    const items = turns.flatMap((turn) => [...turn.items, ...(turn.live ? [turn.live] : [])]);
+    const steps = this.visibleSteps(items, conversation.id, null, visible);
+    const background = !!conversation.source;
+    const started = new Map(rootRuns.map((run) => [run.toolCallId, run.id]));
+    const spans = turns.map((turn) => ({ startedAt: turn.startedAt, endedAt: turn.state === "live" ? undefined : turn.endedAt ?? turn.startedAt }));
+    const waits: TimelineWait[] = turns.flatMap((turn, index) => [...turn.items, ...(turn.live ? [turn.live] : [])]
+      .flatMap((item) => item.toolCalls).flatMap((call) => {
+        const runId = syncWaitRunId(call, started);
+        const startedAt = call.startedAt;
+        return runId === undefined || startedAt === undefined ? [] : [{ startedAt, endedAt: call.endedAt ?? spans[index]!.endedAt, runIds: [runId] }];
+      }));
+    // The turn that took the reports of each group of the first agent.
+    const delivery = new Map(groups.filter((group) => !group.parentRunId).map((group) => {
+      const index = turns.findIndex((turn) => turn.requestId.replace(/:main$/, "").endsWith("agent-report:" + group.turnKey));
+      return [group.turnKey, index < 0 ? turns.length : index];
+    }));
+    // The turn that made each call. A request gets its start time at the OK, which can be after that turn ended.
+    const calledIn = new Map(turns.flatMap((turn, index) => [...turn.items, ...(turn.live ? [turn.live] : [])]
+      .flatMap((item) => item.toolCalls.map((call) => [call.id, index] as const))));
+    // Between two turns, and after the last one, the first agent waits for the runs that it handed off.
+    const gaps = spans.flatMap((span, index) => {
+      const startedAt = span.endedAt;
+      if (startedAt === undefined) return [];
+      const runIds = rootRuns.filter((run) => !run.collected && (calledIn.get(run.toolCallId) ?? (run.startedAt <= startedAt ? index : turns.length)) <= index && (delivery.get(run.turnKey!) ?? -1) > index)
+        .map((run) => run.id);
+      return runIds.length ? [{ startedAt, endedAt: spans[index + 1]?.startedAt, runIds, ...(!background && { chatFree: true as const }) }] : [];
+    });
+    const liveTurn = turns.find((turn) => turn.state === "live");
+    bars.first = cutTimelineBars({
+      from, to, live: first.status === "working" || first.status === "waiting",
+      turns: [...spans, ...gaps].sort((a, b) => a.startedAt - b.startedAt),
+      waits: [...waits, ...gaps], run: awaited, steps: timelineSteps(steps, templates),
+      ...(liveTurn && { liveLabel: timelineLiveLabel(liveTurn.live ? steps.at(-1) : undefined, templates) }),
+    });
+
+    let asides: AgentConversationTimeline["asides"];
+    if (!background && !conversation.originGateway) {
+      const host = await this.opts.hostFor(conversation.originAgentId);
+      asides = await host.chatAsides(conversation.originConversation, conversation.actingUser, from, to, this.turnRequests(conversation));
+    }
+    return { now, bars, ...(asides?.length && { asides }) };
+  }
+
+  /** Undefined: the steps are not here, as for a linked run. The steps of an ended run are read once. */
+  private async timelineTrace(run: AgentRunRecord) {
+    if (run.askedPeer || !getAgent(run.askedAgentId)) return;
+    const key = `${run.id}:${run.requestId}`;
+    const kept = this.endedTraces.get(key);
+    if (kept) return kept;
+    try {
+      const trace = await (await this.opts.hostFor(run.askedAgentId))
+        .agentRunTrace(run.sessionKey, run.firstEntry, this.lastEntryOf(run), run.requestId);
+      if (!isLive(run)) {
+        this.endedTraces.set(key, trace);
+        if (this.endedTraces.size > ENDED_TRACE_LIMIT) this.endedTraces.delete(this.endedTraces.keys().next().value!);
+      }
+      return trace;
+    } catch {
+      // The row stays readable without its labels.
+    }
   }
 
   /**

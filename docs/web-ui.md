@@ -228,6 +228,17 @@ While a job runs, its run page has **Stop** in place of **Run now**. Stop ends t
 - A conversation that started on a linked gateway has no **Stop conversation**.
 - A room conversation opens for each person who can open the room, and names the member and the room, for example "Thinh in # Launch review". Only that member and the room owner have **Stop conversation**.
 
+##### Timeline
+
+The switch **Outline / Timeline** at the right end of the summary line changes the view. The browser stores the choice. The default is **Outline**. The address does not change. When the column is 760 px wide or less, the page shows only the Outline, and the switch is absent. The stored choice applies again in a wide column.
+
+- The first lane shows you, or **Schedule** or **Webhook**. Below it, there is one lane for each run, nested as in the Outline. All lanes use one time scale.
+- A dark bar is finished work. An orange bar is work in progress. A light bar is waiting. A light bar without words can be time that the gateway did not record.
+- The words are in the bar when they fit. The words of the last bar can follow the bar. Otherwise, the tooltip shows them. The page never cuts a word.
+- Arrows show when an agent asked another agent, and when a report came back.
+- A lane opens the same run detail as an Outline row. Each lane gives the agent, the status and the duration to a screen reader.
+- While the conversation is live, the timeline grows each second on the clock of the gateway.
+
 In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
 
 ### Rooms

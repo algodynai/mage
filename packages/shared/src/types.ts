@@ -3045,6 +3045,8 @@ export type AgentConversationDetail = Omit<AgentConversation, "runs"> & {
     /** Set when it started on a linked gateway. */
     gateway?: string;
   };
+  /** Only with `?view=timeline`. */
+  timeline?: AgentConversationTimeline;
   user?: { name: string };
   /** The first agent: id "first", task = the request. */
   first: AgentConversationRow;
@@ -3055,6 +3057,30 @@ export type AgentConversationDetail = Omit<AgentConversation, "runs"> & {
 };
 
 export type StopAgentConversationResponse = { status: "stopped" | "already_finished" };
+
+export type AgentConversationTimelineBar = {
+  kind: "work" | "wait" | "unknown";
+  startedAt: number;
+  /** Absent on the last bar of a live row. */
+  endedAt?: number;
+  /** Work bars only. */
+  label?: string;
+  /** Wait bars: the visible runs. A live wait has only its live runs. */
+  runs?: { runId: string; name: string }[];
+  /** The wait for the start of the run. */
+  beforeStart?: true;
+  /** A wait of the first agent between its turns in a chat. */
+  chatFree?: true;
+};
+
+/** The `?view=timeline` part of one conversation. */
+export type AgentConversationTimeline = {
+  /** Clock of the gateway. */
+  now: number;
+  /** By row ID, `first` too. Oldest first, no overlap. */
+  bars: Record<string, AgentConversationTimelineBar[]>;
+  asides?: { startedAt: number; endedAt?: number }[];
+};
 
 /** The facts of one conversation for the line below a reply. `agents` and `runs` count the first agent. */
 export type AgentConversationSummary = {

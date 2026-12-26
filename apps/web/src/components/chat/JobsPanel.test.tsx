@@ -176,33 +176,38 @@ it("reads the final reply from the trace of a pinned legacy run named like a Dur
   expect(fetchFixture.mock.calls.some(([path]) => String(path).includes("/feed?"))).toBe(false);
 });
 
-it.each(["admin", "user", "user,admin"] as const)("routes Durable outcomes by execution-time ownership for a %s", async (role) => {
+it.each([
+  ["admin", undefined], ["user", undefined], ["user,admin", undefined], ["admin", "studio"], ["user", "studio"],
+] as const)("routes Durable outcomes by execution-time ownership for a %s (gateway %s)", async (role, gateway) => {
+  const id = gateway ? "ledger@studio" : "ledger";
+  const feed = `/api/agents/${encodeURIComponent(id)}`;
+  const relay = gateway ? "/api/relay/gateways/studio" : "";
   const startedAt = "2025-12-01T07:00:00Z";
   const finishedAt = "2025-12-01T07:00:41Z";
   const shared = { status: "ok", runKind: "woke_agent", startedAt, finishedAt };
   const fetchFixture = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
-    if (url.pathname === "/api/schedules/ledger/bank/runs") return Response.json({ runs: [
+    if (url.pathname === `${relay}/api/schedules/${encodeURIComponent(id)}/bank/runs`) return Response.json({ runs: [
       { ...shared, id: "mine", sessionId: "job:bank:one", storageOwnerId: "alice" },
       { ...shared, id: "foreign", sessionId: "job:bank:two", storageOwnerId: "bob" },
     ] });
-    if (url.pathname === "/api/schedules/ledger/report/runs") return Response.json({ runs: [
+    if (url.pathname === `${relay}/api/schedules/${encodeURIComponent(id)}/report/runs`) return Response.json({ runs: [
       { ...shared, id: "team", sessionId: "job:report:one", storageOwnerId: null },
     ] });
-    if (url.pathname === "/api/agents/ledger/feed" && url.searchParams.get("run") === "job:bank:one") {
-      return Response.json({ items: [{ role: "assistant", text: "Narration", reply: "Mine reply\nSecond line" }] });
+    if (url.pathname === `${feed}/feed` && url.searchParams.get("run") === "job:bank:one") {
+      return Response.json({ items: [{ role: "assistant", text: "Narration", reply: "Mine reply\nSecond line" }], run: { name: "bank", surface: "job", startedAt: 0 } });
     }
-    if (url.pathname === "/api/agents/ledger/team-runs/feed" && url.searchParams.get("run") === "job:report:one") {
+    if (url.pathname === `${feed}/team-runs/feed` && url.searchParams.get("run") === "job:report:one") {
       return Response.json({ items: [{ role: "assistant", text: "Team reply" }] });
     }
-    if (url.pathname === "/api/schedules") return Response.json([
+    if (url.pathname === `${relay}/api/schedules`) return Response.json([
       { ...job, credentialMode: "team" },
       { ...job, id: "report", name: "Monthly report", credentialMode: "owner", ownerUserId: "alice" },
     ]);
     return Response.json({}, { status: 404 });
   });
   vi.stubGlobal("fetch", fetchFixture);
-  const panel = mount(() => ({ ...local, enableCronMonitoring: true, multiUser: true, isStaff: role === "admin", user: { id: "alice", role } }));
+  const panel = mount(() => ({ ...local, enableCronMonitoring: true, multiUser: true, isStaff: role === "admin", user: { id: "alice", role }, gateway }), () => id);
   await panel.findByText("Mine reply");
   if (role === "admin") await panel.findByText("Team reply");
   else expect(panel.queryByText("Team reply")).toBeNull();
@@ -210,8 +215,24 @@ it.each(["admin", "user", "user,admin"] as const)("routes Durable outcomes by ex
   expect(panel.getAllByText("Done")).toHaveLength(3);
   const outcomes = fetchFixture.mock.calls.map(([url]) => new URL(String(url), "http://localhost")).filter((url) => url.searchParams.has("run"));
   expect(outcomes.map((url) => [url.pathname, url.searchParams.get("run")]).sort()).toEqual(role === "admin"
-    ? [["/api/agents/ledger/feed", "job:bank:one"], ["/api/agents/ledger/team-runs/feed", "job:report:one"]]
-    : [["/api/agents/ledger/feed", "job:bank:one"]]);
+    ? [[`${feed}/feed`, "job:bank:one"], [`${feed}/team-runs/feed`, "job:report:one"]]
+    : [[`${feed}/feed`, "job:bank:one"]]);
+});
+
+it("shows no outcome when an older linked gateway answers with the Main chat", async () => {
+  const run = { id: "mine", status: "ok", runKind: "woke_agent", sessionId: "job:bank:one", storageOwnerId: "alice", startedAt: "2025-12-01T07:00:00Z", finishedAt: "2025-12-01T07:00:41Z" };
+  const fetchFixture = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/bank/runs")) return Response.json({ runs: [run] });
+    if (url.pathname.endsWith("/feed")) return Response.json({ items: [{ role: "assistant", text: "Main chat reply" }] });
+    return Response.json([{ ...job, credentialMode: "owner", ownerUserId: "alice" }]);
+  });
+  vi.stubGlobal("fetch", fetchFixture);
+  const panel = mount(() => ({ ...local, gateway: "studio", enableCronMonitoring: true, multiUser: true, user: { id: "alice", role: "user" } }), () => "ledger@studio");
+  await panel.findByText("Done");
+  await waitFor(() => expect(fetchFixture.mock.calls.some(([path]) => String(path).includes("/feed?"))).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(panel.queryByText("Main chat reply")).toBeNull();
 });
 
 it("shows permission refusals and keeps the job when actions fail", async () => {

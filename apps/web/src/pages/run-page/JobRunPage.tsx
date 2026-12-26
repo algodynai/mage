@@ -5,7 +5,7 @@ import { fetchRunDetail, fetchRunWindow, fetchTeamRunDetail, fetchTeamRunWindow 
 import { gatewayKey, type GatewayName } from "../../api/gateway";
 import { fetchScheduleRunTrace } from "../../api/schedules";
 import type { FullHistoryMessage } from "../../api/types";
-import { createAgentJobs, formatRunStart } from "../../components/chat/agent-jobs";
+import { createAgentJobs, formatRunStart, runConversationAccess } from "../../components/chat/agent-jobs";
 import { FEED_PAGE_SIZE } from "../../components/chat/feed-window";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
@@ -92,13 +92,11 @@ function JobRun(props: {
     candidate?.conversation.dispose();
   });
 
-  // The same rule as the Jobs panel reads its outcomes by.
-  const access = (run: ScheduleRun): "own" | "team" | undefined => {
-    const requester = props.requester();
-    if (requester.gateway !== undefined || !requester.ready || requester.unknown) return;
-    const own = isSingleUser(requester) || (typeof run.storageOwnerId === "string" && run.storageOwnerId === requester.user?.id);
-    const team = requester.multiUser && run.storageOwnerId === null && !!requester.user && requester.isStaff && jobs.actions.isAdmin();
-    return own ? "own" : team ? "team" : undefined;
+  /** Why this requester gets no conversation, when the run has one. */
+  const noAccess = (run: ScheduleRun) => {
+    if (naturalConversationKey(run) === undefined || runConversationAccess(run, props.requester(), jobs.actions.isAdmin())) return;
+    return run.storageOwnerId === null ? "Only admins can read the conversation of a Team job."
+      : "Only the owner of this job can read its conversation.";
   };
 
   const conversationFor = (key: string, kind: "own" | "team"): RunConversation => createRunConversation({
@@ -119,7 +117,7 @@ function JobRun(props: {
   /** The temporary scheduler session can precede its Natural conversation. */
   async function openNatural(run: ScheduleRun): Promise<"error" | "missing" | undefined> {
     const key = naturalConversationKey(run);
-    const kind = key === undefined ? undefined : access(run);
+    const kind = key === undefined ? undefined : runConversationAccess(run, props.requester(), jobs.actions.isAdmin());
     if (key === undefined || kind === undefined) { dropCandidate(); return; }
     if (candidate?.key !== key || candidate.kind !== kind) {
       dropCandidate();
@@ -264,7 +262,7 @@ function JobRun(props: {
         <Show when={!hidesConversation(run())}>
           <section class="run-conversation-block">
             <div class="run-conv-label">Conversation</div>
-            <Show when={natural()} fallback={<OlderConversation agentId={props.agentId} messages={messages()} running={run().status === "running"} />}>
+            <Show when={natural()} fallback={<OlderConversation agentId={props.agentId} messages={messages()} running={run().status === "running"} noAccess={noAccess(run())} />}>
               {(conversation) => <NaturalConversation agentId={props.agentId} conversation={conversation()} running={run().status === "running"} startedAt={Date.parse(run().startedAt)} dropPrompt />}
             </Show>
           </section>

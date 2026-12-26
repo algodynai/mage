@@ -60,17 +60,31 @@ async function readLegacyOutcome(agent: string, jobId: string, run: ScheduleRun,
   }
 }
 
+/**
+ * The feed route that reads the conversation of a run: the caller's own, or the Team route.
+ * It selects the route only. The gateway of the run makes the access decision on each request.
+ */
+export function runConversationAccess(run: ScheduleRun, requester: Requester, isAdmin: boolean): "own" | "team" | undefined {
+  if (!requester.ready || requester.unknown) return;
+  if (isSingleUser(requester) || (typeof run.storageOwnerId === "string" && run.storageOwnerId === requester.user?.id)) return "own";
+  if (requester.multiUser && run.storageOwnerId === null && !!requester.user && requester.isStaff && isAdmin) return "team";
+}
+
 async function readOutcome(agent: string, jobId: string, run: ScheduleRun, requester: Requester, isAdmin: boolean) {
   if (!run.sessionId) return;
   if (!isDurableRun(run)) return readLegacyOutcome(agent, jobId, run, requester.gateway);
-  if (requester.gateway !== undefined || !requester.ready || requester.unknown) return;
+  const access = runConversationAccess(run, requester, isAdmin);
+  if (!access) return;
 
   const signal = AbortSignal.timeout(15_000);
-  const ownRun = isSingleUser(requester) || (typeof run.storageOwnerId === "string" && run.storageOwnerId === requester.user?.id);
-  const teamRun = requester.multiUser && run.storageOwnerId === null && !!requester.user && requester.isStaff && isAdmin;
-  const feed = ownRun ? await fetchRunWindow(agent, run.sessionId, {}, 50, signal)
-    : teamRun ? await fetchTeamRunWindow(agent, run.sessionId, 50, signal) : undefined;
-  for (const item of [...(feed?.items ?? [])].reverse()) {
+  let feed;
+  if (access === "own") {
+    const window = await fetchRunWindow(agent, run.sessionId, {}, 50, signal);
+    // An older gateway ignores `run` and answers with the Main chat.
+    if (!window.run) return;
+    feed = window;
+  } else feed = await fetchTeamRunWindow(agent, run.sessionId, 50, signal);
+  for (const item of [...feed.items].reverse()) {
     if (item.role === "assistant" && (item.text.trim() || item.reply?.trim())) {
       return firstLine(item.reply ?? item.text);
     }

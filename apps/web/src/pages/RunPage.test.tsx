@@ -7,6 +7,7 @@ import { fireEvent, getByRole, getByText, queryByRole, queryByText, waitFor, wit
 import type { FeedDetail, FeedItem, FullHistoryMessage, ScheduleRun, ScheduleRunTrace as RunTrace } from "@mage/shared/types";
 import { activityDisclosure } from "../components/chat/activity-test-utils";
 import { ToolbarOnlyShell } from "../components/ChatView.test-shell";
+import { clearCached } from "../api/cache";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 
 const staff = vi.hoisted(() => ({ loggedIn: false, user: { id: "staff", role: "admin" } }));
@@ -14,6 +15,7 @@ vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, 
 const mocks = vi.hoisted(() => ({
   trace: vi.fn(), runs: vi.fn(), schedules: vi.fn(), runNow: vi.fn(),
   window: vi.fn(), detail: vi.fn(), teamWindow: vi.fn(), teamDetail: vi.fn(), agent: vi.fn(), calls: vi.fn(),
+  agents: vi.fn(), capabilities: vi.fn(),
 }));
 vi.mock("../api/schedules", async (original) => ({
   ...(await original<typeof import("../api/schedules")>()),
@@ -23,7 +25,8 @@ vi.mock("../api/feed", async (original) => ({
   ...(await original<typeof import("../api/feed")>()),
   fetchRunWindow: mocks.window, fetchRunDetail: mocks.detail, fetchTeamRunWindow: mocks.teamWindow, fetchTeamRunDetail: mocks.teamDetail,
 }));
-vi.mock("../api/agents", async (original) => ({ ...(await original<typeof import("../api/agents")>()), fetchAgent: mocks.agent }));
+vi.mock("../api/agents", async (original) => ({ ...(await original<typeof import("../api/agents")>()), fetchAgent: mocks.agent, fetchAgents: mocks.agents }));
+vi.mock("../api/gateway", async (original) => ({ ...(await original<typeof import("../api/gateway")>()), fetchGatewayCapabilities: mocks.capabilities }));
 vi.mock("../api/webhooks", async (original) => ({ ...(await original<typeof import("../api/webhooks")>()), fetchWebhookCalls: mocks.calls }));
 
 import { FeedRunPage, JobRunPage } from "./RunPage";
@@ -95,6 +98,7 @@ afterEach(() => {
   dispose = undefined;
   root.remove();
   resetCapabilitiesForTests();
+  clearCached();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -459,4 +463,95 @@ it("opens a Team job and loads its tool details through the Team feed", async ()
   await waitFor(() => expect(queryByRole(root, "button", { name: "Load earlier messages" })).toBeNull());
   expect(mocks.teamWindow).toHaveBeenLastCalledWith("agent/a", key, expect.any(Number), expect.any(AbortSignal), { before: "m_2" });
   expect(mocks.window).not.toHaveBeenCalled();
+});
+
+const LINKED_URL = "/agents/pif%40studio/schedules/job%2Fb/runs/run%2Fc";
+const linkedKey = "job:job/b:1";
+const linkedCall = { id: "total", name: "read", label: "Reading the ledger", status: "done", isError: false, result: { text: "Ledger total 42" } } as const;
+
+/** The page of a run on the linked gateway `studio`, seen by the account that this gateway reports. */
+function showLinked(run: Partial<ScheduleRun>, role = "admin") {
+  mocks.agents.mockResolvedValue([{ id: "pif@studio", name: "Pif", gateway: "studio" }]);
+  mocks.capabilities.mockResolvedValue({ extensions: { scheduler: true }, enableCronMonitoring: true, multiUser: true, user: { id: "alice", role } });
+  mocks.trace.mockResolvedValue(trace({ sessionId: linkedKey, ...run }, []));
+  show(LINKED_URL);
+}
+
+it.each([
+  { kind: "private", storageOwnerId: "alice", role: "user" },
+  { kind: "Team", storageOwnerId: null, role: "admin" },
+])("shows the saved conversation and tool details of a linked $kind run", async ({ kind, storageOwnerId, role }) => {
+  const own = kind === "private";
+  const feed = { items: [{ ...answer, toolCallCount: 1 }], hasBefore: false, hasAfter: false, live: null, run: { name: "x", surface: "job", startedAt: 0 } };
+  const detail = { ...answer, toolCalls: [linkedCall], reasoning: [] };
+  mocks.window.mockResolvedValue(feed);
+  mocks.teamWindow.mockResolvedValue(feed);
+  mocks.detail.mockResolvedValue(detail);
+  mocks.teamDetail.mockResolvedValue(detail);
+  showLinked({ storageOwnerId }, role);
+  fireEvent.click(await waitFor(() => activityDisclosure(root, /Worked.*1 (?:tool call|step)/)));
+  fireEvent.click(activityDisclosure(root, "Reading the ledger"));
+  expect(getByText(root, "Ledger total 42", { selector: "pre" })).toBeTruthy();
+  expect(getByText(root, "Run answer")).toBeTruthy();
+  expect((own ? mocks.window : mocks.teamWindow).mock.calls[0]![0]).toBe("pif@studio");
+  expect((own ? mocks.detail : mocks.teamDetail).mock.calls[0]!.slice(0, 2)).toEqual(["pif@studio", linkedKey]);
+  expect(own ? mocks.teamWindow : mocks.window).not.toHaveBeenCalled();
+});
+
+it("updates a running linked run and stops polling when it is done", async () => {
+  vi.useFakeTimers();
+  const active = (activity: string) => ({ ...windowFor(undefined, "job"), items: [input], live: { text: "", reasoning: [], toolCalls: [], activity } });
+  mocks.window.mockResolvedValueOnce(active("Reading the bank statement"))
+    .mockResolvedValueOnce(active("Reconciling the ledger"))
+    .mockResolvedValue(windowFor("done", "job"));
+  mocks.detail.mockResolvedValue({ ...answer, reasoning: [], toolCalls: [] });
+  showLinked(running({ storageOwnerId: "alice" }));
+  mocks.trace.mockReset()
+    .mockResolvedValueOnce(trace(running({ sessionId: linkedKey, storageOwnerId: "alice" }), []))
+    .mockResolvedValueOnce(trace(running({ sessionId: linkedKey, storageOwnerId: "alice" }), []))
+    .mockResolvedValue(trace({ sessionId: linkedKey, storageOwnerId: "alice" }, []));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getByText(root, /Reading the bank statement/)).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, /Reconciling the ledger/)).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(getByText(root, "Done")).toBeTruthy();
+  expect(getByText(root, "Run answer")).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(mocks.window).toHaveBeenCalledTimes(3);
+  expect(mocks.window.mock.calls.every(([agent]) => agent === "pif@studio")).toBe(true);
+});
+
+it("says that it could not load a linked run when the gateway is offline, and retries", async () => {
+  mocks.window.mockRejectedValueOnce(Object.assign(new Error("offline"), { status: 502 })).mockResolvedValue(windowFor("done", "job"));
+  showLinked({ storageOwnerId: "alice" });
+  await waitFor(() => getByRole(root, "heading", { name: "Couldn’t load this run" }));
+  fireEvent.click(getByRole(root, "button", { name: "Try again" }));
+  await waitFor(() => expect(getByText(root, "Run answer")).toBeTruthy());
+});
+
+it("shows the unavailable state when the linked gateway refuses the conversation", async () => {
+  mocks.window.mockRejectedValue(Object.assign(new Error("refused"), { status: 403 }));
+  showLinked({ storageOwnerId: "alice" });
+  await waitFor(() => getByRole(root, "heading", { name: "This run isn’t available" }));
+  expect(queryByText(root, "No conversation was saved for this run.")).toBeNull();
+});
+
+it.each([
+  { kind: "Team", storageOwnerId: null, role: "user", line: "Only admins can read the conversation of a Team job." },
+  { kind: "private", storageOwnerId: "bob", role: "superadmin", line: "Only the owner of this job can read its conversation." },
+])("tells who can read a linked $kind run, without a conversation request", async ({ storageOwnerId, role, line }) => {
+  showLinked({ storageOwnerId }, role);
+  await waitFor(() => getByText(root, line));
+  expect(queryByText(root, "No conversation was saved for this run.")).toBeNull();
+  expect(getByText(root, "Prompt")).toBeTruthy();
+  await settle();
+  expect(mocks.window).not.toHaveBeenCalled();
+  expect(mocks.teamWindow).not.toHaveBeenCalled();
+});
+
+it("says that no conversation was saved for a linked run without a conversation key or messages", async () => {
+  showLinked({ sessionId: undefined, storageOwnerId: null }, "user");
+  await waitFor(() => getByText(root, "No conversation was saved for this run."));
+  expect(mocks.teamWindow).not.toHaveBeenCalled();
 });

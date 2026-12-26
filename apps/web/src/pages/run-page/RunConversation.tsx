@@ -19,8 +19,8 @@ export function firstUserMessage(feed: Feed): UserItem | undefined {
   return !feed.hasBefore() && first?.role === "user" ? first : undefined;
 }
 
-function None() {
-  return <p class="run-none">No conversation was saved for this run.</p>;
+function None(props: { text?: string }) {
+  return <p class="run-none">{props.text ?? "No conversation was saved for this run."}</p>;
 }
 
 function Frame(props: { children: import("solid-js").JSX.Element }) {
@@ -47,14 +47,14 @@ export function NaturalConversation(props: { agentId: string; conversation: RunC
 }
 
 /** A run made before Natural conversations: the saved messages of the run, drawn as the read-only chat draws them. */
-export function OlderConversation(props: { agentId: string; messages: FullHistoryMessage[]; running: boolean }) {
+export function OlderConversation(props: { agentId: string; messages: FullHistoryMessage[]; running: boolean; noAccess?: string }) {
   // The prompt is the first user message. The Prompt row shows it.
   const messages = createMemo(() => {
     const index = props.messages.findIndex((message) => message.role === "user");
     return index < 0 ? props.messages : props.messages.filter((_, at) => at !== index);
   });
   const empty = () => !props.running && !messages().some((message) => message.role === "assistant");
-  return <Show when={!empty()} fallback={<None />}>
+  return <Show when={!empty()} fallback={<None text={props.noAccess} />}>
     <div class="chat-view hero-sent run-conversation">
       <ReadOnlyTranscript agentId={props.agentId} messages={messages()} />
     </div>

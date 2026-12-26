@@ -235,3 +235,71 @@ it("retries a failed model catalog in the edit dialog", async () => {
   expect(picker.disabled).toBe(false);
   expect(reads).toBe(2);
 });
+
+// Web seam, listed under Testing Decisions of ALG-1139.
+const help = (hops: string, turns: number) => `How many times two agents can go back and forth in one conversation. A hop is one question and its reply, so ${hops} up to ${turns} turns between the same two agents. It doesn’t limit how many agents a conversation can reach.`;
+
+it("steps the hop limit within its bounds and saves only the last of fast clicks", async () => {
+  const writes: unknown[] = [];
+  const answers: ((response: Response) => void)[] = [];
+  const data = { ...initial, hopLimit: 3 };
+  open(data, (url, init) => {
+    writes.push({ path: url.pathname, method: init.method, body: JSON.parse(String(init.body)) });
+    return new Promise((resolve) => answers.push(resolve));
+  });
+  const stepper = within(await findByRole(document.body, "group", { name: "Agent-to-agent hops" }));
+  const more = stepper.getByRole<HTMLButtonElement>("button", { name: "More hops" });
+  const fewer = stepper.getByRole<HTMLButtonElement>("button", { name: "Fewer hops" });
+  expect(await findByText(document.body, help("3 hops are", 6))).toBeTruthy();
+  fireEvent.click(fewer);
+  fireEvent.click(fewer);
+  expect(stepper.getByRole("status").textContent).toBe("1");
+  expect(fewer.disabled).toBe(true);
+  expect(await findByText(document.body, help("1 hop is", 2))).toBeTruthy();
+  for (let index = 0; index < 12; index++) fireEvent.click(more);
+  expect(stepper.getByRole("status").textContent).toBe("10");
+  expect(more.disabled).toBe(true);
+  // One save runs at a time, and the last value follows it.
+  expect(writes).toEqual([{ path: base + "/hop-limit", method: "PUT", body: { hopLimit: 2 } }]);
+  data.hopLimit = 10;
+  answers[0]!(Response.json({ ok: true }));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toMatchObject({ body: { hopLimit: 10 } });
+  answers[1]!(Response.json({ ok: true }));
+  await waitFor(() => expect(stepper.getByRole("status").textContent).toBe("10"));
+  expect(writes).toHaveLength(2);
+});
+
+it("goes back to the saved hop limit and keeps the help when a save fails", async () => {
+  open({ ...initial, hopLimit: 3 }, () => Response.json({ error: "fixture failure" }, { status: 500 }));
+  const stepper = within(await findByRole(document.body, "group", { name: "Agent-to-agent hops" }));
+  fireEvent.click(stepper.getByRole("button", { name: "More hops" }));
+  expect((await findByRole(document.body, "alert")).textContent).toBe("Couldn’t save. Try again.");
+  expect(stepper.getByRole("status").textContent).toBe("3");
+  expect(await findByText(document.body, help("3 hops are", 6))).toBeTruthy();
+});
+
+it("shows the hop limit first, also while the subagents extension is off, and hides it without a value", async () => {
+  open({ ...initial, available: false, hopLimit: 3 }, () => Response.json({ ok: true }));
+  const section = await findByRole(document.body, "region", { name: "Agent Conversations" });
+  const off = await findByText(document.body, "Subagents are off on this computer");
+  expect(section.compareDocumentPosition(off) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  dispose!();
+  document.body.replaceChildren();
+  open(initial, () => Response.json({ ok: true }));
+  await findByRole(document.body, "switch", { name: "Built-in models" });
+  expect(queryByText(document.body, "Agent Conversations")).toBeNull();
+});
+
+it("sends no more saves when the page closes during a save", async () => {
+  let writes = 0;
+  const answer = Promise.withResolvers<Response>();
+  open({ ...initial, hopLimit: 3 }, () => (++writes === 1 ? answer.promise : new Promise<Response>(() => {})));
+  const stepper = within(await findByRole(document.body, "group", { name: "Agent-to-agent hops" }));
+  fireEvent.click(stepper.getByRole("button", { name: "More hops" }));
+  dispose!();
+  dispose = undefined;
+  answer.resolve(Response.json({ ok: true }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(writes).toBe(1);
+});

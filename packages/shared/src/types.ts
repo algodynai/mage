@@ -1298,6 +1298,9 @@ export const AgentDiscoveryConfigSchema = z.union([
   z.array(z.string()),
 ]);
 
+/** How often two agents can go back and forth in one conversation. */
+export const HopLimitSchema = z.number().int().min(1).max(10);
+
 // Settings shared by the discovery (root) and resolved gateway schemas.
 const GatewayCommonFields = {
   agentManagement: z.union([z.boolean(), z.enum(["admin", "anyone", "superadmin"])]).optional(),
@@ -1309,6 +1312,8 @@ const GatewayCommonFields = {
     /** Rings and bars show the share used (default) or the share left. */
     display: z.enum(["used", "left"]).optional(),
   }).optional(),
+  /** Limits for agents that ask each other with `ask_agent`. */
+  agentConversations: z.object({ hopLimit: HopLimitSchema.optional() }).strict().optional(),
   localUser: z.object({ name: z.string().optional(), email: z.string().optional() }).optional(),
   modelRouting: ModelRoutingConfigSchema.optional().default({}),
   apps: z.object({
@@ -2969,8 +2974,10 @@ export type AgentRunDetail = AgentRun & {
 
 export type AskableAgentsResponse = {
   agents: { id: string; name: string; role?: string; avatar?: string; gateway?: string; working?: true }[];
-  /** The exact agents block of the prompt. Empty when the list is empty. */
+  /** The exact agents and hop blocks of the prompt. Empty when the list is empty. */
   instructions: string;
+  /** The hop limit of this gateway. An older linked gateway sends none. */
+  hopLimit?: number;
 };
 
 export type WsAgentRunChangedEvent = {

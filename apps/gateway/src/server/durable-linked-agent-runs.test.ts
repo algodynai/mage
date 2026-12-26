@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRun, Extension, FeedWindow } from "@mage/shared";
+import type { AgentRun, AgentRunDetail, Extension, FeedWindow } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { deviceKey, json, latch, linkedGateways, roomDevice } from "../test-utils/linked-rooms.js";
 
@@ -371,4 +372,57 @@ it("runs the linked agent with the credentials of the linked account", async () 
   await send(gateways, "Ask Iris.");
   await until(async () => expect(await feedText(gateways)).toContain("Done."));
   expect(used).toEqual(["fixture-personal-bob"]);
+}, 90_000);
+
+// Linked seam, listed under Testing Decisions of ALG-1139.
+it("uses the hop limit of the home gateway on both gateways, and applies a change to a live linked run", async () => {
+  const gateways = await start({ hubConfig: { agentConversations: { hopLimit: 9 } }, desktopConfig: { agentConversations: { hopLimit: 2 } } });
+  const { hub, desktop } = gateways;
+  const changed = latch<string>();
+  // Iris asks the pilot of her gateway. Her third call passes only after the change at home, and her fourth fails.
+  hub.script(weigh, "One.", weigh, () => changed.promise, weigh, "Three.", weigh, "Iris is out.");
+  await desktop.script(ask({ message: "Weigh them.", mode: "async" }), "I asked Iris.", "Iris is done.");
+  await send(gateways, "Ask Iris to weigh.");
+  const prompts = () => JSON.stringify(hub.requests.map((request) => request.messages));
+  await until(async () => expect(hub.callCount()).toBe(4));
+  expect(prompts()).toContain("the same agent 2 times");
+  expect(prompts()).not.toContain("the same agent 9 times");
+  expect((await desktop.request("/api/admin/subagents/hop-limit", json("PUT", { hopLimit: 3 }))).status).toBe(200);
+  await until(async () => {
+    const [run] = await runs(gateways);
+    const detail = await (await hub.request("alice", `/api/agents/iris/agent-runs/${run!.id}`)).json() as AgentRunDetail;
+    expect(detail.hopLimit).toBe(3);
+  });
+  changed.resolve("");
+  await until(async () => expect(await feedText(gateways)).toContain("Iris is done."));
+  expect((await hubRuns(gateways)).filter((run) => run.agentId === "pilot")).toHaveLength(3);
+  expect(prompts()).toContain("used all 3 hops");
+}, 90_000);
+
+// The sender of a request can hold an old limit, so the gateway that keeps the conversation counts again.
+it("refuses a request of a linked agent over the limit of the gateway that keeps the conversation", async () => {
+  const hub = await startDurableTestGateway({
+    multiUser: true, extraConfig: { agentConversations: { hopLimit: 2 } },
+    additionalAgents: [{ id: "iris", name: "Iris", model: { provider: "faux", model: "fixture" }, extraYaml: "toolDeferral: { enabled: false }\n" }],
+  });
+  const { origin, key } = await deviceKey(hub, "alice");
+  const device = await roomDevice(origin, "helper", key, { agentRuns: true });
+  try {
+    await hub.script({ tool: "ask_agent", args: { action: "start", agent: "helper@orchard-desktop", message: "Hop 1.", mode: "async" } },
+      "I asked.", "Back answered.");
+    expect((await hub.request("alice", "/api/agents/iris/messages",
+      json("POST", { message: "Ask the helper.", clientSendId: randomUUID() }))).status).toBeLessThan(300);
+    const asked = await device.waitForFrame("ask_start");
+    if (asked.payload.kind !== "frame") throw new Error("Missing request");
+    const { runId: viaRunId, conversationId } = asked.payload.frame as { op: string; runId: string; conversationId: string };
+    const askBack = () => device.request({
+      op: "ask_start", runId: randomUUID(), conversationId, agent: "iris", message: "Back.", callerId: "helper", callerName: "Helper",
+      hop: 2, hopLimit: 9, viaRunId,
+    });
+    expect(await askBack()).toEqual({ kind: "result", value: { ok: true } });
+    expect(await askBack()).toEqual({ kind: "result", value: { error: "You and Iris have used all 2 hops in this conversation." } });
+  } finally {
+    device.close();
+    await hub.close();
+  }
 }, 90_000);

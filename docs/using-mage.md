@@ -52,6 +52,8 @@ Agent-specific tool extensions also require an entry in `agent.yaml`. See [Confi
 
 Use **Settings → This computer → Subagents** to edit named delegation profiles and built-in model suggestions. On a multi-user gateway, superadmins find the same controls under **Settings → Administration → Agent management**. Saves apply to the next subagent run. The Device picker offers installed Codex, Claude Code, Pi, OpenCode, Antigravity, and Grok models.
 
+The same page starts with **Agent Conversations**. **Agent-to-agent hops** sets how many times two agents can go back and forth in one conversation (1 to 10, default 3). A hop is one question and its reply. A change applies to the next call and cuts no run. The section shows only with Natural conversations on. The Agent Conversations panel of a chat shows the limit, and a run detail marks the last hop.
+
 In Settings, **Extensions** opens the Catalog and **MCP servers** manages shared servers. On a multi-user gateway, a superadmin can use each page's **Visibility** tab to feature or hide entries in agents’ Extensions panels. Use **Add server** on the MCP servers page to add a shared server.
 
 In multi-user mode, add your own extension API token (and, if needed, your own email/subdomain or other settings) on the **Just me** tab of the extension configuration form. Admins of a linked team (and superadmins) can manage **Whole team** credentials; everyone with chat access can edit extensions without secrets or OAuth; existing team tokens remain the fallback. Personal tokens require `oauth.encryptionKey` and stay encrypted on the gateway. See [personal extension tokens](extensions.md#personal-extension-api-tokens).

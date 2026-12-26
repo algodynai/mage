@@ -16,7 +16,7 @@ if (roomLending) os.hostname = () => "orchard-desktop";
 
 await writeTestV3Config(process.env.MAGE_HOME, {
   agents: (process.env.FIXTURE_AGENTS ?? "").split(",").map((id) => ({ id, model: { provider: "faux", model: "fixture" } })),
-  ...(roomLending && { extraConfig: { rooms: { lendAgents: true } } }),
+  extraConfig: { ...(roomLending && { rooms: { lendAgents: true } }), ...JSON.parse(process.env.FIXTURE_CONFIG || "{}") },
 });
 
 const { piAdapter } = await import("../sdk/pi/adapter.js");
@@ -44,8 +44,9 @@ if (gate) {
   faux.script(reply);
 }
 const server = startServer(0, "127.0.0.1", undefined, { createModels: faux.createModels });
-if (process.send) process.on("message", (message: { script?: Parameters<typeof faux.script>; gate?: string; count?: boolean }) => {
+if (process.send) process.on("message", (message: { script?: Parameters<typeof faux.script>; gate?: string; count?: boolean; prompts?: boolean }) => {
   if (message.count) process.send?.({ count: faux.callCount() });
+  if (message.prompts) process.send?.({ prompts: JSON.stringify(faux.requests.map((request) => request.messages)) });
   if (message.script) {
     const gate = message.gate;
     faux.script(...message.script, ...(gate ? [async (_model: string, signal?: AbortSignal) => {

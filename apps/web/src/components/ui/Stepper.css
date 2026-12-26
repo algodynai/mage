@@ -1,0 +1,10 @@
+.ui-stepper { display: inline-flex; align-items: center; padding: 2px; border-radius: var(--r-md); background: var(--field); }
+.ui-stepper button {
+  display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--ink-muted); cursor: pointer;
+}
+.ui-stepper button:hover:enabled { background: var(--raised); color: var(--ink); box-shadow: var(--elev-1); }
+.ui-stepper button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ui-stepper button:disabled { opacity: .4; cursor: default; }
+.ui-stepper output { min-width: 34px; color: var(--ink); font: 600 15px/20px var(--font); font-variant-numeric: tabular-nums; text-align: center; }
+@media (max-width: 640px) { .ui-stepper button { width: 44px; height: 44px; } }

@@ -2037,7 +2037,9 @@ export class DurableHost {
       logWarn("modelRouting is ignored for Durable agents", { agentId: agent.id });
     }
     const askable = await this.askableAgents(id).catch(() => undefined);
-    const askAgents = askable?.length ? askable : undefined;
+    const agentsBlock = askable?.length
+      ? askAgentsBlock(askable, this.options.agentRuns!.hopsInSession(this.agent.id, this.agentRunSessionKeyOf(id)))
+      : undefined;
     if (!isPiSdk(agent.sdk)) {
       const workspaceDir = resolveWorkspaceDir(agent.workspaceDir ?? agent.workspace);
       const firstRun = await ensureWorkspaceFiles(workspaceDir);
@@ -2051,7 +2053,7 @@ export class DurableHost {
         model: primary,
         thinkingLevel: agent.reasoning ?? agent.thinkLevel ?? null,
         extensions: [this.review.extension, this.tools.gate, this.boundary],
-        instructions: prompt.text + (askAgents ? "\n\n" + askAgentsBlock(askAgents) : "") + "\n\nUser messages carry a [from <name> via web] header.\n\n" + activityInstructions,
+        instructions: prompt.text + (agentsBlock ? "\n\n" + agentsBlock : "") + "\n\nUser messages carry a [from <name> via web] header.\n\n" + activityInstructions,
       };
       return { change, primary, fallback: undefined };
     }
@@ -2070,7 +2072,7 @@ export class DurableHost {
         ...(agent.codemode ? [this.codemode] : []),
         ...(agent.toolDeferral?.enabled !== false ? [toolSearch] : []),
       ],
-      instructions: storedRoomInstructions ?? await durableInstructions(agent, config, principal, this.runtime, shared, summary, room, askAgents),
+      instructions: storedRoomInstructions ?? await durableInstructions(agent, config, principal, this.runtime, shared, summary, room, agentsBlock),
     };
     const fallback = agent.fallback_model;
     return {

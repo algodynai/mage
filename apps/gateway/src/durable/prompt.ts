@@ -6,6 +6,7 @@ import { resolveWorkspaceDir } from "../config/index.js";
 import type { ExtensionRuntime } from "../extensions/runtime.js";
 import type { AskableAgent } from "./agent-runs.js";
 import { durableExtensionEnv } from "./env.js";
+import { hopLines, type AgentHops } from "./hop-limit.js";
 import type { mainPrincipal } from "./principal.js";
 
 export const activityInstructions = "## Activity labels\n" +
@@ -23,7 +24,8 @@ function agentLine({ id, name, role }: AskableAgent) {
   return `- ${id}: ${name}${role ? `, ${role}` : ""}`;
 }
 
-export function askAgentsBlock(agents: readonly AskableAgent[]) {
+/** The agents block of the prompt, followed by the hop rule. */
+export function askAgentsBlock(agents: readonly AskableAgent[], hops: AgentHops) {
   return [
     "<available_agents>",
     "You can ask these agents for help with ask_agent.",
@@ -37,6 +39,13 @@ export function askAgentsBlock(agents: readonly AskableAgent[]) {
       ...agents.filter((agent) => agent.gateway === gateway).map(agentLine),
     ]),
     "</available_agents>",
+    "",
+    "<agent_hops>",
+    "A hop is one message to another agent and its reply.",
+    `You can go back and forth with the same agent ${hops.limit} ${hops.limit === 1 ? "time" : "times"} in one conversation.`,
+    ...hopLines(hops),
+    "After the last hop, don't ask that agent again. Answer with what you have and say what is missing.",
+    "</agent_hops>",
   ].join("\n");
 }
 
@@ -54,7 +63,7 @@ export async function durableInstructions(
   shared: boolean,
   deferralSummary?: string,
   room?: { files: string; instructions?: string; notes: string },
-  askAgents?: readonly AskableAgent[],
+  agentsBlock?: string,
 ) {
   const workspaceDir = resolveWorkspaceDir(agent.workspaceDir ?? agent.workspace);
   const firstRun = await ensureWorkspaceFiles(workspaceDir);
@@ -74,7 +83,7 @@ export async function durableInstructions(
     room?.files && `## Room files\n${room.files}`,
     agent.codemode && codemodeGuidance(),
     deferralSummary,
-    askAgents?.length && askAgentsBlock(askAgents),
+    agentsBlock,
     principal.sessionId === DURABLE_MAIN_SESSION_ID && turnPlanInstructions,
     "User messages carry a [from <name> via web] header.",
     activityInstructions,

@@ -166,6 +166,7 @@ const singleUserCorePaths = new Set([
   "/api/me/main-agent", "/api/me/durable-mode", "/api/me/sidebar-order", "/api/me/agent-activity", "/api/me/agent-read", "/api/me/agent-focus",
   "/api/admin/top-extensions", "/api/admin/model-quota", "/api/admin/agent-management", "/api/admin/cli-runtimes",
   "/api/admin/subagents", "/api/admin/subagents/models", "/api/admin/subagents/builtin-models", "/api/admin/subagents/profiles",
+  "/api/admin/subagents/hop-limit",
   "/api/admin/durable/delivery", "/api/admin/durable/backup", "/api/admin/skills",
 ]);
 app.use("/api/*", async (c, next) => {

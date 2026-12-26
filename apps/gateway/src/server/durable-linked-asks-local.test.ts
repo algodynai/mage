@@ -25,8 +25,8 @@ const until = (check: () => Promise<unknown> | unknown) => vi.waitFor(check, { t
 const askTool = (agent: string, message: string, more: Record<string, unknown> = {}) =>
   ({ tool: "ask_agent", args: { action: "start", agent, message, ...more } });
 
-async function start() {
-  linked = await linkedGateways({ switchable: true, lends: false });
+async function start(options: Parameters<typeof linkedGateways>[0] = {}) {
+  linked = await linkedGateways({ switchable: true, lends: false, ...options });
   const { desktop } = linked;
   expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
   await until(async () => expect((await hubAskable(linked!)).agents.map((agent) => agent.id)).toContain(LODE));
@@ -462,4 +462,65 @@ it("holds the hop limit of the other gateway for a pair that asks in both direct
     JSON.stringify(await (await desktop.request(`/api/agents/scout/agent-runs/${run.id}`)).json())));
   expect(lodeRuns.join()).toContain("used all 3 hops");
   pom.close();
+}, 90_000);
+
+const hopLimits = (hub: number, desktop: number) =>
+  ({ hubConfig: { agentConversations: { hopLimit: hub } }, desktopConfig: { agentConversations: { hopLimit: desktop } } });
+const prompts = (gateway: { requests: { messages: unknown }[] }) => JSON.stringify(gateway.requests.map((request) => request.messages));
+
+it("uses the limit of the laptop when the other gateway asks back in a laptop conversation", async () => {
+  const gateways = await start(hopLimits(5, 1));
+  const { hub, desktop } = gateways;
+  await settings(gateways, "pilot", { askAgents: true });
+  hub.script(askTool("pilot@orchard-desktop", "Back."), "Pom is done.");
+  await desktop.script(askTool(POM, "Ask me back."), "Iris is done.");
+  await say(gateways, "Ask Pom.");
+  await until(async () => expect(await localFeed(gateways)).toContain("Iris is done."));
+  expect(prompts(hub)).toContain("used all 1 hops");
+}, 90_000);
+
+it("uses the limit of the other gateway when a laptop agent asks back in its conversation", async () => {
+  const gateways = await start(hopLimits(1, 5));
+  const { hub, desktop } = gateways;
+  const pom = await page(gateways, POM);
+  await settings(gateways, POM, { askAgents: true });
+  hub.script(askTool(LODE, "Hop 1."), "Pom is done.");
+  await desktop.script(askTool(POM, "Back."), "Lode is done.");
+  pom.send("Start.");
+  await until(async () => expect(await hubFeed(gateways)).toContain("Pom is done."));
+  expect(await desktop.prompts()).toContain("used all 1 hops");
+  pom.close();
+}, 90_000);
+
+it("starts a request that waited for the user with the limit that applies at that time", async () => {
+  const gateways = await start(hopLimits(2, 9));
+  const { hub, desktop, transport } = gateways;
+  const pom = await page(gateways, POM);
+  hub.script(askTool(LODE, "Count."), "Pom is done.");
+  await desktop.script("Lode is done.");
+  pom.send("Start.");
+  const card = await pom.card("Count.");
+  expect((await hub.request("alice", "/api/admin/subagents/hop-limit", json("PUT", { hopLimit: 6 }))).status).toBe(200);
+  // The hub sends the new limit at its next tick.
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  // The run starts before the laptop can read the limit again.
+  transport.swallow(true);
+  pom.answer(card, true);
+  await until(async () => expect(await desktop.prompts()).toContain("the same agent 6 times"));
+  transport.swallow(false);
+  pom.close();
+}, 90_000);
+
+it("shows no hop line for a request that the user refused", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const iris = await page(gateways, "pilot");
+  hub.script(askTool(LODE, "Refused.", { mode: "async" }), "I asked Lode.", "Pom is done.");
+  await desktop.script(askTool(POM, "Ask Lode."), "Iris is done.");
+  await say(gateways, "Ask Pom.");
+  iris.answer(await iris.card("Refused."), false);
+  await until(async () => expect(await localFeed(gateways)).toContain("Iris is done."));
+  expect(prompts(hub)).toContain("I asked Lode.");
+  expect(prompts(hub)).not.toContain("You and scout");
+  iris.close();
 }, 90_000);

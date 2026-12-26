@@ -123,11 +123,13 @@ export class LinkedAskGate {
   }
 
   /** Undefined: no request waits or ended under this ID, so the runs of this computer have the answer. */
-  status(peer: string, runId: string): { pending: true } | { denied: AskDenial; error?: string } | undefined {
+  status(peer: string, runId: string, hopLimit?: number): { pending: true } | { denied: AskDenial; error?: string } | undefined {
     const ended = this.endedRequests.get(runId);
     if (ended) return ended.peer === peer ? { denied: ended.denied, ...(ended.error && { error: ended.error }) } : undefined;
     const request = this.requests.get(runId);
     if (!request || request.peer.key !== peer) return;
+    // The run takes the limit that the other gateway applies now, not the one of the request.
+    if (hopLimit !== undefined) request.start.hopLimit = hopLimit;
     if (request.reconnected) {
       request.reconnected = false;
       this.approvals.setAskConnected(request.waiting.approvalId, true);

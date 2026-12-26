@@ -136,7 +136,7 @@ export function AgentRunDetail(props: {
               </li>}</For>
             </ol>
           }</Show>
-          <Show when={detail().hopLimit}>{(limit) => <p class="agent-run-hop">Hop {detail().hop} of {limit()} with {detail().callerName}</p>}</Show>
+          <Show when={detail().hopLimit}>{(limit) => <p class="agent-run-hop">Hop {detail().hop} of {limit()} with {detail().callerName}{detail().hop === limit() ? " · last hop" : ""}</p>}</Show>
           <TraceView parts={parts()} working={detail().status === "working"} stopped={detail().status === "stopped"}
             failed={detail().status === "failed"} timestamp={detail().startedAt} pendingLabel={detail().steps.live?.activity}
             disclosures={props.disclosures} mode={props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst

@@ -305,6 +305,8 @@ it("does not leave a run working after a gateway restart", async () => {
   try {
     gateway.script(
       { tool: "ask_agent", args: { action: "start", agent: "scout", message: "q1" } },
+      // One saved step before the restart. The interrupted answer alone is not saved every time.
+      { tool: "ask_agent", args: { action: "list" } },
       (_model: string, signal: AbortSignal | undefined) => new Promise<string>((resolve) => {
         entered.resolve();
         signal?.addEventListener("abort", () => resolve("interrupted"), { once: true });

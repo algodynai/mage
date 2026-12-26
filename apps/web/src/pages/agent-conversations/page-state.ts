@@ -15,7 +15,7 @@ type Loaded = {
   runs: AgentRun[];
   next?: string;
 };
-type Meta = Pick<AgentConversationsResponse, "user" | "counts" | "agents">;
+type Meta = Pick<AgentConversationsResponse, "user" | "counts" | "agents" | "access">;
 type Read = { meta: Meta; conversations: AgentConversation[]; runs: AgentRun[]; next?: string };
 
 const filterKey = (filter: AgentConversationsFilter) => JSON.stringify([filter.view, filter.agent, filter.q]);
@@ -88,8 +88,6 @@ function membershipChanged(loaded: Loaded, read: Read, events: Set<string>): boo
     || rest.runs.some((run) => named.has(run.conversationId));
 }
 
-const agentIds = (meta: Meta) => meta.agents.map((agent) => agent.agentId).sort().join();
-
 /** The URL, the loaded pages and the live refresh of the Agent Conversations page. */
 export function createAgentConversationsPage() {
   const [params, setParams] = useSearchParams<{ view?: string; agent?: string; q?: string }>();
@@ -113,9 +111,9 @@ export function createAgentConversationsPage() {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
     const response = await fetchAgentConversationPage(view, query, signal);
     if (!response) return null;
-    const { user, counts, agents, next } = response;
+    const { user, counts, agents, access, next } = response;
     return {
-      meta: { user, counts, agents },
+      meta: { user, counts, agents, access },
       next,
       conversations: view === "runs" ? [] : [...(response as AgentConversationsResponse).running, ...response.items as AgentConversation[]],
       runs: view === "runs" ? (response as AgentConversationRunsResponse).items : [],
@@ -123,13 +121,15 @@ export function createAgentConversationsPage() {
   }
 
   /** The first page, and more pages until `enough` says so or there are no more. */
-  async function readPages(wanted: AgentConversationsFilter, enough: (read: Read) => boolean) {
+  async function readPages(wanted: AgentConversationsFilter, enough: (read: Read) => boolean): Promise<Read | null> {
     const first = await read(wanted);
     if (!first) return null;
     let { conversations, runs, next } = first;
     while (next && !enough({ meta: first.meta, conversations, runs, next })) {
       const more = await read(wanted, next);
       if (!more) return null;
+      // The earlier pages can hold runs that the viewer can no longer see.
+      if (more.meta.access !== first.meta.access) return readPages(wanted, enough);
       conversations = merge(conversations, more.conversations, byConversation);
       runs = merge(runs, more.runs, byRun);
       next = more.next;
@@ -160,7 +160,8 @@ export function createAgentConversationsPage() {
       let keep = same && now && filterKey(now.filter) === filterKey(wanted) ? now : undefined;
       const previousMeta = meta();
       if (keep && result && (membershipChanged(keep, result, events)
-        || (previousMeta && agentIds(previousMeta) !== agentIds(result.meta)))) {
+        // Older pages can hold runs that the viewer can no longer see.
+        || (previousMeta && previousMeta.access !== result.meta.access))) {
         const dropped = keep;
         keep = undefined;
         if (!covers(dropped, result)) result = await readPages(wanted, (read) => covers(dropped, read));
@@ -211,6 +212,11 @@ export function createAgentConversationsPage() {
       const result = await read(before.filter, before.next);
       if (current !== generation || lifetime.signal.aborted) return;
       if (!result) return void setAbsent(true);
+      // The loaded pages can hold runs that the viewer can no longer see. Read them again first.
+      if (result.meta.access !== meta()?.access) {
+        setMoreState("idle");
+        return void refresh();
+      }
       const now = loaded();
       // A refresh can have replaced the pages that this one continues.
       if (!now || !pageable() || now.next !== before.next) return void setMoreState("idle");

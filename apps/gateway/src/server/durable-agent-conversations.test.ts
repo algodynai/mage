@@ -307,9 +307,10 @@ it("finds nothing of another user or of a hidden run in a search", () => twoUser
 it("titles and searches an attachment-only conversation by its first visible run, below a hidden one", async () => {
   const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, bird] });
   const release = latch();
+  const guarding = latch();
   try {
     route(gateway, async (last) => {
-      if (last.includes("Guard the nest.")) { await release.promise; return "Done."; }
+      if (last.includes("Guard the nest.")) { guarding.resolve(); await release.promise; return "Done."; }
       if (last.includes("Count the eggs.")) return ask("bird", "Guard the nest.");
       if (last.includes("Find the secret nest.")) return ask("scout", "Count the eggs.");
       if (last.includes("leaf.txt")) return ask("bird", "Find the secret nest.", "async");
@@ -321,7 +322,10 @@ it("titles and searches an attachment-only conversation by its first visible run
     await fs.writeFile(picture, "A leaf.");
     const sent = await gateway.send("bob", "", { clientSendId: "h-1", attachments: [{ path: picture, mimeType: "text/plain" }] });
     expect(sent.status, sent.ok ? "" : await sent.text()).toBe(202);
+    // A run that has not started yet fails when the access goes, and its caller then ends.
+    await guarding.promise;
     await until(async () => (await runList(gateway, "", "bob")).items.length === 3);
+    const { access } = await list(gateway, "", "bob");
     expect((await gateway.request("alice", "/api/admin/forks/bird/visibility", {
       method: "PATCH", headers: json, body: JSON.stringify({ public: false }),
     })).status).toBe(200);
@@ -329,6 +333,8 @@ it("titles and searches an attachment-only conversation by its first visible run
     const page = await list(gateway, "", "bob");
     const runs = await runList(gateway, "", "bob");
     expect(page.running.map((item) => item.title)).toEqual(["Count the eggs."]);
+    // Bird stays in the agent filter, so this tells a client to read its older pages again.
+    expect([page.access === access, runs.access === page.access]).toEqual([false, true]);
     expect(runs.items.map((run) => run.origin.title)).toEqual(["Count the eggs."]);
     for (const [run] of [page.running[0]!.runs, runs.items]) {
       expect(run).toMatchObject({ task: "Count the eggs.", parentRunId: null, status: "waiting" });

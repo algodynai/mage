@@ -802,8 +802,9 @@ conversations of the signed-in user, from the store of this gateway. They return
 
 Both responses have `counts` (`conversations` that run, and distinct `agents`
 with a `working` run), `agents` (`{ agentId, name, avatar? }[]`, every agent in
-the visible runs, by name), and optional `user` (`{ name }`) and `next`.
-`counts` and `agents` ignore `agent` and `q`.
+the visible runs, by name), `access`, and optional `user` (`{ name }`) and `next`.
+`counts` and `agents` ignore `agent` and `q`. `access` names the agents that the
+viewer can use. When it changes, read the older pages again.
 
 | Query | Meaning |
 | --- | --- |

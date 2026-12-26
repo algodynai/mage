@@ -2993,6 +2993,8 @@ type AgentConversationPage = {
   counts: { conversations: number; agents: number };
   /** Every agent in the visible runs, by name. It ignores the filter and the search. */
   agents: { agentId: string; name: string; avatar?: string }[];
+  /** The agents that the viewer can use. When it changes, older loaded pages can be out of date. */
+  access: string;
   /** Cursor for `before`. */
   next?: string;
 };

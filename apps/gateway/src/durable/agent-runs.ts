@@ -115,6 +115,8 @@ export type AgentRef = { agentId: string; name: string; localId?: string; avatar
 export type AgentRunOverview = {
   counts: { conversations: number; agents: number };
   agents: AgentRef[];
+  /** The local agents that the viewer can use. It changes when the visible runs can change for that reason. */
+  access: string;
   next?: string;
 };
 
@@ -1590,7 +1592,8 @@ export class AgentRunsService {
       agents.set(askedAgentWireId(run), { agentId: askedAgentWireId(run), name: askedAgentName(run),
         ...(run.askedPeer ? { avatar: run.askedAvatar } : { localId: run.askedAgentId }) });
     }
-    return { counts: this.store.pageCounts(all), agents: [...agents.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+    return { counts: this.store.pageCounts(all), agents: [...agents.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      access: (JSON.parse(filter.visible) as string[]).sort().join() };
   }
 
   /** The runs of a conversation that the viewer can see, each under its nearest visible parent. */

@@ -468,6 +468,60 @@ describe("live update and pages", () => {
     await waitFor(() => expect(text(table())).not.toContain("Older task"));
   });
 
+  it("drops an older run when the viewer loses access to its agent, which stays in the filter", async () => {
+    const newest = run({ id: "n1", agentId: "pom", name: "Pom", callerAgentId: "bird", callerName: "Bird", task: "Newest task", status: "done" });
+    const older = run({ id: "o1", agentId: "bird", name: "Bird", conversationId: "c2", task: "Guard the nest", status: "done", startedAt: NOW - 90 * minute });
+    runsResponse = (query) => query.get("before")
+      ? { access: "bird,pom", items: [older] } : { access: "bird,pom", items: [newest], next: "p2" };
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("Guard the nest"));
+    runsResponse = (query) => query.get("before") ? { access: "pom", items: [] } : { access: "pom", items: [newest], next: "p2" };
+    changed("n1");
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => expect(text(table())).not.toContain("Guard the nest"));
+    expect(text(table())).toContain("Newest task");
+  });
+
+  it("drops loaded runs when Load more shows that the access changed", async () => {
+    const at = (id: string, task: string, minutes: number) =>
+      run({ id, agentId: "pom", name: "Pom", task, status: "done", startedAt: NOW - minutes * minute });
+    const [newest, restricted, oldest] = [at("n", "Newest task", 1), at("r", "Guard the nest", 20), at("o", "Oldest task", 30)];
+    runsResponse = (query) => query.get("before")
+      ? { access: "bird,pom", items: [restricted], next: "p3" } : { access: "bird,pom", items: [newest], next: "p2" };
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => title("Load more"));
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).toContain("Guard the nest"));
+    // No event and no live run: only the next page tells that Bird is gone.
+    runsResponse = (query) => query.get("before")
+      ? { access: "pom", items: [oldest] } : { access: "pom", items: [newest], next: "p2" };
+    fireEvent.click(title("Load more"));
+    await waitFor(() => expect(text(table())).not.toContain("Guard the nest"));
+    expect(text(table())).toContain("Newest task");
+  });
+
+  it("starts a read of several pages again when the access changes between them", async () => {
+    listResponse = () => ({ access: "bird,pom", running: [], counts: { conversations: 0, agents: 0 }, items: [brief()], next: "old" });
+    mount();
+    await waitFor(() => title("Morning brief"));
+    const newer = (id: string, name: string, minutes: number) => ({ ...review(), id, title: name, endedAt: NOW - minutes * minute });
+    let revoked = false;
+    listResponse = (query) => {
+      if (query.get("before")) {
+        revoked = true;
+        return { access: "pom", running: [], counts: { conversations: 0, agents: 0 }, items: [brief()] };
+      }
+      return { access: revoked ? "pom" : "bird,pom", running: [], counts: { conversations: 0, agents: 0 }, next: "n2",
+        items: [revoked ? newer("n2", "Still visible", 2) : newer("n1", "Now hidden", 1)] };
+    };
+    changed();
+    await vi.advanceTimersByTimeAsync(1100);
+    await waitFor(() => title("Still visible"));
+    expect(queryByRole(container, "button", { name: "Now hidden" })).toBeNull();
+  });
+
   it("reads new pages until they reach the loaded ones after many runs ended", async () => {
     listResponse = () => ({ running: [], items: [brief()], next: "old" });
     mount();

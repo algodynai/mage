@@ -4015,7 +4015,8 @@ describe("ChatView abort handling", () => {
         if (url.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
         if (url.endsWith("/threads") || url.endsWith("/relay/device-links")) return Response.json([]);
         if (url.includes("/feed?")) return Response.json(feedWindow(options.items ?? []));
-        return Response.json({});
+        // The open settings panel reads data that these tests do not seed.
+        return new Response(null, { status: 404 });
       });
       const { container } = renderView();
       await waitFor(() => expect(reads).not.toHaveLength(0));
@@ -4032,12 +4033,15 @@ describe("ChatView abort handling", () => {
     const key = (composer: HTMLTextAreaElement, name: string) => fireEvent.keyDown(composer, { key: name });
     const menu = (container: HTMLElement) => queryByRole(container, "listbox", { name: "Agents Iris can bring in" });
     const names = (container: HTMLElement) => queryAllByRole(container, "option").map((option) => option.querySelector(".room-comp-opt-name")?.textContent);
+    // The picker shows its choices when the new read of the list is back.
+    const shown = (container: HTMLElement) => waitFor(() => expect(menu(container)).not.toBeNull());
     const hint = (container: HTMLElement) => container.querySelector(".composer-mention-hint")?.textContent ?? "";
 
     it("picks an agent by key, by pointer and by button, and names them in the hint", async () => {
       const { container, composer } = await renderMentionChat();
       await within(container).findByRole("button", { name: "Mention an agent" });
       type(composer, "Have @");
+      await shown(container);
       expect(getByText(container, "Iris will bring in")).toBeTruthy();
       expect(names(container)).toEqual(["Gordon", "Lode", "Lode"]);
       key(composer, "ArrowUp");
@@ -4045,11 +4049,13 @@ describe("ChatView abort handling", () => {
       expect(composer.value).toBe("Have @lode-two ");
       expect(menu(container)).toBeNull();
       type(composer, composer.value + "and @gor");
+      await shown(container);
       fireEvent.click(getByRole(container, "option", { name: /Gordon/ }));
       expect(composer.value).toBe("Have @lode-two and @gordon ");
       expect(hint(container)).toBe("Iris will bring in Lode and Gordon.");
       getByRole(container, "button", { name: "Mention an agent" }).click();
       expect(composer.value).toBe("Have @lode-two and @gordon @");
+      await shown(container);
       key(composer, "Tab");
       expect(composer.value).toBe("Have @lode-two and @gordon @gordon ");
       expect(hint(container)).toBe("Iris will bring in Lode and Gordon.");
@@ -4064,6 +4070,7 @@ describe("ChatView abort handling", () => {
       const { container, composer } = await renderMentionChat();
       await within(container).findByRole("button", { name: "Mention an agent" });
       type(composer, "@zz");
+      await shown(container);
       expect(getByText(container, "No agent named “zz” that Iris can bring in")).toBeTruthy();
       expect(hint(container)).toBe("");
       key(composer, "Enter");
@@ -4079,6 +4086,7 @@ describe("ChatView abort handling", () => {
       const escaped = vi.fn();
       document.addEventListener("keydown", (event) => { if (!event.defaultPrevented) escaped(); }, { once: true });
       type(composer, "@");
+      await shown(container);
       expect(menu(container)).not.toBeNull();
       key(composer, "Escape");
       expect(menu(container)).toBeNull();
@@ -4108,6 +4116,7 @@ describe("ChatView abort handling", () => {
       });
       await waitFor(() => expect(container.querySelector(".room-mention-tag")?.getAttribute("title")).toBe("gordon@studio"));
       type(composer, "@");
+      await shown(container);
       expect(getByRole(container, "option").textContent).toContain("@studio");
       key(composer, "Enter");
       expect(composer.value).toBe("@gordon ");
@@ -4147,6 +4156,27 @@ describe("ChatView abort handling", () => {
       await waitFor(() => expect(container.querySelector(".room-mention-tag")?.textContent).toBe("@Gordon"));
     });
 
+    it("offers no old choice while it reads the list again, and still sends the text", async () => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      let answer!: (response: Response) => void;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/askable-agents")
+        ? new Promise<Response>((resolve) => { answer = resolve; })
+        : Response.json({}));
+      type(composer, "@");
+      await tick();
+      expect(menu(container)).toBeNull();
+      answer(Response.json({ agents: [{ id: "lode", name: "Lode" }], instructions: "" }));
+      await waitFor(() => expect(names(container)).toEqual(["Lode"]));
+      type(composer, "");
+      type(composer, "@lo");
+      await tick();
+      expect(menu(container)).toBeNull();
+      key(composer, "Enter");
+      await waitFor(() => expect(streamMessageMock).toHaveBeenCalled());
+      expect(streamMessageMock.mock.calls[0]![1]).toBe("@lo");
+    });
+
     it("does not send while an input method composes text", async () => {
       const { container, composer } = await renderMentionChat();
       await within(container).findByRole("button", { name: "Mention an agent" });
@@ -4172,6 +4202,7 @@ describe("ChatView abort handling", () => {
       const { container, composer } = await renderMentionChat();
       await within(container).findByRole("button", { name: "Mention an agent" });
       type(composer, "@gor");
+      await shown(container);
       key(composer, "Enter");
       expect(composer.value).toBe("@gordon ");
     });

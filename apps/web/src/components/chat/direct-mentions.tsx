@@ -24,15 +24,22 @@ export function createDirectMentions(props: {
   onPlaced: () => void;
 }) {
   const [read, setRead] = createSignal<{ agentId: string; agents: AskableAgent[] }>();
+  const [reading, setReading] = createSignal(false);
   let request: AbortController | undefined;
   function load() {
     const agentId = props.agentId();
     request?.abort();
     if (!agentId) return;
     const current = request = new AbortController();
+    setReading(true);
+    const done = (agents: AskableAgent[]) => {
+      if (current.signal.aborted) return;
+      setRead({ agentId, agents });
+      setReading(false);
+    };
     void fetchAskableAgents(agentId, AbortSignal.any([current.signal, AbortSignal.timeout(10_000)])).then(
-      (agents) => { if (!current.signal.aborted) setRead({ agentId, agents }); },
-      () => { if (!current.signal.aborted) setRead({ agentId, agents: [] }); },
+      done,
+      () => done([]),
     );
   }
   onCleanup(() => request?.abort());
@@ -45,7 +52,8 @@ export function createDirectMentions(props: {
     }));
   });
   const picker = createMentionPicker({
-    agents, text: props.text, setText: props.setText, textarea: props.textarea, locked: props.locked, onPlaced: props.onPlaced,
+    // The last list stays for the button, hint and pills, but it is never a choice while a new read runs.
+    agents: () => reading() ? [] : agents(), text: props.text, setText: props.setText, textarea: props.textarea, locked: props.locked, onPlaced: props.onPlaced,
   });
   const chat = createMemo(props.chat);
   createEffect(on([props.agentId, chat], () => { picker.close(); load(); }));

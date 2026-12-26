@@ -50,6 +50,7 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
   const [width, setWidth] = createSignal(0);
   const [overlay, setOverlay] = createSignal(false);
   const [available, setAvailable] = createSignal(0);
+  const [phoneWindow, setPhoneWindow] = createSignal(false);
   const [dragging, setDragging] = createSignal(false);
   const compactSplit = () => overlay() && props.keepConversation && !props.phoneStage;
   let resized = false;
@@ -67,6 +68,7 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
     function measure() {
       setAvailable(container.getBoundingClientRect().width);
       setOverlay(!canSplitPanel(available()));
+      setPhoneWindow(window.innerWidth <= 768);
       props.onOverlay?.(overlay());
       setWidth(clamp(resized ? width() : initial()));
     }
@@ -81,7 +83,7 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
     "chat-side-panel-compact-split": compactSplit(),
     "durable-side-panel": props.durableShell,
     "chat-side-panel-phone-stage": props.phoneStage,
-  }} style={{ width: compactSplit() ? "calc((100% - 6px) / 2)" : `${width()}px` }} aria-label={props.label ?? "App view"} tabIndex={-1}>
+  }} data-phone={phoneWindow() ? "" : undefined} style={{ width: compactSplit() ? "calc((100% - 6px) / 2)" : `${width()}px` }} aria-label={props.label ?? "App view"} tabIndex={-1}>
     <div role="separator" aria-label="Resize app view" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={Math.max(320, available() - 406)} aria-valuenow={Math.round(width())} tabIndex={0}
       class="chat-panel-resizer" classList={{ "chat-panel-resizer-dragging": dragging() }} title="Drag to resize, double-click to reset"
       onPointerDown={(event) => {

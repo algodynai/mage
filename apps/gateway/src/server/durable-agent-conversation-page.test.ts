@@ -18,9 +18,9 @@ function latch() {
 }
 
 /** One answer rule for all conversations: concurrent agents call the model in any order. */
-function route(gateway: Gateway, rule: (last: string) => Answer | Promise<Answer>) {
-  gateway.script(...Array.from({ length: 60 }, () => (_model: string, _signal: AbortSignal | undefined, request: { messages: { role: string }[] }) =>
-    rule(JSON.stringify(request.messages.filter((message) => message.role !== "system").at(-1)))));
+function route(gateway: Gateway, rule: (last: string, signal?: AbortSignal) => Answer | Promise<Answer>) {
+  gateway.script(...Array.from({ length: 60 }, () => (_model: string, signal: AbortSignal | undefined, request: { messages: { role: string }[] }) =>
+    rule(JSON.stringify(request.messages.filter((message) => message.role !== "system").at(-1)), signal)));
 }
 
 const ask = (agent: string, message: string, mode = "sync") =>
@@ -427,6 +427,65 @@ it("names no hidden agent in the live steps or as the one that stopped a run, an
     await until(async () => (await read(gateway, id, "bob")).first.status === "done");
   } finally {
     sky.resolve();
+    await gateway.close();
+  }
+}, 90_000);
+
+const tick = {
+  agentId: "pilot", owner: "local", jobId: "brief", jobName: "Morning brief", tickTime: 1_790_000_000_000,
+  prompt: "Prepare the brief.", schedule: { cron: "15 10 * * 1-5", tz: "UTC" },
+};
+const jobKey = "job:brief:1790000000000";
+
+async function backgroundGateway() {
+  let ctx!: ExtensionContext;
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird], startChannels(context) { ctx = context; } });
+  return { gateway, ctx };
+}
+
+const backgroundDigests = async (gateway: Gateway) =>
+  (await (await gateway.request("local", "/api/agents/pilot/feed")).json() as { items: { role: string; kind?: string; status?: string }[] }).items
+    .filter((item) => item.role === "event" && item.kind === "background");
+
+it.each(["job", "webhook"] as const)("shows the first agent of a %s conversation, and Stop conversation ends its background run", async (kind) => {
+  const { gateway, ctx } = await backgroundGateway();
+  let reports = 0;
+  try {
+    route(gateway, async (last, signal) => {
+      // The stop aborts this model call, so the held answer must end then.
+      if (last.includes("Watch the sky.")) { await new Promise((resolve) => signal?.addEventListener("abort", resolve)); return "Clear sky."; }
+      if (last.includes("Reports from the agents")) { reports += 1; return "Woken."; }
+      if (last.includes("Count the crates.")) return ask("bird", "Watch the sky.");
+      if (last.includes("Prepare the brief.")) return ask("scout", "Count the crates.", "async");
+      return "I asked scout.";
+    });
+    let outcome: Promise<string>;
+    if (kind === "job") {
+      outcome = ctx.runJobTick!({ ...tick, signal: new AbortController().signal }).then(() => "done", () => "stopped");
+    } else {
+      const admitted = await ctx.submitWebhookInput!({ agentId: "pilot", owner: "local", name: "brief", requestId: "main", text: "Prepare the brief." });
+      if (admitted.status !== "admitted" || !admitted.settled) throw new Error("The webhook was not admitted.");
+      outcome = admitted.settled;
+    }
+    const id = await conversationId(gateway);
+    await until(async () => (await read(gateway, id)).runs.length === 2);
+    await until(async () => (await firstDetail(gateway, id)).steps.items.length > 0);
+    const live = await read(gateway, id);
+    const source = kind === "job" ? { kind, name: "Morning brief", run: jobKey } : { kind, name: "brief", run: "webhook:brief:main" };
+    expect(live.origin.source).toMatchObject(source);
+    expect(live.first.origin.source).toMatchObject(source);
+    expect(live.first.status).toBe("waiting");
+
+    expect(await (await stop(gateway, id)).json()).toEqual({ status: "stopped" });
+    expect(await outcome).toBe("stopped");
+    await until(async () => (await backgroundDigests(gateway)).length === 1);
+    expect(await backgroundDigests(gateway)).toMatchObject([{ status: "aborted" }]);
+    const stopped = await read(gateway, id);
+    expect(stopped.first.status).toBe("stopped");
+    expect(stopped.endedAt).toBeDefined();
+    expect(stopped.runs.map((run) => run.status)).toEqual(["stopped", "stopped"]);
+    expect(reports).toBe(0);
+  } finally {
     await gateway.close();
   }
 }, 90_000);

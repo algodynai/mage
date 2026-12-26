@@ -145,7 +145,8 @@ export function AgentRunDetail(props: {
           </Show>
         }>{(detail) => <>
           <div class="agent-run-request">
-            <span>Asked by {detail().callerName} · {agentRunMoment(detail().startedAt)}</span>
+            <span>Asked by {detail().id === "first" && detail().origin.source
+              ? `a ${sourceKindLabel(detail().origin.source!).toLowerCase()}` : detail().callerName} · {agentRunMoment(detail().startedAt)}</span>
             <p>{detail().task}</p>
             <AgentFiles files={detail().files} form="button" />
           </div>

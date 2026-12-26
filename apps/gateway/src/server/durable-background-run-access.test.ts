@@ -181,6 +181,16 @@ it("shows a team run to nobody but an admin who can use the job agent: list, cou
     const id = (await get("alice", list)).items[0]!.id;
     const views = ["/api/agent-conversations", "/api/agent-conversations?q=orchard", "/api/agent-conversations?agent=scout"];
     for (const view of views) expect((await get("alice", view)).running).toHaveLength(1);
+    const [conversation] = (await get("alice", views[0]!)).running as { id: string }[];
+    const page = `/api/agent-conversations/${conversation!.id}`;
+    const opened = await gateway.request("alice", page);
+    expect(opened.status).toBe(200);
+    expect(await opened.json()).toMatchObject({ origin: { source: { team: true } }, first: { status: "waiting" } });
+    expect((await (await gateway.request("alice", `${page}/first`)).json() as { steps: { items: unknown[] } }).steps.items).not.toEqual([]);
+    for (const user of ["bob", "carol"] as const) {
+      expect((await gateway.request(user, page)).status).toBe(404);
+      expect((await gateway.request(user, `${page}/stop`, { method: "POST" })).status).toBe(404);
+    }
     for (const user of ["bob", "carol"] as const) {
       expect((await get(user, list)).items ?? []).toEqual([]);
       for (const view of views) expect(await get(user, view)).toMatchObject({ counts: { conversations: 0, agents: 0 }, items: [], running: [] });

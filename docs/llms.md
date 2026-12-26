@@ -833,7 +833,7 @@ In Durable chats, the `ask_agent` tool lets an agent ask another agent. The acti
 
 `GET /api/agent-conversations` and `GET /api/agent-conversations/runs` list the conversations and runs of the signed-in user across all agents ([API](api.md#agent-conversations)). The run store keeps `title` and `thread_title` with each conversation, so search and paging run in SQL. The Durable host calls `AgentRunsService.setThreadTitle` after a rename or a generated thread title.
 
-`GET /api/agent-conversations/:id`, `GET .../:id/first` and `POST .../:id/stop` serve the conversation page at `/agent-conversations/<id>`. The gateway stores no run for the first agent: it reads that part from the chat where the conversation started. A stopped conversation takes no new run and delivers no report.
+`GET /api/agent-conversations/:id`, `GET .../:id/first` and `POST .../:id/stop` serve the conversation page at `/agent-conversations/<id>`. The gateway stores no run for the first agent: it reads that part from the chat, or the job or webhook run, where the conversation started. Stop also ends that background run with `stopBackground`. A stopped conversation takes no new run and delivers no report.
 
 Runs are in `$MAGE_HOME/agent-runs.sqlite`, which is part of the [Durable backup](durable-operations.md#back-up-durable). See [Agent runs](api.md#agent-runs) for the API routes. The service is `apps/gateway/src/durable/agent-runs.ts`.
 

@@ -153,6 +153,30 @@ describe("conversation page", () => {
     await waitFor(() => expect(run()).toEqual([]));
   });
 
+  it("keeps Tab inside the sheet in both directions", async () => {
+    width = 390;
+    mount();
+    await loaded();
+    fireEvent.click(rowButton("pom1"));
+    await waitFor(() => expect(run()).toEqual(["Pom’s run"]));
+    const controls = container.querySelectorAll<HTMLElement>(".run-sheet button:not([disabled]), .run-sheet a[href]");
+    const first = controls[0]!, last = controls[controls.length - 1]!;
+    // A cancelled Tab is the only way to keep the browser from moving the focus out of the sheet.
+    last.focus();
+    expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(first);
+    expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(last);
+    // A closed disclosure at the end: its summary is the last stop, not the content inside.
+    const closed = document.createElement("details");
+    closed.innerHTML = "<summary>Steps</summary><button>Inside</button>";
+    container.querySelector(".run-sheet")!.append(closed);
+    const summary = closed.querySelector("summary")!;
+    summary.focus();
+    expect(fireEvent.keyDown(summary, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(first);
+  });
+
   it("closes the detail with Escape, removes run and focuses the row", async () => {
     mount("/agent-conversations/c1?run=pom1");
     await waitFor(() => expect(run()).toEqual(["Pom’s run"]));
@@ -282,9 +306,9 @@ describe("approval card", () => {
     await loaded();
     expect(location.search).toBe("");
     fireEvent.click(rowButton("lode1"));
-    await waitFor(() => expect(container.querySelector(".conversation-sheet")).not.toBeNull());
+    await waitFor(() => expect(container.querySelector(".run-sheet")).not.toBeNull());
     window.dispatchEvent(new Event("resize"));
-    expect(container.querySelector(".conversation-sheet")).not.toBeNull();
+    expect(container.querySelector(".run-sheet")).not.toBeNull();
     expect(container.querySelector(".conversation-page")!.hasAttribute("data-phone")).toBe(false);
   });
 
@@ -333,5 +357,56 @@ describe("approval card", () => {
     await loaded();
     expect(rowButton("pom1").textContent).toContain("Stopped by Thinh");
     expect(rowButton("pom1").textContent).not.toContain("Stopped by Thinh Dinh");
+  });
+});
+
+describe("conversation page of a job or a webhook", () => {
+  const job = { run: "job:brief:1", name: "Morning brief", kind: "job" as const, schedule: { cron: "15 10 * * 1-5", tz: "UTC" } };
+  const fromSource = (source: NonNullable<AgentConversationDetail["origin"]["source"]>) => {
+    const base = detail();
+    const origin = { ...base.first.origin, source };
+    conversation = detail({ origin: { agentId: "iris", name: "Iris", conversation: source.run, source },
+      first: { ...base.first, origin }, runs: base.runs.map((item) => ({ ...item, origin })) });
+  };
+
+  it.each([
+    [job, "Schedule", /^Weekdays at /, "the job owner"],
+    [{ run: "webhook:deploy-failed:d1", name: "deploy-failed", kind: "webhook" as const }, "Webhook", /^deploy-failed$/, "the webhook owner"],
+    [{ ...job, team: true as const }, "Schedule", /^Weekdays at /, "the team"],
+  ])("names the source in place of a person, with a link to its run page (%#)", async (source, word, linkName, access) => {
+    fromSource(source);
+    mount();
+    await loaded();
+    const link = getByRole(container, "link", { name: linkName });
+    expect(link.getAttribute("href")).toBe(`/chat/iris?run=${encodeURIComponent(source.run)}`);
+    expect(text()).toContain(`Agents in this conversation only see agents ${access} can use.`);
+    expect(container.querySelector(".conversation-request b")!.textContent).toBe(word);
+    expect(rowButton("first").textContent).toContain(`${word} asked:`);
+    expect(text()).not.toContain("via web");
+    expect(container.querySelector(".conversation-head")!.textContent).not.toContain("Thinh");
+  });
+
+  it.each([
+    [job, "Schedule", "Runs with the job owner’s access"],
+    [{ run: "webhook:d:1", name: "d", kind: "webhook" as const }, "Webhook", "Runs with the webhook owner’s access"],
+    [{ ...job, team: true as const }, "Schedule", "Runs with the team’s access"],
+  ])("starts the path of a run detail with the source and says whose access it uses (%#)", async (source, word, footer) => {
+    fromSource(source);
+    const value = conversation as AgentConversationDetail;
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes("/agent-runs/pom1")
+      ? Response.json({ ...value.runs[0]!, hopLimit: 3, steps: { items: [], live: null }, children: [], path: [{ agentId: "pom", name: "Pom" }] })
+      : base(input, init)));
+    mount("/agent-conversations/c1?run=pom1");
+    const path = await waitFor(() => getByRole(container, "list", { name: "Path" }));
+    expect(getByRole(path, "link", { name: word }).getAttribute("href")).toBe(`/chat/iris?run=${encodeURIComponent(source.run)}`);
+    expect(path.textContent).not.toContain("Thinh");
+    getByText(container, footer);
+  });
+
+  it("says in the detail of the first agent that a schedule asked", async () => {
+    fromSource(job);
+    mount("/agent-conversations/c1?run=first");
+    await waitFor(() => getByText(container, /^Asked by a schedule/));
   });
 });

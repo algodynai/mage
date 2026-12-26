@@ -1994,7 +1994,7 @@ async function agentConversationPage(c: Context) {
     ...(facts.origin.avatar ? { avatar: facts.origin.avatar } : {}),
     callerAgentId: "user", callerName: userName ?? "You", toolCallId: "",
     origin: { kind: "chat", agentId: facts.origin.agentId, conversation: conversation.originConversation,
-      request: conversation.request, title: conversation.title },
+      request: conversation.request, title: conversation.title, source: facts.origin.source },
     task: conversation.request,
     status: view.first.status,
     ...(waitingFor.length ? { waitingFor } : {}),

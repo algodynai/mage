@@ -876,8 +876,8 @@ this computer has its local `id` and `avatar`, and no `gateway`. In
 | Request | Result |
 | --- | --- |
 | `GET /api/agent-conversations/:id` | `AgentConversationDetail`: one conversation, with the row of the first agent (`first`) and its visible `runs`. Each row can have a `replyPreview` (plain text, at most 300 characters). |
-| `GET /api/agent-conversations/:id/first` | `AgentRunDetail` of the first agent. The steps and the reply come from the chat where the conversation started. |
-| `POST /api/agent-conversations/:id/stop` | `StopAgentConversationResponse`. It stops all runs and the turn of the first agent. No report wakes an agent. 409 for a conversation that started on a linked gateway. |
+| `GET /api/agent-conversations/:id/first` | `AgentRunDetail` of the first agent. The steps and the reply come from the chat, or the job or webhook run, where the conversation started. |
+| `POST /api/agent-conversations/:id/stop` | `StopAgentConversationResponse`. It stops all runs and the turn of the first agent. For a conversation of a job or webhook it also ends that background run. No report wakes an agent. 409 for a conversation that started on a linked gateway. |
 | `GET /api/agent-conversations/:id/runs/:runId` | `AgentRunDetail` of one visible run, without the names of hidden agents. The page uses it for a run of a linked gateway. |
 | `POST /api/agent-conversations/:id/runs/:runId/stop` | Stops that run and the runs below it. |
 

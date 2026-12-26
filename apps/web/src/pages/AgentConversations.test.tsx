@@ -627,23 +627,4 @@ describe("Conversations from a job or a webhook", () => {
     fireEvent.click(within(entry("Get Rooms ready to launch")).getByRole("link", { name: "Webhook · deploy-failed" }), { button: 0 });
     expect(queryByRole(container, "region", { name: /run$/ })).toBeNull();
   });
-
-  it.each([
-    [source, "Schedule", "Runs with the job owner’s access"],
-    [{ run: "webhook:d:1", name: "d", kind: "webhook" as const }, "Webhook", "Runs with the webhook owner’s access"],
-    [{ ...source, team: true as const }, "Schedule", "Runs with the team’s access"],
-  ])("starts the path of the run detail with the source and says whose access it uses (%#)", async (value, label, footer) => {
-    const sourced = fromSource(value);
-    mount();
-    await loaded();
-    const detailRun = { ...sourced.runs[0]!, hopLimit: 3, steps: { items: [], live: null }, children: [], path: [{ agentId: "pom", name: "Pom" }] };
-    const base = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).includes("/agent-runs/pom1") ? Response.json(detailRun) : base(input, init)));
-    fireEvent.click(within(entry("Get Rooms ready to launch")).getByRole("button", { name: /^Pom/ }));
-    const path = await waitFor(() => getByRole(container, "list", { name: "Path" }));
-    expect(within(path).getByRole("link", { name: label }).getAttribute("href")).toBe(`/chat/iris?run=${encodeURIComponent(value.run)}`);
-    expect(text(path)).not.toContain("Thinh");
-    getByText(container, footer);
-  });
 });

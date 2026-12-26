@@ -1955,10 +1955,14 @@ export class AgentRunsService {
 
   /** The request IDs of the turns that count for the first agent: the request, then each report that woke it. */
   private turnRequests(conversation: AgentConversationRecord): string[] {
+    const rootGroups = this.store.conversationGroups(conversation.id).filter((group) => !group.parentRunId);
+    const source = sourceOf(conversation);
+    // A job or webhook run admits its first input with its own key.
+    if (source) return [source.run, ...rootGroups.map((group) => "agent-report:" + group.turnKey)];
     return [
       // Old conversations have no request ID: the turn key names their first turn.
       conversation.turnRequest ?? "turn:" + conversation.turnKey,
-      ...this.store.conversationGroups(conversation.id).filter((group) => !group.parentRunId).flatMap((group) => {
+      ...rootGroups.flatMap((group) => {
         const id = "web:agent-report:" + group.turnKey;
         // The report of a closed thread goes to Main with this suffix.
         return conversation.originConversation === "main" ? [id] : [id, id + ":main"];
@@ -2021,7 +2025,7 @@ export class AgentRunsService {
   /** One conversation for its own page. Undefined: the viewer may not see it. `endedAt` is absent while it is live. */
   async conversationView(viewerOwner: string, id: string): Promise<AgentConversationView | undefined> {
     const stored = this.store.getConversation(id);
-    if (!stored || stored.actingUser !== viewerOwner) return;
+    if (!stored || !(await this.ownersOf(viewerOwner)).includes(stored.actingUser)) return;
     const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
     if (!this.visibleRuns(id, visible).length) return;
     // The runs are read after the chat, so that a run that started meanwhile is not missing.
@@ -2047,6 +2051,9 @@ export class AgentRunsService {
       this.store.closeGroup(group.turnKey);
       this.store.collectRequests(group.turnKey);
     }
+    // The groups are closed, so this only ends the job or webhook run. It is stored before any wait.
+    const source = sourceOf(conversation);
+    const backgroundEnded = source && this.stopBackground(conversation.originAgentId, source.run, stoppedByName(by));
     const runs = this.store.runsInConversation(id);
     await this.stopRuns(runs, by, async () => {
       // The turn of the first agent stops before its ask_agent call can give it the stopped result.
@@ -2057,6 +2064,7 @@ export class AgentRunsService {
         console.warn("[agent-runs] Could not stop the turn of the first agent", error);
       }
     });
+    await backgroundEnded;
     this.purgeRequests();
     const last = this.store.runsInConversation(id).filter((run) => !run.asking).at(-1);
     if (last) this.changed(last.id);

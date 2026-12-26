@@ -75,7 +75,8 @@ span.agent-run-path-avatar:not([aria-hidden="false"]) { background: var(--sunken
 .agent-conversations-open { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-xs); color: var(--accent-ink); font: 500 13px/18px var(--font); text-decoration: none; }
 .agent-conversations-open:hover { text-decoration: underline; text-underline-offset: 3px; }
 .agent-conversations-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.feed-asked-conversation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 0; color: var(--ink-faint); font: 400 12.5px/16px var(--font); }
+.feed-asked-conversation { display: flex; align-items: center; gap: 10px; margin: 6px 0 0; color: var(--ink-faint); font: 400 12.5px/16px var(--font); }
+.feed-asked-conversation .agent-conversations-open { flex: none; }
 .agent-run-hop:has(+ .agent-run-open) { margin-bottom: 14px; }
 .agent-run-open { margin-bottom: 16px; }
 .agent-run-body > .ask-approval { margin-bottom: 16px; }

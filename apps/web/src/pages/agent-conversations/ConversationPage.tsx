@@ -7,6 +7,7 @@ import { impersonationStatus } from "../../components/ImpersonationBanner";
 import { PageToolbar } from "../../components/PageToolbar";
 import { AgentConversationRun } from "../../components/chat/AgentConversationRun";
 import { AskApprovalCard } from "../../components/chat/AskApprovalCard";
+import { SourceAvatar, SourceLink, sourceKindLabel } from "../../components/chat/background-run";
 import { ChatSidePanel } from "../../components/chat/ChatSidePanel";
 import chatViewStyles from "../../components/chat/ChatView.css?inline";
 import type { AgentRunStack, OpenAgentRun } from "../../components/chat/agent-run-stack";
@@ -18,11 +19,13 @@ import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Icon } from "../../components/ui/Icon";
 import { detailLevel } from "../../lib/detail-level";
+import { describeSchedule } from "../../lib/schedule-format";
 import { createConversationApprovals } from "./conversation-approvals";
 import { conversationSummary, conversationWorking, defaultRunId, firstName, outlineRows } from "./conversation-outline";
 import { createConversationState } from "./conversation-state";
 import "../../components/chat/AgentConversations.css";
 import "../AgentConversations.css";
+import "../../components/chat/run-sheet.css";
 import "./ConversationPage.css";
 
 const PHONE_WIDTH = 760;
@@ -148,6 +151,22 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     if (props.phone && pushed) history.back();
     else setParams({ run: undefined }, { replace: true, scroll: false });
   };
+  /** The navigation around the page stays in the tab order, so the sheet turns Tab around at its ends. */
+  const keepTab = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (event.key !== "Tab") return;
+    // A closed disclosure keeps its content mounted, and Tab skips that content.
+    const skipped = (item: HTMLElement) => {
+      const from = item.matches("summary") ? item.parentElement!.parentElement! : item;
+      return !!from.closest("details:not([open])");
+    };
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')]
+      .filter((item) => !skipped(item));
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (event.shiftKey ? at > 0 : at < items.length - 1) return;
+    event.preventDefault();
+    items.at(event.shiftKey ? -1 : 0)?.focus();
+  };
   createEffect((previous: string | undefined) => {
     const id = openId();
     if (id) setHighlight(id);
@@ -213,6 +232,18 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   const started = () => agentRunMoment(data().startedAt).replace(/^Yesterday/, "yesterday");
   const place = () => [data().origin.name, data().origin.place].filter(Boolean).join(" · ");
   const surface = () => data().origin.surface && !data().origin.gateway ? SURFACES[data().origin.surface!] : undefined;
+  /** A job or webhook started the conversation, so no person is named. */
+  const source = () => data().origin.source;
+  const sourceText = () => {
+    const value = source()!;
+    return value.kind === "job" ? describeSchedule(value.schedule) : value.name;
+  };
+  const asker = () => source() ? sourceKindLabel(source()!) : firstName(userName());
+  const accessOwner = () => {
+    const value = source();
+    if (value) return value.team ? "the team" : `the ${value.kind === "job" ? "job" : "webhook"} owner`;
+    return userName() ? firstName(userName()) : "you";
+  };
 
   function Node(node: { id: string; depth: number }) {
     return <Show when={rows().get(node.id)}>{(row) => <li style={{ "--level": Math.min(node.depth, 4) + 1 }}>
@@ -242,7 +273,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
         <Show when={!first() && row().hop >= data().hopLimit}><i class="conversation-last-hop">Last hop</i></Show>
       </span>
       <AgentRunStatus run={row()} now={now()} />
-      <span class="conversation-task"><em>{first() ? firstName(userName()) : row().callerName} asked:</em> {row().task}</span>
+      <span class="conversation-task"><em>{first() ? asker() : row().callerName} asked:</em> {row().task}</span>
       <Show when={note()}>
         <span class="conversation-reply" classList={{ "conversation-failed": row().status === "failed" }}>
           <Icon name="corner-down-right" size={13} aria-hidden="true" /><span>{note()}</span>
@@ -280,14 +311,19 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
         <header class="conversation-head">
           <h1>{data().title}</h1>
           <p class="conversation-meta">
-            <RoomPersonAvatar name={userName() ?? "You"} size={18} />
-            <span>{userName() ?? "You"}{surface() ? ` via ${surface()}` : ""}</span>
-            <Show when={!data().origin.gateway}><span aria-hidden="true">·</span><span>{place()}</span></Show>
+            <Show when={source()} fallback={<>
+              <RoomPersonAvatar name={userName() ?? "You"} size={18} />
+              <span>{userName() ?? "You"}{surface() ? ` via ${surface()}` : ""}</span>
+              <Show when={!data().origin.gateway}><span aria-hidden="true">·</span><span>{place()}</span></Show>
+            </>}>{(value) => <>
+              <SourceAvatar source={value()} />
+              <SourceLink agentId={data().origin.agentId} source={value()} text={sourceText()} />
+            </>}</Show>
             <span aria-hidden="true">·</span><span>started {started()}</span>
           </p>
           <p class="conversation-access">
             <Icon name="lock" size={13} aria-hidden="true" />
-            <span>Agents in this conversation only see agents {userName() ? firstName(userName()) : "you"} can use.</span>
+            <span>Agents in this conversation only see agents {accessOwner()} can use.</span>
           </p>
           <Show when={canStop()}>
             <Button size="sm" icon="square" class="conversation-stop" onClick={() => { setStopFailed(false); setConfirming(true); }}>
@@ -302,10 +338,12 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
           </>}</For>
         </p>
         <div class="conversation-request">
-          <RoomPersonAvatar name={userName() ?? "You"} size={32} />
+          <Show when={source()} fallback={<RoomPersonAvatar name={userName() ?? "You"} size={32} />}>
+            {(value) => <SourceAvatar source={value()} />}
+          </Show>
           <span class="conversation-who">
-            <b>{userName() ?? "You"}</b>
-            <em>{[surface(), ...(data().origin.gateway ? [] : [place()]), agentRunClock(data().startedAt)].filter(Boolean).join(" · ")}</em>
+            <b>{source() ? asker() : userName() ?? "You"}</b>
+            <em>{[...(source() ? [sourceText()] : [surface(), ...(data().origin.gateway ? [] : [place()])]), agentRunClock(data().startedAt)].filter(Boolean).join(" · ")}</em>
           </span>
           <p>{data().request || data().title}</p>
         </div>
@@ -317,7 +355,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     <Show when={openId()}>
       <Show when={props.phone} fallback={<ChatSidePanel defaultWidth={420} label="Agent run">{detail()}</ChatSidePanel>}>
         <div class="conversation-scrim" onClick={close} />
-        <aside class="conversation-sheet" aria-label="Agent run">{detail()}</aside>
+        <aside class="run-sheet" aria-label="Agent run" onKeyDown={keepTab}>{detail()}</aside>
       </Show>
     </Show>
     <Show when={confirming()}>

@@ -575,7 +575,7 @@ describe("Run pages of a job or webhook that asked other agents", () => {
     mocks.trace.mockResolvedValue(trace({ sessionId: key }, []));
     mocks.agentRuns.mockResolvedValue(asked(key));
     show(JOB_URL);
-    await waitFor(() => expect(openLink()?.getAttribute("href")).toBe("/agent-conversations?agent=agent%2Fa&q=Morning+brief"));
+    await waitFor(() => expect(openLink()?.getAttribute("href")).toBe("/agent-conversations/c3"));
     expect(mocks.agentRuns.mock.calls[0]!.slice(0, 2)).toEqual(["agent/a", key]);
   });
 
@@ -596,9 +596,11 @@ describe("Run pages of a job or webhook that asked other agents", () => {
     mocks.agentRuns.mockResolvedValue(asked(run));
     mocks.detail.mockResolvedValue({ id: "a1", timestamp: 2, text: "Asking Jesse.", reasoning: [],
       toolCalls: [{ id: "call-1", name: "ask_agent", status: "done", isError: false, arguments: { mode: "async" } }] });
-    show(`/chat/agent%2Fa?run=${encodeURIComponent(run)}`);
+    const history = show(`/chat/agent%2Fa?run=${encodeURIComponent(run)}`);
     await waitFor(() => expect(openLink()).not.toBeNull());
     await waitFor(() => expect(page().textContent).toContain("Asked Jesse · Check the portfolio"));
+    fireEvent.click(getByRole(root, "button", { name: /Asked Jesse/ }));
+    await waitFor(() => expect(history.get()).toBe("/agent-conversations/c3?run=jesse1"));
   });
 });
 

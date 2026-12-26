@@ -1028,7 +1028,7 @@ export class DurableHost {
   }
 
   async stopAgentSession(sessionKey: string) {
-    const conversation = await this.agentRunChild(sessionKey);
+    const conversation = await this.reportingChild(sessionKey);
     if (!conversation) return;
     await this.mutateConversation(conversation.id, () => abortWithoutFallback(conversation));
   }
@@ -1103,13 +1103,15 @@ export class DurableHost {
     return thread && this.threadConversation(thread);
   }
 
+  /** `ref` is a chat, or the key of the job or webhook run that holds the turns of the first agent. */
   async chatTurns(ref: string, owner: string, requestIds: string[]): Promise<ChatTurn[] | undefined> {
-    const origin = await this.readableChat(ref, owner);
+    const chat = ref === "main" || ref.startsWith("thread:");
+    const origin = chat ? await this.readableChat(ref, owner) : await this.reportingChild(ref);
     // A report for a closed or deleted thread is in Main.
-    const main = ref !== "main" && requestIds.some((id) => id.endsWith(":main")) ? await this.readableChat("main", owner) : undefined;
+    const main = ref.startsWith("thread:") && requestIds.some((id) => id.endsWith(":main")) ? await this.readableChat("main", owner) : undefined;
     const turns: ChatTurn[] = [];
     for (const requestId of requestIds) {
-      const conversation = ref !== "main" && requestId.endsWith(":main") ? main : origin;
+      const conversation = ref.startsWith("thread:") && requestId.endsWith(":main") ? main : origin;
       if (!conversation) continue;
       if (requestId.startsWith("turn:")) {
         const turn = await this.turnByKey(conversation, requestId.slice("turn:".length));
@@ -1180,6 +1182,8 @@ export class DurableHost {
   }
 
   async stopChatTurn(ref: string, owner: string, requestIds: string[]): Promise<void> {
+    // Each turn of a job or webhook run belongs to that run, so whatever is live there stops.
+    if (ref !== "main" && !ref.startsWith("thread:")) return this.stopAgentSession(ref);
     for (const target of ref === "main" ? [ref] : [ref, "main"]) {
       const conversation = await this.readableChat(target, owner);
       const run = conversation && (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run;

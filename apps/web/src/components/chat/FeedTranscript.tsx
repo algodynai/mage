@@ -1,4 +1,5 @@
 import { channelSurface, SurfaceLogo } from "./SurfaceLogo";
+import { AgentReportRows, AskedRows, handedOffRuns } from "./AgentHandoff";
 import { Icon, type IconName } from "../ui/Icon";
 import { UserImageThumbnails, createUserImages, type UserAttachmentUrl } from "./UserImageThumbnails";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
@@ -111,6 +112,8 @@ type TranscriptProps = {
   agentName?: string;
   subagents?: ChatSubagents;
   agentRuns?: AgentRunMaps;
+  /** Show the message that a reply answers. */
+  onShowRequest?: (messageId: string) => void;
   flashingSubagent?: string;
   subagentModelName?: (run: SubagentRun) => string | undefined;
   onUserMessage: (viewKey: string, text: string) => Promise<void>;
@@ -628,9 +631,14 @@ function SubagentReportRow(props: { item: Extract<FeedEvent, { kind: "subagent" 
 }
 
 function FeedEventRow(props: {
-  agentId: string; item: FeedEvent; onReopenThread?: (id: string) => void; reopenable?: (id: string) => boolean; busy?: boolean;
+  agentId: string; item: FeedEvent; agentRuns?: AgentRunMaps; onReopenThread?: (id: string) => void; reopenable?: (id: string) => boolean; busy?: boolean;
 }) {
   if (props.item.kind === "subagent") return <SubagentReportRow item={props.item} />;
+  if (props.item.kind === "agent-reports") {
+    const reports = () => props.item.kind === "agent-reports" ? props.item.reports : [];
+    return <AgentReportRows reports={reports()} avatar={(run) => props.agentRuns?.byId().get(run)?.avatar}
+      time={(timestamp) => <FeedTime timestamp={timestamp} />} />;
+  }
   if (props.item.kind === "subagent-completion") {
     const { label, status, durationMs, timestamp } = props.item;
     const appearance = subagentStatuses[status];
@@ -831,7 +839,7 @@ export function FeedTranscript(props: TranscriptProps & {
           // Keep the earlier answer in place when the run continues below the divider.
           if (rows.get(turn)?.role === "assistant") previousSegment = turn;
           turn = "answer:" + item.id;
-        } else if (item.role === "user" || item.role === "failure" || (item.role === "event" && item.kind === "subagent")) {
+        } else if (item.role === "user" || item.role === "failure" || (item.role === "event" && (item.kind === "subagent" || item.kind === "agent-reports"))) {
           previousSegment = undefined;
           turn = "answer:" + item.id;
         }
@@ -1023,6 +1031,17 @@ export function FeedTranscript(props: TranscriptProps & {
           ? { ...current, toolCalls: [], reasoning: saved.toolCallCount && saved.text ? [] : current.reasoning }
           : current;
       };
+      const asked = createMemo(() => handedOffRuns([
+        ...(orderedAnswer()?.parts.flatMap((part) => part.type === "tool" ? [part.call] : []) ?? []),
+        ...(detail()?.toolCalls ?? []),
+        ...(activity()?.toolCalls ?? []),
+      ], props.agentRuns?.byCall(), isRunning()));
+      /** The request of the group report that this reply answers, when the user wrote something since. */
+      const repliesTo = () => {
+        if (!key.startsWith("answer:") || !settled() || !assistant()) return;
+        const source = transcript().rows.get(key.slice("answer:".length));
+        return source?.role === "event" && source.kind === "agent-reports" && source.request?.later ? source.request : undefined;
+      };
       // Only the final reply can be silent; narration before it never is.
       const quiet = (bubble: { footer: boolean }) => silent() && bubble.footer;
       const ReplyButtons = (reply: { message: Assistant }) => <>
@@ -1050,6 +1069,7 @@ export function FeedTranscript(props: TranscriptProps & {
             </div>
           </Show>
           <Show when={bubble.footer && plan()}>{(current) => <TurnChecklist plan={current()} settled={settled()} running={isRunning()} />}</Show>
+          <Show when={bubble.footer && asked().length}><AskedRows runs={asked()} /></Show>
           <Show when={(!quiet(bubble) && replyTime() !== undefined && !assistantSender())
             || (bubble.footer && timedAssistant() && (direct() && !quiet(bubble) || assistant()?.stopped || assistant()?.deliveries?.length))}>
             <div class="message-time" classList={{ "feed-reply-foot": direct() && bubble.footer, "feed-narration-time": direct() && !bubble.footer }}>
@@ -1142,6 +1162,12 @@ export function FeedTranscript(props: TranscriptProps & {
               <FeedTime timestamp={assistant()!.timestamp} />
             </div>
           }</Show>
+          <Show when={repliesTo()}>{(request) =>
+            <button type="button" class="feed-reply-to" onClick={() => props.onShowRequest?.(request().id)}>
+              <Icon name="corner-up-left" aria-hidden="true" />
+              <span>Reply to</span>{" "}<b>{request().text.trim().split("\n", 1)[0]}</b>
+            </button>
+          }</Show>
           <Show when={orderedAnswer()?.parts} fallback={<>
             <FeedActivity {...props} live={flatLive()} running={isRunning()} detail={detail()} settled={settledDetail()}
               disclosures={disclosures} pendingLabel={activity()?.activity} stopped={assistant()?.stopped}
@@ -1152,7 +1178,7 @@ export function FeedTranscript(props: TranscriptProps & {
             <Show when={settled() && !detail() && (assistant()?.toolCallCount || assistant()?.hasTrace)}>
               <ActivityPlaceholder stopped={assistant()?.stopped} />
             </Show>
-            <Show when={text() || assistant()?.stopped || assistant()?.deliveries?.length || plan()}>
+            <Show when={text() || assistant()?.stopped || assistant()?.deliveries?.length || plan() || asked().length}>
               <AnswerMessage text={joined().tail} timestamp={timedAssistant()?.timestamp} footer streaming={isRunning()} />
             </Show>
           </>}>{(parts) =>
@@ -1161,7 +1187,7 @@ export function FeedTranscript(props: TranscriptProps & {
               failedWithoutReply={failedWithoutReply()}
               renderText={(part, last) => <AnswerMessage text={part().text} timestamp={part().timestamp} footer={last()}
                 streaming={isRunning() && last() && (!!activity()?.parts || part().text === activity()?.text) && part().timestamp === undefined} />}
-              renderFooter={() => <Show when={assistant()?.stopped || assistant()?.deliveries?.length || plan()}><AnswerMessage footer /></Show>} />
+              renderFooter={() => <Show when={assistant()?.stopped || assistant()?.deliveries?.length || plan() || asked().length}><AnswerMessage footer /></Show>} />
           }</Show>
         </Show>
         <Show when={props.roomReplyFiles && settledDetail()}>{(detail) => props.roomReplyFiles?.(detail())}</Show>
@@ -1171,7 +1197,7 @@ export function FeedTranscript(props: TranscriptProps & {
         <Show when={key.startsWith("answer:") && assistant() && !isRunning()}>{props.threadLink?.(assistant()!.id)}</Show>
         <Show when={seam()}>{(marker) => <MemoryRefreshed seam={marker()} />}</Show>
         <Show when={event()}>
-          {(current) => <FeedEventRow agentId={props.agentId} item={current()}
+          {(current) => <FeedEventRow agentId={props.agentId} item={current()} agentRuns={props.agentRuns}
             onReopenThread={props.onReopenThread} reopenable={props.reopenable} busy={props.threadActionBusy} />}
         </Show>
         <Show when={failure()}>

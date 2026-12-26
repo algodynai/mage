@@ -74,7 +74,7 @@ import { mayDeliverToRoom, sharedParentKey, sharedPlaceEligible, type RoomDelive
 import type { RoomMembership, RoomStore } from "../rooms/store.js";
 
 import { handoffTranscript } from "./background.js";
-import type { AgentChildOutcome, AgentRunsService, AgentRunTargetHost, AskToolInput } from "./agent-runs.js";
+import type { AgentChildOutcome, AgentReportAdmission, AgentReportDelivery, AgentRunsService, AgentRunTargetHost, AskToolInput } from "./agent-runs.js";
 import { localUserName } from "../local-user/profile.js";
 
 const CHILD_DIGEST_CHARS = 500;
@@ -1011,6 +1011,100 @@ export class DurableHost {
     return this.feed.traceBetween(conversation, firstEntry as EntryId, throughEntry as EntryId | undefined);
   }
 
+  /** The chat or agent run that made a call. `threadGone`: a report for a closed thread goes to Main. */
+  private async reportTarget(ref: string, owner: string) {
+    if (ref === "main") return { conversation: await this.openMain(owner) };
+    if (ref.startsWith("thread:")) {
+      const thread = await this.requireThread(owner, ref.slice("thread:".length)).catch((error: unknown) => {
+        if (error instanceof ThreadError && (error.status === 404 || error.status === 409)) return undefined;
+        throw error;
+      });
+      if (!thread || thread.closed) return { conversation: await this.openMain(owner), threadGone: true };
+      return { conversation: await this.threadConversation(thread) };
+    }
+    const conversation = await this.agentRunChild(ref);
+    return conversation && { conversation, child: true };
+  }
+
+  async agentTurnLive(ref: string, owner: string, turnKey: string) {
+    const conversation = ref.startsWith("thread:") || ref === "main"
+      ? (await this.reportTarget(ref, owner))?.conversation : await this.agentRunChild(ref);
+    if (!conversation) return false;
+    const live = await this.harness.snapshot(LiveDoc, conversation.id, context);
+    return !!live?.run && turnKey === `${this.agent.id}:${conversation.id}:${await runIdFor(this.harness, conversation, live.run)}`;
+  }
+
+  /** Admits a report group as its own turn: only when the conversation is idle. */
+  async deliverAgentReport(delivery: AgentReportDelivery): Promise<AgentReportAdmission> {
+    const { owner, ref, reports, conversationId, request, due } = delivery;
+    // The owner can lose access to the agent while the runs work.
+    if (!await this.mayReadFeed(owner, owner)) return { state: "unavailable" };
+    const target = await this.reportTarget(ref, owner);
+    if (!target) return { state: "unavailable" };
+    const { conversation, child, threadGone } = target;
+    const id = conversation.id;
+    const requestId = child ? delivery.requestId : "web:" + delivery.requestId + (threadGone ? ":main" : "");
+    const text = threadGone ? `Thread ${ref.slice("thread:".length)}:\n${delivery.text}` : delivery.text;
+    const find = () => conversation.commit((tx) => tx.submissionByRequest(id, requestId), context);
+    const result = await this.mutateConversation(id, async () => {
+      const existing = await find();
+      if (existing) return { submissionId: existing.id, duplicate: true };
+      if (!due() || this.admissions.has(id) || this.review.reviewWindowOpen(id)) return;
+      if ((await this.harness.snapshot(LiveDoc, id, context))?.run) return;
+      const configuration = await this.configureFor(id);
+      // The request is not the latest user message when the user wrote again.
+      const later = request && !threadGone
+        ? feedItems((await this.feed.read(conversation)).records).filter((item) => item.role === "user").at(-1)?.id !== request.id
+        : false;
+      return conversation.commit(async (tx) => {
+        const live = await tx.doc(LiveDoc, id);
+        if (live.run || (await tx.doc(InboxDoc, id)).items.some(({ mode }) => mode !== "write") || !due()) return;
+        // The next try sends the report of a closed or deleted thread to Main.
+        if (ref.startsWith("thread:") && !threadGone) {
+          const thread = (await tx.doc(ThreadMap)).threads[ref.slice("thread:".length)];
+          if (!thread || thread.closed) return;
+        }
+        await configure(tx, id, configuration.change);
+        await setModelPolicy(tx, id, configuration.primary, configuration.fallback);
+        const timestamp = Date.now();
+        const submissionId = await conversation.admit(tx, {
+          type: "input", requestId, content: text, whenBusy: "followUp", onAbort: "keep",
+          entry: child
+            ? { kind: ChildInputEntry.kind, data: { timestamp, surface: "agent" as const, name: "Agent reports", owner, text } }
+            : { kind: InputEntry.kind, data: {
+              timestamp, text, surface: "web" as const, sender: { id: owner, name: "Agent reports" },
+              route: { surface: "web" as const, user: owner }, extension: true as const,
+              agentReports: { conversationId, reports, ...(request && !threadGone && { request: { ...request, later } }) },
+            } },
+        });
+        return { submissionId, duplicate: false };
+      }, context);
+    });
+    if (!result) return { state: "busy" };
+    const submission = await this.harness.submission(result.submissionId, context);
+    if (!submission) return { state: "busy" };
+    if (child) return { state: "admitted", settled: this.agentOutcome(conversation, submission) };
+    void this.attachSubmission(conversation, submission, owner, !result.duplicate).then((wait) => wait())
+      .catch((error: unknown) => logError("Could not complete an agent report turn", error, { agentId: this.agent.id }));
+    return { state: "admitted" };
+  }
+
+  /** The conversation of the request, when the live turn is a wake-up turn. */
+  private async reportedConversation(id: ConversationId, inputs: readonly SubmissionId[]) {
+    return this.harness.commit(async (tx) => {
+      const pending = new Set(inputs);
+      for (const input of pending) {
+        const submission = await tx.submission(input);
+        if (submission?.type === "continue") {
+          for (const original of await fallbackOriginalInputs(tx, id, input)) pending.add(original);
+        }
+        const entry = submission?.entry === undefined ? undefined : await tx.entry(InputEntry, submission.entry);
+        const reported = entry && "agentReports" in entry.data ? entry.data.agentReports : undefined;
+        if (reported) return reported.conversationId;
+      }
+    }, context);
+  }
+
   /** Identifies the turn that asks another agent, for the ask_agent tool. */
   async agentCallerContext(id: ConversationId): Promise<AgentCallerContext | undefined> {
     const owner = this.owners.get(id);
@@ -1018,17 +1112,19 @@ export class DurableHost {
     if (!owner || this.rooms?.sessionRef(id) !== undefined) return;
     const userName = (owner === "local" ? localUserName() : await accountName(owner)) ?? "the user";
     const sessionKey = this.agentRunSessionKeyOf(id);
-    if (sessionKey !== undefined) return { owner, userName, caller: { kind: "agent-run", sessionKey } };
-    if (!this.mainIds.has(id) && !(this.threadIds.has(id) && !this.sharedScopes.has(id))) return;
+    if (sessionKey === undefined && !this.mainIds.has(id) && !(this.threadIds.has(id) && !this.sharedScopes.has(id))) return;
     const conversation = await this.harness.conversation(id, context);
     if (!conversation) return;
     const live = await this.harness.snapshot(LiveDoc, id, context);
     const turnRunId = live?.run ? await runIdFor(this.harness, conversation, live.run) : "none";
-    const items = feedItems((await this.feed.read(conversation)).records);
-    const requestText = items.filter((item) => item.role === "user").at(-1)?.text ?? "";
+    const turnKey = `${this.agent.id}:${id}:${turnRunId}`;
+    if (sessionKey !== undefined) return { owner, userName, caller: { kind: "agent-run", sessionKey, turnKey } };
+    const conversationId = live?.run ? await this.reportedConversation(id, live.run.inputs) : undefined;
+    const request = feedItems((await this.feed.read(conversation)).records).filter((item) => item.role === "user").at(-1);
     return {
       owner, userName,
-      caller: { kind: "chat", sessionRef: this.sessionRef(id), turnKey: `${this.agent.id}:${id}:${turnRunId}`, requestText },
+      caller: { kind: "chat", sessionRef: this.sessionRef(id), turnKey, requestText: request?.text ?? "",
+        ...(request && { requestId: request.id }), ...(conversationId && { conversationId }) },
     };
   }
 

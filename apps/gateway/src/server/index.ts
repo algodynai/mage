@@ -454,14 +454,17 @@ function startLockedServer(
   const opsMetrics = new OpsMetrics(CONFIG_DIR);
   const rooms = durableOptions?.channelContext?.roomStore ?? new RoomStore(CONFIG_DIR);
   const durableWeb = new DurableWeb(runtime, opsMetrics, durableOptions, durableOptions?.channelContext, rooms);
-  durableWeb.onAgentRunChanged = (owner, run) => {
-    agentEventBus.emit("agent_run.changed", {
-      type: "agent_run_changed",
-      owner: owner === "local" ? undefined : owner,
-      agentId: run.callerAgentId,
-      runId: run.id,
-      status: run.status,
-    });
+  durableWeb.onAgentRunChanged = (owner, run, originAgentId) => {
+    // The chat where the conversation started also shows runs that other agents made.
+    for (const agentId of new Set([run.callerAgentId, originAgentId])) {
+      agentEventBus.emit("agent_run.changed", {
+        type: "agent_run_changed",
+        owner: owner === "local" ? undefined : owner,
+        agentId,
+        runId: run.id,
+        status: run.status,
+      });
+    }
   };
   const server = serve({
     fetch: (request, env) => app.fetch(request, { ...env, durableWeb, opsMetrics, rooms }),

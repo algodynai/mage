@@ -6,7 +6,8 @@ import { withDurableRequestPolicy, type DurableModelsFactory } from "./models.js
 
 type ScriptedTool = { tool: string; args?: Parameters<typeof fauxToolCall>[1]; id?: string };
 type ScriptedBlock = string | ScriptedTool | { thinking: string; redacted?: boolean; signature?: string };
-type ScriptedContent = string | ((modelId: string, signal: AbortSignal | undefined, request: TranscriptContext) => string | Promise<string>)
+export type ScriptedFunction = (modelId: string, signal: AbortSignal | undefined, request: TranscriptContext) => ScriptedContent | Promise<ScriptedContent>;
+type ScriptedContent = string | ScriptedFunction
   | { errorMessage: string; partial?: string } | ScriptedTool | ScriptedBlock[];
 type UsageCounts = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">;
 type ScriptedAnswer = ScriptedContent | { content: ScriptedContent; usage: Partial<UsageCounts> };
@@ -80,6 +81,8 @@ export function createDurableFaux(
         requests.push(request);
         cacheRetentions.push(options?.cacheRetention);
         await onRequest?.(request);
+        // A function step can decide the whole answer, so concurrent conversations can share one script.
+        if (typeof answer === "function") answer = await answer(model.id, options?.signal, request);
         if (Array.isArray(answer)) {
           const blocks = answer.map(scriptedBlock);
           return fauxAssistantMessage(blocks, { stopReason: blocks.some(({ type }) => type === "toolCall") ? "toolUse" : "stop" });
@@ -90,7 +93,7 @@ export function createDurableFaux(
         if (typeof answer === "object") {
           return fauxAssistantMessage(answer.partial ?? [], { stopReason: "error", errorMessage: answer.errorMessage });
         }
-        return fauxAssistantMessage(typeof answer === "string" ? answer : await answer(model.id, options?.signal, request));
+        return fauxAssistantMessage(answer as string);
       })),
     callCount: () => faux.state.callCount,
     requests,

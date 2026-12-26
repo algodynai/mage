@@ -460,3 +460,30 @@
   .subagent-actions { gap: 0 20px; }
   .subagent-actions .subagent-link, .subagent-strip-run, .subagent-report-link, .subagent-strip-show { min-height: 44px; }
 }
+
+/* Who works for the agent. It sits below the "subagents running" strip. */
+.agents-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font: 400 13px/18px var(--font);
+}
+.agents-working b { color: var(--ink); font-weight: 500; }
+.agents-working-avatars { display: flex; flex: none; }
+.agents-working-avatars .feed-agent-avatar { width: 18px; height: 18px; }
+.agents-working-avatars .feed-agent-avatar + .feed-agent-avatar { margin-inline-start: -5px; }
+.agents-working-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agents-working-short { display: none; }
+@media (max-width: 560px) {
+  .agents-working-long { display: none; }
+  .agents-working-short { display: block; }
+}

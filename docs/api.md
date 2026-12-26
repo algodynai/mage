@@ -751,11 +751,21 @@ asked-agent check, so a page can have fewer items.
 `callerAgentId`, `callerName`, `toolCallId`, `origin` (`kind`, `agentId`,
 `conversation`, `request`), `task`, `status` (`working`, `waiting`, `done`,
 `failed`, or `stopped`), `waits`, `startedAt`, and `hop`. Optional fields are
-`resumes`, `role`, `avatar`, `waitingFor`, `endedAt`, `error`, and `stoppedBy`.
+`resumes`, `role`, `avatar`, `waitingFor`, `endedAt`, `error`, `stoppedBy`, and
+`handedOff` (the caller does not wait for the run in its turn).
 `AgentRunDetail` adds `reply` (optional) and `steps` (`items` and `live`).
 
+With `conversation`, the list also returns `working`: `{ agentId, name, avatar? }[]`.
+It names each agent with a `working` run at any depth below the handed-off runs
+of that chat, once, oldest run first.
+
+The feed shows one `agent-reports` event for each report delivery, with
+`reports` (`run`, `agentId`, `name`, `status`, `text`, `error?`, `stoppedBy?`,
+`endedAt`) and an optional `request` (`id`, `text`, `later`).
+
 The `agent_run_changed` WebSocket event contains `runId`, `status`, and
-optional `owner` and `agentId`. Multi-user gateways send it only to the owner.
+optional `owner` and `agentId`. The gateway sends it for the caller of the run
+and for the agent where the conversation started. Multi-user gateways send it only to the owner.
 
 ## Durable threads
 

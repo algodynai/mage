@@ -1792,7 +1792,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
   const waits = service.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) =>
     ({ startedAt, ...(endedAt === undefined ? {} : { endedAt }), runIds }));
   const openRunIds = run.status === "working" || run.status === "waiting"
-    ? new Set(waits.filter((wait) => wait.endedAt === undefined).flatMap((wait) => wait.runIds))
+    ? new Set([...waits.filter((wait) => wait.endedAt === undefined).flatMap((wait) => wait.runIds), ...service.owedTo(run.id)])
     : new Set<string>();
   const waitingFor = [...openRunIds].flatMap((runId) => {
     const target = service.runById(runId);
@@ -1820,6 +1820,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     hop: run.hop,
     ...(run.error === undefined ? {} : { error: run.error }),
     ...(run.stoppedBy === undefined ? {} : { stoppedBy: run.stoppedBy }),
+    ...(run.handedOff ? { handedOff: true } : {}),
   };
 }
 
@@ -1845,7 +1846,16 @@ api.get("/agents/:id/agent-runs", async (c) => {
     limit: Number.isNaN(limit) ? 50 : Math.min(200, Math.max(1, limit)),
     before: c.req.query("before"),
   });
-  return c.json({ items: runs.map((run) => toAgentRun(service, run, service.conversationById(run.conversationId)!)) });
+  const conversation = c.req.query("conversation");
+  const working = conversation === undefined ? undefined : (await service.working(owner, agent.id, conversation)).map((run) => {
+    const asked = getAgent(run.askedAgentId);
+    const avatar = resolveAvatarForApi(asked);
+    return { agentId: run.askedAgentId, name: asked?.name ?? run.askedAgentId, ...(avatar ? { avatar } : {}) };
+  });
+  return c.json({
+    items: runs.map((run) => toAgentRun(service, run, service.conversationById(run.conversationId)!)),
+    ...(working ? { working } : {}),
+  });
 });
 
 // GET /api/agents/:id/agent-runs/:runId - one agent run with its steps

@@ -24,3 +24,8 @@ export function subagentSummary(text: string): string {
   const paragraph = marked.lexer(text).find((token) => token.type === "paragraph");
   return paragraph ? plainText([paragraph]).replace(/\s+/g, " ").trim() : "";
 }
+
+/** The first line of a Markdown text, without its marks. */
+export function firstLine(text: string): string {
+  return plainText(marked.lexer(text), "\n").trim().split(/\r?\n/, 1)[0]!.replace(/\s+/g, " ");
+}

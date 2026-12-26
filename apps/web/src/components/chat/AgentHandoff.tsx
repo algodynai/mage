@@ -1,0 +1,122 @@
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import { formatElapsedTimer } from "@mage/shared/activity-summary";
+import type { AgentReport, AgentRun, FeedToolCall, WorkingAgent } from "@mage/shared/types";
+import { AgentAvatarFill } from "../AgentAvatarFill";
+import { Icon } from "../ui/Icon";
+import { ThreadWorking } from "./ThreadWorking";
+import { AssistantText } from "./ChatBlocks";
+import { firstLine } from "./subagent-gist";
+
+const runStates = {
+  working: { label: "Working", icon: undefined },
+  waiting: { label: "Waiting", icon: "hourglass" },
+  done: { label: "Done", icon: "circle-check" },
+  failed: { label: "Failed", icon: "circle-x" },
+  stopped: { label: "Stopped", icon: "circle-stop" },
+} as const;
+
+/** The handed-off runs of one answer. A sync wait of the running turn is not a handoff yet. */
+export function handedOffRuns(calls: readonly FeedToolCall[], byCall: ReadonlyMap<string, AgentRun> | undefined, turnRunning: boolean): AgentRun[] {
+  const runs = new Map<string, AgentRun>();
+  for (const call of calls) {
+    const run = byCall?.get(call.id);
+    if (!run?.handedOff) continue;
+    const mode = (call.arguments as { mode?: unknown } | undefined)?.mode;
+    if (turnRunning && mode !== "async") continue;
+    runs.set(run.id, run);
+  }
+  return [...runs.values()];
+}
+
+export function AskedRows(props: { runs: AgentRun[] }) {
+  const [now, setNow] = createSignal(Date.now());
+  const working = createMemo(() => props.runs.some((run) => run.status === "working"));
+  createEffect(() => {
+    if (!working()) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+  const statusText = (run: AgentRun) => {
+    if (run.status === "working") return formatElapsedTimer(now() - run.startedAt);
+    if (run.status === "waiting") {
+      const names = run.waitingFor?.map((waited) => waited.name).join(", ");
+      return names ? `Waiting for ${names}` : "Waiting";
+    }
+    if (run.status === "done") return run.endedAt === undefined ? "Done" : `Done in ${formatElapsedTimer(run.endedAt - run.startedAt)}`;
+    return runStates[run.status].label;
+  };
+  return <ul class="feed-asked" role="list">
+    <Index each={props.runs}>{(run) => <li data-status={run().status}>
+      <span class="feed-asked-glyph" role="img" aria-label={runStates[run().status].label}>
+        <Show when={runStates[run().status].icon} fallback={<ThreadWorking decorative />}>
+          {(icon) => <Icon name={icon()} size={15} aria-hidden="true" />}
+        </Show>
+      </span>
+      <span class="feed-agent-avatar" aria-hidden="true"><AgentAvatarFill agentId={run().agentId} avatar={run().avatar} /></span>
+      <span class="feed-asked-text" title={run().task}>Asked <b>{run().name}</b> <span class="feed-asked-task">· {run().task}</span></span>
+      <span class="feed-asked-status">{statusText(run())}</span>
+    </li>}</Index>
+  </ul>;
+}
+
+export function AgentReportRows(props: {
+  reports: AgentReport[];
+  avatar: (run: string) => string | undefined;
+  time: (timestamp: number) => import("solid-js").JSX.Element;
+}) {
+  return <div class="feed-reports">
+    <Index each={props.reports}>{(report) => {
+      const [expanded, setExpanded] = createSignal(false);
+      const state = () => runStates[report().status];
+      return <div class="feed-subagent feed-report" data-status={report().status}>
+        <button class="feed-subagent-toggle" type="button" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
+          <Icon name={state().icon!} class="feed-subagent-status" role="img" aria-label={state().label} />
+          <span class="feed-agent-avatar" aria-hidden="true"><AgentAvatarFill agentId={report().agentId} avatar={props.avatar(report().run)} /></span>
+          <span class="feed-subagent-summary">
+            <b>{report().name}</b>
+            {report().status === "done" ? " reported back" : report().status === "failed" ? " failed" : " was stopped"}
+            <Show when={report().status === "done" ? firstLine(report().text) : report().status === "failed" ? report().error : undefined}>
+              {(line) => <> · {line()}</>}
+            </Show>
+          </span>
+          {props.time(report().endedAt)}
+          <Icon name="chevron-right" class="feed-subagent-chevron" aria-hidden="true" />
+        </button>
+        <Show when={expanded()}>
+          <div class="feed-subagent-details">
+            <div class="feed-subagent-body">
+              <Show when={report().status === "done"}>
+                <AssistantText class="feed-subagent-markdown markdown-content" text={report().text} />
+              </Show>
+              <Show when={report().status === "failed" && report().error}><p class="feed-subagent-error">{report().error}</p></Show>
+              <Show when={report().status === "stopped" && report().stoppedBy}><p>Stopped by {report().stoppedBy}</p></Show>
+            </div>
+          </div>
+        </Show>
+      </div>;
+    }}</Index>
+  </div>;
+}
+
+const namesList = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+export function AgentsWorkingLine(props: { working: WorkingAgent[]; agentName?: string }) {
+  const count = () => props.working.length;
+  const agent = () => props.agentName || "the agent";
+  return <Show when={count()}>
+    <div class="agents-working">
+      <span class="agents-working-avatars" aria-hidden="true">
+        <For each={props.working.slice(0, 3)}>{(working) =>
+          <span class="feed-agent-avatar"><AgentAvatarFill agentId={working.agentId} avatar={working.avatar} /></span>
+        }</For>
+      </span>
+      <span class="agents-working-text agents-working-long">
+        <b>{namesList(props.working.map((working) => working.name))}</b> {count() === 1 ? "is" : "are"} working for {agent()}
+      </span>
+      <span class="agents-working-text agents-working-short">
+        <b>{count() === 1 ? props.working[0]!.name : `${count()} agents`}</b> working for {agent()}
+      </span>
+    </div>
+  </Show>;
+}

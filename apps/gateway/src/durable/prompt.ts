@@ -23,6 +23,7 @@ export function askAgentsBlock(agents: readonly AskableAgent[]) {
   return [
     "<available_agents>",
     "You can ask these agents for help with ask_agent.",
+    "Use mode sync for a short answer that you need now. Use mode async for long work: say who you asked, end your turn, and one later message brings all reports.",
     ...agents.map(({ id, name, role }) => `- ${id}: ${name}${role ? `, ${role}` : ""}`),
     "</available_agents>",
   ].join("\n");

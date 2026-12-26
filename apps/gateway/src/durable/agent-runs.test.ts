@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
+import Database from "better-sqlite3";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput } from "./agent-runs.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput, type AgentReportDelivery } from "./agent-runs.js";
 
 const agents = vi.hoisted(() => [{ id: "pilot", name: "Pilot" }, { id: "pom", name: "Pom" }, { id: "zed", name: "Zed" }]);
 vi.mock("../config/index.js", () => ({
@@ -37,9 +38,11 @@ class FakeHost implements AgentRunTargetHost {
   async stopAgentSession(sessionKey: string) { this.stopped.push(sessionKey); }
   /** What the host knows about a run after a restart. */
   outcome: AgentChildOutcome | "live" | undefined = "live";
-  async agentSessionOutcome() { return this.outcome; }
+  agentSessionOutcome: AgentRunTargetHost["agentSessionOutcome"] = async () => this.outcome;
   watchAgentSession() { return new Promise<AgentChildOutcome>(() => {}); }
   async agentRunTrace() { return { items: [], live: null }; }
+  agentTurnLive: AgentRunTargetHost["agentTurnLive"] = async () => true;
+  deliverAgentReport: AgentRunTargetHost["deliverAgentReport"] = async () => ({ state: "busy" });
 }
 
 type Result = { runId: string; status: string; reply?: string; error?: string; hint?: string; isError?: boolean };
@@ -139,7 +142,7 @@ it("returns the reply to a waiting status call", async () => {
 it("returns a working run after the wait limit and keeps the run", async () => {
   const result = await start("pom", { waitLimitMs: 30 });
 
-  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again." });
+  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later." });
   hosts.pom!.settle({ state: "done", reply: "Loam." });
   await vi.waitFor(async () => expect(await ask({ action: "status", runId: result.runId })).toMatchObject({ status: "done", reply: "Loam." }));
 });
@@ -168,7 +171,7 @@ it("leaves the run working when the signal of the caller aborts the wait", async
 
   const result = await start("pom", { signal: controller.signal });
 
-  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again." });
+  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later." });
   expect((await service.detailVisible("local", result.runId))!.run.status).toBe("working");
   expect(hosts.pom!.stopped).toEqual([]);
   const status = ask({ action: "status", runId: result.runId, wait: true });
@@ -332,4 +335,117 @@ it("refuses a call of a stopped turn while the resumed run waits for the stop", 
 
   expect(late).toEqual({ isError: true, error: "Run not found." });
   expect(hosts.zed!.messages).toEqual([]);
+});
+
+describe("handoff reports", () => {
+  const idle = () => {
+    const delivered: AgentReportDelivery[] = [];
+    hosts.pilot!.agentTurnLive = async () => false;
+    hosts.pilot!.deliverAgentReport = async (delivery) => { delivered.push(delivery); return { state: "admitted" }; };
+    return delivered;
+  };
+
+  it("does not report a run whose result the caller got by polling", async () => {
+    const delivered = idle();
+    hosts.pilot!.agentTurnLive = async () => true;
+    const first = await start("pom", { waitLimitMs: 1 });
+    expect(first.status).toBe("working");
+    hosts.pom!.settle({ state: "done", reply: "Loam." });
+    expect((await ask({ action: "status", runId: first.runId, wait: true })).reply).toBe("Loam.");
+    hosts.pilot!.agentTurnLive = async () => false;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(delivered).toEqual([]);
+  });
+
+  it("reports a wait that hit its limit once, also when the service restarts before the delivery", async () => {
+    const first = await start("pom", { waitLimitMs: 1 });
+    hosts.pom!.settle({ state: "done", reply: "Loam." });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    service.close();
+    service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+    const delivered = idle();
+    await service.reconcile();
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 3000 });
+    expect(delivered[0]!.reports).toMatchObject([{ run: first.runId, status: "done", text: "Loam." }]);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(delivered).toHaveLength(1);
+  });
+
+  it("keeps the report of an asked agent when a restart comes before its wake-up", async () => {
+    service.close();
+    service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]!, enterIngress: () => new Promise(() => {}) });
+    idle();
+    const manager = await start("pom", { waitLimitMs: 1 });
+    await ask({ action: "start", agent: "zed", message: "Dig." }, { callerAgentId: "pom", waitLimitMs: 1,
+      caller: { kind: "agent-run", sessionKey: hosts.pom!.messages[0]!.sessionKey, turnKey: "pom-turn" } });
+    hosts.pom!.settle({ state: "done", reply: "Interim." });
+    hosts.zed!.settle({ state: "done", reply: "Dug." });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    service.close();
+
+    const woken: AgentReportDelivery[] = [];
+    hosts.pom!.agentTurnLive = async () => false;
+    // The host knows only the request that it admitted.
+    hosts.pom!.agentSessionOutcome = async (_session?: string, requestId?: string) =>
+      requestId === manager.runId ? { state: "done", reply: "Interim." } : undefined;
+    hosts.pom!.deliverAgentReport = async (delivery) => {
+      woken.push(delivery);
+      return { state: "admitted", settled: Promise.resolve({ state: "done", reply: "Final." }) };
+    };
+    service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+    await service.reconcile();
+    await vi.waitFor(() => expect(woken).toHaveLength(1), { timeout: 3000 });
+    await vi.waitFor(async () => expect((await ask({ action: "status", runId: manager.runId })).reply).toBe("Final."));
+  });
+
+  it("wakes once when one run settles before the turn ends and another after it", async () => {
+    const delivered = idle();
+    let turnLive = true;
+    const seen: boolean[] = [];
+    hosts.pilot!.agentTurnLive = async () => { seen.push(turnLive); return turnLive; };
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    await ask({ action: "start", agent: "zed", message: "Water?", mode: "async" });
+    hosts.pom!.settle({ state: "done", reply: "Loam." });
+    await vi.waitFor(() => expect(seen).toContain(true), { timeout: 3000 });
+    turnLive = false;
+    await vi.waitFor(() => expect(seen).toContain(false), { timeout: 3000 });
+    expect(delivered).toEqual([]);
+    hosts.zed!.settle({ state: "done", reply: "Daily." });
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 3000 });
+    expect(delivered[0]!.reports.map((report) => report.text)).toEqual(["Loam.", "Daily."]);
+  });
+
+  it("reports a stopped run, and one that a restart interrupted", async () => {
+    const stopped = await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    const lost = await ask({ action: "start", agent: "zed", message: "Water?", mode: "async" });
+    await service.stopRunTree(stopped.runId, "user");
+    service.close();
+    hosts.zed!.outcome = undefined;
+    service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+    const delivered = idle();
+    await service.reconcile();
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 3000 });
+    expect(delivered[0]!.reports).toMatchObject([
+      { run: stopped.runId, status: "stopped", stoppedBy: "user" },
+      { run: lost.runId, status: "failed", error: "Interrupted by a gateway restart" },
+    ]);
+    expect(delivered[0]!.text).toContain("Stopped by user.");
+    expect(delivered[0]!.text).toContain("Interrupted by a gateway restart");
+  });
+
+  it("never reports a run that was stored before handoffs existed", async () => {
+    await start("pom", { waitLimitMs: 1 });
+    service.close();
+    // Make the store look like one from the earlier release.
+    const db = new Database(path.join(home, "agent-runs.sqlite"));
+    db.exec("DROP TABLE report_groups; ALTER TABLE runs DROP COLUMN turn_key; ALTER TABLE runs DROP COLUMN handed_off; ALTER TABLE runs DROP COLUMN collected; ALTER TABLE conversations DROP COLUMN request_id");
+    db.close();
+    hosts.pom!.outcome = { state: "done", reply: "Old." };
+    service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+    const delivered = idle();
+    await service.reconcile();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(delivered).toEqual([]);
+    expect((await ask({ action: "list" }) as unknown as { items: unknown[] }).items).toHaveLength(1);
+  });
 });

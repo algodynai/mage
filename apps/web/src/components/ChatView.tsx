@@ -58,6 +58,7 @@ import { ChatPanelTabs } from "./chat/ChatPanelTabs";
 import { createChatSubagents } from "./chat/chat-subagents";
 import { createChatAgentRuns } from "./chat/chat-agent-runs";
 import { SubagentRunningStrip } from "./chat/SubagentRunningStrip";
+import { AgentsWorkingLine } from "./chat/AgentHandoff";
 import { ChatSubagentLog } from "./chat/ChatSubagentLog";
 import { fetchAgentModels } from "../api/agent-management";
 import { createDashboardAnnotations, DashboardAnnotationsContext, noteTarget } from "./chat/dashboardAnnotations";
@@ -1288,6 +1289,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     current.flashMessage(report.id);
   }
 
+  function jumpToRequest(id: string) {
+    const current = feed();
+    if (!current) return;
+    cancelFeedScroll();
+    setAutoScrollPinned(false);
+    if (current.items().some((item) => item.id === id)) current.flashMessage(id);
+    else void current.openAround(id);
+  }
+
   const [messageHash, setMessageHash] = createSignal(location.hash);
   createEffect(() => setMessageHash(location.hash));
   const onHashChange = () => setMessageHash(window.location.hash);
@@ -1896,7 +1906,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
-              sending={isStreaming()} subagents={chat.subagents} agentRuns={chat.agentRuns} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              sending={isStreaming()} subagents={chat.subagents} agentRuns={chat.agentRuns} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active
@@ -1925,6 +1935,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </Show>
         <Show when={feedChat()?.subagents} keyed>{(chat) =>
           <SubagentRunningStrip chat={chat} onShow={(id) => void jumpToSubagentDispatch(id)} />
+        }</Show>
+        <Show when={feedChat()?.agentRuns} keyed>{(runs) =>
+          <AgentsWorkingLine working={runs.working()} agentName={agent()?.name} />
         }</Show>
 
       <Show when={annotations.notes().length > 0}>

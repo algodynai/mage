@@ -1,8 +1,10 @@
+import type { AgentReport, AgentReportRequest } from "@mage/shared";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineEntry, type ConversationId, type EntryId, type SubmissionId, type TaskId } from "@earendil-works/pi-durable";
 import type { ChannelActor, ChannelMessage, ChannelPlaceKind, ChannelIngress, ChannelRoute, FileAttachment, McpAppViewReference, RunFailureKind, StoredInTurnMode, SubagentReportInput } from "@mage/shared";
 import type { WebSender } from "./contract.js";
 
+export type StoredAgentReports = { conversationId: string; reports: AgentReport[]; request?: AgentReportRequest };
 export type StoredSubagentReport = Pick<SubagentReportInput, "label" | "runId" | "attempt" | "status" | "error" | "instruction" | "output">;
 
 type WebInput = {
@@ -14,6 +16,7 @@ type WebInput = {
   attachments?: { filename: string; mimeType: FileAttachment["mimeType"]; fileId?: string }[];
   inTurn?: StoredInTurnMode;
   subagent?: StoredSubagentReport;
+  agentReports?: StoredAgentReports;
   extension?: true;
 };
 type ChannelEntry = Pick<WebInput, "timestamp" | "text" | "attachments"> & {

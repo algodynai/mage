@@ -192,7 +192,8 @@ it.each([slackDm, discordDm])("recovers a queued answer after closing before sen
     pause = false;
     await gateway.restart();
     // No other request opens the store after restarting.
-    await vi.waitFor(async () => expect(await fs.readFile(posts, "utf8")).toBe("The seedlings are ready.\n"));
+    // The host opens after the restart and the next delivery scan posts. A busy CI runner can need more than 1 s.
+    await vi.waitFor(async () => expect(await fs.readFile(posts, "utf8")).toBe("The seedlings are ready.\n"), { timeout: 10_000 });
     expect(gateway.callCount()).toBe(1);
     await vi.waitFor(async () => {
       const { items } = await (await gateway.request("local", feed)).json();

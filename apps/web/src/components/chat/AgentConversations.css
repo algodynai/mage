@@ -54,6 +54,10 @@ span.agent-run-path-avatar:not([aria-hidden="false"]) { background: var(--sunken
 .agent-run-path li:last-child { color: var(--ink); font-weight: 600; }
 .agent-run-hop { margin: 2px 0 16px; color: var(--ink-faint); font: 400 12.5px/16px var(--font); }
 .agent-run-body .yp-activity { margin-bottom: 12px; }
+/* A narrow panel keeps the whole summary and tool name. The other row texts give way. */
+.agent-run-body .yp-activity__line .yp-activity__label > span { white-space: normal; }
+.agent-run-body .yp-activity__row .yp-activity__name { flex: none; max-width: 70%; }
+.agent-run-body .yp-activity__row .yp-activity__say { flex-shrink: 1000; }
 .agent-run-outcome { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .agent-run-outcome h3 { margin: 0 0 6px; font: 600 13px/18px var(--font); }
 .agent-run-reply { font: 400 15px/23px var(--font); }

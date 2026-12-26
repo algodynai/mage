@@ -365,28 +365,36 @@ it("says Failed for a first agent whose turn failed, also without the stored req
   }
 }, 90_000);
 
-it("keeps the result of a run that ends while Stop conversation is in progress", async () => {
+it("keeps the result of a finished run, and drops one that arrives while Stop conversation is in progress", async () => {
   const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird] });
   const count = latch();
   const sky = latch();
+  const asked = latch();
   try {
     route(gateway, async (last) => {
       if (last.includes("Count the crates.")) { await count.promise; return "Seven."; }
-      if (last.includes("Watch the sky.")) { await sky.promise; return "Clear sky."; }
+      if (last.includes("Watch the sky.")) { asked.resolve(); await sky.promise; return "Clear sky."; }
       if (last.includes("Plan the harvest.")) return [ask("scout", "Count the crates."), ask("bird", "Watch the sky.")];
       return "Must not be written.";
     });
     expect((await gateway.postMessage("local", "Plan the harvest.", { clientSendId: "e-1" })).status).toBe(202);
     const id = await conversationId(gateway);
+    const outcomes = async () => Object.fromEntries((await read(gateway, id)).runs
+      .map((run) => [run.agentId, { status: run.status, reply: run.replyPreview }]));
     await until(async () => (await read(gateway, id)).runs.length === 2);
+    await asked.promise;
     count.resolve();
-    const stopping = stop(gateway, id);
-    await until(async () => (await read(gateway, id)).runs.every((run) => ["done", "stopped"].includes(run.status)));
+    await until(async () => (await outcomes()).scout?.status === "done");
+    // bird's model call is in progress, and it answers only after the stop marked its run.
+    let answered = false;
+    const stopping = stop(gateway, id).then((response) => { answered = true; return response; });
+    await until(async () => (await outcomes()).bird?.status === "stopped");
+    expect(answered).toBe(false);
     sky.resolve();
     expect((await stopping).status).toBe(200);
     await gateway.waitForIdle("local");
     const stopped = await read(gateway, id);
-    for (const run of stopped.runs) expect(["done", "stopped"]).toContain(run.status);
+    expect(await outcomes()).toEqual({ scout: { status: "done", reply: "Seven." }, bird: { status: "stopped", reply: undefined } });
     expect(stopped.first.status).toBe("stopped");
     expect(stopped.endedAt).toBeDefined();
   } finally {

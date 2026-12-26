@@ -16,6 +16,7 @@ import { PageNavigationContext } from "../api/core";
 import { setDetailLevel } from "../lib/detail-level";
 import { startAgentActivity } from "../lib/agent-activity";
 import type { FullHistoryMessage } from "../api/types";
+import type { AskableAgent } from "../api/agents";
 import type { FeedDetail, FeedItem, FeedWindow, McpAppFile, WsFeedMessage } from "@mage/shared/types";
 import type { WsDeviceApprovalRequest, WsSubagentChangedEvent } from "@mage/shared";
 import { ToastHost } from "../lib/toast";
@@ -3987,6 +3988,242 @@ describe("ChatView abort handling", () => {
       await waitFor(() => expect(queryByRole(view.container, "button", { name: "Stop agent" })).toBeNull());
       expect(queryByText(view.container, hint)).toBeNull();
     } finally { view.dispose(); }
+  });
+
+  describe("agent mentions in a direct chat", () => {
+    const askable: AskableAgent[] = [
+      { id: "gordon", name: "Gordon", role: "Researcher" },
+      { id: "lode", name: "Lode", role: "Dev", working: true },
+      { id: "lode-two", name: "Lode" },
+    ];
+
+    async function renderMentionChat(options: {
+      agentId?: string; gateway?: string; agents?: typeof askable | null; items?: FeedItem[];
+    } = {}) {
+      await seedDurableMode(true);
+      const agentId = options.agentId ?? "agent-1";
+      routeState.agentId = agentId;
+      fetchAgentMock.mockResolvedValue({ id: agentId, name: "Iris", durable: true, gateway: options.gateway });
+      const reads: string[] = [];
+      const listed = options.agents === undefined ? askable : options.agents;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/askable-agents")) {
+          reads.push(url);
+          return listed ? Response.json({ agents: listed, instructions: "" }) : new Response(null, { status: 404 });
+        }
+        if (url.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
+        if (url.endsWith("/threads") || url.endsWith("/relay/device-links")) return Response.json([]);
+        if (url.includes("/feed?")) return Response.json(feedWindow(options.items ?? []));
+        // The open settings panel reads data that these tests do not seed.
+        return new Response(null, { status: 404 });
+      });
+      const { container } = renderView();
+      await waitFor(() => expect(reads).not.toHaveLength(0));
+      const composer = container.querySelector("textarea.input") as HTMLTextAreaElement;
+      return { container, composer, reads };
+    }
+
+    function type(composer: HTMLTextAreaElement, value: string) {
+      composer.focus();
+      composer.value = value;
+      composer.setSelectionRange(value.length, value.length);
+      fireEvent.input(composer);
+    }
+    const key = (composer: HTMLTextAreaElement, name: string) => fireEvent.keyDown(composer, { key: name });
+    const menu = (container: HTMLElement) => queryByRole(container, "listbox", { name: "Agents Iris can bring in" });
+    const names = (container: HTMLElement) => queryAllByRole(container, "option").map((option) => option.querySelector(".room-comp-opt-name")?.textContent);
+    // The picker shows its choices when the new read of the list is back.
+    const shown = (container: HTMLElement) => waitFor(() => expect(menu(container)).not.toBeNull());
+    const hint = (container: HTMLElement) => container.querySelector(".composer-mention-hint")?.textContent ?? "";
+
+    it("picks an agent by key, by pointer and by button, and names them in the hint", async () => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "Have @");
+      await shown(container);
+      expect(getByText(container, "Iris will bring in")).toBeTruthy();
+      expect(names(container)).toEqual(["Gordon", "Lode", "Lode"]);
+      key(composer, "ArrowUp");
+      key(composer, "Enter");
+      expect(composer.value).toBe("Have @lode-two ");
+      expect(menu(container)).toBeNull();
+      type(composer, composer.value + "and @gor");
+      await shown(container);
+      fireEvent.click(getByRole(container, "option", { name: /Gordon/ }));
+      expect(composer.value).toBe("Have @lode-two and @gordon ");
+      expect(hint(container)).toBe("Iris will bring in Lode and Gordon.");
+      getByRole(container, "button", { name: "Mention an agent" }).click();
+      expect(composer.value).toBe("Have @lode-two and @gordon @");
+      await shown(container);
+      key(composer, "Tab");
+      expect(composer.value).toBe("Have @lode-two and @gordon @gordon ");
+      expect(hint(container)).toBe("Iris will bring in Lode and Gordon.");
+      type(composer, "@gordon, @lode and @lode-two");
+      expect(hint(container)).toBe("Iris will bring in Gordon, Lode and Lode.");
+      type(composer, "bob@gordon.test");
+      expect(menu(container)).toBeNull();
+      expect(hint(container)).toBe("");
+    });
+
+    it("says that no agent has an unknown name, and sends the text as it is", async () => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@zz");
+      await shown(container);
+      expect(getByText(container, "No agent named “zz” that Iris can bring in")).toBeTruthy();
+      expect(hint(container)).toBe("");
+      key(composer, "Enter");
+      await waitFor(() => expect(streamMessageMock).toHaveBeenCalled());
+      expect(streamMessageMock.mock.calls[0]![1]).toBe("@zz");
+      expect(container.querySelector(".room-mention-tag")).toBeNull();
+    });
+
+    it("closes only the picker on Escape when a side panel is open", async () => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      (await within(container).findByRole("button", { name: "Settings" })).click();
+      const escaped = vi.fn();
+      document.addEventListener("keydown", (event) => { if (!event.defaultPrevented) escaped(); }, { once: true });
+      type(composer, "@");
+      await shown(container);
+      expect(menu(container)).not.toBeNull();
+      key(composer, "Escape");
+      expect(menu(container)).toBeNull();
+      expect(getByRole(container, "region", { name: "Settings" })).toBeTruthy();
+      expect(escaped).not.toHaveBeenCalled();
+    });
+
+    it("shows a sent and a pending mention as a pill with the name of the agent", async () => {
+      const { container, composer } = await renderMentionChat({
+        agents: [{ id: "gordon", name: "Gordon" }, { id: "kit@mini.local", name: "Kit" }],
+        items: [{ id: "m_1", role: "user", text: "@gordon ask @kit@mini.local, not `@gordon`, @nobody or a@gordon.test", sender: "Avery", timestamp: 1 }],
+      });
+      const pills = () => [...container.querySelectorAll(".room-mention-tag")].map((pill) => [pill.textContent, pill.getAttribute("title")]);
+      await waitFor(() => expect(pills()).toEqual([["@Gordon", "gordon"], ["@Kit", "kit@mini.local"]]));
+      expect(container.querySelector("code")?.textContent).toBe("@gordon");
+      expect(container.querySelector('a[href="mailto:a@gordon.test"]')).not.toBeNull();
+      type(composer, "@gordon hello");
+      key(composer, "Enter");
+      await waitFor(() => expect(pills()).toHaveLength(3));
+    });
+
+    it("uses the raw id in a chat with an agent of a linked gateway", async () => {
+      const { container, composer } = await renderMentionChat({
+        agentId: "agent-1@studio", gateway: "studio",
+        agents: [{ id: "gordon@studio", name: "Gordon", gateway: "studio" }],
+        items: [{ id: "m_1", role: "user", text: "@gordon hi", sender: "Avery", timestamp: 1 }],
+      });
+      await waitFor(() => expect(container.querySelector(".room-mention-tag")?.getAttribute("title")).toBe("gordon@studio"));
+      type(composer, "@");
+      await shown(container);
+      expect(getByRole(container, "option").textContent).toContain("@studio");
+      key(composer, "Enter");
+      expect(composer.value).toBe("@gordon ");
+      expect(hint(container)).toBe("Iris will bring in Gordon.");
+    });
+
+    it("keeps the gateway name of a linked agent that a local chat mentions", async () => {
+      const { container, composer } = await renderMentionChat({
+        agents: [{ id: "pom", name: "Pip" }, { id: "pom@Mac-Studio", name: "Pom", gateway: "Mac-Studio" }],
+      });
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@Pom");
+      await shown(container);
+      fireEvent.click(getByRole(container, "option", { name: /@Mac-Studio/ }));
+      expect(composer.value).toBe("@pom@Mac-Studio ");
+      expect(hint(container)).toBe("Iris will bring in Pom.");
+      key(composer, "Enter");
+      await waitFor(() => expect([...container.querySelectorAll(".room-mention-tag")]
+        .map((pill) => [pill.textContent, pill.getAttribute("title")])).toEqual([["@Pom", "pom@Mac-Studio"]]));
+    });
+
+    it.each([
+      ["the route is missing", null],
+      ["no agent can be asked", [] as AskableAgent[]],
+    ])("offers no picker when %s", async (_name, agents) => {
+      const { container, composer } = await renderMentionChat({ agents });
+      await tick();
+      type(composer, "@");
+      expect(menu(container)).toBeNull();
+      expect(queryByRole(container, "button", { name: "Mention an agent" })).toBeNull();
+    });
+
+    it("reads the list once for each time the picker opens", async () => {
+      const { container, composer, reads } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      for (const value of ["@", "@g", "@go", "@gor"]) type(composer, value);
+      expect(reads).toHaveLength(2);
+    });
+
+    it("reads the list again when the user switches thread", async () => {
+      const { container, reads } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      routeState.thread = "glaze";
+      setRouteVersion((version) => version + 1);
+      await waitFor(() => expect(reads).toHaveLength(2));
+    });
+
+    it("renders a message with a malformed email link", async () => {
+      const { container } = await renderMentionChat({
+        items: [{ id: "m_1", role: "user", text: "@gordon [mail](mailto:a@example.test?subject=100%)", sender: "Avery", timestamp: 1 }],
+      });
+      await waitFor(() => expect(container.querySelector(".room-mention-tag")?.textContent).toBe("@Gordon"));
+    });
+
+    it("offers no old choice while it reads the list again, and still sends the text", async () => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      let answer!: (response: Response) => void;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/askable-agents")
+        ? new Promise<Response>((resolve) => { answer = resolve; })
+        : Response.json({}));
+      const button = () => queryByRole(container, "button", { name: "Mention an agent" });
+      type(composer, "@");
+      await tick();
+      expect(menu(container)).toBeNull();
+      expect(button()).toBeNull();
+      answer(Response.json({ agents: [{ id: "lode", name: "Lode" }], instructions: "" }));
+      await waitFor(() => expect(names(container)).toEqual(["Lode"]));
+      expect(button()).not.toBeNull();
+      type(composer, "");
+      type(composer, "@lo");
+      await tick();
+      expect(menu(container)).toBeNull();
+      key(composer, "Enter");
+      await waitFor(() => expect(streamMessageMock).toHaveBeenCalled());
+      expect(streamMessageMock.mock.calls[0]![1]).toBe("@lo");
+    });
+
+    it("does not send while an input method composes text", async () => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@go");
+      fireEvent.keyDown(composer, { key: "Enter", isComposing: true });
+      await tick();
+      expect(composer.value).toBe("@go");
+      expect(streamMessageMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps an email link that the user wrote", async () => {
+      const { container } = await renderMentionChat({
+        items: [{ id: "m_1", role: "user", text: "@gordon or @[lode](mailto:desk@example.test)", sender: "Avery", timestamp: 1 }],
+      });
+      await waitFor(() => expect(container.querySelector(".room-mention-tag")).not.toBeNull());
+      expect(container.querySelector('a[href="mailto:desk@example.test"]')?.textContent).toBe("lode");
+      expect(container.querySelectorAll(".room-mention-tag")).toHaveLength(1);
+    });
+
+    it("works in a thread", async () => {
+      routeState.thread = "glaze";
+      await seedDurableMode(true);
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@gor");
+      await shown(container);
+      key(composer, "Enter");
+      expect(composer.value).toBe("@gordon ");
+    });
   });
 
   async function renderAttachmentThread(

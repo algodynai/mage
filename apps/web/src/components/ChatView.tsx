@@ -9,6 +9,7 @@ import { createPanelHost, PanelButtons, PanelSurface, type PanelDefinition } fro
 import { createFileDrop } from "./chat/file-drop";
 import { ComposerAttachmentNotices } from "./chat/PendingAttachments";
 import { ComposerSend, ComposerSurface } from "./chat/ComposerSurface";
+import { createDirectMentions } from "./chat/direct-mentions";
 import { DURABLE_MAIN_SESSION_ID, isDurableChatId, targetsDurableMain } from "@mage/shared/types";
 import { AgentSettingsPanel } from "./agent-management/AgentSettingsPanel";
 import { stripBase } from "../lib/path";
@@ -1620,6 +1621,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
+    if (mentions.picker.keydown(e)) {
+      // Escape closes the picker only, not a panel around the chat.
+      e.stopPropagation();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -1711,6 +1718,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
   const agentClosing = () => modeEnabled() && agentExitPhase(params.agentId)?.closing === true;
   const agentName = () => agent()?.name ?? "the agent";
+  const mentions = createDirectMentions({
+    agentId: () => shell() ? params.agentId : undefined,
+    gateway: chatGateway, agentName, chat: currentSession,
+    text: input, setText: setInput, textarea: () => textareaRef,
+    locked: () => !!impersonationStatus()?.active || uploadingFiles(),
+    onPlaced: () => resizeTextarea(),
+  });
   const busyMode = () => agent()?.queueMode ?? (agent()?.durable ? "steer" : "queue");
   const hasDraft = () => !!input().trim() || annotations.notes().length > 0;
   const blockedBusyFiles = () => isStreaming() && pendingFiles().length > 0;
@@ -1904,7 +1918,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
               <ChatTranscript agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading} session={session} viewMode={viewMode} appViews={userAppViews} onUserMessage={handleViewMessage} />
             </Show>
           }>
-            {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
+            {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} agentRuns={chat.agentRuns} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
@@ -2008,11 +2022,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           files={composer().files}
           attachDisabled={loading() || uploadingFiles() || isStreaming() || impersonationStatus()?.active}
           onAttach={() => fileInputRef?.click()}
+          tools={<mentions.Button />}
           actions={<>
           <Show when={!shell() && contextUsage()}>
             {(usage) => <ContextUsageRing inputTokens={usage().inputTokens} maxTokens={usage().maxTokens} />}
           </Show>
-          <Show when={isStreaming() && hasDraft()}>
+          <mentions.Hint />
+          <Show when={isStreaming() && hasDraft() && !mentions.hint()}>
             <span class="composer-busy-hint">{busyHint()}</span>
           </Show>
           <Show when={isStreaming()}>
@@ -2044,9 +2060,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           </Show>
           </>}
         >
+          <mentions.Menu />
           <textarea
             ref={textareaRef}
             class="input"
+            role={mentions.available() ? "combobox" : undefined}
+            aria-autocomplete={mentions.available() ? "list" : undefined}
+            aria-expanded={mentions.available() ? mentions.picker.open() : undefined}
+            aria-controls={mentions.picker.open() ? mentions.picker.listId : undefined}
+            aria-activedescendant={mentions.picker.activeId()}
             placeholder={
               impersonationStatus()?.active
                 ? "Read-only — exit impersonation to send."
@@ -2062,7 +2084,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             onInput={(e) => {
               setInput(e.currentTarget.value);
               resizeTextarea();
+              mentions.picker.sync(e.currentTarget);
             }}
+            onClick={(e) => mentions.picker.sync(e.currentTarget)}
+            onKeyUp={mentions.picker.syncAfterKey}
+            onBlur={mentions.picker.close}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             rows={1}

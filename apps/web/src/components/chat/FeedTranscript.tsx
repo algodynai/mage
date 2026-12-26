@@ -11,6 +11,7 @@ import { writeReplyClipboard } from "../../lib/clipboard";
 import { formatReplyClipboard } from "../../lib/reply-clipboard";
 import { CopyButton, createCopyFeedback } from "../CopyButton";
 import { AssistantText, McpAppToolRow, UserText } from "./ChatBlocks";
+import type { MentionAgent } from "./mention-tags";
 import { Activity, ActivityPlaceholder, type ActivityStep, type AgentRunMaps } from "./Activity";
 import { ThreadWorking } from "./ThreadWorking";
 import { activityCallState } from "@mage/shared/activity-summary";
@@ -110,6 +111,8 @@ type TranscriptProps = {
   mode: HistoryViewMode;
   appViews: AppViews;
   agentName?: string;
+  /** Agents that a user message can mention. */
+  mentionAgents?: readonly MentionAgent[];
   subagents?: ChatSubagents;
   agentRuns?: AgentRunMaps;
   /** Show the message that a reply answers. */
@@ -1131,7 +1134,7 @@ export function FeedTranscript(props: TranscriptProps & {
                   </div>
                 </Show>
                 <Show when={props.userContent || images.text()}>
-                  {props.userContent ? <div class="content">{props.userContent(message, { ...images, resolveUrl: props.resolveUserAttachmentUrl })}</div> : <UserText text={images.text()} />}
+                  {props.userContent ? <div class="content">{props.userContent(message, { ...images, resolveUrl: props.resolveUserAttachmentUrl })}</div> : <UserText text={images.text()} mentions={direct() ? props.mentionAgents : undefined} />}
                 </Show>
               </div>
               <Show when={direct() && message().inTurn}>
@@ -1220,7 +1223,7 @@ export function FeedTranscript(props: TranscriptProps & {
           </div>
         }>
           <div class="feed-row direct-feed-row feed-user-row">
-            <div class="message user no-anim"><UserText text={send.text} /></div>
+            <div class="message user no-anim"><UserText text={send.text} mentions={props.mentionAgents} /></div>
             <Show when={send.inTurn}><div class="feed-user-submission">
               <SubmissionLabel mode={send.inTurn} agentName={props.agentName} live standalone />
             </div></Show>

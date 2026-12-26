@@ -1,4 +1,5 @@
 import { Activity, type ActivityStep } from "./Activity";
+import { tagMentions, type MentionAgent } from "./mention-tags";
 import { Icon } from "../ui/Icon";
 import { createSignal, createEffect, createContext, createRenderEffect, useContext, For, Show, on, Switch, Match } from "solid-js";
 import type { FullToolResultMessage, ContentBlock, FileBlock, ModelMeta } from "../../api/types";
@@ -344,6 +345,6 @@ export function renderUserMarkdown(text: string) {
   return renderMarkdownCached(text, { copyCode: true, filesAsText: true });
 }
 
-export function UserText(props: { text: string }) {
-  return <div class="content markdown-content" innerHTML={renderUserMarkdown(props.text)} />;
+export function UserText(props: { text: string; mentions?: readonly MentionAgent[] }) {
+  return <div class="content markdown-content" innerHTML={tagMentions(renderUserMarkdown(props.text), props.mentions ?? [])} />;
 }

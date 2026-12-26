@@ -190,6 +190,10 @@ Failed previews fall back to the card. SVG, other formats, inbound uploads and
 older files stored with a generic MIME type keep their existing presentation.
 All previews and downloads use the existing authenticated media route.
 
+### Mention an agent in a direct chat
+
+In a Natural conversations chat, type `@` or press the @ button. The picker lists the agents that the current agent can ask. A hint names who the agent will bring in. In the sent message, the mention shows as a pill with the name of the agent. There is no picker when the list is empty or the gateway does not offer it.
+
 ### Rooms
 
 The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top.

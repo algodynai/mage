@@ -113,6 +113,12 @@
           text-overflow: ellipsis;
         }
 
+        .composer-mention-hint { min-width: 0; }
+        /* The empty live region stays in the tree and takes no gap. */
+        .composer-mention-hint:empty { margin: 0 0 0 -6px; }
+        /* The centered box of a new chat has less room above it, so the picker shows fewer rows. */
+        .chat-view.hero-mode .room-comp-options { max-height: min(276px, 18dvh); }
+
         .input-pill .pill-btn {
           display: inline-flex;
           align-items: center;

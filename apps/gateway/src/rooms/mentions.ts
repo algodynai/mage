@@ -214,7 +214,7 @@ export class RoomMentions {
       const request = this.shownText(roomId, anchor.text, false).text;
       const conversation = parent ? this.runs.conversationById(parent.conversationId)! : this.runs.roomConversation({
         key: JSON.stringify(["room", roomId, threadId ?? null, anchor.id, author]), actingUser: starter.id, firstAgentId: author,
-        roomId, threadId, request, requestId: anchor.id, userName: starter.name, userSurface: starter.surface,
+        roomId, threadId, request, requestId: anchor.id, requestedAt: anchor.timestamp, userName: starter.name, userSurface: starter.surface,
       });
       const inserted = this.runs.insertRoomRun({
         id, conversationId: conversation.id, parentRunId: parent?.id ?? null, callerAgentId: author, askedAgentId: agentId,

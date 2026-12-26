@@ -21,6 +21,13 @@ export const firstName = (name: string | undefined) => name?.trim().split(/\s+/)
 
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? "" : "s"}`;
 
+/** An ended conversation whose report reached the person. A linked gateway does not know it, and a room keeps the answers. */
+export function conversationReported(conversation: AgentConversationDetail): boolean {
+  const rows = outlineRows(conversation).map((item) => item.row);
+  const stopped = rows.some((row) => row.status === "stopped") && !rows.some((row) => row.status === "failed");
+  return conversation.endedAt !== undefined && !conversation.origin.gateway && !conversation.origin.room && !!conversation.first.replyPreview && !stopped;
+}
+
 /** The facts of the summary line. `working` shows in the accent color. */
 export function conversationSummary(conversation: AgentConversationDetail, now: number): { text: string; working?: true }[] {
   const rows = outlineRows(conversation).map((item) => item.row);
@@ -47,7 +54,7 @@ export function conversationSummary(conversation: AgentConversationDetail, now: 
     { text: failed ? `Ended in ${time}` : stopped ? `Stopped after ${time}` : `Done in ${time}` },
     { text: agents }, { text: count(rows.length, "run") },
     ...(failedRuns ? [{ text: `${failedRuns} failed` }] : []),
-    ...(!noReport && conversation.first.replyPreview && !(stopped && !failed) ? [{ text: "1 report to you" }] : []),
+    ...(conversationReported(conversation) ? [{ text: "1 report to you" }] : []),
     ...hops,
   ];
 }

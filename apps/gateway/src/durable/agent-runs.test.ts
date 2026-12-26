@@ -3,20 +3,20 @@ import Database from "better-sqlite3";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput, type AgentReportDelivery } from "./agent-runs.js";
+import { AgentRunStore, AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput, type AgentReportDelivery } from "./agent-runs.js";
 
 const agents = vi.hoisted(() => [{ id: "pilot", name: "Pilot" }, { id: "pom", name: "Pom" }, { id: "zed", name: "Zed" }]);
 vi.mock("../config/index.js", async (original) => ({
   ...await original<typeof import("../config/index.js")>(),
-  loadConfig: () => ({ agents }),
+  loadConfig: () => ({ agents, ...(access.multiUser && { extensions: { multiUser: { enabled: true } } }) }),
   getAgent: (id: string) => agents.find((agent) => agent.id === id),
 }));
-const access = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined, removed: new Set<string>() }));
+const access = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined, removed: new Set<string>(), multiUser: false }));
 vi.mock("../durable-mode/resolve.js", () => ({ durableModeFor: async (_user: string | undefined, agent: { id: string }) => {
   await access.gate;
   return !access.removed.has(agent.id);
 } }));
-vi.mock("../extensions/runtime.js", () => ({ requireActorExecution: async () => {} }));
+vi.mock("../extensions/runtime.js", () => ({ requireActorExecution: async () => {}, userMayReadTeamRuns: async () => false }));
 vi.mock("../agent-management/cli-runtimes.js", () => ({ isCliRuntimeAgent: () => false, assertCliRuntimeRun: async () => {} }));
 
 type Message = Parameters<AgentRunTargetHost["runAgentMessage"]>[0];
@@ -44,9 +44,10 @@ class FakeHost implements AgentRunTargetHost {
   outcome: AgentChildOutcome | "live" | undefined = "live";
   agentSessionOutcome: AgentRunTargetHost["agentSessionOutcome"] = async () => this.outcome;
   watchAgentSession() { return new Promise<AgentChildOutcome>(() => {}); }
-  async agentRunTrace() { return { items: [], live: null }; }
+  agentRunTrace: AgentRunTargetHost["agentRunTrace"] = async () => ({ items: [], live: null });
   async chatTurns() { return []; }
   async stopChatTurn() {}
+  async chatAsides() { return []; }
   agentTurnLive: AgentRunTargetHost["agentTurnLive"] = async () => true;
   deliverAgentReport: AgentRunTargetHost["deliverAgentReport"] = async () => ({ state: "busy" });
 }
@@ -67,6 +68,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   access.removed.clear();
+  access.multiUser = false;
   service.close();
   await fs.rm(home, { recursive: true, force: true });
 });
@@ -518,7 +520,7 @@ describe("Stop conversation and the page of a conversation", () => {
     const toolCalls = [await call("list", { action: "list" }), await call("status-zed", { action: "status", runId: hidden.runId }),
       await call("status-pom", { action: "status", runId: shown.runId })];
     const host: AgentRunTargetHost = hosts.pilot!;
-    host.chatTurns = async () => [{ state: "done", items: [{ id: "1", role: "assistant", text: "", timestamp: 1,
+    host.chatTurns = async () => [{ requestId: "turn:turn-1", startedAt: 0, state: "done", items: [{ id: "1", role: "assistant", text: "", timestamp: 1,
       reasoning: [], toolCalls, toolCallCount: 3, parts: toolCalls.map((item) => ({ type: "tool" as const, call: item })) }] }];
     access.removed.add("zed");
 
@@ -608,4 +610,305 @@ describe("Stop conversation and the page of a conversation", () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+describe("timeline", () => {
+  const second = 1_000, hour = 3_600_000;
+  let clock: number;
+  const open = () => new AgentRunsService({ home, hostFor: async (id) => hosts[id]!, now: () => clock });
+
+  beforeEach(() => {
+    clock = 100 * hour;
+    service.close();
+    service = open();
+  });
+
+  async function timeline() {
+    const { conversation } = (await service.detailVisible("local", hosts.pom!.messages[0]!.requestId))!;
+    return service.timeline("local", (await service.conversationView("local", conversation.id))!);
+  }
+  const rowOf = async (agent: string) => (await timeline()).bars[hosts[agent]!.messages[0]!.requestId];
+  const askBelow = (agent: string, extra: object = {}) => ask({ action: "start", agent, message: "Soil?", mode: "async", ...extra }, {
+    callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: hosts.pom!.messages[0]!.sessionKey, turnKey: "pom-turn" },
+  });
+  /** Pom hands off to Zed and ends its turn. */
+  async function handOff() {
+    const startedAt = clock;
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    await askBelow("zed");
+    clock += 5 * second;
+    hosts.pom!.settle({ state: "done", reply: "I asked Zed." });
+    await vi.waitFor(async () => expect((await rowOf("pom")).at(-1)!.kind).toBe("wait"));
+    return startedAt;
+  }
+
+  it.each([["10 seconds", 10 * second], ["several hours", 5 * hour]])("shows a run of %s as one bar of work", async (_name, time) => {
+    const startedAt = clock;
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    clock += time;
+    expect(await rowOf("pom")).toEqual([{ kind: "work", startedAt, label: "Thinking…" }]);
+    hosts.pom!.settle({ state: "done", reply: "Loam." });
+    await vi.waitFor(async () => expect(await rowOf("pom")).toEqual([{ kind: "work", startedAt, endedAt: startedAt + time }]));
+  });
+
+  it("shows an open wait without an end, and the same wait after its end", async () => {
+    const startedAt = await handOff();
+    const zed = hosts.zed!.messages[0]!.requestId;
+    clock += 20 * second;
+    expect(await rowOf("pom")).toEqual([
+      { kind: "work", startedAt, endedAt: startedAt + 5 * second },
+      { kind: "wait", startedAt: startedAt + 5 * second, runs: [{ runId: zed, name: "Zed" }] },
+    ]);
+
+    hosts.zed!.settle({ state: "stopped" });
+    await service.stopRunTree(hosts.pom!.messages[0]!.requestId, "user");
+
+    expect((await rowOf("pom"))[1]).toEqual(
+      { kind: "wait", startedAt: startedAt + 5 * second, endedAt: startedAt + 25 * second, runs: [{ runId: zed, name: "Zed" }] });
+  });
+
+  it("keeps a handoff to two agents open after the first one ends, and names only the live one", async () => {
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    await askBelow("zed");
+    await askBelow("pilot");
+    clock += 5 * second;
+    hosts.pom!.settle({ state: "done", reply: "I asked." });
+    await vi.waitFor(async () => expect((await rowOf("pom")).at(-1)!.kind).toBe("wait"));
+    clock += 5 * second;
+    hosts.zed!.settle({ state: "done", reply: "Sand." });
+    await vi.waitFor(async () => expect((await rowOf("zed"))[0]!.endedAt).toBeDefined());
+    clock += 5 * second;
+
+    const wait = (await rowOf("pom")).at(-1)!;
+
+    expect(wait.endedAt).toBeUndefined();
+    expect(wait.runs).toEqual([{ runId: hosts.pilot!.messages[0]!.requestId, name: "Pilot" }]);
+  });
+
+  it("shows one wait for a CLI agent that hits its wait limit twice", async () => {
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    const caller = { kind: "agent-run", sessionKey: hosts.pom!.messages[0]!.sessionKey, turnKey: "pom-turn" } as const;
+    const below = (args: object) => ask(args, { callerAgentId: "pom", caller, waitLimitMs: 30 });
+    const startedAt = clock;
+    /** The CLI call hits its limit 45 s after it started. */
+    const toTheLimit = async (args: object) => {
+      const pom = hosts.pom!.messages[0]!.requestId;
+      const before = service.waitsFor(pom).length;
+      const call = below(args);
+      await vi.waitFor(() => expect(service.waitsFor(pom)).toHaveLength(before + 1), { interval: 1 });
+      clock += 45 * second;
+      return call;
+    };
+    const { runId } = await toTheLimit({ action: "start", agent: "zed", message: "Soil?" });
+    await toTheLimit({ action: "status", runId, wait: true });
+    clock += 5 * second;
+
+    expect((await rowOf("pom")).filter((bar) => bar.kind === "wait")).toEqual([
+      { kind: "wait", startedAt, endedAt: startedAt + 90 * second, runs: [{ runId, name: "Zed" }] },
+    ]);
+  }, 10_000);
+
+  it.each(["stopped", "failed"] as const)("ends the wait of a %s run with the run", async (state) => {
+    const startedAt = await handOff();
+    clock += 5 * second;
+
+    if (state === "stopped") await service.stopRunTree(hosts.pom!.messages[0]!.requestId, "user");
+    else service.settleRun(hosts.pom!.messages[0]!.requestId, { state: "failed", error: "Broken." });
+
+    expect((await rowOf("pom")).at(-1)).toMatchObject({ kind: "wait", endedAt: startedAt + 10 * second });
+  });
+
+  it("keeps one wait over a restart after a handoff", async () => {
+    const startedAt = await handOff();
+    service.close();
+    service = open();
+    hosts.pom!.outcome = { state: "done", reply: "I asked Zed." };
+    await service.reconcile();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    clock += 5 * second;
+
+    expect(service.waitsFor(hosts.pom!.messages[0]!.requestId)).toHaveLength(1);
+    expect((await rowOf("pom")).map((bar) => [bar.kind, bar.startedAt])).toEqual([["work", startedAt], ["wait", startedAt + 5 * second]]);
+  });
+
+  it("says that an older run with a handoff and no stored wait was not recorded", async () => {
+    const startedAt = await handOff();
+    const db = new Database(path.join(home, "agent-runs.sqlite"));
+    db.prepare("DELETE FROM waits").run();
+    db.close();
+
+    expect(await rowOf("pom")).toEqual([{ kind: "unknown", startedAt }]);
+  });
+  const tool = (name: string, label: string, startedAt: number, endedAt: number) =>
+    ({ id: label, name, label, startedAt, endedAt, status: "done" as const, isError: false });
+
+  /** Pom works 30 s. It asks Zed, which the viewer sees, and then does the other calls. */
+  async function labelled(others: ReturnType<typeof tool>[]) {
+    const startedAt = clock;
+    const asked = { ...tool("ask_agent", "Asking Zed", startedAt, startedAt + 20 * second),
+      id: "call-1", arguments: { action: "start" }, result: { text: "{}" } };
+    hosts.pom!.agentRunTrace = async () => ({ live: null, items: [
+      { id: "1", role: "assistant", text: "", timestamp: startedAt, reasoning: [], toolCalls: [asked, ...others], toolCallCount: 1 + others.length },
+    ] });
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    await askBelow("zed");
+    clock += 30 * second;
+    hosts.zed!.settle({ state: "done", reply: "Sand." });
+    return startedAt;
+  }
+  /** Pom ends its turn. It then waits for the report of Zed, so its work bar is finished. */
+  async function finish() {
+    hosts.pom!.settle({ state: "done", reply: "Loam." });
+    await vi.waitFor(async () => expect((await rowOf("pom")).at(-1)!.kind).toBe("wait"));
+  }
+
+  it("labels a finished bar with its longest tool step, and not with a longer ask_agent step", async () => {
+    const startedAt = clock;
+    await labelled([tool("read", "Reading the plan", startedAt, startedAt + second),
+      tool("bash", "Running the checks", startedAt + second, startedAt + 4 * second)]);
+    await finish();
+
+    expect((await rowOf("pom"))[0]).toMatchObject({ kind: "work", label: "Running the checks" });
+  });
+
+  it("labels a bar with an ask_agent step when it is the only step", async () => {
+    await labelled([]);
+    await finish();
+
+    expect((await rowOf("pom"))[0]).toMatchObject({ kind: "work", label: "Asking Zed" });
+  });
+
+  const insertWait = (runId: string, startedAt: number, endedAt: number, runIds: string[]) => {
+    const db = new Database(path.join(home, "agent-runs.sqlite"));
+    db.prepare("INSERT INTO waits (run_id, started_at, ended_at, run_ids) VALUES (?,?,?,?)").run(runId, startedAt, endedAt, JSON.stringify(runIds));
+    db.close();
+  };
+
+  it("does not put the label of a call on the work that starts where the call ends", async () => {
+    const startedAt = await labelled([]);
+    insertWait(hosts.pom!.messages[0]!.requestId, startedAt, startedAt + 20 * second, []);
+    await finish();
+
+    expect((await rowOf("pom")).slice(0, 2).map((bar) => [bar.kind, bar.label])).toEqual([["wait", undefined], ["work", undefined]]);
+  });
+
+  it("clips a wait to the time of its run", async () => {
+    const startedAt = clock;
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    clock += 10 * second;
+    await askBelow("zed");
+    clock += 10 * second;
+    hosts.zed!.settle({ state: "done", reply: "Sand." });
+    await vi.waitFor(async () => expect((await rowOf("zed"))[0]!.endedAt).toBeDefined());
+    clock += 10 * second;
+    insertWait(hosts.zed!.messages[0]!.requestId, startedAt + 5 * second, startedAt + 25 * second, []);
+
+    expect(await rowOf("zed")).toEqual([{ kind: "wait", startedAt: startedAt + 10 * second, endedAt: startedAt + 20 * second }]);
+  });
+
+  it("drops a wait that starts after now, from a clock that differs", async () => {
+    const startedAt = clock;
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    clock += 10 * second;
+    await askBelow("zed");
+    clock += 10 * second;
+    insertWait(hosts.zed!.messages[0]!.requestId, startedAt + 25 * second, startedAt + 30 * second, []);
+
+    expect((await rowOf("zed")).map((bar) => bar.kind)).toEqual(["work"]);
+  });
+
+  const pendingCall = async () => ({ items: [], live: {
+    id: "1", role: "assistant" as const, text: "", timestamp: clock, reasoning: [], toolCalls: [], toolCallCount: 0, activity: "Asking Zed about pears",
+  } });
+
+  it("says the label of a pending call, as the run detail does", async () => {
+    hosts.pom!.agentRunTrace = pendingCall;
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    clock += second;
+
+    expect((await rowOf("pom"))[0]!.label).toBe("Asking Zed about pears…");
+  });
+
+  it("hides the label of a pending call from a viewer who cannot use each agent", async () => {
+    access.multiUser = true;
+    access.removed.add("zed");
+    hosts.pom!.agentRunTrace = pendingCall;
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    clock += second;
+
+    expect((await rowOf("pom"))[0]!.label).toBe("Thinking…");
+  });
+
+  it("does not say the label of a pending call of the first agent, which its run detail does not show", async () => {
+    const startedAt = clock;
+    const pilot: AgentRunTargetHost = hosts.pilot!;
+    pilot.chatTurns = async () => [{ requestId: "turn:turn-1", startedAt, state: "live", items: [], live: (await pendingCall()).live }];
+    const { runId } = await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    const { conversation } = (await service.detailVisible("local", runId))!;
+    clock += second;
+
+    const { bars } = await service.timeline("local", (await service.conversationView("local", conversation.id))!);
+
+    expect(bars.first!.at(-1)!.label).toBe("Thinking…");
+  });
+
+  it("does not end a stopped room agent at a stop that is older than its last wait", async () => {
+    // Ada stops Pom at 5 s. Zed finishes at 9 s. Ada then stops the first agent, and no run has that time.
+    const run = (id: string, status: "stopped" | "done", endedAt: number) => ({
+      id, askedAgentId: id, requestId: id, parentRunId: null, messageId: "m1", status, startedAt: 2_000, endedAt,
+      ...(status === "stopped" && { stoppedByLabel: "Ada" }),
+    }) as AgentRunRecord;
+
+    const { bars } = await service.roomTimeline({
+      view: { conversation: { id: "c1", startedAt: 1_000 }, runs: [run("pom", "stopped", 5_000), run("zed", "done", 9_000)] } as never,
+      endedAt: 12_000,
+      first: { items: [{ id: "m1", role: "assistant", text: "", timestamp: 2_000, reasoning: [], toolCalls: [], toolCallCount: 0 }],
+        live: null, complete: true, status: "stopped", stoppedByLabel: "Ada" },
+      stepsOf: async () => undefined,
+    });
+
+    expect(bars.first).toEqual([{ kind: "unknown", startedAt: 1_000, endedAt: 12_000 }]);
+  });
+
+  it("keeps the wait of the first agent for a run that got its OK after the turn ended", async () => {
+    const startedAt = clock;
+    const call = { id: "call-1", name: "ask_agent", arguments: { action: "start", mode: "async" }, startedAt, endedAt: startedAt, status: "done" as const, isError: false };
+    const pilot: AgentRunTargetHost = hosts.pilot!;
+    pilot.chatTurns = async () => [{ requestId: "turn:turn-1", startedAt, endedAt: startedAt + 5 * second, state: "done",
+      items: [{ id: "1", role: "assistant", text: "", timestamp: startedAt, reasoning: [], toolCalls: [call], toolCallCount: 1 }] }];
+    hosts.zed!.answer = "Sand.";
+    await ask({ action: "start", agent: "zed", message: "Soil?" }, { toolCallId: "call-0" });
+    const { runId } = await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    const { conversation } = (await service.detailVisible("local", runId))!;
+    const db = new Database(path.join(home, "agent-runs.sqlite"));
+    db.prepare("UPDATE runs SET asking = 1 WHERE id = ?").run(runId);
+    db.close();
+    clock += 20 * second;
+    const first = async () => (await service.timeline("local", (await service.conversationView("local", conversation.id))!)).bars.first;
+    expect((await first()).at(-1)).toEqual({ kind: "wait", startedAt: startedAt + 5 * second, chatFree: true });
+
+    service.approveRequest(runId);
+    clock += second;
+
+    expect((await first()).slice(1)).toMatchObject([
+      { kind: "wait", startedAt: startedAt + 5 * second, endedAt: startedAt + 20 * second, beforeStart: true },
+      { kind: "wait", startedAt: startedAt + 20 * second, runs: [{ runId, name: "Pom" }] },
+    ]);
+  });
+
+  it("ends the handoff wait when the gateway stops just after it delivers the report", async () => {
+    await handOff();
+    const markDelivered = AgentRunStore.prototype.markDelivered;
+    const spy = vi.spyOn(AgentRunStore.prototype, "markDelivered").mockImplementation(function (this: AgentRunStore, ...args) {
+      markDelivered.apply(this, args);
+      throw new Error("The gateway stopped.");
+    });
+    hosts.pom!.deliverAgentReport = async () => ({ state: "admitted" }) as never;
+    hosts.zed!.settle({ state: "done", reply: "Sand." });
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled(), { timeout: 3_000 });
+    spy.mockRestore();
+
+    expect(service.waitsFor(hosts.pom!.messages[0]!.requestId)).toMatchObject([{ endedAt: clock }]);
+  });
+
 });

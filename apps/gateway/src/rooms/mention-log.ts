@@ -179,10 +179,10 @@ export class MentionLog {
 
   message(roomId: string, threadId: string | undefined, id: string) {
     const { log, key } = tablesOf(threadId);
-    const row = this.db().prepare(`SELECT id, seq, authorKind, agentId, authorId, authorName, surface, text, anchor, starter
+    const row = this.db().prepare(`SELECT id, seq, authorKind, agentId, authorId, authorName, surface, text, anchor, starter, timestamp
       FROM ${log} WHERE ${key} = ? AND id = ?`).get(threadId ?? roomId, id);
     return row ? compact<{ id: string; seq: number; authorKind: string; agentId?: string; authorId: string; authorName: string;
-      surface?: string; text: string; anchor?: string; starter?: string }>(row) : undefined;
+      surface?: string; text: string; anchor?: string; starter?: string; timestamp: number }>(row) : undefined;
   }
 
   /** The member who started the run that the mention in this message started. */

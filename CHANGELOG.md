@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The conversation page has an Outline / Timeline switch. The Timeline shows one lane per run, with work, waiting and reports on one time scale.
 - In Natural conversations, the agent of a scheduled job or a webhook can ask other agents. The run stays "running" until the final answer, then sends one notification and writes one digest, and the job time limit covers the wait. A team job can ask public agents and agents of its team. The job run page has a **Stop** button. The Agent Conversations page and the run detail show the schedule or webhook that started a conversation, and the run pages link to it.
 - Each agent conversation has its own page: a nested outline of its runs, the detail of each run, the card for a request that needs your OK, and **Stop conversation**. "Open conversation" in the chat and each entry of Agent Conversations lead there, and so does the run page of a job or webhook. **Stop conversation** also ends the job or webhook run that started it.
 - Agents in a room can mention each other. A mentioned agent answers in the room, and the asking agent goes on with the answer. The room lists these runs. The Agent Conversations page and the page of each conversation show them to each person who can open the room. There, the member who started the conversation and the room owner can stop it.
@@ -31,6 +32,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- "Done in" of a new conversation now counts from your message. A run that needed your OK or a file copy now starts when that step ends.
 - A schedule from Monday through Friday now reads "Weekdays at 10:15".
 - A room agent that answers exactly `NO_REPLY` posts no message.
 - The app reacts in the frame of the click. Chats, rooms, dashboards, artifacts and settings pages that you already opened show their last content at once and refresh behind it. Before, each of them waited for the gateway, which was slow on a linked gateway.

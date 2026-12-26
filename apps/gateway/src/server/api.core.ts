@@ -1802,14 +1802,17 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     ? service.links?.offlineSince(run.askedPeer) : undefined;
   // A request that the user did not allow is not a run.
   const isRun = (runId: string) => !service.runById(runId)?.asking;
-  const waits = service.waitsFor(run.id).map(({ startedAt, endedAt, runIds }) =>
+  // A handoff wait is for the timeline and the link. `owedTo` gives its runs for the status.
+  const waits = service.waitsFor(run.id).filter((wait) => !wait.handed_off).map(({ startedAt, endedAt, runIds }) =>
     ({ startedAt, ...(endedAt === undefined ? {} : { endedAt }), runIds: runIds.filter(isRun) }));
   const openRunIds = run.status === "working" || run.status === "waiting"
     ? new Set([...waits.filter((wait) => wait.endedAt === undefined).flatMap((wait) => wait.runIds), ...service.owedTo(run.id)])
     : new Set<string>();
   const waitingFor = [...openRunIds].filter(isRun).flatMap((runId) => {
     const target = service.runById(runId);
-    return target ? [{ runId, agentId: askedAgentWireId(target), name: askedAgentName(target) }] : [];
+    // A handoff wait keeps the runs that already ended.
+    return target && (target.status === "working" || target.status === "waiting")
+      ? [{ runId, agentId: askedAgentWireId(target), name: askedAgentName(target) }] : [];
   });
   return {
     id: run.id,
@@ -1923,13 +1926,18 @@ async function roomRunSteps({ durableWeb, rooms }: RoomRunViewer, roomId: string
   const traceOf = (ref: NonNullable<RoomMessage["ref"]>) =>
     durableWeb.roomDetail(roomId, agentId, ref, threadId).catch(() => undefined);
   const items: AgentRunDetail["steps"]["items"] = [];
+  /** False: a turn or a message of the run has no steps here. */
+  let complete = true;
   // A turn without a message has no feed row. It comes after the message that was last when it ended.
   const silent = rooms.mentionLog.silentTurns(roomId, threadId, agentId, anchor);
   const addSilentBefore = async (seq: number) => {
     while (silent.length && silent[0]!.afterSeq < seq) {
       const turn = silent.shift()!;
       const trace = turn.ref && await traceOf(turn.ref);
-      if (!trace) continue;
+      if (!trace) {
+        complete = false;
+        continue;
+      }
       items.push({
         role: "assistant", text: "", timestamp: turn.timestamp,
         ...trace, id: turn.producerId, parts: trace.parts?.filter((part) => part.type !== "text" || !isNoReply(part.text)), toolCallCount: trace.toolCalls.length,
@@ -1939,16 +1947,21 @@ async function roomRunSteps({ durableWeb, rooms }: RoomRunViewer, roomId: string
   for (const message of messages) {
     await addSilentBefore(message.seq);
     const found = rooms.get(roomId, message.id, threadId);
-    if (!found?.source) continue;
+    if (!found?.source) {
+      complete = false;
+      continue;
+    }
     const trace = await traceOf(found.source.ref);
     // The trace has an ID of its own. The step keeps the message ID, which the asked runs name.
     if (trace) items.push({ ...found.detail, ...trace, id: message.id, role: "assistant", toolCallCount: trace.toolCalls.length });
+    else complete = false;
   }
   await addSilentBefore(Infinity);
   const current = rooms.currentRun(roomId, agentId, threadId);
   const live = current?.messageId === anchor
     ? await durableWeb.roomRun(roomId, agentId, threadId, current!.runId).catch(() => undefined) : undefined;
-  return { messages, items: [...items, ...(live?.items ?? [])], live: live?.live ?? null };
+  if (current?.messageId === anchor && !live) complete = false;
+  return { messages, complete, items: [...items, ...(live?.items ?? [])], live: live?.live ?? null };
 }
 
 /** Returns nothing when the viewer lost the room while the steps loaded. */
@@ -1957,7 +1970,8 @@ async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, convers
   const service = durableWeb.agentRuns;
   const roomId = conversation.roomId!;
   const threadId = conversation.threadId;
-  const { messages, ...steps } = await roomRunSteps(viewer, roomId, threadId, run.askedAgentId, run.messageId!);
+  const { messages, items, live } = await roomRunSteps(viewer, roomId, threadId, run.askedAgentId, run.messageId!);
+  const steps = { items, live };
   const runPath = service.pathOf(run);
   const children = await service.childrenOf(userId, run);
   // A finished run has no steps either while its gateway is away.
@@ -2204,7 +2218,7 @@ async function roomConversationPage(c: Context) {
   const roomId = found.conversation.roomId!;
   const { threadId, originAgentId: agentId, requestId: anchor } = found.conversation;
   if (anchor === undefined) return;
-  const { messages, items, live } = await roomRunSteps(roomViewer, roomId, threadId, agentId, anchor);
+  const { messages, items, live, complete } = await roomRunSteps(roomViewer, roomId, threadId, agentId, anchor);
   // Read after the steps, so that a run that started meanwhile is not missing.
   const entry = view();
   const state = mentions.firstRun(roomId, threadId, agentId, anchor);
@@ -2256,7 +2270,16 @@ async function roomConversationPage(c: Context) {
     canStop: false,
   };
   const stop = async () => mentions.stop(roomId, threadId, agentId, anchor, await agentRunUserName(userId) ?? "the user");
-  return { roomViewer, detail, firstDetail, stop };
+  /** Undefined: the viewer lost the room while the steps loaded. */
+  const timeline = async () => {
+    const value = await service.roomTimeline({
+      view: entry, endedAt,
+      first: { items, live, complete, status: state.status, stoppedByLabel: state.stoppedByLabel },
+      stepsOf: async (run) => roomRunSteps(roomViewer, roomId, threadId, run.askedAgentId, run.messageId!),
+    });
+    return rooms.mayAccess(roomId, userId) ? value : undefined;
+  };
+  return { roomViewer, detail, firstDetail, stop, timeline, viewerStarted: conversation.actingUser === userId };
 }
 
 /** The page of the conversation of the URL. Each reason for "not available" gives the same answer. */
@@ -2306,8 +2329,26 @@ async function agentConversationPage(c: Context) {
 
 // GET /api/agent-conversations/:id - one conversation for its own page
 api.get("/agent-conversations/:id", async (c) => {
-  const page = await roomConversationPage(c) ?? await agentConversationPage(c);
-  return page ? c.json(page.detail) : c.json({ error: "Not found" }, 404);
+  const room = await roomConversationPage(c);
+  if (room) {
+    if (c.req.query("view") !== "timeline") return c.json(room.detail);
+    const timeline = await room.timeline();
+    if (!timeline) return c.json({ error: "Not found" }, 404);
+    const { detail, viewerStarted } = room;
+    // Only the timeline names the lane of the viewer "You".
+    const origin = viewerStarted ? { ...detail.origin, user: { ...detail.origin.user!, viewer: true as const } } : detail.origin;
+    // A stopped first agent waited past its last message: its lane ends with its last bar. Without a known stop it has no end.
+    const last = timeline.bars.first?.at(-1);
+    const end = last?.kind === "unknown" ? undefined : last?.endedAt;
+    const first = detail.first.status !== "stopped" ? detail.first
+      : last?.kind === "unknown" ? { ...detail.first, endedAt: undefined }
+      : end !== undefined && end > (detail.first.endedAt ?? end) ? { ...detail.first, endedAt: end } : detail.first;
+    return c.json({ ...detail, origin, first, timeline });
+  }
+  const page = await agentConversationPage(c);
+  if (!page) return c.json({ error: "Not found" }, 404);
+  if (c.req.query("view") !== "timeline") return c.json(page.detail);
+  return c.json({ ...page.detail, timeline: await page.service.timeline(page.owner, page.view) });
 });
 
 // GET /api/agent-conversations/:id/first - the part of the first agent, as a run detail

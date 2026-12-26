@@ -78,8 +78,8 @@ export async function fetchAgentConversationPage<View extends keyof AgentConvers
 const conversationUrl = (id: string) => `${API_BASE}/agent-conversations/${encodeURIComponent(id)}`;
 
 /** `null` when the conversation does not exist or the user cannot see it. */
-export async function fetchAgentConversation(id: string, signal?: AbortSignal): Promise<AgentConversationDetail | null> {
-  const response = await fetch(conversationUrl(id), { signal });
+export async function fetchAgentConversation(id: string, signal?: AbortSignal, timeline?: boolean): Promise<AgentConversationDetail | null> {
+  const response = await fetch(`${conversationUrl(id)}${timeline ? "?view=timeline" : ""}`, { signal });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Unable to load the conversation");
   return await response.json() as AgentConversationDetail;

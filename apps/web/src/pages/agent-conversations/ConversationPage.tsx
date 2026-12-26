@@ -18,12 +18,15 @@ import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Icon } from "../../components/ui/Icon";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { detailLevel } from "../../lib/detail-level";
 import { describeSchedule } from "../../lib/schedule-format";
 import { createConversationApprovals } from "./conversation-approvals";
 import { roomOriginText } from "./conversation-facts";
 import { conversationSummary, conversationWorking, defaultRunId, firstName, outlineRows } from "./conversation-outline";
 import { createConversationState } from "./conversation-state";
+import { storeConversationView, storedConversationView, type ConversationView } from "./conversation-view";
+import { ConversationTimeline } from "./ConversationTimeline";
 import "../../components/chat/AgentConversations.css";
 import "../AgentConversations.css";
 import "../../components/chat/run-sheet.css";
@@ -53,14 +56,21 @@ function Breadcrumb(props: { title?: string }) {
 }
 
 function Conversation(props: { id: string }) {
-  const state = createConversationState(props.id);
+  // The phone presentation goes by the width that the column has now.
+  const [narrow, setNarrow] = createSignal(false);
+  const [view, setView] = createSignal(storedConversationView());
+  const state = createConversationState(props.id, () => view() === "timeline" && !narrow());
+  const choose = (next: ConversationView) => {
+    setView(next);
+    storeConversationView(next);
+  };
   let root!: HTMLDivElement;
   // The detail is a sheet when a side panel would leave a narrow column. It counts the page, which a panel
   // does not change, so that opening one never changes the choice.
   const [phone, setPhone] = createSignal(false);
-  // The phone presentation goes by the width that the column has now.
-  const [narrow, setNarrow] = createSignal(false);
   onMount(() => {
+    // No side panel is open yet, so the page is as wide as its column.
+    setNarrow(root.clientWidth > 0 && root.clientWidth <= PHONE_WIDTH);
     const measure = () => setPhone(root.clientWidth > 0 && root.clientWidth - PANEL_WIDTH <= PHONE_WIDTH);
     const observer = new ResizeObserver(measure);
     observer.observe(root);
@@ -88,14 +98,15 @@ function Conversation(props: { id: string }) {
           </Show>
         </div></div>
       }>
-        <Loaded state={state} data={state.data()!} phone={phone()} onNarrow={setNarrow} />
+        <Loaded state={state} data={state.data()!} phone={phone()} onNarrow={setNarrow}
+          view={narrow() ? "outline" : view()} narrow={narrow()} onView={choose} />
       </Show>
     </Show>
   </div>;
 }
 
 function Loaded(props: { state: ReturnType<typeof createConversationState>; data: AgentConversationDetail; phone: boolean;
-  onNarrow: (narrow: boolean) => void }) {
+  onNarrow: (narrow: boolean) => void; narrow: boolean; view: ConversationView; onView: (view: ConversationView) => void }) {
   const data = () => props.data;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams<{ run?: string }>();
@@ -128,6 +139,12 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     }
     return below;
   });
+
+  /** Now on the clock of the gateway. It never goes back. */
+  const gatewayNow = createMemo((previous: number) => {
+    const timeline = data().timeline;
+    return timeline ? Math.max(previous, timeline.now + Math.max(0, now() - props.state.readAt())) : previous;
+  }, 0);
 
   const openId = () => typeof params.run === "string" && params.run ? params.run : undefined;
   // Decided once for this page load.
@@ -344,12 +361,22 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
             </Button>
           </Show>
         </header>
+        <div class="conversation-bar">
         <p class="conversation-summary">
           <For each={conversationSummary(data(), now())}>{(fact, index) => <>
             <Show when={index()}><span aria-hidden="true"> · </span></Show>
             <span classList={{ "conversation-summary-working": fact.working }}>{fact.text}</span>
           </>}</For>
         </p>
+        <Show when={!props.narrow}>
+          <SegmentedControl label="Conversation view" value={props.view} onChange={props.onView}
+            options={[{ value: "outline", label: "Outline" }, { value: "timeline", label: "Timeline" }]} />
+        </Show>
+        </div>
+        <Show when={props.view === "outline"} fallback={
+          <ConversationTimeline conversation={data()} rows={rows()} childIds={childIds()} now={gatewayNow()} selected={selected()}
+            onSelect={select} failed={props.state.failed()} onRetry={() => void props.state.refresh()} />
+        }>
         <div class="conversation-request">
           <Show when={source()} fallback={<RoomPersonAvatar name={userName() ?? "You"} image={data().origin.user?.image} size={32} />}>
             {(value) => <SourceAvatar source={value()} />}
@@ -363,6 +390,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
         <ul class="conversation-outline" role="list" aria-label="Runs">
           <Node id="first" depth={0} />
         </ul>
+        </Show>
       </div>
     </div>
     <Show when={openId()}>

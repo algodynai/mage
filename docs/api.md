@@ -878,12 +878,25 @@ this computer has its local `id` and `avatar`, and no `gateway`. In
 | Request | Result |
 | --- | --- |
 | `GET /api/agent-conversations/:id` | `AgentConversationDetail`: one conversation, with the row of the first agent (`first`) and its visible `runs`. Each row can have a `replyPreview` (plain text, at most 300 characters). |
+| `GET /api/agent-conversations/:id?view=timeline` | The same body plus `timeline` (`AgentConversationTimeline`). Without the parameter, the gateway reads no steps of runs. |
 | `GET /api/agent-conversations/:id/first` | `AgentRunDetail` of the first agent. The steps and the reply come from the chat, or the job or webhook run, where the conversation started. |
 | `POST /api/agent-conversations/:id/stop` | `StopAgentConversationResponse`. It stops all runs and the turn of the first agent. For a conversation of a job or webhook it also ends that background run. No report wakes an agent. 409 for a conversation that started on a linked gateway. |
 | `GET /api/agent-conversations/:id/runs/:runId` | `AgentRunDetail` of one visible run, without the names of hidden agents. The page uses it for a run of a linked gateway. |
 | `POST /api/agent-conversations/:id/runs/:runId/stop` | Stops that run and the runs below it. |
 
 The three routes for one conversation give the same 404 body when Natural conversations is off, the ID is unknown, the conversation belongs to another user, or the viewer can see no run of it. A room conversation follows the access to its room in place of the user: without it, each route returns that 404. Its `origin.room` and `user` name the room and the member who started it, and `canStop` is true for that member and the room owner. `first` and its steps come from the room log. `POST .../stop` and `POST .../runs/:runId/stop` return 403 to other members, and stop as in the room. `endedAt` of the page is absent while the page is live. `GET /api/agents/:id/agent-runs?conversation=…` also returns `conversations`: `{ id, startedAt, endedAt?, agents, working, runs }[]`, where `agents` and `runs` count the first agent.
+
+`timeline` has these fields:
+
+- `now`: the clock of the gateway.
+- `bars`: the bars of each visible row, by row ID (`first` too), oldest first and without overlap. The last bar of a live row has no `endedAt`.
+- `asides`: the times of other messages of the user in the chat that started their own turn. The text does not go out.
+
+A bar is `work` (with an optional `label` from the tool step with the longest time, or the live line), `wait` or `unknown` (not recorded). A `wait` names the visible `runs` that it waits for. It has `beforeStart` for the wait for the start of a run. It has `chatFree` for a wait of the first agent between its turns in a chat. A wait for hidden runs has no names.
+
+A conversation starts at the time of its request message. A run that needed an OK or a file copy starts when it becomes a run.
+
+A room conversation also takes `?view=timeline`, with the access rule of the room. It has no `asides`. The waits of the first agent run from each of its messages to the end of the runs that the message asked for. Labels come from the steps of the run detail. A row without the necessary data is `unknown`. `origin.user.viewer` is true when the signed-in user started the room conversation.
 
 ### Requests to ask a local agent
 

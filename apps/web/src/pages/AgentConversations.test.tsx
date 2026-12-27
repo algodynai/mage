@@ -140,6 +140,21 @@ describe("Conversations view", () => {
   });
 });
 
+const offlineGateway = () => ({ ...rooms(), runs: rooms().runs.map((item) => item.id === "pom1"
+  ? { ...item, agentId: "pom@Mac-Studio", gateway: "Mac-Studio", offlineSince: NOW - minute } : item) });
+describe("A linked gateway that is offline", () => {
+  it("shows its live run as offline in the tree", async () => {
+    listResponse = () => ({ running: [offlineGateway()], items: [] });
+    mount();
+    await loaded();
+    const tree = within(entry("Get Rooms ready to launch")).getAllByRole("listitem");
+    const pom = tree.find((item) => /^Pom/.test(text(item)))!;
+    expect(text(pom)).toMatch(/^PomMac-Studio is offline/);
+    getByRole(tree[1]!, "img", { name: "Offline" });
+    expect(tree.filter((item) => text(item).includes("is offline"))).toHaveLength(1);
+  });
+});
+
 const table = () => getByRole(container, "table");
 const rows = () => within(table()).getAllByRole("row").slice(1);
 const search = () => getByRole(container, "searchbox", { name: "Find a run" }) as HTMLInputElement;
@@ -163,6 +178,16 @@ describe("URL and views", () => {
       "PomLodeFix ALG-8982:0011:58 AMGet Rooms ready to launch",
       "IrisGordonOld taskDone in 0:01Dec 9Get Rooms ready to launch",
     ]);
+  });
+
+  it("shows a run of an offline gateway as offline in the table", async () => {
+    runsResponse = () => ({ items: offlineGateway().runs });
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => table());
+    const pom = rows().find((item) => text(item).includes("Clear the blockers"))!;
+    expect(text(pom)).toContain("Mac-Studio is offline");
+    getByRole(pom, "img", { name: "Offline" });
+    expect(rows().filter((item) => text(item).includes("Mac-Studio is offline"))).toHaveLength(1);
   });
 
   it("keeps the view, the agent and the search in the URL, and Back restores them", async () => {

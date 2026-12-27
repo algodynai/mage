@@ -89,7 +89,7 @@ import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableSto
 import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { askedAgentName, askedAgentWireId, callerAgentName, callerAgentWireId,
-  type AgentRunRecord, type AgentRunsService, type AgentConversationRecord,
+  type AgentRunRecord, type AgentRunsService, type KeptSteps, type AgentConversationRecord,
   parsePagePosition, sourceOf, type AgentRef, type ConversationEntry, type ConversationPageQuery } from "../durable/agent-runs.js";
 import { askAgentsBlock } from "../durable/prompt.js";
 import { configuredHopLimit, hopLimitOf } from "../durable/hop-limit.js";
@@ -1800,6 +1800,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
   const role = run.askedPeer ? run.askedRole : asked?.role;
   const offlineSince = run.askedPeer && (run.status === "working" || run.status === "waiting")
     ? service.links?.offlineSince(run.askedPeer) : undefined;
+  const offline = service.offlineDuring(run);
   // A request that the user did not allow is not a run.
   const isRun = (runId: string) => !service.runById(runId)?.asking;
   // A handoff wait is for the timeline and the link. `owedTo` gives its runs for the status.
@@ -1824,6 +1825,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     ...(role ? { role } : {}),
     ...(run.askedPeer ? { gateway: run.askedGateway } : {}),
     ...(offlineSince === undefined ? {} : { offlineSince }),
+    ...(offline.length ? { offline } : {}),
     ...(avatar ? { avatar } : {}),
     callerAgentId: callerAgentWireId(run),
     callerName: callerAgentName(run),
@@ -2308,6 +2310,7 @@ async function agentConversationPage(c: Context) {
     startedAt: conversation.startedAt,
     ...(view.first.endedAt === undefined ? {} : { endedAt: view.first.endedAt }),
     hop: 0,
+    ...(conversation.originGateway ? { gateway: conversation.originGateway } : {}),
     ...replyPreview(view.first.reply),
   };
   const detail: AgentConversationDetail = {
@@ -2440,6 +2443,12 @@ function runDetailFiles({ files, replyFiles }: ReturnType<AgentRunsService["file
   return { ...(files.length && { files: shown(files) }), ...(replyFiles.length && { replyFiles: shown(replyFiles) }) };
 }
 
+/** A run without files of its own shows the files that its gateway named. */
+function linkedRunFiles(own: ReturnType<typeof runDetailFiles>, kept: KeptSteps | undefined) {
+  if (own.files || own.replyFiles || !kept) return own;
+  return { ...(kept.files && { files: kept.files }), ...(kept.replyFiles && { replyFiles: kept.replyFiles }) };
+}
+
 /** The run of the URL, when the viewer can see it and the agent of the URL asks or is asked. */
 async function agentRunRequest(c: Context) {
   const request = await agentRunsRequest(c);
@@ -2470,10 +2479,12 @@ api.get("/agents/:id/askable-agents", async (c) => {
   return c.json({ agents, instructions, hopLimit });
 });
 
+const LINKED_STEPS_WAIT_MS = 2_000;
+
 /** `visibleOnly` names no hidden agent above or below the run. */
 async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
   durableWeb: DurableWeb; owner: string; run: AgentRunRecord; conversation: AgentConversationRecord;
-}, visibleOnly: boolean): Promise<AgentRunDetail> {
+}, visibleOnly: boolean, fullView: boolean): Promise<AgentRunDetail> {
   // A run of a linked gateway must never read the session of a local agent with the same ID.
   const asked = run.askedPeer ? undefined : getAgent(run.askedAgentId);
   let host: DurableHost | undefined;
@@ -2484,10 +2495,17 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
       // The run stays readable without its steps.
     }
   }
-  const steps: Pick<RoomRunTrace, "items" | "live"> = host
-    ? await host.agentRunTrace(run.sessionKey, run.firstEntry, durableWeb.agentRuns.lastEntryOf(run), run.requestId)
-    : { items: [], live: null };
   const service = durableWeb.agentRuns;
+  if (run.askedPeer) {
+    // A linked gateway that answers late leaves the kept steps.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([service.links?.readSteps(run.id), new Promise((resolve) => { timer = setTimeout(resolve, LINKED_STEPS_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
+  const kept = run.askedPeer ? service.keptSteps(run.id) : undefined;
+  const steps: Pick<RoomRunTrace, "items" | "live"> = host
+    ? await host.agentRunTrace(run.sessionKey, run.firstEntry, service.lastEntryOf(run), run.requestId)
+    : kept?.steps ?? { items: [], live: null };
   const userName = await agentRunUserName(owner);
   // The conversation page asks for the visible tree: it names no hidden agent above or below the run.
   const tree = visibleOnly ? await service.visibleTree(owner, conversation.id) : undefined;
@@ -2506,8 +2524,11 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
   const body: AgentRunDetail = {
     ...item(shown ?? run),
     ...(run.reply === undefined ? {} : { reply: run.reply }),
-    steps: tree ? tree.steps(steps, run.id) : steps,
-    ...runDetailFiles(service.filesOf(run)),
+    // The linked gateway already removed the calls that the account must not see.
+    steps: tree && !run.askedPeer ? tree.steps(steps, run.id) : steps,
+    ...(run.askedPeer && !kept && { stepsMissing: true as const }),
+    ...((run.askedPeer ? kept?.fullView === false : !fullView) && { fullView: false as const }),
+    ...linkedRunFiles(runDetailFiles(service.filesOf(run)), kept),
     // A lower limit can leave a run with a higher hop. The detail never says "Hop 4 of 2".
     hopLimit: Math.max(hopLimitOf(conversation), run.hop),
     ...(userName ? { user: { name: userName } } : {}),
@@ -2533,7 +2554,7 @@ api.get("/agents/:id/agent-runs/:runId", async (c) => {
     return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
   }
   // The conversation page asks for the visible tree.
-  return c.json(await agentRunDetailBody(request, c.req.query("tree") === "visible"));
+  return c.json(await agentRunDetailBody(request, c.req.query("tree") === "visible", await isSuperadminRequest(c)));
 });
 
 /**
@@ -2563,7 +2584,7 @@ api.get("/agent-conversations/:id/runs/:runId", async (c) => {
     return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
   }
   const request = await agentConversationRunRequest(c);
-  return request ? c.json(await agentRunDetailBody(request, true)) : c.json({ error: "Not found" }, 404);
+  return request ? c.json(await agentRunDetailBody(request, true, await isSuperadminRequest(c))) : c.json({ error: "Not found" }, 404);
 });
 
 api.post("/agent-conversations/:id/runs/:runId/stop", async (c) => {

@@ -11,7 +11,7 @@ import { LinkedFiles } from "../rooms/linked-room-files.js";
 import { agentGatewayName, fitRoomText, fitsRoomFrame, type RoomPeer, type RoomPeerHub } from "../rooms/peer-hub.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { askedAgentName, callerAgentName, type AgentRunPeer, type AgentRunRecord, type AgentRunsService, type LinkedAgent,
-  type LinkedAgentLinks, type RemoteRun, type RemoteStart, type WireFile } from "./agent-runs.js";
+  type KeptSteps, type LinkedAgentLinks, type RemoteRun, type RemoteStart, type WireFile } from "./agent-runs.js";
 import { deliverRunFiles, discardRunFiles, fileBytes, incomingDir, keepRunFile, parseRunFiles, readRunFile, removeRunFiles, validIncoming, writeIncoming, type RunFile } from "./run-files.js";
 import { MAX_APPROVAL_COMMAND_CHARS } from "../relay/device-approvals.js";
 import { LinkedAskGate, type AskDenial, type LinkedAskGateOptions } from "./linked-ask-gate.js";
@@ -24,6 +24,9 @@ const SLEEP_GAP_MS = 5_000;
 /** A copy has no time limit of its own: the progress limits and the loss of the link end it. */
 const COPY_REQUEST_MS = 24 * 60 * 60_000;
 const COPY_ATTEMPTS = 3;
+/** The size limit of one answer with the steps of a run. */
+/** One room frame, less the room for its envelope. */
+const STEPS_BYTES = 9 * 1024 * 1024 - 4 * 1024;
 /** Time for the links to connect again after a sleep. */
 const WAKE_GRACE_MS = 30_000;
 
@@ -49,6 +52,16 @@ const remoteRun = z.object({
 });
 const listedAgent = z.object({ id: agentId, name, role: z.string().optional(), avatar: z.string().optional() });
 const listResult = z.array(z.unknown());
+const runFile = z.object({ fileId: z.string().uuid().optional(), name: z.string().max(1_000), size: z.number(), mimeType: z.string().max(512) });
+// The web reads `parts`, or else `reasoning` and `toolCalls`. A step without them must not replace a kept one.
+const step = z.object({
+  toolCalls: z.array(z.object({ id: z.string(), name: z.string() }).passthrough()),
+  parts: z.array(z.unknown()).optional(), reasoning: z.array(z.string()).optional(),
+}).passthrough().refine((value) => value.parts !== undefined || value.reasoning !== undefined);
+const stepsResult = z.union([z.object({ refused: z.literal(true) }), z.object({
+  steps: z.object({ items: z.array(step), live: step.nullable() }), files: z.array(runFile).optional(), replyFiles: z.array(runFile).optional(),
+  fullView: z.boolean(),
+})]);
 const denial = z.enum(["refused", "timeout", "cancelled", "no_chat", "too_long", "busy", "error", "copy"]);
 const startResult = z.union([z.object({ ok: z.literal(true) }), z.object({ refused: z.literal(true) }), z.object({ error: z.string() }),
   z.object({ pending: z.literal(true), copying: z.literal(true).optional() }), z.object({ denied: denial })]);
@@ -62,7 +75,7 @@ const frames = z.discriminatedUnion("op", [
     op: z.literal("ask_start"), runId: z.string().uuid(), conversationId: z.string().uuid(), agent: agentId, message: z.string(),
     callerId: agentId, callerName: name, resumes: z.string().uuid().optional(), hop: z.number().int(), hopLimit: HopLimitSchema,
     parentRunId: z.string().uuid().optional(), viaRunId: z.string().uuid().optional(), files: z.array(wireFile).optional(),
-    takesFiles: z.literal(true).optional(), background: z.literal(true).optional(),
+    takesFiles: z.literal(true).optional(), background: z.literal(true).optional(), toolCallId: z.string().max(512).optional(),
   }),
   z.object({ op: z.literal("ask_file_get"), ...fileRef }),
   z.object({ op: z.literal("ask_file_begin"), ...fileRef, name: z.string().max(200), size: z.number().int().nonnegative() }),
@@ -72,6 +85,7 @@ const frames = z.discriminatedUnion("op", [
   z.object({ op: z.literal("ask_stop"), runId: id, stoppedBy: name }),
   z.object({ op: z.literal("ask_status"), runId: id, hopLimit: HopLimitSchema.optional() }),
   z.object({ op: z.literal("ask_changed"), runId: id }),
+  z.object({ op: z.literal("ask_steps"), runId: id }),
 ]);
 
 /** A link that this gateway opened has a `name#generation` key. An accepted link has the account ID. */
@@ -112,6 +126,41 @@ function fitStatus(runs: RemoteRun[]): { runs: RemoteRun[] } {
   return { runs: fitted };
 }
 
+/** The Full view shows tool details. In multi-user mode only a superadmin has it. */
+async function hasFullView(userId: string) {
+  const { getMultiUserRuntime, getUser } = await import("@mage/extension-multi-user");
+  const runtime = getMultiUserRuntime();
+  if (!runtime) return true;
+  const role: string | string[] | null | undefined = getUser(runtime.db, userId)?.role;
+  return Array.isArray(role) ? role.includes("superadmin") : role === "superadmin";
+}
+
+type KeptCall = KeptSteps["steps"]["items"][number]["toolCalls"][number];
+
+/** Keeps the answer inside `STEPS_BYTES`: tool results go first, then steps, both oldest first. */
+function fitSteps(answer: KeptSteps): KeptSteps {
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "");
+  const fitted = structuredClone(answer);
+  const { items, live } = fitted.steps;
+  let size = bytes(fitted);
+  for (const item of [...items, ...(live ? [live] : [])]) {
+    // A step lists a call in `toolCalls` and again in `parts`. The answer holds it once for each place.
+    const places = new Map<KeptCall, number>();
+    for (const call of [...item.toolCalls, ...(item.parts?.flatMap((part) => part.type === "tool" ? [part.call] : []) ?? [])]) {
+      places.set(call, (places.get(call) ?? 0) + 1);
+    }
+    for (const [call, count] of places) {
+      if (size <= STEPS_BYTES) return fitted;
+      if (!call.result) continue;
+      size -= bytes(call.result) * count;
+      delete call.result;
+    }
+  }
+  while (size > STEPS_BYTES && items.length) size -= bytes(items.shift());
+  if (size > STEPS_BYTES) fitted.steps.live = null;
+  return fitted;
+}
+
 /**
  * Asks agents across a device link, in both directions. A gateway that accepted the link runs its agents for the linked
  * account at once. The computer that opened the link asks its user first, through `LinkedAskGate`.
@@ -136,6 +185,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   /** The hop limit that the other gateway last got for each run. */
   private readonly sentLimits = new Map<string, number>();
   private readonly files: LinkedFiles;
+  /** The read of the steps of each run, and the one that waits for it. */
+  private readonly stepReads = new Map<string, { done: Promise<void>; next?: Promise<void> }>();
   private readonly expected = new Map<string, Expected>();
   /** The copy of the reply files of each run. */
   private readonly copies = new Map<string, AbortController>();
@@ -151,6 +202,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
       changed: (peer, runId) => this.changed(peer, runId),
       fetch: (peer, runId, file, signal) => this.fetch(peer, runId, file, signal) });
     this.files = LinkedFiles.of(hub);
+    // A gateway that starts without a link does not know when it lost it.
+    for (const run of service.openRemoteRuns()) this.lost(run, this.startedAt);
     // Temporary files of an earlier process are of no use.
     void fs.rm(incomingDir(), { recursive: true, force: true }).catch(() => {});
     // A restart during the copy of a request has the same result as a lost link.
@@ -181,7 +234,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   }
 
   offlineSince(key: string) {
-    return this.connected(key) ? undefined : this.offline.get(key) ?? this.startedAt;
+    return this.connected(key) ? undefined : this.service.openOffline(key) ?? this.offline.get(key) ?? this.startedAt;
   }
 
   gatewayOf(owner: string, wireId: string) {
@@ -250,6 +303,53 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
       this.files.prune();
       this.service.dropReplyFiles(runId);
     }
+  }
+
+  private lost(run: AgentRunRecord, since: number) {
+    if (run.status === "working" || run.status === "waiting") this.service.startOffline(run.askedPeer!, since);
+  }
+
+  /** Only the gateway that opened a link reads steps over it. */
+  readSteps(runId: string): Promise<void> {
+    const current = this.stepReads.get(runId);
+    // A read under way can be from before the last change, so one more follows it.
+    if (current) return current.next ??= current.done.then(() => this.readSteps(runId));
+    const done = this.askSteps(runId)
+      .catch((error: unknown) => console.warn("[agent-runs] Could not read the steps of a linked run", error))
+      .finally(() => this.stepReads.delete(runId));
+    this.stepReads.set(runId, { done });
+    return done;
+  }
+
+  private async askSteps(runId: string) {
+    const run = this.service.runById(runId);
+    if (this.closed || !run?.askedPeer || run.asking || !dialled(run.askedPeer) || !this.connected(run.askedPeer)) return;
+    // A run that the offline limit failed can still work on the other gateway.
+    // Only the asked run has `openRemote`. It also holds for the runs below it.
+    let open = run.status === "working" || run.status === "waiting";
+    for (let above: typeof run | undefined = run; above && !open;
+      above = above.parentRunId ? this.service.runById(above.parentRunId) : undefined) open = !!above.openRemote;
+    const final = !open;
+    const value = await this.hub.request(run.askedPeer, { op: "ask_steps", runId });
+    if (this.closed) return;
+    if (Buffer.byteLength(JSON.stringify(value)) > STEPS_BYTES) throw new Error("The steps are too large.");
+    const answer = stepsResult.parse(value);
+    this.service.keepSteps(runId, "refused" in answer ? undefined : answer as unknown as KeptSteps, final);
+  }
+
+  /** Keeps the steps of the runs that are live, or that ended since their last read. */
+  private keepStepsOf(runIds: string[]) {
+    for (const runId of runIds) {
+      const status = this.service.runById(runId)?.status;
+      if (status === "working" || status === "waiting" || !this.service.stepsFinal(runId)) void this.readSteps(runId);
+    }
+  }
+
+  private async serveSteps(peer: RoomPeer, runId: string) {
+    const refused = { refused: true as const };
+    if (dialled(peer.key) || !this.service.askedOver(runId, peer.key)) return refused;
+    const found = await this.service.stepsForViewer(peer.userId, runId);
+    return found ? fitSteps({ ...found, fullView: await hasFullView(peer.userId) }) : refused;
   }
 
   private dropCopy(run: AgentRunRecord) {
@@ -500,6 +600,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
         const avatar = portable(remote.askedAvatar, dialled(peer));
         return { ...remote, askedAvatar: avatar && relayedAvatar(avatar, remote.askedAgentId, run!.askedGateway!) };
       }));
+      // Not awaited: a slow read must not delay a stop or a status.
+      if (runs) this.keepStepsOf(runs.map((remote) => remote.id));
     });
   }
 
@@ -516,8 +618,13 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   private onConnection(peer: RoomPeer, connected: boolean) {
     if (this.closed) return;
     if (!dialled(peer.key) && peer.agentRuns) this.computers.set(peer.userId, gatewayName(peer));
-    if (connected) this.offline.delete(peer.key);
-    else this.offline.set(peer.key, Date.now());
+    if (connected) {
+      this.offline.delete(peer.key);
+      this.service.endOffline(peer.key, envLimit("MAGE_LINKED_OFFLINE_MIN_MS", 5_000));
+    } else {
+      this.offline.set(peer.key, Date.now());
+      for (const run of this.service.openRemoteRuns()) if (run.askedPeer === peer.key) this.lost(run, Date.now());
+    }
     this.gate.connection(peer.key, connected);
     if (!connected) {
       // Not after the commit of the last file: the run can exist then.
@@ -575,6 +682,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
       if (run?.askedPeer === peer.key) this.syncRuns([run]);
       return;
     }
+    // Outside the queue of the run: a large read must not delay a stop or a status.
+    if (frame.op === "ask_steps") return this.serveSteps(peer, frame.runId);
     if (frame.op === "ask_chat") {
       if (dialled(peer.key)) this.gate.chat(runPeer(peer), frame.conversationId, frame.turnToken);
       return;

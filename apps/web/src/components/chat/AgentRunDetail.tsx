@@ -5,11 +5,12 @@ import { AgentAvatarFill } from "../AgentAvatarFill";
 import { RoomPersonAvatar } from "../rooms/RoomAgentAvatar";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { RemoteAgentMark } from "../RemoteAgentMark";
 import { roomRunParts } from "../rooms/room-run-activity";
 import { agentGatewayName } from "../rooms/MentionPill";
 import "../rooms/MentionPill.css";
-import { agentRunIsLive, agentRunNeedsOk, AgentRunStatus, agentRunRow } from "./agent-run-status";
-import { agentRunMoment } from "./agent-run-time";
+import { agentRunIsLive, agentRunNeedsOk, agentRunOffline, AgentRunStatus, agentRunRow } from "./agent-run-status";
+import { agentRunMoment, agentRunSince } from "./agent-run-time";
 import { AgentFiles } from "./AgentFiles";
 import { SourceAvatar, SourceLink, sourceKindLabel } from "./background-run";
 import { AssistantText } from "./ChatBlocks";
@@ -77,8 +78,9 @@ export function AgentRunDetail(props: {
     const { items, live: round } = detail.steps;
     const turns = (round && agentRunIsLive(detail) ? [...items, round] : items)
       .map((turn) => ({ id: "id" in turn ? turn.id : undefined, parts: roomRunParts([turn]) }));
-    // The chat of the first agent cannot be read: its runs still show as the calls that asked for them.
-    if (detail.id === "first" && !turns.some((turn) => turn.parts.length)) {
+    // Without steps (an unread chat of the first agent, or steps that are not here), the runs below show as the calls that asked for them.
+    // A run in a room keeps the "Asking" steps of rooms.
+    if ((detail.stepsMissing && detail.origin.kind !== "room") || (detail.id === "first" && !turns.some((turn) => turn.parts.length))) {
       // A run that came over a link has no call ID.
       return [{ id: undefined, parts: (detail.children ?? []).map((child) => ({ type: "tool" as const, call: {
         id: child.toolCallId || child.id, name: "ask_agent",
@@ -137,6 +139,13 @@ export function AgentRunDetail(props: {
       setStopping(false);
     }
   }
+  const offlineNote = (detail: Detail) => {
+    const gateway = detail.gateway!;
+    const start = `${gateway} went offline ${agentRunSince(detail.offlineSince!)}. ${detail.name} may still be working there`;
+    return detail.callerAgentId.endsWith(`@${gateway}`)
+      ? `${start}. The rest shows when it’s back.`
+      : `${start}, and the report arrives when it’s back. After 1 hour, ${detail.callerName} goes on without it.`;
+  };
   const userName = () => roomOrigin()?.user.name ?? props.detail?.user?.name;
   /**
    * The request of a room run is the message of the agent, which names the agent that it mentioned.
@@ -166,6 +175,7 @@ export function AgentRunDetail(props: {
       <Show when={props.detail}>{(detail) => <>
         <span class="agent-run-avatar" aria-hidden="true"><AgentAvatarFill agentId={detail().agentId} avatar={detail().avatar} /></span>
         <h2>{detail().name}</h2>
+        <Show when={!agentRunOffline(detail())}><RemoteAgentMark gateway={detail().gateway} /></Show>
         <AgentRunStatus run={detail()} now={now()} named />
       </>}</Show>
       <span class="agent-run-actions">
@@ -215,10 +225,13 @@ export function AgentRunDetail(props: {
           <Show when={props.openHref}>{(href) => <A class="agent-conversations-open agent-run-open" href={href()}>
             <Icon name="bot-message-square" size={14} aria-hidden="true" />Open conversation
           </A>}</Show>
+          <Show when={agentRunOffline(detail()) && !roomOrigin()}>
+            <div class="agent-run-offline"><Icon name="wifi-off" size={16} aria-hidden="true" /><p>{offlineNote(detail())}</p></div>
+          </Show>
           {props.card}
           <TraceView parts={parts()} working={detail().status === "working"} stopped={detail().status === "stopped"}
             failed={detail().status === "failed"} timestamp={detail().startedAt} pendingLabel={detail().steps.live?.activity}
-            disclosures={props.disclosures} mode={props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst
+            disclosures={props.disclosures} mode={detail().fullView === false ? "simple" : props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst
             agentRuns={agentRuns} needsOk={agentRunNeedsOk(detail())} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
             runTimes />
           <Show when={unread()}>
@@ -226,7 +239,10 @@ export function AgentRunDetail(props: {
           </Show>
           <Show when={offlineGateway()}>{(gateway) =>
             <p class="agent-conversations-note">The steps aren’t available while {gateway()} is offline.</p>}</Show>
-          <Show when={!unread() && detail().status === "done" && !parts().some((part) => part.type === "tool") && !offlineGateway()}>
+          <Show when={!unread() && detail().stepsMissing}>
+            <p class="agent-conversations-note">The steps of {detail().name} aren’t available here.</p>
+          </Show>
+          <Show when={!unread() && !detail().stepsMissing && !offlineGateway() && detail().status === "done" && !parts().some((part) => part.type === "tool")}>
             <p class="agent-conversations-note">Replied without using a tool.</p>
           </Show>
           <Show when={!unread() && detail().status === "done"}>

@@ -2988,6 +2988,8 @@ export type AgentRun = {
   gateway?: string;
   /** Only while the run is live and its gateway is not connected. */
   offlineSince?: number;
+  /** Periods when the gateway of this run was not connected, which overlap the run. */
+  offline?: { startedAt: number; endedAt?: number }[];
   /** Set while this run, or a run below it, waits for the OK of the user. */
   needsOk?: true;
 };
@@ -3005,6 +3007,10 @@ export type AgentRunDetail = AgentRun & {
   files?: AgentRunFile[];
   replyFiles?: AgentRunFile[];
   steps: Pick<RoomRunTrace, "items" | "live">;
+  /** This gateway has no steps of the run. */
+  stepsMissing?: true;
+  /** The gateway that runs the run does not allow tool details for this account. */
+  fullView?: false;
   hopLimit?: number;
   /** The user behind the conversation. Absent when unknown. */
   user?: { name: string };
@@ -3061,7 +3067,8 @@ export type AgentConversationDetail = Omit<AgentConversation, "runs"> & {
 export type StopAgentConversationResponse = { status: "stopped" | "already_finished" };
 
 export type AgentConversationTimelineBar = {
-  kind: "work" | "wait" | "unknown";
+  /** `offline`: the gateway of the run was offline. */
+  kind: "work" | "wait" | "unknown" | "offline";
   startedAt: number;
   /** Absent on the last bar of a live row. */
   endedAt?: number;

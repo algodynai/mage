@@ -43,6 +43,12 @@ function installFetch() {
     if (path === chat) return Response.json({ id: chatAgent, name: "Pom", gateway: chatAgent.split("@")[1], durable: true, model: { provider: "openai", model: "gpt" } });
     if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs, conversations: summaries }) : Response.json({}, { status: listStatus });
     if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon.", ...(askableLimit && { hopLimit: askableLimit }) });
+    const linked = path!.match(/^\/api\/agent-conversations\/c1\/runs\/([^/]+)(\/stop)?$/);
+    if (linked) {
+      if (linked[2]) return Response.json({ status: "stopped" });
+      const found = details[linked[1]!] ?? 404;
+      return typeof found === "number" ? Response.json({}, { status: found }) : Response.json(found);
+    }
     const stop = path!.match(/agent-runs\/([^/]+)\/stop$/);
     if (stop && init?.method === "POST") { stopped.push(stop[1]!); return Response.json({ status: "stopped" }, { status: stopStatus }); }
     const detail = path!.match(/^\/api\/agents\/([^/]+)\/agent-runs\/([^/]+)$/);
@@ -477,16 +483,94 @@ describe("Agent Conversations of a linked agent", () => {
   });
 });
 
-it("reads a run on a linked gateway through the local caller, which holds its copy", async () => {
-  runs = [run({ agentId: "iris@ridge", name: "Iris", gateway: "ridge", callerAgentId: "pom", callerName: "Pom", status: "done", endedAt: Date.now() })];
-  details = { n2: detail(runs[0]!, { reply: "Weighed." }) };
-  mount();
-  await openList();
-  const view = await openRow("n2", "Iris");
-  await waitFor(() => getByText(view(), "Weighed."));
-  const urls = vi.mocked(fetch).mock.calls.map(([input]) => decodeURIComponent(String(input)));
-  expect(urls).toContain("/api/agents/pom/agent-runs/n2");
-  expect(urls).not.toContain("/api/agents/iris@ridge/agent-runs/n2");
+describe("Agent Conversations of a run on a linked gateway", () => {
+  const remote = (patch: Partial<AgentRun> = {}) => run({ agentId: "iris@ridge", name: "Iris", gateway: "ridge",
+    callerAgentId: "pom", callerName: "Pom", status: "working", endedAt: undefined, ...patch });
+  const urls = () => vi.mocked(fetch).mock.calls.map(([input]) => decodeURIComponent(String(input)));
+
+  it("reads and stops it through its conversation in the chat of a local agent", async () => {
+    runs = [remote()];
+    details = { n2: detail(runs[0]!, { stepsMissing: true, children: [lode()] }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => getByText(view(), "The steps of Iris aren’t available here."));
+    getByText(view(), "Asking Lode", { exact: false });
+    expect(queryByText(view(), "Replied without using a tool.")).toBeNull();
+    fireEvent.click(getByRole(view(), "button", { name: "Stop" }));
+    await waitFor(() => expect(urls()).toContain("/api/agent-conversations/c1/runs/n2/stop"));
+    expect(urls()).toContain("/api/agent-conversations/c1/runs/n2");
+    expect(urls().filter((url) => url.includes("/agent-runs/n2"))).toEqual([]);
+  });
+
+  it("adds new steps while the run is open, and opens the run below from its Asking box", async () => {
+    runs = [remote()];
+    const child = lode();
+    const asks = round(tool("ask-lode", "ask_agent", { action: "start", agent: "lode", message: "Read the changelog", mode: "async" }));
+    details = { n2: detail(runs[0]!, { children: [child] }), n3: detail(child, { reply: "Read it." }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => expect(view().textContent).toContain("ls"));
+    expect(view().textContent).not.toContain("Asking Lode");
+    details.n2 = detail(runs[0]!, { children: [child], steps: { items: [round(tool("t1", "bash", { command: "ls" })), { ...asks, id: "r2" }], live: null } });
+    await waitFor(() => expect(row("n3")).toBeTruthy(), { timeout: 5_000 });
+    expect(view().textContent).toContain("Asking Lode");
+    fireEvent.click(row("n3"));
+    const below = await waitFor(() => getByRole(container, "region", { name: "Lode’s run" }));
+    await waitFor(() => getByText(below, "Read it."));
+  }, 10_000);
+
+  it("shows the offline state in the panel row, and the note for an agent that an agent of the same gateway asked", async () => {
+    const since = new Date().setHours(0, 1, 0, 0);
+    runs = [remote({ offlineSince: since })];
+    const child = remote({ id: "n3", parentRunId: "n2", agentId: "gordon@ridge", name: "Gordon", callerAgentId: "iris@ridge",
+      callerName: "Iris", toolCallId: "ask-gordon", offlineSince: since });
+    details = { n2: detail(runs[0]!, { stepsMissing: true, children: [child] }), n3: detail(child) };
+    mount();
+    await openList();
+    await waitFor(() => expect(row("n2").textContent).toContain("ridge is offline"));
+    getByRole(row("n2"), "img", { name: "Offline" });
+    await openRow("n2", "Iris");
+    await waitFor(() => expect(row("n3")).toBeTruthy());
+    fireEvent.click(row("n3"));
+    const view = await waitFor(() => getByRole(container, "region", { name: "Gordon’s run" }));
+    await waitFor(() => expect(view.querySelector(".agent-run-offline")!.textContent)
+      .toBe("ridge went offline at 12:01 AM. Gordon may still be working there. The rest shows when it’s back."));
+  });
+
+  it("names the date when the gateway went offline before yesterday", async () => {
+    runs = [remote({ offlineSince: new Date(2020, 11, 24, 16, 40).getTime() })];
+    details = { n2: detail(runs[0]!) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => expect(view().querySelector(".agent-run-offline")!.textContent).toContain("ridge went offline on Dec 24 at 4:40 PM."));
+  });
+
+  it("keeps the agent routes in the chat of a linked agent", async () => {
+    chatAgent = "pom@ridge";
+    runs = [remote({ agentId: "iris@ridge", callerAgentId: "pom@ridge", status: "done", endedAt: Date.now() })];
+    details = { n2: detail({ ...runs[0]!, gateway: undefined }, { reply: "Weighed." }) };
+    // The stub finds a run without a gateway under its asked agent.
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => getByText(view(), "Weighed."));
+    expect(urls()).toContain("/api/agents/iris@ridge/agent-runs/n2");
+    expect(urls().filter((url) => url.startsWith("/api/agent-conversations/"))).toEqual([]);
+  });
+
+  it.each([[{}, true], [{ fullView: false }, false]] as const)("shows the Full view only when the linked gateway allows it: %o", async (patch, full) => {
+    runs = [remote({ status: "done", endedAt: Date.now() })];
+    details = { n2: detail(runs[0]!, { reply: "Weighed.", ...patch }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => getByText(view(), "Weighed."));
+    fireEvent.click(view().querySelector(".yp-activity > summary")!);
+    expect(!!view().querySelector(".yp-activity__tool")).toBe(full);
+  });
 });
 
 describe("Agent Conversations of a run that needs the user's OK", () => {

@@ -236,11 +236,23 @@ The switch **Outline / Timeline** at the right end of the summary line changes t
 - A dark bar is finished work. An orange bar is work in progress. A light bar is waiting. A light bar without words can be time that the gateway did not record.
 - The words are in the bar when they fit. The words of the last bar can follow the bar. Otherwise, the tooltip shows them. The page never cuts a word.
 - Arrows show when an agent asked another agent, and when a report came back.
+- A dashed bar without fill is time in which the linked gateway of the run was offline: **Mac-Studio is offline**, or **Mac-Studio was offline** after its end. It replaces the work and waiting bars of that lane only. The lane has no orange bar while its gateway is offline.
 - A lane opens the same run detail as an Outline row. Each lane gives the agent, the status and the duration to a screen reader.
 - While the conversation is live, the timeline grows each second on the clock of the gateway.
 - For a room conversation, the first lane shows the member who started it: **You**, or the first name. It has no last dot, because the answers are in the room.
 
 In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
+
+#### Runs on a linked gateway
+
+A run of an agent on a linked gateway shows its steps and files in the run detail, as a local run does.
+
+- The Outline row and the run header show `@<gateway>` after the agent name.
+- In the chat of a local agent, the panel reads and stops such a run through its conversation. In the chat of a linked agent, it uses the agent routes.
+- This gateway keeps the last known steps. If it has no steps, the detail shows the known "Asking" rows and says that the steps are not available.
+- The detail shows the Full view only when the linked gateway also allows it.
+- While the gateway of a live run is offline, the run status shows a wifi-off icon and `<gateway> is offline`. This status comes before **Needs your OK** and the elapsed time.
+- While the gateway is offline, a note in the run detail gives the time it went offline. It also says what occurs next. **Stop** stays available.
 
 ### Rooms
 

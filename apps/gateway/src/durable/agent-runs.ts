@@ -5,7 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { activityLiveLabel, stepLabel, type ActivityStep } from "@mage/shared/activity-summary";
 import type { ToolLabelTemplates } from "@mage/shared/tool-labels";
-import { isPiSdk, type AgentConversationTimeline, type AgentConversationTimelineBar, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace } from "@mage/shared";
+import { isPiSdk, type AgentConversationTimeline, type AgentConversationTimelineBar, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace, type AgentRunFile } from "@mage/shared";
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
@@ -217,6 +217,8 @@ export type WireFile = { fileId: string; name: string; size: number };
 export type RemoteStart = {
   runId: string; conversationId: string; agent: string; message: string; callerId: string; callerName: string;
   resumes?: string; hop: number; hopLimit: number;
+  /** The call of `ask_agent` that asks. */
+  toolCallId?: string;
   /** The run that asks. */
   parentRunId?: string;
   /** The nearest run above the new run that the receiving gateway asked for. */
@@ -235,6 +237,11 @@ export type AgentRunAcceptance = { ok: true } | { refused: true } | { error: str
 
 /** `handed_off`: the run waits after its turn for the reports of runs that it handed off. */
 export type RunWait = { startedAt: number; endedAt?: number; runIds: string[]; handed_off?: true };
+
+/** The steps and files of a run, as the gateway that runs it last gave them. */
+export type KeptSteps = {
+  steps: Pick<RoomRunTrace, "items" | "live">; files?: AgentRunFile[]; replyFiles?: AgentRunFile[]; fullView: boolean;
+};
 
 export type RemoteRun = {
   id: string; parentRunId: string | null; resumes?: string; callerAgentId: string; callerName: string;
@@ -257,6 +264,8 @@ export interface LinkedAgentLinks {
   connected(peer: string): boolean;
   offlineSince(peer: string): number | undefined;
   fits(start: RemoteStart): boolean;
+  /** Reads the steps of a linked run and keeps them. Does nothing while its gateway cannot be asked. */
+  readSteps(runId: string): Promise<void>;
   start(peer: string, start: RemoteStart): Promise<{ state: "ok" | "refused" | "no-answer" | "pending" } | { state: "failed" | "denied"; error: string }>;
   /** Sends a stored stop and reads the state of the run again. */
   sync(runId: string): Promise<void>;
@@ -517,6 +526,8 @@ export class AgentRunStore {
         caller_agent TEXT NOT NULL, run TEXT NOT NULL, stopped_by TEXT NOT NULL, failure TEXT,
         PRIMARY KEY (caller_agent, run)
       );
+      CREATE TABLE IF NOT EXISTS run_steps (run_id TEXT PRIMARY KEY, answer TEXT NOT NULL, final INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS offline_periods (peer TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER);
       CREATE TABLE IF NOT EXISTS linked_chats (
         conversation_id TEXT NOT NULL, peer TEXT NOT NULL, agent_id TEXT NOT NULL, chat TEXT NOT NULL,
         PRIMARY KEY (conversation_id, peer)
@@ -753,6 +764,32 @@ export class AgentRunStore {
   insertRun(run: AgentRunRecord): void { this.insert("runs", RUN_COLUMNS, run); }
 
   /** Only for a run that the linked gateway refused: it must use no hop. */
+  keptSteps(runId: string): { answer: string; final: number } | undefined {
+    return this.db.prepare("SELECT answer, final FROM run_steps WHERE run_id = ?").get(runId) as { answer: string; final: number } | undefined;
+  }
+  keepSteps(runId: string, answer: string | undefined, final: boolean): void {
+    if (answer === undefined) this.db.prepare("DELETE FROM run_steps WHERE run_id = ?").run(runId);
+    else this.db.prepare("INSERT OR REPLACE INTO run_steps (run_id, answer, final) VALUES (?, ?, ?)").run(runId, answer, Number(final));
+  }
+
+  openOffline(peer: string): number | undefined {
+    return (this.db.prepare("SELECT started_at AS startedAt FROM offline_periods WHERE peer = ? AND ended_at IS NULL").get(peer) as
+      { startedAt: number } | undefined)?.startedAt;
+  }
+  startOffline(peer: string, startedAt: number): void {
+    if (this.openOffline(peer) === undefined) this.db.prepare("INSERT INTO offline_periods (peer, started_at) VALUES (?, ?)").run(peer, startedAt);
+  }
+  /** A period shorter than `minimum` is dropped. */
+  endOffline(peer: string, endedAt: number, minimum: number): void {
+    this.db.prepare("DELETE FROM offline_periods WHERE peer = ? AND ended_at IS NULL AND ? - started_at < ?").run(peer, endedAt, minimum);
+    this.db.prepare("UPDATE offline_periods SET ended_at = ? WHERE peer = ? AND ended_at IS NULL").run(endedAt, peer);
+  }
+  offlinePeriods(peer: string, from: number, to: number): { startedAt: number; endedAt?: number }[] {
+    return (this.db.prepare(`SELECT started_at AS startedAt, ended_at AS endedAt FROM offline_periods
+      WHERE peer = ? AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at`).all(peer, to, from) as
+      { startedAt: number; endedAt: number | null }[]).map(({ startedAt, endedAt }) => ({ startedAt, ...(endedAt !== null && { endedAt }) }));
+  }
+
   deleteRun(id: string): void { this.db.prepare("DELETE FROM runs WHERE id = ?").run(id); }
 
   replaceWaits(runId: string, waits: RemoteRun["waits"]): void {
@@ -1327,7 +1364,7 @@ export class AgentRunsService {
     const callerName = getAgent(callerAgentId)?.name ?? callerAgentId;
     const remoteStart: RemoteStart | undefined = linked && {
       runId, conversationId: conversation.id, agent: targetId, message, callerId: callerAgentId, callerName,
-      resumes: resumed?.id, hop: limit, hopLimit: limit, takesFiles: true, parentRunId: parentRun?.id, viaRunId: this.askedFrom(parentRun, linked.peer),
+      resumes: resumed?.id, hop: limit, hopLimit: limit, takesFiles: true, toolCallId: input.toolCallId, parentRunId: parentRun?.id, viaRunId: this.askedFrom(parentRun, linked.peer),
       ...(files.length && { files: wireFiles(files) }),
       ...((conversation.source || conversation.background) && { background: true as const }),
     };
@@ -1538,7 +1575,7 @@ export class AgentRunsService {
     const run = {
       id: start.runId, conversationId: conversation.id, parentRunId: parentRunId ?? (kept ? start.viaRunId! : null), resumes: start.resumes,
       callerAgentId: start.callerId, callerGateway: peer.name, callerPeer: key, callerName: start.callerName,
-      askedAgentId: start.agent, sessionKey, requestId: start.runId, toolCallId: "", task: start.message,
+      askedAgentId: start.agent, sessionKey, requestId: start.runId, toolCallId: start.toolCallId ?? "", task: start.message,
       status: "working" as const, startedAt: this.now(), ...(files.length && { files: JSON.stringify(files) }), ...(start.takesFiles && { callerFiles: 1 }),
     };
     // The gateway that keeps the conversation holds the hop limit.
@@ -1602,6 +1639,43 @@ export class AgentRunsService {
     const reply = isLive(run) || run.status === "stopped" ? [] : parseRunFiles(run.replyFiles);
     return { files: parseRunFiles(run.files), replyFiles: reply };
   }
+
+  /** The steps of a run of this gateway, for a viewer who can open its detail. Undefined: the viewer cannot. */
+  async stepsForViewer(viewerOwner: string, runId: string): Promise<Omit<KeptSteps, "fullView"> | undefined> {
+    const found = await this.detailVisible(viewerOwner, runId);
+    if (!found || found.run.askedPeer) return;
+    const { run } = found;
+    const host = await this.opts.hostFor(run.askedAgentId);
+    const trace = await host.agentRunTrace(run.sessionKey, run.firstEntry, this.lastEntryOf(run), run.requestId);
+    const tree = await this.visibleTree(viewerOwner, run.conversationId);
+    const { files, replyFiles } = this.filesOf(run);
+    const shown = (list: RunFile[]) => list.map(({ fileId, name, size, mimeType }) => ({ ...(fileId && { fileId }), name, size, mimeType }));
+    return {
+      steps: tree.steps(trace, run.id),
+      ...(files.length && { files: shown(files) }), ...(replyFiles.length && { replyFiles: shown(replyFiles) }),
+    };
+  }
+
+  keptSteps(runId: string): KeptSteps | undefined {
+    const kept = this.store.keptSteps(runId);
+    return kept && JSON.parse(kept.answer) as KeptSteps;
+  }
+  /** True when the kept steps were read after the run ended. */
+  stepsFinal(runId: string): boolean { return !!this.store.keptSteps(runId)?.final; }
+  /** Replaces the kept steps. Undefined deletes them. */
+  keepSteps(runId: string, answer: KeptSteps | undefined, final: boolean): void {
+    this.store.keepSteps(runId, answer && JSON.stringify(answer), final);
+  }
+
+  openOffline(peer: string) { return this.store.openOffline(peer); }
+  startOffline(peer: string, startedAt: number): void { this.store.startOffline(peer, startedAt); }
+  endOffline(peer: string, minimum: number): void { this.store.endOffline(peer, this.now(), minimum); }
+  offlineDuring(run: AgentRunRecord) {
+    return run.askedPeer ? this.store.offlinePeriods(run.askedPeer, run.startedAt, run.endedAt ?? this.now()) : [];
+  }
+
+  /** True when this link asked for this run or for a run above it. */
+  askedOver(runId: string, peer: string): boolean { return this.askedFrom(this.store.getRun(runId), peer) !== undefined; }
 
   /** The run that a `send_file` call of this agent run adds to. */
   replyTarget(sessionKey: string, askedAgentId: string) {
@@ -2262,7 +2336,7 @@ export class AgentRunsService {
       bars[run.id] = cutTimelineBars({
         from, to, live: running,
         turns: [{ startedAt: run.startedAt, endedAt: run.endedAt }],
-        waits, run: awaited,
+        waits, run: awaited, offline: this.offlineDuring(run),
         steps: timelineSteps(steps ?? [], templates),
         ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ? steps!.at(-1) : undefined, templates, pending) }),
       });

@@ -20,6 +20,8 @@ export type TimelineRow = {
   waits: TimelineWait[];
   steps: TimelineStep[];
   liveLabel?: string;
+  /** The times in which the gateway of the run was offline. They replace work and waits. Open: no `endedAt`. */
+  offline?: TimelineSpan[];
   run: (runId: string) => TimelineAwaitedRun | undefined;
 };
 
@@ -59,10 +61,33 @@ function longestLabel(steps: TimelineStep[], from: number, to: number): string |
   return (tools.length ? tools : inSpan).sort((a, b) => b.time - a.time)[0]?.step.label;
 }
 
-/** Cuts the time of one row into work bars and wait bars, oldest first and without overlap. */
+/** `closed`: it ended, also when its end is `to`. */
+type Bar = AgentConversationTimelineBar & { endedAt: number; closed?: true };
+
+function cutOffline(row: TimelineRow, bars: Bar[]): Bar[] {
+  for (const period of row.offline ?? []) {
+    for (const turn of row.turns) {
+      const startedAt = Math.max(row.from, turn.startedAt, period.startedAt);
+      const endedAt = Math.min(row.to, turn.endedAt ?? row.to, period.endedAt ?? row.to);
+      const open = row.live && period.endedAt === undefined && endedAt === row.to;
+      // An open time that starts now has no length yet, but it is the last bar of the row.
+      if (endedAt <= startedAt && !(open && startedAt === row.to)) continue;
+      // An open time also hides a wait that starts now.
+      const until = open ? Infinity : endedAt;
+      bars = bars.flatMap((bar) => (bar.endedAt <= startedAt && bar.startedAt < startedAt) || bar.startedAt >= until ? [bar] : [
+        ...(bar.startedAt < startedAt ? [{ ...bar, endedAt: startedAt }] : []),
+        ...(bar.endedAt > endedAt ? [{ ...bar, startedAt: endedAt }] : []),
+      ]);
+      bars.push({ kind: "offline", startedAt, endedAt, ...(period.endedAt !== undefined && { closed: true as const }) });
+    }
+  }
+  return bars;
+}
+
+/** Cuts the time of one row into work, wait and offline bars, oldest first and without overlap. */
 export function cutTimelineBars(row: TimelineRow): AgentConversationTimelineBar[] {
   const waits = joinWaits(row);
-  const bars: (AgentConversationTimelineBar & { endedAt: number })[] = [];
+  const bars: Bar[] = [];
   for (const turn of row.turns) {
     let cursor = Math.max(row.from, turn.startedAt);
     const end = Math.min(row.to, turn.endedAt ?? row.to);
@@ -89,11 +114,12 @@ export function cutTimelineBars(row: TimelineRow): AgentConversationTimelineBar[
       if (wait.endedAt > start) bars.push(bar(start, wait.endedAt));
     } else bars.push(bar(wait.startedAt, wait.endedAt));
   }
-  bars.sort((a, b) => a.startedAt - b.startedAt);
-  return bars.map((bar, index): AgentConversationTimelineBar => {
-    const running = row.live && index === bars.length - 1 && bar.endedAt >= row.to;
+  const all = cutOffline(row, bars).sort((a, b) => a.startedAt - b.startedAt);
+  return all.map((bar, index): AgentConversationTimelineBar => {
+    const running = row.live && index === all.length - 1 && bar.endedAt >= row.to && !bar.closed;
     const label = bar.kind !== "work" ? undefined : running ? row.liveLabel : longestLabel(row.steps, bar.startedAt, bar.endedAt);
     const { endedAt, ...open } = bar;
+    delete open.closed;
     return { ...open, ...(!running && { endedAt }), ...(label && { label }) };
   });
 }

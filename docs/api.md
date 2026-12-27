@@ -771,7 +771,15 @@ ended without one, is not a run: no list or detail shows it.
 A run on a [linked gateway](relay-configuration.md#agent-runs-on-linked-gateways)
 has `gateway` (the link name), and its `agentId` is `<id>@<gateway>`. A live run
 also has `offlineSince` while that gateway is not connected. Its detail has the
-`reply` and empty `steps`. `working` leaves out agents of an offline gateway.
+`reply` and the last steps that this gateway read over the link. `working` leaves out agents of an offline gateway.
+
+An agent run can also have these fields:
+
+- `offline`: the periods without a connection to its gateway that overlap the run, as `{ startedAt, endedAt? }`. Periods shorter than 5 seconds are not kept.
+- `stepsMissing` (detail): this gateway has no steps of the run.
+- `fullView: false` (detail): the gateway that runs the run does not allow tool details for this account.
+
+A detail request for a run on a linked gateway waits at most 2 seconds for new steps. Then it answers with the kept steps.
 
 `AgentRunDetail` adds `reply` (optional), `steps` (`items` and `live`),
 `hopLimit` (the limit that applies, never lower than the `hop` of the run), `user` (`{ name }`, absent when unknown), `path`
@@ -892,7 +900,7 @@ The three routes for one conversation give the same 404 body when Natural conver
 - `bars`: the bars of each visible row, by row ID (`first` too), oldest first and without overlap. The last bar of a live row has no `endedAt`.
 - `asides`: the times of other messages of the user in the chat that started their own turn. The text does not go out.
 
-A bar is `work` (with an optional `label` from the tool step with the longest time, or the live line), `wait` or `unknown` (not recorded). A `wait` names the visible `runs` that it waits for. It has `beforeStart` for the wait for the start of a run. It has `chatFree` for a wait of the first agent between its turns in a chat. A wait for hidden runs has no names.
+A bar is `work` (with an optional `label` from the tool step with the longest time, or the live line), `wait`, `unknown` (not recorded) or `offline` (the linked gateway of the run was offline, which replaces work and waits). A `wait` names the visible `runs` that it waits for. It has `beforeStart` for the wait for the start of a run. It has `chatFree` for a wait of the first agent between its turns in a chat. A wait for hidden runs has no names.
 
 A conversation starts at the time of its request message. A run that needed an OK or a file copy starts when it becomes a run.
 

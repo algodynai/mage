@@ -695,7 +695,7 @@ it("restores mage.json, .env and the environment when a reload fails, and traces
   const before = await files();
   const { schedulerExtension } = await import("@mage/extension-scheduler");
   // Another extension fails its reload, after the tracer took the new keys.
-  const failure = vi.spyOn(schedulerExtension as Required<typeof schedulerExtension>, "onConfigReload").mockRejectedValueOnce(new Error("Reload rejected."));
+  const failure = vi.spyOn(schedulerExtension as Required<typeof schedulerExtension>, "onConfigReload").mockRejectedValue(new Error("Reload rejected."));
 
   const response = await put({ settings: { publicKey: "pk-two", secretKey: "sk-two-secret" } });
   const body = await response.text();

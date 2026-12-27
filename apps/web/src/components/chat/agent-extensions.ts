@@ -202,13 +202,21 @@ export function createAgentExtensions(
   }
   let readVersion = 0;
   let disposed = false;
+  let latestRead: Promise<boolean> | undefined;
   const writes = new Map<string, { last: Promise<void> }>();
 
   function record(key: string, change: PendingWrite) {
     setChanges((previous) => new Map(previous).set(key, change));
   }
 
-  async function refresh(): Promise<boolean> {
+  /** Resolves true when the list was read. A read that a newer one replaced answers with the newer result. */
+  function refresh(): Promise<boolean> {
+    const read = readOnce();
+    latestRead = read;
+    return read;
+  }
+
+  async function readOnce(): Promise<boolean> {
     const current = target();
     if (!current || !canRead() || disposed) return false;
     const queue = writes.get(gatewayKey(current.gateway, current.id));
@@ -226,7 +234,7 @@ export function createAgentExtensions(
         fetchTopExtensions(current.gateway, AbortSignal.timeout(10_000)).catch(() => EMPTY_TOP_EXTENSIONS),
       ]);
       if (!Array.isArray(catalog) || (mcp && !Array.isArray(mcp.servers))) throw new Error("Invalid extensions list");
-      if (!valid()) return false;
+      if (!valid()) return superseded(current);
       batch(() => {
         setSnapshot({ catalog, mcp, top });
         setLoadedTarget(current);
@@ -234,9 +242,15 @@ export function createAgentExtensions(
       });
       return true;
     } catch {
-      if (valid()) setFailed(true);
+      if (!valid()) return superseded(current);
+      setFailed(true);
       return false;
     }
+  }
+
+  /** `latestRead` is the newer read here: this runs after an await, so `refresh` already stored it. */
+  function superseded(current: ReturnType<typeof target>) {
+    return target() === current && !disposed && latestRead ? latestRead : false;
   }
 
   createEffect(on([target, canRead, loadsMcp], ([current], previous) => {
@@ -344,6 +358,8 @@ export function createAgentExtensions(
   function write(current: NonNullable<ReturnType<typeof target>>, row: Pick<ExtensionRow, "id" | "kind" | "name">, next: boolean, adding: boolean) {
     const key = extensionRowKey(row);
     ++readVersion;
+    // No newer read replaces the ones that this write invalidates.
+    latestRead = undefined;
     record(key, { adding, next, busy: true });
     // Extension writes return the whole catalog. Apply them in request order.
     const scope = gatewayKey(current.gateway, current.id);

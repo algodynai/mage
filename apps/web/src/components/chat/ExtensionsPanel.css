@@ -307,6 +307,9 @@
   margin-inline-start: auto;
 }
 
+/* Marks the button that Back returns to. */
+.extensions-view-opener { display: contents; }
+
 .extensions-heading-button {
   display: inline-flex;
   align-items: center;
@@ -352,11 +355,11 @@
 }
 
 @media (max-width: 480px) {
-  .extensions-add-heading:has(.extensions-heading-button + .extensions-heading-button) h3 {
+  .extensions-add-heading:has(.extensions-view-opener + .extensions-view-opener) h3 {
     flex-basis: 100%;
   }
 
-  .extensions-heading-actions:has(.extensions-heading-button + .extensions-heading-button) {
+  .extensions-heading-actions:has(.extensions-view-opener + .extensions-view-opener) {
     margin-inline-start: -10px;
   }
 }
@@ -576,3 +579,8 @@
     row-gap: 2px;
   }
 }
+
+/* The title block of the catalog view is tighter than the one of the settings, so the line fits in two on a phone. */
+.extensions-catalog .ext-settings-top { gap: 8px; margin-bottom: 20px; }
+.extensions-panel .extensions-catalog .ext-settings-title p { margin-top: 2px; }
+.extensions-catalog .ext-settings-top .ui-button { min-height: 28px; height: 28px; padding: 0 10px; font-size: 12px; }

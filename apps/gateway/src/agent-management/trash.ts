@@ -1,12 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_AGENT_DISCOVERY, getConfigPath, hasGlobMagic, loadConfig, resolvePathFromConfig } from "../config/index.js";
-import { durableStorePath } from "../durable/store-path.js";
+import { DurableStoreConflictError, legacyDurableStorePath, prepareDurableStore } from "../durable/store-path.js";
 import { logError } from "../logging.js";
 import { writeJsonAtomic } from "../util/atomic-write.js";
+import { verifyCopy } from "../util/verify-copy.js";
 import { AgentManagementError, withAgentsLock } from "./files.js";
 
 const activeYaml = "agent.yaml";
@@ -28,7 +28,7 @@ type Manifest = z.infer<typeof manifestSchema>;
 type Undo = () => Promise<void>;
 
 const trashRoot = (home: string) => path.join(home, "trash", "agents");
-const durableDir = (home: string, agentId: string) => path.dirname(durableStorePath(home, agentId));
+const durableDir = (home: string, agentId: string) => path.dirname(legacyDurableStorePath(home, agentId));
 const entryName = (agentId: string, deletedAt: string) => agentId + "-" + deletedAt.replace(/[:.]/g, "-");
 const exists = (filename: string) => fs.lstat(filename).then(() => true, (error: NodeJS.ErrnoException) => {
   if (error.code === "ENOENT") return false;
@@ -69,29 +69,6 @@ export async function listAgentTrash(home: string) {
     result.push({ entry: dir.name, ...await readManifest(home, dir.name) });
   }
   return result.sort((left, right) => right.deletedAt.localeCompare(left.deletedAt));
-}
-
-async function digest(filename: string) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filename)) hash.update(chunk);
-  return hash.digest("hex");
-}
-
-async function verifyCopy(source: string, destination: string): Promise<void> {
-  const [original, copy] = await Promise.all([fs.lstat(source), fs.lstat(destination)]);
-  if (original.isDirectory() && copy.isDirectory()) {
-    const [names, copies] = await Promise.all([fs.readdir(source), fs.readdir(destination)]);
-    if (names.sort().join("\0") === copies.sort().join("\0")) {
-      for (const name of names) await verifyCopy(path.join(source, name), path.join(destination, name));
-      return;
-    }
-  } else if (original.isFile() && copy.isFile() && original.size === copy.size) {
-    const [sourceHash, copyHash] = await Promise.all([digest(source), digest(destination)]);
-    if (sourceHash === copyHash) return;
-  } else if (original.isSymbolicLink() && copy.isSymbolicLink()) {
-    if (await fs.readlink(source) === await fs.readlink(destination)) return;
-  }
-  throw new Error("The copied agent data did not match the original.");
 }
 
 async function moveDirectory(source: string, destination: string) {
@@ -186,6 +163,11 @@ export async function moveAgentToTrash(
   const { raw } = await readDiscoveryConfig(configFile);
   const discoveryRule = [raw.agents ?? []].flat().find((rule) =>
     !hasGlobMagic(rule) && path.resolve(resolvePathFromConfig(rule, path.dirname(configPath))) === path.resolve(workspace));
+  // The store moves with the workspace, so an unfinished move must complete first.
+  await prepareDurableStore(home, { id: agent.id, workspace }).catch((error: unknown) => {
+    if (error instanceof DurableStoreConflictError) throw new AgentManagementError("store_conflict", 409, error.message);
+    throw error;
+  });
   const data = durableDir(home, agent.id);
   const externalDurable = await exists(data) && !containsPath(realWorkspace, await fs.realpath(data));
   const deletedAt = new Date().toISOString();

@@ -1,3 +1,4 @@
+import path from "node:path";
 import fs from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { durableStorePath } from "../durable/store-path.js";
@@ -99,7 +100,7 @@ it.each(modes)("creates no Durable store for an agent nobody used with Durable (
     expect(await rows(gateway, owner)).toEqual([]);
     expect(await (await historyOf(gateway, owner, "durable-main")).json()).toMatchObject({ messages: [] });
     expect(await (await historyOf(gateway, owner, "thread:missing")).json()).toMatchObject({ messages: [] });
-    await expect(fs.stat(durableStorePath(gateway.home, "pilot"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.stat(durableStorePath(path.join(gateway.home, "agents", "pilot")))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await gateway.close();
   }

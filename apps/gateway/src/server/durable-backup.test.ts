@@ -97,7 +97,7 @@ it("restores the saved feed and attachment bytes, and keeps newer files and stor
     expect(feed.items.map(({ text }) => text)).toEqual(["Basil inventory.", "The seedlings are ready."]);
     expect(await fs.readFile(file, "utf8")).toBe("Basil: 14\n");
     const spare = path.join(gateway.home, "agents/spare/durable");
-    expect(await fs.readdir(spare)).toEqual([expect.stringMatching(/^agent\.sqlite\.pre-restore-/)]);
+    expect(await fs.readdir(spare)).toEqual([".gitignore", expect.stringMatching(/^agent\.sqlite\.pre-restore-/)]);
     const liveDir = path.join(gateway.home, "conversation-files");
     const aside = (await fs.readdir(gateway.home)).find((name) => name.startsWith("conversation-files.pre-restore-"));
     expect(aside).toBeDefined();

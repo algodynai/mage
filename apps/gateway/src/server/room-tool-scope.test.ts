@@ -540,7 +540,7 @@ it.each([
       expect.objectContaining({ role: "assistant", text: "Private thread answer." }),
     );
 
-    const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+    const session = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
     let sharedThreadId: string;
     try {
       // Resolve the opaque ID from the fixture. Access is checked through the authenticated feed.

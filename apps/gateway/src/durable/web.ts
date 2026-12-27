@@ -23,7 +23,7 @@ import { RoomMentions } from "../rooms/mentions.js";
 import { getLinkedGateways } from "../relay/state.js";
 import { getDeviceLinkStates } from "../relay/device-links.js";
 import { AgentRunsService, type AgentRunRecord } from "./agent-runs.js";
-import { durableStorePath } from "./store-path.js";
+import { durableStorePath, DurableStoreConflictError, prepareDurableStore } from "./store-path.js";
 import { channelAddress, DeliveryWorker, matchesChannel, mayDeliverToRoom, mayUseChannel, mayUseSharedPlace, sharedPlaceEligible, type RoomDeliveryRoute } from "./delivery.js";
 import { channelHistoryContext, readChannelHistory } from "./channel-history.js";
 import type { RoomEvent, RoomStore } from "../rooms/store.js";
@@ -467,12 +467,13 @@ export class DurableWeb {
 
     // An inactive agent can have a persisted input. Read its status without starting its scheduler.
     await this.suspendedAgents.get(agentId);
-    const filename = durableStorePath(CONFIG_DIR, agentId);
-    const file = await fs.stat(filename).catch((error: NodeJS.ErrnoException) => {
+    const stored = getAgent(agentId);
+    const filename = stored && await prepareDurableStore(CONFIG_DIR, stored);
+    const file = filename && await fs.stat(filename).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
     });
     let status: string | undefined;
-    if (file?.isFile()) {
+    if (filename && file && file.isFile()) {
       const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
       const storage = await openNodeSqliteStorage(filename);
       try {
@@ -541,7 +542,7 @@ export class DurableWeb {
     if (this.suspendedAgents.has(agent.id)) return;
     const opened = this.hosts.get(agent.id);
     if (opened) return opened;
-    const exists = await fs.stat(durableStorePath(CONFIG_DIR, agent.id)).catch((error: NodeJS.ErrnoException) => {
+    const exists = await fs.stat(await prepareDurableStore(CONFIG_DIR, agent)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
     });
     if (exists?.isFile() && !this.suspendedAgents.has(agent.id) && getAgent(agent.id)) return this.host(agent);
@@ -558,13 +559,22 @@ export class DurableWeb {
     return host ? host.readOnlyHistory(owner, sessionId, view, limit, before) : { messages: [], view };
   }
 
+  /** For lists of many agents: an agent with two stores shows as idle and does not fail the list. */
+  private async listedHost(agent: AgentConfig) {
+    return this.existingHost(agent).catch((error: unknown) => {
+      if (!(error instanceof DurableStoreConflictError)) throw error;
+      logError("Could not open Durable agent", error, { agentId: agent.id });
+      return undefined;
+    });
+  }
+
   async activity(agent: AgentConfig, owner: string) {
-    const host = await this.existingHost(agent);
+    const host = await this.listedHost(agent);
     return host ? host.activity(owner) : { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, responses: { main: 0, threads: {} as Record<string, number> }, excerpt: "" };
   }
 
   async conversationReplies(agent: AgentConfig, owner: string) {
-    const host = await this.existingHost(agent);
+    const host = await this.listedHost(agent);
     return host ? host.conversationReplies(owner) : { main: 0, threads: {} as Record<string, number> };
   }
 
@@ -579,7 +589,7 @@ export class DurableWeb {
   private async openExisting(agents: readonly AgentConfig[]) {
     await Promise.all(agents.filter(durableAgentEligible).map(async (agent) => {
       try {
-        const store = await fs.stat(durableStorePath(CONFIG_DIR, agent.id)).catch((error: NodeJS.ErrnoException) => {
+        const store = await fs.stat(await prepareDurableStore(CONFIG_DIR, agent)).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") throw error;
         });
         // Shutdown can begin while the filesystem check is pending.
@@ -597,25 +607,35 @@ export class DurableWeb {
     const rooms = this.rooms;
     if (!rooms || this.closing) throw new Error("Gateway is unavailable for backup.");
     if (this.backupTask) throw new Error("A Durable backup is already running.");
-    return this.backupTask = backupHome(CONFIG_DIR, (root) =>
+    return this.backupTask = this.runBackup(rooms).finally(() => {
+      this.backupTask = undefined;
+      this.delivery?.wake();
+    });
+  }
+
+  private async runBackup(rooms: RoomStore) {
+    // No store may be missed, so also prepare inactive agents. An open store must not move.
+    const agents = loadConfig().agents;
+    for (const agent of agents) if (!this.hosts.has(agent.id)) await prepareDurableStore(CONFIG_DIR, agent);
+    return backupHome(CONFIG_DIR, (root) =>
       this.maintenance.snapshot(async (signal) => {
-        const openHosts = await Promise.all([...this.hosts.values()].map((opening) => opening.catch(() => undefined)));
+        const openHosts = await Promise.all([...this.hosts].map(async ([id, opening]) =>
+          [id, await opening.catch(() => undefined)] as const));
         signal.throwIfAborted();
-        const agents = await snapshotAgents(CONFIG_DIR, root, signal);
+        const stores = new Map(agents.map((agent) => [agent.id, durableStorePath(agent.workspace)]));
+        for (const [id, host] of openHosts) if (host) stores.set(id, host.store);
+        const snapshots = await snapshotAgents(CONFIG_DIR, root, stores, signal);
         await this.options.afterBackupAgentSnapshots?.(signal);
         signal.throwIfAborted();
         const roomSequences = await rooms.backup(path.join(root, roomDatabase), signal);
         const agentRuns = await this.snapshotAgentRuns(root, signal);
         const watermarks = [];
-        for (const host of openHosts) {
+        for (const [, host] of openHosts) {
           if (host) watermarks.push(...await host.roomWatermarks());
         }
-        return { agents, watermarks, roomSequences, agentRuns };
+        return { agents: snapshots, watermarks, roomSequences, agentRuns };
       }, this.options.backupPauseMs),
-    ).finally(() => {
-      this.backupTask = undefined;
-      this.delivery?.wake();
-    });
+    );
   }
 
   private async snapshotAgentRuns(root: string, signal: AbortSignal) {

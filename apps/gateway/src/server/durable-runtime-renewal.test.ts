@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { AgentRuntime, ExtensionContext, FeedWindow, JobTickInput } from "@mage/shared";
 import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
@@ -510,7 +511,7 @@ it("adopts the handle of a conversation stored before session records existed, w
     await vi.waitFor(async () => expect((await feed(gateway)).items.filter(({ role }) => role === "assistant")).toHaveLength(1));
     // Rewrite the stored runtime document as the previous release left it: a handle, no session record.
     await gateway.restart(undefined, async () => {
-      const db = new Database(durableStorePath(gateway.home, "pilot"));
+      const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")));
       const { id } = db.prepare("select id from documents where kind = ?").get('yoplai.runtime') as { id: number };
       db.prepare("delete from document_revisions where document_id = ? and kind = 'delta' and content like ?").run(id, '%"session"%');
       const base = db.prepare("select seq, content from document_revisions where document_id = ? and kind = 'base'").get(id) as { seq: number; content: string };

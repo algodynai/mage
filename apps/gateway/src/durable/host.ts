@@ -64,7 +64,7 @@ import { createDurableTools, DurableAccessDenied } from "./tools.js";
 import { inputsFromRequester, isHumanInput, requesterOwner } from "./requester.js";
 import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
 import { describeThread, firstLine, SURFACE_THREAD_IDLE_MS, threadMessages, threadOrder, threadRef } from "./threads.js";
-import { durableStorePath } from "./store-path.js";
+import { ignoreDurableStore, prepareDurableStore } from "./store-path.js";
 import { DeliveryQueue, type DeliveryFixture } from "./outbox.js";
 import { RoomConversations, type RoomDelivery } from "./rooms.js";
 import type { ReceiptLedger } from "./receipt-ledger.js";
@@ -256,6 +256,8 @@ export class DurableHost {
   private activeWorkPending = false;
   private activeWorkTimer?: ReturnType<typeof setInterval>;
   private activeWorkClosed = false;
+  /** The database that this open host uses. It stays the same until the host closes. */
+  store!: string;
   private get activeWorkKey() { return `durable:${this.agent.id}`; }
   private readonly activeWorkStartedAt = new Map<string, string>();
 
@@ -418,8 +420,9 @@ export class DurableHost {
       };
     });
     const compactionSettings = createMainCompactionSettings(models);
-    const store = durableStorePath(home, agent.id);
+    const store = await prepareDurableStore(home, agent);
     await fs.mkdir(path.dirname(store), { recursive: true, mode: 0o700 });
+    await ignoreDurableStore(path.dirname(store));
     const storage = await openNodeSqliteStorage(store);
     const registry = createRegistry();
     const owners = new Map<ConversationId, string>();
@@ -542,6 +545,7 @@ export class DurableHost {
         },
       }, context);
       host = new DurableHost(harness, storage, models, agent, runtime, providerConversations, owners, tools, boundary, codemode, sandbox, containerPool, review, memoryTools, options, rooms, channels);
+      host.store = store;
       await host.resume();
       host.threadSweepTimer = setInterval(() => host?.wakeThreadSweep(), options.threadSweepIntervalMs ?? 60_000).unref();
       return host;

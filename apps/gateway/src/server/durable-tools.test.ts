@@ -88,7 +88,7 @@ it.each([false, true])("shows extension progress only while the Pi call runs (th
       id: "orchard", label: "Checking the orchard", status: throws ? "error" : "done", isError: throws,
     }]);
     expect(detail.toolCalls[0]).not.toHaveProperty("progress");
-    const db = new Database(durableStorePath(gateway.home, "pilot"), { readonly: true });
+    const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")), { readonly: true });
     try {
       const row = db.prepare("select record from entries where json_extract(record, '$.kind') = ?")
         .get(ToolResultEntry.kind) as { record: string };

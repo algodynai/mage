@@ -182,7 +182,7 @@ it("restores a custom workspace with its discovery rule, conversations and memor
     await vi.waitFor(async () => expect(await memory()).toMatchObject({
       topics: [{ title: "Garden inspection", note: "Inspect the east gate." }],
     }));
-    const durable = path.join(gateway.home, "agents", "pilot", "durable", "agent.sqlite");
+    const durable = path.join(workspace, "durable", "agent.sqlite");
     await expect(fs.stat(durable)).resolves.toBeDefined();
     expect((await gateway.request("local", order, jsonWrite("PUT", {
       agentIds: ["pilot", "scout"], pinned: ["pilot"],
@@ -207,10 +207,11 @@ it("restores a custom workspace with its discovery rule, conversations and memor
     const [entry] = await fs.readdir(trash);
     const archived = path.join(trash, entry);
     expect(JSON.parse(await fs.readFile(path.join(archived, "manifest.json"), "utf8"))).toMatchObject({
-      id: "pilot", name: "pilot", originalWorkspace: workspace, discoveryRule: rule, externalDurable: true,
+      id: "pilot", name: "pilot", originalWorkspace: workspace, discoveryRule: rule, externalDurable: false,
       sidebarUsers: ["local"], mainAgentUsers: [], deletedBy: "local",
     });
-    await expect(fs.stat(path.join(archived, "data", "durable", "agent.sqlite"))).resolves.toBeDefined();
+    await expect(fs.stat(path.join(archived, "workspace", "durable", "agent.sqlite"))).resolves.toBeDefined();
+    await expect(fs.stat(path.join(gateway.home, "agents", "pilot"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(fs.stat(durable)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await readConfig()).agents).toEqual(["agents/scout"]);
 

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { AgentDoc, AssistantEntry, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { FeedItem } from "@mage/shared";
 import Database from "better-sqlite3";
@@ -723,7 +724,7 @@ it("hides a committed Pi tool round when reply review cannot start", async () =>
     expect((await gateway.postMessage("local", "Inspect the beds", { clientSendId: "pi-reviewer-down" })).status).toBe(202);
     await entered.promise;
     // Get the committed round's real address even though the public feed must not list it.
-    const db = new Database(durableStorePath(gateway.home, "pilot"), { readonly: true });
+    const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")), { readonly: true });
     let id: string;
     try {
       const round = db.prepare("select id from entries where json_extract(record, '$.kind') = ?")

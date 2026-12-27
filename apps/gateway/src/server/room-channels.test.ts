@@ -1,3 +1,4 @@
+import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createSession, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -297,7 +298,7 @@ it("keeps report origin out of a room thread shell and falls back to the owner's
     const tools = gateway.requests[1]?.messages.filter(({ role }) => role === "toolResult");
     expect(JSON.stringify(tools)).toContain('"text":"origin=||"');
 
-    const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+    const session = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
     let threadId: string;
     try {
       const map = await session.snapshot(ThreadMap, BACKGROUND_CONTEXT);
@@ -663,7 +664,7 @@ it("discards a closed room thread's pending memory after the agent is removed an
     await vi.waitFor(() => expect(gateway.posts).toHaveLength(1));
     gateway.advance(day);
     const read = async () => {
-      const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+      const session = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
       try {
         return Object.values((await session.snapshot(MemoryDoc, "room:" + id, BACKGROUND_CONTEXT))?.sources ?? {});
       } finally {
@@ -953,12 +954,12 @@ it("renews a CLI session in a room-backed channel thread from its own feed, with
     expect(seen[1].message).toMatch(/\[m_\d+\] assistant[^\n]*\n[^\n]*Thread answer 1\./);
     expect(seen[1].message.match(/Now the plum crates\./g)).toHaveLength(1);
 
-    const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+    const session = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
     try {
       // A bound-channel thread has no public feed route (it answers 404), so read its stored notice entry.
       const [conversationId] = Object.values((await session.snapshot(ThreadMap, BACKGROUND_CONTEXT))?.threads ?? {})
         .filter((thread) => thread.roomId === id).map((thread) => thread.conversationId);
-      const db = new Database(durableStorePath(gateway.home, "pilot"), { readonly: true });
+      const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")), { readonly: true });
       try {
         const { notices } = db.prepare("select count(*) as notices from entries where conversation_id = ? and record like ?")
           .get(conversationId, '%"yoplai.session-renewed"%') as { notices: number };

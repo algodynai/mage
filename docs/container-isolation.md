@@ -285,6 +285,11 @@ and can overlap masked paths. Threads share their parent audience's files.
 `send_file` works from `/workspace/files`. Use `room_file_create` or
 `room_file_update` to change a room project file.
 
+Each container that mounts a workspace hides `/workspace/durable`: the Durable
+sandbox, the legacy sandbox and the sandbox for scheduler scripts and webhook
+gates. It also hides the `durable` folder of each agent with a workspace inside
+the mounted one. Mage creates the empty folder when it is missing.
+
 Gateway model credentials, model catalogs and agent tokens stay on the
 gateway. The container keeps the OneCLI proxy credential in `HTTP_PROXY` and
 `HTTPS_PROXY` and uses the configured CA settings. The gateway filters

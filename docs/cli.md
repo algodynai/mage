@@ -89,8 +89,10 @@ This converts v2 centralized `agents[]` to v3 per-agent `agent.yaml`.
 ## Agent trash
 
 Use `mage agents trash` to find an entry, then run
-`mage agents restore <entry>` on the gateway that owns it. Restore puts
-the workspace and Durable store back in their original locations and re-adds
+`mage agents restore <entry>` on the gateway that owns it. The Durable store is
+in the workspace, so it goes to trash and returns with it. An entry from an
+older version restores its separate store, and the gateway then moves that store
+into the workspace. Restore puts the files back in their original locations and re-adds
 the agent's explicit discovery rule if it was removed. A running gateway picks
 up the restored agent at its next config reload or restart.
 

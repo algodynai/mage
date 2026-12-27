@@ -72,6 +72,19 @@ afterEach(() => {
 });
 
 describe("container launch spec", () => {
+  it("masks the Durable store under a read-only workspace, also before the agent has one", () => {
+    const root = tempDir();
+    process.env.MAGE_HOME = root;
+    const agent = createAgent(root);
+    const spec = buildContainerLaunchSpec(createParams(agent, "session-mask"), {
+      version: 3, agents: [agent], extensions: {},
+    } as unknown as GatewayConfig);
+
+    expect(mountSource(spec.args, "/workspace/durable")).toBe(path.join(root, "run", "durable-sandbox-mask"));
+    expect(spec.args.filter((arg) => arg.includes("target=/workspace/durable,"))).toHaveLength(1);
+    expect(fs.readdirSync(path.join(agent.workspace, "durable"))).toEqual([".gitignore"]);
+  });
+
   it("mounts selected managed skills read-only under their canonical names", () => {
     const root = tempDir();
     process.env.MAGE_HOME = root;

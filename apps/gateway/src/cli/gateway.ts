@@ -27,6 +27,7 @@ import {
 import { startGatewayHotReload } from "../config/hot-reload.js";
 import { acquireHomeLock, type HomeLock } from "../durable-mode/home-lock.js";
 import { assertRestoreComplete } from "../durable-mode/restore.js";
+import { prepareDurableStores } from "../durable/store-path.js";
 
 export type GatewayCommandOptions = {
   port?: string;
@@ -98,6 +99,8 @@ async function startLockedGateway(opts: GatewayCommandOptions, homeLock: HomeLoc
     ui: { ...config.ui, port: uiPort },
   };
   await initializeDashboardRegistry(runtimeConfig, CONFIG_DIR);
+  // Move each store into its workspace before an extension can open one.
+  await prepareDurableStores(CONFIG_DIR, config.agents);
   resetActiveTurns();
   if (config.agents.some((agent) => agent.sandbox?.enabled)) {
     // Recover containers from a previous gateway before the scheduler arms jobs.

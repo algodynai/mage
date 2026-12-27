@@ -41,7 +41,7 @@ it.each([
   expect(targets.get("/users/alice")).toEqual(owner ? { source: path.join(home, "sessions", "users", "alice"), readonly: false } : undefined);
   expect(targets.get("/project-files")).toEqual(roomFiles ? { source: roomFiles, readonly: true } : undefined);
   for (const dir of ["durable", "uploads", "cron", "dreams"]) {
-    if (custom && (dir === "durable" || dir === "uploads")) expect(targets.has("/workspace/" + dir)).toBe(false);
+    if (custom && dir === "uploads") expect(targets.has("/workspace/" + dir)).toBe(false);
     else expect(targets.get("/workspace/" + dir)).toEqual({ source: path.join(home, "run", "durable-sandbox-mask"), readonly: true });
   }
   expect([...targets.keys()]).not.toEqual(expect.arrayContaining(["/sessions"]));
@@ -121,4 +121,26 @@ it("refuses to remount a symlink as a writable workspace's read-only config file
   expect(() => buildDurableSandboxMounts(pilot, {}, home, {
     conversationFiles: path.join(home, "conversation-files", "main"),
   })).toThrow("Sandbox config mount requires a regular file");
+});
+
+it("masks the store of an agent whose workspace is inside the mounted one, once for each target", () => {
+  const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "durable-nested-"));
+  homes.push(home);
+  const agent = (id: string, workspace: string) => {
+    fs.mkdirSync(workspace, { recursive: true });
+    return AgentConfigSchema.parse({
+      id, name: id, workspace, model: { provider: "openai", model: "fixture" }, sandbox: { enabled: true, durable: true },
+    });
+  };
+  const outer = agent("outer", path.join(home, "work", "outer"));
+  const inner = agent("inner", path.join(home, "work", "outer", "team", "inner"));
+  const beside = agent("beside", path.join(home, "work", "beside"));
+  const plan = buildDurableSandboxMounts(outer, { agents: [outer, inner, beside] }, home, {
+    conversationFiles: path.join(home, "conversation-files", "main"),
+  });
+  const masked = plan.mounts.map((mount) => mount.target).filter((target) => target.endsWith("/durable"));
+  expect(masked.sort()).toEqual(["/workspace/durable", "/workspace/team/inner/durable"]);
+  expect(plan.directories).toEqual(expect.arrayContaining([
+    path.join(outer.workspace, "durable"), path.join(inner.workspace, "durable"),
+  ]));
 });

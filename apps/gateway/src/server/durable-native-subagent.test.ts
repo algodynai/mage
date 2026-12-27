@@ -953,6 +953,7 @@ it("inherits the Durable caller's connector credentials only when requested", as
     }] };
     const gateway = await startGateway({
       multiUser: true,
+      additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }],
       fixtureExtensions: [{
           id: "sample", displayName: "Sample", description: "Fixture connector", configSchema: z.object({}),
           factory: true, dependencies: [], routePrefixes: [], validateConfig: () => ({ valid: true, errors: [] }),
@@ -965,6 +966,7 @@ it("inherits the Durable caller's connector credentials only when requested", as
       await child.configure(gateway.home);
       for (const [user, account] of [["alice", "cedar account"], ["bob", "maple account"]] as const) {
         const previous = calls.length;
+        const parentCall = gateway.callCount();
         gateway.script({ tool: "subagent", args: {
           action: "start", profile: "Researcher", label: "Lookup", prompt: "Look up my account.", inheritTools: true,
         } }, "Lookup received.");
@@ -974,9 +976,11 @@ it("inherits the Durable caller's connector credentials only when requested", as
           role: "toolResult", toolName: "subagent", isError: false,
           content: [{ type: "text", text: expect.stringContaining("Lookup complete.") }],
         }));
+        // The caller can ask another agent. Its subagent cannot.
+        expect(gateway.offeredTools(parentCall)).toContain("ask_agent");
         const names = calls[previous].tools.map(({ function: tool }) => tool.name);
         expect(names).toContain("sample_lookup");
-        for (const excluded of ["subagent", "send_file", "skill_save", "agent_update_instructions", "task_adopt"]) {
+        for (const excluded of ["subagent", "ask_agent", "send_file", "skill_save", "agent_update_instructions", "task_adopt"]) {
           expect(names).not.toContain(excluded);
         }
         expect(calls.at(-1)?.messages).toContainEqual(expect.objectContaining({ role: "tool", content: account }));
@@ -1362,6 +1366,8 @@ it.each(["host Pi", "CLI bridge"] as const)("inherits extension tools through th
         });
       } finally { bridge.close(); }
     }
+    // Runs outside Durable have no ask_agent.
+    expect(child.calls.flatMap(({ tools }) => tools.map(({ function: tool }) => tool.name))).not.toContain("ask_agent");
     const turn = child.calls.find(({ tools }) => !tools.some(({ function: tool }) => tool.name === "subagent"));
     expect(turn?.tools.map(({ function: tool }) => tool.name).sort()).toEqual(["bash", "edit", "read", "sample_lookup", "write"]);
   } finally {

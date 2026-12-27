@@ -30,13 +30,14 @@ export class ContainerToolBridge {
     config: GatewayConfig,
     includeDescribeImage = false
   ): Promise<ContainerExtensionTool[]> {
-    const tools = await getExtensionAgentTools(
+    // ask_agent runs only in Durable.
+    const tools = (await getExtensionAgentTools(
       params.agent,
       config,
       params.extensionRuntime,
       params.userId,
       params
-    );
+    )).filter(({ extensionId }) => extensionId !== "agentConversations");
     // Match the runner's Pi inventory, including its send_file reservation.
     const usedToolNames = new Set(["read", "bash", "edit", "write", "tool_search", "codemode"]);
     const sendFileName = claimAgentToolName("send_file", usedToolNames);

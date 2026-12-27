@@ -18,7 +18,7 @@ import type { AgentRunsService } from "./agent-runs.js";
 import { roomFileTools, roomNotesTool } from "../rooms/file-tools.js";
 import type { RuntimeTool } from "../runtime-tools/server.js";
 import type { RoomStore } from "../rooms/store.js";
-import { ASK_AGENT_TOOL, type AskableAgent } from "./agent-runs.js";
+import type { AskableAgent } from "./agent-runs.js";
 import { durableCoreTools, executeDurableCoreTool } from "./core-tools.js";
 import { memoryToolDefinitions } from "./memory-tools.js";
 import { durableExtensionEnv } from "./env.js";
@@ -109,10 +109,14 @@ export function createDurableTools(
     const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared } = await authority(id);
     const descriptors = await getExtensionAgentTools(agent, config, runtime, principal.userId, { ...principal, env: durableExtensionEnv(agent, config) });
     const names = new Set(["read", "write", "edit", "bash", "tool_search", "codemode", "topics_get", "topics_update", "memory_keeper_run", "plan_get", "plan_update", TURN_PLAN]);
+    // Not in a room, and not for an agent with nobody to ask and no run of its own.
+    const canAsk = !!askAgent && descriptors.some(({ extensionId }) => extensionId === "agentConversations") &&
+      !!await askableFor?.(id).catch(() => undefined);
     const all: Array<Omit<ExtensionAgentTool, "execute"> & { extensionId: string; extensionDescription?: string; kind: "extension" | "core" | "room" }> = [
       ...(roomProject ? [...roomFileTools, roomNotesTool] : []).map((tool) => ({ ...tool, kind: "room" as const, extensionId: "roomFiles" })),
       ...descriptors.filter(({ extensionId }) =>
         !(shared && extensionId === "deviceTools") &&
+        !(extensionId === "agentConversations" && !canAsk) &&
         runtime.isEnabled(extensionId, config) && agent.extensions?.[extensionId]?.enabled !== false)
         .map((tool) => {
           const descriptor = { ...tool, kind: "extension" as const };
@@ -138,10 +142,6 @@ export function createDurableTools(
       ...durableCoreTools(config, legacyHistoryEnabled)
         .map((tool) => ({ ...tool, kind: "core" as const, extensionId: "core", core: true })),
     ];
-    if (askAgent && askableFor) {
-      const askable = await askableFor(id).catch(() => undefined);
-      if (askable) all.push({ ...ASK_AGENT_TOOL, kind: "core", extensionId: "core" });
-    }
     return all.map(({ name, description, parameters, outputSchema, extensionId, kind, core, namespace, extensionDescription, mcp }) => claimToolDescriptor(
       { name, description, parameters, outputSchema, extensionId, kind, core, namespace, extensionDescription, mcp }, names,
     ));
@@ -181,22 +181,6 @@ export function createDurableTools(
       }
       return roomProject.execute(canonicalName, args, agent.name, mayWrite);
     }
-    if (kind === "core" && canonicalName === "ask_agent") {
-      if (!askAgent) return { isError: true, error: "Tool is no longer available." };
-      // No abort check here: the service uses the signal to end only the wait.
-      try {
-        return await askAgent(id, args, callId, signal, {
-          workspace: agent.workspaceDir ?? agent.workspace,
-          conversationFiles: principal.conversationFiles.hostPath,
-          sandbox: sandboxFileAccess?.(),
-          sandboxRequired: agent.sandbox?.enabled === true,
-          signal,
-        });
-      } catch (error) {
-        if (signal?.aborted) throw error;
-        return { isError: true, error: error instanceof Error ? error.message : String(error) };
-      }
-    }
     if (kind === "core") {
       if (canonicalName === "legacy_history" && !legacyHistoryEnabled) {
         return { isError: true, error: "Tool is no longer available." };
@@ -212,6 +196,22 @@ export function createDurableTools(
     }
     if (!runtime.isEnabled(extensionId, config) || agent.extensions?.[extensionId]?.enabled === false) {
       return { isError: true, error: "Tool is no longer available." };
+    }
+    if (extensionId === "agentConversations" && canonicalName === "ask_agent") {
+      if (!askAgent) return { isError: true, error: "Tool is no longer available." };
+      // No abort check here: the service uses the signal to end only the wait.
+      try {
+        return await askAgent(id, args, callId, signal, {
+          workspace: agent.workspaceDir ?? agent.workspace,
+          conversationFiles: principal.conversationFiles.hostPath,
+          sandbox: sandboxFileAccess?.(),
+          sandboxRequired: agent.sandbox?.enabled === true,
+          signal,
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        return { isError: true, error: error instanceof Error ? error.message : String(error) };
+      }
     }
     if (extensionId === "sessionHistory" && canonicalName === "session_history") {
       signal?.throwIfAborted();

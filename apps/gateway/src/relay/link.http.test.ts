@@ -783,6 +783,19 @@ describe("browser link between two real gateways", () => {
     await member("PUT", subagents + "/builtin-models", 403, { enabled: false });
     await member("PUT", subagents + "/hop-limit", 403, { hopLimit: 6 });
 
+    const conversations = "/api/admin/agent-conversations";
+    expect(await json(await owner("GET", conversations, 200))).toEqual({ hopLimit: 5 });
+    await owner("PUT", conversations, 200, { hopLimit: 4 });
+    expect(await json(await owner("GET", conversations, 200))).toEqual({ hopLimit: 4 });
+    expect(await json(await owner("PUT", "/api/admin/features/agentConversations", 200, { enabled: false }))).toEqual({ state: "off" });
+    await owner("PUT", "/api/admin/features/agentConversations", 200, { enabled: true });
+    await admin("GET", conversations, 403);
+    await admin("PUT", conversations, 403, { hopLimit: 6 });
+    await admin("PUT", "/api/admin/features/agentConversations", 403, { enabled: false });
+    await member("GET", conversations, 403);
+    await member("PUT", conversations, 403, { hopLimit: 6 });
+    await member("PUT", "/api/admin/features/agentConversations", 403, { enabled: false });
+
     const features = "/api/admin/features";
     expect(await json(await owner("GET", features, 200))).toMatchObject({ scheduler: { state: "on" }, subagents: { state: "on" } });
     expect(await json(await owner("PUT", features + "/scheduler", 200, { enabled: false }))).toMatchObject({ state: "off" });

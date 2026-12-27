@@ -114,7 +114,7 @@ describe("startup validation", () => {
       const extensions = await loadExtensions(config);
       // Core extensions load without config, and so does the scheduler.
       await expect(validateStartupConfig(config, extensions)).resolves.toEqual({
-        loaded: ["canvas", "sessionHistory", "deviceTools", "webhooks", "subagents", "human-chat", "scheduler"],
+        loaded: ["canvas", "sessionHistory", "agentConversations", "deviceTools", "webhooks", "subagents", "human-chat", "scheduler"],
         skipped: [],
       });
       expect(
@@ -286,7 +286,7 @@ describe("startup validation", () => {
 
     const extensions = await loadExtensions(config);
     await expect(validateStartupConfig(config, extensions)).resolves.toEqual({
-      loaded: ["canvas", "sessionHistory", "deviceTools", "webhooks", "subagents", "human-chat", "scheduler", "heartbeat"],
+      loaded: ["canvas", "sessionHistory", "agentConversations", "deviceTools", "webhooks", "subagents", "human-chat", "scheduler", "heartbeat"],
       skipped: [],
     });
   });

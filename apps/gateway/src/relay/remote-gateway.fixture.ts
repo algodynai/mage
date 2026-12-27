@@ -30,6 +30,8 @@ piAdapter.run = async (params) => {
   return { text };
 };
 
+const { getExtensionRuntime } = await import("../extensions/registry.js");
+getExtensionRuntime().load([(await import("../durable/agent-conversations-extension.js")).agentConversationsExtension]);
 const { startServer } = await import("../server/index.js");
 const { createDurableFaux } = await import("../durable/faux.js");
 const faux = createDurableFaux();

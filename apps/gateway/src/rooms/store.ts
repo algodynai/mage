@@ -17,7 +17,7 @@ import { attachRoomFile, executeRoomProjectTool, roomProjectPrompt, type RoomAtt
 import { threadDigest } from "../durable/memory.js";
 import { getAgent } from "../config/index.js";
 import { roomAgentsBlock } from "../durable/prompt.js";
-import { configuredHopLimit } from "../durable/hop-limit.js";
+import { agentConversationsOn, configuredHopLimit } from "../durable/hop-limit.js";
 import { firstLine, SURFACE_THREAD_IDLE_MS } from "../durable/threads.js";
 
 export type RoomChannelBinding = ChannelAddress & { id: string; roomId: string; boundBy: string; createdAt: number };
@@ -1013,7 +1013,7 @@ export class RoomStore {
   private agentsPrompt(roomId: string, reader: string): string | undefined {
     const members = this.mentionableAgents(roomId).flatMap((id) => this.membership(roomId, id) ?? [])
       .filter((member) => this.present(member));
-    if (members.length < 2 || !members.some(({ agentId }) => agentId === reader)) return;
+    if (members.length < 2 || !members.some(({ agentId }) => agentId === reader) || !agentConversationsOn()) return;
     return roomAgentsBlock(members.filter(({ agentId }) => agentId !== reader).map((member) => {
       const id = member.agentId;
       const role = member.peer ? this.linked?.advertised(member)?.description : getAgent(id)?.role;
@@ -1075,7 +1075,9 @@ export class RoomStore {
 
       const agentTurn = metadata.kind === "agent" ? this.mentionLog.agentTurn({
         roomId, threadId, agentId: metadata.agentId, text, replyTo: metadata.replyTo ?? [], failed: metadata.failed,
-        agents: this.isArchived(roomId) || !this.mentionableAgents(roomId).includes(metadata.agentId) ? [] : this.mentionableAgents(roomId),
+        // With no agents, a mention stays plain text and wakes nobody.
+        agents: this.isArchived(roomId) || !this.mentionableAgents(roomId).includes(metadata.agentId) || !agentConversationsOn()
+          ? [] : this.mentionableAgents(roomId),
         anchor: this.liveRunAnchor(roomId, metadata.agentId, threadId, metadata.replyTo),
       }) : undefined;
       const settle = (rowId?: string) => metadata.kind === "agent" && agentTurn ? this.mentionLog.settleTurn({

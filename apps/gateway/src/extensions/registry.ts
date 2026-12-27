@@ -11,6 +11,7 @@ import { taskLifecycleExtension } from "../tasks/extension.js";
 import { capabilityDiscoveryExtension } from "../capabilities/extension.js";
 import { canvasExtension } from "../canvas/index.js";
 import { sessionHistoryExtension } from "../session-history/index.js";
+import { agentConversationsExtension } from "../durable/agent-conversations-extension.js";
 import { deviceToolsExtension } from "../relay/device-extension.js";
 
 type ExtensionRegistration = {
@@ -434,6 +435,7 @@ const coreExtensions: Extension[] = [
   capabilityDiscoveryExtension,
   canvasExtension,
   sessionHistoryExtension,
+  agentConversationsExtension,
   deviceToolsExtension,
 ];
 

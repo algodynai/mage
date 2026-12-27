@@ -193,7 +193,8 @@ The ID is `<id>@<gateway name>`. A local agent with exactly that ID wins.
 - The run uses the account, credentials, tools and files of the linked gateway. It gets the message only, not your request.
 - An agent there can ask other agents there. Those runs show in the same conversation.
 - The hop limit of the gateway where the conversation started applies there too. A change reaches its unfinished runs at once, or after the reconnect. An older gateway keeps the first value.
-- A superadmin of a linked gateway can change its hop limit from this computer (`PUT /api/admin/subagents/hop-limit`).
+- A superadmin of a linked gateway can change its hop limit from this computer (`PUT /api/admin/agent-conversations`).
+- Each gateway has its own Agent Conversations switch. While one side is off, neither side can ask the other. A superadmin can change the switch of a linked gateway (`PUT /api/admin/features/agentConversations`). A request that already left this computer, and waits for approval on the other one, continues.
 - A call to an offline gateway fails at once. A live run continues there, and the report arrives after the link returns.
 - After 1 hour offline, the run fails. `MAGE_LINKED_RUN_OFFLINE_MS` changes this limit. A later reply is stored and wakes no agent.
 - A stop that you make while the gateway is offline goes out after the link returns.

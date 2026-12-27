@@ -73,8 +73,9 @@ nothing until the request carries `warningAccepted: true`.
 
 ### Features
 
-- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state }, orchestrator: { state, projects, settings: { projects, concurrency } }, langfuse }`. For all but `langfuse`, `state` is `on` or `off`. The orchestrator can also be `needs_setup` (not on, and no project folder). `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
+- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state }, agentConversations: { state }, orchestrator: { state, projects, settings: { projects, concurrency } }, langfuse }`. For all but `langfuse`, `state` is `on` or `off`. The orchestrator can also be `needs_setup` (not on, and no project folder). `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
 - `PUT /api/admin/features/scheduler` and `PUT /api/admin/features/subagents` take `{ enabled }` and return the new state of that feature. The change is saved in `mage.json` and applies without a restart. Other keys stay.
+- `PUT /api/admin/features/agentConversations` takes `{ enabled }` and returns `{ state }`. It writes the root key `agentConversations.enabled` and keeps `hopLimit`. It applies to the whole gateway without a restart (see [Agent Conversations](#agent-conversations-settings)).
 - `PUT /api/admin/features/orchestrator` takes `{ enabled?, settings?: { projects?, concurrency? } }` and returns the new `orchestrator` value. A missing or empty field keeps its saved value. `concurrency` is the number of agents that work at once (default 3). Mage saves the folders as typed, trimmed. A turn-on without a folder returns 400 `needs_setup`. A folder that Mage cannot use returns 400 `invalid_projects` with `issues`, one string for each bad folder. Mage checks the folders before it saves them.
 
 Single-user owners and multi-user superadmins can use these routes on the selected gateway, also through a linked gateway. Other accounts get 403. A wrong body (also a `concurrency` that is not a positive integer) returns 400 `invalid_body`, and another id returns 404. If the save or the reload fails, the answer is 500 `apply_failed` with the reason in `message`, and `mage.json` is restored. Each change makes a `features.update` audit entry.
@@ -98,10 +99,22 @@ Mage checks the keys (`GET <baseUrl>/api/public/projects`, 10 second timeout, no
 
 The public key and the server are saved in `mage.json`. A new secret key is saved in `$MAGE_HOME/.env` as `LANGFUSE_SECRET_KEY`, and `mage.json` refers to it. A field is in `locked` when an environment variable gives its value and `$MAGE_HOME/.env` does not hold the same value. `secretKey` is also locked when the environment sets `LANGFUSE_SECRET_KEY` outside `.env`.
 
+### Agent Conversations settings
+
+- `GET /api/admin/agent-conversations` returns `{ hopLimit }`, also when Natural conversations is off for the account.
+- `PUT /api/admin/agent-conversations` takes `{ hopLimit }`, an integer from 1 to 10, and returns `{ ok: true }`. Other values return 400 `invalid_body`. It keeps the switch. The access rules, the origin check and the save errors are those of `/api/admin/subagents`. A change makes an `agent_conversations.update` audit entry.
+- The switch is on the [Features](#features) routes. A missing `agentConversations.enabled` means on.
+- While the feature is off:
+  - Agents get no agent list and no `ask_agent` tool. They cannot start or resume a request.
+  - An `@mention` by an agent in a room starts nothing. A mention by a person still works.
+  - A linked gateway gets an empty agent list. A request that arrives gets an error with the reason. A request that waits for approval ends, and its card closes.
+  - Runs that already work finish, report back and can be stopped. Past conversations stay readable.
+- `GET /api/capabilities` lists `agentConversations` in `extensions` only while the feature is on.
+
 ### Subagent settings
 
 - `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis, hopLimit? }`. `hopLimit` is absent when Natural conversations is off for the account.
-- `PUT /api/admin/subagents/hop-limit` takes `{ hopLimit }`, an integer from 1 to 10. Other values return 400 `invalid_body`. It saves `agentConversations.hopLimit` also when the extension is off.
+- `PUT /api/admin/subagents/hop-limit` takes `{ hopLimit }`, an integer from 1 to 10. Other values return 400 `invalid_body`. It saves `agentConversations.hopLimit` also when the extension is off, and keeps the Agent Conversations switch. `PUT /api/admin/agent-conversations` saves the same value.
 - `GET /api/admin/subagents/models` returns the agent picker catalog with Device models limited to installed, allowed Pi CLI, Codex CLI and Claude Code runtimes.
 - `PUT /api/admin/subagents/builtin-models` takes `{ enabled }`.
 - `POST /api/admin/subagents/profiles` takes `{ profile }`. Edit with `PUT` or remove with `DELETE` at `/api/admin/subagents/profiles?name=<current name>`.
@@ -892,7 +905,7 @@ request without text uses the message of the first run that the viewer can see.
 
 `GET /api/agents/:id/askable-agents` returns the agents that this agent can ask
 for the viewer. It has the same access check as the agent run routes. It returns
-404 when Durable mode is off.
+404 when Durable mode is off. While Agent Conversations is off, the answer is 200 with no agents and empty `instructions`.
 
 ```ts
 {

@@ -426,3 +426,36 @@ it("refuses a request of a linked agent over the limit of the gateway that keeps
     await hub.close();
   }
 }, 90_000);
+
+// ALG-1158: each gateway has its own switch, and it stops asks in both directions.
+it.each(["this gateway", "the other gateway"])("lists no linked agent while Agent Conversations is off on %s", async (side) => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const flip = async (enabled: boolean) => expect((await (side === "this gateway"
+    ? desktop.request("/api/admin/features/agentConversations", json("PUT", { enabled }))
+    : hub.request("alice", "/api/admin/features/agentConversations", json("PUT", { enabled })))).status).toBe(200);
+  const ids = async (response: Promise<Response>) => (await (await response).json() as { agents: { id: string }[] }).agents.map((agent) => agent.id);
+  const here = () => ids(desktop.request("/api/agents/pilot/askable-agents"));
+  const there = () => ids(hub.request("alice", "/api/agents/iris/askable-agents"));
+
+  await flip(false);
+  if (side === "this gateway") {
+    expect(await here()).toEqual([]);
+    // The other gateway has its own switch on: its agents still have each other, and none of this gateway.
+    await until(async () => expect(await there()).toEqual(["pilot"]));
+  } else {
+    expect(await there()).toEqual([]);
+    await until(async () => expect((await here()).filter((id) => id.endsWith("@ridge"))).toEqual([]));
+    expect(await here()).toContain("scout");
+  }
+  await desktop.script(ask({ message: "Count the pear crates." }), "I go on alone.");
+  await send(gateways, "Ask Iris to count.");
+  await until(async () => expect(await feedText(gateways)).toContain("I go on alone."));
+  // With this gateway off, the call has no tool. With the other one off, its agent is not there.
+  if (side === "this gateway") expect(await history(gateways)).toContain('"isError":true');
+  else expect(await desktop.prompts()).toContain("You can ask: Iris, scout.");
+  expect(await hubRuns(gateways)).toEqual([]);
+
+  await flip(true);
+  await until(async () => expect(await here()).toContain("iris@ridge"));
+}, 90_000);

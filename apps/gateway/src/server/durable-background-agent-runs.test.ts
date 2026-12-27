@@ -76,6 +76,30 @@ it.each(["sync", "async"] as const)("ends a job after the final answer of a %s a
   }
 }, 40_000);
 
+// ALG-1158: Testing Decisions of the issue, approved by Pom.
+it("gives jobs and webhooks no ask_agent and no agent list while Agent Conversations is off", async () => {
+  let ctx!: ExtensionContext;
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout], startChannels(context) { ctx = context; } });
+  try {
+    const off = await gateway.request("local", "/api/admin/features/agentConversations", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    gateway.script("Counted alone.", "Noted alone.");
+    await ctx.runJobTick!({ ...tick, signal: new AbortController().signal });
+    const admission = await ctx.submitWebhookInput!({ agentId: "pilot", owner: "local", name: "deploy-failed", requestId: "one", text: "Deploy failed." });
+    if (admission.status !== "admitted" || !admission.settled) throw new Error("The webhook was not admitted.");
+    await admission.settled;
+    expect(gateway.callCount()).toBe(2);
+    for (const call of [0, 1]) {
+      expect(gateway.offeredTools(call)).not.toContain("ask_agent");
+      expect(gateway.prompt(call)).not.toContain("<available_agents>");
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
 it("stops a job that only waits, with the runs two levels down, and wakes nobody", async () => {
   const bird = { id: "bird", model: { provider: "faux", model: "fixture" } };
   let ctx!: ExtensionContext;

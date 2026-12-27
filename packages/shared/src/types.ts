@@ -1312,8 +1312,8 @@ const GatewayCommonFields = {
     /** Rings and bars show the share used (default) or the share left. */
     display: z.enum(["used", "left"]).optional(),
   }).optional(),
-  /** Limits for agents that ask each other with `ask_agent`. */
-  agentConversations: z.object({ hopLimit: HopLimitSchema.optional() }).strict().optional(),
+  /** The switch and limits for agents that ask each other with `ask_agent`. Without `enabled`, the feature is on. */
+  agentConversations: z.object({ enabled: z.boolean().optional(), hopLimit: HopLimitSchema.optional() }).strict().optional(),
   localUser: z.object({ name: z.string().optional(), email: z.string().optional() }).optional(),
   modelRouting: ModelRoutingConfigSchema.optional().default({}),
   apps: z.object({

@@ -15,7 +15,7 @@ import { readToolLabels } from "../maintenance/tool-labels.js";
 import { cutTimelineBars, type TimelineSpan, type TimelineStep, type TimelineWait } from "./timeline-bars.js";
 import { requireActorExecution, userMayReadTeamRuns } from "../extensions/runtime.js";
 import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
-import { hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
+import { agentConversationsOn, hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
 import { deliverRunFiles, discardRunFiles, parseRunFiles, removeRunFiles, runFileList, snapshotRunFiles, type RunFile, type RunFileSource } from "./run-files.js";
 
 export type AgentRunStatus = "working" | "waiting" | "done" | "failed" | "stopped";
@@ -319,30 +319,9 @@ function resolveAskedAgent(name: string): { targetId: string; askedGateway?: str
   return { targetId: name };
 }
 
-export const ASK_AGENT_TOOL = {
-  name: "ask_agent",
-  core: true,
-  description:
-    "Ask another agent for help. Actions: start (agent, message), resume (runId, message), " +
-    "status (runId, wait), stop (runId), list. start and resume take mode: sync (default) waits for a short answer in this turn; " +
-    "async hands off long work, so end your turn and one later message brings all reports. " +
-    "If a sync result says the run is still working, call status with wait true, or end your turn and get the report later.",
-  parameters: {
-    type: "object",
-    properties: {
-      action: { type: "string", enum: ["start", "resume", "status", "stop", "list"] },
-      agent: { type: "string", description: "ID of the agent to ask (start)." },
-      runId: { type: "string", description: "Run ID (resume, status, stop)." },
-      message: { type: "string", description: "Request for the agent (start, resume)." },
-      files: { type: "array", items: { type: "string" }, description: "Files to attach." },
-      wait: { type: "boolean", description: "Wait for the answer (status)." },
-      mode: { type: "string", enum: ["sync", "async"], description: "sync waits, async hands off (start, resume)." },
-    },
-    required: ["action"],
-    additionalProperties: false,
-  },
-};
-
+const CONVERSATIONS_OFF = "Agent Conversations is off on this gateway. Answer without the other agent.";
+/** What an agent of a linked gateway reads. */
+export const CONVERSATIONS_OFF_ELSEWHERE = "Agent Conversations is off on the other gateway. Go on without this agent.";
 const LIVE = "status IN ('working','waiting')";
 const INTERRUPTED = "Interrupted by a gateway restart";
 const POLL_MS = 250;
@@ -1172,6 +1151,8 @@ export class AgentRunsService {
 
   /** Local agents, then agents of connected linked gateways. Only the local user of a desktop has links. */
   async askableAll(owner: string, callerAgentId: string): Promise<AskableAgent[]> {
+    // Not in `askable`: that one also decides which past runs a person can see.
+    if (!agentConversationsOn()) return [];
     const local = await this.askable(owner, callerAgentId);
     const linked = await this.links?.list(owner) ?? [];
     return [...local, ...linked.filter((agent) => !getAgent(agent.id))
@@ -1307,6 +1288,7 @@ export class AgentRunsService {
 
   private async start(input: AskToolInput, agent: string, message: string, paths: string[], handOff: boolean, resumed?: AgentRunRecord): Promise<unknown> {
     const { callerAgentId, owner, caller } = input;
+    if (!agentConversationsOn()) return failure(CONVERSATIONS_OFF);
     // A local agent with exactly that ID wins. Then a linked gateway name. Then the suffix of this gateway.
     const link = !getAgent(agent) ? this.links?.gatewayOf(owner, agent) : undefined;
     if (resumed?.askedPeer && !this.links?.connected(resumed.askedPeer)) return failure(`${resumed.askedGateway} is offline`);
@@ -1342,7 +1324,8 @@ export class AgentRunsService {
       return result;
     };
 
-    // No await from here to the insert, so the busy check and the hop count stay true.
+    // No await from here to the insert, so the switch, the busy check and the hop count stay true.
+    if (!agentConversationsOn()) return refuse(failure(CONVERSATIONS_OFF));
     if (resumed) {
       const busy = this.store.liveRunInSession(resumed.sessionKey, resumed.askedAgentId);
       if (busy) return refuse(failure(`That conversation is still working (run ${busy.id}). Call status with wait true to wait for it.`));
@@ -1534,6 +1517,8 @@ export class AgentRunsService {
     const existing = this.store.getRun(start.runId);
     if (existing) return existing.callerPeer === peer.key && !existing.askedPeer ? { ok: true } : { refused: true };
     const askable = await this.askable(peer.userId, "");
+    // After the wait, so the switch stays true until the insert. An error and not a refusal, so the other agent reads why.
+    if (!agentConversationsOn()) return { error: CONVERSATIONS_OFF_ELSEWHERE };
     if (!askable.some((agent) => agent.id === start.agent)) return { refused: true };
     const conversation = this.store.getConversation(start.conversationId);
     if (conversation && (conversation.actingUser !== peer.userId ||

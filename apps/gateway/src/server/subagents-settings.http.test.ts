@@ -208,3 +208,43 @@ it("reads and saves the hop limit, drops the key at the default and refuses bad 
   expect((await save(3)).status).toBe(200);
   expect(await config()).toEqual(before);
 });
+
+// ALG-1158: the seams are in its Testing Decisions (HTTP, files on disk), approved by Pom on the issue.
+it("saves the hop limit on its own route and keeps the switch on both routes", async () => {
+  const url = "/api/admin/agent-conversations";
+  const config = async () => JSON.parse(await fs.readFile(file, "utf8"));
+  const { listSettingsChanges } = await import("../audit/store.js");
+  const audited = () => listSettingsChanges().entries.filter(({ action }) => action === "agent_conversations.update");
+  const count = audited().length;
+  // The limit belongs to the gateway, so it shows also without Natural conversations.
+  expect((await request("PUT", "/api/me/durable-mode", { enabled: false })).status).toBe(200);
+  const first = await request("GET", url);
+  expect(first.status).toBe(200);
+  expect(first.headers.get("cache-control")).toBe("no-store");
+  expect(await first.json()).toEqual({ hopLimit: 3 });
+  expect((await request("PUT", "/api/admin/features/agentConversations", { enabled: false })).status).toBe(200);
+
+  const saved = await request("PUT", url, { hopLimit: 7 });
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ ok: true });
+  expect((await config()).agentConversations).toEqual({ enabled: false, hopLimit: 7 });
+  expect(await (await request("GET", url)).json()).toEqual({ hopLimit: 7 });
+  expect((await request("PUT", url, { hopLimit: 3 })).status).toBe(200);
+  expect((await config()).agentConversations).toEqual({ enabled: false });
+  expect((await request("PUT", settings + "/hop-limit", { hopLimit: 5 })).status).toBe(200);
+  expect((await config()).agentConversations).toEqual({ enabled: false, hopLimit: 5 });
+  expect((await request("PUT", settings + "/hop-limit", { hopLimit: 3 })).status).toBe(200);
+  expect((await config()).agentConversations).toEqual({ enabled: false });
+
+  for (const hopLimit of [0, 11, 2.5, "4", undefined]) {
+    const response = await request("PUT", url, { hopLimit });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_body" });
+  }
+  const foreign = await fetch(origin + url, { method: "PUT",
+    headers: { "Content-Type": "application/json", Origin: "https://evil.example" }, body: JSON.stringify({ hopLimit: 4 }) });
+  expect(foreign.status).toBe(403);
+  expect((await config()).agentConversations).toEqual({ enabled: false });
+  // Only the two saves of the new route have this action.
+  expect(audited().length).toBe(count + 2);
+});

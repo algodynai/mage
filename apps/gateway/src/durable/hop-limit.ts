@@ -2,6 +2,11 @@ import { loadConfig } from "../config/index.js";
 
 export const DEFAULT_HOP_LIMIT = 3;
 
+/** Whether agents of this gateway can ask each other, across gateways and in rooms too. */
+export function agentConversationsOn(): boolean {
+  return loadConfig().agentConversations?.enabled !== false;
+}
+
 /** The limit that the setting of this gateway gives. */
 export function configuredHopLimit(): number {
   return loadConfig().agentConversations?.hopLimit ?? DEFAULT_HOP_LIMIT;

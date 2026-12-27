@@ -824,3 +824,21 @@ it("hides Grug from an account that lost access to him", async () => {
   expect((await relayed(linked, `/${id}/runs/${runId}`)).status).toBe(404);
   pom.close();
 }, 90_000);
+
+// ALG-1158: a card that nobody can use must not stay.
+it("closes a waiting card when Agent Conversations goes off, and gives the asking agent the reason", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const pom = await page(gateways, POM);
+  hub.script(askTool(LODE, "Count the loaves."), "Pom goes on alone.");
+  pom.send("Ask Lode.");
+  const card = await pom.card();
+
+  expect((await desktop.request("/api/admin/features/agentConversations", json("PUT", { enabled: false }))).status).toBe(200);
+  await until(() => expect(pom.cards()).toEqual([]));
+  expect(pom.resolved.has(card.approvalId)).toBe(true);
+  await until(async () => expect(await hubHistory(gateways)).toContain(
+    "Agent Conversations is off on the other gateway. Go on without this agent."));
+  expect(await localRuns(gateways, "scout")).toEqual([]);
+  pom.close();
+}, 90_000);

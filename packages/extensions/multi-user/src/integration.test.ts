@@ -511,7 +511,7 @@ describe("multi-user integration", () => {
         version: 2,
         ribbonAvatars: true,
         apps: { available: false },
-        extensions: { canvas: true, deviceTools: true, sessionHistory: true, webhooks: true, subagents: true, scheduler: true },
+        extensions: { canvas: true, deviceTools: true, sessionHistory: true, agentConversations: true, webhooks: true, subagents: true, scheduler: true },
         agents: ["main"],
         multiUser: false,
         enableCronMonitoring: false,

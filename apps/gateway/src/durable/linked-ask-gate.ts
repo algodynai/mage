@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { addGatewaySuffix } from "@mage/shared/agent-id-wire";
 import { envLimit } from "../config/limits.js";
-import { getAgent } from "../config/index.js";
+import { getAgent, onLoadedConfig } from "../config/index.js";
 import { getDeviceApprovals, MAX_APPROVAL_COMMAND_CHARS, type DeviceApprovals } from "../relay/device-approvals.js";
 import { linkedRoomPeerKey } from "../relay/device-link-client.js";
 import { deviceAgentKey, deviceChatKey, getDeviceSettingsStore, type DeviceSettingsStore } from "../relay/device-settings.js";
 import { getDeviceTurns } from "../relay/device-turns.js";
 import type { RemoteGateway } from "../relay/store.js";
-import type { AgentRunAcceptance, AgentRunPeer, AgentRunsService, LinkedChat, RemoteStart, WireFile } from "./agent-runs.js";
+import { CONVERSATIONS_OFF_ELSEWHERE, type AgentRunAcceptance, type AgentRunPeer, type AgentRunsService, type LinkedChat, type RemoteStart, type WireFile } from "./agent-runs.js";
+import { agentConversationsOn } from "./hop-limit.js";
 import { deliverRunFiles, discardRunFiles, fileBytes, keepRunFile, MAX_FILE_MB, removeRunFiles, validIncoming, type RunFile } from "./run-files.js";
 
 /** The user has this long to answer a request. */
@@ -60,13 +61,23 @@ export class LinkedAskGate {
   private readonly endedRequests = new Map<string, Ended>();
   private readonly approvals: DeviceApprovals;
   private readonly settings: () => DeviceSettingsStore;
+  private readonly unsubscribe: () => void;
 
   constructor(private readonly options: LinkedAskGateOptions) {
     this.approvals = options.approvals ?? getDeviceApprovals();
     this.settings = options.settings ?? getDeviceSettingsStore;
+    // A save through the API and a hand edit of mage.json both get here.
+    this.unsubscribe = onLoadedConfig(() => {
+      if (agentConversationsOn()) return;
+      for (const request of [...this.requests.values()]) {
+        this.end(request, { denied: "error", error: CONVERSATIONS_OFF_ELSEWHERE });
+        request.waiting.abort.abort();
+      }
+    });
   }
 
   close() {
+    this.unsubscribe();
     for (const request of this.requests.values()) request.waiting.abort.abort();
     this.requests.clear();
   }
@@ -86,6 +97,8 @@ export class LinkedAskGate {
     const refusal = this.refusedFile(start) ?? await service.acceptance(peer, start);
     if (refusal) return refusal;
     const parentRunId = await service.parentOf(start);
+    // The switch can go off during the wait, before the request is one that the switch ends.
+    if (!agentConversationsOn()) return { error: CONVERSATIONS_OFF_ELSEWHERE };
     // A second copy of the same request can arrive during the reads above.
     const again = this.knownAnswer(peer, start);
     if (again) return again;
@@ -169,6 +182,8 @@ export class LinkedAskGate {
     const refusal = this.refusedFile(start) ?? await service.acceptance(peer, start);
     if (refusal) return refusal;
     const parentRunId = await service.parentOf(start);
+    // The switch can go off during the wait, before the request is one that the switch ends.
+    if (!agentConversationsOn()) return { error: CONVERSATIONS_OFF_ELSEWHERE };
 
     const chat = this.chatOf(peer.key, start);
     const settings = this.settings();

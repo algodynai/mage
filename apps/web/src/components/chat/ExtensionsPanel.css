@@ -579,3 +579,8 @@
     row-gap: 2px;
   }
 }
+
+/* The title block of the catalog view is tighter than the one of the settings, so the line fits in two on a phone. */
+.extensions-catalog .ext-settings-top { gap: 8px; margin-bottom: 20px; }
+.extensions-panel .extensions-catalog .ext-settings-title p { margin-top: 2px; }
+.extensions-catalog .ext-settings-top .ui-button { min-height: 28px; height: 28px; padding: 0 10px; font-size: 12px; }

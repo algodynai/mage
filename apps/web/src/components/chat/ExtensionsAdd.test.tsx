@@ -176,11 +176,13 @@ test("the OAuth app step signs in while it stays open, and then returns to the l
 
 test("Cancel and Change keep the typed values, and no question comes while the sign-in waits", async () => {
   const popup = popupStub();
-  const { listReads } = mount({ add: appGateway() });
+  const { listReads, gateway } = mount({ add: appGateway() });
   await openStep();
   fillApp();
   await signIn(popup);
   const before = listReads();
+  // The gateway adds the server while the user cancels.
+  gateway.added();
   fireEvent.click(button("Cancel"));
   await waitFor(() => expect(button("Save and connect").hasAttribute("disabled")).toBe(false));
   expect(listReads()).toBeGreaterThan(before);
@@ -188,9 +190,12 @@ test("Cancel and Change keep the typed values, and no question comes while the s
   fireEvent.click(button("Change"));
   expect(field().value).toBe(url);
   back();
-  getByRole(document.body, "button", { name: "Keep editing" });
+  fireEvent.click(getByRole(document.body, "button", { name: "Keep editing" }));
+  await waitFor(() => expect(queryByRole(document.body, "button", { name: "Keep editing" })).toBeNull());
+  expect(field().value).toBe(url);
+  back();
   fireEvent.click(getByRole(document.body, "button", { name: "Discard" }));
-  await waitFor(() => expect(button("Add custom extension")).toBeTruthy());
+  await waitFor(() => expect(button("Configure Cedar")).toBeTruthy());
 });
 
 test("Back while the sign-in waits asks nothing and ends it", async () => {

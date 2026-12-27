@@ -28,6 +28,7 @@ afterEach(() => {
 type Features = ReturnType<typeof features>;
 const features = () => ({
   scheduler: { state: "on", jobs: 4, agents: 2 },
+  agentConversations: { state: "on" },
   subagents: { state: "on" },
   orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [] as string[], concurrency: 3 } },
   langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: {
@@ -40,6 +41,7 @@ type Gateway = {
   features: Features;
   capabilities: Record<string, boolean>;
   writes: Write[];
+  hopLimit: number;
   /** Answers a request in place of the fixture. */
   answer?: (resource: string, method: string) => Response | Promise<Response> | undefined;
 };
@@ -47,8 +49,8 @@ type Gateway = {
 function gateway(change: (features: Features) => void = () => {}): Gateway {
   const state = features();
   change(state);
-  return { features: state, capabilities: { scheduler: true, subagents: state.subagents.state === "on",
-    orchestrator: state.orchestrator.state === "on" }, writes: [] };
+  return { features: state, capabilities: { scheduler: true, agentConversations: state.agentConversations.state === "on", subagents: state.subagents.state === "on",
+    orchestrator: state.orchestrator.state === "on" }, writes: [], hopLimit: 3 };
 }
 
 /** What the real gateway does with a write, as far as the page can see it. */
@@ -93,6 +95,13 @@ function open(path: string, options: {
         : { version: 2, multiUser: !!user, extensions, agents: [], user, apps: { available: false }, relayLink: { available: !!options.linked } });
     }
     if (resource === "/api/admin/features") return Response.json(target.features);
+    if (resource === "/api/admin/agent-conversations") {
+      if (method !== "PUT") return Response.json({ hopLimit: target.hopLimit });
+      const body = JSON.parse(String(init!.body));
+      target.writes.push({ path: resource, body });
+      target.hopLimit = body.hopLimit;
+      return Response.json({ ok: true });
+    }
     const write = /^\/api\/admin\/features\/(\w+)$/.exec(resource);
     if (write && method === "PUT") {
       const body = JSON.parse(String(init!.body));
@@ -112,6 +121,8 @@ function open(path: string, options: {
 const main = () => findByRole(document.body, "main", { name: "Features" });
 const sidebar = async () => within(await findByRole(document.body, "navigation", { name: "Settings" }));
 const toggle = async (name: string) => within(await main()).findByRole("switch", { name });
+const computerLinks = (navigation: Awaited<ReturnType<typeof sidebar>>) => navigation.getAllByRole("link")
+  .map((link) => link.textContent!.trim()).filter((_, index) => !navigation.getAllByRole("link")[index]!.getAttribute("href")!.startsWith("/settings/admin/"));
 const adminLinks = (navigation: Awaited<ReturnType<typeof sidebar>>) => navigation.getAllByRole("link")
   .filter((link) => link.getAttribute("href")?.startsWith("/settings/admin/")).map((link) => link.textContent?.trim());
 
@@ -123,6 +134,7 @@ it("lists the features of this gateway with their state, first in the This gatew
   for (const line of [
     "Turn parts of Mage on or off for every agent on this gateway.",
     "Agents run work at set times, like a morning brief.", "4 jobs",
+    "Agents ask each other for help, in chats and rooms.",
     "Agents hand work to other models and get the result back.",
     "Agents pick up issues from Linear or Plane and work on them.", "Needs a project folder",
     "Sends every agent run to Langfuse, so you can trace what happened.", "Needs Langfuse API keys",
@@ -130,11 +142,13 @@ it("lists the features of this gateway with their state, first in the This gatew
   ]) expect(text).toContain(line);
   expect(text).not.toContain("computer");
   expect(page.getAllByRole("switch").map((item) => [item.getAttribute("aria-label"), item.getAttribute("aria-checked")])).toEqual([
-    ["Scheduled jobs", "true"], ["Subagents", "true"], ["Orchestrator", "false"], ["Langfuse tracing", "false"],
+    ["Scheduled jobs", "true"], ["Agent Conversations", "true"], ["Subagents", "true"], ["Orchestrator", "false"], ["Langfuse tracing", "false"],
   ]);
   expect(page.getByRole("link", { name: "Choose the models" }).getAttribute("href")).toBe("/settings/subagents");
+  expect(page.getByRole("link", { name: "Set the hop limit" }).getAttribute("href")).toBe("/settings/agent-conversations");
   expect(page.queryByRole("button", { name: /^Edit/ })).toBeNull();
   const navigation = await sidebar();
+  expect(computerLinks(navigation).slice(-4, -1)).toEqual(["Skills", "Agent Conversations", "Subagents"]);
   expect(navigation.getByRole("link", { name: "Features", current: "page" }).getAttribute("href")).toBe("/settings/features");
   expect(navigation.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "This gateway"]);
 });
@@ -459,7 +473,7 @@ it("shows the loading rows, then a failure that Retry ends", async () => {
   expect(queryByRole(await main(), "alert")).toBeNull();
 });
 
-const superadminLinks = ["Users", "Teams", "Agent management", "Features", "Extensions", "MCP servers", "Skills", "Quota"];
+const superadminLinks = ["Users", "Teams", "Agent management", "Features", "Extensions", "MCP servers", "Skills", "Agent Conversations", "Quota"];
 
 it("lets a superadmin change the features of a direct gateway", async () => {
   const local = gateway((state) => { state.scheduler = { state: "on", jobs: 9, agents: 5 }; });
@@ -531,4 +545,194 @@ it("hides the Subagents section of Agent management while Subagents is off there
   history.pushState(null, "", "/settings/admin/agent-management?gateway=Lookout");
   dispatchEvent(new PopStateEvent("popstate"));
   await findByRole(document.body, "heading", { name: "Subagents" });
+});
+
+// Seam of the Testing Decisions of ALG-1166 (spec approved by Pom on the issue): the whole app with HTTP fixtures.
+it("switches Agent Conversations off and on without a reload, with its link and menu item", async () => {
+  const local = gateway();
+  open("/settings/features", { local });
+  const navigation = await sidebar();
+  const item = () => navigation.queryByRole("link", { name: "Agent Conversations" });
+  const link = async () => queryByRole(await main(), "link", { name: "Set the hop limit" });
+  const control = await press("Agent Conversations");
+  await waitFor(() => expect(checked(control)).toBe("false"));
+  await waitFor(() => expect(item()).toBeNull());
+  expect(await link()).toBeNull();
+  control.click();
+  await waitFor(() => expect(item()).toBeTruthy());
+  expect(await link()).toBeTruthy();
+  expect(local.writes.map((write) => write.body)).toEqual([{ enabled: false }, { enabled: true }]);
+});
+
+it("switches Agent Conversations of a linked gateway, and only its menu follows", async () => {
+  const harbor = gateway();
+  const local = open("/settings/admin/features?gateway=Harbor", { linked: { Harbor: harbor } });
+  const control = await toggle("Agent Conversations");
+  const navigation = await sidebar();
+  const items = () => navigation.queryAllByRole("link", { name: "Agent Conversations" }).map((link) => link.getAttribute("href"));
+  await waitFor(() => expect(items()).toEqual(["/settings/agent-conversations", "/settings/admin/agent-conversations?gateway=Harbor"]));
+  expect(within(await main()).getByRole("link", { name: "Set the hop limit" }).getAttribute("href")).toBe("/settings/admin/agent-conversations?gateway=Harbor");
+  control.click();
+  await waitFor(() => expect(items()).toEqual(["/settings/agent-conversations"]));
+  control.click();
+  await waitFor(() => expect(items()).toEqual(["/settings/agent-conversations", "/settings/admin/agent-conversations?gateway=Harbor"]));
+  expect(local.writes).toEqual([]);
+});
+
+it("shows in the row why the Agent Conversations switch failed, with the real state", async () => {
+  const local = gateway();
+  local.answer = (resource, method) => method === "PUT" ? Response.json({}, { status: 500 }) : undefined;
+  open("/settings/features", { local });
+  const control = await press("Agent Conversations");
+  expect((await alert()).textContent).toBe("Couldn’t turn off: Try again.");
+  expect(checked(control)).toBe("true");
+});
+
+const hopPage = () => findByRole(document.body, "main", { name: "Agent Conversations" });
+const stepper = async () => within(await within(await hopPage()).findByRole("group", { name: "Hop limit" }));
+const hopValue = async () => (await stepper()).getByRole("status").textContent;
+const step = async (name: "More hops" | "Fewer hops") => fireEvent.click((await stepper()).getByRole("button", { name }));
+const help = (hops: string, turns: number) => `How many times two agents can go back and forth in one conversation. A hop is one question and its reply, so ${hops} up to ${turns} turns between the same two agents. It doesn’t limit how many agents a conversation can reach.`;
+
+it("shows the hop limit of this computer on its own page, also while Subagents is off", async () => {
+  open("/settings/agent-conversations", { desktop: true, local: gateway((state) => { state.subagents.state = "off"; }) });
+  expect(await hopValue()).toBe("3");
+  const page = within(await hopPage());
+  expect(page.getByRole("heading", { level: 1, name: "Agent Conversations" })).toBeTruthy();
+  expect((await hopPage()).textContent).toContain("How agents on this computer ask each other for help.");
+  expect(page.getByText("Hop limit")).toBeTruthy();
+  expect(page.getByText(help("3 hops are", 6))).toBeTruthy();
+  expect((await sidebar()).getByRole("link", { name: "Agent Conversations", current: "page" })).toBeTruthy();
+});
+
+it("steps the hop limit within its bounds and saves only the last of fast clicks", async () => {
+  const local = gateway();
+  const sent: number[] = [];
+  const answers: (() => void)[] = [];
+  local.answer = (resource, method) => {
+    if (resource !== "/api/admin/agent-conversations") return undefined;
+    if (method !== "PUT") return Response.json({ hopLimit: local.hopLimit });
+    return new Promise((resolve) => answers.push(() => resolve(Response.json({ ok: true }))));
+  };
+  open("/settings/agent-conversations", { local });
+  const read = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PUT") sent.push(JSON.parse(String(init.body)).hopLimit);
+    return read(input, init);
+  });
+  await hopValue();
+  await step("Fewer hops");
+  await step("Fewer hops");
+  expect(await hopValue()).toBe("1");
+  expect((await stepper()).getByRole<HTMLButtonElement>("button", { name: "Fewer hops" }).disabled).toBe(true);
+  expect((await hopPage()).textContent).toContain(help("1 hop is", 2));
+  for (let index = 0; index < 12; index++) await step("More hops");
+  expect(await hopValue()).toBe("10");
+  expect((await stepper()).getByRole<HTMLButtonElement>("button", { name: "More hops" }).disabled).toBe(true);
+  // One save runs at a time, and the last value follows it.
+  expect(sent).toEqual([2]);
+  local.hopLimit = 10;
+  answers[0]!();
+  await waitFor(() => expect(sent).toEqual([2, 10]));
+  answers[1]!();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(await hopValue()).toBe("10");
+  expect(sent).toEqual([2, 10]);
+});
+
+it("goes back to the saved hop limit and says that the save failed", async () => {
+  const local = gateway();
+  local.answer = (resource, method) => method === "PUT" ? Response.json({}, { status: 500 }) : undefined;
+  open("/settings/agent-conversations", { local });
+  await step("More hops");
+  expect((await within(await hopPage()).findByRole("alert")).textContent).toBe("Couldn’t save. Try again.");
+  expect(await hopValue()).toBe("3");
+});
+
+it("shows the loading rows of the hop limit, then a failure that Retry ends", async () => {
+  const local = gateway();
+  const held = Promise.withResolvers<Response>();
+  local.answer = (resource) => resource === "/api/admin/agent-conversations" ? held.promise : undefined;
+  open("/settings/agent-conversations", { local });
+  expect(await within(await hopPage()).findByRole("status", { name: "Loading Agent Conversations settings" })).toBeTruthy();
+  held.resolve(Response.json({}, { status: 500 }));
+  expect((await within(await hopPage()).findByRole("alert")).textContent).toContain("Couldn’t load the Agent Conversations settings.");
+  delete local.answer;
+  within(await hopPage()).getByRole("button", { name: "Retry" }).click();
+  expect(await hopValue()).toBe("3");
+});
+
+it("opens the hop limit of a linked gateway from its Features row, and saves it there", async () => {
+  const harbor = gateway();
+  harbor.hopLimit = 5;
+  const local = open("/settings/admin/features?gateway=Harbor", { linked: { Harbor: harbor } });
+  (await within(await main()).findByRole("link", { name: "Set the hop limit" })).click();
+  expect(await hopValue()).toBe("5");
+  expect(location_()).toBe("/settings/admin/agent-conversations?gateway=Harbor");
+  expect((await hopPage()).textContent).toContain("How agents on Harbor ask each other for help.");
+  expect((await sidebar()).getByRole("link", { name: "Agent Conversations", current: "page" }).getAttribute("href"))
+    .toBe("/settings/admin/agent-conversations?gateway=Harbor");
+  await step("More hops");
+  await waitFor(() => expect(harbor.writes).toEqual([{ path: "/api/admin/agent-conversations", body: { hopLimit: 6 } }]));
+  expect(local.writes).toEqual([]);
+});
+
+it("shows the hop limit to the superadmin of a direct gateway", async () => {
+  open("/settings/admin/agent-conversations", { role: "superadmin" });
+  expect(await hopValue()).toBe("3");
+  expect((await hopPage()).textContent).toContain("How agents on this gateway ask each other for help.");
+});
+
+it.each(["admin", "user"])("has no Agent Conversations item for a %s and refuses the page", async (role) => {
+  let read = false;
+  const local = gateway();
+  local.answer = (resource) => { if (resource === "/api/admin/agent-conversations") read = true; return undefined; };
+  open("/settings/admin/agent-conversations", { local, role });
+  await findByText(document.body, "You do not have access to this page.");
+  expect((await sidebar()).queryByRole("link", { name: "Agent Conversations" })).toBeNull();
+  expect(read).toBe(false);
+});
+
+it("says that a linked gateway was not reached, with a retry", async () => {
+  const harbor = gateway();
+  harbor.answer = (resource) => resource === "/api/admin/agent-conversations" ? Response.json({}, { status: 502 }) : undefined;
+  open("/settings/admin/agent-conversations?gateway=Harbor", { linked: { Harbor: harbor } });
+  const notice = await within(await hopPage()).findByText("Couldn’t reach Harbor. Its settings are unchanged.");
+  delete harbor.answer;
+  within(notice.closest<HTMLElement>('[role="alert"]')!).getByRole("button", { name: "Retry" }).click();
+  expect(await hopValue()).toBe("3");
+});
+
+it.each([
+  ["a single-user gateway", "/settings/agent-conversations", undefined, "/settings/features"],
+  ["a direct gateway", "/settings/admin/agent-conversations", "superadmin", "/settings/admin/features"],
+])("goes from the page of %s to its Features while Agent Conversations is off", async (_name, path, role, target) => {
+  open(path, { role, local: gateway((state) => { state.agentConversations.state = "off"; }) });
+  await waitFor(() => expect(location_()).toBe(target));
+  await toggle("Agent Conversations");
+  expect((await sidebar()).queryByRole("link", { name: "Agent Conversations" })).toBeNull();
+});
+
+it("goes to the Features of a linked gateway that has Agent Conversations off", async () => {
+  const harbor = gateway((state) => { state.agentConversations.state = "off"; });
+  open("/settings/admin/agent-conversations?gateway=Harbor", { linked: { Harbor: harbor } });
+  await waitFor(() => expect(location_()).toBe("/settings/admin/features?gateway=Harbor"));
+});
+
+it("stays on the page when the capabilities could not be read", async () => {
+  open("/settings/agent-conversations", { capabilities: () => Response.json({}, { status: 500 }) });
+  expect(await hopValue()).toBe("3");
+  expect(location_()).toBe("/settings/agent-conversations");
+});
+
+it("has no hop limit on the Subagents page or in Agent management", async () => {
+  open("/settings/subagents");
+  await findByRole(document.body, "switch", { name: "Built-in models" });
+  expect(queryByRole(document.body, "group", { name: /hop/i })).toBeNull();
+  dispose!();
+  document.body.replaceChildren();
+  open("/settings/admin/agent-management?gateway=Harbor", { linked: { Harbor: gateway() } });
+  await findByRole(document.body, "heading", { name: "Subagents" });
+  await findByRole(document.body, "switch", { name: "Built-in models" });
+  expect(queryByRole(document.body, "group", { name: /hop/i })).toBeNull();
 });

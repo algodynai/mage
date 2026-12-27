@@ -7,7 +7,7 @@ import { capabilities, capabilitiesFailed, capabilitiesReady, isExtensionEnabled
 import { stripBase } from "../lib/path";
 import { useRequester } from "../lib/requester";
 import { useSectionGateways } from "../lib/section-gateway";
-import { adminGatewayFromSearch, adminHref, adminPathFor, useAdminGateways } from "../lib/settings-nav";
+import { adminGatewayFromSearch, adminHref, adminPathFor, isPageOff, useAdminGateways } from "../lib/settings-nav";
 import { useIsPhone } from "../lib/viewport";
 import { LocalClis } from "./LocalClis";
 
@@ -29,7 +29,7 @@ export function ConfigurationRoute(props: { page: string; component: Component }
   const adminPage = () => props.page === "subagents" ? "agent-management" : props.page === "local-clis" ? "server-clis" : props.page;
   const target = () => `/settings/admin/${adminPage()}${params.tab ? `/${params.tab}` : ""}${location.search}`;
   // Only a good read of the capabilities says that the feature is off.
-  const off = () => props.page === "subagents" && capabilitiesReady() && !capabilitiesFailed() && !isExtensionEnabled("subagents");
+  const off = () => capabilitiesReady() && !capabilitiesFailed() && isPageOff(props.page, isExtensionEnabled);
   // A superadmin of this gateway has the Features page in Administration.
   const offTarget = () => !capabilities.multiUser ? "/settings/features" : isSuperadmin(capabilities.user?.role) ? "/settings/admin/features" : undefined;
   const turnedOff = () => off() && adminGatewayFromSearch(location.search) === undefined ? offTarget() : undefined;

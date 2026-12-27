@@ -387,7 +387,7 @@ it("uses the hop limit of the home gateway on both gateways, and applies a chang
   await until(async () => expect(hub.callCount()).toBe(4));
   expect(prompts()).toContain("the same agent 2 times");
   expect(prompts()).not.toContain("the same agent 9 times");
-  expect((await desktop.request("/api/admin/subagents/hop-limit", json("PUT", { hopLimit: 3 }))).status).toBe(200);
+  expect((await desktop.request("/api/admin/agent-conversations", json("PUT", { hopLimit: 3 }))).status).toBe(200);
   await until(async () => {
     const [run] = await runs(gateways);
     const detail = await (await hub.request("alice", `/api/agents/iris/agent-runs/${run!.id}`)).json() as AgentRunDetail;

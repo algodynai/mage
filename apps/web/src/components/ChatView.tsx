@@ -3,7 +3,7 @@ import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
 import { ExtensionsPanel } from "./chat/ExtensionsPanel";
 import { createExtensionsView, type ExtensionsTab, type SettingsKind } from "./chat/extensions-view";
-import { useRequester } from "../lib/requester";
+import { useRequester, agentConversationsOff } from "../lib/requester";
 import { adminHref } from "../lib/settings-nav";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { Icon } from "./ui/Icon";
@@ -466,10 +466,17 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   /** The page with the hop limit of the gateway that serves the agent, for a user who can change it there. */
   const hopSettingsHref = () => {
     const requester = extensionsRequester();
-    // The page of the hop limit goes away while Subagents is off.
-    if (!extensionsAgent() || !requester.ready || requester.unknown || !requester.isExtensionEnabled("subagents")) return;
-    if (!requester.multiUser) return requester.gateway === undefined ? "/settings/subagents" : undefined;
-    return requester.isSuperadmin ? adminHref("agent-management", requester.gateway) : undefined;
+    // The page of the hop limit goes away while Agent Conversations is off.
+    if (!extensionsAgent() || !requester.ready || requester.unknown || conversationsOff()) return;
+    if (!requester.multiUser) return requester.gateway === undefined ? "/settings/agent-conversations" : undefined;
+    return requester.isSuperadmin ? adminHref("agent-conversations", requester.gateway) : undefined;
+  };
+  // Before the agent is loaded, the requester answers for this computer, which can be the wrong gateway.
+  const conversationsOff = createMemo(() => !!extensionsAgent() && agentConversationsOff(extensionsRequester()));
+  /** Whether the chat shows the panel, its run cards and the button of the working line. */
+  const showsConversations = () => {
+    const state = conversations();
+    return !!state && !state.absent() && (!conversationsOff() || state.live());
   };
   const extensions = createAgentExtensions(createMemo(() => extensionsAgent()?.id), extensionsGateway, extensionsRequester);
   const dashboards = createAgentDashboards({
@@ -590,7 +597,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     extensionsPanel,
     ...(jobsAgentId() ? [jobsPanel] : []),
     ...(webhooksAgentId() ? [webhooksPanel] : []),
-    ...(shell() ? [artifactsPanel, ...(conversations() && !conversations()!.absent() ? [conversationsPanel] : []), memoryPanel] : []),
+    ...(shell() ? [artifactsPanel, ...(showsConversations() ? [conversationsPanel] : []), memoryPanel] : []),
   ], "agent-chat");
   createEffect(() => { if (!panels.isOpen(conversationsPanel.id)) conversations()?.show(); });
   const openRun = (run: AgentRun, trigger: HTMLElement) => {
@@ -1877,7 +1884,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const agentClosing = () => modeEnabled() && agentExitPhase(params.agentId)?.closing === true;
   const agentName = () => agent()?.name ?? "the agent";
   const mentions = createDirectMentions({
-    agentId: () => shell() ? params.agentId : undefined,
+    agentId: createMemo(() => shell() && !conversationsOff() ? params.agentId : undefined),
     gateway: chatGateway, agentName, chat: currentSession,
     text: input, setText: setInput, textarea: () => textareaRef,
     locked: () => !!impersonationStatus()?.active || uploadingFiles(),
@@ -2078,7 +2085,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
-              sending={isStreaming()} subagents={chat.subagents} agentRuns={conversations() && !conversations()!.absent() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              sending={isStreaming()} subagents={chat.subagents} agentRuns={showsConversations() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active
@@ -2111,7 +2118,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <Show when={!agent()?.gateway && oldestAsk()} fallback={
           <Show when={feedChat()?.agentRuns} keyed>{(runs) =>
             <AgentsWorkingLine working={runs.working()} agentName={agent()?.name}
-              onOpen={conversations() && !conversations()!.absent() ? openRunList : undefined} />
+              onOpen={showsConversations() ? openRunList : undefined} />
           }</Show>
         }>
           {(item) => <AskReviewLine ask={item().request.ask!}

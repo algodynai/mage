@@ -8,7 +8,7 @@ import { isDesktopWindow } from "../lib/desktop-window";
 import { useSectionGateways } from "../lib/section-gateway";
 import {
   adminGatewayFromSearch, adminHref, adminItems, adminPathFor, adminRole, configurationItems, settingsRoute,
-  useAdminGateways, type SettingsScope,
+  isPageOff, useAdminGateways, type SettingsScope,
 } from "../lib/settings-nav";
 import { GatewayPicker } from "./GatewayPicker";
 import type { SectionSidebarProps } from "./SectionSidebars";
@@ -61,7 +61,7 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
   }
 
   // A feature that is off has no menu item.
-  const computerItems = () => configurationItems.filter((item) => item.page !== "subagents" || isExtensionEnabled("subagents"));
+  const computerItems = () => configurationItems.filter((item) => !isPageOff(item.page, isExtensionEnabled));
   const trailing = () => props.list ? "chevron-right" as const : undefined;
   const pairings = () => capabilities.multiUser || yourTeams.linkedNames().length > 0;
   const accountItem = (page: string, icon: IconName, label: string, count?: () => number | undefined) =>

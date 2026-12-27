@@ -24,6 +24,8 @@ const lode = (patch: Partial<AgentRun> = {}) => run({ id: "n3", parentRunId: "n2
   callerAgentId: "pom", callerName: "Pom", toolCallId: "ask-lode", task: "Read the changelog", hop: 2, ...patch });
 
 let runs: AgentRun[];
+/** What the linked gateway of the chat answers about its capabilities: its extensions, or a failed status. */
+let linkedCapabilities: Record<string, boolean> | number;
 let chatAgent: string;
 let askableStatus: number;
 let askableLimit: number | undefined;
@@ -40,6 +42,9 @@ function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = decodeURIComponent(String(input).split("?")[0]!);
     const chat = `/api/agents/${chatAgent}`;
+    if (/^\/api\/relay\/gateways\/[^/]+\/api\/capabilities$/.test(path)) return typeof linkedCapabilities === "number"
+      ? Response.json({}, { status: linkedCapabilities })
+      : Response.json({ version: 2, multiUser: true, extensions: linkedCapabilities, user: { id: "operator", role: "superadmin" } });
     if (path === chat) return Response.json({ id: chatAgent, name: "Pom", gateway: chatAgent.split("@")[1], durable: true, model: { provider: "openai", model: "gpt" } });
     if (path === `${chat}/agent-runs`) return listStatus === 200 ? Response.json({ items: runs, conversations: summaries }) : Response.json({}, { status: listStatus });
     if (path === `${chat}/askable-agents`) return askableStatus !== 200 ? Response.json({}, { status: askableStatus }) : Response.json({ agents: [{ id: "gordon", name: "Gordon", gateway: "Mac-Studio" }], instructions: "You can ask Gordon.", ...(askableLimit && { hopLimit: askableLimit }) });
@@ -92,7 +97,8 @@ beforeEach(async () => {
   vi.stubGlobal("WebSocket", class { static readonly OPEN = 1; readonly readyState = 0; close() {} });
   vi.stubGlobal("fetch", async () => Response.json({ enabled: true }));
   await saveDurableMode(true);
-  setCapabilitiesForTests({ multiUser: true, user: { id: "conversations", role: "superadmin" } });
+  setCapabilitiesForTests({ multiUser: true, user: { id: "conversations", role: "superadmin" }, extensions: { agentConversations: true } });
+  linkedCapabilities = { agentConversations: true };
   setDetailLevel("full");
   runs = [];
   summaries = [];
@@ -663,12 +669,12 @@ describe("Agent Conversations hop limit", () => {
   const link = () => queryByRole(panel(), "link", { name: "Change in Settings" });
 
   it.each([
-    ["the owner of a single-user gateway", { multiUser: false }, "/settings/subagents"],
-    ["a superadmin", { multiUser: true, user: { id: "conversations", role: "superadmin" } }, "/settings/admin/agent-management"],
+    ["the owner of a single-user gateway", { multiUser: false }, "/settings/agent-conversations"],
+    ["a superadmin", { multiUser: true, user: { id: "conversations", role: "superadmin" } }, "/settings/admin/agent-conversations"],
     ["an admin", { multiUser: true, user: { id: "conversations", role: "admin" } }, null],
     ["a member", { multiUser: true, user: { id: "conversations", role: "user" } }, null],
   ] as const)("shows the limit to %s, with the link only when it can change it", async (_who, capabilities, href) => {
-    setCapabilitiesForTests({ ...capabilities, extensions: { subagents: true } });
+    setCapabilitiesForTests({ ...capabilities, extensions: { agentConversations: true } });
     signedIn.role = "user" in capabilities ? capabilities.user.role : undefined;
     mount();
     await openList();
@@ -679,13 +685,21 @@ describe("Agent Conversations hop limit", () => {
   it.each([
     ["single-user owner", { multiUser: false }],
     ["superadmin", { multiUser: true, user: { id: "conversations", role: "superadmin" } }],
-  ] as const)("gives a %s no link while Subagents is off", async (_who, capabilities) => {
+  ] as const)("gives a %s no link while Agent Conversations is off and a run still works", async (_who, capabilities) => {
     setCapabilitiesForTests(capabilities);
     signedIn.role = "user" in capabilities ? capabilities.user.role : undefined;
+    runs = [run({ callerAgentId: "pom", status: "working", endedAt: undefined })];
     mount();
     await openList();
     await waitFor(() => getByText(panel(), "3 hops per pair of agents in a conversation."));
     expect(link()).toBeNull();
+  });
+
+  it("keeps the gateway of a linked chat in the link of a superadmin", async () => {
+    chatAgent = "pom@Studio";
+    mount();
+    await openList();
+    await waitFor(() => expect(link()?.getAttribute("href")).toBe("/settings/admin/agent-conversations?gateway=Studio"));
   });
 
   it("says one hop, and shows no line for a gateway that sends no limit", async () => {
@@ -872,5 +886,86 @@ describe("Open conversation", () => {
     mount();
     const link = await waitFor(() => getByRole(container, "link", { name: "Open conversation" }));
     expect(link.getAttribute("href")).toBe("/agent-conversations/c1?gateway=studio");
+  });
+});
+
+// Seam of the Testing Decisions of ALG-1166 (spec approved by Pom on the issue).
+describe("Agent Conversations off", () => {
+  const panelButton = () => queryByRole(container, "button", { name: /^Agent Conversations/ });
+  const off = () => setCapabilitiesForTests({ multiUser: true, user: { id: "conversations", role: "superadmin" } });
+  const read = async (part: string) => {
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => decodeURIComponent(String(url)).includes(part))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) { queueMicrotask(() => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)); }
+      unobserve() {}
+      disconnect() {}
+    });
+    feed = [{ id: "a1", role: "assistant", text: "I asked Lode.", timestamp: 1, toolCallCount: 1, hasTrace: true }];
+    summaries = [{ id: "c1", startedAt: 1_000, endedAt: 2_000, agents: 2, working: 0, runs: 1 }];
+  });
+  const past = () => lode({ callerAgentId: "pom", toolCallId: "ask-lode", handedOff: true });
+
+  it("has no panel without a live run, and a past run keeps its conversation link", async () => {
+    off();
+    runs = [past()];
+    mount();
+    await waitFor(() => getByRole(container, "link", { name: "Open conversation" }));
+    await read("/agent-runs?");
+    expect(panelButton()).toBeNull();
+    // The run card opens no panel. It opens one again when the feature is on, without a new mount.
+    const card = () => queryByRole(container, "button", { name: /Lode/ });
+    expect(card()).toBeNull();
+    setCapabilitiesForTests({ multiUser: true, user: { id: "conversations", role: "superadmin" }, extensions: { agentConversations: true } });
+    await waitFor(() => expect(card()).toBeTruthy());
+    expect(panelButton()).toBeTruthy();
+  });
+
+  it("keeps the panel while a run works, and takes its button away after that", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      off();
+      runs = [run({ callerAgentId: "pom", status: "working", endedAt: undefined })];
+      mount();
+      await openList();
+      runs = [run({ callerAgentId: "pom" })];
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitFor(() => expect(panelButton()).toBeNull());
+      expect(queryByRole(container, "region", { name: "Agent Conversations" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides the panel of a linked chat that is off, although this computer is on", async () => {
+    chatAgent = "pom@Mac-Studio";
+    linkedCapabilities = {};
+    mount();
+    await read("Mac-Studio/api/capabilities");
+    await read("/agent-runs?");
+    expect(panelButton()).toBeNull();
+  });
+
+  it("keeps the panel of a linked chat that is on, although this computer is off", async () => {
+    off();
+    chatAgent = "pom@Mac-Studio";
+    mount();
+    await read("Mac-Studio/api/capabilities");
+    await read("/agent-runs?");
+    expect(panelButton()).toBeTruthy();
+  });
+
+  it("hides nothing while the linked gateway does not answer", async () => {
+    off();
+    chatAgent = "pom@Mac-Studio";
+    linkedCapabilities = 502;
+    mount();
+    await read("Mac-Studio/api/capabilities");
+    await read("/agent-runs?");
+    expect(panelButton()).toBeTruthy();
   });
 });

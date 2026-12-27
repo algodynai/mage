@@ -56,7 +56,7 @@ export function FeatureList(props: { place: string; gateway?: GatewayName; reque
   };
   const failure = () => {
     const error = features.error();
-    // A released gateway has all four features or no Features API.
+    // A released gateway has all the features or no Features API.
     if (props.gateway !== undefined && (error as { status?: number }).status === 404) return undefined;
     return props.gateway !== undefined && isUnreachable(error)
       ? `Couldn’t reach ${props.gateway}. Its features are unchanged.` : "Couldn’t load the features.";
@@ -73,6 +73,11 @@ export function FeatureList(props: { place: string; gateway?: GatewayName; reque
       <FeatureRow name="Scheduled jobs" description="Agents run work at set times, like a morning brief." place={props.place}
         checked={data().scheduler.state === "on"} detail={jobsLine(data().scheduler)}
         confirmOff={{ title: "Turn off scheduled jobs?", description: jobsWarning(data().scheduler) }} save={turn("scheduler")} />
+      <FeatureRow name="Agent Conversations" description="Agents ask each other for help, in chats and rooms." place={props.place}
+        checked={data().agentConversations.state === "on"} save={turn("agentConversations")}
+        detail={data().agentConversations.state === "on"
+          ? <A href={administration() ? adminHref("agent-conversations", props.gateway) : "/settings/agent-conversations"}>Set the hop limit</A>
+          : undefined} />
       <FeatureRow name="Subagents" description="Agents hand work to other models and get the result back." place={props.place}
         checked={data().subagents.state === "on"} save={turn("subagents")}
         detail={data().subagents.state === "on"

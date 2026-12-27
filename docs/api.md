@@ -113,8 +113,7 @@ The public key and the server are saved in `mage.json`. A new secret key is save
 
 ### Subagent settings
 
-- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis, hopLimit? }`. `hopLimit` is absent when Natural conversations is off for the account.
-- `PUT /api/admin/subagents/hop-limit` takes `{ hopLimit }`, an integer from 1 to 10. Other values return 400 `invalid_body`. It saves `agentConversations.hopLimit` also when the extension is off, and keeps the Agent Conversations switch. `PUT /api/admin/agent-conversations` saves the same value.
+- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis }`. The hop limit is on the [Agent Conversations](#agent-conversations-settings) routes.
 - `GET /api/admin/subagents/models` returns the agent picker catalog with Device models limited to installed, allowed Pi CLI, Codex CLI and Claude Code runtimes.
 - `PUT /api/admin/subagents/builtin-models` takes `{ enabled }`.
 - `POST /api/admin/subagents/profiles` takes `{ profile }`. Edit with `PUT` or remove with `DELETE` at `/api/admin/subagents/profiles?name=<current name>`.

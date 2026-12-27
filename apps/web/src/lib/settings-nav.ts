@@ -20,6 +20,7 @@ const linkedItems: SettingsItem[] = [
   { page: "mcp-servers", label: "MCP servers", icon: "plug" },
   { page: "skills", label: "Skills", icon: "book-open" },
 ];
+const agentConversations: SettingsItem = { page: "agent-conversations", label: "Agent Conversations", icon: "bot-message-square" };
 const quota: SettingsItem = { page: "quota", label: "Quota", icon: "gauge" };
 
 /** This computer's own setup, for a single-user gateway. */
@@ -27,10 +28,19 @@ export const configurationItems: SettingsItem[] = [
   features,
   { page: "local-clis", label: "Local CLIs", icon: "terminal" },
   ...linkedItems,
+  agentConversations,
   { page: "subagents", label: "Subagents", icon: "git-fork" },
   quota,
 ];
 const configurationPages = new Set(configurationItems.map((item) => item.page));
+
+const switchedPages: Record<string, string> = { "agent-conversations": "agentConversations", subagents: "subagents" };
+
+/** A feature that is off has no settings page. `enabled` reads the capabilities of the gateway of the page. */
+export function isPageOff(page: string, enabled: (extension: string) => boolean) {
+  const extension = switchedPages[page];
+  return extension !== undefined && !enabled(extension);
+}
 
 /** Where a settings URL sits: its scope and page. `page` is empty on `/settings` itself. */
 export function settingsRoute(pathname: string): { scope: SettingsScope; page?: string } | undefined {
@@ -51,10 +61,11 @@ export function adminRole(requester?: Requester) {
 export function adminItems(requester?: Requester): SettingsItem[] {
   const role = adminRole(requester);
   if (!role) return [];
-  const platform = requester?.gateway === undefined ? [...linkedItems, quota] : linkedItems;
-  if (role === "Single-user") return platform;
+  const quotaItems = requester?.gateway === undefined ? [quota] : [];
+  if (role === "Single-user") return [...linkedItems, ...quotaItems];
   if (role === "Admin") return [users, teams];
-  return [users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...platform];
+  const conversations = isPageOff(agentConversations.page, requester!.isExtensionEnabled) ? [] : [agentConversations];
+  return [users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...conversations, ...quotaItems];
 }
 
 export function adminGatewayFromSearch(search: string): GatewayName {

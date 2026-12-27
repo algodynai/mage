@@ -32,6 +32,11 @@ export type Requester = {
   isSuperadmin: boolean;
 };
 
+/** The gateway answered, and Agent Conversations is off there. A slow or failed read hides nothing. */
+export function agentConversationsOff(requester: Pick<Requester, "ready" | "unknown" | "isExtensionEnabled">): boolean {
+  return requester.ready && !requester.unknown && !requester.isExtensionEnabled("agentConversations");
+}
+
 /** Only a successful capability read can establish single-user mode. */
 export function isSingleUser(requester: Pick<Requester, "ready" | "unknown" | "multiUser">): boolean {
   return requester.ready && !requester.unknown && !requester.multiUser;

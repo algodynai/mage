@@ -905,7 +905,7 @@ it("places the peekable Artifacts section after Dashboards and marks it current 
 });
 
 it("shows Agent Conversations right after Agents only while Natural conversations is on", async () => {
-  setCapabilitiesForTests({});
+  setCapabilitiesForTests({ extensions: { agentConversations: true } });
   const { saveDurableMode } = await import("../api/durable-mode");
   let enabled = false;
   const history = createMemoryHistory();
@@ -926,6 +926,23 @@ it("shows Agent Conversations right after Agents only while Natural conversation
     expect(queryByRole(document.body, "complementary")).toBeNull();
   } finally {
     enabled = false;
+    await saveDurableMode(false);
+    dispose();
+  }
+});
+
+it("has no Agent Conversations item while the feature is off, also with a linked gateway", async () => {
+  setCapabilitiesForTests({ relayLink: { available: true } });
+  const { saveDurableMode } = await import("../api/durable-mode");
+  const dispose = mountShell((path) => path.endsWith("/me/durable-mode") ? { enabled: true }
+    : path.endsWith("/relay/gateways") ? { gateways: [{ name: "Harbor" }] } : { items: [] });
+  try {
+    await saveDurableMode(true);
+    const rail = within(getByRole(document.body, "navigation", { name: "Primary" }));
+    expect(rail.queryByRole("link", { name: "Agent Conversations" })).toBeNull();
+    setCapabilitiesForTests({ relayLink: { available: true }, extensions: { agentConversations: true } });
+    expect(await rail.findByRole("link", { name: "Agent Conversations" })).toBeTruthy();
+  } finally {
     await saveDurableMode(false);
     dispose();
   }

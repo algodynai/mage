@@ -45,7 +45,7 @@ function routes(handler?: (url: string, init?: RequestInit) => Response | undefi
     const custom = handler?.(url, init);
     if (init?.method === "POST") posts.push(url);
     if (custom) return custom;
-    if (url === "/api/capabilities") return Response.json({ multiUser: false, extensions: {}, agents: [], version: 2 });
+    if (url === "/api/capabilities") return Response.json({ multiUser: false, extensions: { agentConversations: true }, agents: [], version: 2 });
     if (url === "/api/me/durable-mode") return Response.json({ enabled: true });
     if (url === "/api/me/sidebar-order") return Response.json({ agentIds: [] });
     if (url === "/api/me/agent-activity") return Response.json({ agents: {} });
@@ -192,6 +192,7 @@ it("shows the runs and pills of a room on a linked gateway through the relay", a
   const reply = { ...pomAsks, agentId: q("pom"), mentions: [{ ...pomAsks.mentions[0], agentId: q("jony") }] };
   routes((url) => {
     if (url === "/api/relay/gateways") return Response.json({ gateways: [{ name: "Studio" }] });
+    if (url === relay + "/api/capabilities") return Response.json({ version: 2, multiUser: true, extensions: { agentConversations: true } });
     if (url === relay + "/api/rooms/launch") return Response.json({ ...room, id: q("launch"), agents: agents.map((a) => ({ ...a, id: q(a.id) })) });
     if (url === relay + "/api/rooms/launch/threads") return Response.json({ items: [] });
     if (url.startsWith(relay + "/api/rooms/launch/feed?")) return Response.json({ items: [reply], hasBefore: false, hasAfter: false, live: null, roomRuns: [], roomQueued: [] });
@@ -270,4 +271,76 @@ it("shows no asking step for a run whose steps are missing because its computer 
   fireEvent.click(await page.findByRole("button", { name: /^Jony/ }));
   expect(await page.findByText("The steps aren’t available while Mac-Studio is offline.")).toBeTruthy();
   expect(page.queryByText("Asking Lode")).toBeNull();
+});
+
+// Seam of the Testing Decisions of ALG-1166 (spec approved by Pom on the issue).
+const capabilities = (extensions: Record<string, boolean>) => Response.json({ multiUser: false, extensions, agents: [], version: 2 });
+
+it("keeps the panel button while a run works with the feature off, and takes it away after that", async () => {
+  routes((url) => url === "/api/capabilities" ? capabilities({}) : undefined);
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const button = await barButton(page);
+  runs = [lodeRun];
+  await vi.advanceTimersByTimeAsync(5_000);
+  await waitFor(() => expect(button.isConnected).toBe(false));
+  // People still mention agents: the pills stay.
+  expect(page.getByRole("button", { name: /^@Jony/ })).toBeTruthy();
+});
+
+it.each([
+  ["off, although this computer is on", {}, false],
+  ["on, although this computer is off", { agentConversations: true }, true],
+])("follows the switch of a linked room that is %s", async (_name, linked, shown) => {
+  const relay = "/api/relay/gateways/Studio";
+  runs = [lodeRun];
+  let answered = false;
+  routes((url) => {
+    if (url === "/api/capabilities") return capabilities(shown ? {} : { agentConversations: true });
+    if (url === "/api/relay/gateways") return Response.json({ gateways: [{ name: "Studio" }] });
+    if (url === relay + "/api/capabilities") {
+      answered = true;
+      return Response.json({ version: 2, multiUser: true, extensions: linked });
+    }
+    if (url === relay + "/api/rooms/launch") return Response.json({ ...room, id: "launch@Studio" });
+    if (url === relay + "/api/rooms/launch/threads") return Response.json({ items: [] });
+    if (url.startsWith(relay + "/api/rooms/launch/feed?")) return Response.json({ items: [], hasBefore: false, hasAfter: false, live: null, roomRuns: [], roomQueued: [] });
+    if (url === relay + "/api/rooms/launch/agent-runs") return Response.json({ items: runs });
+  });
+  history.replaceState({}, "", "/rooms/Studio/launch");
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await waitFor(() => expect(answered).toBe(true));
+  await page.findByRole("button", { name: "Instructions and notes" });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(!!page.queryByRole("button", { name: "Agent Conversations" })).toBe(shown);
+});
+
+it("keeps the panel button of a linked room while the gateway has not answered, and after it fails", async () => {
+  const relay = "/api/relay/gateways/Studio";
+  runs = [lodeRun];
+  let fail: ((response: Response) => void) | undefined;
+  const pending = new Promise<Response>((resolve) => { fail = resolve; });
+  let asked = false;
+  routes((url) => {
+    if (url === "/api/capabilities") return capabilities({});
+    if (url === "/api/relay/gateways") return Response.json({ gateways: [{ name: "Studio" }] });
+    if (url === relay + "/api/capabilities") {
+      asked = true;
+      // The stub is async, so it waits for this promise.
+      return pending as unknown as Response;
+    }
+    if (url === relay + "/api/rooms/launch") return Response.json({ ...room, id: "launch@Studio" });
+    if (url === relay + "/api/rooms/launch/threads") return Response.json({ items: [] });
+    if (url.startsWith(relay + "/api/rooms/launch/feed?")) return Response.json({ items: [], hasBefore: false, hasAfter: false, live: null, roomRuns: [], roomQueued: [] });
+    if (url === relay + "/api/rooms/launch/agent-runs") return Response.json({ items: runs });
+  });
+  history.replaceState({}, "", "/rooms/Studio/launch");
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await waitFor(() => expect(asked).toBe(true));
+  expect(await barButton(page)).toBeTruthy();
+  fail!(Response.json({}, { status: 502 }));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(page.queryByRole("button", { name: "Agent Conversations" })).toBeTruthy();
 });

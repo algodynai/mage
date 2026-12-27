@@ -13,6 +13,7 @@ import {
 } from "../api/extensions";
 import { fetchMcpServers, mcpDisplayName, type McpServer } from "../api/mcp-servers";
 import { fetchTopExtensions, type TopExtensions } from "../api/top-extensions";
+import { settled } from "../lib/cached-read";
 import { capabilities, capabilitiesReady } from "../lib/capabilities";
 import { chatRouteSession } from "../lib/path";
 import { ExtensionConfigForm } from "../pages/ExtensionConfigForm";
@@ -180,7 +181,7 @@ export function ConnectToolsPrompt() {
     () => (shownFor() ? true : null),
     () => fetchAgents().catch(() => [])
   );
-  const agentName = () => agents()?.find((a) => a.id === shownFor())?.name ?? shownFor() ?? "";
+  const agentName = () => settled(agents)?.find((a) => a.id === shownFor())?.name ?? shownFor() ?? "";
 
   // Row whose OAuth popup is open; enabled for the agent once its grant lands.
   let connecting: string | null = null;

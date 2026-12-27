@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, findByRole, findByText, getAllByRole, getByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
+import { fireEvent, findAllByRole, findByRole, findByText, getByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
@@ -351,7 +351,7 @@ it("updates Pairings when the first gateway is linked and disconnected on the sa
   const sidebar = within(await findByRole(root, "navigation", { name: "Settings" }));
   expect(sidebar.queryByRole("link", { name: "Pairings" })).toBeNull();
   expect(sidebar.queryByRole("heading", { name: /Administration/ })).toBeNull();
-  fireEvent.click(getAllByRole(root, "button", { name: "Link gateway" })[0]!);
+  fireEvent.click((await findAllByRole(root, "button", { name: "Link gateway" }))[0]!);
   const address = await findByRole(root, "textbox", { name: "Gateway address" });
   fireEvent.input(address, { target: { value: gateway.remote } });
   fireEvent.submit(address.closest("form")!);

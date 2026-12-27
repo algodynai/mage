@@ -4,7 +4,7 @@ import { Button } from "../ui/Button";
 import { loadMcpAppData } from "../../api/mcp-apps";
 import type { DashboardFrame } from "./appViews";
 import { DashboardAnnotationsContext, type DashboardFrameAnnotation } from "./dashboardAnnotations";
-import { ExtensionFrameViewSchema, isExtensionPageUrl, type ExtensionFrameView } from "@mage/shared/types";
+import { isExtensionPageUrl, parseExtensionFrameView, type ExtensionFrameView } from "@mage/shared/browser";
 import frameViewStyles from "./FrameView.css?inline";
 import type { HostError } from "./remoteDashboardHost";
 import { RemoteFrameView } from "./RemoteFrameView";
@@ -234,7 +234,8 @@ export function CapturedFrameView(props: {
       .then((data) => {
         if (controller.signal.aborted) return;
         if (props.kind === "extension") {
-          const frame = ExtensionFrameViewSchema.parse(data.result.structuredContent);
+          const frame = parseExtensionFrameView(data.result.structuredContent);
+          if (!frame) throw new Error("Invalid extension frame");
           const extensionId = (data.result.structuredContent as { extensionId?: unknown }).extensionId;
           const pagePath = gateway ? frame.url.split(/[?#]/, 1)[0] : frame.url;
           if (typeof extensionId !== "string" || !isExtensionPageUrl(pagePath, extensionId)) throw new Error("Invalid extension frame");

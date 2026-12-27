@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { WsDeviceApprovalRequest } from "@mage/shared";
-import { DURABLE_MAIN_SESSION_ID } from "@mage/shared/types";
+import { DURABLE_MAIN_SESSION_ID } from "@mage/shared/browser";
 import { getSessionKey } from "../../api/chat";
 import { subscribeToSession } from "../../api/realtime";
 

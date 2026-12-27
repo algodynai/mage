@@ -8,7 +8,7 @@ import { sectionForPath, sectionHome, type SectionId } from "../lib/sections";
 import { artifactsHref } from "../lib/artifacts-scope";
 import { dashboardHref, scopeForGateway } from "../lib/dashboard-scope";
 import { useSectionGateways } from "../lib/section-gateway";
-import { skillsPath } from "../api/skills";
+import { skillsPath } from "../lib/skills-path";
 import { useLocalProfile } from "../api/local-profile";
 import { UserAvatar } from "./UserAvatar";
 import { useDurableMode } from "../api/durable-mode";
@@ -16,10 +16,11 @@ import { hasUnreadAgent } from "../lib/agent-activity";
 import { anyScheduleAlert } from "../lib/schedule-alerts";
 import { ScheduleAlertDot } from "./ScheduleAlertDot";
 import { openSessionSearch } from "./SessionSearch";
-import { QuotaRings } from "./QuotaRings";
 import { SidebarAccountMenu } from "./SidebarAccountMenu";
 import { sectionSidebars } from "./SectionSidebars";
 import "./NavRail.css";
+
+const LazyQuotaRings = lazy(async () => ({ default: (await import("./QuotaRings")).QuotaRings }));
 
 const destinations: { label: string; icon: IconName; section: SectionId; enabled?: () => boolean; naturalOnly?: true }[] = [
   { label: "Orchestrator", icon: "workflow", section: "orchestrator", enabled: () => isExtensionEnabled("orchestrator") },
@@ -117,7 +118,7 @@ export function NavRail(props: {
       </Tooltip>
       <For each={destinations}>{(item) => destination(item)}</For>
       <div class="nav-rail-footer">
-        <QuotaRings />
+        <Suspense><LazyQuotaRings /></Suspense>
         <Show when={capabilities.multiUser} fallback={
           <SidebarAccountMenu
             hideArchive={durable()}

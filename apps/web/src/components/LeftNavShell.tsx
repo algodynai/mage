@@ -1,4 +1,4 @@
-import { Show, batch, createEffect, createRenderEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Show, Suspense, batch, createEffect, createRenderEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
 import type { Accessor, Component, JSX } from "solid-js";
 import { PageToolbarSlot } from "./PageToolbar";
@@ -50,8 +50,10 @@ function SidebarSlot(props: {
       aria-hidden={hidden() || undefined}
     >
       <SidebarCurrentSection.Provider value={() => props.isCurrentSection}>
-        <Dynamic component={props.sidebar} collapsed={hidden} isCurrentSection={props.isCurrentSection}
-          pendingLocation={props.pendingLocation} onSelect={props.onSelect} />
+        <Suspense>
+          <Dynamic component={props.sidebar} collapsed={hidden} isCurrentSection={props.isCurrentSection}
+            pendingLocation={props.pendingLocation} onSelect={props.onSelect} />
+        </Suspense>
       </SidebarCurrentSection.Provider>
     </div>
   );

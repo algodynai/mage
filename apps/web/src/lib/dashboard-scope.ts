@@ -1,4 +1,4 @@
-import { THIS_COMPUTER_GATEWAY } from "@mage/shared/types";
+import { THIS_COMPUTER_GATEWAY } from "@mage/shared/browser";
 
 export type DashboardScope = { kind: "all" } | { kind: "local" } | { kind: "linked"; name: string };
 export type DashboardView = "owned" | "shared";

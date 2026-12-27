@@ -6,7 +6,7 @@ import {
   type AgentSettings, type AgentSettingsPatch, type ModelChoice,
 } from "../../api/agent-management";
 import type { Agent } from "../../api/types";
-import { decodeRibbonAvatar, encodeRibbonAvatar } from "@mage/shared/ribbon-avatar";
+import { decodeRibbonAvatar, encodeRibbonAvatar } from "@mage/shared/ribbon-avatar-wire";
 import { createDiscardPrompt } from "./discard";
 import { Button } from "../ui/Button";
 import { AvatarField, AvatarPreview, preventFileNavigation, type AvatarDraft } from "./AvatarField";

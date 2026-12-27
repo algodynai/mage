@@ -1,7 +1,7 @@
 import { Icon } from "../components/ui/Icon";
 import { For, Show, Suspense, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
-import { isPiSdk } from "@mage/shared/types";
+import { isPiSdk } from "@mage/shared/browser";
 import { fetchSkills, fetchSkillVersions, uploadSkill, fetchSkillRecipients, saveSkillShares, deleteSkill, skillPath, skillsPath, skillsCategory, skillsCategoryPath, SkillRequestError, type SkillRow, type SkillShare } from "../api/skills";
 import { rawAgentId, type GatewayName } from "../api/gateway";
 import { missingGatewayText, useGatewayChoice } from "../lib/gateway-choice";

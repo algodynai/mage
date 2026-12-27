@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, getByRole, queryByRole, within } from "@testing-library/dom";
+import { findByRole, fireEvent, getByRole, queryByRole, within } from "@testing-library/dom";
 import { createSignal, splitProps } from "solid-js";
 import { render } from "solid-js/web";
 import { defaultAvatarSources } from "../lib/default-avatar.fixture";
@@ -1661,18 +1661,20 @@ describe("AgentSidebar", () => {
       <LeftNavShell />
       <SessionSearch />
     </>, container);
-    const search = Array.from(container.querySelectorAll("button")).find((item) => item.getAttribute("aria-label") === "Search");
-    const agents = getByRole(container, "link", { name: "Agents" });
-    expect(search).toBeDefined();
-    expect(search!.compareDocumentPosition(agents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.textContent).not.toContain("Sessions");
-    search!.click();
-    await Promise.resolve();
-    const input = container.querySelector('[aria-label="Search chats"]');
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(document.activeElement).toBe(input);
-    dispose();
-    setSidebarCollapsedPersistent(false);
+    try {
+      const search = Array.from(container.querySelectorAll("button")).find((item) => item.getAttribute("aria-label") === "Search");
+      const agents = getByRole(container, "link", { name: "Agents" });
+      expect(search).toBeDefined();
+      expect(search!.compareDocumentPosition(agents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(container.textContent).not.toContain("Sessions");
+      search!.click();
+      const input = await findByRole(container, "combobox", { name: "Search chats" });
+      expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+      expect(document.activeElement).toBe(input);
+    } finally {
+      dispose();
+      setSidebarCollapsedPersistent(false);
+    }
   });
 
   it("does not render recents anymore", async () => {
@@ -1970,6 +1972,8 @@ describe("AgentSidebar", () => {
     const startMutation = async () => {
       if (mutation === "create") {
         container.querySelector<HTMLButtonElement>('[aria-label="New project"]')!.click();
+        await import("./project/CreateProjectModal");
+        await vi.advanceTimersByTimeAsync(0);
       } else {
         await openSidebarMenu(container, mutation === "move" ? "Session menu" : "Project menu");
         click(mutation === "rename" ? "Rename…" : mutation === "delete" ? "Delete…" : "Move to project…", ".session-action");

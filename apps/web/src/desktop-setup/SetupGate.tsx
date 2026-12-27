@@ -1,7 +1,7 @@
 import { Show, createContext, createEffect, createResource, createSignal, onCleanup, useContext, type JSX } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
 import type { DesktopSetupState } from "@mage/shared/types";
-import { releaseCatalogChanged } from "../api/release-catalog";
+import { releaseCatalogChanged } from "../lib/release-catalog-events";
 import { capabilities, configuredPlatformName } from "../lib/capabilities";
 import { chatRouteSession, stripBase } from "../lib/path";
 import { Button } from "../components/ui/Button";

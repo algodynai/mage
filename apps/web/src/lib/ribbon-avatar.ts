@@ -1,4 +1,4 @@
-import { encodeRibbonAvatar, ribbonColors, ribbonMoods, ribbonShapes, type RibbonAvatar } from "@mage/shared/ribbon-avatar";
+import { encodeRibbonAvatar, ribbonColors, ribbonMoods, ribbonShapes, type RibbonAvatar } from "@mage/shared/ribbon-avatar-wire";
 import { createSignal } from "solid-js";
 import ribbon from "./ribbon-art/ribbon.svg?raw";
 import pebble from "./ribbon-art/pebble.svg?raw";

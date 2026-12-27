@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { findByRole, findByText, getByRole, queryByText, waitFor } from "@testing-library/dom";
 import { render } from "solid-js/web";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
 
@@ -41,6 +41,13 @@ class Socket {
 let seq: number;
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
+
+beforeAll(async () => {
+  await Promise.all([
+    import("./components/ChatView"),
+    import("./pages/AgentCatalog"),
+  ]);
+});
 
 beforeEach(() => {
   seq = 0;

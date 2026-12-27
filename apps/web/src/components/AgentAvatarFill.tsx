@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount, Show } from "solid-js";
-import { decodeRibbonAvatar } from "@mage/shared/ribbon-avatar";
+import { decodeRibbonAvatar } from "@mage/shared/ribbon-avatar-wire";
 import { defaultRibbonAvatar, ribbonAvatarUrl, type RibbonState } from "../lib/ribbon-avatar";
 
 const [pageHidden, setPageHidden] = createSignal(globalThis.document?.hidden ?? false);

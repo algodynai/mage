@@ -2,10 +2,11 @@ import { useLocation } from "@solidjs/router";
 import { createContext, createMemo, createResource, createSignal, mapArray, useContext, type Accessor, type ParentProps, type Resource } from "solid-js";
 import { fetchGatewayCapabilities, fetchGatewayList, type GatewayName } from "../api/gateway";
 import { gatewayLinksRevision } from "../api/relay-link";
-import { fetchMyTeams } from "../api/teams";
 import { capabilities, capabilitiesFailed, capabilitiesReady } from "./capabilities";
-import { isSingleUser } from "./requester";
 import { stripBase } from "./path";
+
+const isSingleUser = (requester: { ready: boolean; unknown: boolean; multiUser: boolean }) =>
+  requester.ready && !requester.unknown && !requester.multiUser;
 
 export const accountTeamsPath = "/settings/teams";
 const timeout = () => AbortSignal.timeout(10_000);
@@ -33,7 +34,12 @@ function createTeamGateway(name: GatewayName, active: Accessor<boolean>) {
   const scope = () => name === undefined ? capabilities.user?.id ?? true : info();
   const [result, { refetch: refresh }] = createResource(
     () => active() && info()?.multiUser && scope(),
-    async (key) => ({ key, teams: await fetchMyTeams(name).catch(() => undefined) })
+    async (key) => {
+      const teams = await import("../api/teams")
+        .then(({ fetchMyTeams }) => fetchMyTeams(name))
+        .catch(() => undefined);
+      return { key, teams };
+    }
   );
   const current = createMemo(() => {
     const value = loaded(result);

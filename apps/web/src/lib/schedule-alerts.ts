@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { ScheduleAlert } from "@mage/shared/types";
-import { fetchScheduleAlerts } from "../api/schedules";
+import { fetchScheduleAlerts } from "../api/schedule-alerts";
 import { fetchGatewayList, forgetGatewayList } from "../api/gateway";
 import { capabilities, capabilitiesReady, isExtensionEnabled } from "./capabilities";
 import { onOAuthReturn } from "./oauth-popup";

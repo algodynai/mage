@@ -6,6 +6,7 @@ import { durableUnread, markDurableSeen, seedDurableSeen } from "../../lib/durab
 import { impersonationStatus } from "../ImpersonationBanner";
 import { ThreadWorking } from "./ThreadWorking";
 import { durableThreadApi, type ThreadApi, type ThreadRow } from "./thread-scope";
+import "./styles/durable-thread-tabs.css";
 
 export function createDurableThreads(
   agentId: Accessor<string | undefined>, active: Accessor<string | undefined>, selectThread: (id?: string) => void, onRemoved?: (id: string) => void,

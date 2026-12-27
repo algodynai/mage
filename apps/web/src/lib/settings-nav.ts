@@ -2,7 +2,7 @@ import type { IconName } from "../components/ui/Icon";
 import { mapArray } from "solid-js";
 import type { GatewayName } from "../api/gateway";
 import { gatewayLinksRevision } from "../api/relay-link";
-import { namedGateway, useGatewayDirectory } from "./gateway-choice";
+import { adminGatewayFromSearch, useGatewayDirectory } from "./gateway-choice";
 import { stripBase } from "./path";
 import { useRequester, type Requester } from "./requester";
 
@@ -68,9 +68,7 @@ export function adminItems(requester?: Requester): SettingsItem[] {
   return [users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...conversations, ...quotaItems];
 }
 
-export function adminGatewayFromSearch(search: string): GatewayName {
-  return namedGateway(new URLSearchParams(search).getAll("gateway"));
-}
+export { adminGatewayFromSearch };
 
 export function adminHref(page: string, gateway?: GatewayName) {
   const path = `${settingsHome}/admin/${page}`;

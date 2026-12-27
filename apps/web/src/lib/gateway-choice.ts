@@ -1,7 +1,7 @@
 import { createMemo, createResource, createSignal, type Accessor } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
 import { peekCached, putCached } from "../api/cache";
-import { fetchGatewayList, gatewayKey, type GatewayList } from "../api/gateway";
+import { fetchGatewayList, gatewayKey, type GatewayList, type GatewayName } from "../api/gateway";
 import { gatewayLinksRevision } from "../api/relay-link";
 
 /**
@@ -19,6 +19,10 @@ export type GatewaySelection =
 export function namedGateway(value: string | string[] | undefined): string | undefined {
   if (Array.isArray(value)) return value.length === 1 ? value[0] || undefined : undefined;
   return value || undefined;
+}
+
+export function adminGatewayFromSearch(search: string): GatewayName {
+  return namedGateway(new URLSearchParams(search).getAll("gateway"));
 }
 
 const [discoveryAttempt, setDiscoveryAttempt] = createSignal(0);

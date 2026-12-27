@@ -4,6 +4,8 @@ import { normalizeRoomFeed, type RoomScope } from "./rooms";
 import { API_BASE, apiFetch } from "./core";
 import { subscribeToRealtime } from "./realtime-client";
 
+export const FEED_PAGE_SIZE = 50;
+
 export type FeedSelector = { before?: string; after?: string; around?: string };
 
 async function readFeed<T>(agentId: string, path: string, signal?: AbortSignal, team = false, base = "/feed"): Promise<T> {

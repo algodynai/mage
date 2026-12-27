@@ -330,3 +330,46 @@ describe("?ext= on a chat route", () => {
     expect(location.search).toBe("?panel=extensions&ext=webhooks");
   });
 });
+
+describe("?mcp= on a chat route", () => {
+  const server = { name: "my docs & more", type: "http", url: "https://docs.example/mcp", auth: "oauth", state: "connected", teamState: "connected" };
+  const withServer = (path: string) => {
+    if (path.startsWith("/api/mcp/servers?")) return Response.json({ servers: [server], canConfigureTeam: true });
+    return undefined;
+  };
+  const capabilities = { multiUser: false, extensions: { mcp: true } };
+  const back = () => container.querySelector<HTMLButtonElement>(".panel-surface-header .panel-surface-back")!;
+
+  it("opens the settings of an encoded server name, keeps the address, and Back removes it", async () => {
+    setCapabilitiesForTests(capabilities);
+    options = { capabilities, extraFetch: withServer };
+    mount("/chat/sage?panel=extensions&mcp=my%20docs%20%26%20more");
+    await waitFor(() => expect(queryByRole(container, "heading", { name: "My docs & more" })).toBeTruthy());
+    expect(new URLSearchParams(location.search).get("mcp")).toBe("my docs & more");
+    back().click();
+    await waitFor(() => expect(location.search).toBe(""));
+    await waitFor(() => expect(queryByRole(container, "button", { name: "Configure My docs & more" })).toBeTruthy());
+    getByRole(container, "button", { name: "Configure My docs & more" }).click();
+    await waitFor(() => expect(new URLSearchParams(location.search).get("mcp")).toBe("my docs & more"));
+  });
+
+  it("shows the result of a sign-in once", async () => {
+    setCapabilitiesForTests(capabilities);
+    options = { capabilities, extraFetch: withServer };
+    mount("/chat/sage?panel=extensions&mcp=my%20docs%20%26%20more&oauth=error&oauth_scope=team&oauth_error=Access%20refused");
+    await waitFor(() => expect(container.textContent).toContain("Access refused"));
+    await waitFor(() => expect(location.search).not.toContain("oauth"));
+    back().click();
+    await waitFor(() => expect(queryByRole(container, "button", { name: "Configure My docs & more" })).toBeTruthy());
+    getByRole(container, "button", { name: "Configure My docs & more" }).click();
+    await waitFor(() => expect(queryByRole(container, "heading", { name: "My docs & more" })).toBeTruthy());
+    expect(container.textContent).not.toContain("Access refused");
+  });
+
+  it("keeps one of ext and mcp in the address", async () => {
+    setCapabilitiesForTests(capabilities);
+    options = { capabilities, extraFetch: withServer };
+    mount("/chat/sage?panel=extensions&ext=exa&mcp=docs");
+    await waitFor(() => expect(location.search).toBe("?panel=extensions&ext=exa"));
+  });
+});

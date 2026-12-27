@@ -9,11 +9,12 @@ import { PanelViewSwitch } from "../ui/PanelViewSwitch";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";
 import { extensionRowKey, type createAgentExtensions, type ExtensionRow } from "./agent-extensions";
-import { createExtensionsView, type ExtensionsTab, type ExtensionsView } from "./extensions-view";
+import { createExtensionsView, type ExtensionsTab, type ExtensionsView, type SettingsKind } from "./extensions-view";
 import { createAgentConnections } from "./agent-connections";
 import { AgentConnectionsView } from "./AgentConnectionsView";
 import { ExtensionLogo } from "./ExtensionLogo";
 import { ExtensionDetails } from "../../pages/ExtensionDetails";
+import { McpServerDetails } from "../../pages/McpServerDetails";
 import { isSingleUser } from "../../lib/requester";
 import "./ExtensionsPanel.css";
 
@@ -118,8 +119,8 @@ export function ExtensionsPanel(props: {
   let scroller: HTMLDivElement | undefined;
   let list: HTMLDivElement | undefined;
   /** Opens the settings in place. Back returns to `row`. */
-  const openSettings = (id: string, row?: string, adding?: string) =>
-    view.open(id, { row, adding, scrollTop: scroller?.scrollTop });
+  const openSettings = (kind: SettingsKind, id: string, row?: string, adding?: string) =>
+    view.open(id, { kind, row, adding, scrollTop: scroller?.scrollTop });
   // Back to the list: read it again, so that it shows what changed in the settings.
   createEffect(on(view.settings, (open, was) => {
     if (open || !was) return;
@@ -153,6 +154,11 @@ export function ExtensionsPanel(props: {
         ? { checked: current.on, disabled: toggle.disabled, busy: toggle.busy, error: toggle.error, change: (next: boolean) => props.extensions.toggle(current, next) }
         : undefined;
     };
+  };
+  const sharedSwitch = (name: string) => () => {
+    const current = props.extensions.sharedSwitch(name);
+    return current && { checked: current.on, disabled: current.disabled, busy: current.busy, error: current.error,
+      change: (next: boolean) => props.extensions.setShared(name, next) };
   };
   const control = (row: ExtensionRow) => row.panel ? `Open ${row.name}` : `Configure ${row.name}`;
 
@@ -212,7 +218,7 @@ export function ExtensionsPanel(props: {
               const status = () => mcpTrouble()
                 ? (live()?.failed ? "Failed to check status." : "Unreachable")
                 : entry().status;
-              const inPlace = () => entry().kind === "extension" && !tab();
+              const inPlace = () => (entry().kind === "extension" || entry().kind === "mcp") && !tab();
               return <li class="extensions-row" data-row={extensionRowKey(entry())}>
                 <ExtensionLogo logo={entry().logo} />
                 <div class="extensions-row-copy">
@@ -236,7 +242,7 @@ export function ExtensionsPanel(props: {
                   </Show>
                 }>
                   <button type="button" class="extensions-row-hit" aria-label={label()}
-                    onClick={() => openSettings(entry().id, extensionRowKey(entry()))} />
+                    onClick={() => openSettings(entry().kind === "mcp" ? "mcp" : "extension", entry().id, extensionRowKey(entry()))} />
                 </Show>
                 <div class="extensions-actions">
                   <span class="extensions-glyph" aria-hidden="true"><Icon name={glyph()} /></span>
@@ -291,7 +297,7 @@ export function ExtensionsPanel(props: {
                         aria-busy={entry().busy} aria-label={entry().busy ? `Adding ${entry().name}…` : `Add ${entry().name}`}
                         onClick={() => {
                           const item = entry();
-                          if (item.mode === "setup") openSettings(item.id, extensionRowKey(item), item.name);
+                          if (item.mode === "setup") openSettings("extension", item.id, extensionRowKey(item), item.name);
                           else props.extensions.add(item);
                         }}>{entry().busy ? "Adding…" : "Add"}</Button>
                     </span>
@@ -329,7 +335,11 @@ export function ExtensionsPanel(props: {
       </div>
     }>
       {(open) => <Show when={target()} fallback={<p class="extensions-panel-scroll" role="status">Loading extension…</p>}>
-        {(current) => <ExtensionDetails extensionId={open.id} requester={requester}
+        {(current) => open.kind === "mcp" ? <McpServerDetails
+          panel={{
+            id: current().id, gateway: current().gateway, name: open.id, agentName: props.agentName, requester, view,
+            toggle: sharedSwitch(open.id), onChanged: changed,
+          }} /> : <ExtensionDetails extensionId={open.id} requester={requester}
           panel={{
             id: current().id, gateway: current().gateway, view,
             notAdded: () => notAdded(open.id), toggle: rowSwitch(open.id), onChanged: changed,

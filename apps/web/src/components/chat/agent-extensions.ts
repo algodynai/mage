@@ -82,6 +82,8 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
   const available: { top: boolean; row: AddableExtension }[] = [];
   const sorted: { top: boolean; row: ExtensionRow }[] = [];
   const loads = (id: string) => requester?.isExtensionEnabled(id) === true;
+  /** Every shared server, also one that no row shows: its settings have the same switch. */
+  const sharedSwitches = new Map<string, Toggle & { on: boolean; name: string }>();
   const hideSystem = !requester?.isSuperadmin && (requester?.multiUser || requester?.unknown);
   const showSystem = requester?.isSuperadmin === true && requester?.multiUser === true;
   const permission = (allowed?: boolean) => !requester?.ready || requester.unknown
@@ -131,6 +133,16 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
   }
 
   for (const server of mcp?.servers ?? []) {
+    if (server.shared) {
+      const change = changes?.get(extensionRowKey({ kind: "mcp", id: server.name }));
+      const enabled = server.enabled === true;
+      sharedSwitches.set(server.name, {
+        name: mcpDisplayName(server.name, server.title), on: change?.busy ? change.next : enabled,
+        disabled: !enabled && mcp?.canConfigureTeam === false && requester?.ready && !requester.unknown
+          ? "Ask an agent manager" : permission(mcp?.canConfigureTeam),
+        busy: change?.busy, error: change?.error,
+      });
+    }
     const url = server.url ? normalizeMcpServerUrl(server.url) : null;
     if (hideSystem && url !== null && top.system?.mcp?.includes(url)) continue;
     const key = extensionRowKey({ kind: "mcp", id: server.name });
@@ -176,7 +188,7 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
       system: showSystem && top.system?.extensions?.includes("webhooks") === true });
   }
   const attention = notices.length > 1 ? `${notices.length} extensions need your account` : notices[0]?.message.slice(0, -1);
-  return { rows, addable: available.sort(compare).map(({ row }) => row), notices, attention, onCount: rows.filter((row) => row.on).length };
+  return { rows, addable: available.sort(compare).map(({ row }) => row), sharedSwitches, notices, attention, onCount: rows.filter((row) => row.on).length };
 }
 
 export function createAgentExtensions(
@@ -331,6 +343,15 @@ export function createAgentExtensions(
     write(current, row, next, false);
   }
 
+  function setShared(name: string, next: boolean) {
+    const current = target();
+    const latest = model()?.sharedSwitches.get(name);
+    if (!current || !latest || latest.disabled || latest.busy || latest.on === next) return;
+    // From off, a failure shows where the server is listed: in the add list.
+    const adding = !!model()?.addable.some((item) => item.kind === "mcp" && item.id === name);
+    write(current, { id: name, kind: "mcp", name: latest.name }, next, adding);
+  }
+
   function add(row: AddableExtension) {
     const current = target();
     const latest = model()?.addable.find((item) => extensionRowKey(item) === extensionRowKey(row));
@@ -390,5 +411,7 @@ export function createAgentExtensions(
     attention: () => model()?.attention,
     refresh,
     toggle,
+    sharedSwitch: (name: string) => model()?.sharedSwitches.get(name),
+    setShared,
   };
 }

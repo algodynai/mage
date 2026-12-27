@@ -42,7 +42,7 @@ export function AgentConnectionsView(props: {
   catalog: ExtensionCatalogEntry[];
   requester: Requester;
   backState: { backTo: string };
-  openSettings: (extensionId: string, row: string) => void;
+  openSettings: (kind: "extension" | "mcp", id: string, row: string) => void;
 }) {
   const singleUser = () => isSingleUser(props.requester);
   return <div class="connections-view">
@@ -90,18 +90,17 @@ export function AgentConnectionsView(props: {
               return src !== broken() ? src : undefined;
             };
             const extension = () => matchingExtension(connection, props.catalog);
-            // Extension settings open in place. Its own page and MCP servers keep their link.
+            // Settings open in place. An extension with its own page keeps its link.
             const settingsId = () => {
-              if (!props.agentId || connection.kind === "mcp") return undefined;
+              if (!props.agentId) return undefined;
+              // The ID of an MCP connection is the server name.
+              if (connection.kind === "mcp") return connection.id;
               const match = extension();
               return match && !(match.tier === "bespoke-route" && match.configRoutePath && props.requester.isExtensionEnabled(match.id))
                 ? match.id : undefined;
             };
             const href = () => {
               if (!props.agentId) return undefined;
-              if (connection.kind === "mcp") {
-                return `/agents/${encodeURIComponent(props.agentId!)}/mcp-servers/${encodeURIComponent(connection.id)}`;
-              }
               const match = extension();
               if (!match) return undefined;
               return agentExtensionHref(match, props.agentId, props.gateway, (id) => props.requester.isExtensionEnabled(id));
@@ -143,7 +142,7 @@ export function AgentConnectionsView(props: {
                 </>}</Show>
               }>
                 {(id) => <button type="button" class="extensions-row-hit" aria-label={`Configure ${name}`}
-                  onClick={() => props.openSettings(id(), key)} />}
+                  onClick={() => props.openSettings(connection.kind === "mcp" ? "mcp" : "extension", id(), key)} />}
               </Show>
               <Show when={!singleUser() && connection.personal}>
                 <div class="connections-row-end">

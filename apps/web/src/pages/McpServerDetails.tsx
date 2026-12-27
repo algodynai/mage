@@ -1,5 +1,5 @@
-import { createComputed, createEffect, createMemo, createResource, createSignal, Match, onCleanup, Show, Switch } from "solid-js";
-import { A, useLocation, useNavigate, useParams } from "@solidjs/router";
+import { type Accessor, createComputed, createEffect, createMemo, createResource, createSignal, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { A, useLocation, useNavigate, useParams, type RouteSectionProps } from "@solidjs/router";
 import {
   disconnectMcpServer,
   fetchMcpServerConfig,
@@ -26,12 +26,22 @@ import { isDesktopWindow } from "../lib/desktop-window";
 import { readOAuthResult } from "../lib/oauth-return";
 import { showToast } from "../lib/toast";
 import { decodeRouteParam } from "../lib/path";
-import { useAgentTarget } from "../lib/agent-target";
-import { isSingleUser, useRequester } from "../lib/requester";
+import { useAgentTarget, type AgentTarget } from "../lib/agent-target";
+import { isSingleUser, useRequester, type Requester } from "../lib/requester";
 import { createOAuthPopupFlow, type OAuthVerdict } from "../lib/oauth-popup-flow";
 import { fetchMcpStatus, type McpServerStatus } from "../api/connections";
 import { startRemoteOAuth } from "../api/oauth";
-import { gatewayKey } from "../api/gateway";
+import { gatewayKey, type GatewayName } from "../api/gateway";
+import { ActionMenu, type ActionMenuItem } from "../components/ui/ActionMenu";
+import { Button } from "../components/ui/Button";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
+import { Icon } from "../components/ui/Icon";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Switch as Toggle } from "../components/ui/Switch";
+import { Tooltip } from "../components/ui/Tooltip";
+import type { ExtensionsView } from "../components/chat/extensions-view";
+import { Portal } from "solid-js/web";
+import { McpSettingsForm } from "./McpSettingsForm";
 import { ReconnectWarning, ScopeUsageNote, TEAM_MANAGED_NOTE } from "../components/ScopedConnectionNotes";
 
 function errorMessage(cause: unknown, fallback: string): string {
@@ -44,26 +54,46 @@ function errorMessage(cause: unknown, fallback: string): string {
  * Just me / Whole team connect UX as OAuth extensions; other HTTP servers get
  * a JSON editor for their mcp.json entry (shared by the whole team).
  */
-export function McpServerDetails() {
+export function McpServerDetails(props: Partial<RouteSectionProps> & {
+  /** The settings view of the Extensions panel, in place of the page. */
+  panel?: {
+    id: string;
+    gateway: GatewayName;
+    name: string;
+    agentName: string;
+    requester: Accessor<Requester>;
+    view: ExtensionsView;
+    /** The switch of a shared server, with the state and the write queue of the list. */
+    toggle: () => { checked: boolean; disabled?: string; busy?: boolean; error?: string; change: (next: boolean) => void } | undefined;
+    /** Something was saved, so the list is stale. */
+    onChanged: () => void;
+  };
+}) {
   const routeParams = useParams<{ agentId: string; serverName: string }>();
   const location = useLocation<{ backTo?: string }>();
   // Router params keep the raw path segment. A server name is an arbitrary user string.
   const params = {
-    get agentId() { return decodeRouteParam(routeParams.agentId); },
-    get serverName() { return decodeRouteParam(routeParams.serverName); },
+    get agentId() { return props.panel?.id ?? decodeRouteParam(routeParams.agentId); },
+    get serverName() { return props.panel?.name ?? decodeRouteParam(routeParams.serverName); },
   };
   const navigate = useNavigate();
-  const { target, retry } = useAgentTarget(() => params.agentId);
+  const { target, retry } = props.panel ? {
+    target: createMemo<AgentTarget>(() => ({ state: "ready", agentId: params.agentId, gateway: props.panel?.gateway })),
+    retry: () => undefined,
+  } : useAgentTarget(() => params.agentId);
   const targetReady = () => target().state === "ready";
   const gateway = () => { const current = target(); return current.state === "ready" ? current.gateway : undefined; };
-  const requester = useRequester(gateway);
+  const requester = props.panel?.requester ?? useRequester(gateway);
   const flow = createOAuthPopupFlow();
-  const oauthResult = readOAuthResult();
+  // The panel gets the result of a link from its host, which removes it from the address.
+  const oauthResult = props.panel ? props.panel.view.takeResult() : readOAuthResult();
   const [servers, { refetch: refetchFast }] = createResource(
     () => { const current = target(); return current.state === "ready" ? { agent: params.agentId, name: params.serverName, gateway: current.gateway } : null; },
     async (key) => ({ ...key, list: await fetchMcpServersFast(key.agent, key.name, key.gateway) })
   );
-  const fastStatus = createMemo(() => {
+  const fastStatus = createMemo<McpServerList | undefined>((previous) => {
+    // In the panel, a failed second read keeps the view, and with it the edits.
+    if (props.panel && servers.error) return previous;
     const loaded = !servers.error && ["ready", "refreshing"].includes(servers.state) ? servers.latest : undefined;
     return loaded?.agent === params.agentId && loaded?.name === params.serverName && loaded?.gateway === gateway() ? loaded.list : undefined;
   });
@@ -93,12 +123,14 @@ export function McpServerDetails() {
   onCleanup(() => { request++; });
   createEffect(() => {
     const list = fastStatus();
+    const configured = list?.servers.find((server) => server.name === params.serverName);
+    const active = configured && (!configured.shared || configured.enabled);
     request++;
-    setLive(undefined);
+    // In the panel, later checks are silent: the last answer stays until the next one.
+    if (!props.panel || !active) setLive(undefined);
     setChecking(false);
     setStatusFailed(false);
-    const configured = list?.servers.find((server) => server.name === params.serverName);
-    if (configured && (!configured.shared || configured.enabled)) void refetch();
+    if (active) void refetch();
   });
   const status = () => {
     const latest = live();
@@ -217,7 +249,27 @@ export function McpServerDetails() {
   const pendingConnect = () => redirecting() || waitingForSignIn();
   const connectingLabel = () => (waitingForSignIn() ? "Waiting for sign-in…" : "Redirecting…");
 
+  /** Sign-in in the panel never leaves the chat: a popup, for local and linked agents. */
+  const connectPopup = () => {
+    const host = gateway();
+    const agent = params.agentId;
+    const name = params.serverName;
+    const credentialScope = scope();
+    setError(undefined);
+    const stateOf = (statuses: McpServerStatus[]) => statuses.find((item) => item.name === name)?.state;
+    void flow.begin<McpServerStatus[]>({
+      read: (signal) => fetchMcpStatus(agent, credentialScope, host, signal),
+      start: async (signal) => host === undefined
+        ? new URL(`/api/mcp/oauth/authorize?${new URLSearchParams({ agent, server: name, scope: credentialScope })}`, window.location.origin).href
+        : startRemoteOAuth(host, agent, credentialScope, { kind: "mcp", server: name }, signal),
+      verdict: (before, now): OAuthVerdict => stateOf(now) === "connected" && stateOf(before) !== "connected" ? "connected" : "pending",
+      canProve: (before) => stateOf(before) !== "connected",
+      onConnected: async () => { await refetch(); props.panel?.onChanged(); },
+    });
+  };
+
   const connect = () => {
+    if (props.panel) return connectPopup();
     if (gateway() !== undefined) return connectRemote();
     const authorizeUrl = `/api/mcp/oauth/authorize?agent=${encodeURIComponent(params.agentId)}&server=${encodeURIComponent(params.serverName)}&scope=${scope()}`;
     if (isDesktopWindow()) {
@@ -236,9 +288,11 @@ export function McpServerDetails() {
     if (!run) return;
     setBusy(true);
     setError(undefined);
+    // A sign-in that still runs must not connect the account again.
+    if (props.panel) flow.cancel();
     try {
       await disconnectMcpServer(run.agentId, run.name, scope(), run.gateway);
-      if (run.live()) await refetch();
+      if (run.live()) { await refetch(); props.panel?.onChanged(); }
     } catch (cause) {
       if (run.live()) setError(errorMessage(cause, "Failed to disconnect MCP server."));
     } finally { if (run.live()) setBusy(false); }
@@ -320,6 +374,175 @@ export function McpServerDetails() {
       }
     }
   };
+
+  const [footer, setFooter] = createSignal<HTMLElement>();
+  const displayName = () => mcpDisplayName(params.serverName, server()?.title);
+  // The list switch writes through its own queue. Read the server again after that write.
+  createEffect(on(() => props.panel?.toggle()?.busy, (now, was) => { if (was && !now) void refetchFast(); }, { defer: true }));
+  const [removing, setRemoving] = createSignal(false);
+  const [removeError, setRemoveError] = createSignal<string>();
+  const confirmRemoval = async () => {
+    const run = mutation();
+    const panel = props.panel;
+    if (!run || !panel) return;
+    setRemoveError(undefined);
+    try {
+      await removeMcpServer(run.agentId, run.name, run.gateway);
+      if (!run.live()) return;
+      panel.onChanged();
+      panel.view.removed();
+    } catch (cause) {
+      if (run.live()) setRemoveError(errorMessage(cause, "Failed to remove MCP server."));
+    }
+  };
+  const refreshPanelIcon = async () => {
+    await refreshIcon();
+    const failure = iconError();
+    const message = failure ?? iconMessage();
+    if (message) showToast(message, failure ? "error" : "success");
+    if (!failure) props.panel?.onChanged();
+  };
+  const menuItems = (current: McpServer): ActionMenuItem[] => canConfigureTeam() && !current.shared ? [
+    ...(current.type === "http" ? [{ label: "Refresh icon", icon: "rotate-cw" as const, disabled: refreshingIcon(), onSelect: () => void refreshPanelIcon() }] : []),
+    { label: `Remove from ${props.panel?.agentName}…`, icon: "trash-2" as const, danger: true, onSelect: () => { setRemoveError(undefined); setRemoving(true); } },
+  ] : [];
+
+  const panelView = () => {
+    const panel = props.panel!;
+    const unreachable = () => (statusFailed() ? "Failed to check status." : server()?.state === "unreachable" ? "Unreachable" : undefined);
+    const firstCheck = () => checking() && !live();
+    const account = () => (scope() === "personal" ? server()?.personalAccount : server()?.teamAccount);
+    const connected = () => scopedState() === "connected";
+    const reconnect = () => scopedState() === "needs_reconnect";
+    const troubleInRow = () => connected() && !!unreachable();
+    const retryButton = () => <Button size="md" onClick={() => void refetch()}>Retry</Button>;
+    const troubleLine = () => <div class="ext-status-line" role="status">
+      <Icon name="triangle-alert" aria-hidden="true" /><span>{unreachable()}</span>
+      <Button size="sm" onClick={() => void refetch()}>Retry</Button>
+    </div>;
+    const flowFailure = () => { const current = flow.state(); return current.phase === "failed" ? current.message : undefined; };
+    return (
+      <div class="ext-settings">
+        <div class="ext-settings-scroll">
+          <Show when={oauthResult?.status === "error" && oauthResult}>
+            {(result) => <p class="ext-details-error" role="alert">{result().error}</p>}
+          </Show>
+          <Show when={servers.loading && !server()}><p class="ext-details-status" role="status">Loading settings…</p></Show>
+          <Show when={servers.error}>
+            <div class="ext-details-status ext-details-error" role="alert">Failed to load extension.{" "}<Button size="sm" onClick={() => void refetchFast()}>Try again</Button></div>
+          </Show>
+          <Show when={!servers.loading && !servers.error && !server()}>
+            <div class="ext-details-status ext-details-error">Extension not found.</div>
+          </Show>
+          <Show when={server()}>
+            {(current) => (
+              <>
+                <div class="ext-settings-top">
+                  <span class="ext-settings-logo" aria-hidden="true"><McpIcon src={iconUrl()} /></span>
+                  <div class="ext-settings-title">
+                    <h3 tabIndex={-1} ref={(element) => queueMicrotask(() => element.focus())}>{displayName()}</h3>
+                    <p>{current().description ?? current().url ?? "Local MCP server"}</p>
+                  </div>
+                  <Show when={current().shared && panel.toggle()}>
+                    <Tooltip label={panel.toggle()?.disabled ?? ""} disabled={() => !panel.toggle()?.disabled}>
+                      <span tabIndex={panel.toggle()?.disabled ? 0 : undefined} aria-label={panel.toggle()?.disabled || undefined}>
+                        <Toggle aria-label={displayName()} checked={!!panel.toggle()?.checked} disabled={panel.toggle()?.disabled !== undefined}
+                          busy={panel.toggle()?.busy} onChange={(next) => panel.toggle()?.change(next)} />
+                      </span>
+                    </Tooltip>
+                  </Show>
+                  <Show when={menuItems(current()).length}>
+                    <ActionMenu label={`More for ${displayName()}`} class="ext-settings-more" fitViewport separateDanger
+                      trigger={<Icon name="ellipsis" aria-hidden="true" />} items={menuItems(current())}
+                      appearance="batch" menuClass="ext-settings-menu" />
+                  </Show>
+                </div>
+                <Show when={panel.toggle()?.error}>{(message) => <p class="ext-details-error" role="alert">{message()}</p>}</Show>
+
+                <Show when={current().shared && !current().enabled}>
+                  <p class="ext-settings-note">{singleUser() ? "From Settings › MCP servers." : "Shared by your admins."}{canConfigureTeam() ? " Enable it to use its tools in this agent." : ""}</p>
+                </Show>
+
+                <Show when={(!current().shared || current().enabled) && current().auth === "oauth"}>
+                  <section class="ext-account" aria-label="Account">
+                    <h4>Account</h4>
+                    <Show when={!singleUser()}>
+                      <SegmentedControl label="Credentials for" value={scope()}
+                        options={[{ value: "personal", label: "Just me", disabled: !requester().user }, { value: "team", label: "Whole team" }]}
+                        onChange={(next) => { scopePicked = true; setScope(next); }} />
+                    </Show>
+                    <div class="ext-account-row">
+                      <div class="ext-account-copy">
+                        <Show when={connected() || reconnect()} fallback={<div class="ext-account-name">No account connected</div>}>
+                          <div class="ext-account-name">{account() ?? `${displayName()} account`}</div>
+                          <div class="ext-account-state" classList={{ "ext-account-state-warn": reconnect() || troubleInRow() }}>
+                            <Icon name={connected() && !troubleInRow() ? "circle-check" : "triangle-alert"} aria-hidden="true" />
+                            {troubleInRow() ? unreachable() : connected() ? "Connected" : "Needs reconnecting"}
+                          </div>
+                        </Show>
+                      </div>
+                      <div class="ext-account-actions">
+                        <Show when={troubleInRow()}>{retryButton()}</Show>
+                        <Show when={!teamReadOnly()}>
+                          <Show when={connected() || reconnect()}>
+                            <Button size="md" disabled={busy()} onClick={() => void disconnect()}>Disconnect</Button>
+                          </Show>
+                          <Show when={!connected()}>
+                            <Button size="md" variant="primary" disabled={busy() || pendingConnect()} onClick={connect}>
+                              {pendingConnect() ? connectingLabel() : reconnect() ? "Reconnect" : `Connect ${displayName()}`}
+                            </Button>
+                          </Show>
+                        </Show>
+                      </div>
+                    </div>
+                    <Show when={unreachable() && !connected()}>{troubleLine()}</Show>
+                    <Show when={flowBusy()}>
+                      <p class="ext-account-note" role="status">
+                        Finish the sign-in in the new window. This page confirms the connection.{" "}
+                        <Button size="sm" variant="ghost" onClick={() => flow.cancel()}>Cancel</Button>
+                      </p>
+                    </Show>
+                    <Show when={flowFailure() ?? error()}>{(message) => <p class="ext-account-error" role="alert">{message()}</p>}</Show>
+                    <Show when={teamReadOnly() && !singleUser()}><p class="ext-account-note">{TEAM_MANAGED_NOTE}</p></Show>
+                    <Show when={!singleUser() && (connected() || reconnect())}><ScopeUsageNote scope={scope()} /></Show>
+                  </section>
+                </Show>
+
+                <Show when={(!current().shared || current().enabled) && current().auth !== "oauth"}>
+                  <Show when={firstCheck()}><p class="ext-settings-note" role="status">Checking…</p></Show>
+                  <Show when={unreachable()}>{troubleLine()}</Show>
+                  <Show when={current().shared}>
+                    <p class="ext-settings-note">{singleUser() ? "This server is managed in Settings › MCP servers." : "This shared server has no sign-in or configuration here; a superadmin manages it."}</p>
+                  </Show>
+                </Show>
+
+                <Show when={identity()} keyed>
+                  {(_id) => <McpSettingsForm agentId={params.agentId} gateway={gateway()} name={params.serverName}
+                    displayName={displayName()} singleUser={singleUser()} // The fast read is current after a write. A status check can still hold the old label.
+                    manualLabel={fastStatus()?.servers.find((item) => item.name === params.serverName)?.manualLabel}
+                    jsonEditor={!!server() && !server()?.shared && server()?.auth !== "oauth"}
+                    oauthApp={status()?.canConfigureTeam === true && server()?.type === "http" && !server()?.shared}
+                    labels={!!server() && canEditLabels() && !server()?.shared}
+                    footer={footer} onDirtyChange={panel.view.setDirty}
+                    onSaved={async () => { panel.onChanged(); await refetchFast(); }} />}
+                </Show>
+              </>
+            )}
+          </Show>
+        </div>
+        <div class="ext-settings-footer" ref={setFooter} />
+        <Show when={removing()}>
+          <Portal>
+            <ConfirmDialog title={`Remove ${displayName()} from ${panel.agentName}?`} confirmLabel="Remove" loadingLabel="Removing…" danger
+              description={`${singleUser() ? "This deletes the extension from this agent." : "This deletes the extension from this agent for all users, not just your connection."}${server()?.auth === "oauth" ? " To keep it, use Disconnect instead." : ""}`}
+              error={removeError()} onCancel={() => setRemoving(false)} onConfirm={confirmRemoval} />
+          </Portal>
+        </Show>
+        <style>{OAUTH_CONNECT_CARD_STYLES + EXTENSION_DETAILS_STYLES}</style>
+      </div>
+    );
+  };
+  if (props.panel) return panelView();
 
   return (
     <>

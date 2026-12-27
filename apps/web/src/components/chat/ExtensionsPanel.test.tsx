@@ -116,7 +116,8 @@ test("uses the shared MCP route and opens registered panels or their existing pa
     return <ExtensionsPanel agentName="Pif" extensions={state} hasPanel={() => registered()} openPanel={open} />;
   }} /></MemoryRouter>, root);
   const control = await waitFor(() => getByRole(root, "switch", { name: "Atlas MCP" }));
-  expect(getByRole(root, "link", { name: "Configure Atlas MCP" }).getAttribute("href")).toBe("/agents/pif%40studio/mcp-servers/atlas");
+  expect(getByRole(root, "button", { name: "Configure Atlas MCP" })).toBeTruthy();
+  expect(queryByRole(root, "link", { name: "Configure Atlas MCP" })).toBeNull();
   expect(getByRole(root, "link", { name: "Open Scheduler" }).getAttribute("href")).toBe("/chat/pif%40studio?panel=jobs");
   expect(getByRole(root, "link", { name: "Open Webhooks" }).getAttribute("href")).toBe("/agents/pif%40studio/extensions/webhooks");
   expect(queryByRole(root, "switch", { name: "Webhooks" })).toBeNull();
@@ -344,7 +345,7 @@ test.each([false, true])("uses a popup for a local custom MCP server in multi-us
     await waitFor(() => expect(popup.location.href).toBe(authorize));
     expect(post).toHaveBeenCalledWith({ url: "https://cedar.example/mcp", credentialScope: multiUser ? "personal" : "team" });
     expect(queryByRole(document.body, "dialog")).toBeNull();
-    await waitFor(() => expect(getByRole(root, "link", { name: "Configure Cedar MCP" })).toBeTruthy());
+    await waitFor(() => expect(getByRole(root, "button", { name: "Configure Cedar MCP" })).toBeTruthy());
   } finally {
     open.mockRestore();
   }
@@ -380,7 +381,7 @@ test("reconnects an expired MCP account on a single-user gateway and refreshes t
       return <ExtensionsPanel agentName="Pif" extensions={state} openPanel={() => undefined} />;
     }} /></MemoryRouter>, root);
     fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Reconnect" })));
-    await waitFor(() => expect(getByRole(root, "link", { name: "Configure Cedar MCP" })).toBeTruthy());
+    await waitFor(() => expect(getByRole(root, "button", { name: "Configure Cedar MCP" })).toBeTruthy());
     expect(read).toHaveBeenCalledWith("/api/mcp/oauth/status?agent=pif&scope=team");
     expect(popup.location.href).toBe(window.location.origin + "/api/mcp/oauth/authorize?agent=pif&server=cedar&scope=team");
     expect(queryByRole(root, "button", { name: "Reconnect" })).toBeNull();
@@ -679,7 +680,8 @@ test("links rows to their details pages, bespoke when loaded, MCP route, and no 
   expect(within(items[1]).getByRole("button", { name: "Disconnect your own Slack connection" })).toBeTruthy();
   expect(within(items[2]).getByRole("button", { name: "Configure Exa" })).toBeTruthy();
   expect(within(items[2]).queryByRole("link")).toBeNull();
-  expect(within(items[3]).getByRole("link").getAttribute("href")).toBe("/agents/pif/mcp-servers/notion");
+  expect(within(items[3]).queryByRole("link")).toBeNull();
+  expect(within(items[3]).getByRole("button", { name: "Configure Notion" })).toBeTruthy();
 });
 
 test("row links and disconnect use a linked agent's qualified id and relay", async () => {

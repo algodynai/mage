@@ -281,7 +281,6 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     const value = source()!;
     return value.kind === "job" ? describeSchedule(value.schedule) : value.name;
   };
-  const asker = () => source() ? sourceKindLabel(source()!) : firstName(userName());
   const accessOwner = () => {
     const value = source();
     if (value) return value.team ? "the team" : `the ${value.kind === "job" ? "job" : "webhook"} owner`;
@@ -289,8 +288,8 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   };
 
   function Node(node: { id: string; depth: number }) {
-    return <Show when={rows().get(node.id)}>{(row) => <li style={{ "--level": Math.min(node.depth, 4) + 1 }}>
-      <Row row={row()} />
+    return <Show when={rows().get(node.id)}>{(row) => <li>
+      <Row row={row()} flat={node.depth > 4} />
       <Show when={childIds().get(node.id)?.length}>
         <ul role="list" classList={{ "conversation-flat": node.depth >= 4 }}>
           <For each={childIds().get(node.id)}>{(id) => <Node id={id} depth={node.depth + 1} />}</For>
@@ -299,13 +298,13 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     </li>}</Show>;
   }
 
-  function Row(item: { row: AgentConversationRow }) {
+  function Row(item: { row: AgentConversationRow; flat: boolean }) {
     const row = () => item.row;
     const first = () => row().id === "first";
     const note = () => row().status === "failed" ? row().error : row().status === "stopped"
       ? row().stoppedBy ? `Stopped by ${row().stoppedBy === userName() ? firstName(userName()) : row().stoppedBy}` : undefined
       : row().replyPreview;
-    return <button type="button" class="conversation-row" data-row={row().id} data-working={row().status === "working" ? "" : undefined}
+    return <button type="button" class="conversation-row" data-row={row().id}
       aria-current={selected() === row().id ? "true" : undefined} onClick={() => select(row().id)}>
       <span class="agent-conversations-page-avatar conversation-avatar" aria-hidden="true">
         <AgentAvatarFill agentId={row().agentId} avatar={row().avatar} />
@@ -317,12 +316,10 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
         <Show when={!first() && row().hop >= data().hopLimit}><i class="conversation-last-hop">Last hop</i></Show>
       </span>
       <AgentRunStatus run={row()} now={now()} />
-      <span class="conversation-task"><em>{first() ? asker() : row().callerName} asked:</em> {row().task}</span>
-      <Show when={note()}>
-        <span class="conversation-reply" classList={{ "conversation-failed": row().status === "failed" }}>
-          <Icon name="corner-down-right" size={13} aria-hidden="true" /><span>{note()}</span>
-        </span>
+      <Show when={!first()}>
+        <span class="conversation-task">{item.flat ? `${row().callerName} asked:` : "Asked:"} {row().task}</span>
       </Show>
+      <Show when={note()}><span class="conversation-reply">{note()}</span></Show>
     </button>;
   }
 
@@ -434,7 +431,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
             {(value) => <SourceAvatar source={value()} />}
           </Show>
           <span class="conversation-who">
-            <b>{source() ? asker() : userName() ?? "You"}</b>
+            <b>{source() ? sourceKindLabel(source()!) : userName() ?? "You"}</b>
             <em>{[...(source() ? [sourceText()] : room() ? [`# ${room()!.name}`, room()!.thread] : [surface(), ...(data().origin.gateway ? [] : [place()])]), agentRunClock(data().startedAt)].filter(Boolean).join(" · ")}</em>
           </span>
           <p>{data().request || data().title}</p>

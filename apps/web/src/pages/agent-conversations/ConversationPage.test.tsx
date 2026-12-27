@@ -149,6 +149,36 @@ describe("conversation page", () => {
     await waitFor(() => expect(run()).toEqual(["Lode’s run"]));
   });
 
+  it("shows replies and keeps the first request above the outline", async () => {
+    const base = detail();
+    conversation = detail({
+      first: { ...base.first, task: base.request, replyPreview: "I found one blocker." },
+      runs: [{ ...base.runs[0]!, replyPreview: "A test fails." }, base.runs[1]!],
+    });
+    mount();
+    await loaded();
+    const outline = getByRole(container, "list", { name: "Runs" });
+    getByText(container, base.request);
+    getByRole(outline, "button", { name: /^Iris.*I found one blocker\.$/ });
+    expect(queryByRole(outline, "button", { name: /Iris.*asked:/i })).toBeNull();
+    getByRole(outline, "button", { name: /^Pom.*Asked: Clear the blockers.*A test fails\.$/ });
+    getByRole(outline, "button", { name: /^Lode.*Asked: Fix ALG-898$/ });
+  });
+
+  it("names the caller only when the outline uses a flat list", async () => {
+    const runs = Array.from({ length: 5 }, (_, i) => row({
+      id: `run-${i}`, agentId: `agent-${i}`, name: `Agent ${i}`,
+      parentRunId: i ? `run-${i - 1}` : null, callerName: i ? `Agent ${i - 1}` : "Iris",
+      task: `Task ${i}`,
+    }));
+    conversation = detail({ runs });
+    mount();
+    await loaded();
+    const outline = getByRole(container, "list", { name: "Runs" });
+    getByRole(outline, "button", { name: /^Agent 3.*Asked: Task 3$/ });
+    getByRole(outline, "button", { name: /^Agent 4.*Agent 3 asked: Task 4$/ });
+  });
+
   it("selects the run that needs the OK, else the first agent", async () => {
     const base = detail();
     const working = row({ id: "connie1", agentId: "connie", name: "Connie" });
@@ -449,7 +479,7 @@ describe("conversation page of a job or a webhook", () => {
     expect(link.getAttribute("href")).toBe(`/chat/iris?run=${encodeURIComponent(source.run)}`);
     expect(text()).toContain(`Agents in this conversation only see agents ${access} can use.`);
     expect(container.querySelector(".conversation-request b")!.textContent).toBe(word);
-    expect(rowButton("first").textContent).toContain(`${word} asked:`);
+    expect(queryByRole(getByRole(container, "list", { name: "Runs" }), "button", { name: /Iris.*asked:/i })).toBeNull();
     expect(text()).not.toContain("via web");
     expect(container.querySelector(".conversation-head")!.textContent).not.toContain("Thinh");
   });

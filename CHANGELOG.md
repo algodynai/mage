@@ -35,6 +35,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- The conversation Outline gives replies more space, shortens requests, and does not repeat the first request. A flat fill marks the selected run without covering its incoming guide lines.
 - On a narrow Agent Conversations page, the search field is compact, and the conversation page shows up to five lines of each reply preview on a phone.
 - "Done in" of a new conversation now counts from your message. A run that needed your OK or a file copy now starts when that step ends.
 - A schedule from Monday through Friday now reads "Weekdays at 10:15".

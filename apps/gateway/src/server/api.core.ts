@@ -528,22 +528,20 @@ api.delete(`${extensionCatalogPath}/:id`, async (c) => {
 
 api.get("/top-extensions", (c) => c.json(readTopExtensions()));
 
-api.get("/admin/model-quota", async (c) => {
-  c.header("Cache-Control", "no-store");
-  try {
-    if (!(await isSuperadminRequest(c))) return c.json({ error: "forbidden" }, 403);
-    const generatedAt = Math.floor(Date.now() / 1000);
-    const logins = modelQuotaStore.list().map((snapshot) => {
-      const window = (kind: "five-hour" | "weekly" | "monthly") => {
-        const value = snapshot.windows.find((entry) => entry.kind === kind);
-        return value ? { usedPercent: value.usedPercent, resetAt: value.resetAt, ...(value.status === undefined ? {} : { status: value.status }) } : null;
-      };
-      const weeklyPace = pace(snapshot, "weekly", generatedAt);
-      return {
+/** The stored readings as usage. `accountRef` and `source` are for the superadmin route only. */
+function quotaUsage(generatedAt: number) {
+  return modelQuotaStore.list().map((snapshot) => {
+    const window = (kind: "five-hour" | "weekly" | "monthly") => {
+      const value = snapshot.windows.find((entry) => entry.kind === kind);
+      return value ? { usedPercent: value.usedPercent, resetAt: value.resetAt, ...(value.status === undefined ? {} : { status: value.status }) } : null;
+    };
+    const weeklyPace = pace(snapshot, "weekly", generatedAt);
+    return {
+      accountRef: snapshot.accountRef,
+      source: snapshot.source ?? null,
+      usage: {
         provider: snapshot.provider,
-        accountRef: snapshot.accountRef,
         ...(snapshot.planLabel === undefined ? {} : { plan: snapshot.planLabel }),
-        source: snapshot.source ?? null,
         updatedAt: snapshot.updatedAt ?? null,
         stale: snapshot.stale,
         error: snapshot.errorKind ?? null,
@@ -552,10 +550,41 @@ api.get("/admin/model-quota", async (c) => {
         monthly: window("monthly"),
         weeklyPace: weeklyPace === "unknown" ? null : weeklyPace,
         fiveHourState: fiveHourState(snapshot, generatedAt),
-      };
-    });
-    const config = loadConfig();
-    return c.json({ generatedAt, pollingEnabled: modelQuotaEnabled(config), display: modelQuotaDisplay(config), logins });
+      },
+    };
+  });
+}
+
+function quotaResponse<T>(generatedAt: number, logins: T[]) {
+  const config = loadConfig();
+  return { generatedAt, pollingEnabled: modelQuotaEnabled(config), display: modelQuotaDisplay(config), logins };
+}
+
+api.get("/admin/model-quota", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    if (!(await isSuperadminRequest(c))) return c.json({ error: "forbidden" }, 403);
+    const generatedAt = Math.floor(Date.now() / 1000);
+    const logins = quotaUsage(generatedAt).map(({ accountRef, source, usage }) => ({ ...usage, accountRef, source }));
+    return c.json(quotaResponse(generatedAt, logins));
+  } catch {
+    return c.json({ error: "Failed to read model quota" }, 500);
+  }
+});
+
+// The nav-rail rings: whoever may use the server's CLIs. Outside /admin and /me on purpose.
+api.get("/model-quota/rings", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    if (!(await getAgentManagementRequest(c)).cliRuntimes) return c.json({ error: "forbidden" }, 403);
+    const generatedAt = Math.floor(Date.now() / 1000);
+    const readings = quotaUsage(generatedAt);
+    // An account ref can hash an account or an API key: number the logins of a provider instead.
+    const logins = readings.map(({ accountRef, usage }) => ({
+      id: String(1 + readings.filter((other) => other.usage.provider === usage.provider && other.accountRef.localeCompare(accountRef) < 0).length),
+      ...usage,
+    }));
+    return c.json(quotaResponse(generatedAt, logins));
   } catch {
     return c.json({ error: "Failed to read model quota" }, 500);
   }

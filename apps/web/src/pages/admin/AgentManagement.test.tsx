@@ -46,7 +46,7 @@ it("saves an agent permission on click and describes the saved level", async () 
   expect(writes).toEqual([{ mode: "anyone" }]);
   const cli = await scope.findByRole("radiogroup", { name: "Who can use the server's CLIs" });
   expect(cli.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toEqual([
-    "Agents can run on coding CLIs installed on the gateway's server, such as Claude Code or Codex, with full access and no sandbox.",
+    "Agents can run on coding CLIs installed on the gateway's server, such as Claude Code or Codex, with full access and no sandbox. Also sets who sees the usage rings.",
     "Agents on these CLIs stay listed, but nobody can chat with them.",
   ]);
 });

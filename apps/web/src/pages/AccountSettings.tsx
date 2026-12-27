@@ -71,7 +71,7 @@ function UsageLimitsSetting() {
         <SettingsSection title="Usage limits">
           <Show when={error()}><Notice>Could not save. Try again.</Notice></Show>
           <SettingRow inline label="Show usage rings"
-            help={<>Rings in the nav rail for each signed-in provider and CLI. Details on the <A href={quotaHref()}>Quota</A> page.</>}>
+            help={<>Rings in the nav rail for each signed-in provider and CLI. <Show when={capabilities.multiUser}>Who can use the server's CLIs sets who sees them. </Show>Details on the <A href={quotaHref()}>Quota</A> page.</>}>
             {(field) => <Switch label="Show usage rings" aria-describedby={field.describedBy} checked={current().pollingEnabled}
               busy={saving()} onChange={(enabled) => void save({ enabled })} />}
           </SettingRow>

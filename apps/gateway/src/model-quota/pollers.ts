@@ -21,6 +21,7 @@ import {
   resolveLoginIdentity,
   type QuotaCredential,
 } from "./identity.js";
+import type { ApiKey } from "./api-keys.js";
 import { type GrokLogin } from "./grok-cli-login.js";
 import type { CliOAuthLogin } from "./cli-oauth-login.js";
 import {
@@ -144,7 +145,9 @@ type PollerDeps = {
   store: QuotaStore;
   readCredential: (provider: string) => QuotaCredential | undefined;
   /** Distinct literal API keys currently available for an API-key provider. */
-  listApiKeys?: (provider: string) => Promise<string[]>;
+  listApiKeys?: (provider: string) => Promise<ApiKey[]>;
+  /** False once CLI quota is turned off: a result from a CLI login or key is then discarded. */
+  cliQuotaAllowed?: () => boolean;
   /** The saved CLI login of a CLI-login provider; `undefined` when absent or not allowed. */
   readCliLogin?: (provider: string) => GrokLogin | undefined;
   /**
@@ -256,6 +259,8 @@ export function createQuotaPollers(deps: PollerDeps) {
       const observedAt = deps.now();
       const report = await Promise.race([runtime.quota(controller.signal), aborted]);
       if (!timer) return;
+      // Turned off (or unloaded) during the call: discard the report.
+      if (!deps.agentRuntime?.(ANTIGRAVITY)?.quota) return agyHide("no_runtime");
       if (!report?.groups.length) throw new Error("no_report");
       // Replace the whole set so a group that is no longer reported loses its ring.
       deps.store.clearProvider(ANTIGRAVITY);
@@ -274,6 +279,8 @@ export function createQuotaPollers(deps: PollerDeps) {
       agyVisible = true;
     } catch {
       if (!timer) return;
+      // A call that ended after the switch to Off must not back off the next one.
+      if (!deps.agentRuntime?.(ANTIGRAVITY)?.quota) return agyHide("no_runtime");
       const delay = Math.min((backoff.get(ANTIGRAVITY) ?? QUOTA_POLL_INTERVAL_SECONDS) * 2, QUOTA_MAX_BACKOFF_SECONDS);
       backoff.set(ANTIGRAVITY, delay);
       notBefore.set(ANTIGRAVITY, deps.now() + delay);
@@ -290,7 +297,7 @@ export function createQuotaPollers(deps: PollerDeps) {
         if (entry.auth === "oauth") return pollOAuth(entry);
         if (entry.auth === "cli-login") return pollCliLogin(entry);
         const started = run;
-        let keys: string[] = [];
+        let keys: ApiKey[] = [];
         try {
           keys = (await deps.listApiKeys?.(entry.provider)) ?? [];
         } catch {
@@ -299,11 +306,13 @@ export function createQuotaPollers(deps: PollerDeps) {
         if (started !== run) return;
         activeRefs.set(
           entry.provider,
-          new Set(keys.map((key) => apiKeyIdentity(entry.provider, key).accountRef))
+          new Set(keys.map(({ key }) => apiKeyIdentity(entry.provider, key).accountRef))
         );
-        await Promise.all(keys.map((key) => poll(entry, key)));
+        await Promise.all(keys.map(({ key, cli }) => poll(entry, key, undefined, false, cli)));
       }),
     ]);
+    // Listing drops the logins that are gone, so they leave the store even when nobody reads it.
+    deps.store.list();
   }
   function readCliLogin(provider: Provider): { login: GrokLogin; identity: LoginIdentity } | undefined {
     let login: GrokLogin | undefined;
@@ -476,13 +485,16 @@ export function createQuotaPollers(deps: PollerDeps) {
     entry: ProviderEntry,
     apiKey?: string,
     loginIdentity?: LoginIdentity,
-    forced = false
+    forced = false,
+    cliKey = false
   ): Promise<void> {
     const { provider, source } = entry;
     const started = run;
     // A key or CLI login token is sent as is; only Mage's own OAuth login is resolved and refreshed.
     const direct = entry.auth !== "oauth" || apiKey !== undefined;
     const cliLogin = entry.auth === "cli-login" || (entry.auth === "oauth" && direct);
+    // CLI quota can be turned off during the request: then nothing of it enters the store.
+    const revoked = () => (cliLogin || cliKey) && deps.cliQuotaAllowed?.() === false;
     const apiIdentity = apiKey
       ? (loginIdentity ?? apiKeyIdentity(provider, apiKey))
       : undefined;
@@ -558,7 +570,8 @@ export function createQuotaPollers(deps: PollerDeps) {
           // The bearer must never follow a redirect off the usage endpoint.
           ...(direct ? { redirect: "error" as const } : {}),
         });
-        if (controller.signal.aborted) return undefined;
+        // Checked before the status, so a late refusal sets no back-off either.
+        if (controller.signal.aborted || revoked()) return undefined;
         httpStatus = response.status;
         if (response.status === 429) {
           errorKind = "rate_limited";
@@ -600,7 +613,7 @@ export function createQuotaPollers(deps: PollerDeps) {
         };
       };
       const result = await Promise.race([work(), aborted]);
-      if (started !== run || !identity || !result) return;
+      if (started !== run || !identity || !result || revoked()) return;
       if (!result.parsed.ok) throw new Error("invalid_payload");
       if (result.parsed.ok) {
         backoff.delete(loginKey);
@@ -615,7 +628,7 @@ export function createQuotaPollers(deps: PollerDeps) {
         deps.log({ provider, source, outcome: "success" });
       }
     } catch (error) {
-      if (started !== run) return;
+      if (started !== run || revoked()) return;
       if (controller.signal.aborted) errorKind = "timeout";
       // An API-key login gets a ring only after its first good reading, and a
       // key that never worked is logged once per process.
@@ -643,7 +656,7 @@ export function createQuotaPollers(deps: PollerDeps) {
     } finally {
       if (timeout) clearTimeout(timeout);
       if (controllers.get(loginKey) === controller) controllers.delete(loginKey);
-      if (started === run && identity && (!direct || hasReading(identity)))
+      if (started === run && !revoked() && identity && (!direct || hasReading(identity)))
         checkStale(identity, provider, source);
     }
   }

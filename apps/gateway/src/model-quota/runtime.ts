@@ -5,6 +5,7 @@ import {
   type ContainerRunnerProtocolEvent,
 } from "@mage/shared";
 import type { GatewayConfig } from "@mage/shared";
+import { readCliRuntimesMode } from "../agent-management/cli-runtimes.js";
 import { CONFIG_DIR, getLoadedConfig, onLoadedConfig } from "../config/index.js";
 import { logError, logInfo, logWarn } from "../logging.js";
 import { resolveOAuthToken } from "../sdk/container/oauth-tokens.js";
@@ -46,9 +47,19 @@ function multiUser(): boolean {
   return getExtensionRuntime().isMultiUserEnabled() || (!!configured && configured.enabled !== false);
 }
 
-/** CLI logins are read only on a single-user gateway that has the CLI's runtime. */
+/**
+ * CLI logins and quota runs are allowed on a single-user gateway, or while "Who can use the
+ * server's CLIs" is not Off. Read on every call, so a change applies without a restart.
+ */
+function cliQuotaAllowed(): boolean {
+  if (!multiUser()) return true;
+  const config = getLoadedConfig();
+  return !!config && readCliRuntimesMode(config).mode !== "off";
+}
+
+/** A CLI login is read only when CLI quota is allowed and the CLI's runtime is loaded. */
 function cliLoginAllowed(runtimeId: string): boolean {
-  return !multiUser() && getExtensionRuntime().getAgentRuntimes().has(runtimeId);
+  return cliQuotaAllowed() && getExtensionRuntime().getAgentRuntimes().has(runtimeId);
 }
 
 /**
@@ -108,7 +119,7 @@ export function startModelQuotaPollers(enabled: boolean): void {
       const login = runtimeId === "codex"
         ? readCodexCliLogin({ now: Date.now() / 1000 })
         : await readClaudeCodeCliLogin(Date.now() / 1000);
-      // A Keychain read can wait on a prompt: the gateway may have gone multi-user, or the
+      // A Keychain read can wait on a prompt: the CLIs may have been turned off, or the
       // runtime been reinstalled (its new probe not yet run), meanwhile.
       return cliLoginAllowed(runtimeId) && loadedRuntime(runtimeId) === runtime ? login : undefined;
     },
@@ -119,7 +130,7 @@ export function startModelQuotaPollers(enabled: boolean): void {
     readCliUsage: async (provider, signal) => {
       if (provider !== "grok" || !cliLoginAllowed("grok")) return undefined;
       const runtime = loadedRuntime("grok");
-      // The probe and the run can outlive a switch to multi-user or a reinstall of the runtime:
+      // The probe and the run can outlive a switch to Off or a reinstall of the runtime:
       // that cycle then ends with no reading and no billing fallback.
       const unchanged = () => cliLoginAllowed("grok") && loadedRuntime("grok") === runtime;
       const binary = await runtimeCliBinary("grok");
@@ -136,7 +147,9 @@ export function startModelQuotaPollers(enabled: boolean): void {
       return usage;
     },
     resolveToken: resolveOAuthToken,
-    agentRuntime: (id) => getExtensionRuntime().getAgentRuntimes().get(id)?.runtime,
+    // The quota hook runs the CLI, so it is behind the same gate.
+    agentRuntime: (id) => (cliQuotaAllowed() ? getExtensionRuntime().getAgentRuntimes().get(id)?.runtime : undefined),
+    cliQuotaAllowed,
     fetch: globalThis.fetch,
     now: () => Date.now() / 1000,
     log: (event) =>

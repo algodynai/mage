@@ -25,9 +25,15 @@ vi.mock("./cli-oauth-login.js", async (importOriginal) => {
     createClaudeCodeCliLoginReader: () => async () => (keychain.read ? keychain.read() : undefined),
   };
 });
+const mageLogins = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  readStoredCredential: () => undefined,
+  readStoredCredential: (provider: string) => mageLogins.get(provider),
+}));
+const mageToken = vi.hoisted(() => ({ value: "" }));
+vi.mock("../sdk/container/oauth-tokens.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  resolveOAuthToken: async () => ({ status: "ok", accessToken: mageToken.value }),
 }));
 const grokUsage = vi.hoisted(() => ({ run: vi.fn<(binary: string, signal: AbortSignal) => Promise<unknown>>() }));
 vi.mock("./grok-cli-usage.js", () => ({ runGrokUsage: grokUsage.run }));
@@ -147,7 +153,7 @@ describe("Grok quota runtime wiring", () => {
   });
 
   it.each([
-    ["multi-user gateway", () => { runtime.multiUser = true; }],
+    ["multi-user gateway with the CLIs policy Off", () => { runtime.multiUser = true; }],
     ["grok runtime not registered", () => { runtime.runtimes = new Map(); }],
   ])("never runs the grok CLI on a %s", async (_name, close) => {
     cliBinary.value = "/opt/grok/bin/grok";
@@ -160,7 +166,7 @@ describe("Grok quota runtime wiring", () => {
   });
 
   it.each([
-    ["multi-user gateway", () => { runtime.multiUser = true; }],
+    ["multi-user gateway with the CLIs policy Off", () => { runtime.multiUser = true; }],
     ["grok runtime not registered", () => { runtime.runtimes = new Map(); }],
   ])("makes no Grok request with a login present on %s", async (_name, close) => {
     close();
@@ -360,5 +366,257 @@ describe("Claude Code CLI login wiring", () => {
     mod.startModelQuotaPollers(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(claudeCalls()).toHaveLength(1);
+  });
+});
+
+describe("CLI quota sources on a multi-user gateway", () => {
+  let home: string;
+  let fetcher: ReturnType<typeof vi.fn>;
+  const jwt = (account: string) => `e30.${Buffer.from(JSON.stringify({
+    exp: T0 / 1000 + 3600,
+    "https://api.openai.com/auth": { chatgpt_account_id: account },
+  })).toString("base64url")}.sig`;
+  const window = { used_percent: 10, reset_at: T0 / 1000 + 3600, limit_window_seconds: 18000 };
+  const answers: Record<string, unknown> = {
+    "chatgpt.com": { plan_type: "plus", rate_limit: { primary_window: window, secondary_window: null } },
+    "api.anthropic.com": { five_hour: { utilization: 10, resets_at: new Date(T0 + day / 24).toISOString() } },
+    "cli-chat-proxy.grok.com": billing,
+    "opencode.ai": { usage: { rolling: { status: "ok", percent: 10, resetsAt: new Date(T0 + day / 24).toISOString() } } },
+  };
+  const respond = async (url: unknown) => new Response(JSON.stringify(answers[new URL(String(url)).hostname]));
+  const hosts = () => fetcher.mock.calls.map(([url]) => new URL(String(url)).hostname).sort();
+  const hook = vi.fn(async () => ({
+    groups: [{ id: "gemini", label: "Gemini", windows: [{ kind: "weekly", usedPercent: 12, resetAt: T0 / 1000 + 3600, windowSeconds: 604800 }] }],
+  }));
+  const savePolicy = (level: string) => fs.writeFileSync(path.join(home, "cli-runtimes.json"), JSON.stringify({ level, acceptances: [] }));
+  const config = async (cliRuntimes?: unknown) =>
+    (await import("../config/index.js")).setLoadedConfig({ extensions: { multiUser: { enabled: true } }, cliRuntimes } as never);
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "cli-quota-"));
+    for (const name of ["MAGE_HOME", "GROK_HOME", "CODEX_HOME", "XDG_DATA_HOME"]) vi.stubEnv(name, home);
+    vi.stubEnv("OPENCODE_DB", undefined);
+    vi.stubEnv("OPENCODE_API_KEY", undefined);
+    fs.writeFileSync(path.join(home, "auth.json"), JSON.stringify({
+      // Grok (xAI) and Codex share this fixture file.
+      key: "dummy-grok-key", user_id: "user-1", expires_at: new Date(T0 + day).toISOString(),
+      auth_mode: "chatgpt", tokens: { access_token: jwt("cli-account") },
+    }));
+    fs.mkdirSync(path.join(home, "opencode"));
+    fs.writeFileSync(path.join(home, "opencode", "auth.json"), JSON.stringify({ "opencode-go": { type: "api", key: "sk-dummy-cli" } }));
+    keychain.read = vi.fn(async () => ({ accessToken: "dummy-claude-cli", expired: false }));
+    hook.mockClear();
+    mageLogins.clear();
+    runtime.multiUser = true;
+    runtime.runtimes = new Map<string, { runtime: { quota?: () => Promise<unknown> } }>([
+      ["grok", { runtime: {} }], ["codex", { runtime: {} }], ["claude-code", { runtime: {} }], ["opencode", { runtime: {} }],
+      ["antigravity", { runtime: { quota: hook } }],
+    ]);
+    cliDetected.value = true;
+    cliBinary.value = undefined;
+    grokUsage.run.mockReset();
+    fetcher = vi.fn(respond);
+    vi.stubGlobal("fetch", fetcher);
+    await config();
+  });
+
+  afterEach(async () => {
+    (await import("./runtime.js")).stopModelQuotaPollers();
+    keychain.read = undefined;
+    mageLogins.clear();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  const start = async (enabled = true) => {
+    const mod = await import("./runtime.js");
+    mod.startModelQuotaPollers(enabled);
+    // The environment key lookup imports lazily; fake timers do not wait for that.
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+    return mod;
+  };
+  const cycle = async () => {
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const providers = (mod: Awaited<ReturnType<typeof start>>) => mod.modelQuotaStore.list().map((s) => s.provider).sort();
+  const everyProvider = ["anthropic", "antigravity", "grok", "openai-codex", "opencode-go"];
+
+  it.each(["superadmin", "admin", "anyone"])("reads every CLI source at the saved level %s", async (level) => {
+    savePolicy(level);
+    const mod = await start();
+    expect(hosts()).toEqual(["api.anthropic.com", "chatgpt.com", "cli-chat-proxy.grok.com", "opencode.ai"]);
+    expect(providers(mod)).toEqual(everyProvider);
+  });
+
+  it("lets a mage.json value win over the saved file", async () => {
+    savePolicy("anyone");
+    await config({ multiUser: false });
+    const off = await start();
+    expect(providers(off)).toEqual([]);
+    savePolicy("off");
+    await config({ multiUser: "admin" });
+    await cycle();
+    expect(providers(off)).toEqual(everyProvider);
+  });
+
+  it("touches no CLI login while Off, but still polls Mage's own login", async () => {
+    mageLogins.set("openai-codex", { type: "oauth", access: jwt("mage-account") });
+    mageToken.value = jwt("mage-account");
+    cliBinary.value = "/opt/grok/bin/grok";
+    const mod = await start();
+    expect(hosts()).toEqual(["chatgpt.com"]);
+    expect(keychain.read).not.toHaveBeenCalled();
+    expect(grokUsage.run).not.toHaveBeenCalled();
+    expect(hook).not.toHaveBeenCalled();
+    expect(providers(mod)).toEqual(["openai-codex"]);
+  });
+
+  it("drops the CLI readings after a switch to Off, and reads them again when back on", async () => {
+    savePolicy("anyone");
+    const mod = await start();
+    savePolicy("off");
+    await cycle();
+    expect(providers(mod)).toEqual([]);
+    savePolicy("superadmin");
+    await cycle();
+    expect(providers(mod)).toEqual(everyProvider);
+  });
+
+  it("removes the CLI readings during an Off cycle, even when nobody looks", async () => {
+    savePolicy("anyone");
+    const mod = await start();
+    savePolicy("off");
+    await cycle();
+    savePolicy("anyone");
+    fetcher.mockImplementation(async () => new Response("{}", { status: 500 }));
+    hook.mockRejectedValueOnce(new Error("agy_down"));
+    await cycle();
+    expect(mod.modelQuotaStore.list().filter((s) => s.updatedAt !== undefined)).toEqual([]);
+  });
+
+  it.each(["off", "superadmin", "anyone"])("polls nothing with model quota disabled at level %s", async (level) => {
+    savePolicy(level);
+    await start(false);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(hook).not.toHaveBeenCalled();
+  });
+});
+
+describe("CLI quota turned off while a read is running", () => {
+  let home: string;
+  let fetcher: ReturnType<typeof vi.fn>;
+  const jwt = `e30.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "cli-account" } })).toString("base64url")}.sig`;
+  const switchOff = () => fs.writeFileSync(path.join(home, "cli-runtimes.json"), JSON.stringify({ level: "off", acceptances: [] }));
+  const report = { groups: [{ id: "gemini", label: "Gemini", windows: [{ kind: "weekly", usedPercent: 12, resetAt: T0 / 1000 + 3600, windowSeconds: 604800 }] }] };
+  const answers: Record<string, unknown> = {
+    "chatgpt.com": { plan_type: "plus", rate_limit: { primary_window: { used_percent: 10, reset_at: T0 / 1000 + 3600, limit_window_seconds: 18000 }, secondary_window: null } },
+    "api.anthropic.com": { five_hour: { utilization: 10, resets_at: new Date(T0 + day / 24).toISOString() } },
+    "cli-chat-proxy.grok.com": billing,
+    "opencode.ai": { usage: { rolling: { status: "ok", percent: 10, resetsAt: new Date(T0 + day / 24).toISOString() } } },
+  };
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "cli-quota-off-"));
+    for (const name of ["MAGE_HOME", "GROK_HOME", "CODEX_HOME", "XDG_DATA_HOME"]) vi.stubEnv(name, home);
+    vi.stubEnv("OPENCODE_DB", undefined);
+    vi.stubEnv("OPENCODE_API_KEY", undefined);
+    fs.writeFileSync(path.join(home, "cli-runtimes.json"), JSON.stringify({ level: "anyone", acceptances: [] }));
+    mageLogins.clear();
+    runtime.multiUser = true;
+    runtime.runtimes = new Map();
+    cliDetected.value = true;
+    cliBinary.value = undefined;
+    grokUsage.run.mockReset();
+    // Every provider answer arrives after the policy went Off.
+    fetcher = vi.fn(async (url: unknown) => {
+      switchOff();
+      return new Response(JSON.stringify(answers[new URL(String(url)).hostname]));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    (await import("../config/index.js")).setLoadedConfig({ extensions: { multiUser: { enabled: true } } } as never);
+  });
+
+  afterEach(async () => {
+    (await import("./runtime.js")).stopModelQuotaPollers();
+    keychain.read = undefined;
+    mageLogins.clear();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  const load = (id: string, value: { quota?: () => Promise<unknown> } = {}) => runtime.runtimes.set(id, { runtime: value });
+  const writeAuth = (body: unknown) => fs.writeFileSync(path.join(home, "auth.json"), JSON.stringify(body));
+  const writeOpenCodeKey = () => {
+    fs.mkdirSync(path.join(home, "opencode"));
+    fs.writeFileSync(path.join(home, "opencode", "auth.json"), JSON.stringify({ "opencode-go": { type: "api", key: "sk-dummy-cli" } }));
+  };
+  const read = async () => {
+    const mod = await import("./runtime.js");
+    mod.startModelQuotaPollers(true);
+    // The environment key lookup imports lazily; fake timers do not wait for that.
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+    return mod.modelQuotaStore.list();
+  };
+
+  it.each([
+    ["the Grok billing endpoint", () => { load("grok"); writeAuth({ key: "dummy-grok-key", user_id: "user-1", expires_at: new Date(T0 + day).toISOString() }); }],
+    ["a Codex usage request", () => { load("codex"); writeAuth({ auth_mode: "chatgpt", tokens: { access_token: jwt } }); }],
+    ["a Claude Code usage request", () => { load("claude-code"); keychain.read = async () => ({ accessToken: "dummy-claude-cli", expired: false }); }],
+    ["a request with the OpenCode CLI key", () => { load("opencode"); writeOpenCodeKey(); }],
+  ])("keeps no reading from %s", async (_name, prepare) => {
+    prepare();
+    expect(await read()).toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps no reading and starts no billing fallback after `grok usage`", async () => {
+    load("grok");
+    writeAuth({ key: "dummy-grok-key", user_id: "user-1", expires_at: new Date(T0 + day).toISOString() });
+    cliBinary.value = "/opt/grok/bin/grok";
+    grokUsage.run.mockImplementation(async () => {
+      switchOff();
+      throw new Error("cli_error");
+    });
+    expect(await read()).toEqual([]);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("keeps no reading from the Antigravity hook", async () => {
+    load("antigravity", { quota: async () => { switchOff(); return report; } });
+    expect(await read()).toEqual([]);
+  });
+
+  it("does not delay the next poll for a refusal that arrives after Off", async () => {
+    load("codex");
+    writeAuth({ auth_mode: "chatgpt", tokens: { access_token: jwt } });
+    fetcher.mockImplementationOnce(async () => {
+      switchOff();
+      return new Response("{}", { status: 401 });
+    });
+    const mod = await import("./runtime.js");
+    await read();
+    fs.writeFileSync(path.join(home, "cli-runtimes.json"), JSON.stringify({ level: "anyone", acceptances: [] }));
+    fetcher.mockImplementation(async () => new Response(JSON.stringify(answers["chatgpt.com"])));
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(mod.modelQuotaStore.list()).toMatchObject([{ provider: "openai-codex", status: "known" }]);
+  });
+
+  it("keeps the reading of a saved OpenCode key", async () => {
+    mageLogins.set("opencode-go", { type: "api_key", key: "sk-dummy-saved" });
+    expect(await read()).toMatchObject([{ provider: "opencode-go", status: "known" }]);
   });
 });

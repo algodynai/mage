@@ -21,17 +21,28 @@ export type QuotaDisplay = "used" | "left";
 export type ModelQuota = { generatedAt: number; pollingEnabled: boolean; display?: QuotaDisplay; logins: QuotaLogin[] };
 export type ModelQuotaSettings = { pollingEnabled: boolean; display: QuotaDisplay };
 
-/** The caller may not read host quota; callers should drop any earlier reading. */
-export class QuotaForbiddenError extends Error { readonly status = 403; }
+/** A ring login: the gateway numbers the logins of a provider and sends no account ref or source. */
+export type QuotaRingLogin = Omit<QuotaLogin, "accountRef" | "source"> & { id: string };
+export type QuotaRingReading = Omit<ModelQuota, "logins"> & { logins: QuotaRingLogin[] };
 
-export async function fetchModelQuota(signal?: AbortSignal): Promise<ModelQuota> {
-  const res = await fetch(`${API_BASE}/admin/model-quota`, { signal });
-  if (res.status === 403) throw new QuotaForbiddenError("Only the superadmin can view model quota.");
+/** The caller may not read host quota; callers should drop any earlier reading. */
+export class QuotaForbiddenError extends Error { }
+
+async function readQuota<T extends { logins: unknown }>(path: string, forbidden: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, { signal });
+  if (res.status === 401 || res.status === 403) throw new QuotaForbiddenError(forbidden);
   if (!res.ok) throw new Error("Unable to load quota.");
-  const body = (await res.json()) as ModelQuota;
+  const body = (await res.json()) as T;
   if (!Array.isArray(body?.logins)) throw new Error("Unreadable quota response.");
   return body;
 }
+
+export const fetchModelQuota = (signal?: AbortSignal) =>
+  readQuota<ModelQuota>("/admin/model-quota", "Only the superadmin can view model quota.", signal);
+
+/** The usage the nav-rail rings draw, for whoever may use the server's CLIs. */
+export const fetchQuotaRings = (signal?: AbortSignal) =>
+  readQuota<QuotaRingReading>("/model-quota/rings", "You can't view usage rings.", signal);
 
 const [savedSetting, setSavedSetting] = createSignal<{ version: number } & Partial<ModelQuotaSettings>>({ version: 0 });
 /**

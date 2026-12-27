@@ -160,7 +160,7 @@ function ManagementSettings(props: { gateway: GatewayName }) {
       </Show>
       <Show when={cli.data()}>
         {(current) => <PermissionRow title="Who can use the server's CLIs"
-          description={`Agents can run on coding CLIs installed on ${place()}, such as Claude Code or Codex, with full access and no sandbox.`}
+          description={`Agents can run on coding CLIs installed on ${place()}, such as Claude Code or Codex, with full access and no sandbox. Also sets who sees the usage rings.`}
           levelLines={cliLevelLines} configKey="cliRuntimes.multiUser" setting={current()} cliGatewayLabel={place()}
           save={async (level, warningAccepted) => { const saved = await saveCliRuntimes(level, props.gateway, warningAccepted); cli.mutate(() => saved); }} />}
       </Show>

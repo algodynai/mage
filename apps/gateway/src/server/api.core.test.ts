@@ -422,6 +422,35 @@ describe("api core session resolution", () => {
     } finally { clock.mockRestore(); vendor.mockRestore(); }
   });
 
+  it("gives the rings only the usage they draw, with a number per provider in place of the account", async () => {
+    const now = 1_800_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now * 1000);
+    loadConfigValue.modelQuota = { enabled: true };
+    const reading = { status: "known" as const, stale: false, source: "wham-usage" as const, updatedAt: now, accessToken: "must-not-leak", windows: [
+      { kind: "weekly" as const, usedPercent: 40, resetAt: now + 302400, windowSeconds: 604800 },
+    ] };
+    quota.list.mockReturnValue([
+      { ...reading, provider: "openai-codex", accountRef: "bbbb", planLabel: "Plus" },
+      { ...reading, provider: "openai-codex", accountRef: "aaaa" },
+      { ...reading, provider: "anthropic", accountRef: "claude-code" },
+    ]);
+    const window = { usedPercent: 40, resetAt: now + 302400 };
+    const usage = { updatedAt: now, stale: false, error: null, fiveHour: null, weekly: window, monthly: null, weeklyPace: 0.8, fiveHourState: "absent" };
+    try {
+      const { api } = await import("./api.core.js");
+      const response = await api.request("/model-quota/rings");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toStrictEqual({ generatedAt: now, pollingEnabled: true, display: "used", logins: [
+        { id: "2", provider: "openai-codex", plan: "Plus", ...usage },
+        { id: "1", provider: "openai-codex", ...usage },
+        { id: "1", provider: "anthropic", ...usage },
+      ] });
+      expect(quota.poll).not.toHaveBeenCalled();
+      expect(quota.token).not.toHaveBeenCalled();
+    } finally { clock.mockRestore(); }
+  });
+
   it("exposes the monthly window with its status for an OpenCode Go login", async () => {
     const now = 1_800_000_000;
     const clock = vi.spyOn(Date, "now").mockReturnValue(now * 1000);

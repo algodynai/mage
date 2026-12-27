@@ -6,6 +6,7 @@ import { z } from "zod";
 import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { CONFIG_DIR, loadConfig } from "../config/index.js";
+import { readLangfuse, saveLangfuse } from "./features-langfuse.js";
 import { writeConfig } from "./subagents-settings.js";
 
 /** A feature of this gateway that an owner can turn on or off. The state comes from the config. */
@@ -124,7 +125,8 @@ export function createFeaturesRoutes(deps: {
   });
   routes.use("*", deps.checkWriteOrigin);
   routes.get("/", async (c) => c.json({ scheduler: await readFeature("scheduler"), subagents: await readFeature("subagents"),
-    orchestrator: readOrchestrator() }));
+    orchestrator: readOrchestrator(), langfuse: readLangfuse() }));
+  routes.put("/langfuse", saveLangfuse);
   routes.put("/:id", saveFeature);
   return routes;
 }

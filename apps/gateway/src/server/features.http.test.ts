@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import fs from "node:fs/promises";
+import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -22,8 +23,11 @@ beforeEach(async () => {
   file = path.join(home, "mage.json");
 });
 
+const servers: (() => Promise<void>)[] = [];
+
 afterEach(async () => {
   await stopGateway();
+  for (const close of servers.splice(0)) await close();
   vi.unstubAllEnvs();
   await fs.rm(root, { recursive: true, force: true });
 });
@@ -32,11 +36,13 @@ afterEach(async () => {
 async function startGateway() {
   vi.resetModules();
   const config = await import("../config/index.js");
+  const { resolveStartupConfig } = await import("../config/validate.js");
   const registry = await import("../extensions/registry.js");
   const { createExtensionContext, bindExtensionContext } = await import("../extensions/context.js");
   const { startGatewayHotReload } = await import("../config/hot-reload.js");
   const { buildInnerApi } = await import("./api.core.js");
-  const initial = config.loadConfig();
+  const initial = await resolveStartupConfig(config.loadConfig());
+  config.setLoadedConfig(initial);
   const extensions = await registry.loadExtensions(initial);
   const context = createExtensionContext(initial);
   for (const extension of extensions) await extension.start(bindExtensionContext(context, extension));
@@ -103,7 +109,8 @@ it("lists each feature with the enabled jobs and their agents", async () => {
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(await response.json()).toEqual({ scheduler: { state: "on", jobs: 3, agents: 2 }, subagents: { state: "on" },
-    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } } });
+    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } },
+    langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: { secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] } } });
 }, 30_000);
 
 it("saves each switch, applies it without a restart and keeps it after one", async () => {
@@ -135,7 +142,7 @@ it("saves each switch, applies it without a restart and keeps it after one", asy
   await stopGateway();
   await startGateway();
   expect(await get(features)).toEqual({ scheduler: { state: "off", jobs: 0, agents: 0 }, subagents: { state: "off" },
-    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } } });
+    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } }, langfuse: expect.objectContaining({ state: "needs_setup" }) });
   expect(await capabilities()).not.toContain("subagents");
 
   expect((await toggle("subagents", true)).status).toBe(200);
@@ -154,7 +161,7 @@ it("refuses a wrong body, an unknown feature and another origin, and audits each
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "invalid_body" });
   }
-  expect((await toggle("langfuse", true)).status).toBe(404);
+  expect((await toggle("tracing", true)).status).toBe(404);
   expect((await toggle("toString", true)).status).toBe(404);
   expect((await request("PUT", features + "/scheduler", { enabled: false }, { Origin: "https://evil.example" })).status).toBe(403);
   expect(await fs.readFile(file, "utf8")).toBe(before);
@@ -421,4 +428,309 @@ it("keeps the old folders after a bad hand edit, and applies a new folder withou
   expect(await listed()).toEqual([alpha, beta]);
   expect((await toggle("scheduler", false)).status).toBe(200);
   expect((await orchestrator({ settings: { concurrency: 2 } })).status).toBe(200);
+}, 30_000);
+
+const dotenv = () => path.join(home, ".env");
+const good = { publicKey: "pk-one", secretKey: "sk-one-secret" };
+const basic = (publicKey: string, secretKey: string) => `Basic ${Buffer.from(`${publicKey}:${secretKey}`).toString("base64")}`;
+
+/** A fake Langfuse server: it knows some key pairs and records each request. */
+async function fakeLangfuse(keys: [string, string][] = [["pk-one", "sk-one-secret"], ["pk-two", "sk-two-secret"]]) {
+  const requests: { method: string; url: string; auth: string }[] = [];
+  const known = new Set(keys.map(([publicKey, secretKey]) => basic(publicKey, secretKey)));
+  const server = http.createServer((req, res) => {
+    req.resume().on("end", () => {
+      requests.push({ method: req.method!, url: req.url!, auth: req.headers.authorization ?? "" });
+      if (!known.has(req.headers.authorization ?? "")) return void res.writeHead(401).end(JSON.stringify({ message: "Invalid credentials" }));
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(req.method === "GET" ? { data: [{ id: "p" }] } : {}));
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // Closes after the gateway, which flushes its traces on stop.
+  servers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const exports = () => requests.filter((entry) => entry.method === "POST");
+  return { url: `http://${host}`, host, requests, exports };
+}
+
+const put = (body: unknown) => request("PUT", `${features}/langfuse`, body);
+const langfuse = async () => (await get(features)).langfuse;
+
+/** The events of an agent run, as a runtime emits them. */
+async function agentRun(sessionId: string) {
+  const { agentEventBus } = await import("@mage/shared");
+  const base = { agentId: "a", sessionId, sessionKey: "main", source: "web" as const };
+  return {
+    start: () => agentEventBus.emitStreamEvent({ ...base, type: "text", data: "hello" }),
+    end: () => agentEventBus.emitStreamEvent({ ...base, type: "done" }),
+  };
+}
+
+/** Runs one traced run and gives the keys that its export used. */
+async function tracedWith(server: Awaited<ReturnType<typeof fakeLangfuse>>, sessionId: string) {
+  const before = server.exports().length;
+  const run = await agentRun(sessionId);
+  run.start();
+  run.end();
+  await vi.waitFor(() => expect(server.exports().length).toBeGreaterThan(before), { timeout: 8000 });
+  return server.exports().slice(before).map(({ url, auth }) => ({ url, auth }));
+}
+const traces = (publicKey: string, secretKey: string) => [{ url: "/api/public/otel/v1/traces", auth: basic(publicKey, secretKey) }];
+
+it("sets up Langfuse, traces without a restart and keeps the state after one", async () => {
+  const server = await fakeLangfuse();
+  await writeTestV3Config(home, { extraConfig: { unknownRoot: "stays" } });
+  await fs.writeFile(dotenv(), "OTHER=kept\n", { mode: 0o644 });
+  await startGateway();
+  expect(await langfuse()).toEqual({ state: "needs_setup", host: "cloud.langfuse.com",
+    settings: { secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] } });
+
+  const on = { state: "on", host: server.host,
+    settings: { publicKey: "pk-one", secretKeySet: true, baseUrl: server.url, locked: [] } };
+  const response = await put({ enabled: true, settings: { ...good, baseUrl: server.url } });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(on);
+  expect(server.requests[0]).toEqual({ method: "GET", url: "/api/public/projects", auth: basic("pk-one", "sk-one-secret") });
+  expect(await tracedWith(server, "first")).toEqual(traces("pk-one", "sk-one-secret"));
+
+  const saved = await readConfig();
+  expect(saved.unknownRoot).toBe("stays");
+  expect(saved.extensions.langfuse).toEqual({ enabled: true, publicKey: "pk-one", secretKey: "$env:LANGFUSE_SECRET_KEY", baseUrl: server.url });
+  expect(await fs.readFile(dotenv(), "utf8")).toBe("OTHER=kept\nLANGFUSE_SECRET_KEY=sk-one-secret\n");
+  expect((await fs.stat(dotenv())).mode & 0o777).toBe(0o600);
+
+  await stopGateway();
+  vi.stubEnv("LANGFUSE_SECRET_KEY", undefined);
+  await startGateway();
+  expect(await langfuse()).toEqual(on);
+  expect(await tracedWith(server, "after-restart")).toEqual(traces("pk-one", "sk-one-secret"));
+
+  // Off and on again, with no key in the body.
+  expect(await (await put({ enabled: false })).json()).toEqual({ ...on, state: "off" });
+  expect(await capabilities()).not.toContain("langfuse");
+  expect(await (await put({ enabled: true })).json()).toEqual(on);
+  expect(await tracedWith(server, "on-again")).toEqual(traces("pk-one", "sk-one-secret"));
+
+  const { listSettingsChanges } = await import("../audit/store.js");
+  const audit = listSettingsChanges().entries;
+  expect(audit).toHaveLength(3);
+  expect(audit.at(-1)).toMatchObject({ action: "features.update", targetType: "feature", targetId: "langfuse", actorUserId: "local" });
+  expect(audit.at(-1)!.changes).toContainEqual({ field: "secretKey", secret: "set" });
+  expect(JSON.stringify(audit)).not.toContain("sk-one-secret");
+}, 60_000);
+
+/** A gateway with Langfuse on, set up with the first key pair. */
+async function startWithLangfuse(server: Awaited<ReturnType<typeof fakeLangfuse>>, extensions?: Record<string, unknown>) {
+  await writeTestV3Config(home, { extensions });
+  await startGateway();
+  expect((await put({ enabled: true, settings: { ...good, baseUrl: server.url } })).status).toBe(200);
+}
+const files = async () => [await fs.readFile(file, "utf8"), await fs.readFile(dotenv(), "utf8").catch(() => null)];
+
+it("refuses a wrong body, missing keys, wrong keys and a server that does not answer, and saves nothing", async () => {
+  const server = await fakeLangfuse();
+  const answers = http.createServer((req, res) => {
+    if (req.url!.startsWith("/moved")) return void res.writeHead(308, { Location: server.url + "/api/public/projects" }).end();
+    res.writeHead(200, { "Content-Type": "text/html" }).end("<html></html>");
+  });
+  answers.listen(0, "127.0.0.1");
+  await once(answers, "listening");
+  servers.push(() => new Promise<void>((resolve) => { answers.closeAllConnections(); answers.close(() => resolve()); }));
+  const other = `http://127.0.0.1:${(answers.address() as AddressInfo).port}`;
+  await writeTestV3Config(home);
+  await startGateway();
+  const before = await files();
+  const refused = async (body: unknown, error: string) => {
+    const response = await put(body);
+    expect([response.status, await response.json()]).toEqual([400, { error }]);
+  };
+
+  for (const body of [{}, undefined, { enabled: "yes" }, { keys: good }, { settings: { publicKey: 1 } },
+    { settings: { publicKey: "$env:HOME" } }, { settings: { secretKey: " $secret:x" } }, { settings: { baseUrl: "$env:HOME" } }]) {
+    await refused(body, "invalid_body");
+  }
+  await refused({ enabled: true }, "needs_setup");
+  await refused({ enabled: true, settings: { publicKey: "pk-one", secretKey: "  " } }, "needs_setup");
+  await refused({ enabled: true, settings: { ...good, secretKey: "wrong", baseUrl: server.url } }, "langfuse_refused");
+  for (const baseUrl of ["http://127.0.0.1:1", "not a url", other, other + "/moved"]) {
+    await refused({ settings: { ...good, baseUrl } }, "langfuse_unreachable");
+  }
+  expect(await files()).toEqual(before);
+  expect(server.requests.map((entry) => entry.method)).toEqual(["GET"]);
+
+  // One key alone is saved without a check, and the feature stays off.
+  const response = await put({ settings: { publicKey: " pk-one ", baseUrl: "not a url" } });
+  expect(await response.json()).toEqual({ state: "needs_setup", host: "not a url",
+    settings: { publicKey: "pk-one", secretKeySet: false, baseUrl: "not a url", locked: [] } });
+  expect((await readConfig()).extensions.langfuse).toEqual({ enabled: false, publicKey: "pk-one", baseUrl: "not a url" });
+  expect(server.requests).toHaveLength(1);
+}, 60_000);
+
+it("uses new keys after an edit, keeps the others and does not restart the tracer without a change", async () => {
+  const server = await fakeLangfuse();
+  await startWithLangfuse(server);
+
+  // An open run: a restart of the tracer would end it and export it.
+  const run = await agentRun("open");
+  run.start();
+  expect((await toggle("scheduler", false)).status).toBe(200);
+  expect((await put({ settings: { publicKey: "pk-one", secretKey: "", baseUrl: server.url + "/" } })).status).toBe(200);
+  await sleep(500);
+  expect(server.exports()).toEqual([]);
+  run.end();
+  await vi.waitFor(() => expect(server.exports().length).toBe(1), { timeout: 8000 });
+
+  // An empty secret key keeps the saved one, so this pair is wrong.
+  expect(await (await put({ settings: { publicKey: "pk-two", secretKey: "" } })).json()).toEqual({ error: "langfuse_refused" });
+  expect((await put({ settings: { publicKey: "pk-two", secretKey: "sk-two-secret" } })).status).toBe(200);
+  expect(await tracedWith(server, "edited")).toEqual(traces("pk-two", "sk-two-secret"));
+}, 60_000);
+
+it("removes slashes at the end of the server, also from a hand-written one", async () => {
+  const server = await fakeLangfuse();
+  await writeTestV3Config(home);
+  await startGateway();
+  expect((await put({ enabled: true, settings: { ...good, baseUrl: server.url + "//" } })).status).toBe(200);
+  expect((await readConfig()).extensions.langfuse.baseUrl).toBe(server.url);
+  expect(await tracedWith(server, "saved")).toEqual(traces("pk-one", "sk-one-secret"));
+
+  const config = await readConfig();
+  config.extensions.langfuse.baseUrl = server.url + "/";
+  config.extensions.langfuse.debug = false;
+  await fs.writeFile(file, JSON.stringify(config));
+  await sleep(500);
+  expect(await tracedWith(server, "hand-written")).toEqual(traces("pk-one", "sk-one-secret"));
+  expect(server.requests.every((entry) => !entry.url.startsWith("//"))).toBe(true);
+}, 30_000);
+
+it("locks the fields that the environment sets", async () => {
+  const server = await fakeLangfuse();
+  vi.stubEnv("LANGFUSE_BASEURL", server.url);
+  vi.stubEnv("LANGFUSE_SECRET_KEY", "sk-one-secret");
+  vi.stubEnv("MY_PUBLIC_KEY", "pk-one");
+  // The secret key of mage.json wins, but a saved one would lose to the variable after a restart.
+  await writeTestV3Config(home, { extensions: { langfuse: { publicKey: "$env:MY_PUBLIC_KEY", secretKey: "sk-two-secret" } } });
+  await fs.writeFile(dotenv(), "LANGFUSE_SECRET_KEY=other\n");
+  await startGateway();
+  const locked = ["publicKey", "secretKey", "baseUrl"];
+  const state = { state: "on", host: server.host,
+    settings: { publicKey: "pk-one", secretKeySet: true, baseUrl: server.url, locked } };
+  expect(await langfuse()).toEqual(state);
+  const before = await files();
+
+  for (const [field, settings] of [["publicKey", { publicKey: "pk-two" }], ["secretKey", { secretKey: "sk-two-secret" }],
+    ["baseUrl", { baseUrl: "https://elsewhere.example" }]] as const) {
+    const response = await put({ settings });
+    expect([response.status, await response.json()]).toEqual([400, { error: "locked", field }]);
+  }
+  expect(await files()).toEqual(before);
+
+  // Values equal to the ones in use are not a change, and the reference stays.
+  // They pass the lock, so Mage checks them: the secret key of mage.json is not the one of this public key.
+  const equal = await put({ enabled: false, settings: { publicKey: "pk-one", baseUrl: server.url + "/" } });
+  expect(await equal.json()).toEqual({ error: "langfuse_refused" });
+  expect(server.requests).toHaveLength(1);
+  expect((await put({ enabled: false })).status).toBe(200);
+  expect((await readConfig()).extensions.langfuse).toEqual({ enabled: false, publicKey: "$env:MY_PUBLIC_KEY", secretKey: "sk-two-secret" });
+}, 30_000);
+
+it("does not lock a variable that $MAGE_HOME/.env holds", async () => {
+  const server = await fakeLangfuse();
+  await fs.mkdir(home, { recursive: true });
+  await writeTestV3Config(home);
+  await fs.writeFile(dotenv(), `LANGFUSE_PUBLIC_KEY=pk-one\nLANGFUSE_SECRET_KEY=sk-one-secret\nLANGFUSE_BASE_URL=${server.url}\n`);
+  await startGateway();
+  expect(await langfuse()).toEqual({ state: "off", host: server.host,
+    settings: { publicKey: "pk-one", secretKeySet: true, baseUrl: server.url, locked: [] } });
+  expect((await put({ enabled: true, settings: { publicKey: "pk-two", secretKey: "sk-two-secret" } })).status).toBe(200);
+  expect(await tracedWith(server, "from-dotenv")).toEqual(traces("pk-two", "sk-two-secret"));
+}, 30_000);
+
+it("restores mage.json, .env and the environment when a reload fails, and traces with the old keys", async () => {
+  const server = await fakeLangfuse();
+  await startWithLangfuse(server);
+  const before = await files();
+  const { schedulerExtension } = await import("@mage/extension-scheduler");
+  // Another extension fails its reload, after the tracer took the new keys.
+  const failure = vi.spyOn(schedulerExtension as Required<typeof schedulerExtension>, "onConfigReload").mockRejectedValueOnce(new Error("Reload rejected."));
+
+  const response = await put({ settings: { publicKey: "pk-two", secretKey: "sk-two-secret" } });
+  const body = await response.text();
+  expect([response.status, JSON.parse(body)]).toEqual([500, { error: "apply_failed", message: expect.stringContaining("Reload rejected.") }]);
+  expect(body).not.toContain("sk-two-secret");
+  expect(await files()).toEqual(before);
+  expect(process.env.LANGFUSE_SECRET_KEY).toBe("sk-one-secret");
+  failure.mockRestore();
+
+  await sleep(500);
+  expect(await tracedWith(server, "restored")).toEqual(traces("pk-one", "sk-one-secret"));
+}, 30_000);
+
+it("removes the new .env when mage.json cannot be written", async () => {
+  const server = await fakeLangfuse();
+  await writeTestV3Config(home);
+  // mage.json is a link into a folder that does not take new files.
+  const locked = path.join(root, "locked");
+  await fs.mkdir(locked);
+  await fs.rename(file, path.join(locked, "mage.json"));
+  await fs.symlink(path.join(locked, "mage.json"), file);
+  await startGateway();
+  await fs.chmod(locked, 0o555);
+
+  const response = await put({ enabled: true, settings: { ...good, baseUrl: server.url } });
+  await fs.chmod(locked, 0o755);
+  expect(response.status).toBe(500);
+  await expect(fs.access(dotenv())).rejects.toThrow();
+  expect(process.env.LANGFUSE_SECRET_KEY).toBeUndefined();
+}, 30_000);
+
+it("keeps the secret key out of the answers and the gateway log", async () => {
+  const logged: string[] = [];
+  for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, level).mockImplementation((...args) => { logged.push(args.map((arg) => String(arg instanceof Error ? arg.stack : JSON.stringify(arg))).join(" ")); });
+  }
+  const server = await fakeLangfuse();
+  await startWithLangfuse(server, { langfuse: { enabled: false, debug: true } });
+  await tracedWith(server, "logged");
+  const answers = [await (await put({ settings: { secretKey: "sk-refused-secret" } })).text(), await (await request("GET", features)).text()];
+  vi.restoreAllMocks();
+  expect(logged.length).toBeGreaterThan(0);
+  for (const secret of ["sk-one-secret", "sk-refused-secret", Buffer.from("pk-one:sk-one-secret").toString("base64")]) {
+    expect([...answers, ...logged].join("\n")).not.toContain(secret);
+  }
+}, 30_000);
+
+it("replaces each repeated secret key line in .env", async () => {
+  const server = await fakeLangfuse();
+  await writeTestV3Config(home);
+  // The last line wins when Node reads the file.
+  await fs.writeFile(dotenv(), "LANGFUSE_SECRET_KEY=old\nOTHER=kept\nexport LANGFUSE_SECRET_KEY = older\n");
+  await startGateway();
+  expect((await put({ enabled: true, settings: { ...good, baseUrl: server.url } })).status).toBe(200);
+  expect(await fs.readFile(dotenv(), "utf8")).toBe("LANGFUSE_SECRET_KEY=sk-one-secret\nOTHER=kept\nexport LANGFUSE_SECRET_KEY =sk-one-secret\n");
+}, 30_000);
+
+it("keeps a .env link whose file is not there", async () => {
+  const server = await fakeLangfuse();
+  await writeTestV3Config(home);
+  // A link to a link to the file.
+  await fs.symlink(path.join(root, "shared.env"), dotenv());
+  await fs.symlink("secrets.env", path.join(root, "shared.env"));
+  await startGateway();
+  expect((await put({ enabled: true, settings: { ...good, baseUrl: server.url } })).status).toBe(200);
+  expect((await fs.lstat(dotenv())).isSymbolicLink()).toBe(true);
+  expect((await fs.lstat(path.join(root, "shared.env"))).isSymbolicLink()).toBe(true);
+  expect(await fs.readFile(path.join(root, "secrets.env"), "utf8")).toBe("LANGFUSE_SECRET_KEY=sk-one-secret\n");
+}, 30_000);
+
+it("traces with the fallback variable when the key of mage.json is empty", async () => {
+  const server = await fakeLangfuse();
+  vi.stubEnv("LANGFUSE_PUBLIC_KEY", "pk-one");
+  vi.stubEnv("EMPTY", "");
+  await writeTestV3Config(home, { extensions: { langfuse: { enabled: false, publicKey: "$env:EMPTY" } } });
+  await startGateway();
+  expect((await langfuse()).settings).toMatchObject({ publicKey: "pk-one", locked: ["publicKey"] });
+  expect((await put({ enabled: true, settings: { secretKey: "sk-one-secret", baseUrl: server.url } })).status).toBe(200);
+  expect(await tracedWith(server, "empty-key")).toEqual(traces("pk-one", "sk-one-secret"));
 }, 30_000);

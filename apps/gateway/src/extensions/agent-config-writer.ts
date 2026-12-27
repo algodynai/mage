@@ -131,7 +131,7 @@ function formatEnvValue(value: string): string {
  * Upsert `KEY=value` lines into an env file, preserving any unrelated lines.
  * Existing keys are replaced in place; new keys are appended.
  */
-async function upsertEnvVars(
+export async function upsertEnvVars(
   envPath: string,
   vars: Record<string, string>
 ): Promise<boolean> {
@@ -146,19 +146,22 @@ async function upsertEnvVars(
   const lines = existing.length > 0 ? existing.split("\n") : [];
   const remaining = new Map(Object.entries(vars));
 
+  const present = new Set<string>();
   const next = lines.map((line) => {
-    const match = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(line);
+    // The forms that Node reads: `KEY=`, also indented, with `export` or with a space before `=`.
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
     if (match && remaining.has(match[1])) {
       const key = match[1];
-      const value = remaining.get(key)!;
-      remaining.delete(key);
-      return `${key}=${formatEnvValue(value)}`;
+      present.add(key);
+      // A repeated key gets the value on each line, because the last line wins.
+      return `${match[0]}${formatEnvValue(vars[key])}`;
     }
     return line;
   });
 
   // Drop a single trailing empty line so appends don't accumulate blank lines.
   if (next.length > 0 && next[next.length - 1] === "") next.pop();
+  for (const key of present) remaining.delete(key);
   for (const [key, value] of remaining) {
     next.push(`${key}=${formatEnvValue(value)}`);
   }

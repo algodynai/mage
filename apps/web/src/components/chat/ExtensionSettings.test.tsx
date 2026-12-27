@@ -136,20 +136,29 @@ test("switching Just me / Whole team with a typed key asks first", async () => {
   expect(picked()).toBe(other);
 });
 
-test("an account sign-in connects in a popup and disconnects without leaving the panel", async () => {
-  let connected = false;
+test("an account sign-in connects, reconnects and disconnects through the popup", async () => {
+  let state = "disconnected";
+  let connectedAt = 0;
   const linear = { id: "linear", displayName: "Linear", description: "Issues", enabled: true, configured: true, tier: "toggle-only",
     configValues: {}, oauth: { provider: "linear", scopes: ["read"] }, oauthConnected: true };
-  const calls: string[] = [];
-  const open = vi.fn(() => ({ closed: false, close() {}, location: { href: "" }, focus() {} }));
-  vi.stubGlobal("open", open);
+  const popup = { closed: false, close: vi.fn(), location: { href: "" }, focus() {} };
+  vi.stubGlobal("open", () => popup);
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
-    calls.push(`${init?.method ?? "GET"} ${path}`);
     if (path.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [], system: { extensions: [], mcp: [] } });
-    if (path.includes("disconnect") || init?.method === "DELETE") { connected = false; return Response.json({ ok: true }); }
-    if (path.includes("oauth")) return Response.json({ connected, state: connected ? "connected" : "disconnected", account: connected ? "lea@example.test" : undefined, scopes: connected ? ["read"] : [], url: "https://provider.example/authorize" });
+    if (path.includes("disconnect") || init?.method === "DELETE") { state = "disconnected"; return Response.json({ ok: true }); }
+    if (path.includes("oauth") && init?.method === "POST") return Response.json({ kind: "oauth_authorization", provider: "linear", authorizationUrl: "https://provider.example/authorize" });
+    const connected = state === "connected";
+    if (path.includes("oauth")) return Response.json({ connected, state, connectedAt: connectedAt || undefined, account: state === "disconnected" ? undefined : "lea@example.test", scopes: connected ? ["read"] : [] });
     return Response.json({ extensions: [linear] });
   });
+  /** The provider accepts the sign-in that the popup shows. No focus or message tells the panel. */
+  const approve = async () => {
+    await find(() => expect(popup.location.href).toBe("https://provider.example/authorize"));
+    popup.location.href = "";
+    state = "connected";
+    connectedAt += 1;
+    await waitFor(() => expect(root.textContent).toContain("Connected"), { timeout: 5_000 });
+  };
   root = document.createElement("div");
   document.body.append(root);
   dispose = mountExtensionsPanel(root, requester);
@@ -157,17 +166,33 @@ test("an account sign-in connects in a popup and disconnects without leaving the
   await find(() => expect(root.textContent).toContain("No account connected"));
   expect(queryByRole(root, "switch")).toBeNull();
   fireEvent.click(getByRole(root, "button", { name: "Connect Linear" }));
-  expect(open).toHaveBeenCalled();
-  await find(() => getByRole(root, "button", { name: "Cancel" }));
-  fireEvent.click(getByRole(root, "button", { name: "Cancel" }));
-  connected = true;
-  window.dispatchEvent(new Event("focus"));
-  await find(() => expect(root.textContent).toContain("lea@example.test"));
-  expect(root.textContent).toContain("Connected");
+  fireEvent.click(await find(() => getByRole(root, "button", { name: "Cancel" })));
+  fireEvent.click(getByRole(root, "button", { name: "Connect Linear" }));
+  popup.close.mockClear();
+  await approve();
+  expect(popup.close).toHaveBeenCalled();
+  expect(root.textContent).toContain("lea@example.test");
+  expect(queryByRole(root, "button", { name: "Cancel" })).toBeNull();
   expect(queryByRole(root, "button", { name: "Refresh" })).toBeNull();
+
+  state = "needs_reconnect";
+  window.dispatchEvent(new Event("focus"));
+  await find(() => expect(root.textContent).toContain("Needs reconnecting"));
+  fireEvent.click(getByRole(root, "button", { name: "Reconnect" }));
+  await approve();
+  expect(queryByRole(root, "button", { name: "Reconnect" })).toBeNull();
+
+  // Disconnect during a sign-in ends that sign-in, so it cannot connect the account again.
+  state = "needs_reconnect";
+  window.dispatchEvent(new Event("focus"));
+  fireEvent.click(await find(() => getByRole(root, "button", { name: "Reconnect" })));
+  await find(() => expect(popup.location.href).toBe("https://provider.example/authorize"));
+  popup.close.mockClear();
   fireEvent.click(getByRole(root, "button", { name: "Disconnect" }));
   await find(() => expect(root.textContent).toContain("No account connected"));
-});
+  expect(popup.close).toHaveBeenCalled();
+  expect(queryByRole(root, "button", { name: "Cancel" })).toBeNull();
+}, 20_000);
 
 /** Reads of the extension list fail after the first write. */
 function failReadsAfterWrite() {

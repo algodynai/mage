@@ -1,5 +1,7 @@
 import {
   createEffect,
+  createMemo,
+  on,
   children,
   type Accessor,
   createSignal,
@@ -138,11 +140,10 @@ export function OAuthConnectCard(props: {
     }
   };
 
-  createEffect(() => {
-    // A new agent, gateway, provider, or tab ends the sign-in of the old one.
-    void [props.agentId, props.gateway, props.provider, scope()];
-    flow.cancel();
-  });
+  // A new agent, gateway, provider, or tab ends the sign-in of the old one. A second read of the same
+  // extension hands in equal values, so the identity is compared as one string.
+  const flowIdentity = createMemo(() => JSON.stringify([props.agentId, props.gateway, props.provider, scope()]));
+  createEffect(on(flowIdentity, () => flow.cancel()));
 
   createEffect(() => {
     void props.gateway;
@@ -230,6 +231,8 @@ export function OAuthConnectCard(props: {
     // An answer for another agent, gateway, or provider changes nothing here.
     const { agentId, provider, gateway } = props;
     const same = () => !disposed && props.agentId === agentId && props.provider === provider && props.gateway === gateway;
+    // A sign-in that still runs must not connect the account again.
+    flow.cancel();
     try {
       await disconnectOAuth(agentId, provider, scope(), gateway);
       if (same()) await refreshStatus();

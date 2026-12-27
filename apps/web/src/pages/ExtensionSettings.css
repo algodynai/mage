@@ -16,8 +16,8 @@
 .ext-settings-top {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 24px;
+  gap: 14px;
+  margin-bottom: 28px;
 }
 
 .ext-settings-logo {
@@ -25,6 +25,7 @@
   flex: none;
   width: 40px;
   height: 40px;
+  margin-top: 2px;
   place-items: center;
   border-radius: 10px;
   color: var(--ink-muted);
@@ -57,7 +58,7 @@
   font: 600 13px/18px var(--font);
 }
 
-.ext-account { margin-bottom: 24px; }
+.ext-account { margin-bottom: 28px; }
 .ext-account .ui-segmented { margin-bottom: 12px; }
 
 .ext-account-row {
@@ -97,12 +98,12 @@
   border-radius: var(--r-md);
   background: var(--field);
   color: var(--ink);
-  font: 400 13px/18px var(--font);
+  font: 400 14px/20px var(--font);
 }
 
 .ext-settings .ext-config-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .ext-settings .ext-config-hint,
-.ext-settings .ext-config-field-boolean .ext-config-hint { color: var(--ink-muted); padding: 0; }
+.ext-settings .ext-config-field-boolean .ext-config-hint { color: var(--ink-muted); padding: 0; font: 400 13px/18px var(--font); }
 
 .ext-config-switch-row {
   display: flex;

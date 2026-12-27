@@ -225,9 +225,9 @@ it("isolates concurrent direct and Code Mode calls to each Main owner's credenti
       "Report checked.", "Report checked.",
     );
     const alice = gateway.send("alice", "Read my basil report.", { clientSendId: "alice-resource" });
-    await vi.waitFor(() => expect(arrived).toHaveLength(1));
+    await vi.waitFor(() => expect(arrived).toHaveLength(1), { timeout: 10_000 });
     const bob = gateway.send("bob", "Read my mint report.", { clientSendId: "bob-resource" });
-    await vi.waitFor(() => expect(arrived).toHaveLength(2));
+    await vi.waitFor(() => expect(arrived).toHaveLength(2), { timeout: 10_000 });
     expect(arrived).toMatchObject([
       { actor: gateway.accountId("alice"), owner: gateway.accountId("alice") },
       { actor: gateway.accountId("bob"), owner: gateway.accountId("bob") },

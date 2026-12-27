@@ -42,6 +42,7 @@ export function AgentConnectionsView(props: {
   catalog: ExtensionCatalogEntry[];
   requester: Requester;
   backState: { backTo: string };
+  openSettings: (extensionId: string, row: string) => void;
 }) {
   const singleUser = () => isSingleUser(props.requester);
   return <div class="connections-view">
@@ -89,6 +90,13 @@ export function AgentConnectionsView(props: {
               return src !== broken() ? src : undefined;
             };
             const extension = () => matchingExtension(connection, props.catalog);
+            // Extension settings open in place. Its own page and MCP servers keep their link.
+            const settingsId = () => {
+              if (!props.agentId || connection.kind === "mcp") return undefined;
+              const match = extension();
+              return match && !(match.tier === "bespoke-route" && match.configRoutePath && props.requester.isExtensionEnabled(match.id))
+                ? match.id : undefined;
+            };
             const href = () => {
               if (!props.agentId) return undefined;
               if (connection.kind === "mcp") {
@@ -126,9 +134,16 @@ export function AgentConnectionsView(props: {
                 </span>
               </span>
             </>;
-            return <li class="connections-row">
-              <Show when={href()} fallback={<div class="connections-row-main">{body()}</div>}>
-                {(target) => <A class="connections-row-main" href={target()} state={props.backState}>{body()}</A>}
+            const glyph = () => <span class="extensions-glyph" aria-hidden="true"><Icon name="settings-2" /></span>;
+            return <li class="connections-row" data-row={key}>
+              <div class="connections-row-main">{body()}</div>
+              <Show when={settingsId()} fallback={
+                <Show when={href()}>{(target) => <>
+                  <A class="extensions-row-hit" href={target()} state={props.backState} aria-label={`Configure ${name}`} />
+                </>}</Show>
+              }>
+                {(id) => <button type="button" class="extensions-row-hit" aria-label={`Configure ${name}`}
+                  onClick={() => props.openSettings(id(), key)} />}
               </Show>
               <Show when={!singleUser() && connection.personal}>
                 <div class="connections-row-end">
@@ -144,6 +159,7 @@ export function AgentConnectionsView(props: {
                   </Tooltip>
                 </div>
               </Show>
+              <Show when={settingsId() || href()}>{glyph()}</Show>
             </li>;
           }}</For>
         </ul>

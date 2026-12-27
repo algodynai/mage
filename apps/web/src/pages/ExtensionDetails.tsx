@@ -1,4 +1,10 @@
-import { type Accessor, createComputed, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js";
+import { type Accessor, createComputed, createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js";
+import { createDiscardPrompt } from "../components/agent-management/discard";
+import { Icon } from "../components/ui/Icon";
+import { Switch } from "../components/ui/Switch";
+import { Tooltip } from "../components/ui/Tooltip";
+import type { ExtensionsView } from "../components/chat/extensions-view";
+import "./ExtensionSettings.css";
 import { A, useLocation, useParams } from "@solidjs/router";
 import {
   fetchAgentExtensions,
@@ -24,8 +30,21 @@ export function ExtensionDetails(props: {
   extensionId?: string;
   /** A config route that falls back to this page passes its own requester, so Retry reads the capabilities that the route uses. */
   requester?: Accessor<Requester>;
-  panel?: { id: string; gateway: GatewayName; pending: () => boolean; onDone: () => void };
-
+  /** The settings view of the Extensions panel, in place of the page. */
+  panel?: {
+    id: string;
+    gateway: GatewayName;
+    view: ExtensionsView;
+    /** True when the list offers to add the extension. */
+    notAdded: () => boolean;
+    /** The switch of the list row, when it has one. */
+    toggle: () => { checked: boolean; disabled?: string; busy?: boolean; error?: string; change: (next: boolean) => void } | undefined;
+    /** Something was saved, so the list is stale. */
+    onChanged: () => void;
+    /** The name, for the "Add" setup. It ends with Done. */
+    adding?: string;
+    onDone?: () => void;
+  };
 }) {
   const routeParams = useParams<{ agentId: string; extensionId: string }>();
   const location = useLocation<{ backTo?: string }>();
@@ -71,11 +90,12 @@ export function ExtensionDetails(props: {
   });
   onCleanup(() => { generation++; });
   // Only the catalog of the resolved target counts. A failed lookup leaves no catalog, so no mutation control.
-  const catalog = createMemo(() => {
-    if (extensions.error) return undefined;
-    const loaded = extensions();
-    return loaded && loaded.key === targetKey() ? loaded.list : undefined;
+  const loadedCatalog = createMemo<{ key: string; list: ExtensionCatalogEntry[] } | undefined>((previous) => {
+    // `latest` keeps the form on screen during a second read. In the panel, a failed one keeps it too, with its edits.
+    const loaded = extensions.error ? (props.panel ? previous : undefined) : extensions.latest;
+    return loaded && loaded.key === targetKey() ? loaded : undefined;
   });
+  const catalog = () => loadedCatalog()?.list;
   const entry = createMemo(() => catalog()?.find((candidate) => candidate.id === params.extensionId));
   const bespokeBlocked = (ext: ExtensionCatalogEntry) => bespokeHref(ext) !== null && !requester().isExtensionEnabled(ext.id);
   const bespokeHref = (ext: ExtensionCatalogEntry) =>
@@ -83,7 +103,7 @@ export function ExtensionDetails(props: {
 
   /** A form of an older identity can finish after the page moved on. Its catalog is dropped. */
   const saved = (catalogKey: string, form: string, mine: number, list: ExtensionCatalogEntry[]) => {
-    if (generation === mine && formKey() === form) mutate({ key: catalogKey, list });
+    if (generation === mine && formKey() === form) { mutate({ key: catalogKey, list }); props.panel?.onChanged(); }
   };
 
   /** Runs one mutation for the exact target that is shown now. Results of an older target change nothing. */
@@ -98,7 +118,7 @@ export function ExtensionDetails(props: {
     setToggleError(null);
     try {
       const list = await patchAgentExtension(current.agentId, ext.id, patch, current.gateway);
-      if (live()) mutate({ key, list });
+      if (live()) { mutate({ key, list }); props.panel?.onChanged(); }
     } catch (cause) {
       if (live()) setToggleError(cause instanceof Error ? cause.message : failure);
     } finally {
@@ -124,6 +144,30 @@ export function ExtensionDetails(props: {
     );
   };
 
+  const [footer, setFooter] = createSignal<HTMLElement>();
+  const discard = createDiscardPrompt(() => !!props.panel?.view.dirty(), "Discard unsaved changes?");
+  // The row switch writes through the list. Read the catalog again after that write.
+  createEffect(on(() => props.panel?.toggle()?.busy, (busy, was) => { if (was && !busy) void refetch(); }, { defer: true }));
+
+  const toggleBlocked = (ext: ExtensionCatalogEntry) =>
+    busy() || formBusy() ||
+    (ext.managedAtRoot && !ext.teamOnly) ||
+    ext.canConfigureTeam === false ||
+    (!ext.enabled && ext.configurable === false);
+  const toggleReason = (ext: ExtensionCatalogEntry) =>
+    ext.managedAtRoot && !ext.teamOnly
+      ? "Configured in agent.yaml — edit the file to change."
+      : !singleUser() && ext.canConfigureTeam === false
+      ? "Ask an agent manager"
+      : !singleUser() && !ext.enabled && ext.configurable === false
+      ? "The agent must be assigned to a team to enable this extension"
+      : undefined;
+  /** Today's page shows an Enable button for these. */
+  const hasEnableButton = (ext: ExtensionCatalogEntry) => !ext.oauth && (ext.tier !== "auto-form" || !!ext.teamOnly) && bespokeHref(ext) === null;
+  const panelSwitch = (ext: ExtensionCatalogEntry) => props.panel?.toggle() ?? (hasEnableButton(ext)
+    ? { checked: ext.enabled, disabled: toggleBlocked(ext) ? toggleReason(ext) ?? "" : undefined, busy: busy(), error: undefined, change: () => void toggle(ext) }
+    : undefined);
+
   const backHref = createMemo(() => {
     const target = location.state?.backTo;
     return typeof target === "string" && target.startsWith("/") && !target.startsWith("//")
@@ -133,7 +177,9 @@ export function ExtensionDetails(props: {
 
   return (
     <>
-      <div class={props.panel ? "ext-details-inline" : "ext-details"}>
+      <div class={props.panel ? "ext-settings" : "ext-details"}>
+      <div class={props.panel ? "ext-settings-scroll" : "ext-details-body"}>
+        <Show when={props.panel?.adding}>{(name) => <h3>Add {name()}</h3>}</Show>
         <Show when={!props.panel}>
           <A href={backHref()} class="ext-details-back">← Back to chat</A>
         </Show>
@@ -144,12 +190,13 @@ export function ExtensionDetails(props: {
             <button type="button" onClick={retry}>Retry</button>
           </div>
         </Show>
-        <Show when={target().state === "loading" || extensions.loading}>
+        <Show when={target().state === "loading" || (extensions.loading && (!props.panel || !catalog()))}>
           <div class="ext-details-status">Loading extension…</div>
         </Show>
         <Show when={extensions.error}>
           <div class="ext-details-status ext-details-error">
             Failed to load extension.
+            <Show when={props.panel}>{" "}<Button size="sm" onClick={() => void refetch()}>Try again</Button></Show>
           </div>
         </Show>
         <Show when={target().state === "ready" && !extensions.loading && !extensions.error && !entry()}>
@@ -199,6 +246,28 @@ export function ExtensionDetails(props: {
               <p class="ext-details-desc">{ext().description}</p>
               </Show>
 
+              <Show when={props.panel}>
+                <div class="ext-settings-top">
+                  <span class="ext-settings-logo" aria-hidden="true">
+                    <Show when={ext().iconDataUri} fallback={<Icon name="puzzle" />}>{(src) => <img src={src()} alt="" />}</Show>
+                  </span>
+                  <div class="ext-settings-title">
+                    <h3 tabIndex={-1} ref={(element) => queueMicrotask(() => element.focus())}>{ext().displayName}</h3>
+                    <p>{ext().description}</p>
+                  </div>
+                  <Show when={panelSwitch(ext())}>
+                    <Tooltip label={panelSwitch(ext())?.disabled ?? ""} disabled={() => !panelSwitch(ext())?.disabled}>
+                      <span tabIndex={panelSwitch(ext())?.disabled ? 0 : undefined} aria-label={panelSwitch(ext())?.disabled || undefined}>
+                        <Switch aria-label={ext().displayName} checked={!!panelSwitch(ext())?.checked}
+                          disabled={panelSwitch(ext())?.disabled !== undefined} busy={panelSwitch(ext())?.busy}
+                          onChange={(next) => panelSwitch(ext())?.change(next)} />
+                      </span>
+                    </Tooltip>
+                  </Show>
+                </div>
+                <Show when={panelSwitch(ext())?.error}>{(message) => <p class="ext-details-error" role="alert">{message()}</p>}</Show>
+              </Show>
+
               <Show when={ext().oauth}>
                 {(oauth) => (
                   <OAuthConnectCard
@@ -206,6 +275,12 @@ export function ExtensionDetails(props: {
                     gateway={gateway()}
                     requester={requester}
                     popup={!!props.panel}
+                    panel={props.panel ? {
+                      result: props.panel.view.takeResult,
+                      guard: discard.request,
+                      hasEdits: props.panel.view.dirty,
+                      onChanged: () => { if (generation === mine && formKey() === form) { void refetch(); props.panel?.onChanged(); } },
+                    } : undefined}
                     onConnected={async () => {
                       if (props.panel && generation === mine && formKey() === form && !busy()) await refetch();
                     }}
@@ -231,6 +306,7 @@ export function ExtensionDetails(props: {
                         scope={scope()}
                         singleUser={singleUser()}
                         onSaved={(list) => saved(catalogKey, form, mine, list)}
+                        panel={props.panel ? { footer, onDirtyChange: props.panel.view.setDirty, guard: discard.request, notAdded: props.panel.notAdded } : undefined}
                         registerConnectActions={(actions) => { settingsActions = actions; }}
                       />
                     </Show>
@@ -249,6 +325,7 @@ export function ExtensionDetails(props: {
                     if (generation === mine && formKey() === form && ext().teamOnly) setFormBusy(value);
                   }}
                   onSaved={(list) => saved(catalogKey, form, mine, list)}
+                  panel={props.panel ? { footer, onDirtyChange: props.panel.view.setDirty, guard: discard.request, notAdded: props.panel.notAdded } : undefined}
                   registerConnectActions={(actions) => { settingsActions = actions; }}
                 />
               </Show>
@@ -261,26 +338,13 @@ export function ExtensionDetails(props: {
                   <Show
                     when={bespokeHref(ext())}
                     fallback={
-                      <Show when={!ext().oauth && (ext().tier !== "auto-form" || ext().teamOnly)}>
+                      <Show when={!props.panel && !ext().oauth && (ext().tier !== "auto-form" || ext().teamOnly)}>
                         <button
                           type="button"
                           class="ext-details-configure"
                           classList={{ "ext-details-channel-toggle": ext().teamOnly }}
-                          disabled={
-                            busy() || formBusy() ||
-                            (ext().managedAtRoot && !ext().teamOnly) ||
-                            ext().canConfigureTeam === false ||
-                            (!ext().enabled && ext().configurable === false)
-                          }
-                          title={
-                            ext().managedAtRoot && !ext().teamOnly
-                              ? "Configured in agent.yaml — edit the file to change."
-                              : !singleUser() && ext().canConfigureTeam === false
-                              ? "Ask an agent manager"
-                              : !singleUser() && !ext().enabled && ext().configurable === false
-                              ? "The agent must be assigned to a team to enable this extension"
-                              : undefined
-                          }
+                          disabled={toggleBlocked(ext())}
+                          title={toggleReason(ext())}
                           onClick={() => void toggle(ext())}
                         >
                           {ext().enabled ? "Disable" : "Enable"}
@@ -315,8 +379,8 @@ export function ExtensionDetails(props: {
               <Show when={toggleError()}>{(message) =>
                 <p class="ext-details-error" role="alert">{message()}</p>
               }</Show>
-              <Show when={props.panel && ext().enabled && ext().configured && (!ext().oauth || ext().oauthConnected)}>
-                <Button size="sm" variant="primary" classList={{ "ext-details-done": true }} disabled={props.panel?.pending()} onClick={() => props.panel?.onDone()}>Done</Button>
+              <Show when={props.panel?.onDone && ext().enabled && ext().configured && (!ext().oauth || ext().oauthConnected)}>
+                <Button size="sm" variant="primary" classList={{ "ext-details-done": true }} onClick={() => discard.request(() => props.panel?.onDone?.())}>Done</Button>
               </Show>
             </>
           )}
@@ -325,7 +389,10 @@ export function ExtensionDetails(props: {
           }}
         </Show>
       </div>
+      <Show when={props.panel}><div class="ext-settings-footer" ref={setFooter} /></Show>
+      </div>
 
+      <Show when={props.panel}><discard.Dialog /></Show>
       <style>{EXTENSION_DETAILS_STYLES}</style>
     </>
   );
@@ -334,15 +401,7 @@ export function ExtensionDetails(props: {
 export const EXTENSION_DETAILS_STYLES = `
         .ext-details-heading { display: contents; }
 
-        .ext-details-inline .ext-details-done {
-          margin-top: 16px;
-          background: var(--ink);
-          color: var(--surface);
-        }
-
-        .ext-details-inline .ext-details-configure {
-          box-shadow: inset 0 0 0 1px var(--line-control);
-        }
+        .ext-details-body { display: contents; }
 
         .ext-details {
           padding: 24px;

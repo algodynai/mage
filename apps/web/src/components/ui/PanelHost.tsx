@@ -13,6 +13,8 @@ export type PanelDefinition = {
   detail?: () => string | undefined;
   attention?: () => string | undefined;
   dirty?: () => boolean;
+  /** A nested view of the panel: the header shows a way back in place of the title, and Escape runs it. */
+  back?: () => { label: string; run: () => void } | undefined;
   busy?: () => boolean;
   onOpen?: () => void;
   /** Keep this panel alongside view tabs in the desktop chat stage. */
@@ -50,6 +52,10 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
     if (busy()) return;
     discard.request(() => batch(() => { setActiveId(undefined); then?.(); }));
   }
+  function back() {
+    const way = active()?.back?.();
+    if (way && !busy()) discard.request(way.run);
+  }
   function dismissOverlayAt(event: MouseEvent, dismiss: () => void) {
     // The form is portalled over the controls. Route a press on a panel control
     // through its normal guarded action, while keeping the rest of the app modal.
@@ -82,7 +88,9 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   });
 
   return {
-    panels, active, dirty, busy, open, close, toggleLast, dismissOverlayAt, Dialog: discard.Dialog,
+    panels, active, dirty, busy, open, close, back,
+    /** Runs `proceed` now, or after the user drops the unsaved changes. */
+    confirm: discard.request, toggleLast, dismissOverlayAt, Dialog: discard.Dialog,
     isOpen: (id: string) => active()?.id === id,
     toggle: (id: string, trigger?: HTMLElement) => active()?.id === id ? close() : open(id, trigger),
     closeFromSurface: () => close(() => { if (opener?.isConnected) opener.focus(); }),
@@ -116,6 +124,12 @@ export function PanelButtons(props: { host: PanelHost; phone?: boolean; leading?
   </Show>;
 }
 
+function BackButton(props: { label: string; onClick: () => void }) {
+  return <button type="button" class="panel-surface-back" onClick={() => props.onClick()}>
+    <Icon name="arrow-left" aria-hidden="true" />{props.label}
+  </button>;
+}
+
 export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
   const id = createUniqueId();
   return <Show when={props.host.active()}>{(panel) =>
@@ -123,10 +137,15 @@ export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
-      props.host.closeFromSurface();
+      if (panel().back?.()) props.host.back();
+      else props.host.closeFromSurface();
     }}>
       <header class="panel-surface-header">
-        <Show when={props.phone} fallback={<h2>{panel().title()}</h2>}>
+        <Show when={props.phone} fallback={
+          <Show when={panel().back?.()} fallback={<h2>{panel().title()}</h2>}>
+            {(way) => <BackButton label={way().label} onClick={props.host.back} />}
+          </Show>
+        }>
           <div class="panel-surface-tabs" role="tablist" aria-label="Agent tools" onKeyDown={(event) => {
             const tabs = props.host.panels();
             const index = tabs.findIndex((tab) => tab.id === panel().id);
@@ -148,6 +167,9 @@ export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
           <Icon name="x" aria-hidden="true" />
         </button>
       </header>
+      <Show when={props.phone && panel().back?.()}>
+        {(way) => <div class="panel-surface-back-row"><BackButton label={way().label} onClick={props.host.back} /></div>}
+      </Show>
       <div class="panel-surface-body" classList={{ "panel-surface-home-body": panel().homeTab }} id={id} role={props.phone ? "tabpanel" : undefined}
         aria-labelledby={props.phone ? id + "-" + panel().id : undefined}><Show when={panel()} keyed>{(active) => active.content()}</Show></div>
     </section>

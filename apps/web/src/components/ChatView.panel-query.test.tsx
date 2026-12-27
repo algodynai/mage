@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getByRole, queryByRole, waitFor } from "@testing-library/dom";
+import { fireEvent, getByRole, queryByRole, waitFor } from "@testing-library/dom";
 import { A, Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import { ChatView } from "./ChatView";
@@ -255,5 +255,78 @@ describe("?panel= on a chat route", () => {
     const tabs = getByRole(container, "tablist", { name: "Agent tools" });
     expect(getByRole(tabs, "tab", { name: "Jobs" }).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(location.search).toBe(""));
+  });
+});
+
+describe("?ext= on a chat route", () => {
+  const exa = { id: "exa", displayName: "Exa", description: "Search the web", enabled: true, configured: true, tier: "auto-form",
+    configValues: {}, configJsonSchema: { type: "object", properties: { region: { type: "string", title: "Region" } } } };
+  const linear = { id: "linear", displayName: "Linear", description: "Issues", enabled: true, configured: true, tier: "toggle-only",
+    configValues: {}, oauth: { provider: "linear", scopes: ["read"] }, oauthConnected: true };
+  const withExtensions = (path: string) => {
+    if (/\/agents\/sage\/extensions$/.test(path)) return Response.json({ extensions: [exa, linear] });
+    if (path.includes("/api/oauth/linear/status")) return Response.json({ connected: true, state: "connected", account: "lea@example.test", scopes: ["read"] });
+    return undefined;
+  };
+  const heading = (name: string) => queryByRole(container, "heading", { name });
+  const back = () => container.querySelector<HTMLButtonElement>(".panel-surface-header .panel-surface-back")!;
+
+  it("opens the settings, keeps the address, and Back removes it while the draft stays", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    options = { extraFetch: withExtensions };
+    mount("/chat/sage?keep=value&panel=extensions&ext=exa");
+    await waitFor(() => expect(heading("Exa")).toBeTruthy());
+    const composer = () => container.querySelector("textarea")!;
+    await waitFor(() => expect(composer()).toBeTruthy());
+    fireEvent.input(composer(), { target: { value: "half a thought" } });
+    expect(location.search).toBe("?keep=value&panel=extensions&ext=exa");
+    back().click();
+    await waitFor(() => expect(location.search).toBe("?keep=value"));
+    expect(heading("Exa")).toBeNull();
+    expect(composer().value).toBe("half a thought");
+    getByRole(container, "button", { name: "Configure Exa" }).click();
+    await waitFor(() => expect(location.search).toBe("?keep=value&panel=extensions&ext=exa"));
+    getByRole(container, "button", { name: "Close panel" }).click();
+    await waitFor(() => expect(location.search).toBe("?keep=value"));
+  });
+
+  it("shows the result of a sign-in once", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    options = { extraFetch: withExtensions };
+    mount("/chat/sage?panel=extensions&ext=linear&oauth=error&oauth_scope=team&oauth_error=Access%20refused");
+    await waitFor(() => expect(container.textContent).toContain("Access refused"));
+    await waitFor(() => expect(location.search).toBe("?panel=extensions&ext=linear"));
+    back().click();
+    await waitFor(() => expect(location.search).toBe(""));
+    getByRole(container, "button", { name: "Configure Linear" }).click();
+    await waitFor(() => expect(heading("Linear")).toBeTruthy());
+    await waitFor(() => expect(container.textContent).toContain("lea@example.test"));
+    expect(container.textContent).not.toContain("Access refused");
+  });
+
+  it("shows a new sign-in result for the settings that are already open", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    options = { extraFetch: withExtensions };
+    mount("/chat/sage?panel=extensions&ext=linear", { href: "/chat/sage?panel=extensions&ext=linear&oauth=error&oauth_error=Access%20refused", label: "Sign-in link" });
+    await waitFor(() => expect(container.textContent).toContain("lea@example.test"));
+    getByRole(container, "link", { name: "Sign-in link" }).click();
+    await waitFor(() => expect(container.textContent).toContain("Access refused"));
+    await waitFor(() => expect(location.search).toBe("?panel=extensions&ext=linear"));
+  });
+
+  it("opens the Webhooks panel for ext=webhooks, and says when the agent does not have it", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { webhooks: true } });
+    options = { webhooks: true, extraFetch: withExtensions };
+    mount("/chat/sage?panel=extensions&ext=webhooks");
+    await waitPanel("Webhooks");
+    await waitFor(() => expect(location.search).toBe(""));
+    dispose?.();
+    container.innerHTML = "";
+    setCapabilitiesForTests({ multiUser: false, extensions: {} });
+    options = { extraFetch: (path) => /\/agents\/sage\/extensions$/.test(path)
+      ? Response.json({ extensions: [{ ...exa, id: "webhooks", displayName: "Webhooks", tier: "bespoke-route", configRoutePath: "/agents/:agentId/extensions/webhooks" }] }) : undefined };
+    mount("/chat/sage?panel=extensions&ext=webhooks");
+    await waitFor(() => expect(container.textContent).toContain("This extension is not available on this gateway"));
+    expect(location.search).toBe("?panel=extensions&ext=webhooks");
   });
 });

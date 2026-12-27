@@ -16,6 +16,7 @@ Breaking changes are marked **⚠ BREAKING**.
   - Agents with `heartbeat.every` start their heartbeats.
   - Mage turns off one-time jobs whose time is in the past. They do not fire.
 - **⚠ BREAKING** On a multi-user gateway, **Who can use the server's CLIs** now also sets who sees the usage rings and whether Mage reads the CLI logins for usage. With Superadmins, Admins or Anyone, those roles see the rings, and Claude Code, Codex, Grok, OpenCode Go and Antigravity CLI usage is read. With Off, which is the default, superadmins on a multi-user gateway no longer see rings, also not for Mage's own logins. The Quota page stays superadmin-only. A single-user gateway does not change.
+- The settings of an extension open inside the Extensions panel, with the chat beside them. Click anywhere on a row, in **Extensions** or **Connections**. The panel header or Escape goes back. Unsaved edits ask before they are lost, and `?panel=extensions&ext=<id>` links open the settings. MCP servers still open their page.
 
 ### Added
 

@@ -1,5 +1,5 @@
 import { A, useLocation } from "@solidjs/router";
-import { createEffect, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch as Choose, untrack } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Match, on, onCleanup, Show, Switch as Choose, untrack } from "solid-js";
 import { AddCustomExtension } from "../AddCustomExtension";
 import { fetchMcpServer, type McpServer } from "../../api/mcp-servers";
 import { onOAuthReturn } from "../../lib/oauth-popup";
@@ -8,7 +8,8 @@ import { Icon } from "../ui/Icon";
 import { PanelViewSwitch } from "../ui/PanelViewSwitch";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";
-import { extensionRowKey, type createAgentExtensions, type AddableExtension, type ExtensionRow } from "./agent-extensions";
+import { extensionRowKey, type createAgentExtensions, type ExtensionRow } from "./agent-extensions";
+import { createExtensionsView, type ExtensionsTab, type ExtensionsView } from "./extensions-view";
 import { createAgentConnections } from "./agent-connections";
 import { AgentConnectionsView } from "./AgentConnectionsView";
 import { ExtensionLogo } from "./ExtensionLogo";
@@ -16,7 +17,7 @@ import { ExtensionDetails } from "../../pages/ExtensionDetails";
 import { isSingleUser } from "../../lib/requester";
 import "./ExtensionsPanel.css";
 
-export type ExtensionsTab = "extensions" | "connections";
+export type { ExtensionsTab };
 
 type LiveServer = { state?: McpServer["state"]; failed: boolean; checking: boolean };
 
@@ -25,8 +26,8 @@ export function ExtensionsPanel(props: {
   extensions: ReturnType<typeof createAgentExtensions>;
   hasPanel?: (id: string) => boolean;
   openPanel: (id: string) => void;
-  tab?: ExtensionsTab;
-  setTab?: (tab: ExtensionsTab) => void;
+  /** Tab, open settings and unsaved edits, when the panel host reads them too. */
+  view?: ExtensionsView;
 }) {
   onCleanup(props.extensions.cancelConnect);
   const location = useLocation();
@@ -37,12 +38,6 @@ export function ExtensionsPanel(props: {
   const [customTarget, setCustomTarget] = createSignal<ReturnType<typeof target>>();
   const canAddCustom = () => requester().isExtensionEnabled("mcp") && props.extensions.mcp()?.canConfigureTeam !== false;
 
-  const [localTab, setLocalTab] = createSignal<ExtensionsTab>("extensions");
-  const currentTab = () => props.tab ?? localTab();
-  const changeTab = (next: ExtensionsTab) => {
-    if (props.setTab) props.setTab(next);
-    else setLocalTab(next);
-  };
   const panelId = createUniqueId();
 
   const connections = createAgentConnections(
@@ -118,21 +113,46 @@ export function ExtensionsPanel(props: {
     });
   });
 
-  const [picked, setPicked] = createSignal<{ target: ReturnType<typeof target>; item: AddableExtension }>();
-  const setup = () => {
-    const current = picked();
-    return current?.target === target() ? current?.item : undefined;
-  };
-  const [leaving, setLeaving] = createSignal<ReturnType<typeof picked>>();
-  const returning = () => !!picked() && leaving() === picked();
-  const closeSetup = async () => {
-    const current = picked();
-    if (!current || returning()) return;
-    setLeaving(current);
-    await props.extensions.refresh();
-    void connections.refresh();
-    if (picked() === current) setPicked(undefined);
-    if (leaving() === current) setLeaving(undefined);
+  const view = props.view ?? createExtensionsView();
+  const currentTab = view.tab;
+  let scroller: HTMLDivElement | undefined;
+  let list: HTMLDivElement | undefined;
+  /** Opens the settings in place. Back returns to `row`. */
+  const openSettings = (id: string, row?: string, adding?: string) =>
+    view.open(id, { row, adding, scrollTop: scroller?.scrollTop });
+  // Back to the list: read it again, so that it shows what changed in the settings.
+  createEffect(on(view.settings, (open, was) => {
+    if (open || !was) return;
+    void props.extensions.refresh();
+    if (was.adding) void connections.refresh();
+  }, { defer: true }));
+  // Return to the scroll position and the row that was opened, as soon as the list is on screen.
+  createEffect(() => {
+    if (view.settings()) return;
+    const ready = currentTab() === "connections" ? connections.mainState() !== "loading" : props.extensions.state() !== "loading";
+    if (!ready) return;
+    queueMicrotask(() => {
+      const place = list?.isConnected ? view.takePlace() : undefined;
+      if (!place) return;
+      if (scroller) scroller.scrollTop = place.scrollTop;
+      const row = [...list!.querySelectorAll<HTMLElement>("[data-row]")].find((item) => item.dataset.row === place.row);
+      (row?.querySelector<HTMLElement>(".extensions-row-hit, button, a")
+        ?? list!.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus({ preventScroll: true });
+    });
+  });
+  // Another agent or gateway: its list, not the settings of the old one.
+  createEffect(on(() => target()?.id, (id, previous) => { if (previous && id !== previous) view.close(); }, { defer: true }));
+  const changed = () => { void props.extensions.refresh(); void connections.refresh(); };
+  const notAdded = (id: string) => props.extensions.addable().some((item) => item.kind === "extension" && item.id === id);
+  const rowSwitch = (id: string) => {
+    const row = () => props.extensions.rows().find((item) => item.kind === "extension" && item.id === id);
+    return () => {
+      const current = row();
+      const toggle = current?.toggle;
+      return current && toggle
+        ? { checked: current.on, disabled: toggle.disabled, busy: toggle.busy, error: toggle.error, change: (next: boolean) => props.extensions.toggle(current, next) }
+        : undefined;
+    };
   };
   const control = (row: ExtensionRow) => row.panel ? `Open ${row.name}` : `Configure ${row.name}`;
 
@@ -192,7 +212,8 @@ export function ExtensionsPanel(props: {
               const status = () => mcpTrouble()
                 ? (live()?.failed ? "Failed to check status." : "Unreachable")
                 : entry().status;
-              return <li class="extensions-row">
+              const inPlace = () => entry().kind === "extension" && !tab();
+              return <li class="extensions-row" data-row={extensionRowKey(entry())}>
                 <ExtensionLogo logo={entry().logo} />
                 <div class="extensions-row-copy">
                   <div class="extensions-name">
@@ -207,21 +228,18 @@ export function ExtensionsPanel(props: {
                     </Show>
                   </div>
                 </div>
-                <div class="extensions-actions">
+                <Show when={inPlace()} fallback={
                   <Show when={tab() && props.hasPanel?.(tab()!)} fallback={
-                    <Tooltip label={tab() ? label() : "Configure"}>
-                      <A class="extensions-icon-button" href={entry().href} state={backState()} aria-label={label()}>
-                        <Icon name={glyph()} aria-hidden="true" />
-                      </A>
-                    </Tooltip>
+                    <A class="extensions-row-hit" href={entry().href} state={backState()} aria-label={label()} />
                   }>
-                    <Tooltip label={label()}>
-                      <button type="button" class="chat-toolbar-button extensions-icon-button" aria-label={label()}
-                        onClick={() => props.openPanel(tab()!)}>
-                        <Icon name={glyph()} aria-hidden="true" />
-                      </button>
-                    </Tooltip>
+                    <button type="button" class="extensions-row-hit" aria-label={label()} onClick={() => props.openPanel(tab()!)} />
                   </Show>
+                }>
+                  <button type="button" class="extensions-row-hit" aria-label={label()}
+                    onClick={() => openSettings(entry().id, extensionRowKey(entry()))} />
+                </Show>
+                <div class="extensions-actions">
+                  <span class="extensions-glyph" aria-hidden="true"><Icon name={glyph()} /></span>
                   <Show when={entry().toggle}>{(toggle) =>
                     <Tooltip label={toggle().disabled ?? ""} disabled={() => !toggle().disabled}>
                       <span class="extensions-switch" tabIndex={toggle().disabled ? 0 : undefined}
@@ -260,7 +278,7 @@ export function ExtensionsPanel(props: {
           <ul class="extensions-rows">
             <For each={props.extensions.addable().map(extensionRowKey)}>{(key) => {
               const item = () => props.extensions.addable().find((entry) => extensionRowKey(entry) === key);
-              return <Show when={item()}>{(entry) => <li class="extensions-row">
+              return <Show when={item()}>{(entry) => <li class="extensions-row extensions-row-addable" data-row={extensionRowKey(entry())}>
                 <ExtensionLogo logo={entry().logo} />
                 <div class="extensions-row-copy">
                   <div class="extensions-name"><span class="extensions-name-text">{entry().name}</span></div>
@@ -273,7 +291,7 @@ export function ExtensionsPanel(props: {
                         aria-busy={entry().busy} aria-label={entry().busy ? `Adding ${entry().name}…` : `Add ${entry().name}`}
                         onClick={() => {
                           const item = entry();
-                          if (item.mode === "setup") setPicked({ target: target(), item });
+                          if (item.mode === "setup") openSettings(item.id, extensionRowKey(item), item.name);
                           else props.extensions.add(item);
                         }}>{entry().busy ? "Adding…" : "Add"}</Button>
                     </span>
@@ -291,44 +309,33 @@ export function ExtensionsPanel(props: {
   </Choose>;
 
   return <div class="extensions-panel">
-    <Show when={setup()} keyed fallback={<>
-      <PanelViewSwitch label="Show" views={views} value={currentTab()} onChange={changeTab} panelId={panelId} />
-      <div class="extensions-panel-view" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${currentTab()}`}>
-        <div class="extensions-panel-scroll">
-          <Choose>
-            <Match when={currentTab() === "connections"}>
-              <AgentConnectionsView agentName={props.agentName} agentId={target()?.id} gateway={gateway()}
-                state={connections} catalog={props.extensions.catalog()} requester={requester()}
-                backState={backState()} />
-            </Match>
-            <Match when={currentTab() === "extensions"}>
-              {mainContent()}
-            </Match>
-          </Choose>
+    <Show when={view.settings()} keyed fallback={
+      <div class="extensions-list" ref={list}>
+        <PanelViewSwitch label="Show" views={views} value={currentTab()} onChange={view.setTab} panelId={panelId} />
+        <div class="extensions-panel-view" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${currentTab()}`}>
+          <div class="extensions-panel-scroll" ref={scroller}>
+            <Choose>
+              <Match when={currentTab() === "connections"}>
+                <AgentConnectionsView agentName={props.agentName} agentId={target()?.id} gateway={gateway()}
+                  state={connections} catalog={props.extensions.catalog()} requester={requester()}
+                  backState={backState()} openSettings={openSettings} />
+              </Match>
+              <Match when={currentTab() === "extensions"}>
+                {mainContent()}
+              </Match>
+            </Choose>
+          </div>
         </div>
       </div>
-    </>}>
-      {(item) => <div class="extensions-panel-view">
-        <div class="extensions-panel-scroll">
-          <section>
-            <div class="extensions-setup-header">
-              <button type="button" class="extensions-icon-button" aria-label="Back to extensions" disabled={returning()} onClick={() => void closeSetup()}>
-                <Icon name="chevron-left" aria-hidden="true" />
-              </button>
-              <h3>Add {item.name}</h3>
-            </div>
-            <div class="extensions-setup-item">
-              <ExtensionLogo logo={item.logo} />
-              <div>
-                <div class="extensions-name">{item.name}</div>
-                <p>{item.description}</p>
-              </div>
-            </div>
-            <ExtensionDetails extensionId={item.id} requester={requester}
-              panel={{ id: target()!.id, gateway: gateway(), pending: returning, onDone: () => void closeSetup() }} />
-          </section>
-        </div>
-      </div>}
+    }>
+      {(open) => <Show when={target()} fallback={<p class="extensions-panel-scroll" role="status">Loading extension…</p>}>
+        {(current) => <ExtensionDetails extensionId={open.id} requester={requester}
+          panel={{
+            id: current().id, gateway: current().gateway, view,
+            notAdded: () => notAdded(open.id), toggle: rowSwitch(open.id), onChanged: changed,
+            adding: open.adding, onDone: open.adding ? view.close : undefined,
+          }} />}
+      </Show>}
     </Show>
     <AddCustomExtension popup agentId={canAddCustom() ? target()?.id : undefined}
       gateway={gateway()} singleUser={isSingleUser(requester())} user={requester().user}

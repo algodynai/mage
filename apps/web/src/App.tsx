@@ -64,6 +64,8 @@ import { ImpersonationBanner } from "./components/ImpersonationBanner";
 import {
   capabilitiesReady,
   capabilities,
+  capabilitiesFailed,
+  isExtensionEnabled,
   loadCapabilities,
   reloadCapabilities,
 } from "./lib/capabilities";
@@ -84,7 +86,7 @@ import {
 } from "./lib/page-preloads";
 import { stripBase } from "./lib/path";
 import { sectionHome } from "./lib/sections";
-import { hasStaffRole } from "./lib/roles";
+import { hasStaffRole, isSuperadmin } from "./lib/roles";
 import { ToastHost } from "./lib/toast";
 import { UpdateCard } from "./components/UpdateCard";
 import { ExtensionUpdatesList } from "./components/ExtensionUpdatesList";
@@ -104,6 +106,8 @@ const LazyAdminExtensionsPage = lazy(() => import("./pages/admin/Extensions"));
 const LazyAdminMcpServersPage = lazy(() => import("./pages/admin/McpServers"));
 const LazyAdminQuotaPage = lazy(() => import("./pages/admin/Quota"));
 const LazyAgentManagementPage = lazy(() => import("./pages/admin/AgentManagement"));
+const LazyFeaturesPage = lazy(() => import("./pages/Features"));
+const LazyAdminFeaturesPage = lazy(() => import("./pages/Features").then((module) => ({ default: module.AdminFeatures })));
 const LazySubagentsPage = lazy(() => import("./pages/Subagents"));
 const LazyAdminSkillsPage = lazy(() => import("./pages/admin/Skills"));
 const LazyLocalSkillsPage = lazy(() => import("./pages/LocalSkills"));
@@ -342,12 +346,23 @@ function settingsPage(Guard: Component<{ page: string; component: Component }>, 
 
 const AdminQuotaRoute: PageComponent = Object.assign(() => <QuotaPage local={LazyAdminQuotaPage} />, { preload: () => LazyAdminQuotaPage.preload() });
 
+/** The Features page, for a person who can turn the orchestrator on there. A failed read of the capabilities sends nobody. */
+function orchestratorOffHref(pathname: string) {
+  if (stripBase(pathname).replace(/\/$/, "") !== "/orchestrator" || capabilitiesFailed() || isExtensionEnabled("orchestrator")) return;
+  if (!capabilities.multiUser) return "/settings/features";
+  return isSuperadmin(capabilities.user?.role) ? "/settings/admin/features" : undefined;
+}
+
 function PageNotFound() {
+  const location = useLocation();
+  const features = () => orchestratorOffHref(location.pathname);
   return (
+    <Show when={!features()} fallback={<Navigate href={features()!} />}>
     <EmptyState variant="page" icon="map-pin-off" title="Page not found"
       actions={[{ label: "Go to Chats", href: sectionHome("chats") }]}>
       Nothing lives at this address. The link may be old or mistyped.
     </EmptyState>
+    </Show>
   );
 }
 
@@ -427,6 +442,7 @@ export default function App() {
           <Route path="/pairings" component={AccountConnections} />
           <Route path="/linked-gateways" component={RemoteGateways} preload={preloadSettings("linked-gateways")} />
           <Route path="/linked-devices" component={GatewayLinks} preload={preloadSettings("linked-devices")} />
+          <Route path="/features" component={settingsPage(ConfigurationRoute, "features", LazyFeaturesPage)} preload={preloadSettings("features")} />
           <Route path="/local-clis" component={settingsPage(ConfigurationRoute, "local-clis", LocalClis)} preload={preloadSettings("local-clis")} />
           <Route path="/extensions/:tab?" component={settingsPage(ConfigurationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
           <Route path="/mcp-servers/:tab?" component={settingsPage(ConfigurationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />
@@ -436,6 +452,7 @@ export default function App() {
           <Route path="/admin/users" component={settingsPage(AdministrationRoute, "users", LazyAdminUsersPage)} preload={preloadSettings("users")} />
           <Route path="/admin/teams" component={settingsPage(AdministrationRoute, "teams", LazyAdminTeamsPage)} preload={preloadSettings("teams")} />
           <Route path="/admin/agent-management" component={settingsPage(AdministrationRoute, "agent-management", LazyAgentManagementPage)} preload={preloadSettings("agent-management")} />
+          <Route path="/admin/features" component={settingsPage(AdministrationRoute, "features", LazyAdminFeaturesPage)} preload={preloadSettings("features")} />
           <Route path="/admin/server-clis" component={settingsPage(AdministrationRoute, "server-clis", ServerClisPage)} preload={preloadSettings("server-clis")} />
           <Route path="/admin/extensions/:tab?" component={settingsPage(AdministrationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
           <Route path="/admin/mcp-servers/:tab?" component={settingsPage(AdministrationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />

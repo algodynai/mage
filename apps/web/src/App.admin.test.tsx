@@ -27,6 +27,7 @@ afterEach(() => {
 function openAdmin(path: string, role?: string, options: {
   gateways?: string[];
   mobile?: boolean;
+  extensions?: Record<string, boolean>;
   agentCatalog?: { id: string; name: string; avatar?: string }[];
   additionalResponse?: (path: string) => Response | Promise<Response> | undefined;
 } = {}) {
@@ -82,7 +83,7 @@ function openAdmin(path: string, role?: string, options: {
   dispose = render(() => <App />, document.body);
   return {
     loadCapabilities: () => capabilities.resolve(Response.json({
-      version: 2, multiUser: !!role, extensions: {}, agents: [], apps: { available: false }, user,
+      version: 2, multiUser: !!role, extensions: options.extensions ?? {}, agents: [], apps: { available: false }, user,
       relayLink: { available: !!options.gateways?.length },
     })),
     requests,
@@ -186,14 +187,14 @@ it("switches Administration between administrable gateways without moving Accoun
   });
   expect(accountAndConfiguration).toEqual([
     "/settings/general", "/settings/teams", "/settings/pairings", "/settings/linked-gateways",
-    "/settings/local-clis", "/settings/extensions", "/settings/mcp-servers", "/settings/skills", "/settings/subagents", "/settings/quota",
+    "/settings/features", "/settings/local-clis", "/settings/extensions", "/settings/mcp-servers", "/settings/skills", "/settings/quota",
   ]);
   trigger().click();
   expect(sidebar().getAllByRole("option").map((option) => option.textContent)).toEqual(["HarborSuperadmin", "LookoutAdmin", "QuaySingle-user"]);
   expect(sidebar().getByText("You're a member on Beach, so it isn't listed.")).toBeTruthy();
   expect(sidebar().getByRole("option", { name: /Harbor/ }).getAttribute("aria-selected")).toBe("true");
   sidebar().getByRole("option", { name: /Harbor/ }).click();
-  expect(hrefs("/settings/admin/")).toEqual(["Users", "Teams", "Agent management", "Extensions", "MCP servers", "Skills"]);
+  expect(hrefs("/settings/admin/")).toEqual(["Users", "Teams", "Agent management", "Features", "Extensions", "MCP servers", "Skills"]);
   expect(sidebar().getByRole("link", { name: "Users", current: "page" })).toBeTruthy();
 
   const link = (href: string) => sidebar().getAllByRole("link").find((item) => item.getAttribute("href") === href)!;
@@ -240,7 +241,7 @@ it("shows the gateway name beside the Administration heading, with no picker, fo
   const heading = await sidebar.findByRole("heading", { name: /Administration/ });
   expect(heading.textContent).toBe("Administration" + "Harbor");
   expect(sidebar.queryByRole("button", { name: /^Gateway to administer/ })).toBeNull();
-  expect(sidebar.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "This computer", "AdministrationHarbor"]);
+  expect(sidebar.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "This gateway", "AdministrationHarbor"]);
 });
 
 it("shows no Administration group to a member of every linked gateway", async () => {
@@ -254,7 +255,7 @@ it("shows no Administration group to a member of every linked gateway", async ()
   const sidebar = within(await findByRole(document.body, "navigation", { name: "Settings" }));
   await sidebar.findByRole("link", { name: "Pairings" });
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(sidebar.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "This computer"]);
+  expect(sidebar.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "This gateway"]);
 });
 
 it("names the gateway in the sidebar and draws no scope line above a desktop page", async () => {
@@ -268,8 +269,8 @@ it("names the gateway in the sidebar and draws no scope line above a desktop pag
   loadCapabilities();
   const sidebar = within(await findByRole(document.body, "navigation", { name: "Settings" }));
   await sidebar.findByRole("heading", { name: "AdministrationHarbor", level: 3 });
-  // The sidebar group says "This computer"; nothing above the page repeats it.
-  expect(getAllByText(document.body, "This computer")).toHaveLength(1);
+  // The sidebar group says "This gateway"; nothing above the page repeats it.
+  expect(getAllByText(document.body, "This gateway")).toHaveLength(1);
   history.pushState(null, "", "/settings/admin/users?gateway=Harbor");
   window.dispatchEvent(new PopStateEvent("popstate"));
   await findByRole(document.body, "heading", { name: "Users", level: 1 });
@@ -292,7 +293,7 @@ it("shows each gateway's role in the picker with two administrable gateways, and
   const trigger = await sidebar.findByRole("button", { name: "Gateway to administer: Harbor" });
   expect(trigger.textContent).toBe("HarborSuperadmin");
   expect(queryByText(document.body, "Harbor · Superadmin")).toBeNull();
-  expect(getAllByText(document.body, "This computer")).toHaveLength(1);
+  expect(getAllByText(document.body, "This gateway")).toHaveLength(1);
 });
 
 it("remembers a direct linked Administration visit with the mobile drawer closed", async () => {
@@ -725,7 +726,7 @@ async function settingsGroups(role: string | undefined) {
 it("shows a single-user computer with no link only Account and This computer", async () => {
   expect(await settingsGroups(undefined)).toEqual({
     Account: ["General"],
-    "This computer": ["Local CLIs", "Extensions", "MCP servers", "Skills", "Subagents", "Quota"],
+    "This gateway": ["Features", "Local CLIs", "Extensions", "MCP servers", "Skills", "Quota"],
   });
 });
 
@@ -739,7 +740,7 @@ it.each([
   }],
   ["superadmin", {
     Account: ["General", "Your teams", "Pairings", "Linked devices"],
-    Administration: ["Users", "Teams", "Agent management", "Extensions", "MCP servers", "Skills", "Quota"],
+    Administration: ["Users", "Teams", "Agent management", "Features", "Extensions", "MCP servers", "Skills", "Quota"],
   }],
 ])("shows a direct multi-user %s these groups, and no This computer", async (role, expected) => {
   expect(await settingsGroups(role)).toEqual(expected);
@@ -784,7 +785,7 @@ it("shows the gateway picker with each role on the phone Settings list, and keep
   const list = within(await findByRole(document.body, "navigation", { name: "Settings" }));
   const trigger = await list.findByRole("button", { name: "Gateway to administer: Harbor" });
   expect(trigger.textContent).toBe("HarborSuperadmin");
-  expect(list.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "This computer", "Administration"]);
+  expect(list.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Account", "This gateway", "Administration"]);
   list.getByRole("link", { name: "General" }).click();
   await findByRole(document.body, "heading", { name: "General", level: 1 });
   const back = getAllByRole(document.body, "link", { name: "Settings" });
@@ -794,7 +795,8 @@ it("shows the gateway picker with each role on the phone Settings list, and keep
 
 it.each([undefined, "superadmin", "admin", "user"])("opens Subagents settings for the correct gateway role (%s)", async (role) => {
   const { loadCapabilities, requests } = openAdmin("/settings/subagents", role, {
-    additionalResponse: (path) => path === "/api/admin/subagents" ? Response.json({ available: false }) : undefined,
+    extensions: { subagents: true },
+    additionalResponse: (path) => path === "/api/admin/subagents" ? Response.json({ available: true, builtinModels: true, profiles: [], builtin: [], clis: {} }) : undefined,
   });
   loadCapabilities();
   await waitFor(() => expect(location.pathname).toBe(role ? "/settings/admin/agent-management" : "/settings/subagents"));
@@ -804,11 +806,11 @@ it.each([undefined, "superadmin", "admin", "user"])("opens Subagents settings fo
     const index = links.indexOf("Subagents");
     expect(links.slice(index - 1, index + 2)).toEqual(["Skills", "Subagents", "Quota"]);
     expect(sidebar.getByRole("link", { name: "Subagents", current: "page" })).toBeTruthy();
-    await findByText(document.body, /Subagents are off on this computer/);
+    await findByRole(document.body, "heading", { name: "Profiles" });
   } else {
     expect(sidebar.queryByRole("link", { name: "Subagents" })).toBeNull();
     if (role === "superadmin") {
-      await findByText(document.body, /Subagents are off on the gateway's server/);
+      await findByRole(document.body, "heading", { name: "Profiles" });
       expect(getByRole(document.body, "heading", { name: "Subagents", level: 2 })).toBeTruthy();
     } else {
       await findByText(document.body, "You do not have access to this page.");

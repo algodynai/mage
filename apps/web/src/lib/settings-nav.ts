@@ -13,6 +13,7 @@ export const settingsHome = "/settings";
 const users: SettingsItem = { page: "users", label: "Users", icon: "user-round" };
 const teams: SettingsItem = { page: "teams", label: "Teams", icon: "users" };
 const agentManagement: SettingsItem = { page: "agent-management", label: "Agent management", icon: "bot" };
+const features: SettingsItem = { page: "features", label: "Features", icon: "toggle-right" };
 const serverClis: SettingsItem = { page: "server-clis", label: "Server CLIs", icon: "terminal" };
 const linkedItems: SettingsItem[] = [
   { page: "extensions", label: "Extensions", icon: "blocks" },
@@ -23,6 +24,7 @@ const quota: SettingsItem = { page: "quota", label: "Quota", icon: "gauge" };
 
 /** This computer's own setup, for a single-user gateway. */
 export const configurationItems: SettingsItem[] = [
+  features,
   { page: "local-clis", label: "Local CLIs", icon: "terminal" },
   ...linkedItems,
   { page: "subagents", label: "Subagents", icon: "git-fork" },
@@ -52,7 +54,7 @@ export function adminItems(requester?: Requester): SettingsItem[] {
   const platform = requester?.gateway === undefined ? [...linkedItems, quota] : linkedItems;
   if (role === "Single-user") return platform;
   if (role === "Admin") return [users, teams];
-  return [users, teams, agentManagement, ...(requester?.localClis ? [serverClis] : []), ...platform];
+  return [users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...platform];
 }
 
 export function adminGatewayFromSearch(search: string): GatewayName {

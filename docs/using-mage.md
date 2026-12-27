@@ -33,7 +33,9 @@ Use **Agent settings** to select a main model and an optional fallback model in 
 
 Set an optional **Role** when creating or editing an agent. The sidebar, chat header, pickers, and catalog use the role under the agent name, with **Description** as the fallback. The description also seeds the initial instructions when you create the agent.
 
-Enable optional features in root `extensions`:
+Turn scheduled jobs, subagents, the orchestrator and Langfuse tracing on or off under **Settings → This computer → Features** (**This gateway** in a browser). A superadmin finds the page under **Settings → Administration → Features**, also for a linked gateway. A change applies without a restart. The orchestrator and Langfuse open a setup dialog the first time. A feature that is off has no menu item.
+
+You can also enable optional features in root `extensions`:
 
 ```json
 {
@@ -51,7 +53,7 @@ The scheduler is on by default. `"scheduler": { "enabled": false }` turns it off
 
 Agent-specific tool extensions also require an entry in `agent.yaml`. See [Configuration](configuration.md) and [Extensions](extensions.md).
 
-Use **Settings → This computer → Subagents** to edit named delegation profiles and built-in model suggestions. On a multi-user gateway, superadmins find the same controls under **Settings → Administration → Agent management**. Saves apply to the next subagent run. The Device picker offers installed Codex, Claude Code, Pi, OpenCode, Antigravity, and Grok models.
+Use **Settings → This computer → Subagents** (**This gateway** in a browser) to edit named delegation profiles and built-in model suggestions. On a multi-user gateway, superadmins find the same controls under **Settings → Administration → Agent management**. Saves apply to the next subagent run. The Device picker offers installed Codex, Claude Code, Pi, OpenCode, Antigravity, and Grok models.
 
 The same page starts with **Agent Conversations**. **Agent-to-agent hops** sets how many times two agents can go back and forth in one conversation (1 to 10, default 3). A hop is one question and its reply. A change applies to the next call and cuts no run. The section shows only with Natural conversations on. The Agent Conversations panel of a chat shows the limit, and a run detail marks the last hop.
 

@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 it("saves an agent permission on click and describes the saved level", async () => {
-  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  setCapabilitiesForTests({ multiUser: true, extensions: { subagents: true }, user: { id: "mira", role: "superadmin", name: "Mira" } });
   history.replaceState(null, "", "/admin/agent-management");
   const writes: unknown[] = [];
   vi.stubGlobal("fetch", async (_path: string, init?: RequestInit) => {
@@ -97,7 +97,7 @@ it("saves on the linked gateway, resets the controls when navigating and denies 
 
 const cliPath = "/api/admin/cli-runtimes";
 function renderPermissions(setting: { mode: string; source?: string; locked?: boolean }, onPut: (body: { level: string; warningAccepted?: boolean }) => Response | Promise<Response>, agentsLocked = false) {
-  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  setCapabilitiesForTests({ multiUser: true, extensions: { subagents: true }, user: { id: "mira", role: "superadmin", name: "Mira" } });
   history.replaceState(null, "", "/admin/agent-management");
   const writes: unknown[] = [];
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -277,7 +277,7 @@ it("wraps arrow-key selection, moves focus and saves", async () => {
 });
 
 it("says so and offers Retry when the CLI setting cannot be loaded", async () => {
-  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  setCapabilitiesForTests({ multiUser: true, extensions: { subagents: true }, user: { id: "mira", role: "superadmin", name: "Mira" } });
   history.replaceState(null, "", "/admin/agent-management");
   let failing = true;
   vi.stubGlobal("fetch", async (input: string) => {
@@ -299,7 +299,7 @@ it("says so and offers Retry when the CLI setting cannot be loaded", async () =>
 });
 
 it("shows a Loading status for the Permissions skeleton while the other settings render", async () => {
-  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  setCapabilitiesForTests({ multiUser: true, extensions: { subagents: true }, user: { id: "mira", role: "superadmin", name: "Mira" } });
   history.replaceState(null, "", "/admin/agent-management");
   vi.stubGlobal("fetch", (input: string) => {
     const path = new URL(input, location.origin).pathname;
@@ -317,7 +317,7 @@ it("shows a Loading status for the Permissions skeleton while the other settings
 });
 
 it("shows the page error with Retry while the CLI row and Subagents render, and reloads on Retry", async () => {
-  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  setCapabilitiesForTests({ multiUser: true, extensions: { subagents: true }, user: { id: "mira", role: "superadmin", name: "Mira" } });
   history.replaceState(null, "", "/admin/agent-management");
   let agentReads = 0;
   vi.stubGlobal("fetch", async (input: string) => {
@@ -344,7 +344,7 @@ it("shows the page error with Retry while the CLI row and Subagents render, and 
 });
 
 it("places the embedded Subagents editor under its section with the server's place name", async () => {
-  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  setCapabilitiesForTests({ multiUser: true, extensions: { subagents: true }, user: { id: "mira", role: "superadmin", name: "Mira" } });
   history.replaceState(null, "", "/admin/agent-management");
   vi.stubGlobal("fetch", async (input: string) => {
     const path = new URL(input, location.origin).pathname;
@@ -365,7 +365,7 @@ it("places the embedded Subagents editor under its section with the server's pla
 });
 
 it("updates the Subagents Device choices when local CLI access changes on the page", async () => {
-  setCapabilitiesForTests({ multiUser: true, user: { id: "mira", name: "Mira", role: "superadmin" } });
+  setCapabilitiesForTests({ multiUser: true, extensions: { subagents: true }, user: { id: "mira", name: "Mira", role: "superadmin" } });
   history.replaceState(null, "", "/admin/agent-management");
   let mode = "superadmin";
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {

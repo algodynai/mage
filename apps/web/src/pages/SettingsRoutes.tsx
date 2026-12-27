@@ -2,7 +2,8 @@ import { Navigate, useLocation, useParams } from "@solidjs/router";
 import { Show, type Accessor, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { SettingsSidebar } from "../components/SettingsSidebar";
-import { capabilities } from "../lib/capabilities";
+import { isSuperadmin } from "../lib/roles";
+import { capabilities, capabilitiesFailed, capabilitiesReady, isExtensionEnabled } from "../lib/capabilities";
 import { stripBase } from "../lib/path";
 import { useRequester } from "../lib/requester";
 import { useSectionGateways } from "../lib/section-gateway";
@@ -27,8 +28,15 @@ export function ConfigurationRoute(props: { page: string; component: Component }
   const administration = () => capabilities.multiUser || adminGatewayFromSearch(location.search) !== undefined;
   const adminPage = () => props.page === "subagents" ? "agent-management" : props.page === "local-clis" ? "server-clis" : props.page;
   const target = () => `/settings/admin/${adminPage()}${params.tab ? `/${params.tab}` : ""}${location.search}`;
-  return <Show when={!administration()} fallback={<Navigate href={target()} />}>
-    <Dynamic component={props.component} />
+  // Only a good read of the capabilities says that the feature is off.
+  const off = () => props.page === "subagents" && capabilitiesReady() && !capabilitiesFailed() && !isExtensionEnabled("subagents");
+  // A superadmin of this gateway has the Features page in Administration.
+  const offTarget = () => !capabilities.multiUser ? "/settings/features" : isSuperadmin(capabilities.user?.role) ? "/settings/admin/features" : undefined;
+  const turnedOff = () => off() && adminGatewayFromSearch(location.search) === undefined ? offTarget() : undefined;
+  return <Show when={!turnedOff()} fallback={<Navigate href={turnedOff()!} />}>
+    <Show when={!administration()} fallback={<Navigate href={target()} />}>
+      <Dynamic component={props.component} />
+    </Show>
   </Show>;
 }
 

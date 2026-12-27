@@ -14,6 +14,7 @@ const sectionRoutes: Array<[RegExp, string]> = [
   [/^\/settings\/admin\/teams$/, "Teams"],
   [/^\/settings\/admin\/users$/, "Users"],
   [/^\/settings\/general$/, "Account settings"],
+  [/^\/settings\/(?:admin\/)?features$/, "Features"],
   [/^\/login$/, "Sign in"],
 ];
 

@@ -1,0 +1,103 @@
+import { A } from "@solidjs/router";
+import { Show, createSignal, type Accessor } from "solid-js";
+import { dropCachedKey } from "../../api/cache";
+import { isUnreachable, saveFeature, type FeatureId, type Features, type FeatureWrite } from "../../api/features";
+import type { GatewayName } from "../../api/gateway";
+import { createCachedRead } from "../../lib/cached-read";
+import { reloadCapabilities } from "../../lib/capabilities";
+import { isDesktopWindow } from "../../lib/desktop-window";
+import { featuresQuery, subagentsQuery } from "../../lib/page-reads";
+import type { Requester } from "../../lib/requester";
+import { adminHref } from "../../lib/settings-nav";
+import { Notice } from "../ui/Notice";
+import { Skeleton } from "../ui/Skeleton";
+import { FeatureRow } from "./FeatureRow";
+import { LangfuseDialog, OrchestratorDialog } from "./SetupDialogs";
+import "./Features.css";
+
+const count = (amount: number, noun: string) => `${amount} ${noun}${amount === 1 ? "" : "s"}`;
+
+/**
+ * The features of one gateway. `place` names that gateway in the texts. With `requester`, the page is in
+ * Administration; without it, it is the page of this single-user gateway.
+ */
+export function FeatureList(props: { place: string; gateway?: GatewayName; requester?: Accessor<Requester> }) {
+  const features = createCachedRead(() => featuresQuery(props.gateway));
+  const [setup, setSetup] = createSignal<"orchestrator" | "langfuse">();
+  const administration = () => props.requester !== undefined;
+
+  async function write<K extends FeatureId>(id: K, body: FeatureWrite) {
+    try {
+      const saved = await saveFeature(id, body, props.gateway);
+      features.mutate((current) => current && { ...current, [id]: saved });
+    } catch (error) {
+      // A write that passed the time limit can still have applied.
+      void features.refetch();
+      throw error;
+    }
+    // The cached answer says that subagents are off until the next read.
+    if (id === "subagents") dropCachedKey(subagentsQuery(props.gateway).key);
+    // The menu items come from the capabilities of the gateway.
+    if (props.gateway === undefined) void reloadCapabilities().catch(() => undefined);
+    else props.requester?.().retry();
+  }
+  const turn = (id: FeatureId) => (enabled: boolean) => write(id, { enabled });
+
+  const jobsLine = ({ state, jobs, agents }: Features["scheduler"]) => {
+    if (!jobs) return "No jobs yet";
+    if (state === "off") return `${count(jobs, "job")} paused`;
+    if (administration()) return `${count(jobs, "job")} from ${count(agents, "agent")}`;
+    return isDesktopWindow() ? `${count(jobs, "job")} · Run only while this computer is awake` : count(jobs, "job");
+  };
+  const jobsWarning = ({ jobs, agents }: Features["scheduler"]) => {
+    if (!jobs) return "Agent heartbeats stop. Nothing is deleted, and they resume when you turn this back on.";
+    const stopped = `${count(jobs, "job")}${administration() ? ` from ${count(agents, "agent")}` : ""} ${jobs === 1 ? "stops" : "stop"} running on ${props.place}${administration() ? ", for everyone" : ""}.`;
+    return `${stopped} Agent heartbeats stop too. Nothing is deleted, and jobs resume when you turn this back on.`;
+  };
+  const failure = () => {
+    const error = features.error();
+    // A released gateway has all four features or no Features API.
+    if (props.gateway !== undefined && (error as { status?: number }).status === 404) return undefined;
+    return props.gateway !== undefined && isUnreachable(error)
+      ? `Couldn’t reach ${props.gateway}. Its features are unchanged.` : "Couldn’t load the features.";
+  };
+
+  return <div class="features">
+    <Show when={features.loading() && !features.data() && !features.error()}><Skeleton rows={4} label="Loading features" /></Show>
+    <Show when={features.error()}>
+      <Show when={failure()} fallback={<Notice tone="neutral" role="status">Update this gateway to change its features.</Notice>}>
+        <Notice onAction={() => void features.refetch()} busy={features.loading()}>{failure()}</Notice>
+      </Show>
+    </Show>
+    <Show when={features.data()}>{(data) => <>
+      <FeatureRow name="Scheduled jobs" description="Agents run work at set times, like a morning brief." place={props.place}
+        checked={data().scheduler.state === "on"} detail={jobsLine(data().scheduler)}
+        confirmOff={{ title: "Turn off scheduled jobs?", description: jobsWarning(data().scheduler) }} save={turn("scheduler")} />
+      <FeatureRow name="Subagents" description="Agents hand work to other models and get the result back." place={props.place}
+        checked={data().subagents.state === "on"} save={turn("subagents")}
+        detail={data().subagents.state === "on"
+          ? <A href={administration() ? adminHref("agent-management", props.gateway) : "/settings/subagents"}>Choose the models</A>
+          : undefined} />
+      <FeatureRow name="Orchestrator" description="Agents pick up issues from Linear or Plane and work on them." place={props.place}
+        checked={data().orchestrator.state === "on"} save={turn("orchestrator")}
+        detail={data().orchestrator.projects ? count(data().orchestrator.projects, "project") : "Needs a project folder"}
+        onSetup={data().orchestrator.state === "needs_setup" ? () => setSetup("orchestrator") : undefined}
+        onEdit={data().orchestrator.state === "needs_setup" ? undefined : () => setSetup("orchestrator")} />
+      <FeatureRow name="Langfuse tracing" description="Sends every agent run to Langfuse, so you can trace what happened." place={props.place}
+        checked={data().langfuse.state === "on"} save={turn("langfuse")}
+        detail={data().langfuse.state === "needs_setup" ? "Needs Langfuse API keys" : data().langfuse.host}
+        onSetup={data().langfuse.state === "needs_setup" ? () => setSetup("langfuse") : undefined}
+        onEdit={data().langfuse.state === "needs_setup" ? undefined : () => setSetup("langfuse")} />
+      <p class="features-note">Webhooks, heartbeats and chat channels like Slack are set on each agent.</p>
+      <Show when={setup() === "orchestrator"}>
+        <OrchestratorDialog feature={data().orchestrator} place={props.place}
+          folderPlace={administration() ? props.gateway ?? "the gateway’s server" : undefined}
+          save={(body) => write("orchestrator", body)} onClose={() => setSetup(undefined)} />
+      </Show>
+      <Show when={setup() === "langfuse"}>
+        <LangfuseDialog feature={data().langfuse} place={props.place}
+          save={(body) => write("langfuse", body)} onClose={() => setSetup(undefined)} />
+      </Show>
+    </>}</Show>
+  </div>;
+}

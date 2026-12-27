@@ -1,4 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
+import { useViewerImage } from "../../lib/requester";
 import { A, useNavigate } from "@solidjs/router";
 import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
@@ -93,6 +94,7 @@ function ConversationEntry(props: ConversationListProps & { conversation: Listed
   const status = () => conversationStatus(conversation());
   const agents = createMemo(() => conversationAgents(conversation()));
   const note = createMemo(() => conversationNote(conversation()));
+  const viewerImage = useViewerImage();
   const rows = createMemo(() => new Map(conversationTree(conversation()).map((row) => [row.run.id, row])));
   const href = (run?: string) => conversationHref(conversation().id, run, conversation().link);
   const time = () => {
@@ -101,7 +103,7 @@ function ConversationEntry(props: ConversationListProps & { conversation: Listed
     return props.dated || daysAgo(end) <= 0 ? agentRunClock(end) : agentRunDay(end);
   };
   // A room conversation names the member who started it, who is not always the viewer.
-  const person = () => conversation().origin.room ? conversation().origin.user : { name: props.userName ?? "You", image: undefined };
+  const person = () => conversation().origin.room ? conversation().origin.user : { name: props.userName ?? "You", image: viewerImage(props.userName) };
   const who = () => {
     const origin = conversation().origin;
     if (origin.room) return roomOriginText(origin);

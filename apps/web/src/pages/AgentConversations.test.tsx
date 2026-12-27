@@ -6,7 +6,8 @@ import { render } from "solid-js/web";
 import type { AgentConversation, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun } from "@mage/shared/types";
 import { AgentConversations } from "./AgentConversations";
 
-vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+let signedIn: { name: string; image: string } | undefined;
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: signedIn ? { user: { id: "u1", ...signedIn } } : null }) }));
 
 const minute = 60_000;
 /** A fixed local noon, so that the day groups do not depend on the time of the test run. */
@@ -73,6 +74,7 @@ function mount(url = "/agent-conversations") {
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
   requests = [];
+  signedIn = undefined;
   links = [];
   remoteResponse = () => ({ running: [], items: [] });
   stopped = [];
@@ -240,6 +242,12 @@ describe("URL and views", () => {
     expect(location.search).toBe("");
     expect(search().value).toBe("");
     expect(document.activeElement).toBe(search());
+  });
+
+  it("shows the photo of the signed-in user on their conversations", async () => {
+    signedIn = { name: "Thinh Dinh", image: "data:image/png;base64,dGQ=" };
+    mount();
+    await waitFor(() => expect(container.querySelector(`.agent-conversations-page-who img[src="${signedIn!.image}"]`)).toBeTruthy());
   });
 
   it("shows the avatar of the agent from a copied address in the agent button", async () => {

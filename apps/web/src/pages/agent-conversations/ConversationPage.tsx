@@ -1,4 +1,5 @@
 import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
+import { useViewerImage } from "../../lib/requester";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, on } from "solid-js";
 import type { AgentConversationDetail, AgentConversationRow, AgentRunDetail } from "@mage/shared/types";
 import { fetchAgentConversationFirst, fetchAgentConversationRun, fetchAgentRun, stopAgentConversation, stopAgentConversationRun } from "../../api/agent-runs";
@@ -266,6 +267,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   /** A room conversation: `user` is the member who started it, who is not always the viewer. */
   const room = () => data().origin.room;
   const userName = () => data().user?.name;
+  const viewerImage = useViewerImage();
   const roomLink = () => {
     const gateway = props.state.home() ?? data().origin.gateway;
     return roomHref({ id: rawAgentId(room()!.id, gateway), gateway });
@@ -382,7 +384,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
               <RoomPersonAvatar name={userName()!} image={data().origin.user?.image} size={18} />
               <A href={roomLink()}>{roomOriginText(data().origin)}</A>
             </>}>
-              <RoomPersonAvatar name={userName() ?? "You"} size={18} />
+              <RoomPersonAvatar name={userName() ?? "You"} image={viewerImage(userName())} size={18} />
               <span>{userName() ?? "You"}{surface() ? ` via ${surface()}` : ""}</span>
               <Show when={!data().origin.gateway}><span aria-hidden="true">·</span><span>{place()}</span></Show>
             </Show>}>{(value) => <>
@@ -428,7 +430,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
             onSelect={select} failed={props.state.failed()} onRetry={() => void props.state.refresh()} />
         }>
         <div class="conversation-request">
-          <Show when={source()} fallback={<RoomPersonAvatar name={userName() ?? "You"} image={data().origin.user?.image} size={32} />}>
+          <Show when={source()} fallback={<RoomPersonAvatar name={userName() ?? "You"} image={data().origin.user?.image ?? viewerImage(userName())} size={32} />}>
             {(value) => <SourceAvatar source={value()} />}
           </Show>
           <span class="conversation-who">

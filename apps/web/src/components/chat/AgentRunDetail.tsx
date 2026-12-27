@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { useViewerImage } from "../../lib/requester";
 import { A } from "@solidjs/router";
 import type { AgentRun, AgentRunDetail as Detail } from "@mage/shared/types";
 import { AgentAvatarFill } from "../AgentAvatarFill";
@@ -148,6 +149,7 @@ export function AgentRunDetail(props: {
       : `${start}, and the report arrives when it’s back. After 1 hour, ${detail.callerName} goes on without it.`;
   };
   const userName = () => roomOrigin()?.user.name ?? props.detail?.user?.name;
+  const viewerImage = useViewerImage();
   /**
    * The request of a room run is the message of the agent, which names the agent that it mentioned.
    * That name shows as a plain pill. A mention at the start is not in the text at all.
@@ -210,7 +212,7 @@ export function AgentRunDetail(props: {
           <Show when={detail().path}>{(path) =>
             <ol class="agent-run-path" aria-label="Path">
               <li><Show when={detail().origin.source} fallback={<>
-                <RoomPersonAvatar name={userName() ?? "You"} image={roomOrigin()?.user.image} size={16} class="agent-run-path-avatar" />{firstName() ?? "You"}
+                <RoomPersonAvatar name={userName() ?? "You"} image={roomOrigin()?.user.image ?? viewerImage(userName())} size={16} class="agent-run-path-avatar" />{firstName() ?? "You"}
               </>}>{(source) => <>
                 <SourceAvatar source={source()} />
                 <SourceLink agentId={detail().origin.agentId} source={source()} text={sourceKindLabel(source())} />

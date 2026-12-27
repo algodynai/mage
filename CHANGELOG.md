@@ -58,6 +58,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- In dark mode, dark logos on the Settings pages are visible again: they use a light tile. A logo that does not load shows the line icon of its row.
 - Text in Markdown, Word and PDF previews can be selected, copied with the keyboard and used from the right-click menu. PDFs opened from a chat behave the same.
 - Cancelling one queued room mention no longer cancels the other mentions that were queued with it.
 - A job run opened through a linked gateway shows its conversation, and the Jobs panel shows its outcome line. A user without access now sees who can read the conversation, not "No conversation was saved".

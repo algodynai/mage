@@ -5,11 +5,9 @@ import { Suspense, type JSX } from "solid-js";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
 import { createFakeGateways, relayPrefix } from "./remote-gateway.fixture";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./lib/capabilities";
-import { renderExtensionRoutes } from "./lib/web-route-registry";
-import { ExtensionDetails } from "./pages/ExtensionDetails";
+import { createSettingsViewHost } from "./remote-configuration.settings-view.testing";
 import { ScheduleRuns } from "./pages/ScheduleRuns";
 import { JobRunPage } from "./pages/RunPage";
-import { selectScope } from "./components/CredentialScopeTabs.testing";
 import type { ExtensionCatalogEntry } from "./api/extensions";
 
 vi.mock("./auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
@@ -49,15 +47,27 @@ function mount(path: string) {
   history.set({ value: path, replace: true });
   dispose = render(() => (
     <MemoryRouter history={history} root={(props) => <Suspense>{props.children}</Suspense>}>
-      <Route path="/agents/:agentId/extensions/:extensionId" component={() => <ExtensionDetails />} />
       <Route path="/agents/:agentId/schedules/:jobId/runs" component={ScheduleRuns} />
       <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />
-      <Route path="/review-away" component={() => <h1>Other page</h1>} />
-      {renderExtensionRoutes()}
     </MemoryRouter>
   ), container);
 }
 const go = (path: string) => history.set({ value: path });
+let settings: ReturnType<typeof createSettingsViewHost>;
+/** Opens the settings view in the panel. */
+function open(agentId: string, id = "exa", kind: "extension" | "webhooks" = "extension") {
+  settings = createSettingsViewHost();
+  settings.show({ kind, agentId, id });
+  dispose = render(() => (
+    <MemoryRouter root={(props) => <Suspense>{props.children}</Suspense>}>
+      <Route path="*" component={settings.SettingsViewHost} />
+    </MemoryRouter>
+  ), container);
+}
+/** Moves the open settings view to another agent or item. */
+const show = (agentId: string, id = "exa", kind: "extension" | "webhooks" = "extension") => settings.show({ kind, agentId, id });
+const toggle = () => container.querySelector<HTMLButtonElement>('[role="switch"]') ?? undefined;
+const radio = (name: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((item) => item.textContent?.trim() === name);
 const remoteTeamWebhookPermission = (canConfigureTeam: boolean) =>
   gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, { json: { extensions: [entry({ id: "webhooks", canConfigureTeam })] } });
 
@@ -86,15 +96,14 @@ afterEach(() => {
   resetCapabilitiesForTests();
 });
 
-describe("extension page of a remote agent", () => {
-  it("reads and changes the extension through the relay only, and returns to the qualified agent", async () => {
+describe("extension settings of a remote agent", () => {
+  it("reads and changes the extension through the relay only", async () => {
     gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, { json: { extensions: [entry({ displayName: "Remote Exa" })] } });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/extensions/exa`, { json: { extensions: [entry({ displayName: "Remote Exa", enabled: true })] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(text()).toContain("Remote Exa"));
-    expect(link("Back to chat")?.getAttribute("href")).toBe("/chat/assistant%40east?panel=extensions");
-    button("Enable")!.click();
-    await vi.waitFor(() => expect(button("Disable")).toBeDefined());
+    toggle()!.click();
+    await vi.waitFor(() => expect(toggle()?.getAttribute("aria-checked")).toBe("true"));
     expect(gateways.log()).toContain(`PATCH ${east}/api/agents/assistant%40east/extensions/exa`);
     expect(gateways.localConfigurationRequests()).toEqual([]);
     expect(gateways.unexpected).toEqual([]);
@@ -104,73 +113,47 @@ describe("extension page of a remote agent", () => {
     gateways.on("GET", "/api/agents/assistant/extensions", { json: { extensions: [entry({ displayName: "Local Exa" })] } });
     gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, { json: { extensions: [entry({ displayName: "East Exa" })] } });
     gateways.on("GET", `${west}/api/agents/assistant%40west/extensions`, { json: { extensions: [entry({ displayName: "West Exa" })] } });
-    mount("/agents/assistant/extensions/exa");
+    open("assistant");
     await vi.waitFor(() => expect(text()).toContain("Local Exa"));
-    go("/agents/assistant%40east/extensions/exa");
+    show("assistant@east");
     await vi.waitFor(() => expect(text()).toContain("East Exa"));
     expect(text()).not.toContain("Local Exa");
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
     expect(text()).not.toContain("East Exa");
     expect(gateways.unexpected).toEqual([]);
   });
 
-  it("makes no configuration call and shows a retry when the agent cannot be resolved", async () => {
-    let listing = 500;
-    gateways.on("GET", "/api/agents", () => ({ status: listing, json: [{ id: "assistant@east", name: "East Assistant", gateway: "east" }] }));
-    gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, { json: { extensions: [entry({ displayName: "East Exa" })] } });
-    mount("/agents/assistant%40east/extensions/exa");
-    await vi.waitFor(() => expect(text()).toContain("This agent is unavailable"));
-    expect(gateways.log().filter((line) => line.includes("/extensions"))).toEqual([]);
-    listing = 200;
-    button("Retry")!.click();
-    await vi.waitFor(() => expect(text()).toContain("East Exa"));
-  });
-
-  it("does not treat an agent that is not in the list as local", async () => {
-    mount("/agents/ghost%40east/extensions/exa");
-    await vi.waitFor(() => expect(text()).toContain("This agent is unavailable"));
-    expect(gateways.requests.map((request) => request.url)).toEqual(["/api/agents"]);
-  });
-
-  it("links a bespoke config page to the qualified agent, not to the raw remote agent", async () => {
-    // The remote loads the module, so its bespoke page opens from the link.
-    gateways.on("GET", `${east}/api/capabilities`, { json: { ...remoteCapabilities, extensions: { ...remoteCapabilities.extensions, notes: true } } });
-    gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, { json: { extensions: [entry({ id: "notes", displayName: "Notes", tier: "bespoke-route", configRoutePath: "/agents/assistant/extensions/notes/settings" })] } });
-    mount("/agents/assistant%40east/extensions/notes");
-    await vi.waitFor(() => expect(text()).toContain("Notes"));
-    expect(link("Configure")?.getAttribute("href")).toBe("/agents/assistant%40east/extensions/notes/settings");
-  });
 });
 
 describe("refusals and late answers of a remote gateway", () => {
   it("shows a refused remote change and makes no local change", async () => {
     gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, { json: { extensions: [entry({ displayName: "East Exa" })] } });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/extensions/exa`, { status: 403, json: { error: "forbidden" } });
-    mount("/agents/assistant%40east/extensions/exa");
-    await vi.waitFor(() => expect(button("Enable")).toBeDefined());
-    button("Enable")!.click();
+    open("assistant@east");
+    await vi.waitFor(() => expect(toggle()).toBeDefined());
+    toggle()!.click();
     await vi.waitFor(() => expect(text()).toContain("Failed to update extension"));
-    expect(button("Enable")).toBeDefined();
+    expect(toggle()?.getAttribute("aria-checked")).toBe("false");
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 
   it("shows an offline gateway as a load error, not as an empty extension list", async () => {
     gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, { status: 502, json: { error: "gateway_offline" } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(text()).toContain("Failed to load extension."));
     expect(text()).not.toContain("Extension not found.");
   });
 
-  it("drops a late extension answer of the old gateway after the page moved to another agent", async () => {
+  it("drops a late extension answer of the old gateway after the view moved to another agent", async () => {
     let finishEast: (() => void) | undefined;
     gateways.on("GET", `${east}/api/agents/assistant%40east/extensions`, () => new Promise((resolve) => {
       finishEast = () => resolve({ json: { extensions: [entry({ displayName: "East Exa" })] } });
     }));
     gateways.on("GET", `${west}/api/agents/assistant%40west/extensions`, { json: { extensions: [entry({ displayName: "West Exa" })] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(finishEast).toBeDefined());
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
     finishEast!();
     await tick();
@@ -179,7 +162,7 @@ describe("refusals and late answers of a remote gateway", () => {
     expect(text()).not.toContain("East Exa");
   });
 
-  it("drops a late webhook change of the old agent after the page moved to a local agent", async () => {
+  it("drops a late webhook change of the old agent after the view moved to a local agent", async () => {
     remoteTeamWebhookPermission(true);
     setCapabilitiesForTests({ extensions: { webhooks: true }, multiUser: false });
     const hook = { name: "triage", credentialMode: "team", enabled: true, url: "https://east.example.test/hook" };
@@ -187,11 +170,11 @@ describe("refusals and late answers of a remote gateway", () => {
     gateways.on("GET", `${east}/api/agents/assistant%40east/webhooks`, { json: [hook] });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/webhooks/triage`, () => new Promise((resolve) => { finish = () => resolve({ json: { ...hook, enabled: false } }); }));
     gateways.on("GET", "/api/agents/assistant/webhooks", { json: [{ ...hook, url: "https://local.example.test/hook" }] });
-    mount("/agents/assistant%40east/extensions/webhooks");
+    open("assistant@east", "webhooks", "webhooks");
     await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(false));
     container.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    go("/agents/assistant/extensions/webhooks");
+    show("assistant", "webhooks", "webhooks");
     await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("https://local.example.test/hook"));
     finish!();
     await tick();
@@ -201,33 +184,31 @@ describe("refusals and late answers of a remote gateway", () => {
   });
 });
 
-describe("webhook page route", () => {
+describe("webhooks of a remote agent", () => {
   const hooks = [{ name: "triage", credentialMode: "team", enabled: true, url: "https://east.example.test/hooks/assistant/triage/secret" }];
 
-  it("opens for a remote agent when only the remote gateway loads webhooks", async () => {
+  it("reads and changes webhooks of a remote agent through the relay only", async () => {
     remoteTeamWebhookPermission(true);
     gateways.on("GET", `${east}/api/agents/assistant%40east/webhooks`, { json: hooks });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/webhooks/triage`, { json: { ...hooks[0], enabled: false } });
-    mount("/agents/assistant%40east/extensions/webhooks");
-    await vi.waitFor(() => expect(text()).toContain("Webhooks"));
+    open("assistant@east", "webhooks", "webhooks");
     await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe(hooks[0].url));
-    expect(link("Back to chat")?.getAttribute("href")).toBe("/chat/assistant%40east?panel=webhooks");
     container.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`PATCH ${east}/api/agents/assistant%40east/webhooks/triage`));
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 
-  it("keeps Team webhook actions out of the page when the remote gateway denies management", async () => {
+  it("keeps Team webhook actions out when the remote gateway denies management", async () => {
     remoteTeamWebhookPermission(false);
     gateways.on("GET", `${east}/api/agents/assistant%40east/webhooks`, { json: [{ name: "triage", enabled: true, credentialMode: "team" }] });
-    mount("/agents/assistant%40east/extensions/webhooks");
+    open("assistant@east", "webhooks", "webhooks");
     await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(true));
     expect(container.querySelector("input[readonly]")).toBeNull();
     expect(container.querySelector(".wh-more")).toBeNull();
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 
-  it("creates, edits, regenerates and deletes a remote agent's webhook from the page through the relay only", async () => {
+  it("creates, edits, regenerates and deletes a remote agent's webhook through the relay only", async () => {
     remoteTeamWebhookPermission(true);
     const base = `${east}/api/agents/assistant%40east/webhooks`;
     const item = { ...hooks[0], prompt: "Sort $WEBHOOK_PAYLOAD", langfuseTracing: false, maxPayloadSize: 1048576, verification: null, hasSigningSecret: false };
@@ -237,7 +218,7 @@ describe("webhook page route", () => {
     gateways.on("PATCH", `${base}/triage`, { json: { ...item, prompt: "Label $WEBHOOK_PAYLOAD" } });
     gateways.on("POST", `${base}/triage/rotate`, { json: { ...item, url: "https://east.example.test/hooks/assistant/triage/second" } });
     gateways.on("DELETE", `${base}/triage`, { json: { ok: true } });
-    mount("/agents/assistant%40east/extensions/webhooks");
+    open("assistant@east", "webhooks", "webhooks");
     await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe(hooks[0].url));
     const page = () => document.body;
     const pick = (selector: string, label: string) => Array.from(page().querySelectorAll<HTMLElement>(selector)).find((el) => el.textContent?.trim() === label);
@@ -289,30 +270,14 @@ describe("webhook page route", () => {
     expect(gateways.unexpected).toEqual([]);
   });
 
-  it("does not use the local extension list for a remote agent", async () => {
-    setCapabilitiesForTests({ extensions: { webhooks: true }, multiUser: false });
-    gateways.on("GET", `${west}/api/agents/assistant%40west/extensions`, { json: { extensions: [entry({ id: "webhooks", displayName: "Webhooks on west", tier: "toggle-only" })] } });
-    mount("/agents/assistant%40west/extensions/webhooks");
-    // The west gateway does not load webhooks. The generic page opens, and no webhook call goes out.
-    await vi.waitFor(() => expect(text()).toContain("Webhooks on west"));
-    expect(gateways.log().filter((line) => line.includes("/webhooks"))).toEqual([]);
-  });
-
-  it("opens the generic page for a local agent while the local gateway does not load webhooks", async () => {
-    gateways.on("GET", "/api/agents/assistant/extensions", { json: { extensions: [entry({ id: "webhooks", displayName: "Local hooks", tier: "toggle-only" })] } });
-    mount("/agents/assistant/extensions/webhooks");
-    await vi.waitFor(() => expect(text()).toContain("Local hooks"));
-    expect(gateways.log().filter((line) => line.includes("/webhooks"))).toEqual([]);
-  });
-
   it("keeps webhooks of equal agent IDs on two gateways apart", async () => {
     remoteTeamWebhookPermission(true);
     setCapabilitiesForTests({ extensions: { webhooks: true }, multiUser: false });
     gateways.on("GET", `${east}/api/agents/assistant%40east/webhooks`, { json: [{ ...hooks[0], url: "https://east.example.test/hook" }] });
     gateways.on("GET", "/api/agents/assistant/webhooks", { json: [{ ...hooks[0], url: "https://local.example.test/hook" }] });
-    mount("/agents/assistant/extensions/webhooks");
+    open("assistant", "webhooks", "webhooks");
     await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("https://local.example.test/hook"));
-    go("/agents/assistant%40east/extensions/webhooks");
+    show("assistant@east", "webhooks", "webhooks");
     await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("https://east.example.test/hook"));
   });
 });
@@ -448,15 +413,15 @@ describe("credential actions of a remote agent", () => {
     gateways.on("DELETE", `${east}/api/agents/${q}/connections/extension/exa`, { json: { ok: true } });
     gateways.on("DELETE", `${east}/api/agents/${q}/extensions/exa/credentials`, { json: { extensions: [secret({ configValues: {} })] } });
     gateways.on("PATCH", `${east}/api/agents/${q}/extensions/exa`, { json: { extensions: [secret()] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(text()).toContain("Exa"));
     await tick();
-    selectScope(container, "personal");
+    radio("Just me")!.click();
     await vi.waitFor(() => expect(button("Remove my credentials")).toBeDefined());
     const key = container.querySelector<HTMLInputElement>('input[type="password"]')!;
     key.value = "new-secret";
     key.dispatchEvent(new Event("input", { bubbles: true }));
-    button("Save configuration")!.click();
+    button("Save")!.click();
     await vi.waitFor(() => expect(gateways.requests.find((request) => request.method === "PATCH")?.body).toMatchObject({ credentialScope: "personal", secrets: { apiKey: "new-secret" } }));
     expect(gateways.log()).toContain(`PATCH ${east}/api/agents/${q}/extensions/exa`);
     await vi.waitFor(() => expect(button("Remove my credentials")?.disabled).toBe(false));
@@ -465,7 +430,7 @@ describe("credential actions of a remote agent", () => {
     button("Remove")!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`DELETE ${east}/api/agents/${q}/connections/extension/exa`));
     await vi.waitFor(() => expect(gateways.log().filter((line) => line === `GET ${east}/api/agents/${q}/extensions`).length).toBeGreaterThan(1));
-    selectScope(container, "team");
+    radio("Whole team")!.click();
     await vi.waitFor(() => expect(button("Remove team credentials")).toBeDefined());
     await vi.waitFor(() => expect(button("Remove team credentials")?.disabled).toBe(false));
     button("Remove team credentials")!.click();
@@ -477,13 +442,17 @@ describe("credential actions of a remote agent", () => {
   });
 });
 
-describe("identity of the extension page", () => {
+describe("identity of the extension settings", () => {
   const form = (name: string, value: string) => entry({
     displayName: name, tier: "auto-form", enabled: true,
     configJsonSchema: { type: "object", properties: { region: { type: "string", title: "Region" } } },
     configValues: { region: value },
   });
   const region = () => (Array.from(container.getElementsByTagName("label")).find((label) => label.textContent?.includes("Region"))?.control as HTMLInputElement | undefined);
+  const edit = (value: string) => {
+    region()!.value = value;
+    region()!.dispatchEvent(new Event("input", { bubbles: true }));
+  };
   const eastList = `${east}/api/agents/assistant%40east/extensions`;
   const westList = `${west}/api/agents/assistant%40west/extensions`;
 
@@ -491,27 +460,29 @@ describe("identity of the extension page", () => {
     const first = form("First extension", "first-value");
     const second = { ...form("Second extension", "second-value"), id: "other" };
     gateways.on("GET", eastList, { json: { extensions: [first, second] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(region()?.value).toBe("first-value"));
     region()!.value = "first-draft";
     region()!.dispatchEvent(new Event("input", { bubbles: true }));
-    go("/agents/assistant%40east/extensions/other");
+    show("assistant@east", "other");
     await vi.waitFor(() => expect(text()).toContain("Second extension"));
     expect(region()?.value).toBe("second-value");
   });
 
-  it("saves only the extension that is shown after a route change, to its own endpoint", async () => {
+  it("saves only the extension that is shown after a move to another extension, to its own endpoint", async () => {
     const first = form("First extension", "first-value");
     const second = { ...form("Second extension", "second-value"), id: "other" };
     gateways.on("GET", eastList, { json: { extensions: [first, second] } });
     gateways.on("PATCH", `${eastList}/exa`, { json: { extensions: [first, second] } });
     gateways.on("PATCH", `${eastList}/other`, { json: { extensions: [first, second] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(region()?.value).toBe("first-value"));
     region()!.value = "first-draft";
     region()!.dispatchEvent(new Event("input", { bubbles: true }));
-    go("/agents/assistant%40east/extensions/other");
+    show("assistant@east", "other");
     await vi.waitFor(() => expect(text()).toContain("Second extension"));
+    expect(button("Save")?.disabled ?? true).toBe(true);
+    edit("second-draft");
     button("Save")!.click();
     await vi.waitFor(() => expect(gateways.requests.some((request) => request.method === "PATCH")).toBe(true));
     const patch = gateways.requests.find((request) => request.method === "PATCH")!;
@@ -523,16 +494,16 @@ describe("identity of the extension page", () => {
     const first = { ...form("First extension", "first-value"), oauth: { provider: "google", scopes: ["drive"] } };
     const second = { ...form("Second extension", "second-value"), id: "other" };
     gateways.on("GET", eastList, { json: { extensions: [first, second] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(text()).toContain("First extension"));
-    go("/agents/assistant%40east/extensions/other");
+    show("assistant@east", "other");
     await vi.waitFor(() => expect(text()).toContain("Second extension"));
-    // The second extension has no sign-in card, and the page keeps no connect action of the first form.
+    // The second extension has no sign-in card, and the view keeps no connect action of the first form.
     expect(button("Connect")).toBeUndefined();
     expect(region()?.value).toBe("second-value");
   });
 
-  it("starts no catalog read after the page closes during a personal credential removal", async () => {
+  it("starts no catalog read after the settings close during a personal credential removal", async () => {
     const secretEntry = entry({
       configJsonSchema: { type: "object", properties: { apiKey: { type: "string" } }, required: ["apiKey"] },
       requiredSecrets: ["apiKey"], personalSecretFields: ["apiKey"], canConfigureTeam: true, configValues: { apiKey: "********" },
@@ -541,17 +512,17 @@ describe("identity of the extension page", () => {
     let finish: (() => void) | undefined;
     gateways.on("GET", eastList, { json: { extensions: [secretEntry] } });
     gateways.on("DELETE", `${east}/api/agents/assistant%40east/connections/extension/exa`, () => new Promise((resolve) => { finish = () => resolve({ json: { ok: true } }); }));
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(text()).toContain("Exa"));
     await tick();
-    selectScope(container, "personal");
+    radio("Just me")!.click();
     await vi.waitFor(() => expect(button("Remove my credentials")?.disabled).toBe(false));
     button("Remove my credentials")!.click();
     await vi.waitFor(() => expect(button("Remove")).toBeDefined());
     button("Remove")!.click();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    go("/review-away");
-    await vi.waitFor(() => expect(text()).toContain("Other page"));
+    settings.close();
+    await vi.waitFor(() => expect(text()).toContain("Settings closed"));
     const before = gateways.requests.length;
     finish!();
     await tick();
@@ -562,9 +533,9 @@ describe("identity of the extension page", () => {
   it("shows the values of the new gateway, not the form of the old one", async () => {
     gateways.on("GET", eastList, { json: { extensions: [form("East Exa", "east-value")] } });
     gateways.on("GET", westList, { json: { extensions: [form("West Exa", "west-value")] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(region()?.value).toBe("east-value"));
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
     expect(region()?.value).toBe("west-value");
   });
@@ -573,12 +544,14 @@ describe("identity of the extension page", () => {
     gateways.on("GET", eastList, { json: { extensions: [form("East Exa", "east-value")] } });
     gateways.on("GET", westList, { json: { extensions: [form("West Exa", "west-value")] } });
     gateways.on("PATCH", `${west}/api/agents/assistant%40west/extensions/exa`, { json: { extensions: [form("West Exa", "west-value")] } });
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(region()?.value).toBe("east-value"));
     region()!.value = "east-draft";
     region()!.dispatchEvent(new Event("input", { bubbles: true }));
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
+    expect(button("Save")?.disabled ?? true).toBe(true);
+    edit("west-draft");
     button("Save")!.click();
     await vi.waitFor(() => expect(gateways.requests.some((request) => request.method === "PATCH")).toBe(true));
     const patch = gateways.requests.find((request) => request.method === "PATCH")!;
@@ -586,28 +559,16 @@ describe("identity of the extension page", () => {
     expect(JSON.stringify(patch.body)).not.toContain("east-draft");
   });
 
-  it("removes every mutation control when the next agent cannot be resolved, and sends no request", async () => {
-    gateways.on("GET", eastList, { json: { extensions: [entry({ displayName: "East Exa" })] } });
-    mount("/agents/assistant%40east/extensions/exa");
-    await vi.waitFor(() => expect(button("Enable")).toBeDefined());
-    go("/agents/ghost%40west/extensions/exa");
-    await vi.waitFor(() => expect(text()).toContain("This agent is unavailable"));
-    expect(button("Enable")).toBeUndefined();
-    expect(text()).not.toContain("East Exa");
-    expect(gateways.requests.filter((request) => request.method !== "GET")).toEqual([]);
-    expect(gateways.localConfigurationRequests()).toEqual([]);
-  });
-
   it("ignores a completed mutation of the old gateway", async () => {
     let finish: (() => void) | undefined;
     gateways.on("GET", eastList, { json: { extensions: [entry({ displayName: "East Exa" })] } });
     gateways.on("GET", westList, { json: { extensions: [entry({ displayName: "West Exa" })] } });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/extensions/exa`, () => new Promise((resolve) => { finish = () => resolve({ json: { extensions: [entry({ displayName: "East Changed", enabled: true })] } }); }));
-    mount("/agents/assistant%40east/extensions/exa");
-    await vi.waitFor(() => expect(button("Enable")).toBeDefined());
-    button("Enable")!.click();
+    open("assistant@east");
+    await vi.waitFor(() => expect(toggle()).toBeDefined());
+    toggle()!.click();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
     finish!();
     await tick();
@@ -616,42 +577,42 @@ describe("identity of the extension page", () => {
     expect(text()).not.toContain("East Changed");
   });
 
-  it("ignores a late error and keeps the new page usable", async () => {
+  it("ignores a late error and keeps the new view usable", async () => {
     let fail: (() => void) | undefined;
     gateways.on("GET", eastList, { json: { extensions: [entry({ displayName: "East Exa" })] } });
     gateways.on("GET", westList, { json: { extensions: [entry({ displayName: "West Exa" })] } });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/extensions/exa`, () => new Promise((resolve) => { fail = () => resolve({ status: 403, json: { error: "forbidden" } }); }));
-    mount("/agents/assistant%40east/extensions/exa");
-    await vi.waitFor(() => expect(button("Enable")).toBeDefined());
-    button("Enable")!.click();
+    open("assistant@east");
+    await vi.waitFor(() => expect(toggle()).toBeDefined());
+    toggle()!.click();
     await vi.waitFor(() => expect(fail).toBeDefined());
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
     fail!();
     await tick();
     await tick();
     expect(text()).not.toContain("Failed to update extension");
-    expect(button("Enable")?.disabled).toBe(false);
+    expect(toggle()?.disabled).toBe(false);
   });
 
-  it("ignores the answer of an earlier visit when the page returns to the same agent", async () => {
+  it("ignores the answer of an earlier visit when the view returns to the same agent", async () => {
     let finish: (() => void) | undefined;
     gateways.on("GET", eastList, { json: { extensions: [entry({ displayName: "East Exa" })] } });
     gateways.on("GET", westList, { json: { extensions: [entry({ displayName: "West Exa" })] } });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/extensions/exa`, () => new Promise((resolve) => { finish = () => resolve({ json: { extensions: [entry({ displayName: "East Changed", enabled: true })] } }); }));
-    mount("/agents/assistant%40east/extensions/exa");
-    await vi.waitFor(() => expect(button("Enable")).toBeDefined());
-    button("Enable")!.click();
+    open("assistant@east");
+    await vi.waitFor(() => expect(toggle()).toBeDefined());
+    toggle()!.click();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
-    go("/agents/assistant%40east/extensions/exa");
+    show("assistant@east");
     await vi.waitFor(() => expect(text()).toContain("East Exa"));
     finish!();
     await tick();
     await tick();
     expect(text()).not.toContain("East Changed");
-    expect(button("Enable")?.disabled).toBe(false);
+    expect(toggle()?.disabled).toBe(false);
   });
 
   it("ignores a late credential save of the old gateway and keeps the new form usable", async () => {
@@ -659,13 +620,13 @@ describe("identity of the extension page", () => {
     gateways.on("GET", eastList, { json: { extensions: [form("East Exa", "east-value")] } });
     gateways.on("GET", westList, { json: { extensions: [form("West Exa", "west-value")] } });
     gateways.on("PATCH", `${east}/api/agents/assistant%40east/extensions/exa`, () => new Promise((resolve) => { finish = () => resolve({ json: { extensions: [form("East Saved", "east-saved")] } }); }));
-    mount("/agents/assistant%40east/extensions/exa");
+    open("assistant@east");
     await vi.waitFor(() => expect(region()?.value).toBe("east-value"));
     region()!.value = "east-draft";
     region()!.dispatchEvent(new Event("input", { bubbles: true }));
     button("Save")!.click();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    go("/agents/assistant%40west/extensions/exa");
+    show("assistant@west");
     await vi.waitFor(() => expect(text()).toContain("West Exa"));
     finish!();
     await tick();
@@ -673,7 +634,8 @@ describe("identity of the extension page", () => {
     expect(text()).toContain("West Exa");
     expect(text()).not.toContain("East Saved");
     expect(region()?.value).toBe("west-value");
-    expect(text()).not.toContain("Saved ✓");
+    expect(text()).not.toContain("Saved");
+    edit("west-draft");
     expect(button("Save")?.disabled).toBe(false);
   });
 });

@@ -4,6 +4,7 @@ import { fireEvent, getByRole, queryByRole, waitFor } from "@testing-library/dom
 import { A, Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import { ChatView } from "./ChatView";
+import { SETTINGS_REDIRECT_PATHS, SettingsRedirect } from "../pages/SettingsRedirect";
 import { ToolbarOnlyShell } from "./ChatView.test-shell";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 import { saveDurableMode } from "../api/durable-mode";
@@ -67,6 +68,7 @@ function mount(path: string, withLink?: { href: string; label: string }) {
   history.replaceState({}, "", path);
   dispose = render(() => <PageNavigationContext.Provider value={() => false}>
     <Router>
+      <Route path={SETTINGS_REDIRECT_PATHS} component={SettingsRedirect} />
       <Route path="/chat/:agentId/:view?" component={() => <>
         <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>
         {withLink ? <A href={withLink.href}>{withLink.label}</A> : null}
@@ -396,3 +398,65 @@ describe("?mcp= on a chat route", () => {
   });
 });
 
+
+describe("an old settings address", () => {
+  const exa = { id: "exa", displayName: "Exa", description: "Search the web", enabled: true, configured: true, tier: "auto-form",
+    configValues: {}, configJsonSchema: { type: "object", properties: {} } };
+  const webhooks = { ...exa, id: "webhooks", displayName: "Webhooks", tier: "bespoke-route", configRoutePath: "/agents/:agentId/extensions/webhooks" };
+  const server = { name: "my docs / more", type: "http", url: "https://docs.example/mcp", auth: "oauth", state: "connected", teamState: "connected" };
+  const reads = (path: string) => {
+    if (/\/agents\/sage\/extensions$/.test(path)) return Response.json({ extensions: [exa, webhooks] });
+    if (path.startsWith("/api/mcp/servers?")) return Response.json({ servers: [server], canConfigureTeam: true });
+    if (path === "/api/agents") return Response.json([{ id: "sage", name: "Sage" }]);
+    return undefined;
+  };
+  const open = (path: string, extensions: Record<string, boolean>) => {
+    const capabilities = { multiUser: false, extensions };
+    setCapabilitiesForTests(capabilities);
+    options = { capabilities, webhooks: extensions.webhooks === true, extraFetch: reads };
+    mount(path);
+  };
+
+  it.each([
+    ["/agents/sage/extensions/exa", "Exa", "?panel=extensions&ext=exa"],
+    ["/agents/sage/extensions/exa/config", "Exa", "?panel=extensions&ext=exa"],
+    ["/agents/sage/mcp-servers/my%20docs%20%2F%20more", "My docs / more", "?panel=extensions&mcp=my+docs+%2F+more"],
+  ])("opens %s in the panel, in place of the old history entry", async (from, name, search) => {
+    const entries = history.length;
+    open(from, { mcp: true });
+    await waitFor(() => expect(queryByRole(container, "heading", { name })).toBeTruthy());
+    expect(location.pathname).toBe("/chat/sage");
+    expect(location.search).toBe(search);
+    expect(history.length).toBe(entries);
+  });
+
+  it("opens the Webhooks panel", async () => {
+    open("/agents/sage/extensions/webhooks", { webhooks: true });
+    await waitPanel("Webhooks");
+    expect(location.pathname).toBe("/chat/sage");
+  });
+
+  it("shows Retry when the gateway of a linked agent cannot be read, then opens the Webhooks panel", async () => {
+    let online = false;
+    setCapabilitiesForTests({ multiUser: false });
+    options = { agentId: "pom@ams", extraFetch: (path) => {
+      if (path === "/api/agents") return Response.json([{ id: "pom@ams", name: "Sage", gateway: "ams" }]);
+      if (path.endsWith("/api/capabilities")) {
+        return online ? Response.json({ multiUser: false, extensions: { webhooks: true } }) : Response.json({ error: "offline" }, { status: 502 });
+      }
+      if (/\/agents\/pom%40ams\/extensions$/.test(path)) return Response.json({ extensions: [webhooks] });
+      return undefined;
+    } };
+    mount("/agents/pom%40ams/extensions/webhooks");
+    await waitFor(() => expect(container.textContent).toContain("Unable to read what the gateway of this agent offers"));
+    online = true;
+    getByRole(container, "button", { name: "Retry" }).click();
+    await waitPanel("Webhooks");
+    await waitFor(() => expect(location.search).toBe(""));
+  });
+
+  it("says when the gateway does not load Webhooks", async () => {
+    open("/agents/sage/extensions/webhooks", {});
+    await waitFor(() => expect(container.textContent).toContain("This extension is not available on this gateway"));
+  });
+});

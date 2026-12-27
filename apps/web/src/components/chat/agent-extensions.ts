@@ -5,8 +5,8 @@ import { oauthAuthorizeUrl, readOAuthStatus, startRemoteOAuth, type OAuthStatus 
 import { createOAuthPopupFlow, type OAuthFlowState } from "../../lib/oauth-popup-flow";
 import { onOAuthReturn } from "../../lib/oauth-popup";
 import { normalizeMcpServerUrl } from "@mage/shared/mcp-url";
-import { detailsPath, fetchAgentExtensions, patchAgentExtension, type ExtensionCatalogEntry } from "../../api/extensions";
-import { gatewayKey, qualifyAgentRoute, type GatewayName } from "../../api/gateway";
+import { fetchAgentExtensions, patchAgentExtension, type ExtensionCatalogEntry } from "../../api/extensions";
+import { gatewayKey, type GatewayName } from "../../api/gateway";
 import { fetchMcpServersFast, mcpDisplayName, setSharedMcpServer, type McpServerList } from "../../api/mcp-servers";
 import { EMPTY_TOP_EXTENSIONS, fetchTopExtensions, type TopExtensions } from "../../api/top-extensions";
 import { missingChannelSettings } from "../../lib/auto-form-schema";
@@ -21,7 +21,8 @@ export type ExtensionRow = {
   logo: Logo;
   status: string;
   on: boolean;
-  href: string;
+  /** Only a row that opens a panel has an address. */
+  href?: string;
   panel?: "jobs" | "webhooks";
   toggle?: Toggle;
   system?: boolean;
@@ -29,8 +30,7 @@ export type ExtensionRow = {
 export type AddableExtension = Pick<ExtensionRow, "id" | "name" | "logo"> & Toggle & {
   kind: "extension" | "mcp";
   description: string;
-  mode: "in-place" | "setup" | "bespoke";
-  href?: string;
+  mode: "in-place" | "setup";
 };
 type AccountNotice = {
   key: string;
@@ -40,7 +40,6 @@ type AccountNotice = {
   logo: Logo;
   message: string;
   label: "Connect" | "Reconnect";
-  href: string;
 };
 type PendingWrite = { adding?: boolean; next: boolean; busy: boolean; error?: string };
 export type ExtensionSnapshot = {
@@ -49,18 +48,6 @@ export type ExtensionSnapshot = {
   top: TopExtensions;
 };
 export const extensionRowKey = (row: Pick<ExtensionRow, "kind" | "id">) => row.kind + ":" + row.id;
-
-/** The Extensions tab link rule: bespoke route when loaded, else the details path. */
-export function agentExtensionHref(
-  ext: ExtensionCatalogEntry,
-  agentId: string,
-  gateway: GatewayName,
-  loads: (id: string) => boolean,
-): string {
-  const bespoke = ext.tier === "bespoke-route" && ext.configRoutePath && loads(ext.id)
-    ? qualifyAgentRoute(ext.configRoutePath, agentId, gateway) : undefined;
-  return bespoke ?? detailsPath(agentId, ext.id);
-}
 
 function isSetUp(ext: ExtensionCatalogEntry) {
   if (ext.teamOnly) return false;
@@ -72,12 +59,10 @@ function isSetUp(ext: ExtensionCatalogEntry) {
 
 export function deriveAgentExtensions(input: ExtensionSnapshot & {
   agentId: string;
-  gateway: GatewayName;
   requester?: Pick<Requester, "ready" | "unknown" | "multiUser" | "isSuperadmin" | "isExtensionEnabled">;
   changes?: ReadonlyMap<string, PendingWrite>;
 }) {
-  const { agentId, gateway, catalog, mcp, top, requester, changes } = input;
-  const agentPath = `/agents/${encodeURIComponent(agentId)}`;
+  const { agentId, catalog, mcp, top, requester, changes } = input;
   const notices: AccountNotice[] = [];
   const available: { top: boolean; row: AddableExtension }[] = [];
   const sorted: { top: boolean; row: ExtensionRow }[] = [];
@@ -90,9 +75,9 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
     ? "Could not read your permissions on this gateway"
     : requester.multiUser && allowed === false ? "Ask an agent manager" : undefined;
 
-  const addNotice = (kind: AccountNotice["kind"], id: string, name: string, logo: Logo, href: string, reconnect: boolean) => {
+  const addNotice = (kind: AccountNotice["kind"], id: string, name: string, logo: Logo, reconnect: boolean) => {
     notices.push({
-      key: extensionRowKey({ kind, id }), kind, id, name, logo, href,
+      key: extensionRowKey({ kind, id }), kind, id, name, logo,
       message: `${name} needs ${reconnect ? "you to reconnect" : "your account"}.`,
       label: reconnect ? "Reconnect" : "Connect",
     });
@@ -104,27 +89,25 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
     const change = changes?.get(key);
     const name = ext.displayName;
     const logo: Logo = { src: ext.iconDataUri, glyph: "puzzle" };
-    const details = detailsPath(agentId, ext.id);
-    const bespoke = ext.tier === "bespoke-route" && ext.configRoutePath && loads(ext.id)
-      ? qualifyAgentRoute(ext.configRoutePath, agentId, gateway) : undefined;
-    const href = bespoke ?? details;
     const disabled = ext.managedAtRoot && !ext.teamOnly
       ? "Configured in agent.yaml — edit the file to change." : permission(ext.canConfigureTeam);
     if (!ext.enabled && !isSetUp(ext) && (!change || change.adding)) {
-      const mode = ext.tier === "toggle-only" && !ext.oauth ? "in-place" : bespoke ? "bespoke" : "setup";
+      // The web app has no page for a config route of an extension, so a loaded one has no settings here.
+      const noSettings = ext.tier === "toggle-only" || (ext.tier === "bespoke-route" && !!ext.configRoutePath && loads(ext.id));
+      const mode = noSettings && !ext.oauth ? "in-place" : "setup";
       available.push({ top: top.extensions.includes(ext.id), row: {
-        id: ext.id, kind: "extension", name, logo, description: ext.description, mode, href,
+        id: ext.id, kind: "extension", name, logo, description: ext.description, mode,
         disabled: mode === "in-place" ? disabled : undefined, busy: change?.busy, error: change?.error,
       } });
       continue;
     }
     if (ext.oauth && ext.enabled && !ext.oauthConnected) {
-      addNotice("extension", ext.id, name, logo, details, false);
+      addNotice("extension", ext.id, name, logo, false);
       continue;
     }
     const on = change?.busy ? change.next : ext.enabled;
     sorted.push({ top: top.extensions?.includes(ext.id) === true, row: {
-      id: ext.id, kind: "extension", name, logo, on, href,
+      id: ext.id, kind: "extension", name, logo, on,
       status: !on ? "Off" : ext.configured === false
         ? (ext.teamOnly ? missingChannelSettings(ext) : "Needs configuration") : ext.description,
       toggle: ext.oauth ? undefined : { disabled, busy: change?.busy, error: change?.error },
@@ -150,7 +133,6 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
     const enabled = !server.shared || server.enabled === true;
     const name = mcpDisplayName(server.name, server.title);
     const logo: Logo = { src: server.iconUrl, glyph: "mcp" };
-    const href = `${agentPath}/mcp-servers/${encodeURIComponent(server.name)}`;
     if (!enabled && (!change || change.adding)) {
       available.push({ top: url !== null && top.mcp.includes(url), row: {
         id: server.name, kind: "mcp", name, logo, description: server.description ?? server.url ?? "",
@@ -161,11 +143,11 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
     }
     const on = change?.busy ? change.next : enabled;
     if (on && server.auth === "oauth" && server.personalState !== "connected" && server.teamState !== "connected") {
-      addNotice("mcp", server.name, name, logo, href, server.personalState === "needs_reconnect" || server.teamState === "needs_reconnect");
+      addNotice("mcp", server.name, name, logo, server.personalState === "needs_reconnect" || server.teamState === "needs_reconnect");
       continue;
     }
     sorted.push({ top: url !== null && top.mcp?.includes(url) === true, row: {
-      id: server.name, kind: "mcp", name, logo, on, href,
+      id: server.name, kind: "mcp", name, logo, on,
       status: on ? server.description ?? server.url ?? "Local MCP server" : "Off",
       toggle: server.shared ? { disabled: permission(mcp?.canConfigureTeam), busy: change?.busy, error: change?.error } : undefined,
       system: showSystem && url !== null && top.system?.mcp?.includes(url) === true,
@@ -184,7 +166,7 @@ export function deriveAgentExtensions(input: ExtensionSnapshot & {
   if (webhooks && loads("webhooks") && !(hideSystem && top.system?.extensions?.includes("webhooks"))) {
     rows.push({ id: "webhooks", kind: "webhooks", name: webhooks.displayName,
       logo: { src: webhooks.iconDataUri, glyph: "webhook" }, status: webhooks.description, on: true,
-      href: detailsPath(agentId, "webhooks"), panel: "webhooks",
+      href: `/chat/${encodeURIComponent(agentId)}?panel=webhooks`, panel: "webhooks",
       system: showSystem && top.system?.extensions?.includes("webhooks") === true });
   }
   const attention = notices.length > 1 ? `${notices.length} extensions need your account` : notices[0]?.message.slice(0, -1);
@@ -280,7 +262,7 @@ export function createAgentExtensions(
     const current = target();
     const data = currentSnapshot();
     if (current && data) return deriveAgentExtensions({
-      ...data, agentId: current.id, gateway: current.gateway, requester: requester(), changes: changes(),
+      ...data, agentId: current.id, requester: requester(), changes: changes(),
     });
   });
 

@@ -1,4 +1,4 @@
-import { A, useLocation } from "@solidjs/router";
+import { A } from "@solidjs/router";
 import { createEffect, createSignal, createUniqueId, For, Match, on, onCleanup, Show, Switch as Choose, untrack } from "solid-js";
 import { AddCustomExtension } from "../AddCustomExtension";
 import { fetchMcpServer, type McpServer } from "../../api/mcp-servers";
@@ -31,8 +31,6 @@ export function ExtensionsPanel(props: {
   view?: ExtensionsView;
 }) {
   onCleanup(props.extensions.cancelConnect);
-  const location = useLocation();
-  const backState = () => ({ backTo: location.pathname + location.search });
   const requester = props.extensions.requester;
   const gateway = () => props.extensions.target()?.gateway;
   const target = props.extensions.target;
@@ -236,7 +234,7 @@ export function ExtensionsPanel(props: {
                 </div>
                 <Show when={inPlace()} fallback={
                   <Show when={tab() && props.hasPanel?.(tab()!)} fallback={
-                    <A class="extensions-row-hit" href={entry().href} state={backState()} aria-label={label()} />
+                    <A class="extensions-row-hit" href={entry().href!} aria-label={label()} />
                   }>
                     <button type="button" class="extensions-row-hit" aria-label={label()} onClick={() => props.openPanel(tab()!)} />
                   </Show>
@@ -290,21 +288,17 @@ export function ExtensionsPanel(props: {
                   <div class="extensions-name"><span class="extensions-name-text">{entry().name}</span></div>
                   <div class="extensions-status"><span class="extensions-status-text">{entry().description}</span></div>
                 </div>
-                <Show when={entry().mode === "bespoke"} fallback={
-                  <Tooltip label={entry().disabled ?? ""} disabled={() => !entry().disabled}>
-                    <span tabIndex={entry().disabled ? 0 : undefined} aria-label={entry().disabled}>
-                      <Button size="sm" classList={{ "extensions-add-button": true }} disabled={!!entry().disabled || entry().busy}
-                        aria-busy={entry().busy} aria-label={entry().busy ? `Adding ${entry().name}…` : `Add ${entry().name}`}
-                        onClick={() => {
-                          const item = entry();
-                          if (item.mode === "setup") openSettings("extension", item.id, extensionRowKey(item), item.name);
-                          else props.extensions.add(item);
-                        }}>{entry().busy ? "Adding…" : "Add"}</Button>
-                    </span>
-                  </Tooltip>
-                }>
-                  <A class="extensions-add-button" href={entry().href!} state={backState()} aria-label={`Add ${entry().name}`}>Add</A>
-                </Show>
+                <Tooltip label={entry().disabled ?? ""} disabled={() => !entry().disabled}>
+                  <span tabIndex={entry().disabled ? 0 : undefined} aria-label={entry().disabled}>
+                    <Button size="sm" classList={{ "extensions-add-button": true }} disabled={!!entry().disabled || entry().busy}
+                      aria-busy={entry().busy} aria-label={entry().busy ? `Adding ${entry().name}…` : `Add ${entry().name}`}
+                      onClick={() => {
+                        const item = entry();
+                        if (item.mode === "setup") openSettings("extension", item.id, extensionRowKey(item), item.name);
+                        else props.extensions.add(item);
+                      }}>{entry().busy ? "Adding…" : "Add"}</Button>
+                  </span>
+                </Tooltip>
                 <Show when={entry().error}>{(error) => <div class="extensions-error" role="alert">{error()}</div>}</Show>
               </li>}</Show>;
             }}</For>
@@ -322,9 +316,9 @@ export function ExtensionsPanel(props: {
           <div class="extensions-panel-scroll" ref={scroller}>
             <Choose>
               <Match when={currentTab() === "connections"}>
-                <AgentConnectionsView agentName={props.agentName} agentId={target()?.id} gateway={gateway()}
+                <AgentConnectionsView agentName={props.agentName} agentId={target()?.id}
                   state={connections} catalog={props.extensions.catalog()} requester={requester()}
-                  backState={backState()} openSettings={openSettings} />
+                  openSettings={openSettings} />
               </Match>
               <Match when={currentTab() === "extensions"}>
                 {mainContent()}

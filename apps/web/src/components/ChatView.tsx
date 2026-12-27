@@ -640,16 +640,18 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     // A sign-in result is new, also for the settings that are open.
     const signIn = item && typeof searchParams.oauth === "string" ? searchParams.oauth : undefined;
     const shown = () => extensionsView.settings()?.id === item?.id && extensionsView.settings()?.kind === item?.kind;
-    if (item && !signIn && untrack(() => panels.isOpen("extensions") && shown())) {
+    // Webhooks has its own panel. It can arrive after the settings opened, when a Retry reads the gateway.
+    const webhooksPanel = ext === "webhooks" && panels.panels().some((entry) => entry.id === "webhooks");
+    if (item && !signIn && !webhooksPanel && untrack(() => panels.isOpen("extensions") && shown())) {
       panelQueryLink = undefined;
       return;
     }
-    const link = [agentId, panel ?? "", tab ?? "", ext ?? "", mcp ?? "", signIn ?? ""].join("\n");
+    const link = [agentId, panel ?? "", tab ?? "", ext ?? "", mcp ?? "", signIn ?? "", String(webhooksPanel)].join("\n");
     if (panelQueryLink === link) return;
     panelQueryLink = link;
     void getDurableMode().catch(() => ({ enabled: false })).then(() => {
       if (routing() || params.agentId !== agentId || panelQueryLink !== link) return;
-      if (item && !(ext === "webhooks" && panels.panels().some((entry) => entry.id === "webhooks"))) {
+      if (item && !webhooksPanel) {
         openSettingsLink(item);
         return;
       }

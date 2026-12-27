@@ -26,8 +26,7 @@ export type ExtensionCatalogEntry = {
   configValues: Record<string, unknown>;
   /**
    * Agent-resolved bespoke config route (`:agentId` substituted) when the
-   * extension self-registers one, else null. The hub redirects here on enable
-   * for `bespoke-route` extensions.
+   * extension self-registers one, else null. The web app has no page for it.
    */
   configRoutePath: string | null;
   oauth: {
@@ -43,16 +42,6 @@ export type ExtensionCatalogEntry = {
   /** Optional data: URI for the extension's icon, when the catalog provides one. */
   iconDataUri?: string;
 };
-
-/**
- * Client route to an extension's details page for one agent, where clicking an
- * extension card on the Edit-Agent hub navigates; it shows settings inline.
- */
-export function detailsPath(agentId: string, extensionId: string): string {
-  return `/agents/${encodeURIComponent(agentId)}/extensions/${encodeURIComponent(
-    extensionId
-  )}`;
-}
 
 // Staff and same-team members may read the extension catalog for an agent
 // (built-in + runtime scanned), including enabled state and config metadata.

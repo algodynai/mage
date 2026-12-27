@@ -6,7 +6,6 @@ import { EMPTY_TOP_EXTENSIONS } from "../../api/top-extensions";
 test("an enabled MCP with expired credentials needs reconnection before it can show as a row", () => {
   const panel = deriveAgentExtensions({
     agentId: "pif",
-    gateway: undefined,
     catalog: [],
     mcp: { canConfigureTeam: true, servers: [{
       name: "atlas", title: "Atlas MCP", type: "http", auth: "oauth",
@@ -20,7 +19,6 @@ test("an enabled MCP with expired credentials needs reconnection before it can s
   expect(panel.notices).toEqual([expect.objectContaining({
     message: "Atlas MCP needs you to reconnect.",
     label: "Reconnect",
-    href: "/agents/pif/mcp-servers/atlas",
   })]);
 });
 
@@ -36,7 +34,6 @@ function extension(id: string, displayName: string, overrides: Partial<Extension
 test("filters and orders the catalog, preserving configured off rows and describing missing settings", () => {
   const panel = deriveAgentExtensions({
     agentId: "pif@studio",
-    gateway: "studio",
     requester: { ready: true, unknown: false, multiUser: true, isSuperadmin: false,
       isExtensionEnabled: (id) => ["amber", "scheduler", "webhooks"].includes(id) },
     catalog: [
@@ -61,8 +58,9 @@ test("filters and orders the catalog, preserving configured off rows and describ
     ["Cedar", "Off"], ["Scheduler", "Runs scheduled jobs"], ["Webhooks", "Search and retrieval"],
   ]);
   expect(panel.rows[0].toggle?.disabled).toBe("Configured in agent.yaml — edit the file to change.");
-  expect(panel.rows[1]).toMatchObject({ href: "/agents/pif%40studio/amber", toggle: { disabled: "Ask an agent manager" } });
-  expect(panel.rows[2].href).toBe("/agents/pif%40studio/mcp-servers/atlas");
+  expect(panel.rows[1]).toMatchObject({ toggle: { disabled: "Ask an agent manager" } });
+  expect(panel.rows.map((row) => row.href)).toEqual([undefined, undefined, undefined, undefined,
+    "/chat/pif%40studio?panel=jobs", "/chat/pif%40studio?panel=webhooks"]);
   expect(panel.rows.slice(-2).map((row) => row.toggle)).toEqual([undefined, undefined]);
 });
 
@@ -74,21 +72,19 @@ test("shows system items and counts account notices for a superadmin", () => {
   ];
   const panel = deriveAgentExtensions({
     agentId: "pif",
-    gateway: undefined,
     catalog,
     requester: { ready: true, unknown: false, multiUser: true, isSuperadmin: true, isExtensionEnabled: () => false },
     top: { ...EMPTY_TOP_EXTENSIONS, system: { extensions: ["system"], mcp: [] } },
   });
   expect(panel.rows.map((row) => row.name)).toEqual(["Audit trail"]);
   expect(panel.onCount).toBe(1);
-  expect(panel.notices.map((notice) => notice.href)).toEqual(["/agents/pif/extensions/atlas", "/agents/pif/extensions/cedar"]);
+  expect(panel.notices.map((notice) => notice.id)).toEqual(["atlas", "cedar"]);
   expect(panel.attention).toBe("2 extensions need your account");
 });
 
 test("offers unused extensions and shared servers in Top order with gateway permissions", () => {
   const panel = deriveAgentExtensions({
     agentId: "pif",
-    gateway: undefined,
     requester: { ready: true, unknown: false, multiUser: true, isSuperadmin: false,
       isExtensionEnabled: (id) => id === "workbench" },
     catalog: [
@@ -108,7 +104,7 @@ test("offers unused extensions and shared servers in Top order with gateway perm
     top: { extensions: ["workbench"], mcp: [], system: { extensions: ["audit"], mcp: [] } },
   });
   expect(panel.addable).toMatchObject([
-    { name: "Workbench", mode: "bespoke", href: "/agents/pif/workbench" },
+    { name: "Workbench", mode: "in-place" },
     { name: "Atlas MCP", mode: "in-place", description: "https://atlas.example/mcp", disabled: "Ask an agent manager" },
     { name: "birch", mode: "setup" },
     { name: "Grove", mode: "in-place", disabled: "Configured in agent.yaml — edit the file to change." },
@@ -126,7 +122,7 @@ test("marks system extensions, MCP servers, Scheduler and Webhooks for a multi-u
     { name: "birch", title: "Birch MCP", url: "https://birch.test/mcp", type: "http" as const, auth: "none" as const, state: "connected" as const, readOnly: true },
   ] };
   const top = { extensions: ["system", "scheduler", "webhooks"], mcp: ["https://atlas.test/mcp"], system: { extensions: ["system", "scheduler", "webhooks"], mcp: ["https://atlas.test/mcp"] } };
-  const base = { agentId: "pif", gateway: undefined, catalog, mcp, top, requester: {
+  const base = { agentId: "pif", catalog, mcp, top, requester: {
     ready: true, unknown: false, multiUser: true, isSuperadmin: true,
     isExtensionEnabled: (id: string) => ["scheduler", "webhooks"].includes(id),
   } };
@@ -141,4 +137,17 @@ test("marks system extensions, MCP servers, Scheduler and Webhooks for a multi-u
   const member = deriveAgentExtensions({ ...base, requester: { ...base.requester, isSuperadmin: false } }).rows;
   expect(member.map((row) => row.name)).toEqual(["Birch MCP", "Plain"]);
   expect(member.some((row) => row.system === true)).toBe(false);
+});
+
+test.each([
+  { loaded: true, mode: "in-place" },
+  { loaded: false, mode: "setup" },
+])("an extension with its own config page is added with mode $mode when loaded is $loaded", ({ loaded, mode }) => {
+  const panel = deriveAgentExtensions({
+    agentId: "pif",
+    requester: { ready: true, unknown: false, multiUser: false, isSuperadmin: false, isExtensionEnabled: () => loaded },
+    catalog: [extension("workbench", "Workbench", { enabled: false, tier: "bespoke-route", configRoutePath: "/agents/pif/workbench" })],
+    top: EMPTY_TOP_EXTENSIONS,
+  });
+  expect(panel.addable).toMatchObject([{ name: "Workbench", mode }]);
 });

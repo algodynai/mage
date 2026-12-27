@@ -27,8 +27,6 @@ describe("document titles", () => {
 
   it.each([
     ["/agents", "Agents"],
-    ["/agents/poms/extensions/mcp", "Extension"],
-    ["/agents/poms/extensions/mcp/config", "Extension Config"],
     ["/teams", "Teams"],
     ["/settings/admin/teams", "Teams"],
     ["/settings/admin/users", "Users"],

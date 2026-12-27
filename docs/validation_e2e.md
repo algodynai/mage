@@ -278,14 +278,14 @@ issue handoff. Do not claim E2E coverage for a path that was not exercised.
 Start the gateway and web UI with `pnpm dev` and the isolated `MAGE_HOME`
 above. Give a dummy member chat access to the test agent and sign in with
 `buu` as that member and as an agent manager. Use one settings-only extension
-with a seeded plain value and one extension with a plain Enable/Disable button.
+with a seeded plain value and one extension with a plain on/off switch.
 
-1. As the member, open both extension details pages. Verify that the shared
-   value is visible in a disabled input, Save is absent, and Enable/Disable is
-   disabled. Confirm the catalog returns `canConfigureTeam: false` and that a
+1. As the member, open the settings of both extensions in the Extensions panel.
+   Verify that the shared value is visible in a disabled input, Save is absent,
+   and the switch is disabled. Confirm the catalog returns `canConfigureTeam: false` and that a
    team PATCH with a plain setting returns 403 and leaves `agent.yaml` intact.
 2. As the manager, save a plain setting and change the enabled state. Reload
-   both pages and confirm the new values in the catalog and `agent.yaml`.
+   both settings views and confirm the new values in the catalog and `agent.yaml`.
 3. Capture a screenshot and matching DOM snapshot for each role, and save the
    status codes and persistence checks under `validation/`.
 
@@ -297,7 +297,7 @@ to keep the canary bot offline, `token: canary-channel-token`, and
 `applicationId: $env:CANARY_CATALOG_LABEL`. Define `CANARY_CATALOG_LABEL`
 as `canary-catalog-label-value` in the agent workspace `.env`.
 
-1. Sign in with `buu` as the member and open the agent's extension details.
+1. Sign in with `buu` as the member and open the Slack settings in the agent's Extensions panel.
    From the same browser session, call `GET /api/agents/:id/extensions`.
    Verify HTTP 200 and check Slack's `configValues` for `token: "********"`
    and `applicationId: "$env:CANARY_CATALOG_LABEL"`. Check the full response

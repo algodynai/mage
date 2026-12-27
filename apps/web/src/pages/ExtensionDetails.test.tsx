@@ -7,15 +7,11 @@ import type { ExtensionCatalogEntry } from "../api/extensions";
 const {
   fetchAgentExtensionsMock,
   useSessionMock,
-  useParamsMock,
-  navigateMock,
   patchAgentExtensionMock,
 } = vi.hoisted(() => ({
   patchAgentExtensionMock: vi.fn(),
   fetchAgentExtensionsMock: vi.fn(),
   useSessionMock: vi.fn(),
-  useParamsMock: vi.fn(),
-  navigateMock: vi.fn(),
 }));
 
 vi.mock("../api/extensions", async () => {
@@ -32,23 +28,13 @@ vi.mock("../api/extensions", async () => {
 
 vi.mock("../auth/client", () => ({ useSession: useSessionMock }));
 
-vi.mock("@solidjs/router", () => ({
-  A: (props: { href: string; class?: string; children: unknown }) => {
-    const a = document.createElement("a");
-    a.setAttribute("href", props.href);
-    if (props.class) a.className = props.class;
-    a.textContent = String(props.children ?? "");
-    return a;
-  },
-  useParams: () => useParamsMock(),
-  useLocation: () => locationState,
-  useNavigate: () => navigateMock,
-}));
-
-const locationState = vi.hoisted(() => ({ state: {} as { backTo?: string } }));
+vi.mock("@solidjs/router", () => ({ useParams: () => ({}) }));
 
 import { ExtensionDetails } from "./ExtensionDetails";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+import { useRequester } from "../lib/requester";
+import { createExtensionsView } from "../components/chat/extensions-view";
+import { createFakePopup } from "../remote-gateway.fixture";
 
 function entry(
   partial: Partial<ExtensionCatalogEntry> = {}
@@ -84,24 +70,37 @@ function setSession(role: string | null) {
 
 let container: HTMLElement;
 let dispose: () => void;
-let assign: ReturnType<typeof vi.fn>;
+let popup: ReturnType<typeof createFakePopup>;
+
+/** The settings view, with the properties that the Extensions panel gives it. */
+function SettingsView(props: { agentId: string; extensionId: string }) {
+  const requester = useRequester(() => undefined);
+  return <ExtensionDetails extensionId={props.extensionId} requester={requester} panel={{
+    id: props.agentId, gateway: undefined, view: createExtensionsView(),
+    notAdded: () => false, toggle: () => undefined, onChanged: () => {},
+  }} />;
+}
 
 async function mount(agentId: string, extensionId: string) {
-  useParamsMock.mockReturnValue({ agentId, extensionId });
-  vi.stubGlobal("location", { href: `http://localhost/agents/${agentId}/extensions/${extensionId}`, pathname: `/agents/${agentId}/extensions/${extensionId}`, search: "", hash: "", assign });
-  dispose = render(() => <ExtensionDetails />, container);
+  dispose = render(() => <SettingsView agentId={agentId} extensionId={extensionId} />, container);
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
+/** The address that the sign-in popup opened, without the origin. */
+const signInUrl = () => {
+  if (!popup.location.href) return "";
+  const url = new URL(popup.location.href);
+  return url.pathname + url.search;
+};
+const heading = () => getByRole(container, "heading", { level: 3 }).textContent;
+const extensionSwitch = (name: string) => getByRole(container, "switch", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
-  locationState.state = {};
-  assign = vi.fn();
+  popup = createFakePopup();
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   fetchAgentExtensionsMock.mockReset();
   patchAgentExtensionMock.mockReset();
   useSessionMock.mockReset();
-  useParamsMock.mockReset();
-  navigateMock.mockReset();
   container = document.createElement("div");
   document.body.appendChild(container);
 });
@@ -115,32 +114,14 @@ afterEach(() => {
 });
 
 describe("ExtensionDetails", () => {
-  it("returns to the chat it came from when backTo is a safe path, else to the Extensions panel", async () => {
-    setSession("admin");
-    fetchAgentExtensionsMock.mockResolvedValue([entry()]);
-    locationState.state = { backTo: "/chat/scribe?session=s1" };
-    await mount("scribe", "exa");
-    expect(container.querySelector<HTMLAnchorElement>("a.ext-details-back")?.textContent).toBe("← Back to chat");
-    expect(container.querySelector<HTMLAnchorElement>("a.ext-details-back")?.getAttribute("href")).toBe("/chat/scribe?session=s1");
-    dispose?.();
-    container.innerHTML = "";
-    locationState.state = { backTo: "//evil.test/steal" };
-    await mount("scribe", "exa");
-    expect(container.querySelector<HTMLAnchorElement>("a.ext-details-back")?.getAttribute("href")).toBe("/chat/scribe?panel=extensions");
-  });
-
   it("renders the extension name and description", async () => {
     setSession("admin");
     fetchAgentExtensionsMock.mockResolvedValue([entry()]);
     await mount("scribe", "exa");
 
     expect(fetchAgentExtensionsMock).toHaveBeenCalledWith("scribe", undefined);
-    expect(container.querySelector(".ext-details-name")?.textContent).toBe(
-      "Exa"
-    );
-    expect(container.querySelector(".ext-details-desc")?.textContent).toBe(
-      "Exa web search"
-    );
+    expect(heading()).toBe("Exa");
+    expect(container.textContent).toContain("Exa web search");
   });
 
   it("shows a not-found message when the extension id is unknown", async () => {
@@ -156,8 +137,7 @@ describe("ExtensionDetails", () => {
     fetchAgentExtensionsMock.mockResolvedValue([entry()]);
     await mount("scribe", "exa");
 
-    expect(navigateMock).not.toHaveBeenCalledWith("/", { replace: true });
-    expect(container.querySelector(".ext-details")).not.toBeNull();
+    expect(heading()).toBe("Exa");
   });
 
   it("renders auto-form settings inline, with no extra Configure step", async () => {
@@ -170,11 +150,10 @@ describe("ExtensionDetails", () => {
     await mount("scribe", "exa");
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(container.querySelector(".ext-details-name")?.textContent).toBe("Exa");
+    expect(heading()).toBe("Exa");
     expect(container.querySelector("#ext-field-apiKey")).not.toBeNull();
-    expect(container.querySelector("a.ext-details-configure")).toBeNull();
-    expect(container.querySelector(".ext-details-settings")).toBeNull();
-    expect(container.querySelector(".ext-config-panel .ext-config-save")).not.toBeNull();
+    expect(queryByRole(container, "link")).toBeNull();
+    expect(getByRole(container, "button", { name: "Save" })).toBeTruthy();
   });
 
   it("describes removing a saved API key without team wording on a single-user gateway", async () => {
@@ -190,25 +169,6 @@ describe("ExtensionDetails", () => {
     getByRole(container, "button", { name: "Remove API key" }).click();
     expect(getByRole(container, "alertdialog").textContent).toContain("Remove the API key saved on this agent?");
     expect(container.textContent).not.toContain("Shared with the whole team.");
-  });
-
-  it("renders a Configure link to the bespoke route when present", async () => {
-    setSession("admin");
-    setCapabilitiesForTests({ extensions: { exa: true } });
-    fetchAgentExtensionsMock.mockResolvedValue([
-      entry({
-        tier: "bespoke-route",
-        configRoutePath: "/agents/scribe/extensions/slack/setup",
-      }),
-    ]);
-    await mount("scribe", "exa");
-
-    const link = container.querySelector<HTMLAnchorElement>(
-      "a.ext-details-configure"
-    );
-    expect(link?.getAttribute("href")).toBe(
-      "/agents/scribe/extensions/slack/setup"
-    );
   });
 
   it("shows Connected when the OAuth grant contains every required scope", async () => {
@@ -235,9 +195,8 @@ describe("ExtensionDetails", () => {
     ]);
     await mount("scribe", "exa");
 
-    expect(container.querySelector('.cred-tab[data-scope="team"] .cred-tab-status')?.textContent).toBe(
-      "Connected"
-    );
+    getByRole(container, "radio", { name: "Whole team" }).click();
+    await vi.waitFor(() => expect(container.querySelector(".ext-account-state")?.textContent).toBe("Connected"));
     vi.unstubAllGlobals();
   });
 
@@ -300,7 +259,6 @@ describe("ExtensionDetails", () => {
       }),
     });
     vi.stubGlobal("fetch", fetchMock);
-    const openMock = vi.spyOn(window, "open").mockImplementation(() => null);
     fetchAgentExtensionsMock.mockResolvedValue([
       entry({
         id: "gmail",
@@ -313,17 +271,11 @@ describe("ExtensionDetails", () => {
     ]);
     await mount("scribe", "gmail");
 
-    expect(container.textContent).toContain("Not granted");
-    expect(container.querySelector(".ext-details-settings")).toBeNull();
-    const grant = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("Grant Gmail access")
-    );
-    grant?.click();
-    expect(assign).toHaveBeenCalledWith(
-      "/api/oauth/google/authorize?agent=scribe&scopes=gmail.modify%2Cuserinfo.email&scope=personal&returnTo=%2Fagents%2Fscribe%2Fextensions%2Fgmail"
-    );
-    openMock.mockRestore();
-    vi.unstubAllGlobals();
+    expect(container.textContent).toContain("Access not granted");
+    getByRole(container, "button", { name: "Grant Gmail access" }).click();
+    await vi.waitFor(() => expect(signInUrl()).toBe(
+      "/api/oauth/google/authorize?agent=scribe&scopes=gmail.modify%2Cuserinfo.email&scope=personal"
+    ));
   });
 
   it.each([true, undefined])("enables a toggle-only extension with canConfigureTeam=%s", async (canConfigureTeam) => {
@@ -336,20 +288,16 @@ describe("ExtensionDetails", () => {
     ]);
     await mount("scribe", "exa");
 
-    const button = container.querySelector<HTMLButtonElement>(
-      "button.ext-details-configure"
-    )!;
-    expect(button.textContent).toBe("Enable");
-    expect(button.disabled).toBe(false);
-    button.click();
+    const toggle = extensionSwitch("Exa");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(toggle.disabled).toBe(false);
+    toggle.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(patchAgentExtensionMock).toHaveBeenCalledWith("scribe", "exa", {
       enabled: true,
     }, undefined);
-    expect(
-      container.querySelector("button.ext-details-configure")?.textContent
-    ).toBe("Disable");
+    expect(extensionSwitch("Exa").getAttribute("aria-checked")).toBe("true");
   });
 
   it.each([false, true])("locks the team toggle for a non-manager when enabled=%s", async (enabled) => {
@@ -357,11 +305,11 @@ describe("ExtensionDetails", () => {
     fetchAgentExtensionsMock.mockResolvedValue([entry({ tier: "toggle-only", enabled, canConfigureTeam: false })]);
     await mount("scribe", "exa");
 
-    const button = container.querySelector<HTMLButtonElement>("button.ext-details-configure")!;
-    expect(button.textContent).toBe(enabled ? "Disable" : "Enable");
-    expect(button.disabled).toBe(true);
-    expect(button.title).toBe("Ask an agent manager");
-    button.click();
+    const toggle = extensionSwitch("Exa");
+    expect(toggle.getAttribute("aria-checked")).toBe(String(enabled));
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.parentElement?.getAttribute("aria-label")).toBe("Ask an agent manager");
+    toggle.click();
     expect(patchAgentExtensionMock).not.toHaveBeenCalled();
   });
 
@@ -372,10 +320,7 @@ describe("ExtensionDetails", () => {
     ]);
     await mount("scribe", "exa");
 
-    expect(
-      container.querySelector<HTMLButtonElement>("button.ext-details-configure")
-        ?.disabled
-    ).toBe(true);
+    expect(extensionSwitch("Exa").disabled).toBe(true);
   });
 
   describe("OAuth extension write setting per scope", () => {
@@ -393,25 +338,21 @@ describe("ExtensionDetails", () => {
         : { configValues: { allowWrite: true }, oauth: { provider: "google", scopes: ["drive.readonly", "drive.file", "spreadsheets"], personalScopes: ["drive.readonly"] } }),
     });
     const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-    const checkbox = () => container.querySelector<HTMLInputElement>("#ext-field-allowWrite")!;
-    const tab = (scope: string) => container.querySelector<HTMLButtonElement>(`.cred-tab[data-scope="${scope}"]`)!;
-    const connectButton = () => container.querySelector<HTMLButtonElement>(".oauth-btn-primary")!;
+    const writeSwitch = () => getByRole(container, "switch", { name: /writing files/i }) as HTMLButtonElement;
+    const isOn = () => writeSwitch().getAttribute("aria-checked") === "true";
+    const tab = (scope: "personal" | "team") => getByRole(container, "radio", { name: scope === "team" ? "Whole team" : "Just me" }) as HTMLButtonElement;
+    const connectButton = () => getByRole(container, "button", { name: "Connect Google Drive" }) as HTMLButtonElement;
     beforeEach(() => {
       vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ connected: false, provider: "google" }) })));
     });
-    afterEach(() => {
-      vi.restoreAllMocks();
-      vi.unstubAllGlobals();
-    });
-
-    it("renders the write setting inside the connect card with no separate panel or Save button", async () => {
+    it("renders the write setting below the account section with no Save button", async () => {
       setSession("user");
       fetchAgentExtensionsMock.mockResolvedValue([driveEntry()]);
       await mount("scribe", "drive");
       await flush();
-      expect(checkbox().closest(".cred-tabs-panel")).not.toBeNull();
+      expect(container.querySelector(".ext-account")!.compareDocumentPosition(writeSwitch()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(container.querySelector(".ext-config-panel")).toBeNull();
-      expect(container.querySelector(".ext-config-save")).toBeNull();
+      expect(queryByRole(container, "button", { name: "Save" })).toBeNull();
     });
 
     it("saves the Whole team setting immediately for an admin", async () => {
@@ -422,7 +363,7 @@ describe("ExtensionDetails", () => {
       await flush();
       tab("team").click();
       await flush();
-      checkbox().click();
+      writeSwitch().click();
       await flush();
       expect(patchAgentExtensionMock).toHaveBeenCalledWith("scribe", "drive", expect.objectContaining({ credentialScope: "team", config: { allowWrite: true } }), undefined);
     });
@@ -433,8 +374,8 @@ describe("ExtensionDetails", () => {
       patchAgentExtensionMock.mockResolvedValue([writeEntry("team", true)]);
       await mount("scribe", "drive");
       await flush();
-      expect(queryByRole(container, "tablist", { name: "Credentials for" })).toBeNull();
-      getByRole(container, "checkbox", { name: /writing files/i }).click();
+      expect(queryByRole(container, "radiogroup", { name: "Credentials for" })).toBeNull();
+      writeSwitch().click();
       await flush();
       expect(patchAgentExtensionMock).toHaveBeenCalledWith("scribe", "drive", expect.objectContaining({ credentialScope: "team" }), undefined);
     });
@@ -445,7 +386,7 @@ describe("ExtensionDetails", () => {
       patchAgentExtensionMock.mockRejectedValue(new Error("Failed to update extension"));
       await mount("scribe", "drive");
       await flush();
-      checkbox().click();
+      writeSwitch().click();
       await flush();
       expect(container.textContent).toContain("Failed to update extension");
     });
@@ -456,16 +397,15 @@ describe("ExtensionDetails", () => {
       patchAgentExtensionMock.mockResolvedValue([writeEntry("personal", false)]);
       await mount("scribe", "drive");
       await flush();
-      expect(checkbox().disabled).toBe(false);
-      checkbox().click();
+      expect(writeSwitch().disabled).toBe(false);
+      writeSwitch().click();
       await flush();
       expect(patchAgentExtensionMock).toHaveBeenCalledWith("scribe", "drive", expect.objectContaining({ credentialScope: "personal", config: { allowWrite: true } }), undefined);
-      expect(container.textContent).toContain("Saved ✓");
+      expect(isOn()).toBe(true);
       connectButton().click();
-      const url = String(assign.mock.calls.at(-1)?.[0]);
-      expect(url).toContain("drive.file");
-      expect(url).toContain("spreadsheets");
-      expect(url).toContain("scope=personal");
+      await vi.waitFor(() => expect(signInUrl()).toContain("scope=personal"));
+      expect(signInUrl()).toContain("drive.file");
+      expect(signInUrl()).toContain("spreadsheets");
     });
 
     it("keeps Whole team read-only for a non-admin and uses team scopes there", async () => {
@@ -475,33 +415,32 @@ describe("ExtensionDetails", () => {
       await flush();
       tab("team").click();
       await flush();
-      expect(checkbox().disabled).toBe(true);
-      expect(checkbox().checked).toBe(true);
+      expect(writeSwitch().disabled).toBe(true);
+      expect(isOn()).toBe(true);
       expect(container.textContent).toContain("These settings are managed by an admin.");
-      expect(container.querySelector(".ext-config-save")).toBeNull();
+      expect(queryByRole(container, "button", { name: "Save" })).toBeNull();
       tab("personal").click();
       await flush();
-      expect(checkbox().checked).toBe(false);
-      expect(checkbox().disabled).toBe(false);
+      expect(isOn()).toBe(false);
+      expect(writeSwitch().disabled).toBe(false);
       connectButton().click();
-      expect(String(assign.mock.calls.at(-1)?.[0])).not.toContain("drive.file");
+      await vi.waitFor(() => expect(signInUrl()).toContain("scope=personal"));
+      expect(signInUrl()).not.toContain("drive.file");
     });
 
-    it("saves the ticked Just me setting when Connect is clicked, then redirects with the new scopes", async () => {
+    it("saves the ticked Just me setting when Connect is clicked, then signs in with the new scopes", async () => {
       setSession("user");
       fetchAgentExtensionsMock.mockResolvedValue([driveEntry()]);
       patchAgentExtensionMock.mockResolvedValue([writeEntry("personal", false)]);
       await mount("scribe", "drive");
       await flush();
-      checkbox().click();
+      writeSwitch().click();
       connectButton().click();
-      expect(assign).not.toHaveBeenCalled();
-      await flush();
+      expect(popup.location.href).toBe("");
+      await vi.waitFor(() => expect(signInUrl()).toContain("scope=personal"));
       expect(patchAgentExtensionMock).toHaveBeenCalledWith("scribe", "drive", expect.objectContaining({ credentialScope: "personal", config: { allowWrite: true } }), undefined);
-      const url = String(assign.mock.calls[0]?.[0]);
-      expect(url).toContain("drive.file");
-      expect(url).toContain("spreadsheets");
-      expect(url).toContain("scope=personal");
+      expect(signInUrl()).toContain("drive.file");
+      expect(signInUrl()).toContain("spreadsheets");
     });
 
     it("saves the ticked Whole team setting for an admin on Connect and uses the team scopes", async () => {
@@ -512,43 +451,42 @@ describe("ExtensionDetails", () => {
       await flush();
       tab("team").click();
       await flush();
-      checkbox().click();
+      writeSwitch().click();
       connectButton().click();
-      await flush();
+      await vi.waitFor(() => expect(signInUrl()).toContain("scope=team"));
       expect(patchAgentExtensionMock).toHaveBeenCalledWith("scribe", "drive", expect.objectContaining({ credentialScope: "team", config: { allowWrite: true } }), undefined);
-      const url = String(assign.mock.calls[0]?.[0]);
-      expect(url).toContain("drive.file");
-      expect(url).toContain("scope=team");
+      expect(signInUrl()).toContain("drive.file");
     });
 
-    it("stays on the page and shows the error when saving on Connect fails", async () => {
+    it("opens no sign-in page and shows the error when saving on Connect fails", async () => {
       setSession("user");
       fetchAgentExtensionsMock.mockResolvedValue([driveEntry()]);
       patchAgentExtensionMock.mockRejectedValue(new Error("Failed to update extension"));
       await mount("scribe", "drive");
       await flush();
-      checkbox().click();
+      writeSwitch().click();
       connectButton().click();
       await flush();
-      expect(assign).not.toHaveBeenCalled();
+      await flush();
+      expect(popup.location.href).toBe("");
       expect(container.textContent).toContain("Failed to update extension");
     });
 
-    it("keeps the clicked tab's scopes when the tab changes while saving on Connect", async () => {
+    it("ends the sign-in when the tab changes while saving on Connect, so no other scopes are sent", async () => {
       setSession("admin");
       fetchAgentExtensionsMock.mockResolvedValue([driveEntry({ canConfigureTeam: true })]);
       let resolvePatch!: (value: ExtensionCatalogEntry[]) => void;
       patchAgentExtensionMock.mockReturnValue(new Promise((resolve) => { resolvePatch = resolve; }));
       await mount("scribe", "drive");
       await flush();
-      checkbox().click();
+      writeSwitch().click();
       connectButton().click();
+      await flush();
       tab("team").click();
       resolvePatch([writeEntry("personal", true)]);
       await flush();
-      const url = String(assign.mock.calls[0]?.[0]);
-      expect(url).toContain("scope=personal");
-      expect(url).toContain("drive.file");
+      expect(popup.closed).toBe(true);
+      expect(popup.location.href).toBe("");
     });
 
     it("does not save on Connect when the checkbox is unchanged", async () => {
@@ -557,9 +495,8 @@ describe("ExtensionDetails", () => {
       await mount("scribe", "drive");
       await flush();
       connectButton().click();
-      await flush();
+      await vi.waitFor(() => expect(signInUrl()).toBe("/api/oauth/google/authorize?agent=scribe&scopes=drive.readonly&scope=personal"));
       expect(patchAgentExtensionMock).not.toHaveBeenCalled();
-      expect(assign).toHaveBeenCalledWith("/api/oauth/google/authorize?agent=scribe&scopes=drive.readonly&scope=personal&returnTo=%2Fagents%2Fscribe%2Fextensions%2Fdrive");
     });
   });
 });

@@ -368,18 +368,18 @@ The pages in `apps/web` use the routes above. They add no new transport route.
   Pages read route params with `decodeRouteParam`, because the router keeps the raw path segment.
 - `lib/requester.ts` gives the requester of the gateway. A local page uses the local session and capabilities. A remote page reads `GET .../api/capabilities` of its gateway: the remote user ID, role, `multiUser`, `enableCronMonitoring`, and extension flags.
   A failed read is "unknown" and grants no rights. Pages also use remote `canConfigureTeam`, `canEditLabels`, `editable`, and dashboard ownership fields.
-- Navigation keeps the context in the qualified agent ID: extension cards, MCP cards, schedule and run links, Back links, and the settings link of a chat. A remote catalog names the raw remote agent in `configRoutePath`, and `connectPath` of a schedule alert.
-  The page moves those paths to the qualified agent (`qualifyAgentRoute`), or falls back to the details or Edit page.
+- Navigation keeps the context in the qualified agent ID: extension cards, MCP cards, schedule and run links, and the settings link of a chat. A remote catalog names the raw remote agent in `configRoutePath`, and `connectPath` of a schedule alert.
+  The page moves a `connectPath` to the qualified agent (`qualifyAgentRoute`), or falls back to the Connections panel of the chat.
 - Global pages need an explicit gateway. `/dashboards?gateway=<name>` selects one linked gateway. The selector lists the gateways of the loaded agents and the one in the address. The local list is the default. A gateway change drops dialogs, pins in flight, and late answers of the old gateway.
   A remote dashboard row opens `/remote-dashboards/<name>/<id>`, and Chat opens `/chat/<agentId>@<name>?dashboard=<id>` (with `session` when the row has one). The remote `link` and `chatHref` values are never local targets.
 - The Edit page of a remote agent reads Top flags from its gateway (`GET .../api/top-extensions`), teams and agent access records from its gateway, and saves team and visibility changes there using the raw agent ID.
   Pool avatar paths load through the relay prefix. The local Top flags and the local session never apply to a remote agent.
-- The webhook config route (`/agents/:agentId/extensions/webhooks`) is always mounted. It checks the extension on the gateway of the agent, and opens the generic details page when that gateway does not load it.
+- The old settings addresses (`/agents/:agentId/extensions/:extensionId`, `.../config` and `/agents/:agentId/mcp-servers/:serverName`) redirect to the chat of the agent, with the settings in the Extensions panel. For Webhooks, the panel checks the extension on the gateway of the agent. It shows the settings with "not available" when that gateway does not load it.
 - Schedule alerts are kept per gateway (`lib/schedule-alerts.ts`). A chat with a remote agent also loads the alerts of that gateway.
 
 ### Identity of a page
 
-- A page binds its catalog, forms, dialogs, and actions to one identity: the gateway, the agent, and where it applies the extension or server. A change of identity mounts the forms again and clears drafts, pending actions, and dialogs. The extension page keys its form by gateway, agent, and extension. Its catalog key stays agent-wide.
+- A page binds its catalog, forms, dialogs, and actions to one identity: the gateway, the agent, and where it applies the extension or server. A change of identity mounts the forms again and clears drafts, pending actions, and dialogs. The extension settings key their form by gateway, agent, and extension. Its catalog key stays agent-wide.
 - Each mutation captures the identity and a visit generation before it starts. A visit ends when the identity changes, also when the page returns to the same target, and when the page closes. A result, an error, a refresh, a form change, or a navigation of an older visit changes nothing. This covers extension toggles and credential forms, MCP controls and forms, schedule actions, connection actions, alert resume, dashboard delete and share, webhook changes, and core sign-in disconnect.
 - Each MCP add attempt has its own record. It ends on Cancel, on a newer attempt, on a new target, and when the page closes. A late answer of an ended attempt changes no dialog or toast. The page reads the list of the same target again. A cancelled submitted add stays uncertain, because a cancelled fetch or popup does not prove that the server stopped. The dialog then reads the list of its target before another add.
 - A lookup that failed leaves no catalog, no mutation control, and no request. No handler falls back to a local call.
@@ -387,7 +387,7 @@ The pages in `apps/web` use the routes above. They add no new transport route.
 
 ### OAuth popups
 
-Local agents keep the redirect flow, except the OAuth app step of **Add custom extension** (a server without dynamic client registration), which uses the same popup flow on local gateways so the dialog keeps what the user typed. A remote agent uses `lib/oauth-popup-flow.ts`:
+The standalone Connections page keeps the redirect flow for local agents. The Extensions panel and **Add custom extension** use the popup flow on local gateways too. A remote agent uses `lib/oauth-popup-flow.ts`:
 
 1. The click opens a blank popup (`window.open("", "mage-oauth-<n>")`) before any asynchronous work. A blocked popup shows a message and starts no grant.
 2. The flow reads the status through the relay (the baseline), then starts the grant with `POST /api/relay/oauth/start` (`api/oauth.ts` `startRemoteOAuth`). The request holds the gateway, the qualified agent, the kind, the provider or server, the explicit scope, and the provider scopes. It holds no return path.
@@ -448,7 +448,7 @@ Local agents keep the redirect flow, except the OAuth app step of **Add custom e
 
 ### Bespoke extension pages and owner mode
 
-- An agent page for a bespoke extension (for example Webhooks) opens only where the gateway of the agent loads the extension. The route wrapper and the generic details page use the same remote availability test. Where the module is not available, the page shows that state with no link to the same closed route. Where the capabilities cannot be read, the page shows a Retry button that reads them again. The page never enables a remote module and never uses the local capabilities as remote authority.
+- A bespoke extension (for example Webhooks) is available only where the gateway of the agent loads it. Where the module is not available, its settings in the Extensions panel show that state. Where the capabilities cannot be read, they show a Retry button that reads them again. The panel never enables a remote module and never uses the local capabilities as remote authority. The web app has no page for a config route: another loaded bespoke extension has a switch only.
 - Mine on a scheduled job of a linked gateway needs the confirmed user ID of that gateway. The page disables Mine without it, and the handler checks the same rule. A refused request returns `403 {"error":"owner_requires_user","message":"Owner credentials need a signed-in user."}`. A job that does not exist returns 404, and a job that exists and belongs to another user returns 403. An unexpected failure returns 500 with no caught text.
 
 ### Limits

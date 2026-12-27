@@ -1176,15 +1176,11 @@ export function WebhooksBody(props: {
 
 
 const STYLES = `
-.webhooks-page { max-width: 860px; margin: 0 auto; padding: 32px 24px; }
-.webhooks-back { color: var(--ink-muted); font-size: 13px; text-decoration: none; }
-.webhooks-back:hover { color: var(--ink); text-decoration: underline; }
-.webhooks-page h1 { margin: 24px 0 8px; color: var(--ink); font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
 .webhooks-description { max-width: 70ch; margin: 0 0 20px; color: var(--ink-muted); font: 400 13px/18px var(--font); }
 .webhooks-error { margin: 0 0 16px; color: var(--danger); font-size: 13px; }
 .webhooks-retry { margin-left: 8px; padding: 8px 12px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--raised); color: var(--ink); font: inherit; cursor: pointer; }
 .webhooks-retry:hover { background: var(--hover); }
-.webhooks-retry:focus-visible, .webhooks-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.webhooks-retry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .webhooks-note { margin: 0 0 16px; color: var(--ink-muted); font-size: 13px; line-height: 1.5; }
 .wh-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .wh-list-head h2 { margin: 0; color: var(--ink-muted); font: 600 13px/18px var(--font); }
@@ -1345,7 +1341,6 @@ const STYLES = `
 
 
 @media (max-width: 640px) {
-  .webhooks-page { padding: 72px 16px 24px; }
   .wh-list-head { flex-direction: column; align-items: stretch; gap: 4px; }
   .panel-surface-body .wh-list-head .wh-add { position: relative; inset-inline-start: -10px; }
   .wh-backdrop .schedule-dialog { width: 100%; }

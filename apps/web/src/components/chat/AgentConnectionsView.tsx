@@ -1,13 +1,10 @@
-import { A } from "@solidjs/router";
 import { createSignal, For, Show } from "solid-js";
 import type { AgentConnection } from "../../api/connections";
 import type { ExtensionCatalogEntry } from "../../api/extensions";
-import type { GatewayName } from "../../api/gateway";
 import { isSingleUser, type Requester } from "../../lib/requester";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Tooltip } from "../ui/Tooltip";
-import { agentExtensionHref } from "./agent-extensions";
 import type { AgentConnectionsState } from "./agent-connections";
 
 const KIND_LABELS: Record<AgentConnection["kind"], string> = {
@@ -37,11 +34,9 @@ function displayName(connection: AgentConnection): string {
 export function AgentConnectionsView(props: {
   agentName: string;
   agentId?: string;
-  gateway?: GatewayName;
   state: AgentConnectionsState;
   catalog: ExtensionCatalogEntry[];
   requester: Requester;
-  backState: { backTo: string };
   openSettings: (kind: "extension" | "mcp", id: string, row: string) => void;
 }) {
   const singleUser = () => isSingleUser(props.requester);
@@ -90,20 +85,10 @@ export function AgentConnectionsView(props: {
               return src !== broken() ? src : undefined;
             };
             const extension = () => matchingExtension(connection, props.catalog);
-            // Settings open in place. An extension with its own page keeps its link.
             const settingsId = () => {
               if (!props.agentId) return undefined;
               // The ID of an MCP connection is the server name.
-              if (connection.kind === "mcp") return connection.id;
-              const match = extension();
-              return match && !(match.tier === "bespoke-route" && match.configRoutePath && props.requester.isExtensionEnabled(match.id))
-                ? match.id : undefined;
-            };
-            const href = () => {
-              if (!props.agentId) return undefined;
-              const match = extension();
-              if (!match) return undefined;
-              return agentExtensionHref(match, props.agentId, props.gateway, (id) => props.requester.isExtensionEnabled(id));
+              return connection.kind === "mcp" ? connection.id : extension()?.id;
             };
             const teamReconnect = () => connection.needsReconnect?.team === true;
             const body = () => <>
@@ -136,11 +121,7 @@ export function AgentConnectionsView(props: {
             const glyph = () => <span class="extensions-glyph" aria-hidden="true"><Icon name="settings-2" /></span>;
             return <li class="connections-row" data-row={key}>
               <div class="connections-row-main">{body()}</div>
-              <Show when={settingsId()} fallback={
-                <Show when={href()}>{(target) => <>
-                  <A class="extensions-row-hit" href={target()} state={props.backState} aria-label={`Configure ${name}`} />
-                </>}</Show>
-              }>
+              <Show when={settingsId()}>
                 {(id) => <button type="button" class="extensions-row-hit" aria-label={`Configure ${name}`}
                   onClick={() => props.openSettings(connection.kind === "mcp" ? "mcp" : "extension", id(), key)} />}
               </Show>
@@ -158,7 +139,7 @@ export function AgentConnectionsView(props: {
                   </Tooltip>
                 </div>
               </Show>
-              <Show when={settingsId() || href()}>{glyph()}</Show>
+              <Show when={settingsId()}>{glyph()}</Show>
             </li>;
           }}</For>
         </ul>

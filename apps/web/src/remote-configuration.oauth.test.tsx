@@ -2,12 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { render } from "solid-js/web";
 import { Suspense, type JSX } from "solid-js";
-import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
+import { MemoryRouter, Route } from "@solidjs/router";
 import { createFakeGateways, createFakePopup, relayPrefix } from "./remote-gateway.fixture";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./lib/capabilities";
-import { activeScope, selectScope } from "./components/CredentialScopeTabs.testing";
-import { ExtensionDetails } from "./pages/ExtensionDetails";
-import { McpServerDetails } from "./pages/McpServerDetails";
+import { createSettingsViewHost } from "./remote-configuration.settings-view.testing";
+import { mountExtensionsPanel } from "./components/chat/ExtensionSettings.test-harness";
 import { OAUTH_FLOW_TIMEOUT_MS, OAUTH_POLL_INTERVAL_MS } from "./lib/oauth-popup-flow";
 import type { ExtensionCatalogEntry } from "./api/extensions";
 
@@ -31,7 +30,7 @@ const server = (partial: Record<string, unknown> = {}) => ({
 let gateways: ReturnType<typeof createFakeGateways>;
 let container: HTMLElement;
 let dispose: (() => void) | undefined;
-let history: ReturnType<typeof createMemoryHistory>;
+let settings: ReturnType<typeof createSettingsViewHost>;
 let personal: "disconnected" | "connected" | "needs_reconnect";
 let popup: ReturnType<typeof createFakePopup>;
 let open: MockInstance<typeof window.open>;
@@ -39,16 +38,35 @@ const tick = () => vi.advanceTimersByTimeAsync(0);
 const text = () => container.textContent ?? "";
 const button = (name: string) => Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent?.trim().startsWith(name));
 
-function mount(path: string) {
-  history = createMemoryHistory();
-  history.set({ value: path, replace: true });
+/** Opens the settings view in the panel. */
+function openSettings(kind: "extension" | "mcp", id: string, agentId = "assistant@east") {
+  settings = createSettingsViewHost();
+  settings.show({ kind, agentId, id });
   dispose = render(() => (
-    <MemoryRouter history={history} root={(props) => <Suspense>{props.children}</Suspense>}>
-      <Route path="/agents/:agentId/extensions/:extensionId" component={() => <ExtensionDetails />} />
-      <Route path="/agents/:agentId/mcp-servers/:serverName" component={McpServerDetails} />
-      <Route path="/review-away" component={() => <h1>Other page</h1>} />
+    <MemoryRouter root={(props) => <Suspense>{props.children}</Suspense>}>
+      <Route path="*" component={settings.SettingsViewHost} />
     </MemoryRouter>
   ), container);
+}
+const radio = (name: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((item) => item.textContent?.trim() === name);
+/** Buttons of menus and dialogs, which open outside the container. */
+const anywhere = (role: string, name: string) => Array.from(document.body.querySelectorAll<HTMLButtonElement>(`[role="${role}"] button, button[role="${role}"]`)).find((item) => item.textContent?.trim() === name);
+const closeSettings = async () => {
+  settings.close();
+  await vi.waitFor(() => expect(text()).toContain("Settings closed"));
+};
+const type = (selector: string, value: string) => {
+  const field = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  field.value = value;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+};
+async function confirmServerRemoval() {
+  await vi.waitFor(() => expect(container.querySelector('[aria-label="More for Docs"]')).not.toBeNull());
+  container.querySelector<HTMLButtonElement>('[aria-label="More for Docs"]')!.click();
+  await vi.waitFor(() => expect(anywhere("menuitem", "Remove from East Assistant…")).toBeDefined());
+  anywhere("menuitem", "Remove from East Assistant…")!.click();
+  await vi.waitFor(() => expect(anywhere("alertdialog", "Remove")).toBeDefined());
+  anywhere("alertdialog", "Remove")!.click();
 }
 
 beforeEach(() => {
@@ -86,7 +104,7 @@ afterEach(() => {
 });
 
 async function connectMcp() {
-  mount(`/agents/${agent}/mcp-servers/docs`);
+  openSettings("mcp", "docs");
   await vi.waitFor(() => expect(button("Connect Docs")).toBeDefined());
   button("Connect Docs")!.click();
   await tick();
@@ -110,7 +128,7 @@ describe("MCP sign-in of a remote agent", () => {
     await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
     expect(popup.closed).toBe(true);
     expect(text()).not.toContain("Finish the sign-in");
-    // The page never navigates itself, never sends a return path, and never leaves the relay.
+    // The view never navigates, never sends a return path, and never leaves the relay.
     expect(gateways.localConfigurationRequests([/^\/api\/agents$/, /^\/api\/relay\/oauth\/start$/])).toEqual([]);
     expect(JSON.stringify(gateways.requests.map((request) => request.body))).not.toContain("returnTo");
   });
@@ -157,11 +175,11 @@ describe("MCP sign-in of a remote agent", () => {
     expect(text()).not.toContain("Finish the sign-in");
   });
 
-  it("ends the flow when the page moves to another agent, so a late connection finishes nothing there", async () => {
+  it("ends the flow when the view moves to another agent, so a late connection finishes nothing there", async () => {
     await connectMcp();
     await vi.waitFor(() => expect(popup.location.href).toBe(PROVIDER_URL));
     gateways.on("GET", new RegExp(`^${east}/api/mcp/servers\\?agent=other%40east`), { json: { canConfigureTeam: true, servers: [server()] } });
-    history.set({ value: "/agents/other%40east/mcp-servers/docs" });
+    settings.show({ kind: "mcp", agentId: "other@east", id: "docs" });
     await tick();
     expect(popup.closed).toBe(true);
     personal = "connected";
@@ -180,9 +198,9 @@ describe("MCP sign-in of a remote agent", () => {
   });
 
   it("uses the selected team scope in the start request", async () => {
-    mount(`/agents/${agent}/mcp-servers/docs`);
+    openSettings("mcp", "docs");
     await vi.waitFor(() => expect(button("Connect Docs")).toBeDefined());
-    selectScope(container, "team");
+    radio("Whole team")!.click();
     await tick();
     button("Connect Docs")!.click();
     await tick();
@@ -192,18 +210,19 @@ describe("MCP sign-in of a remote agent", () => {
   it("disconnects, refreshes the icon, and removes only through the named gateway", async () => {
     personal = "connected";
     gateways.on("POST", new RegExp(`^${east}/api/mcp/`), { json: { ok: true, server: server(), status: "unchanged" } });
-    mount(`/agents/${agent}/mcp-servers/docs`);
+    openSettings("mcp", "docs");
     await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
     button("Disconnect")!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${east}/api/mcp/oauth/disconnect?agent=${agent}&server=docs&scope=personal`));
-    button("Refresh icon")!.click();
+    await vi.waitFor(() => expect(button("Disconnect")?.disabled).toBe(false));
+    container.querySelector<HTMLButtonElement>('[aria-label="More for Docs"]')!.click();
+    await vi.waitFor(() => expect(anywhere("menuitem", "Refresh icon")).toBeDefined());
+    anywhere("menuitem", "Refresh icon")!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${east}/api/mcp/servers/icon/refresh?agent=${agent}&server=docs`));
     await vi.waitFor(() => expect(text()).toContain("No new icon found"));
-    button("Remove server")!.click();
-    await vi.waitFor(() => expect(button("Confirm remove")).toBeDefined());
-    button("Confirm remove")!.click();
+    await confirmServerRemoval();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${east}/api/mcp/servers/remove?agent=${agent}&server=docs`));
-    await vi.waitFor(() => expect(history.get()).toBe(`/chat/${agent}?panel=extensions`));
+    await vi.waitFor(() => expect(settings.shown()).toBeUndefined());
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
 });
@@ -224,9 +243,9 @@ describe("core sign-in of a remote agent", () => {
   });
 
   async function connectGoogle() {
-    mount(`/agents/${agent}/extensions/google`);
+    openSettings("extension", "google");
     await vi.waitFor(() => expect(button("Connect Google")).toBeDefined());
-    selectScope(container, "team");
+    radio("Whole team")!.click();
     await tick();
     button("Connect Google")!.click();
     await tick();
@@ -240,7 +259,7 @@ describe("core sign-in of a remote agent", () => {
     await vi.waitFor(() => expect(popup.location.href).toBe(PROVIDER_URL));
     team = { ...team, state: "connected", connected: true, scopes: ["drive"], connectedAt: 10 };
     await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
-    await vi.waitFor(() => expect(button("Disconnect Google")).toBeDefined());
+    await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
     expect(popup.closed).toBe(true);
   });
 
@@ -255,9 +274,9 @@ describe("core sign-in of a remote agent", () => {
 
   it("does not take an old connection for a new grant when the connection time stays the same", async () => {
     team = { ...team, state: "needs_reconnect", connected: false };
-    mount(`/agents/${agent}/extensions/google`);
+    openSettings("extension", "google");
     await vi.waitFor(() => expect(button("Connect Google") ?? button("Reconnect")).toBeDefined());
-    selectScope(container, "team");
+    radio("Whole team")!.click();
     await tick();
     button("Reconnect")!.click();
     await tick();
@@ -266,21 +285,20 @@ describe("core sign-in of a remote agent", () => {
     await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
     await vi.waitFor(() => expect(text()).toContain("closed before the connection finished"));
     expect(button("Reconnect")?.disabled).toBe(false);
-    expect(text()).not.toContain("Connected as");
+    expect(text()).not.toContain("Connected");
   });
 
-  it("starts no status refresh after the page closes during a core disconnect", async () => {
+  it("starts no status refresh after the settings close during a core disconnect", async () => {
     team = { ...team, state: "connected", connected: true, scopes: ["drive"], connectedAt: 10 };
     let finish: (() => void) | undefined;
     gateways.on("POST", `${east}/api/oauth/google/disconnect?agent=${agent}&scope=team`, () => new Promise((resolve) => { finish = () => resolve({ json: { state: "disconnected", connected: false, provider: "google" } }); }));
-    mount(`/agents/${agent}/extensions/google`);
-    await vi.waitFor(() => expect(button("Connect Google") ?? button("Disconnect Google")).toBeDefined());
-    selectScope(container, "team");
-    await vi.waitFor(() => expect(button("Disconnect Google")).toBeDefined());
-    button("Disconnect Google")!.click();
+    openSettings("extension", "google");
+    await vi.waitFor(() => expect(button("Connect Google") ?? button("Disconnect")).toBeDefined());
+    radio("Whole team")!.click();
+    await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
+    button("Disconnect")!.click();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    history.set({ value: "/review-away" });
-    await vi.waitFor(() => expect(text()).toContain("Other page"));
+    await closeSettings();
     const before = gateways.requests.length;
     finish!();
     await tick();
@@ -294,22 +312,22 @@ describe("core sign-in of a remote agent", () => {
     team = { ...team, state: "connected", connected: true, scopes: ["drive"], connectedAt: 10 };
     gateways.on("GET", `${east}/api/oauth/google/status?agent=${agent}&scope=personal`, { json: { state: "connected", connected: true, provider: "google", scopes: ["drive"], connectedAt: 20, canConfigureTeam: true } });
     gateways.on("POST", `${east}/api/oauth/google/disconnect?agent=${agent}&scope=personal`, { json: { state: "disconnected", connected: false, provider: "google" } });
-    mount(`/agents/${agent}/extensions/google`);
+    openSettings("extension", "google");
     await vi.waitFor(() => expect(answerCapabilities).toBeDefined());
     await tick();
     // No scope is read or chosen before the requester is known.
     expect(gateways.log().filter((line) => line.includes("/oauth/google/status"))).toEqual([]);
     answerCapabilities();
-    await vi.waitFor(() => expect(button("Disconnect Google")).toBeDefined());
-    expect(activeScope(container)).toBe("personal");
-    button("Disconnect Google")!.click();
+    await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
+    expect(radio("Just me")?.getAttribute("aria-checked")).toBe("true");
+    button("Disconnect")!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${east}/api/oauth/google/disconnect?agent=${agent}&scope=personal`));
   });
 
   it("shows a failed capabilities read with a Retry instead of choosing a scope, and recovers without navigation", async () => {
     let capabilities: { status: number; json: unknown } = { status: 500, json: {} };
     gateways.on("GET", `${east}/api/capabilities`, () => capabilities);
-    mount(`/agents/${agent}/extensions/google`);
+    openSettings("extension", "google");
     await vi.waitFor(() => expect(text()).toContain("Could not read who you are on east."));
     expect(gateways.log().filter((line) => line.includes("/oauth/google/status"))).toEqual([]);
     capabilities = { status: 200, json: remoteCapabilities };
@@ -321,7 +339,7 @@ describe("core sign-in of a remote agent", () => {
 
   it("names a remote status refusal instead of showing a disconnected grant", async () => {
     gateways.on("GET", `${east}/api/oauth/google/status?agent=${agent}&scope=team`, { status: 403, json: { error: "forbidden" } });
-    mount(`/agents/${agent}/extensions/google`);
+    openSettings("extension", "google");
     await vi.waitFor(() => expect(text()).toContain("OAuth status failed (403)"));
   });
 });
@@ -332,15 +350,17 @@ describe("MCP configuration of a remote agent", () => {
     gateways.on("GET", `${east}/api/mcp/servers/config?agent=${agent}&server=docs`, { json: { name: "docs", type: "http", editable: true, config: { url: "https://docs.test/mcp" } } });
     gateways.on("POST", `${east}/api/mcp/servers/config?agent=${agent}&server=docs`, (request) => ({ json: { name: "docs", type: "http", editable: true, config: (request.body as { config: unknown }).config } }));
     gateways.on("POST", `${east}/api/mcp/servers/label?agent=${agent}&server=docs`, { json: { ok: true } });
-    mount(`/agents/${agent}/mcp-servers/docs`);
+    openSettings("mcp", "docs");
     await vi.waitFor(() => expect(container.querySelector("textarea")?.value).toContain("https://docs.test/mcp"));
-    const editor = container.querySelector("textarea")!;
-    editor.value = JSON.stringify({ url: "https://docs.test/v2" });
-    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    type("textarea", JSON.stringify({ url: "https://docs.test/v2" }));
+    await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
     button("Save")!.click();
     await vi.waitFor(() => expect(gateways.requests.find((request) => request.url === `${east}/api/mcp/servers/config?agent=${agent}&server=docs` && request.method === "POST")?.body).toEqual({ config: { url: "https://docs.test/v2" } }));
-    container.querySelector("summary")!.click();
-    button("Update name and description")!.click();
+    await vi.waitFor(() => expect(text()).toContain("Saved"));
+    button("Name and description")!.click();
+    type('input[maxlength="100"]', "Manuals");
+    await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
+    button("Save")!.click();
     await vi.waitFor(() => expect(gateways.log()).toContain(`POST ${east}/api/mcp/servers/label?agent=${agent}&server=docs`));
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
@@ -348,9 +368,15 @@ describe("MCP configuration of a remote agent", () => {
   it("enables a shared catalog server for the remote agent through the relay", async () => {
     gateways.on("GET", new RegExp(`^${east}/api/mcp/servers\\?agent=${agent}`), { json: { canConfigureTeam: true, servers: [server({ shared: true, enabled: false })] } });
     gateways.on("POST", `${east}/api/mcp/servers/shared?agent=${agent}&server=docs`, (request) => ({ json: { server: server({ shared: true, enabled: (request.body as { enabled: boolean }).enabled }) } }));
-    mount(`/agents/${agent}/mcp-servers/docs`);
-    await vi.waitFor(() => expect(button("Enable")).toBeDefined());
-    button("Enable")!.click();
+    gateways.on("GET", `${east}/api/agents/${agent}/extensions`, { json: { extensions: [] } });
+    gateways.on("GET", `${east}/api/agents/${agent}/connections`, { json: { connections: [] } });
+    gateways.on("GET", new RegExp(`^${east}/api/.*top-extensions`), { json: { extensions: [], mcp: [], system: { extensions: [], mcp: [] } } });
+    dispose = mountExtensionsPanel(container, {
+      gateway: "east", ready: true, unknown: false, multiUser: false, localClis: false, enableCronMonitoring: false,
+      retry: () => undefined, isStaff: false, isSuperadmin: false, isExtensionEnabled: (id) => id === "mcp",
+    }, "assistant@east");
+    await vi.waitFor(() => expect(button("Add")).toBeDefined());
+    container.querySelector<HTMLButtonElement>('button[aria-label="Add Docs"]')!.click();
     await vi.waitFor(() => expect(gateways.requests.find((request) => request.url.includes("/mcp/servers/shared"))?.body).toEqual({ enabled: true }));
     expect(gateways.localConfigurationRequests()).toEqual([]);
   });
@@ -364,36 +390,31 @@ describe("late answers of MCP controls", () => {
     gateways.on("GET", `${east}/api/mcp/oauth/status?agent=${other}&scope=team`, { json: { servers: [{ name: "docs", auth: "oauth", state: "disconnected" }] } });
   });
 
-  it("does not navigate after the MCP page closes, and starts no refresh or error", async () => {
+  it("does not act on a late remove after the MCP settings close, and starts no refresh or error", async () => {
     personal = "connected";
     let finish: (() => void) | undefined;
     gateways.on("POST", `${east}/api/mcp/servers/remove?agent=${agent}&server=docs`, () => new Promise((resolve) => { finish = () => resolve({ json: { ok: true } }); }));
-    mount(`/agents/${agent}/mcp-servers/docs`);
-    await vi.waitFor(() => expect(button("Remove server")).toBeDefined());
-    button("Remove server")!.click();
-    await vi.waitFor(() => expect(button("Confirm remove")).toBeDefined());
-    button("Confirm remove")!.click();
+    openSettings("mcp", "docs");
+    await confirmServerRemoval();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    history.set({ value: "/review-away" });
-    await vi.waitFor(() => expect(text()).toContain("Other page"));
+    await closeSettings();
     const before = gateways.requests.length;
     finish!();
     await tick();
     await tick();
-    expect(history.get()).toBe("/review-away");
+    expect(settings.shown()).toBeUndefined();
     expect(gateways.requests.length).toBe(before);
   });
 
-  it("starts no list refresh after the page closes during a disconnect", async () => {
+  it("starts no list refresh after the settings close during a disconnect", async () => {
     personal = "connected";
     let finish: (() => void) | undefined;
     gateways.on("POST", `${east}/api/mcp/oauth/disconnect?agent=${agent}&server=docs&scope=personal`, () => new Promise((resolve) => { finish = () => resolve({ json: { ok: true } }); }));
-    mount(`/agents/${agent}/mcp-servers/docs`);
+    openSettings("mcp", "docs");
     await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
     button("Disconnect")!.click();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    history.set({ value: "/review-away" });
-    await vi.waitFor(() => expect(text()).toContain("Other page"));
+    await closeSettings();
     const before = gateways.requests.length;
     finish!();
     await tick();
@@ -401,34 +422,31 @@ describe("late answers of MCP controls", () => {
     expect(gateways.requests.length).toBe(before);
   });
 
-  it("does not leave the page for the old agent when its remove ends late", async () => {
+  it("does not close the settings of the new agent when its remove ends late", async () => {
     personal = "connected";
     let finish: (() => void) | undefined;
     gateways.on("POST", `${east}/api/mcp/servers/remove?agent=${agent}&server=docs`, () => new Promise((resolve) => { finish = () => resolve({ json: { ok: true } }); }));
-    mount(`/agents/${agent}/mcp-servers/docs`);
-    await vi.waitFor(() => expect(button("Remove server")).toBeDefined());
-    button("Remove server")!.click();
-    await vi.waitFor(() => expect(button("Confirm remove")).toBeDefined());
-    button("Confirm remove")!.click();
+    openSettings("mcp", "docs");
+    await confirmServerRemoval();
     await vi.waitFor(() => expect(finish).toBeDefined());
-    history.set({ value: `/agents/${other}/mcp-servers/docs` });
-    await vi.waitFor(() => expect(button("Remove server")).toBeDefined());
+    settings.show({ kind: "mcp", agentId: "other@east", id: "docs" });
+    await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
     finish!();
     await tick();
     await tick();
-    expect(history.get()).toBe(`/agents/${other}/mcp-servers/docs`);
-    expect(button("Remove server")?.disabled).toBe(false);
+    expect(settings.shown()).toEqual({ kind: "mcp", agentId: "other@east", id: "docs" });
+    expect(button("Disconnect")?.disabled).toBe(false);
   });
 
-  it("ignores a late disconnect error of the old agent and keeps the new page usable", async () => {
+  it("ignores a late disconnect error of the old agent and keeps the new view usable", async () => {
     personal = "connected";
     let fail: (() => void) | undefined;
     gateways.on("POST", `${east}/api/mcp/oauth/disconnect?agent=${agent}&server=docs&scope=personal`, () => new Promise((resolve) => { fail = () => resolve({ status: 403, json: { error: "forbidden" } }); }));
-    mount(`/agents/${agent}/mcp-servers/docs`);
+    openSettings("mcp", "docs");
     await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
     button("Disconnect")!.click();
     await vi.waitFor(() => expect(fail).toBeDefined());
-    history.set({ value: `/agents/${other}/mcp-servers/docs` });
+    settings.show({ kind: "mcp", agentId: "other@east", id: "docs" });
     await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
     fail!();
     await tick();
@@ -442,13 +460,16 @@ describe("late answers of MCP controls", () => {
     gateways.on("GET", `${east}/api/mcp/servers/config?agent=${agent}&server=docs`, { json: { name: "docs", type: "http", editable: true, config: { url: "https://east.test/mcp" } } });
     gateways.on("GET", `${east}/api/mcp/servers/config?agent=${other}&server=docs`, { json: { name: "docs", type: "http", editable: true, config: { url: "https://other.test/mcp" } } });
     gateways.on("POST", `${east}/api/mcp/servers/config?agent=${other}&server=docs`, { json: { name: "docs", type: "http", editable: true, config: {} } });
-    mount(`/agents/${agent}/mcp-servers/docs`);
+    openSettings("mcp", "docs");
     await vi.waitFor(() => expect(container.querySelector("textarea")?.value).toContain("east.test"));
     const editor = container.querySelector("textarea")!;
     editor.value = JSON.stringify({ url: "https://draft.test/mcp" });
     editor.dispatchEvent(new Event("input", { bubbles: true }));
-    history.set({ value: `/agents/${other}/mcp-servers/docs` });
+    settings.show({ kind: "mcp", agentId: "other@east", id: "docs" });
     await vi.waitFor(() => expect(container.querySelector("textarea")?.value).toContain("other.test"));
+    expect(button("Save")?.disabled ?? true).toBe(true);
+    type("textarea", JSON.stringify({ url: "https://other.test/v2" }));
+    await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
     button("Save")!.click();
     await vi.waitFor(() => expect(gateways.requests.some((request) => request.method === "POST" && request.url.includes("/mcp/servers/config"))).toBe(true));
     expect(JSON.stringify(gateways.requests.filter((request) => request.method === "POST").map((request) => request.body))).not.toContain("draft.test");

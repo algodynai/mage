@@ -37,8 +37,7 @@ import { EditAgentRedirect } from "./pages/EditAgentRedirect";
 import { ScheduleRuns } from "./pages/ScheduleRuns";
 import { WebhookRuns } from "./pages/WebhookRuns";
 import { JobRunPage } from "./pages/RunPage";
-import { ExtensionDetails } from "./pages/ExtensionDetails";
-import { McpServerDetails } from "./pages/McpServerDetails";
+import { SETTINGS_REDIRECT_PATHS, SettingsRedirect } from "./pages/SettingsRedirect";
 import { ChatProject } from "./pages/ChatProject";
 import { RemovedFeature } from "./pages/RemovedFeature";
 import { SharedChat } from "./pages/SharedChat";
@@ -408,11 +407,7 @@ export default function App() {
         <Route path="/agents/:agentId/schedules/:jobId/runs" component={ScheduleRuns} />
         <Route path="/agents/:agentId/webhooks/:name/runs" component={WebhookRuns} />
         <Route path="/agents/:agentId/schedules/:jobId/runs/:runId" component={JobRunPage} />
-        <Route path="/agents/:agentId/mcp-servers/:serverName" component={McpServerDetails} />
-        <Route
-          path={["/agents/:agentId/extensions/:extensionId", "/agents/:agentId/extensions/:extensionId/config"]}
-          component={() => <ExtensionDetails />}
-        />
+        <Route path={SETTINGS_REDIRECT_PATHS} component={SettingsRedirect} />
         <Route path={["/rooms/:roomId", "/rooms/:gateway/:roomId"]} component={RoomRoute} preload={preloadRoom} />
         <Route path="/p/:id" component={ChatProject} preload={preloadProject} />
         <Route path={["/board", "/board/*rest", "/projects", "/projects/*rest", "/slices/*rest"]} component={RemovedFeature} />

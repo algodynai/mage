@@ -38,10 +38,8 @@ const NOT_SET_UP: ScopeStatus = { tone: "off", label: "Not set up" };
  * from an extension's config JSON-schema and `requiredSecrets`, then submits
  * through the extension write path: secrets become `$env:` refs in agent.yaml
  * with the value stored in the agent's `.env`, non-secrets are written verbatim
- * into agent.yaml, and the extension is enabled. Rendered inside the extension
- * details page (`/agents/:agentId/extensions/:extensionId`, also served at the
- * legacy `.../config` path), which owns the back link and heading and passes
- * the catalog entry it already loaded.
+ * into agent.yaml, and the extension is enabled. Rendered inside the settings of
+ * the extension, which own the heading and pass the catalog entry they loaded.
  */
 function WarningIcon() {
   return (

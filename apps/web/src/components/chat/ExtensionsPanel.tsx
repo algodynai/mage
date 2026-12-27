@@ -14,6 +14,8 @@ import { createAgentConnections } from "./agent-connections";
 import { AgentConnectionsView } from "./AgentConnectionsView";
 import { ExtensionLogo } from "./ExtensionLogo";
 import { ExtensionDetails } from "../../pages/ExtensionDetails";
+import { ReleaseCatalog } from "../../pages/admin/ReleaseCatalog";
+import { ExtensionIcon } from "../../pages/admin/ExtensionIcon";
 import { McpServerDetails } from "../../pages/McpServerDetails";
 import { isSingleUser } from "../../lib/requester";
 import "./ExtensionsPanel.css";
@@ -34,7 +36,6 @@ export function ExtensionsPanel(props: {
   const requester = props.extensions.requester;
   const gateway = () => props.extensions.target()?.gateway;
   const target = props.extensions.target;
-  const [customTarget, setCustomTarget] = createSignal<ReturnType<typeof target>>();
   const canAddCustom = () => requester().isExtensionEnabled("mcp") && props.extensions.mcp()?.canConfigureTeam !== false;
 
   const panelId = createUniqueId();
@@ -114,20 +115,25 @@ export function ExtensionsPanel(props: {
 
   const view = props.view ?? createExtensionsView();
   const currentTab = view.tab;
+  /** The open settings or page, in place of the list. */
+  const nested = () => view.settings() ?? view.page();
+  const canBrowse = () => isSingleUser(requester()) || requester().isSuperadmin;
+  // A lost access closes the catalog, as the button that opens it goes away.
+  createEffect(() => { if (view.page() === "catalog" && requester().ready && !canBrowse()) view.close(); });
   let scroller: HTMLDivElement | undefined;
   let list: HTMLDivElement | undefined;
   /** Opens the settings in place. Back returns to `row`. */
   const openSettings = (kind: SettingsKind, id: string, row?: string, adding?: string) =>
     view.open(id, { kind, row, adding, scrollTop: scroller?.scrollTop });
   // Back to the list: read it again, so that it shows what changed in the settings.
-  createEffect(on(view.settings, (open, was) => {
+  createEffect(on(nested, (open, was) => {
     if (open || !was) return;
     void props.extensions.refresh();
-    if (was.adding) void connections.refresh();
+    if (typeof was === "object" && was.adding) void connections.refresh();
   }, { defer: true }));
   // Return to the scroll position and the row that was opened, as soon as the list is on screen.
   createEffect(() => {
-    if (view.settings()) return;
+    if (nested()) return;
     const ready = currentTab() === "connections" ? connections.mainState() !== "loading" : props.extensions.state() !== "loading";
     if (!ready) return;
     queueMicrotask(() => {
@@ -266,15 +272,19 @@ export function ExtensionsPanel(props: {
         <div class="extensions-add-heading">
           <h3>Add to {props.agentName}</h3>
           <div class="extensions-heading-actions">
-            <Show when={isSingleUser(requester()) || requester().isSuperadmin}>
-              <A class="extensions-heading-button" href={gateway() === undefined ? "/settings/extensions" : `/settings/admin/extensions?gateway=${encodeURIComponent(gateway()!)}`}>
-                <Icon name="layout-grid" aria-hidden="true" />Browse the catalog
-              </A>
+            <Show when={canBrowse()}>
+              <span class="extensions-view-opener" data-row="view:catalog">
+                <button type="button" class="extensions-heading-button" onClick={() => view.openPage("catalog", scroller?.scrollTop)}>
+                  <Icon name="layout-grid" aria-hidden="true" />Browse the catalog
+                </button>
+              </span>
             </Show>
             <Show when={canAddCustom()}>
-              <button type="button" class="extensions-heading-button" onClick={() => setCustomTarget(target())}>
-                <Icon name="plus" aria-hidden="true" />Add custom extension
-              </button>
+              <span class="extensions-view-opener" data-row="view:add">
+                <button type="button" class="extensions-heading-button" onClick={() => view.openPage("add", scroller?.scrollTop)}>
+                  <Icon name="plus" aria-hidden="true" />Add custom extension
+                </button>
+              </span>
             </Show>
           </div>
         </div>
@@ -308,9 +318,25 @@ export function ExtensionsPanel(props: {
     </Match>
   </Choose>;
 
+  const catalogView = () => <ReleaseCatalog gateway={gateway()} ready={!!target() && canBrowse()} canWrite={canBrowse()}
+    icon={(src) => <ExtensionIcon src={src} />}
+    frame={(actions, content) => <div class="ext-settings extensions-catalog">
+      <div class="ext-settings-scroll">
+        <div class="ext-settings-top">
+          <div class="ext-settings-title">
+            <h3 tabIndex={-1} ref={(element) => queueMicrotask(() => element.focus())}>Catalog</h3>
+            <p>Installed extensions are available to every agent. Add them to {props.agentName} from the list.</p>
+          </div>
+          {actions}
+        </div>
+        {content}
+      </div>
+    </div>} />;
+
   return <div class="extensions-panel">
-    <Show when={view.settings()} keyed fallback={
-      <div class="extensions-list" ref={list}>
+    <Show when={view.settings()} keyed fallback={<Choose>
+      <Match when={view.page() === "catalog"}>{catalogView()}</Match>
+      <Match when={!view.page()}><div class="extensions-list" ref={list}>
         <PanelViewSwitch label="Show" views={views} value={currentTab()} onChange={view.setTab} panelId={panelId} />
         <div class="extensions-panel-view" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${currentTab()}`}>
           <div class="extensions-panel-scroll" ref={scroller}>
@@ -326,8 +352,8 @@ export function ExtensionsPanel(props: {
             </Choose>
           </div>
         </div>
-      </div>
-    }>
+      </div></Match>
+    </Choose>}>
       {(open) => <Show when={target()} fallback={<p class="extensions-panel-scroll" role="status">Loading extension…</p>}>
         {(current) => open.kind === "mcp" ? <McpServerDetails
           panel={{
@@ -341,10 +367,10 @@ export function ExtensionsPanel(props: {
           }} />}
       </Show>}
     </Show>
-    <AddCustomExtension popup agentId={canAddCustom() ? target()?.id : undefined}
+    <AddCustomExtension popup agentId={canAddCustom() ? target()?.id : undefined} agentName={props.agentName}
       gateway={gateway()} singleUser={isSingleUser(requester())} user={requester().user}
-      list={props.extensions.mcp()} open={!!customTarget() && customTarget() === target()}
-      onOpenChange={(open) => setCustomTarget(open ? target() : undefined)}
-      reload={props.extensions.refresh} />
+      list={props.extensions.mcp()} open={view.page() === "add"} listShown={!nested()}
+      onClose={() => { if (view.page() === "add") view.close(); }}
+      onDirtyChange={view.setDirty} reload={props.extensions.refresh} />
   </div>;
 }

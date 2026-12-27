@@ -1,23 +1,23 @@
-.mcp-ext-dialog button {
-  border: 1px solid var(--line-control);
-  border-radius: var(--r-md);
-  padding: 6px 9px;
-  color: var(--ink);
-  background: var(--hover);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-}
-.mcp-ext-dialog button:disabled { opacity: .5; cursor: default; }
-.mcp-ext-dialog-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--scrim); }
-.mcp-ext-dialog { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--line-control); border-radius: var(--r-lg); padding: 20px; color: var(--ink); background: var(--raised); }
-.mcp-ext-dialog::backdrop { background: var(--scrim); }
-.mcp-ext-dialog form { display: grid; gap: 14px; }
-.mcp-ext-dialog h2 { margin: 0; font-size: 18px; }
-.mcp-ext-dialog label { display: grid; gap: 5px; font-size: 13px; }
-.mcp-ext-dialog input[type=url] { width: 100%; box-sizing: border-box; border: 1px solid var(--line-control); border-radius: var(--r-md); padding: 9px; color: var(--ink); background: var(--canvas); }
-.mcp-ext-dialog fieldset { border: 0; padding: 0; margin: 0; display: flex; gap: 16px; }
-.mcp-ext-dialog fieldset label { display: flex; align-items: center; gap: 5px; }
-.mcp-ext-dialog-actions { display: flex; justify-content: end; gap: 8px; }
-.mcp-ext-dialog input[type=radio] { accent-color: var(--ink); }
-.mcp-ext-error { color: var(--danger); font-size: 12px; margin: 0; }
+/* The add view of the Extensions panel. Layout, fields and footer come from the settings views. */
+.ext-add .ext-add-fields { display: flex; flex-direction: column; gap: 18px; }
+.ext-add .ext-config-field { display: flex; flex-direction: column; min-width: 0; }
+.ext-add .ext-config-input { box-sizing: border-box; width: 100%; min-width: 0; }
+.ext-add .ext-config-input[aria-invalid="true"] { outline: 1px solid var(--danger); outline-offset: 0; }
+.ext-add .ext-config-input[aria-invalid="true"]:focus-visible { outline-offset: 1px; }
+.ext-add .ext-config-input:disabled { color: var(--ink-muted); }
+.extensions-panel .ext-add-error { margin: 0; color: var(--danger); font: 400 13px/18px var(--font); }
+.extensions-panel .ext-add p { margin: 0; }
+.ext-add-link { padding: 0; border: 0; background: none; color: var(--ink); font: 500 13px/18px var(--font); text-decoration: underline; cursor: pointer; }
+
+/* OAuth app step. */
+.ext-add-url { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+.ext-add-url code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 13px/18px var(--mono); }
+.ext-add-steps { display: flex; flex-direction: column; gap: 24px; margin: 0; padding: 0; list-style: none; }
+.ext-add-steps > li { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px; }
+.ext-add-steps > li::before { grid-row: 1 / span 2; counter-increment: ext-add-step; content: counter(ext-add-step) "."; font: 600 14px/20px var(--font); }
+.ext-add-steps { counter-reset: ext-add-step; }
+.extensions-panel .ext-add-steps .ext-add-step { margin: 0 0 12px; color: var(--ink); font: 500 14px/20px var(--font); }
+.ext-add-steps .ext-add-fields { grid-column: 2; }
+.ext-add-steps .ext-add-fields .ext-config-label { color: var(--ink-muted); }
+.ext-add-steps .ext-add-redirect { grid-column: 2; display: flex; flex-direction: column; gap: 6px; }
+.ext-add-redirect .ext-config-input[aria-invalid="true"] { outline: 1px solid var(--danger); }

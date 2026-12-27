@@ -368,6 +368,19 @@ describe("?mcp= on a chat route", () => {
     expect(container.textContent).not.toContain("Access refused");
   });
 
+  it("puts no ext or mcp in the address for the add and catalog views", async () => {
+    setCapabilitiesForTests(capabilities);
+    options = { capabilities, extraFetch: withServer };
+    mount("/chat/sage?keep=value&panel=extensions");
+    await waitPanel("Extensions");
+    for (const [name, heading] of [["Add custom extension", "Add custom extension"], ["Browse the catalog", "Catalog"]]) {
+      (await waitFor(() => getByRole(container, "button", { name }))).click();
+      await waitFor(() => expect(getByRole(container, "heading", { name: heading })).toBeTruthy());
+      expect(location.search).toBe("?keep=value");
+      back().click();
+    }
+  });
+
   it("keeps one of ext and mcp in the address", async () => {
     setCapabilitiesForTests(capabilities);
     options = { capabilities, extraFetch: withServer };

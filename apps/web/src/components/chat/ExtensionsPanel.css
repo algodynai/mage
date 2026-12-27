@@ -307,6 +307,9 @@
   margin-inline-start: auto;
 }
 
+/* Marks the button that Back returns to. */
+.extensions-view-opener { display: contents; }
+
 .extensions-heading-button {
   display: inline-flex;
   align-items: center;
@@ -352,11 +355,11 @@
 }
 
 @media (max-width: 480px) {
-  .extensions-add-heading:has(.extensions-heading-button + .extensions-heading-button) h3 {
+  .extensions-add-heading:has(.extensions-view-opener + .extensions-view-opener) h3 {
     flex-basis: 100%;
   }
 
-  .extensions-heading-actions:has(.extensions-heading-button + .extensions-heading-button) {
+  .extensions-heading-actions:has(.extensions-view-opener + .extensions-view-opener) {
     margin-inline-start: -10px;
   }
 }

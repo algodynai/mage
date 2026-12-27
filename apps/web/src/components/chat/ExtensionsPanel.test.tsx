@@ -338,10 +338,9 @@ test.each([false, true])("uses a popup for a local custom MCP server in multi-us
     }} /></MemoryRouter>, root);
     if (multiUser) setRequester({ ...who, user: { id: "ada" } });
     fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Add custom extension" })));
-    const dialog = getByRole(document.body, "dialog", { name: "Add custom extension" });
-    if (multiUser) expect((getByRole(dialog, "radio", { name: "Just me" }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.input(getByRole(dialog, "textbox", { name: "MCP server URL" }), { target: { value: "https://cedar.example/mcp" } });
-    fireEvent.click(getByRole(dialog, "button", { name: "Add and connect" }));
+    if (multiUser) expect(getByRole(root, "radio", { name: "Just me" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.input(getByRole(root, "textbox", { name: "MCP server URL" }), { target: { value: "https://cedar.example/mcp" } });
+    fireEvent.click(getByRole(root, "button", { name: "Add and connect" }));
     await waitFor(() => expect(popup.location.href).toBe(authorize));
     expect(post).toHaveBeenCalledWith({ url: "https://cedar.example/mcp", credentialScope: multiUser ? "personal" : "team" });
     expect(queryByRole(document.body, "dialog")).toBeNull();

@@ -187,30 +187,8 @@ it("keeps the original bytes and mode after a reload failure or a write from an 
   expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
 });
 
-// Settings seam, listed under Testing Decisions of ALG-1139.
-it("reads and saves the hop limit, drops the key at the default and refuses bad values", async () => {
-  const config = async () => JSON.parse(await fs.readFile(file, "utf8"));
-  const save = (hopLimit: unknown) => request("PUT", settings + "/hop-limit", { hopLimit });
-  const before = await config();
-  // The setting does nothing without Natural conversations, so the field is absent.
-  expect(await (await request("GET", settings)).json()).not.toHaveProperty("hopLimit");
-  expect((await request("PUT", "/api/me/durable-mode", { enabled: true })).status).toBe(200);
-  expect(await (await request("GET", settings)).json()).toMatchObject({ hopLimit: 3 });
-  expect((await save(7)).status).toBe(200);
-  expect((await config()).agentConversations).toEqual({ hopLimit: 7 });
-  expect(await (await request("GET", settings)).json()).toMatchObject({ hopLimit: 7 });
-  for (const bad of [0, 11, 2.5, "4", undefined]) {
-    const response = await save(bad);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "invalid_body" });
-  }
-  expect((await config()).agentConversations).toEqual({ hopLimit: 7 });
-  expect((await save(3)).status).toBe(200);
-  expect(await config()).toEqual(before);
-});
-
-// ALG-1158: the seams are in its Testing Decisions (HTTP, files on disk), approved by Pom on the issue.
-it("saves the hop limit on its own route and keeps the switch on both routes", async () => {
+// ALG-1158 and ALG-1166: the seams are in their Testing Decisions (HTTP, files on disk), approved by Pom on the issues.
+it("saves the hop limit on its own route, keeps the switch, drops the default and has no old route", async () => {
   const url = "/api/admin/agent-conversations";
   const config = async () => JSON.parse(await fs.readFile(file, "utf8"));
   const { listSettingsChanges } = await import("../audit/store.js");
@@ -231,9 +209,10 @@ it("saves the hop limit on its own route and keeps the switch on both routes", a
   expect(await (await request("GET", url)).json()).toEqual({ hopLimit: 7 });
   expect((await request("PUT", url, { hopLimit: 3 })).status).toBe(200);
   expect((await config()).agentConversations).toEqual({ enabled: false });
-  expect((await request("PUT", settings + "/hop-limit", { hopLimit: 5 })).status).toBe(200);
-  expect((await config()).agentConversations).toEqual({ enabled: false, hopLimit: 5 });
-  expect((await request("PUT", settings + "/hop-limit", { hopLimit: 3 })).status).toBe(200);
+  // Natural conversations on or off, the subagent settings have no hop limit.
+  expect((await request("PUT", "/api/me/durable-mode", { enabled: true })).status).toBe(200);
+  expect(await (await request("GET", settings)).json()).not.toHaveProperty("hopLimit");
+  expect((await request("PUT", settings + "/hop-limit", { hopLimit: 5 })).status).toBe(404);
   expect((await config()).agentConversations).toEqual({ enabled: false });
 
   for (const hopLimit of [0, 11, 2.5, "4", undefined]) {

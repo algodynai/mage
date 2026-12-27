@@ -1035,10 +1035,6 @@ api.route("/", createAgentConversationsSettingsRoutes({ isSuperadmin: isSuperadm
 
 api.route("/", createSubagentsSettingsRoutes({
   isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin, showsLocalClis, listModels: modelAccess.listModels,
-  naturalConversations: async (c) => {
-    const owner = await agentRunOwner(c);
-    return durableModeEnabledFor(owner === "local" ? undefined : owner);
-  },
 }));
 
 const modelQuotaBody = z.object({ enabled: z.boolean().optional(), display: z.enum(["used", "left"]).optional() })

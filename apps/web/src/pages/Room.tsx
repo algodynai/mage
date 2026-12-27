@@ -10,7 +10,7 @@ import { archiveRoom, fetchRoom, fetchRoomFeed, fetchRoomFiles, fetchRoomMessage
   roomAgentMention, roomFileHref, roomHref, saveRoomSharing, uploadRoomFile, type RoomDetail, type RoomRef, type RoomScope, type RoomThread } from "../api/rooms";
 import { RoomMessageContent, type RoomRunSelection, type RoomTurnSelection } from "../components/rooms/MentionPill";
 import { RoomAgentAvatar, RoomFaces, RoomPersonAvatar } from "../components/rooms/RoomAgentAvatar";
-import { isSingleUser, useRequester } from "../lib/requester";
+import { agentConversationsOff, isSingleUser, useRequester } from "../lib/requester";
 import { PageToolbar } from "../components/PageToolbar";
 import { createAppViews } from "../components/chat/appViews";
 import { createFeedWindow, FEED_PAGE_SIZE } from "../components/chat/feed-window";
@@ -430,7 +430,7 @@ function RoomView(props: { room: RoomRef }) {
               <Icon name="scroll-text" aria-hidden="true" />
             </button>
           </Tooltip>
-          <Show when={!agentRuns.absent()}>
+          <Show when={!agentRuns.absent() && (!agentConversationsOff(requester()) || agentRuns.live())}>
             <Tooltip label="Agent Conversations" detail={agentConversationsHint(agentRuns)} placement="bottom">
               <button ref={runsButton} type="button" class="chat-toolbar-button"
                 aria-label="Agent Conversations" aria-pressed={runsPressed()}

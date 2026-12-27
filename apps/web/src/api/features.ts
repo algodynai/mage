@@ -6,6 +6,7 @@ export type LangfuseField = "publicKey" | "secretKey" | "baseUrl";
 export type Features = {
   /** `jobs` and `agents` count the enabled jobs only. */
   scheduler: { state: "on" | "off"; jobs: number; agents: number };
+  agentConversations: { state: "on" | "off" };
   subagents: { state: "on" | "off" };
   orchestrator: { state: FeatureState; projects: number; settings: { projects: string[]; concurrency: number } };
   langfuse: { state: FeatureState; host: string; settings: { publicKey?: string; secretKeySet: boolean; baseUrl: string; locked: LangfuseField[] } };

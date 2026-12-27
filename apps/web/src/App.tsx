@@ -107,6 +107,9 @@ const LazyAdminQuotaPage = lazy(() => import("./pages/admin/Quota"));
 const LazyAgentManagementPage = lazy(() => import("./pages/admin/AgentManagement"));
 const LazyFeaturesPage = lazy(() => import("./pages/Features"));
 const LazyAdminFeaturesPage = lazy(() => import("./pages/Features").then((module) => ({ default: module.AdminFeatures })));
+const LazyAgentConversationsSettingsPage = lazy(() => import("./pages/AgentConversationsSettings"));
+const LazyAdminAgentConversationsSettingsPage = lazy(() => import("./pages/AgentConversationsSettings")
+  .then((module) => ({ default: module.AdminAgentConversationsSettings })));
 const LazySubagentsPage = lazy(() => import("./pages/Subagents"));
 const LazyAdminSkillsPage = lazy(() => import("./pages/admin/Skills"));
 const LazyLocalSkillsPage = lazy(() => import("./pages/LocalSkills"));
@@ -442,6 +445,7 @@ export default function App() {
           <Route path="/extensions/:tab?" component={settingsPage(ConfigurationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
           <Route path="/mcp-servers/:tab?" component={settingsPage(ConfigurationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />
           <Route path="/skills" component={settingsPage(ConfigurationRoute, "skills", LazyLocalSkillsPage)} preload={preloadSettings("skills")} />
+          <Route path="/agent-conversations" component={settingsPage(ConfigurationRoute, "agent-conversations", LazyAgentConversationsSettingsPage)} preload={preloadSettings("agent-conversations")} />
           <Route path="/subagents" component={settingsPage(ConfigurationRoute, "subagents", LazySubagentsPage)} preload={preloadSettings("subagents")} />
           <Route path="/quota" component={settingsPage(ConfigurationRoute, "quota", LazyAdminQuotaPage)} preload={preloadSettings("quota")} />
           <Route path="/admin/users" component={settingsPage(AdministrationRoute, "users", LazyAdminUsersPage)} preload={preloadSettings("users")} />
@@ -452,6 +456,7 @@ export default function App() {
           <Route path="/admin/extensions/:tab?" component={settingsPage(AdministrationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
           <Route path="/admin/mcp-servers/:tab?" component={settingsPage(AdministrationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />
           <Route path="/admin/skills" component={settingsPage(AdministrationRoute, "skills", LazyAdminSkillsPage)} preload={preloadSettings("skills")} />
+          <Route path="/admin/agent-conversations" component={settingsPage(AdministrationRoute, "agent-conversations", LazyAdminAgentConversationsSettingsPage)} preload={preloadSettings("agent-conversations")} />
           <Route path="/admin/quota" component={settingsPage(AdministrationRoute, "quota", AdminQuotaRoute)} preload={preloadSettings("quota")} />
         </Route>
         {/* Old settings URLs keep working. */}

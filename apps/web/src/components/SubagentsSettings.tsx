@@ -2,7 +2,7 @@ import { Icon } from "./ui/Icon";
 import { For, Index, Show, createResource, createSignal, createUniqueId } from "solid-js";
 import type { ManagementMode } from "../api/agent-management";
 import type { GatewayName } from "../api/gateway";
-import { fetchSubagentModels, removeSubagentProfile, saveBuiltinModels, saveHopLimit } from "../api/subagents-settings";
+import { fetchSubagentModels, removeSubagentProfile, saveBuiltinModels } from "../api/subagents-settings";
 import { createCachedRead } from "../lib/cached-read";
 import { subagentsQuery } from "../lib/page-reads";
 import { resolveModelChoice } from "../desktop-setup/api";
@@ -13,16 +13,11 @@ import { providerBrand } from "../desktop-setup/ModelPicker";
 import { ActionMenu } from "./ui/ActionMenu";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Button } from "./ui/Button";
-import { ListRow, ListRows, SettingRow, SettingsSection } from "./settings";
+import { ListRow, ListRows, SettingsSection } from "./settings";
 import { Notice, WarningBox } from "./ui/Notice";
 import { Skeleton } from "./ui/Skeleton";
-import { Stepper } from "./ui/Stepper";
 import { Switch } from "./ui/Switch";
 import "./SubagentsSettings.css";
-
-function hopHelp(hops: number) {
-  return `How many times two agents can go back and forth in one conversation. A hop is one question and its reply, so ${hops === 1 ? "1 hop is" : `${hops} hops are`} up to ${hops * 2} turns between the same two agents. It doesn’t limit how many agents a conversation can reach.`;
-}
 
 export function SubagentsSettings(props: { gateway?: GatewayName; place: string; embedded?: boolean; cliMode?: ManagementMode }) {
   const settings = createCachedRead(() => subagentsQuery(props.gateway));
@@ -41,34 +36,6 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
   const builtinEnabled = () => switchPending() ?? loaded()?.builtinModels ?? true;
   const heading = () => props.embedded ? "h3" : "h2";
   const id = createUniqueId();
-
-  const [pendingHops, setPendingHops] = createSignal<number>();
-  const [hopError, setHopError] = createSignal(false);
-  let savingHops = false;
-
-  /** One save runs at a time. A click during a save is kept, and the last value is saved next. */
-  async function changeHops(hopLimit: number) {
-    setPendingHops(hopLimit);
-    setHopError(false);
-    if (savingHops) return;
-    savingHops = true;
-    // The loop keeps its own saved value: a closed page no longer updates `loaded()`.
-    let saved = loaded()?.hopLimit;
-    try {
-      for (let next = pendingHops(); next !== undefined && next !== saved; next = pendingHops()) {
-        const value = next;
-        await saveHopLimit(value, props.gateway);
-        saved = value;
-        settings.mutate((current) => current && { ...current, hopLimit: value });
-      }
-      void settings.refetch();
-    } catch {
-      setHopError(true);
-    } finally {
-      savingHops = false;
-      setPendingHops(undefined);
-    }
-  }
 
   async function toggleBuiltin() {
     if (switchPending() !== undefined) return;
@@ -109,15 +76,6 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
     <Show when={settings.loading() && !loaded() && !settings.error()}><Skeleton rows={3} label="Loading subagent settings" /></Show>
     <Show when={settings.error()}>
       <Notice onAction={() => void settings.refetch()} busy={settings.loading()}>Couldn’t load the subagent settings.</Notice>
-    </Show>
-    <Show when={loaded()?.hopLimit !== undefined}>
-      <SettingsSection title="Agent Conversations" heading={heading()}>
-        <SettingRow label="Agent-to-agent hops" help={hopHelp(pendingHops() ?? loaded()!.hopLimit!)}
-          below={<Show when={hopError()}><p class="setting-row-error" role="alert">Couldn’t save. Try again.</p></Show>}>
-          {(field) => <Stepper value={pendingHops() ?? loaded()!.hopLimit!} min={1} max={10} label="Agent-to-agent hops"
-            decrementLabel="Fewer hops" incrementLabel="More hops" id={field.id} describedBy={field.describedBy} onChange={(value) => void changeHops(value)} />}
-        </SettingRow>
-      </SettingsSection>
     </Show>
     <Show when={loaded()?.available && loaded()}>{(data) => <>
       <SettingsSection title="Profiles" heading={heading()} help={props.embedded ? "Models you name and describe. Agents see them first." : "Models you name and describe, so agents know when to pick each one."}

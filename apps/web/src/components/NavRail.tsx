@@ -24,7 +24,8 @@ import "./NavRail.css";
 const destinations: { label: string; icon: IconName; section: SectionId; enabled?: () => boolean; naturalOnly?: true }[] = [
   { label: "Orchestrator", icon: "workflow", section: "orchestrator", enabled: () => isExtensionEnabled("orchestrator") },
   { label: "Agents", icon: "contact", section: "agents" },
-  { label: "Agent Conversations", icon: "bot-message-square", section: "agent-conversations", naturalOnly: true },
+  { label: "Agent Conversations", icon: "bot-message-square", section: "agent-conversations", naturalOnly: true,
+    enabled: () => isExtensionEnabled("agentConversations") },
   { label: "Skills", icon: "book-open", section: "skills" },
   { label: "Dashboards", icon: "chart-line", section: "dashboards" },
   { label: "Artifacts", icon: "shapes", section: "artifacts" },

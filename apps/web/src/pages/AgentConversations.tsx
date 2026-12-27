@@ -1,3 +1,4 @@
+import { A } from "@solidjs/router";
 import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { PageToolbar } from "../components/PageToolbar";
@@ -10,6 +11,8 @@ import { Icon } from "../components/ui/Icon";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { knownAgents } from "../lib/agent-list";
+import { capabilities, capabilitiesFailed, capabilitiesReady, isExtensionEnabled } from "../lib/capabilities";
+import { isSuperadmin } from "../lib/roles";
 import { ConversationList } from "./agent-conversations/ConversationList";
 import { createAgentConversationsPage, type AgentConversationsPageState, type AgentConversationsView } from "./agent-conversations/page-state";
 import { RunTable } from "./agent-conversations/RunTable";
@@ -120,6 +123,9 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
     const running = `${conversations} ${conversations === 1 ? "conversation" : "conversations"} running`;
     return agents ? `${running} · ${agents} ${agents === 1 ? "agent" : "agents"} working` : running;
   };
+  const off = () => capabilitiesReady() && !capabilitiesFailed() && !isExtensionEnabled("agentConversations");
+  const featuresHref = () => !capabilities.multiUser ? "/settings/features"
+    : isSuperadmin(capabilities.user?.role) ? "/settings/admin/features" : undefined;
   const filtered = () => !!(page.loaded()?.filter.agent || page.loaded()?.filter.q);
   const count = () => {
     const loaded = page.loaded();
@@ -147,6 +153,12 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
             <Button size="sm" onClick={() => void page.unanswered().find((reader) => reader.gateway === gateway)?.refresh()}>Retry</Button>
           </p>
         }</For>
+        <Show when={off()}>
+          <p class="agent-conversations-page-note agent-conversations-page-off">
+            Agents can't ask each other right now.
+            <Show when={featuresHref()}>{(href) => <> <A href={href()}>Turn it on in Features</A></>}</Show>
+          </p>
+        </Show>
         <Show when={page.loaded()} fallback={
           <Show when={page.failed()} fallback={<p class="agent-conversations-page-note" role="status">Loading…</p>}>
             <p class="agent-conversations-page-note" role="alert">

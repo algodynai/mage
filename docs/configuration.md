@@ -509,7 +509,7 @@ Classic sessions default to `queue` and also use it when configured with `steer`
 
 Agent-to-agent callers can identify the sending agent and hop count. Root `agentLoop.maxAgentTurns` defaults to 8 consecutive agent-authored inbound turns per conversation, and `agentLoop.maxHops` defaults to 5. Either value can be overridden for an agent with the same `agentLoop` object in `agent.yaml`. Human-authored turns reset the consecutive-turn counter; turns over either limit are completed silently without invoking the model.
 
-Root `agentConversations.hopLimit` is a different limit. It is an integer from 1 to 10, default 3. **Settings → Subagents**, `PUT /api/admin/subagents/hop-limit` and `PUT /api/admin/agent-conversations` write it, and the default removes the key. A change applies to the next call.
+Root `agentConversations.hopLimit` is a different limit. It is an integer from 1 to 10, default 3. **Settings → Agent Conversations** and `PUT /api/admin/agent-conversations` write it, and the default removes the key. A change applies to the next call.
 
 Root `agentConversations.enabled: false` turns Agent Conversations off for the whole gateway: chats, jobs, webhooks, rooms and linked gateways. `PUT /api/admin/features/agentConversations` writes it, and a hand edit applies too, without a restart. It is not under `extensions`. See [API](api.md#agent-conversations-settings).
 

@@ -501,7 +501,7 @@ it("starts a request that waited for the user with the limit that applies at tha
   await desktop.script("Lode is done.");
   pom.send("Start.");
   const card = await pom.card("Count.");
-  expect((await hub.request("alice", "/api/admin/subagents/hop-limit", json("PUT", { hopLimit: 6 }))).status).toBe(200);
+  expect((await hub.request("alice", "/api/admin/agent-conversations", json("PUT", { hopLimit: 6 }))).status).toBe(200);
   // The hub sends the new limit at its next tick.
   await new Promise((resolve) => setTimeout(resolve, 2_000));
   // The run starts before the laptop can read the limit again.

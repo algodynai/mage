@@ -5,6 +5,7 @@ import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentConversation, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun } from "@mage/shared/types";
 import { AgentConversations } from "./AgentConversations";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 
 let signedIn: { name: string; image: string } | undefined;
 vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: signedIn ? { user: { id: "u1", ...signedIn } } : null }) }));
@@ -837,5 +838,32 @@ describe("Conversations of linked gateways", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(titles()).not.toContain("Sync the roadmap");
     expect(note()).toBeNull();
+  });
+});
+
+describe("while Agent Conversations is off", () => {
+  const line = () => queryByText(container, /Agents can't ask each other right now\./);
+  const link = () => queryByRole(container, "link", { name: "Turn it on in Features" });
+  afterEach(() => resetCapabilitiesForTests());
+
+  it.each([
+    ["a single user", { multiUser: false }, "/settings/features"],
+    ["a superadmin", { multiUser: true, user: { id: "u1", role: "superadmin" } }, "/settings/admin/features"],
+    ["an admin", { multiUser: true, user: { id: "u1", role: "admin" } }, null],
+    ["a member", { multiUser: true, user: { id: "u1", role: "user" } }, null],
+  ] as const)("shows the history under one line, with a link only for %s who can change it", async (_who, capabilities, href) => {
+    setCapabilitiesForTests(capabilities);
+    mount();
+    await waitFor(() => getByText(container, "Weekly portfolio review"));
+    expect(line()).toBeTruthy();
+    expect(link()?.getAttribute("href") ?? null).toBe(href);
+  });
+
+  it("has no line while the feature is on, or before the capabilities are read", async () => {
+    mount();
+    await waitFor(() => getByText(container, "Weekly portfolio review"));
+    expect(line()).toBeNull();
+    setCapabilitiesForTests({ extensions: { agentConversations: true } });
+    expect(line()).toBeNull();
   });
 });

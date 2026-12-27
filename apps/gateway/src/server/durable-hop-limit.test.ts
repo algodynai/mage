@@ -46,7 +46,7 @@ it("applies the configured limit to calls, results, the error and the run detail
 
 const put = (body: unknown) => ({ method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 async function setLimit(gateway: Gateway, hopLimit: number, user: "local" | "alice" | "bob" = "local") {
-  return gateway.request(user, "/api/admin/subagents/hop-limit", put({ hopLimit }));
+  return gateway.request(user, "/api/admin/agent-conversations", put({ hopLimit }));
 }
 
 it("saves without the subagents extension, and applies the change to the next call of a running conversation", async () => {

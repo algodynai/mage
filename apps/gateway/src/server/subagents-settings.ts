@@ -66,14 +66,12 @@ async function readRawConfig(file: string) {
   return { text, config: JSON.parse(text) as RawConfig };
 }
 
-async function readSettings(showsHopLimit: boolean) {
+async function readSettings() {
   const { config } = await readRawConfig(getConfigPath());
   const subagents = config.extensions?.subagents;
   const available = isExtensionLoaded("subagents");
   const [builtin, clis] = await Promise.all([builtInModels(), cliInstallStates()]);
-  // The page hides the section for an account without Natural conversations, which the setting does nothing for.
-  const hopLimit = showsHopLimit ? { hopLimit: config.agentConversations?.hopLimit ?? DEFAULT_HOP_LIMIT } : {};
-  return { available, builtinModels: subagents?.builtinModels !== false, profiles: subagents?.profiles ?? [], builtin, clis, ...hopLimit };
+  return { available, builtinModels: subagents?.builtinModels !== false, profiles: subagents?.profiles ?? [], builtin, clis };
 }
 
 class SubagentsOff extends Error {}
@@ -224,7 +222,7 @@ function saveSettings(c: Context, change: (settings: Settings) => SettingsAuditC
 }
 
 /** The default limit is not stored. The switch of the feature is in the same key and stays. */
-async function saveHopLimit(c: Context, page = subagentsPage) {
+async function saveHopLimit(c: Context) {
   const body = await c.req.json<{ hopLimit?: unknown }>().catch(() => null);
   const parsed = HopLimitSchema.safeParse(body?.hopLimit);
   if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
@@ -235,7 +233,7 @@ async function saveHopLimit(c: Context, page = subagentsPage) {
     if (Object.keys(next).length) config.agentConversations = next;
     else delete config.agentConversations;
     return diffSettings({ hopLimit: before }, { hopLimit });
-  }, page);
+  }, conversationsPage);
 }
 
 async function saveProfile(c: Context) {
@@ -266,7 +264,7 @@ export function createAgentConversationsSettingsRoutes(deps: {
   });
   routes.use("*", deps.checkWriteOrigin);
   routes.get("/", (c) => c.json({ hopLimit: configuredHopLimit() }));
-  routes.put("/", (c) => saveHopLimit(c, conversationsPage));
+  routes.put("/", (c) => saveHopLimit(c));
   return routes;
 }
 
@@ -274,7 +272,6 @@ export function createSubagentsSettingsRoutes(deps: {
   isSuperadmin: (c: Context) => Promise<boolean>;
   checkWriteOrigin: MiddlewareHandler;
   showsLocalClis: (c: Context) => Promise<boolean>;
-  naturalConversations: (c: Context) => Promise<boolean>;
   listModels: ReturnType<typeof createModelAccess>["listModels"];
 }) {
   const routes = new Hono().basePath("/admin/subagents");
@@ -284,9 +281,7 @@ export function createSubagentsSettingsRoutes(deps: {
     await next();
   });
   routes.use("*", deps.checkWriteOrigin);
-  routes.get("/", async (c) => c.json(await readSettings(await deps.naturalConversations(c))));
-  // The limit is a root setting, so it saves also while the subagents extension is off.
-  routes.put("/hop-limit", (c) => saveHopLimit(c));
+  routes.get("/", async (c) => c.json(await readSettings()));
   routes.get("/models", async (c) => {
     const singleUserOnly = await deps.showsLocalClis(c);
     const [models, clis] = await Promise.all([deps.listModels({ singleUserOnly }), cliInstallStates()]);

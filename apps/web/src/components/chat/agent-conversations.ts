@@ -49,7 +49,7 @@ export function createAgentRunList(read: (signal: AbortSignal) => Promise<AgentR
   void refresh();
 
   return {
-    listed, list, failed, absent, refresh, revision,
+    listed, list, failed, absent, live, refresh, revision,
     /** Makes the open run read its detail again. */
     revise: () => setRevision((value) => value + 1),
     loaded: () => runs() !== undefined,

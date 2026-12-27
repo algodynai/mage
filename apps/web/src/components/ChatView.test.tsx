@@ -4323,6 +4323,7 @@ describe("ChatView abort handling", () => {
     async function renderMentionChat(options: {
       agentId?: string; gateway?: string; agents?: typeof askable | null; items?: FeedItem[];
     } = {}) {
+      setCapabilitiesForTests({ extensions: { agentConversations: true } });
       await seedDurableMode(true);
       const agentId = options.agentId ?? "agent-1";
       routeState.agentId = agentId;
@@ -4359,6 +4360,32 @@ describe("ChatView abort handling", () => {
     // The picker shows its choices when the new read of the list is back.
     const shown = (container: HTMLElement) => waitFor(() => expect(menu(container)).not.toBeNull());
     const hint = (container: HTMLElement) => container.querySelector(".composer-mention-hint")?.textContent ?? "";
+
+    it("has no picker and no mention button while Agent Conversations is off", async () => {
+      setCapabilitiesForTests({});
+      await seedDurableMode(true);
+      routeState.agentId = "agent-1";
+      fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Iris", durable: true });
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/askable-agents")) return Response.json({ agents: askable, instructions: "" });
+        if (url.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
+        if (url.endsWith("/threads") || url.endsWith("/relay/device-links")) return Response.json([]);
+        if (url.includes("/feed?")) return Response.json(feedWindow([]));
+        return new Response(null, { status: 404 });
+      });
+      const { container } = renderView();
+      const composer = () => container.querySelector("textarea.input") as HTMLTextAreaElement;
+      await waitFor(() => expect(composer()).toBeTruthy());
+      await tick();
+      type(composer(), "Have @");
+      await tick();
+      expect(menu(container)).toBeNull();
+      expect(queryByRole(container, "button", { name: "Mention an agent" })).toBeNull();
+      // The switch comes back without a new mount.
+      setCapabilitiesForTests({ extensions: { agentConversations: true } });
+      await within(container).findByRole("button", { name: "Mention an agent" });
+    });
 
     it("picks an agent by key, by pointer and by button, and names them in the hint", async () => {
       const { container, composer } = await renderMentionChat();

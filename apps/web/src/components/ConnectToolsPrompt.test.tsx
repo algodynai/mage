@@ -35,7 +35,6 @@ vi.mock("../api/connect-prompt", () => ({
 vi.mock("../api/top-extensions", () => ({ fetchTopExtensions: m.fetchTopExtensions }));
 vi.mock("../api/agents", () => ({ fetchAgents: m.fetchAgents }));
 vi.mock("../api/extensions", () => ({
-  detailsPath: (a: string, e: string) => `/agents/${a}/extensions/${e}`,
   fetchAgentExtensions: m.fetchAgentExtensions,
   patchAgentExtension: m.patchAgentExtension,
   fetchOAuthScopeState: m.fetchOAuthScopeState,

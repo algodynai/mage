@@ -92,7 +92,7 @@ test("a pending save does not delay a newly selected agent or overwrite its pane
   expect(getByRole(root, "heading", { name: "On for ash" })).toBeTruthy();
 });
 
-test("uses the shared MCP route and opens registered panels or their existing pages", async () => {
+test("uses the shared MCP route and opens registered panels, with chat links until they register", async () => {
   const calls: unknown[] = [];
   const server = { name: "atlas", title: "Atlas MCP", shared: true, enabled: true, auth: "none", type: "http" };
   const top = { extensions: [], mcp: [], system: { extensions: [], mcp: [] } };
@@ -119,7 +119,7 @@ test("uses the shared MCP route and opens registered panels or their existing pa
   expect(getByRole(root, "button", { name: "Configure Atlas MCP" })).toBeTruthy();
   expect(queryByRole(root, "link", { name: "Configure Atlas MCP" })).toBeNull();
   expect(getByRole(root, "link", { name: "Open Scheduler" }).getAttribute("href")).toBe("/chat/pif%40studio?panel=jobs");
-  expect(getByRole(root, "link", { name: "Open Webhooks" }).getAttribute("href")).toBe("/agents/pif%40studio/extensions/webhooks");
+  expect(getByRole(root, "link", { name: "Open Webhooks" }).getAttribute("href")).toBe("/chat/pif%40studio?panel=webhooks");
   expect(queryByRole(root, "switch", { name: "Webhooks" })).toBeNull();
   register(true);
   fireEvent.click(getByRole(root, "button", { name: "Open Scheduler" }));
@@ -650,7 +650,7 @@ test("disconnects an own grant with a busy state, refreshes, and shows a disconn
   expect(getByRole(root, "button", { name: "Disconnect your own Exa connection" }).hasAttribute("disabled")).toBe(false);
 });
 
-test("links rows to their details pages, bespoke when loaded, MCP route, and no link without a matching extension", async () => {
+test("opens the settings of each row with a matching extension or MCP server, and has no page link", async () => {
   const catalog = [
     catalogEntry("googleDrive", { enabled: false, oauth: { provider: "google", scopes: [] } }),
     catalogEntry("gmail", { enabled: true, tier: "bespoke-route", configRoutePath: "/agents/pif/gmail", oauth: { provider: "google", scopes: [] } }),
@@ -675,16 +675,20 @@ test("links rows to their details pages, bespoke when loaded, MCP route, and no 
   });
   await waitFor(() => expect(getAllByRole(root, "listitem").length).toBe(4));
   const items = getAllByRole(root, "listitem");
-  expect(within(items[0]).getByRole("link").getAttribute("href")).toBe("/agents/pif/gmail");
+  expect(within(items[0]).getByRole("button", { name: "Configure Google" })).toBeTruthy();
+  expect(within(items[0]).queryByRole("link")).toBeNull();
   expect(within(items[1]).queryByRole("link")).toBeNull();
   expect(within(items[1]).getByRole("button", { name: "Disconnect your own Slack connection" })).toBeTruthy();
   expect(within(items[2]).getByRole("button", { name: "Configure Exa" })).toBeTruthy();
   expect(within(items[2]).queryByRole("link")).toBeNull();
   expect(within(items[3]).queryByRole("link")).toBeNull();
   expect(within(items[3]).getByRole("button", { name: "Configure Notion" })).toBeTruthy();
+  // The Google connection opens the enabled Gmail, not the disabled Drive.
+  within(items[0]).getByRole("button", { name: "Configure Google" }).click();
+  await waitFor(() => expect(queryByRole(root, "heading", { name: "gmail" })).toBeTruthy());
 });
 
-test("row links and disconnect use a linked agent's qualified id and relay", async () => {
+test("row settings and disconnect use a linked agent's qualified id and relay", async () => {
   const catalog = [
     catalogEntry("googleDrive", { oauth: { provider: "google", scopes: [] } }),
     catalogEntry("exa", { displayName: "Exa" }),

@@ -3,49 +3,55 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { McpServerDetails } from "./McpServerDetails";
 import { ToastHost } from "../lib/toast";
+import { useRequester } from "../lib/requester";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+import { createExtensionsView } from "../components/chat/extensions-view";
+import type { OAuthResult } from "../lib/oauth-return";
 
 vi.mock("../auth/client", () => ({
   useSession: () => () => ({ isPending: false, data: { user: { id: "alice" } } }),
 }));
-vi.mock("@solidjs/router", () => ({
-  A: (props: { href: string; children: unknown }) => <a href={props.href}>{String(props.children)}</a>,
-  useParams: () => ({ agentId: "oauth-return", serverName: "webflow" }),
-  useLocation: () => ({ state: undefined }),
-  useNavigate: () => vi.fn(),
-}));
-
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
+  resetCapabilitiesForTests();
   document.body.replaceChildren();
-  window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
 
-describe("MCP OAuth return", () => {
-  it("shows Connected on Whole team before cold-load server data arrives and consumes the result URL", () => {
-    window.history.replaceState(null, "", "/agents/oauth-return/mcp-servers/webflow?keep=yes&oauth=connected&oauth_scope=team#settings");
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+/** The settings view, opened by a link with a sign-in result. The chat reads the address and gives the result. */
+function SettingsView(props: { result: OAuthResult }) {
+  setCapabilitiesForTests({ multiUser: true });
+  const requester = useRequester(() => undefined);
+  const view = createExtensionsView();
+  view.open("webflow", { kind: "mcp", result: props.result });
+  return <McpServerDetails panel={{ id: "oauth-return", name: "webflow", gateway: undefined, agentName: "Pif", requester,
+    view, toggle: () => undefined, onChanged: () => {} }} />;
+}
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-    dispose = render(() => <><McpServerDetails /><ToastHost /></>, document.body);
+describe("MCP OAuth return", () => {
+  it("shows Connected before cold-load server data arrives, then selects Whole team", async () => {
+    const response = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn(() => response.promise));
+
+    dispose = render(() => <><SettingsView result={{ status: "connected", scope: "team" }} /><ToastHost /></>, document.body);
 
     expect(document.querySelector('[data-testid="toast-success"]')?.textContent).toContain("Connected to Webflow");
-    const selected = document.querySelector('[role="tab"][aria-selected="true"]');
-    expect(selected?.textContent).toContain("Whole team");
-    expect(window.location.pathname + window.location.search + window.location.hash).toBe("/agents/oauth-return/mcp-servers/webflow?keep=yes#settings");
+    response.resolve(Response.json({ servers: [{ name: "webflow", type: "http", auth: "oauth", state: "connected", personalState: "connected", teamState: "connected" }] }));
+    await tick(); await tick();
+    expect(document.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain("Whole team");
   });
 
   it("shows a denied sign-in immediately and keeps it visible when status loading fails", async () => {
-    window.history.replaceState(null, "", "/agents/oauth-return/mcp-servers/webflow?oauth=error&oauth_scope=personal&oauth_error=Access+denied");
     const response = Promise.withResolvers<Response>();
     vi.stubGlobal("fetch", vi.fn(() => response.promise));
-    dispose = render(() => <McpServerDetails />, document.body);
+    dispose = render(() => <SettingsView result={{ status: "error", scope: "personal", error: "Access denied" }} />, document.body);
 
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("Access denied");
-    expect(window.location.search).toBe("");
     response.resolve(new Response("Unavailable", { status: 503 }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("Access denied");
-    expect(document.body.textContent).toContain("Failed to load MCP server.");
+    expect(document.body.textContent).toContain("Failed to load extension.");
   });
 });

@@ -521,9 +521,11 @@ to support reuse; the host currently has no per-server opt-out.
 
 Old Board, Projects, and Slice bookmarks show a removal notice with a link home. Chat Projects open at `/p/:id`.
 
+Old extension, `/config`, MCP server and Webhooks addresses (`/agents/:agentId/extensions/...`, `/agents/:agentId/mcp-servers/...`) redirect to the chat with the matching panel open.
+
 ## Optional routes
 
-Optional route bundles register under `apps/web/src/extensions/*/routes.tsx`. New extension UI should declare capability/config routes and remain buildable when package is absent.
+Optional route bundles register under `apps/web/src/extensions/*/routes.tsx`. New extension UI should declare capability routes and remain buildable when package is absent.
 
 ## Remote web development
 

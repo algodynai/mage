@@ -25,11 +25,6 @@ const { fetchWebhooksMock, updateWebhookMock, createWebhookMock, deleteWebhookMo
 
 const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
 vi.mock("@solidjs/router", () => ({
-  useParams: () => ({
-    get agentId() {
-      return route.agentId?.() ?? "scribe";
-    },
-  }),
   useNavigate: () => navigateMock,
   A: (props: { href: string; children?: JSX.Element }) => (
     <a href={props.href}>{props.children}</a>
@@ -60,8 +55,10 @@ vi.mock("../api/gateway", async (original) => ({
 vi.mock("../api/extensions", () => ({ fetchAgentExtensions: fetchAgentExtensionsMock }));
 
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
-import WebhooksConfigPage from "../extensions/webhooks/WebhooksRoute";
 import { WebhooksBody } from "./WebhooksConfig";
+
+/** The Webhooks view of the chat panel, for the agent that the test selects. */
+const WebhooksView = () => <WebhooksBody agentId={route.agentId?.() ?? "scribe"} />;
 
 let container: HTMLElement;
 let dispose: (() => void) | undefined;
@@ -113,7 +110,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("WebhooksConfigPage", () => {
+describe("WebhooksBody", () => {
   it("shows provenance and the outcome of the latest delivery", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 19, 21));
@@ -123,7 +120,7 @@ describe("WebhooksConfigPage", () => {
       askedBy: { at: new Date(2026, 11, 19, 20, 5).toISOString(), conversation: "main" },
       lastCall: { at: new Date(2026, 11, 18, 19, 15).toISOString(), outcome: "refused", reason: "bad_signature" },
     }]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(container.textContent).toContain("Asked byPif, in Main · today 8:05 PM");
     expect(container.textContent).toContain("Last callyesterday 7:15 PM · Refused · signature didn't match");
@@ -142,7 +139,7 @@ describe("WebhooksConfigPage", () => {
       name: "triage", enabled: true, credentialMode: "team", url: WEBHOOK_URL,
       askedBy: { at: "2025-11-30T22:14:00.000Z", ...askedBy },
     }]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(container.textContent).toContain(`Asked byIris, ${label} · `);
     expect(threadList.mock.calls).toHaveLength("conversation" in askedBy && askedBy.conversation.startsWith("thread:") ? 1 : 0);
@@ -166,7 +163,7 @@ describe("WebhooksConfigPage", () => {
       name: "triage", enabled: true, credentialMode: "team", url: WEBHOOK_URL,
       lastCall: { at: new Date(2026, 11, 19, 20, 5).toISOString(), outcome, reason },
     }]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(container.querySelector("dd")?.textContent).toBe(`today 8:05 PM${label ? ` · ${label}` : ""}`);
     expect(container.textContent).not.toContain("Asked by");
@@ -175,7 +172,7 @@ describe("WebhooksConfigPage", () => {
   it("reads a linked agent's webhooks through its gateway", async () => {
     route.agentId = () => "agent@east";
     fetchAgentsMock.mockResolvedValue([{ id: "agent@east", name: "Cedar", gateway: "east" }]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(fetchWebhooksMock).toHaveBeenCalledWith("agent@east", "east");
     expect(getByRole(container, "heading", { name: "1 webhook" })).toBeTruthy();
@@ -185,7 +182,7 @@ describe("WebhooksConfigPage", () => {
   });
 
   it("counts visible webhooks and offers Add when the requester can create", async () => {
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(getByRole(container, "heading", { name: "1 webhook" })).toBeTruthy();
     expect(getByRole(container, "button", { name: "Add webhook" })).toBeTruthy();
@@ -193,7 +190,7 @@ describe("WebhooksConfigPage", () => {
   it("hides ownership choices and toggles a single-user webhook without changing its stored mode", async () => {
     setCapabilitiesForTests({ multiUser: false });
     session.user = null;
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
 
     expect(queryByRole(container, "radiogroup")).toBeNull();
@@ -209,7 +206,7 @@ describe("WebhooksConfigPage", () => {
     fetchWebhooksMock.mockResolvedValue([
       { name: "triage", enabled: true, url: WEBHOOK_URL, credentialMode: "owner", ownerUserId: "previous-owner" },
     ]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
 
     expect(getByRole(container, "button", { name: "Copy URL for triage" })).toBeDefined();
@@ -219,9 +216,8 @@ describe("WebhooksConfigPage", () => {
   });
 
   it("lets a signed-in user run a Team webhook as Mine", async () => {
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
-    expect(container.querySelector("h1")?.textContent).toBe("Webhooks");
     expect(checked("Team")).toBe(true);
     radio("Mine").click();
     await settle();
@@ -245,7 +241,7 @@ describe("WebhooksConfigPage", () => {
           ownerDisplayName: "Bob",
         },
       ]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       expect(container.textContent).toContain("Owned by Bob");
       for (const control of container.querySelectorAll<HTMLButtonElement>(
@@ -269,7 +265,7 @@ describe("WebhooksConfigPage", () => {
         ownerDisplayName: "Bob",
       },
     ]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(toggle().disabled).toBe(true);
     expect(toggle().title).toBe("Only the owner can change this webhook");
@@ -286,7 +282,7 @@ describe("WebhooksConfigPage", () => {
   it("lets a member create Mine but hides Team actions", async () => {
     fetchAgentExtensionsMock.mockResolvedValue([{ id: "webhooks", canConfigureTeam: false }]);
     fetchWebhooksMock.mockResolvedValue([{ name: "triage", enabled: true, credentialMode: "team" }]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(toggle().disabled).toBe(true);
     expect(container.querySelector(".wh-more")).toBeNull();
@@ -299,7 +295,7 @@ describe("WebhooksConfigPage", () => {
   });
 
   it("lists Mine before Team", async () => {
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     const labels = Array.from(container.querySelectorAll('[role="radio"]')).map(
       (button) => button.textContent
@@ -314,7 +310,7 @@ describe("WebhooksConfigPage", () => {
       url: WEBHOOK_URL,
       credentialMode: "team",
     });
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(toggle().getAttribute("aria-label")).toBe("Enable triage webhook");
     expect(toggle().getAttribute("aria-checked")).toBe("true");
@@ -331,7 +327,7 @@ describe("WebhooksConfigPage", () => {
     const pendingHook = { name: "constructor", enabled: false, pendingApproval: true, url: WEBHOOK_URL, credentialMode: "team" };
     fetchWebhooksMock.mockResolvedValue([pendingHook]);
     updateWebhookMock.mockResolvedValue({ ...pendingHook, enabled: true, pendingApproval: false });
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(container.textContent).toContain("Waiting for approval");
@@ -345,7 +341,7 @@ describe("WebhooksConfigPage", () => {
   it("shows the URL and copies it", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     const input = container.querySelector<HTMLInputElement>(
       'input[aria-label="Webhook URL for triage"]'
@@ -364,7 +360,7 @@ describe("WebhooksConfigPage", () => {
 
   it("disables both modes and explains why without an authenticated user", async () => {
     session.user = null;
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(radio("Mine").disabled).toBe(true);
     expect(radio("Team").disabled).toBe(true);
@@ -383,7 +379,7 @@ describe("WebhooksConfigPage", () => {
           resolveUpdate = resolve;
         })
     );
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     radio("Mine").click();
     await settle();
@@ -409,7 +405,7 @@ describe("WebhooksConfigPage", () => {
           resolveUpdate = resolve;
         })
     );
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     radio("Mine").click();
     await settle();
@@ -435,7 +431,7 @@ describe("WebhooksConfigPage", () => {
           resolveUpdate = resolve;
         })
     );
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     toggle().click();
     await settle();
@@ -458,7 +454,7 @@ describe("WebhooksConfigPage", () => {
     updateWebhookMock.mockRejectedValueOnce(
       new Error("Connection lost. Try again.")
     );
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     radio("Mine").click();
     await settle();
@@ -481,7 +477,7 @@ describe("WebhooksConfigPage", () => {
           rejectLoad = reject;
         })
     );
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     expect(container.textContent).toContain("Loading webhooks…");
     rejectLoad(new Error("Webhooks unavailable. Try again."));
     await settle();
@@ -498,7 +494,7 @@ describe("WebhooksConfigPage", () => {
 
   it("explains an empty webhook list", async () => {
     fetchWebhooksMock.mockResolvedValue([]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(container.textContent).toContain("No webhooks yet");
     expect(Array.from(container.querySelectorAll("button")).filter((button) => button.textContent?.includes("Add webhook"))).toHaveLength(1);
@@ -535,7 +531,7 @@ describe("WebhooksConfigPage", () => {
         )
       );
     vi.stubGlobal("fetch", request);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await vi.advanceTimersByTimeAsync(0);
     radio("Mine").click();
     await vi.advanceTimersByTimeAsync(15_000);
@@ -588,7 +584,7 @@ describe("WebhooksConfigPage", () => {
           )
         )
     );
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await vi.advanceTimersByTimeAsync(15_000);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Loading webhooks timed out. Try again."
@@ -630,7 +626,7 @@ describe("WebhooksConfigPage", () => {
           ownerDisplayName: "Bob",
         },
       ]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     radio("Mine").click();
     setAgentId("archive");
@@ -647,10 +643,6 @@ describe("WebhooksConfigPage", () => {
     expect(container.textContent).toContain("Owned by Bob");
     expect(container.textContent).not.toContain("Owned by you");
     expect(radio("Mine").disabled).toBe(true);
-    expect(container.querySelector("a")?.getAttribute("href")).toBe(
-      "/chat/archive?panel=webhooks"
-    );
-    expect(container.textContent).toContain("Back to chat");
   });
 
   it("lets the owner switch back to Team", async () => {
@@ -669,7 +661,7 @@ describe("WebhooksConfigPage", () => {
       url: WEBHOOK_URL,
       credentialMode: "team",
     });
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     radio("Team").click();
     await settle();
@@ -689,7 +681,7 @@ describe("WebhooksConfigPage", () => {
         credentialMode: "owner",
       },
     ]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(container.textContent).toContain("Owner missing");
     expect(container.textContent).not.toContain("Owned by you");
@@ -727,7 +719,7 @@ describe("WebhooksConfigPage", () => {
     const openMenu = async (name = "triage") => click(body().querySelector<HTMLElement>(`[aria-label="More actions for ${name}"]`)!);
 
     it("opens Run history from the first menu item and closes the menu", async () => {
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await openMenu();
       const items = Array.from(body().querySelectorAll<HTMLElement>('[role="menuitem"]'));
@@ -740,7 +732,7 @@ describe("WebhooksConfigPage", () => {
     it("opens Run history for a linked agent with its qualified id", async () => {
       route.agentId = () => "pif@mac-studio";
       fetchAgentsMock.mockResolvedValue([{ id: "pif@mac-studio", name: "Pif", gateway: "mac-studio" }]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await openMenu();
       await click(body().querySelector<HTMLElement>('[role="menuitem"]')!);
@@ -749,7 +741,7 @@ describe("WebhooksConfigPage", () => {
 
     it("shows the agent's name in the description and an empty state with an Add button", async () => {
       fetchWebhooksMock.mockResolvedValue([]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       expect(container.textContent).toContain("Each call to it starts a run of Iris with the prompt you set.");
       expect(container.textContent).toContain("start Iris when something happens");
@@ -758,13 +750,13 @@ describe("WebhooksConfigPage", () => {
 
     it("falls back to the raw agent id when the agent has no name", async () => {
       fetchAgentsMock.mockResolvedValue([]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       expect(container.textContent).toContain("starts a run of scribe with");
     });
 
     it("rejects a bad name and an empty prompt under their fields and keeps what was typed", async () => {
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(byText("button", "Add webhook"));
       typeInto(field("#wh-name"), "github:push");
@@ -778,7 +770,7 @@ describe("WebhooksConfigPage", () => {
 
     it("previews the URL while typing the name and creates the webhook, then shows the URL", async () => {
       createWebhookMock.mockResolvedValue(hook({ name: "deploys", url: NEW_URL }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(byText("button", "Add webhook"));
       expect(field(".wh-preview").textContent).toBe("…/hooks/scribe/name/…");
@@ -802,7 +794,7 @@ describe("WebhooksConfigPage", () => {
       setCapabilitiesForTests({ multiUser: false, extensions: { langfuse: true } });
       session.user = null;
       createWebhookMock.mockResolvedValue(hook({ name: "deploys", url: NEW_URL }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(byText("button", "Add webhook"));
       typeInto(field("#wh-name"), "deploys");
@@ -831,7 +823,7 @@ describe("WebhooksConfigPage", () => {
 
     it("shows a server error under the field it names", async () => {
       createWebhookMock.mockRejectedValue(Object.assign(new Error("A webhook named deploys already exists."), { field: "name" }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(byText("button", "Add webhook"));
       typeInto(field("#wh-name"), "deploys");
@@ -842,7 +834,7 @@ describe("WebhooksConfigPage", () => {
     });
 
     it("hides the Langfuse checkbox when the extension is off and shows it when on", async () => {
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(byText("button", "Add webhook"));
       expect(body().textContent).not.toContain("Trace runs in Langfuse");
@@ -857,7 +849,7 @@ describe("WebhooksConfigPage", () => {
     it("opens Edit from the name with the saved values, never a secret, and saves a patch", async () => {
       fetchWebhooksMock.mockResolvedValue([hook({ hasSigningSecret: true, verification: { location: "header", fieldName: "x-check" }, maxPayloadSize: 2097152 })]);
       updateWebhookMock.mockResolvedValue(hook({ prompt: "New prompt" }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(byText("button.wh-name", "triage"));
       expect(body().textContent).toContain("Edit “triage”");
@@ -890,7 +882,7 @@ describe("WebhooksConfigPage", () => {
 
     it("adds a signing secret when editing an unsigned webhook", async () => {
       fetchWebhooksMock.mockResolvedValue([hook({ hasSigningSecret: false })]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(byText("button.wh-name", "triage"));
       await click(body().querySelector<HTMLElement>(".wh-adv-toggle")!);
@@ -931,7 +923,7 @@ describe("WebhooksConfigPage", () => {
         hook({ name: "status", prompt: "Check status" }),
         hook({ name: "private", prompt: "Private instructions", url: undefined, credentialMode: "owner", ownerUserId: "bob" }),
       ]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       expect(getByRole(container, "heading", { name: "3 webhooks" })).toBeTruthy();
       expect(container.textContent).toContain("“Check status”");
@@ -950,7 +942,7 @@ describe("WebhooksConfigPage", () => {
         run: "webhook:triage:delivery-1",
       },
     }]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     const details = container.querySelector(".wh-details")!;
     const link = details.querySelector("a")!;
@@ -966,7 +958,7 @@ describe("WebhooksConfigPage", () => {
       name: "triage", enabled: true, credentialMode: "team", url: WEBHOOK_URL,
       lastCall: { at: new Date(2026, 11, 18, 19, 15).toISOString(), outcome: "refused", reason: "bad_signature" },
     }]);
-    dispose = render(() => <WebhooksConfigPage />, container);
+    dispose = render(() => <WebhooksView />, container);
     await settle();
     const details = container.querySelector(".wh-details")!;
     expect(details.querySelector("a")).toBeNull();
@@ -976,7 +968,7 @@ describe("WebhooksConfigPage", () => {
   it("shows the review banner for a webhook waiting for approval and approves it with the switch", async () => {
       fetchWebhooksMock.mockResolvedValue([hook({ enabled: false, pendingApproval: true })]);
       updateWebhookMock.mockResolvedValue(hook({ enabled: true, pendingApproval: false }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       expect(container.textContent).toContain("Waiting for approval");
       expect(container.textContent).not.toContain("Disabled");
@@ -997,7 +989,7 @@ describe("WebhooksConfigPage", () => {
       fetchWebhooksMock.mockResolvedValue([
         { name: "triage", enabled: false, pendingApproval: true, url: WEBHOOK_URL, credentialMode: "owner", ownerUserId: "bob", ownerDisplayName: "Bob" },
       ]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       expect(container.textContent).toContain("Waiting for approval");
       expect(container.textContent).toContain("Owned by Bob");
@@ -1009,7 +1001,7 @@ describe("WebhooksConfigPage", () => {
 
     it("regenerates the URL after a confirmation and shows the new one", async () => {
       rotateWebhookMock.mockResolvedValue(hook({ url: NEW_URL }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await openMenu();
       expect(Array.from(body().querySelectorAll('[role="menuitem"]')).map((i) => i.textContent)).toEqual(["Run history", "Edit…", "Regenerate URL…", "Delete…"]);
@@ -1026,7 +1018,7 @@ describe("WebhooksConfigPage", () => {
     });
 
     it("deletes after a confirmation with Cancel focused, naming Team in multi-user only", async () => {
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await openMenu();
       await click(byText('[role="menuitem"]', "Delete…"));
@@ -1042,7 +1034,7 @@ describe("WebhooksConfigPage", () => {
 
     it("keeps the dialog open with the error when a delete fails", async () => {
       deleteWebhookMock.mockRejectedValue(new Error("Only the owner can delete this webhook."));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await openMenu();
       await click(byText('[role="menuitem"]', "Delete…"));
@@ -1055,7 +1047,7 @@ describe("WebhooksConfigPage", () => {
       setCapabilitiesForTests({ multiUser: false });
       session.user = null;
       fetchWebhooksMock.mockResolvedValue([hook()]);
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       expect(container.textContent).not.toMatch(/Runs with|Owned by|Mine/);
       expect(toggle().disabled).toBe(false);
@@ -1069,7 +1061,7 @@ describe("WebhooksConfigPage", () => {
 
     it("lets a multi-user form pick Mine and sends it", async () => {
       createWebhookMock.mockResolvedValue(hook({ name: "deploys", url: NEW_URL, credentialMode: "owner", ownerUserId: "alice" }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(container.querySelector<HTMLElement>(".wh-btn-primary")!);
       expect(body().textContent).toContain("Uses the team's connections. Only agent managers can change it.");
@@ -1086,7 +1078,7 @@ describe("WebhooksConfigPage", () => {
       route.agentId = agentId;
       let resolveCreate!: (value: unknown) => void;
       createWebhookMock.mockImplementationOnce(() => new Promise((resolve) => { resolveCreate = resolve; }));
-      dispose = render(() => <WebhooksConfigPage />, container);
+      dispose = render(() => <WebhooksView />, container);
       await settle();
       await click(container.querySelector<HTMLElement>(".wh-btn-primary")!);
       typeInto(field("#wh-name"), "deploys");

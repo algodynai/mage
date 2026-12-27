@@ -1,4 +1,6 @@
 /* The add view of the Extensions panel. Layout, fields and footer come from the settings views. */
+.ext-add .ext-settings-top { margin-bottom: 20px; }
+.extensions-panel .ext-add .ext-settings-title p { margin-top: 2px; }
 .ext-add .ext-add-fields { display: flex; flex-direction: column; gap: 18px; }
 .ext-add .ext-config-field { display: flex; flex-direction: column; min-width: 0; }
 .ext-add .ext-config-input { box-sizing: border-box; width: 100%; min-width: 0; }
@@ -10,13 +12,13 @@
 .ext-add-link { padding: 0; border: 0; background: none; color: var(--ink); font: 500 13px/18px var(--font); text-decoration: underline; cursor: pointer; }
 
 /* OAuth app step. */
-.ext-add-url { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+.ext-add-url { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .ext-add-url code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 13px/18px var(--mono); }
 .ext-add-steps { display: flex; flex-direction: column; gap: 24px; margin: 0; padding: 0; list-style: none; }
 .ext-add-steps > li { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px; }
 .ext-add-steps > li::before { grid-row: 1 / span 2; counter-increment: ext-add-step; content: counter(ext-add-step) "."; font: 600 14px/20px var(--font); }
 .ext-add-steps { counter-reset: ext-add-step; }
-.extensions-panel .ext-add-steps .ext-add-step { margin: 0 0 12px; color: var(--ink); font: 500 14px/20px var(--font); }
+.extensions-panel .ext-add-steps .ext-add-step { margin: 0 0 10px; color: var(--ink); font: 500 14px/20px var(--font); }
 .ext-add-steps .ext-add-fields { grid-column: 2; }
 .ext-add-steps .ext-add-fields .ext-config-label { color: var(--ink-muted); }
 .ext-add-steps .ext-add-redirect { grid-column: 2; display: flex; flex-direction: column; gap: 6px; }

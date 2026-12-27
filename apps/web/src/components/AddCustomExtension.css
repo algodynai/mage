@@ -11,6 +11,12 @@
 .extensions-panel .ext-add p { margin: 0; }
 .ext-add-link { padding: 0; border: 0; background: none; color: var(--ink); font: 500 13px/18px var(--font); text-decoration: underline; cursor: pointer; }
 
+/* The MCP extension of the gateway is too old for this server. */
+/* The panel colours its alerts as errors. This box is a warning, so it keeps the box colours. */
+.extensions-panel .ext-add-outdated[role="alert"] { color: var(--ink); }
+.ext-add-outdated > span { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.ext-add-outdated strong { font-weight: 600; }
+
 /* OAuth app step. */
 .ext-add-url { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .ext-add-url code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 13px/18px var(--mono); }

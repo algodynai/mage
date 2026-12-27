@@ -362,3 +362,40 @@ it("keeps Outcome unknown on a linked gateway when an update response is lost an
   await vi.waitFor(() => expect(card().getByRole("button", { name: "Actions for Sample" })).toBeTruthy());
   expect(installs).toBe(1);
 });
+
+it("shows the real version of each hand-installed row, or that it is unknown, and never offers an update", async () => {
+  const manual = (id: string, name: string, version?: string, installedVersion?: string): ReleaseCatalogRow =>
+    ({ id, name, state: "manual", usedByAgents: 0, version, installedVersion });
+  request.mockResolvedValueOnce(Response.json({ source: "fixture", fetchedAt: null, stale: false, entries: [
+    manual("older", "Older", "0.3.2", "0.2.3"),
+    manual("same", "Same", "0.3.2", "0.3.2"),
+    manual("newer", "Newer", "0.3.2", "0.4.0"),
+    manual("local", "Local", undefined, "1.0.0"),
+    manual("unknown", "Unknown", "0.3.2"),
+    manual("foreign", "Foreign"),
+  ] }));
+  dispose = render(() => <ReleaseCatalog gateway="east" ready canWrite icon={() => null} />, document.body);
+  const card = (name: string) => within(getByRole(document.body, "listitem", { name }));
+
+  await vi.waitFor(() => expect(card("Older").getByText("0.3.2 available")).toBeTruthy());
+  for (const [name, version] of [
+    ["Older", "0.2.3"],
+    ["Same", "0.3.2"],
+    ["Newer", "0.4.0"],
+    ["Local", "1.0.0"],
+    ["Unknown", "Version unknown · 0.3.2 in the catalog"],
+    ["Foreign", "Version unknown"],
+  ]) {
+    expect(card(name).getByText(`Not used by any agent · ${version}`)).toBeTruthy();
+    if (name !== "Older") expect(card(name).queryByText(/available/)).toBeNull();
+  }
+  expect(within(document.body).queryByRole("button", { name: /Update|Install/ })).toBeNull();
+  expect(within(getByRole(document.body, "heading", { name: /^Installed/ })).queryByText(/update/)).toBeNull();
+
+  const byHand = "Installed by hand, so Mage can’t update it.";
+  const reinstall = " Update the files yourself, or remove the folder from the gateway’s extensions folder and install it from here.";
+  fireEvent.click(card("Older").getByRole("button", { name: "Older" }));
+  expect(card("Older").getByText(byHand + reinstall)).toBeTruthy();
+  fireEvent.click(card("Foreign").getByRole("button", { name: "Foreign" }));
+  expect(card("Foreign").getByText(byHand)).toBeTruthy();
+});

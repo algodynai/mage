@@ -77,6 +77,12 @@ A valid `.install.json` in an extension folder marks a catalog install. The
 catalog never changes a folder without a valid record. It also never changes a
 symlink, even if its target has a valid record.
 
+A manual install can have a `manifest.json` with `{ "version": "1.2.3" }` in its
+folder. A build of the public extensions repo writes this file, and a release
+archive holds one. The catalog shows this version on the **Managed by hand** row,
+and says when the catalog has a newer one. Without the file, the row shows
+**Version unknown**. The file does not make the folder a catalog install.
+
 Removal keeps the agent settings. A loaded extension that needs the target
 blocks removal. Agent use alone does not block removal.
 

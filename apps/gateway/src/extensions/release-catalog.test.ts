@@ -155,3 +155,46 @@ describe("release catalog", () => {
     expect(await fs.readdir(root)).toEqual([]);
   });
 });
+
+describe("manual installs", () => {
+  async function manual(folder: string, id: string, manifest?: string, parent = root) {
+    const directory = path.join(parent, folder);
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(path.join(directory, "index.js"),
+      `export default { id: "${id}", displayName: "${id}", description: "Read ${id}", dependencies: [], routePrefixes: [],
+        configSchema: { safeParse: (value) => ({ success: true, data: value }) }, validateConfig: () => ({ valid: true, errors: [] }),
+        registerRoutes: () => {}, start: async () => {}, stop: async () => {}, capabilities: () => [] };`);
+    if (manifest !== undefined) await fs.writeFile(path.join(directory, "manifest.json"), manifest);
+    return directory;
+  }
+
+  it("reports the version from the folder of each manual install, or none", async () => {
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), "manual-build-"));
+    try {
+      await manual("sample", "sample", '{"version":"0.2.3"}');
+      await manual("google-atlas", "googleAtlas", '{"version":"1.5.0-beta.1"}');
+      await fs.symlink(await manual("linked", "linked", '{"version":"2.0.0"}', outside), path.join(root, "linked"));
+      await manual("bare", "bare");
+      await manual("broken", "broken", "{");
+      await manual("wrong", "wrong", '{"version":"latest"}');
+      await fs.mkdir(path.join(root, "unreadable", "manifest.json"), { recursive: true });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...fixture.catalog, extensions: [
+        fixture.entry, { ...fixture.entry, id: "googleAtlas" }, { ...fixture.entry, id: "bare" },
+      ] })));
+
+      const { entries } = await listReleaseCatalog(listConfig());
+
+      expect(Object.fromEntries(entries.map((entry) => [entry.id, [entry.state, entry.installedVersion]]))).toEqual({
+        sample: ["manual", "0.2.3"],
+        googleAtlas: ["manual", "1.5.0-beta.1"],
+        linked: ["manual", "2.0.0"],
+        bare: ["manual", undefined],
+        broken: ["manual", undefined],
+        wrong: ["manual", undefined],
+        unreadable: ["manual", undefined],
+      });
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  });
+});

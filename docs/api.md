@@ -316,6 +316,9 @@ The catalog list returns `{ source, fetchedAt, stale, error?, entries }`.
 `source` is the catalog URL. `fetchedAt` is an ISO timestamp or `null`.
 Each row includes `id`, `usedByAgents`, and `state`: `available`, `installed`,
 `update`, `manual`, or `incompatible`. A row can also include `installedVersion`.
+On a `manual` row, it is the `version` in the `manifest.json` of the extension
+folder. It is absent when that file is missing, unreadable, or has no valid
+version.
 Installed rows include `inUseBy: [{ id, name }]` while working local agents use
 the extension (directly, through a dependent extension, through a runtime it
 provides, or through MCP with `mcp.json`); the field is absent when idle.

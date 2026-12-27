@@ -371,6 +371,7 @@ export function ExtensionsPanel(props: {
       gateway={gateway()} singleUser={isSingleUser(requester())} user={requester().user}
       list={props.extensions.mcp()} open={view.page() === "add"} listShown={!nested()}
       onClose={() => { if (view.page() === "add") view.close(); }}
-      onDirtyChange={view.setDirty} reload={props.extensions.refresh} />
+      onDirtyChange={view.setDirty} reload={props.extensions.refresh}
+      onOpenCatalog={canBrowse() ? () => view.openPage("catalog") : undefined} />
   </div>;
 }

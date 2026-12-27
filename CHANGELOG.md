@@ -12,6 +12,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - You can turn multi-user on from **Settings → Features → Access → Set up**, without a change to `mage.json` and without a restart. A server offers email and password, Google, or both. The Mac app offers email and password. A superadmin sees **On** in Administration › Features.
+- A **Managed by hand** extension shows the version from the `manifest.json` in its folder, or **Version unknown**, and says when the catalog has a newer version. Before, the row showed the catalog version as if it were installed.
+- **Add custom extension** says when the MCP extension of the gateway is too old to ask for an OAuth app, and opens the catalog for the people who can use it.
 - You can turn Agent Conversations off for a gateway with its switch under **Settings → Features**, with `PUT /api/admin/features/agentConversations` or with `"agentConversations": { "enabled": false }` in `mage.json`. It is on by default and applies without a restart. While it is off, agents cannot ask each other, also in rooms and across linked gateways. Working runs finish, and past conversations stay readable. The web app then hides its menu item, the mention picker and, after the last run, the chat panel.
 - Markdown files that an agent sends have **Copy** and **Open in new window** buttons. Copy takes the raw Markdown. The new window shows the formatted document and runs no script from the file. The open button for all files now has the name **Open in new window** (before: "Open in browser" or "Open in new tab").
 

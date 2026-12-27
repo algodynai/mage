@@ -73,11 +73,30 @@ nothing until the request carries `warningAccepted: true`.
 
 ### Features
 
-- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state }, orchestrator: { state, projects, settings: { projects, concurrency } } }`. `state` is `on` or `off`. The orchestrator can also be `needs_setup` (not on, and no project folder). `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
+- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state }, orchestrator: { state, projects, settings: { projects, concurrency } }, langfuse }`. For all but `langfuse`, `state` is `on` or `off`. The orchestrator can also be `needs_setup` (not on, and no project folder). `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
 - `PUT /api/admin/features/scheduler` and `PUT /api/admin/features/subagents` take `{ enabled }` and return the new state of that feature. The change is saved in `mage.json` and applies without a restart. Other keys stay.
 - `PUT /api/admin/features/orchestrator` takes `{ enabled?, settings?: { projects?, concurrency? } }` and returns the new `orchestrator` value. A missing or empty field keeps its saved value. `concurrency` is the number of agents that work at once (default 3). Mage saves the folders as typed, trimmed. A turn-on without a folder returns 400 `needs_setup`. A folder that Mage cannot use returns 400 `invalid_projects` with `issues`, one string for each bad folder. Mage checks the folders before it saves them.
 
 Single-user owners and multi-user superadmins can use these routes on the selected gateway, also through a linked gateway. Other accounts get 403. A wrong body (also a `concurrency` that is not a positive integer) returns 400 `invalid_body`, and another id returns 404. If the save or the reload fails, the answer is 500 `apply_failed` with the reason in `message`, and `mage.json` is restored. Each change makes a `features.update` audit entry.
+
+### Langfuse
+
+`langfuse` is `{ state, host, settings: { publicKey?, secretKeySet, baseUrl, locked } }`. `state` is `on`, `off` or `needs_setup` (not on, and a key is missing). `host` is the host of `baseUrl`, or its text when it is not a URL. The settings are the values in use. No answer has the secret key.
+
+`PUT /api/admin/features/langfuse` takes `{ enabled?, settings?: { publicKey?, secretKey?, baseUrl? } }`, with at least one of the two, and returns the new `langfuse`. Mage trims each value. A field that is missing or empty keeps its saved value. Mage removes slashes at the end of `baseUrl`.
+
+Mage checks the keys (`GET <baseUrl>/api/public/projects`, 10 second timeout, no redirects) when the body has `settings` or `enabled: true` and both keys are known. The checks run in this order:
+
+| Answer | When |
+| --- | --- |
+| 400 `invalid_body` | The body does not match, or a value starts with `$env:` or `$secret:` |
+| 400 `locked`, with `field` | The body changes a field in `locked` |
+| 400 `needs_setup` | `enabled: true` without a public or secret key |
+| 400 `langfuse_refused` | Langfuse answers 401 or 403 |
+| 400 `langfuse_unreachable` | Any other failure of the check |
+| 500 `apply_failed`, with `message` | The save or the reload failed. `mage.json` and `.env` are restored |
+
+The public key and the server are saved in `mage.json`. A new secret key is saved in `$MAGE_HOME/.env` as `LANGFUSE_SECRET_KEY`, and `mage.json` refers to it. A field is in `locked` when an environment variable gives its value and `$MAGE_HOME/.env` does not hold the same value. `secretKey` is also locked when the environment sets `LANGFUSE_SECRET_KEY` outside `.env`.
 
 ### Subagent settings
 

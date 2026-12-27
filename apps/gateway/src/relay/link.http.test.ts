@@ -61,7 +61,7 @@ async function startGateway(name: string, mode: "remote" | "local", restartPort?
     cwd: gatewayDir,
     detached: true,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
-    env: { ...process.env, FIXTURE_HOME: home, FIXTURE_PORT: String(port), FIXTURE_MODE: mode, FIXTURE_CATALOG_URL: mode === "remote" ? `${catalog.base}/catalog.json` : "", MAGE_HOME: "", NODE_ENV: "test" },
+    env: { ...process.env, FIXTURE_HOME: home, FIXTURE_PORT: String(port), FIXTURE_MODE: mode, FIXTURE_CATALOG_URL: mode === "remote" ? `${catalog.base}/catalog.json` : "", MAGE_HOME: "", NODE_ENV: "test", LANGFUSE_PUBLIC_KEY: "", LANGFUSE_SECRET_KEY: "", LANGFUSE_BASE_URL: "", LANGFUSE_BASEURL: "" },
   });
   let output = "";
   child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString()));
@@ -798,6 +798,25 @@ describe("browser link between two real gateways", () => {
       .toEqual({ state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 2 } });
     await admin("PUT", features + "/orchestrator", 403, limit);
     await member("PUT", features + "/orchestrator", 403, limit);
+    // A fake Langfuse server that the remote gateway reaches.
+    const langfuse = http.createServer((req, res) => {
+      req.resume().on("end", () => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [] })));
+    });
+    langfuse.listen(0, "127.0.0.1");
+    await once(langfuse, "listening");
+    const langfuseUrl = `http://127.0.0.1:${(langfuse.address() as net.AddressInfo).port}`;
+    const settings = { publicKey: "pk-linked", secretKey: "sk-linked-secret", baseUrl: langfuseUrl };
+    await admin("PUT", features + "/langfuse", 403, { enabled: true, settings });
+    await member("PUT", features + "/langfuse", 403, { enabled: true, settings });
+    expect(await json(await owner("PUT", features + "/langfuse", 200, { enabled: true, settings }))).toMatchObject({ state: "on" });
+    const read = await (await owner("GET", features, 200)).text();
+    expect(JSON.parse(read).langfuse).toEqual({ state: "on", host: new URL(langfuseUrl).host,
+      settings: { publicKey: "pk-linked", secretKeySet: true, baseUrl: langfuseUrl, locked: [] } });
+    expect(read).not.toContain("sk-linked-secret");
+    expect(remote.output()).not.toContain("sk-linked-secret");
+    await owner("PUT", features + "/langfuse", 200, { enabled: false });
+    langfuse.closeAllConnections();
+    langfuse.close();
 
     const currentMode = await json<{ mode: string }>(await owner("GET", management, 200));
     expect(await json(await owner("PUT", management, 200, { mode: "admin" }))).toMatchObject({ mode: "admin" });

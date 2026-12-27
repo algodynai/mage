@@ -445,6 +445,8 @@ Root `extensions.<id>` configures and loads extension. Tool-style extensions add
 
 The scheduler is on by default and needs no key. `"scheduler": { "enabled": false }` turns it off. `PUT /api/admin/features/{scheduler,subagents}` writes `enabled` for these two extensions and applies it without a restart (see [API](api.md#features)). `PUT /api/admin/features/orchestrator` also writes `orchestrator.enabled`, `projects` and `concurrency.global`. A running orchestrator applies a changed folder list without a restart. If the new list is bad, it logs a warning and keeps the old list.
 
+`PUT /api/admin/features/langfuse` sets up Langfuse tracing: the switch, `publicKey`, `secretKey` and `baseUrl` of `extensions.langfuse`. It saves the secret key in `$MAGE_HOME/.env` as `LANGFUSE_SECRET_KEY`. A change of these settings applies without a restart, also after a hand edit of `mage.json` (see [API](api.md#langfuse)).
+
 See [Extensions](extensions.md).
 
 ### Extension catalog

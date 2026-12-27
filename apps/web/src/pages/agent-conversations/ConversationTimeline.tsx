@@ -3,7 +3,7 @@ import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import type { AgentConversationDetail, AgentConversationRow, AgentConversationTimelineBar } from "@mage/shared/types";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
 import { SourceAvatar, sourceKindLabel } from "../../components/chat/background-run";
-import { agentRunIsLive, agentRunStates, agentRunStatusText } from "../../components/chat/agent-run-status";
+import { agentRunIsLive, agentRunOffline, agentRunStates, agentRunStatusText } from "../../components/chat/agent-run-status";
 import { agentRunClock } from "../../components/chat/agent-run-time";
 import { RoomPersonAvatar } from "../../components/rooms/RoomAgentAvatar";
 import { Button } from "../../components/ui/Button";
@@ -16,11 +16,15 @@ import {
 } from "./conversation-timeline-layout";
 import "./ConversationTimeline.css";
 
+/** The offline icon before the words of its bar, and the space after it. */
+const ICON_ROOM = 17;
+
 const listNames = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /** The words of a bar, the full text first, then its short form. */
 function barWords(bar: AgentConversationTimelineBar, row: AgentConversationRow): string[] {
   if (bar.kind === "unknown") return [];
+  if (bar.kind === "offline") return [`${row.gateway} ${bar.endedAt === undefined ? "is" : "was"} offline`];
   if (bar.kind === "work") return bar.label ? [bar.label] : [];
   const names = listNames([...new Set(bar.runs?.map((run) => run.name))]);
   if (!names) return [bar.endedAt === undefined && row.needsOk ? "Waiting for your OK" : "Waiting"];
@@ -163,11 +167,13 @@ function Lanes(props: Parameters<typeof ConversationTimeline>[0] & {
       const status = agentRunStatusText({ ...row(), endedAt }, end());
       const running = row().status === "working" && !row().needsOk;
       const duration = formatElapsedTimer((endedAt ?? end()) - row().startedAt);
+      // An offline gateway gives no live state and no timer.
+      if (agentRunOffline(row())) return `${row().name}, ${row().gateway} is offline`;
       return [row().name, running ? "Working" : status, ...(row().status === "done" ? [] : [duration])].join(", ");
     };
     const description = () => barsOf(lane.id).flatMap((bar) => {
       const words = barWords(bar, row())[0];
-      return words ? [`${words}, ${formatElapsedTimer((bar.endedAt ?? end()) - bar.startedAt)}.`] : [];
+      return words ? [`${words}${bar.kind === "offline" ? " for" : ","} ${formatElapsedTimer((bar.endedAt ?? end()) - bar.startedAt)}.`] : [];
     }).join(" ");
     let name!: HTMLElement;
     return <li>
@@ -188,15 +194,18 @@ function Lanes(props: Parameters<typeof ConversationTimeline>[0] & {
             const box = () => barBox(props.scale, startedAt, bar().endedAt ?? end());
             const last = () => starts().at(-1) === startedAt;
             const words = () => barWords(bar(), row());
-            const place = () => placeBarWords({ box: box(), words: words().map((text) => ({ text, width: props.measure(text) })),
+            const offline = () => bar().kind === "offline";
+            const place = () => placeBarWords({ box: box(), words: words().map((text) => ({ text, width: props.measure(text) + (offline() ? ICON_ROOM : 0) })),
               last: last(), glyph: !!endGlyph(), trackWidth: props.scale.width });
             const shown = () => { const value = place(); return value.place === "hidden" ? undefined : value; };
             const title = () => bar().kind === "unknown" ? "Not recorded" : words()[0];
             const span = () => `${agentRunClock(startedAt)} to ${agentRunClock(bar().endedAt ?? end())} · ${formatElapsedTimer((bar().endedAt ?? end()) - startedAt)}`;
             return <Tooltip label={title() ?? span()} detail={title() ? span() : undefined}>
-              <span class="timeline-bar" data-kind={bar().kind} data-now={bar().endedAt === undefined && agentRunIsLive(row()) ? "" : undefined}
+              <span class="timeline-bar" data-kind={bar().kind} data-now={!offline() && bar().endedAt === undefined && agentRunIsLive(row()) ? "" : undefined}
                 data-words={shown()?.place} style={{ left: `${box().left}px`, width: `${box().width}px` }}>
-                <Show when={shown()}>{(value) => <span class="timeline-words" classList={{ "timeline-past-glyph": !!endGlyph() }}>{value().text}</span>}</Show>
+                <Show when={shown()}>{(value) => <span class="timeline-words" classList={{ "timeline-past-glyph": !!endGlyph() }}>
+                  <Show when={offline()}><Icon name="wifi-off" size={13} aria-hidden="true" /></Show>{value().text}
+                </span>}</Show>
               </span>
             </Tooltip>;
           }}</For>

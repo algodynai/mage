@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AgentRun, AgentRunDetail } from "@mage/shared";
+import type { AgentConversationDetail, AgentRun, AgentRunDetail } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { deviceKey, json, latch, linkedGateways, roomDevice } from "../test-utils/linked-rooms.js";
 
@@ -64,6 +64,10 @@ it("shows the steps of a linked run and of the run below it, live, offline and e
   const offline = await detail(gateways, pom!);
   expect(calls(offline)).toHaveLength(1);
   expect(offline.offline).toEqual([{ startedAt: offline.offlineSince }]);
+  // The Timeline shows the offline time on the lane of the run, still open.
+  const bars = async (run: AgentRun) => (await (await desktop.request(`/api/agent-conversations/${run.conversationId}?view=timeline`))
+    .json() as AgentConversationDetail).timeline!.bars[run.id]!;
+  await until(async () => expect((await bars(pom!)).at(-1)).toEqual({ kind: "offline", startedAt: offline.offlineSince }));
 
   await desktop.stop();
   await desktop.start();
@@ -78,6 +82,9 @@ it("shows the steps of a linked run and of the run below it, live, offline and e
   const ended = await detail(gateways, pom!);
   expect(calls(ended)).toHaveLength(1);
   expect(ended.offline).toEqual([{ startedAt: offline.offlineSince, endedAt: expect.any(Number) }]);
+  // It ends with the run, when the run ended before the reconnection.
+  expect((await bars(pom!)).filter((bar) => bar.kind === "offline"))
+    .toEqual([{ kind: "offline", startedAt: offline.offlineSince, endedAt: Math.min(ended.offline![0]!.endedAt!, ended.endedAt!) }]);
 
   // Kept steps stay when the link is removed.
   await desktop.stop();

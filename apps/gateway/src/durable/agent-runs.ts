@@ -2336,7 +2336,7 @@ export class AgentRunsService {
       bars[run.id] = cutTimelineBars({
         from, to, live: running,
         turns: [{ startedAt: run.startedAt, endedAt: run.endedAt }],
-        waits, run: awaited,
+        waits, run: awaited, offline: this.offlineDuring(run),
         steps: timelineSteps(steps ?? [], templates),
         ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ? steps!.at(-1) : undefined, templates, pending) }),
       });

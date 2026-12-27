@@ -323,4 +323,33 @@ describe("conversation timeline", () => {
     fireEvent.click(getByRole(container, "button", { name: "Retry" }));
     await lanes();
   });
+
+  it("shows the offline time of a run on a linked gateway, as text and without the timer", async () => {
+    stored_timeline();
+    const base = detail();
+    const bars = timeline({ bars: { ...timeline().bars,
+      pom1: [{ kind: "work", startedAt: at(1062), endedAt: at(250) }, { kind: "offline", startedAt: at(250) }] } });
+    conversation = detail({ timeline: bars,
+      runs: [{ ...base.runs[0]!, status: "working", waitingFor: undefined, gateway: "Mac-Studio", offlineSince: at(250) }, base.runs[1]!] });
+    mount();
+    await lanes();
+    expect(lane("pom1").getAttribute("aria-label")).toBe("Pom, Mac-Studio is offline");
+    expect(document.getElementById(lane("pom1").getAttribute("aria-describedby")!)!.textContent).toBe("Mac-Studio is offline for 4:10.");
+    expect(words("pom1")).toEqual(["Mac-Studio is offline"]);
+    const bar = lane("pom1").querySelectorAll(".timeline-bar")[1]!;
+    expect(bar.querySelector(".lucide-wifi-off")).toBeTruthy();
+    expect(bar.hasAttribute("data-now")).toBe(false);
+  });
+
+  it("says that the gateway was offline after the end of the offline time", async () => {
+    stored_timeline();
+    const base = finished();
+    conversation = { ...base, runs: [{ ...base.runs[0]!, gateway: "Mac-Studio" }],
+      timeline: timeline({ bars: { first: base.timeline!.bars.first!,
+        pom1: [{ kind: "offline", startedAt: at(400), endedAt: at(150) }, { kind: "work", startedAt: at(150), endedAt: at(38) }] } }) };
+    mount();
+    await lanes();
+    expect(words("pom1")).toEqual(["Mac-Studio was offline"]);
+    expect(document.getElementById(lane("pom1").getAttribute("aria-describedby")!)!.textContent).toBe("Mac-Studio was offline for 4:10.");
+  });
 });

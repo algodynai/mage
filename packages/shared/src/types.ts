@@ -3067,7 +3067,8 @@ export type AgentConversationDetail = Omit<AgentConversation, "runs"> & {
 export type StopAgentConversationResponse = { status: "stopped" | "already_finished" };
 
 export type AgentConversationTimelineBar = {
-  kind: "work" | "wait" | "unknown";
+  /** `offline`: the gateway of the run was offline. */
+  kind: "work" | "wait" | "unknown" | "offline";
   startedAt: number;
   /** Absent on the last bar of a live row. */
   endedAt?: number;

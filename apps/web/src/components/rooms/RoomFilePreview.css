@@ -26,10 +26,32 @@
 .room-file-dialog .file-download, .room-file-dialog .ui-button { min-height: 44px; }
 .room-file-dialog .file-download { display: flex; align-items: center; }
 .room-file-dialog .file-download:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-.room-file-frame, .room-file-text, .room-file-pane, .room-file-sheet {
+.room-file-frame, .room-file-document, .room-file-text, .room-file-pane, .room-file-sheet {
   min-width: 0; min-height: 0; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink);
 }
 .room-file-frame { width: 100%; height: 100%; border: 0; }
+.room-file-document { padding: 24px; overflow: auto; font: 15px/1.6 var(--font); overflow-wrap: anywhere; }
+.room-file-document :is(h1, h2, h3, h4) { line-height: 1.25; margin: 1.4em 0 .5em; font-weight: 700; }
+.room-file-document h1 { font-size: 2em; }
+.room-file-document h2 { font-size: 1.5em; }
+.room-file-document h3 { font-size: 1.17em; }
+.room-file-document h4 { font-size: 1em; }
+.room-file-document :is(h1, h2, h3, p):first-child { margin-top: 0; }
+.room-file-document p { margin: 1em 0; }
+.room-file-document a[href] { color: var(--primary); text-decoration: underline; }
+.room-file-document img { max-width: 100%; height: auto; }
+.room-file-document :is(ul, ol) { margin: 1em 0; padding-inline-start: 1.5em; }
+.room-file-document ul { list-style: disc; }
+.room-file-document ol { list-style: decimal; }
+.room-file-document :is(ul, ol) :is(ul, ol) { margin: 0; }
+.room-file-document blockquote { margin: 1em 0; padding-left: 14px; border-left: 3px solid var(--line-control); color: var(--ink-faint); }
+.room-file-document :is(code, pre) { font: 13px/1.5 var(--mono); background: var(--hover); border-radius: 4px; }
+.room-file-document code { padding: 1px 5px; }
+.room-file-document pre { margin: 1em 0; padding: 12px; overflow: auto; }
+.room-file-document pre code { padding: 0; background: none; }
+.room-file-document table { border-collapse: collapse; }
+.room-file-document :is(th, td) { border: 1px solid var(--line-control); padding: 6px 10px; }
+.room-file-document hr { border: 0; border-top: 1px solid var(--line-control); }
 .room-file-text {
   margin: 0; padding: 20px 24px; overflow: auto; font: 13px/1.55 var(--mono);
   white-space: pre-wrap; overflow-wrap: anywhere;

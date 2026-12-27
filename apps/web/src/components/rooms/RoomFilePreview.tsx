@@ -1,7 +1,6 @@
 import { Icon } from "../ui/Icon";
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import DOMPurify from "dompurify";
 import type { ChatProjectFile } from "../../api/chat-projects";
 import { roomFileHref, type RoomRef } from "../../api/rooms";
 import { apiFetch } from "../../api/core";
@@ -13,6 +12,7 @@ import { formatFeedDay } from "../chat/FeedTranscript";
 import "./RoomFilePreview.css";
 import { fileTypeLabel, roomFileBlobType, roomFileIcon, roomFileKind, type RoomFileKind } from "./roomFiles";
 import { csvRows } from "./parseCsv";
+import { sanitizeWordHtml } from "./wordHtml";
 import { cappedRoomSheet, readRoomSpreadsheet, ROOM_SHEET_COLUMN_LIMIT, RoomSpreadsheetPreview } from "./RoomSpreadsheetPreview";
 
 const MB = 1024 * 1024;
@@ -24,39 +24,6 @@ export const PREVIEW_LIMITS: Record<Exclude<RoomFileKind, "other">, number> = {
 type Loaded = { kind: "image" | "pdf"; url: string } | { kind: "markdown" | "docx"; html: string } | { kind: "text"; text: string }
   | { kind: "html"; html: string; text: string }
   | { kind: "xlsx" | "csv"; sheets: Awaited<ReturnType<typeof readRoomSpreadsheet>> };
-
-/** Reads the document colours off the page: the sandboxed frame cannot inherit custom properties. */
-async function previewDocument(body: string, kind: "markdown" | "docx") {
-  const faces = await Promise.all([
-    import("../../../public/fonts/0xProto-Regular.woff2?inline"),
-    import("../../../public/fonts/0xProto-Bold.woff2?inline"),
-  ]).then((fonts) => fonts.map(({ default: url }, index) =>
-    `@font-face { font-family: "0xProto"; src: url("${url}") format("woff2"); font-weight: ${index === 0 ? 400 : 700}; font-display: swap; }`,
-  ).join("\n")).catch(() => "");
-  const style = getComputedStyle(document.documentElement);
-  const mono = style.getPropertyValue("--mono").trim();
-  const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
-  const ink = token("--ink", "CanvasText");
-  const muted = token("--ink-faint", "GrayText");
-  const line = token("--line-control", "GrayText");
-  return `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:${kind === "docx" ? "; img-src data:" : ""}">
-<style>
-:root { color-scheme: ${style.colorScheme || "light dark"}; }
-${faces}
-html { background: ${token("--surface", "Canvas")}; color: ${ink}; }
-body { margin: 0; padding: 24px; font: 15px/1.6 ${style.fontFamily || "system-ui, sans-serif"}; overflow-wrap: anywhere; }
-h1, h2, h3, h4 { line-height: 1.25; margin: 1.4em 0 .5em; }
-h1:first-child, h2:first-child, h3:first-child, p:first-child { margin-top: 0; }
-a[href] { color: ${token("--primary", "LinkText")}; }
-img { max-width: 100%; height: auto; }
-ul, ol { padding-inline-start: 1.5em; }
-blockquote { margin: 1em 0; padding-left: 14px; border-left: 3px solid ${line}; color: ${muted}; }
-code, pre { font: 13px/1.5 ${mono}; background: ${token("--hover", "Canvas")}; border-radius: 4px; }
-code { padding: 1px 5px; } pre { padding: 12px; overflow: auto; } pre code { padding: 0; background: none; }
-table { border-collapse: collapse; } th, td { border: 1px solid ${line}; padding: 6px 10px; } hr { border: 0; border-top: 1px solid ${line}; }
-</style></head><body>${body}</body></html>`;
-}
 
 function htmlPreviewDocument(source: string): string {
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
@@ -74,7 +41,7 @@ async function load(room: RoomRef, file: ChatProjectFile, kind: Exclude<RoomFile
     return { kind, html: htmlPreviewDocument(text), text };
   }
   if (kind === "text") return { kind, text: await response.text() };
-  if (kind === "markdown") return { kind, html: await previewDocument(renderMarkdown(await response.text(), { filesAsText: true }), kind) };
+  if (kind === "markdown") return { kind, html: renderMarkdown(await response.text(), { filesAsText: true }) };
   if (kind === "docx") {
     const arrayBuffer = await response.arrayBuffer();
     signal.throwIfAborted();
@@ -82,8 +49,7 @@ async function load(room: RoomRef, file: ChatProjectFile, kind: Exclude<RoomFile
     signal.throwIfAborted();
     const { value } = await convertToHtml({ arrayBuffer }, { includeEmbeddedStyleMap: false });
     signal.throwIfAborted();
-    const body = DOMPurify.sanitize(value, { USE_PROFILES: { html: true }, FORBID_ATTR: ["href"] });
-    return { kind, html: await previewDocument(body, kind) };
+    return { kind, html: sanitizeWordHtml(value) };
   }
   if (kind === "csv") {
     const text = await response.text();
@@ -117,6 +83,8 @@ function Pane(props: { file: ChatProjectFile; note?: string; children?: JSX.Elem
 function PreviewDialog(props: { name: string; href: string; onClose: () => void; toolbar?: JSX.Element; children: JSX.Element }) {
   let dialog!: HTMLElement;
   let closeButton!: HTMLButtonElement;
+  // A selection drag that ends on the backdrop sends its click there too; only a press that started there closes.
+  let pressedBackdrop = false;
   onMount(() => {
     const previousFocus = document.activeElement;
     const previousOverflow = document.body.style.overflow;
@@ -137,7 +105,7 @@ function PreviewDialog(props: { name: string; href: string; onClose: () => void;
         controls[next]?.focus();
       }
     };
-    // A click into a preview frame would send every key, Escape included, to the frame. Take focus back
+    // A click into the HTML preview frame would send every key, Escape included, to the frame. Take focus back
     // so Escape keeps closing the dialog; the mouse still scrolls and zooms the frame.
     const reclaimFocus = () => setTimeout(() => {
       if (document.activeElement instanceof HTMLIFrameElement) closeButton.focus();
@@ -153,7 +121,8 @@ function PreviewDialog(props: { name: string; href: string; onClose: () => void;
     });
   });
   return <Portal>
-    <div class="room-file-backdrop" onClick={(event) => { if (event.target === event.currentTarget) props.onClose(); }}>
+    <div class="room-file-backdrop" onMouseDown={(event) => { pressedBackdrop = event.target === event.currentTarget; }}
+      onClick={(event) => { if (pressedBackdrop && event.target === event.currentTarget) props.onClose(); }}>
       <section ref={dialog} class="room-file-dialog" role="dialog" aria-modal="true" aria-label={props.name}>
         <header class="room-file-toolbar">
           <span class="room-file-name" title={props.name}>{props.name}</span>
@@ -210,7 +179,7 @@ function createRoomFileContent(props: { room: RoomRef; file: ChatProjectFile; in
     switch (state.kind) {
       case "image": case "pdf": return null;
       case "text": return <pre class="room-file-text">{state.text}</pre>;
-      case "markdown": case "docx": return <iframe class="room-file-frame" sandbox="" title={"Preview of " + props.file.name} srcdoc={state.html} />;
+      case "markdown": case "docx": return <div class="room-file-document" innerHTML={state.html} />;
       case "html": return showSource() ? <pre class="room-file-text">{state.text}</pre>
         : <iframe class="room-file-frame" sandbox="allow-scripts" title={"Preview of " + props.file.name} srcdoc={state.html} />;
       case "xlsx": case "csv": return <RoomSpreadsheetPreview sheets={state.sheets} />;

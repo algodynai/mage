@@ -39,7 +39,8 @@ const loaded = () => fireEvent.load(image());
 const percent = () => dialog().querySelector("output")!.textContent;
 const button = (name: string) => getByRole(dialog(), "button", { name }) as HTMLButtonElement;
 const pdfOf = (pages: number, shown = pages) => ({
-  pages: Array.from({ length: shown }, () => ({ w: 595, h: 842 })), totalPages: pages, render: vi.fn().mockResolvedValue(undefined), destroy: vi.fn(),
+  pages: Array.from({ length: shown }, (): { w: number; h: number; unit?: number } => ({ w: 595, h: 842 })), totalPages: pages, render: vi.fn().mockResolvedValue(undefined), destroy: vi.fn(),
+  text: vi.fn(async (index: number, container: HTMLElement) => { container.innerHTML = `<span>Pear harvest ${index + 1}</span><br>`; }),
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve));
 
@@ -409,6 +410,174 @@ describe("pdf", () => {
     await tick();
     dispose!(); dispose = undefined;
     expect(pdf.destroy).toHaveBeenCalled();
+  });
+});
+
+describe("pdf text", () => {
+  async function openText(pdf = pdfOf(2)) {
+    openPdf.mockResolvedValue(pdf);
+    open([report]);
+    await vi.waitFor(() => expect(within(dialog()).getByText("Pear harvest 1")).toBeTruthy());
+    return pdf;
+  }
+  const words = () => within(dialog()).getByText("Pear harvest 1");
+  const stage = () => dialog().querySelector(".viewer-stage") as HTMLElement;
+  const emptySpot = () => getAllPages()[0] as HTMLElement;
+  const select = (node: Node) => getSelection()!.selectAllChildren(node);
+  /** A mouse gesture: press on `target`, move by `dx`, release. The capture sends the rest to the stage. */
+  function mouse(target: Element, dx = 0) {
+    fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: 300, clientY: 300, pointerType: "mouse" });
+    if (dx) fireEvent.pointerMove(stage(), { pointerId: 1, clientX: 300 + dx, clientY: 300, pointerType: "mouse" });
+    fireEvent.pointerUp(stage(), { pointerId: 1, clientX: 300 + dx, clientY: 300, pointerType: "mouse" });
+  }
+  afterEach(() => getSelection()!.removeAllRanges());
+
+  it("puts the page's text over the page, which stops being just an image", async () => {
+    await openText();
+    const page = within(dialog()).getByRole("group", { name: "Page 1 of 2" });
+    expect(page.contains(words())).toBe(true);
+    expect(page.querySelector("canvas")).toBeTruthy();
+  });
+
+  it("scales the text with the page and keeps it, and the selection, through a zoom", async () => {
+    const pdf = await openText();
+    const span = words();
+    select(span);
+    const page = getAllPages()[0] as HTMLElement;
+    // 794px shown / 595px at scale 1
+    expect(Number(page.style.getPropertyValue("--total-scale-factor"))).toBeCloseTo(794 / 595, 4);
+    fireEvent.keyDown(window, { key: "+" });
+    expect(Number(page.style.getPropertyValue("--total-scale-factor"))).toBeCloseTo(1191 / 595, 4);
+    await vi.waitFor(() => expect(pdf.render.mock.calls.at(-1)![2]).toBe(1191));
+    await tick();
+    expect(words()).toBe(span);
+    expect(String(getSelection())).toBe("Pear harvest 1");
+  });
+
+  it("scales the text of a page with a larger user unit to the shown page", async () => {
+    // A /UserUnit 2 page of 300 raw units is 600 wide at scale 1.
+    await openText({ ...pdfOf(1), pages: [{ w: 600, h: 800, unit: 2 }] });
+    const page = getAllPages()[0] as HTMLElement;
+    expect(Number(page.style.getPropertyValue("--total-scale-factor")) * 300).toBeCloseTo(794, 4);
+  });
+
+  it("releases a far page's text once the selection moves to another page", async () => {
+    await openText(pdfOf(8));
+    select(words());
+    const scroller = dialog().querySelector(".viewer-pages")!;
+    scroller.scrollTop = 5000;
+    fireEvent.scroll(scroller);
+    await vi.waitFor(() => expect(within(dialog()).getByText("Pear harvest 7")).toBeTruthy());
+    select(within(dialog()).getByText("Pear harvest 7"));
+    await vi.waitFor(() => expect(queryByText(dialog(), "Pear harvest 1")).toBeNull());
+  });
+
+  it("releases a far page's text once a click clears its selection", async () => {
+    await openText(pdfOf(8));
+    select(words());
+    const scroller = dialog().querySelector(".viewer-pages")!;
+    scroller.scrollTop = 5000;
+    fireEvent.scroll(scroller);
+    await vi.waitFor(() => expect(within(dialog()).getByText("Pear harvest 7")).toBeTruthy());
+    mouse(getAllPages()[6]!);
+    await vi.waitFor(() => expect(queryByText(dialog(), "Pear harvest 1")).toBeNull());
+  });
+
+  it("keeps a page as a picture when its text fails to load", async () => {
+    const pdf = pdfOf(1);
+    pdf.text.mockRejectedValue(new Error("no text"));
+    openPdf.mockResolvedValue(pdf);
+    open([report]);
+    await vi.waitFor(() => expect(dialog().querySelector("canvas")).toBeTruthy());
+    await tick();
+    expect(within(dialog()).getByRole("img", { name: "Page 1 of 1" })).toBeTruthy();
+    expect(queryByText(dialog(), "Couldn't load this file.")).toBeNull();
+  });
+
+  it("leaves a scanned page, with no words, as it was", async () => {
+    const pdf = pdfOf(1);
+    pdf.text.mockImplementation(async () => {});
+    openPdf.mockResolvedValue(pdf);
+    open([report]);
+    await vi.waitFor(() => expect(pdf.text).toHaveBeenCalled());
+    await tick();
+    expect(within(dialog()).getByRole("img", { name: "Page 1 of 1" }).children).toHaveLength(1);
+  });
+
+  it("releases far pages with their text, except a page the selection touches", async () => {
+    const pdf = pdfOf(8);
+    openPdf.mockResolvedValue(pdf);
+    open([report]);
+    await vi.waitFor(() => expect(within(dialog()).getByText("Pear harvest 2")).toBeTruthy());
+    select(words());
+    const scroller = dialog().querySelector(".viewer-pages")!;
+    scroller.scrollTop = 5000;
+    fireEvent.scroll(scroller);
+    await vi.waitFor(() => expect(within(dialog()).getByText("Pear harvest 7")).toBeTruthy());
+    expect(words()).toBeTruthy();
+    expect(queryByText(dialog(), "Pear harvest 2")).toBeNull();
+    expect(getAllPages()[1]!.getAttribute("role")).toBe("img");
+    expect(String(getSelection())).toBe("Pear harvest 1");
+  });
+
+  it("leaves a press and drag on text to the browser: no pan, no zoom, no close", async () => {
+    await openText();
+    const scroller = dialog().querySelector(".viewer-pages")!;
+    const capture = vi.fn();
+    stage().setPointerCapture = capture;
+    scroller.scrollTop = 100;
+    mouse(words(), -40);
+    expect(scroller.scrollTop).toBe(100);
+    expect(scroller.scrollLeft).toBe(0);
+    expect(capture).not.toHaveBeenCalled();
+    fireEvent.click(stage()); // the drag ended beside the page
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not zoom on a click or double-click on text", async () => {
+    await openText();
+    mouse(words());
+    mouse(words());
+    expect(percent()).toBe("100%");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("zooms on a click on the page beside the text", async () => {
+    await openText();
+    mouse(emptySpot());
+    expect(percent()).toBe("200%");
+  });
+
+  it("only clears the selection on a page click while text is selected", async () => {
+    await openText();
+    select(words());
+    mouse(emptySpot());
+    expect(percent()).toBe("100%");
+    expect(String(getSelection())).toBe("");
+    fireEvent.click(stage());
+    expect(onClose).not.toHaveBeenCalled();
+    mouse(emptySpot());
+    expect(percent()).toBe("200%");
+  });
+
+  it("pans on a drag that does not start on text", async () => {
+    await openText();
+    const scroller = dialog().querySelector(".viewer-pages")!;
+    scroller.scrollTop = 100;
+    mouse(emptySpot(), -40);
+    expect(scroller.scrollLeft).toBe(40);
+    expect(percent()).toBe("100%");
+  });
+
+  it("keeps the selection and the native menu on a right-click", async () => {
+    await openText();
+    select(words());
+    fireEvent.pointerDown(words(), { pointerId: 1, button: 2, clientX: 300, clientY: 300, pointerType: "mouse" });
+    fireEvent.mouseDown(words(), { button: 2 });
+    expect(fireEvent.contextMenu(words())).toBe(true);
+    await tick();
+    expect(String(getSelection())).toBe("Pear harvest 1");
+    expect(percent()).toBe("100%");
   });
 });
 

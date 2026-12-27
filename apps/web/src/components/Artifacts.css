@@ -140,7 +140,7 @@
 .artifact-body-pending { visibility: hidden; pointer-events: none; }
 .room-file-inline { display: flex; flex-direction: column; height: 100%; }
 .room-file-inline > .ui-button { align-self: flex-end; margin: 8px; }
-.room-file-inline :is(.room-file-frame, .room-file-text, .room-file-sheet) { flex: 1; }
+.room-file-inline :is(.room-file-frame, .room-file-document, .room-file-text, .room-file-sheet) { flex: 1; }
 .room-file-inline-image {
   display: grid;
   place-items: center;
@@ -191,7 +191,7 @@
 .global-artifacts .artifact-row:has(.artifact-row-actions :focus-visible) .artifact-row-time { display: none; }
 
 .artifact-source-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.room-file-inline :is(.room-file-frame, .room-file-text, .room-file-pane, .room-file-sheet) {
+.room-file-inline :is(.room-file-frame, .room-file-document, .room-file-text, .room-file-pane, .room-file-sheet) {
   border-radius: var(--r-md);
   background: var(--surface);
   color: var(--ink);

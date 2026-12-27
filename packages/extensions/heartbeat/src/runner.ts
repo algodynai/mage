@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_MAIN_KEY,
   DiscordConfigSchema,
+  getSchedulerConfig,
   type AgentConfig,
   type ExtensionContext,
   type HeartbeatEventPayload,
@@ -232,8 +233,7 @@ function maybeRestoreSessionUpdatedAt(
 }
 
 function isSchedulerRuntimeAvailable(): boolean {
-  const scheduler = getContext().getConfig().extensions?.scheduler;
-  return Boolean(scheduler && scheduler.enabled !== false);
+  return getSchedulerConfig(getContext().getConfig()).enabled !== false;
 }
 
 function warnSchedulerUnavailable(): void {

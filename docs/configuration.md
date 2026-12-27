@@ -438,11 +438,12 @@ Root `extensions.<id>` configures and loads extension. Tool-style extensions add
 ```json
 {
   "extensions": {
-    "subagents": { "enabled": true },
-    "scheduler": { "enabled": true }
+    "subagents": { "enabled": true }
   }
 }
 ```
+
+The scheduler is on by default and needs no key. `"scheduler": { "enabled": false }` turns it off.
 
 See [Extensions](extensions.md).
 

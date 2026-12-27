@@ -192,8 +192,9 @@ describe("extension-disabled API responses", () => {
         ["/api/schedules/main/job", "DELETE"],
       ] as const) {
         const response = await app.request(url, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+        // The scheduler is on by default, so the gate lets the call pass. This app mounts no scheduler routes.
         expect(response.status).toBe(404);
-        expect(await response.json()).toEqual({ error: "extension_disabled", extension: "scheduler" });
+        expect(await response.text()).toBe("404 Not Found");
       }
       for (const [url, headers, status] of [
         ["/api/schedules/agent@east/job", { origin: "https://foreign.test" }, 403],

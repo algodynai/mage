@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Hono } from "hono";
 import path from "node:path";
 import type { AgentConfig, Extension, GatewayConfig } from "@mage/shared";
-import { buildOAuthProviderState, discoverExternalExtensions, readEnv, replaceOAuthProviderState } from "@mage/shared";
+import { buildOAuthProviderState, discoverExternalExtensions, getSchedulerConfig, readEnv, replaceOAuthProviderState } from "@mage/shared";
 import { CONFIG_DIR } from "../config/index.js";
 import { logError, logWarn } from "../logging.js";
 import { collectAgentRuntimes, ExtensionRuntime, isRuntimeExtension } from "./runtime.js";
@@ -205,7 +205,7 @@ const EXTENSION_REGISTRY: Record<string, ExtensionRegistration> = {
       import("@mage/extension-scheduler").then(
         (module) => module.schedulerExtension
       ),
-    getConfig: (config) => config.extensions?.scheduler,
+    getConfig: getSchedulerConfig,
     routePrefixes: ["/api/schedules", "/api/schedule-alerts"],
     loadWhenDisabled: true,
     allowRoutesWhenDisabled: true,

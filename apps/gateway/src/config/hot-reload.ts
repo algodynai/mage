@@ -65,7 +65,7 @@ export function startGatewayHotReload(
           setLoadedConfig(nextConfig);
           lastConfig = nextConfig;
           lastSignature = nextSignature;
-          if (nextConfig.extensions?.scheduler && hasSchedulerContext()) {
+          if (hasSchedulerContext()) {
             await getScheduler().refreshFromDisk();
           }
           try {

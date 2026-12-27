@@ -20,7 +20,7 @@ Dev entrypoints use `NODE_OPTIONS=--conditions=development` so workspace extensi
 `pnpm dev`:
 
 - finds free gateway/UI ports when defaults are occupied
-- disables messaging transports, scheduler, and heartbeat
+- disables messaging transports
 - skips Tailscale Serve changes
 - shows dev banner/title/badge
 

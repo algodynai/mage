@@ -2,15 +2,19 @@
 
 Scheduler extension owns cron jobs, scripts/gates, run outputs, and delivery. Heartbeat and nightly dreams are related periodic services with distinct configuration.
 
-## Enable scheduler
+## Turn the scheduler off
+
+The scheduler is on by default, on single-user and multi-user gateways. To turn it off:
 
 ```json
 {
   "extensions": {
-    "scheduler": { "enabled": true }
+    "scheduler": { "enabled": false }
   }
 }
 ```
+
+Jobs and heartbeats then do not run. The schedule API still reads and edits jobs.
 
 Jobs live in `<agent-workspace>/cron/jobs.json`; output lives under `cron/output/<job-id>/`.
 
@@ -99,7 +103,7 @@ heartbeat:
   ackMaxChars: 300
 ```
 
-Agent replies containing `HEARTBEAT_OK` within acknowledgement limit are not delivered. Empty response is also quiet. Alerts and errors write output under `cron/output/__heartbeat__/`. Heartbeat requires scheduler enabled; otherwise it logs warning and does not run.
+Agent replies containing `HEARTBEAT_OK` within acknowledgement limit are not delivered. Empty response is also quiet. Alerts and errors write output under `cron/output/__heartbeat__/`. Heartbeat needs the scheduler, which is on by default. With `"scheduler": { "enabled": false }`, heartbeat logs a warning and does not run.
 
 ## Nightly dreams
 

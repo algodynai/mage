@@ -1,7 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentConfig,
   DeliverySink,
@@ -544,14 +545,22 @@ function agent(id: string, workspace: string): AgentConfig {
   };
 }
 
+// The scheduler writes its marker to the data directory, so no two tests share one.
+const dataDirs: string[] = [];
+afterAll(() => {
+  for (const dir of dataDirs) rmSync(dir, { recursive: true, force: true });
+});
+
 function context(
   config: GatewayConfig,
   runAgent = vi.fn(),
   sinks: Record<string, DeliverySink> = {}
 ): ExtensionContext {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), "mage-scheduler-data-"));
+  dataDirs.push(dataDir);
   return {
     getConfig: () => config,
-    getDataDir: () => os.tmpdir(),
+    getDataDir: () => dataDir,
     reloadConfig: () => undefined,
     getAgent: (id) => config.agents.find((candidate) => candidate.id === id),
     getAgents: () => config.agents,
@@ -2684,5 +2693,162 @@ describe("SchedulerService delivery", () => {
 
     expect(delivered[0]!.text).toHaveLength(MAX_DELIVERY_CHARS);
     expect(delivered[0]!.text.endsWith("\n[truncated]")).toBe(true);
+  });
+});
+
+describe("SchedulerService first start", () => {
+  let tmpDir: string;
+
+  afterEach(async () => {
+    await stopTestSchedulers();
+    clearSchedulerContext();
+    vi.restoreAllMocks();
+    if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const past = "2025-01-06T09:00:00.000Z";
+
+  async function onceAgent(id: string, runAt = past) {
+    const created = agent(id, path.join(tmpDir, id));
+    await fs.mkdir(path.join(created.workspace, "cron"), { recursive: true });
+    await fs.writeFile(path.join(created.workspace, "mark.sh"), "#!/bin/bash\nprintf 'fired\\n' >> marker.txt\n");
+    await fs.writeFile(
+      path.join(created.workspace, "cron/jobs.json"),
+      JSON.stringify({ version: 1, jobs: [{
+        id: `${id}-reminder`, name: "Reminder", enabled: true,
+        schedule: { runAt }, payload: { script: "mark.sh", noAgent: true },
+      }] })
+    );
+    return created;
+  }
+
+  async function setup(options: { extensions?: GatewayConfig["extensions"]; runAt?: string; agentIds?: string[] } = {}) {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "mage-first-start-"));
+    const agents = [];
+    for (const id of options.agentIds ?? ["alpha"]) agents.push(await onceAgent(id, options.runAt));
+    const config: GatewayConfig = {
+      version: 3, agents, extensions: options.extensions, sessions: { idleMinutes: 360 },
+    };
+    const ctx = context(config);
+    setSchedulerContext(ctx);
+    return { ctx, agents };
+  }
+
+  const readJob = async (owner: AgentConfig) =>
+    JSON.parse(await fs.readFile(path.join(owner.workspace, "cron/jobs.json"), "utf8")).jobs[0];
+  const readMarker = (owner: AgentConfig) =>
+    fs.readFile(path.join(owner.workspace, "marker.txt"), "utf8");
+
+  async function expectOneRun(owner: AgentConfig) {
+    await vi.waitFor(async () => expect((await readJob(owner)).enabled).toBe(false), { timeout: 5000 });
+    expect(await readMarker(owner)).toBe("fired\n");
+  }
+
+  it("turns off a past one-shot on a gateway without the scheduler key", async () => {
+    const { ctx, agents: [alpha] } = await setup();
+    const scheduler = createScheduler();
+    await scheduler.start();
+    await scheduler.runDueJobs();
+
+    expect(await readJob(alpha!)).toMatchObject({ enabled: false, schedule: { runAt: past } });
+    expect((await readJob(alpha!)).pausedReason).toBeUndefined();
+    await expect(readMarker(alpha!)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(ctx.logger.warn).toHaveBeenCalledOnce();
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringMatching(/alpha.*alpha-reminder.*2025-01-06T09:00:00\.000Z/));
+    expect(JSON.parse(await fs.readFile(path.join(ctx.getDataDir(), "scheduler-state.json"), "utf8")))
+      .toEqual({ firstStartedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+  });
+
+  it.each([
+    ["has the scheduler key", { scheduler: {} }],
+    ["ran the scheduler before", undefined],
+  ])("fires a missed one-shot when the gateway %s", async (_name, extensions) => {
+    const { ctx, agents: [alpha] } = await setup({ extensions });
+    if (!extensions) {
+      await fs.writeFile(path.join(ctx.getDataDir(), "scheduler-state.json"), JSON.stringify({ firstStartedAt: past }));
+    }
+    await createScheduler().start();
+    await expectOneRun(alpha!);
+  });
+
+  it("records the first start on a gateway with the key, so a later start keeps missed jobs", async () => {
+    const { ctx, agents: [alpha] } = await setup({ extensions: { scheduler: {} } });
+    await fs.rm(path.join(alpha!.workspace, "cron/jobs.json"));
+    const first = createScheduler();
+    await first.start();
+    await first.stop();
+
+    await onceAgent("alpha");
+    delete ctx.getConfig().extensions;
+    await createScheduler().start();
+    await expectOneRun(alpha!);
+  });
+
+  it("keeps a future one-shot enabled", async () => {
+    const runAt = new Date(Date.now() + 3_600_000).toISOString();
+    const { agents: [alpha] } = await setup({ runAt });
+    await createScheduler().start();
+    expect(await readJob(alpha!)).toMatchObject({ enabled: true, schedule: { runAt } });
+  });
+
+  it("turns off the past one-shot of an agent that this start does not run", async () => {
+    const { ctx, agents: [alpha, beta] } = await setup({ agentIds: ["alpha", "beta"] });
+    ctx.getAgents = () => [alpha!];
+    await createScheduler().start();
+    expect((await readJob(alpha!)).enabled).toBe(false);
+    expect((await readJob(beta!)).enabled).toBe(false);
+    await expect(readMarker(beta!)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("changes only the stale one-shot in the jobs file and clears its old pause reason", async () => {
+    const { agents: [alpha] } = await setup();
+    const jobsPath = path.join(alpha!.workspace, "cron/jobs.json");
+    const stale = { ...(await readJob(alpha!)), pausedReason: { kind: "credentials", integration: "mail", at: past } };
+    const broken = { id: "draft", name: "Draft", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: { message: "" } };
+    const namesake = { id: "alpha-reminder", name: "Daily", enabled: true, schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: { message: "Digest" } };
+    await fs.writeFile(jobsPath, JSON.stringify({ version: 1, jobs: [broken, stale, namesake] }));
+    await createScheduler().start();
+
+    const { jobs } = JSON.parse(await fs.readFile(jobsPath, "utf8"));
+    expect(jobs).toEqual([broken, {
+      id: "alpha-reminder", name: "Reminder", enabled: false,
+      schedule: { runAt: past }, payload: { script: "mark.sh", noAgent: true },
+    }, namesake]);
+  });
+
+  it("still starts when it cannot write the marker", async () => {
+    const { ctx } = await setup();
+    const locked = path.join(tmpDir, "locked");
+    await fs.mkdir(locked, { mode: 0o500 });
+    ctx.getDataDir = () => locked;
+    await expect(createScheduler().start()).resolves.toBeUndefined();
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringMatching(/Failed to write .*scheduler-state\.json/));
+  });
+
+  it("still starts when it cannot save a turned-off job", async () => {
+    const { ctx, agents: [alpha] } = await setup();
+    const cronDir = path.join(alpha!.workspace, "cron");
+    await fs.chmod(cronDir, 0o500);
+    try {
+      const scheduler = createScheduler();
+      await expect(scheduler.start()).resolves.toBeUndefined();
+      expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining("turn off old one-shot jobs of agent alpha"));
+      await scheduler.stop();
+    } finally {
+      await fs.chmod(cronDir, 0o700);
+    }
+  });
+
+  it("runs no job when disabled, and still lists and adds jobs", async () => {
+    const { agents: [alpha] } = await setup({ extensions: { scheduler: { enabled: false } } });
+    const scheduler = createScheduler();
+    await scheduler.start();
+    await scheduler.runDueJobs();
+
+    await expect(readMarker(alpha!)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await readJob(alpha!)).enabled).toBe(true);
+    await scheduler.add("alpha", { name: "Daily", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Digest" }) });
+    expect((await scheduler.list("alpha")).map((job) => job.name)).toEqual(["Reminder", "Daily"]);
   });
 });

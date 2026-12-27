@@ -1411,6 +1411,11 @@ export type GatewayConfig = Omit<z.infer<typeof GatewayConfigSchema>, "modelRout
   modelRouting?: ModelRoutingConfig;
 };
 
+/** The scheduler config. A missing key means that the scheduler is on. */
+export function getSchedulerConfig(config: GatewayConfig): SchedulerExtensionConfig {
+  return config.extensions?.scheduler ?? {};
+}
+
 export type AgentTraceContext = {
   enabled?: boolean;
   name?: string;

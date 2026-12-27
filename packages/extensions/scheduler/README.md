@@ -4,12 +4,12 @@ Mage scheduler stores jobs per agent and fires them on a recurring cron schedule
 
 ## Enable / disable
 
-Add `extensions.scheduler` to `mage.json` to load scheduler routes and CLI support:
+The scheduler is on by default, on single-user and multi-user gateways. `mage.json` needs no key. To turn it off:
 
 ```json
 {
   "extensions": {
-    "scheduler": { "enabled": true }
+    "scheduler": { "enabled": false }
   }
 }
 ```
@@ -134,6 +134,8 @@ Choose Team for channel delivery, "for the team"/"everyone", or shared routines;
 ## One-shot schedules
 
 Use `schedule: { "runAt": "2026-10-05T14:30:00Z" }` for a job that runs once. Exactly one of `runAt` or `cron` is required; recurring jobs still require `cron` and `tz`, and `startAt` remains a cron-only not-before floor. A missed `runAt` remains due and fires after gateway restart. After any completed run, including a failed script or agent run, the job is disabled; its output and job record remain available.
+
+One exception applies to the first start of the scheduler on a gateway without the `extensions.scheduler` key. An enabled job with a `runAt` in the past is turned off, does not fire, and gets one log warning. `scheduler-state.json` in the data directory records that first start.
 
 The API and `cron/jobs.json` accept an ISO 8601 timestamp with timezone. The CLI and agent tools also accept `in 30m` and `in 2h`, resolving these to an absolute timestamp when the job is created or updated. `scheduler list` displays one-shot schedules as `once <timestamp>` with an empty next-run column after completion.
 

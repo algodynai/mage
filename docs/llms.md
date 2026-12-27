@@ -265,13 +265,14 @@ Minimal shape:
   "version": 3,
   "agents": ["agents/*"],
   "extensions": {
-    "scheduler": {},
     "subagents": {}
   },
   "gateway": { "bind": "loopback", "port": 4000 },
   "ui": { "bind": "loopback", "port": 3000 }
 }
 ```
+
+The scheduler is on by default, on single-user and multi-user gateways (`getSchedulerConfig` in `@mage/shared`). `extensions.scheduler.enabled: false` stops jobs and heartbeats and keeps the schedule API. On the first scheduler start without the key, enabled one-shot jobs whose time is in the past are turned off and do not fire. `scheduler-state.json` in the data directory records that start. On later starts, a missed one-shot fires once.
 
 `agents` entries are exact directories or glob patterns, including nested and brace globs. Every matched directory must contain a flat `agent.yaml`; inline agent objects in `mage.json` are not supported. Glob discovery ignores `.git` directories.
 

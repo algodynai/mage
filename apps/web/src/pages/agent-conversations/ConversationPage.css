@@ -64,6 +64,7 @@
 .conversation-page[data-phone] .conversation-avatar { --size: 24px; }
 .conversation-page[data-phone] .conversation-row .agent-run-status { grid-column: 2; justify-self: start; }
 .conversation-page[data-phone] .conversation-task, .conversation-page[data-phone] .conversation-reply { grid-column: 2; }
+.conversation-page[data-phone] .conversation-reply span { -webkit-line-clamp: 5; }
 .conversation-page[data-phone] .conversation-outline, .conversation-page[data-phone] .conversation-outline ul { margin-left: 30px; }
 .conversation-page[data-phone] .conversation-outline ul.conversation-flat { margin-left: 0; }
 .conversation-page[data-phone] .conversation-outline li::before { left: -6px; }

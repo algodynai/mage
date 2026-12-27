@@ -786,12 +786,13 @@ describe("Conversations of linked gateways", () => {
     listResponse = () => ({ running: [], items: [] });
     let answer!: (body: number) => void;
     remoteResponse = () => new Promise((resolve) => { answer = resolve; });
-    mount("/agent-conversations?view=runs");
     runsResponse = () => ({ items: [] });
+    mount("/agent-conversations?view=runs");
     await waitFor(() => expect(requests).toContain("/api/relay/gateways/Mac-Studio/api/agent-conversations/runs?started=here"));
     expect(queryByText(container, "No runs yet.")).toBeNull();
     answer(502);
     await waitFor(() => expect(note()).toBeTruthy());
+    await waitFor(() => getByText(container, "No runs yet."));
   });
 
   it("says which gateway did not answer a Load more, and shows the older local entries", async () => {
@@ -802,6 +803,22 @@ describe("Conversations of linked gateways", () => {
     fireEvent.click(getByRole(container, "button", { name: "Load more" }));
     await waitFor(() => expect(note()).toBeTruthy());
     expect(titles()).toEqual(["Get Rooms ready to launch", "Plan the offsite", "Weekly portfolio review", "Morning brief"]);
+  });
+
+  it("does not bring the entries back when an older read ends after the gateway is gone", async () => {
+    const page = { running: [liveOnStudio()], items: [pomAsked()], next: "page2" };
+    remoteResponse = () => page;
+    mount();
+    await loaded();
+    await waitFor(() => title("Sync the roadmap"));
+    let late!: (body: object) => void;
+    remoteResponse = (query) => query.get("before") ? 404 : new Promise((resolve) => { late = resolve; });
+    await vi.advanceTimersByTimeAsync(5000);
+    fireEvent.click(getByRole(container, "button", { name: "Load more" }));
+    await waitFor(() => expect(titles()).not.toContain("Sync the roadmap"));
+    late(page);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(titles()).not.toContain("Sync the roadmap");
   });
 
   it("treats a gateway that sends no live field as not there", async () => {

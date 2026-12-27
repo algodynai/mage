@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import type { AgentConversationDetail, AgentConversationRow } from "@mage/shared/types";
 import { fetchAgentConversation } from "../../api/agent-runs";
 import { subscribeToRealtime } from "../../api/realtime-client";
@@ -49,14 +49,21 @@ export function createConversationState(id: string, timeline: () => boolean, lin
     if (!whole) {
       // "Not there": the part stays, as for a conversation without a link.
       // The details that came from there are read again from this computer.
-      if (home()) { part = await fetch(); setHome(undefined); setRevision((value) => value + 1); }
+      // They go first, so that a failed local read cannot keep them.
+      if (home()) {
+        batch(() => { setHome(undefined); setAsked(undefined); setLoaded(undefined); });
+        part = await fetch();
+        setRevision((value) => value + 1);
+      }
       setAsked(undefined);
       return show(part);
     }
     const first = !home();
-    setHome(gateway);
-    // Its home gateway names no gateway of origin. This computer has a link to it, so the page offers Stop.
-    show({ ...whole, origin: { ...whole.origin, gateway: undefined } });
+    batch(() => {
+      // Its home gateway names no gateway of origin. This computer has a link to it, so the page offers Stop.
+      show({ ...whole, origin: { ...whole.origin, gateway: undefined } });
+      setHome(gateway);
+    });
     if (first) setRevision((value) => value + 1);
   }
 

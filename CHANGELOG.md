@@ -34,6 +34,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- On a narrow Agent Conversations page, the search field is compact, and the conversation page shows up to five lines of each reply preview on a phone.
 - "Done in" of a new conversation now counts from your message. A run that needed your OK or a file copy now starts when that step ends.
 - A schedule from Monday through Friday now reads "Weekdays at 10:15".
 - A room agent that answers exactly `NO_REPLY` posts no message.

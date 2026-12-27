@@ -640,6 +640,55 @@ describe("conversation that started on a linked gateway", () => {
     await waitFor(() => expect(view().textContent).toContain("Clear the blockers"));
   });
 
+  it("removes what came from the gateway when it is not there, also when the local read then fails", async () => {
+    remote = detail({ title: "Get Rooms ready to launch", runs: [row({ id: "g1", agentId: "grug@Mac-Studio", name: "Grug",
+      gateway: "Mac-Studio", task: "Read the secret plan" })] });
+    conversation = 404;
+    mount("/agent-conversations/c1?gateway=Mac-Studio");
+    await loaded();
+    await waitFor(() => expect(text()).toContain("Read the secret plan"));
+    remote = 404;
+    conversation = 500;
+    changed();
+    await waitFor(() => getByText(container, /Couldn’t load this conversation/));
+    expect(text()).not.toContain("Read the secret plan");
+  });
+
+  it("selects the run that needs the OK when the whole conversation arrives, unless the user chose a run", async () => {
+    const base = detail();
+    const part = detail({ origin: { ...base.origin, gateway: "Mac-Studio" } });
+    const whole = detail({ runs: [base.runs[0]!, base.runs[1]!,
+      row({ id: "connie1", agentId: "connie", name: "Connie", needsOk: true })] });
+    let answer!: () => void;
+    const open = async () => {
+      held = new Promise((resolve) => { answer = resolve; });
+      conversation = part;
+      remote = whole;
+      mount();
+      await loaded();
+      await waitFor(() => expect(location.search).toBe("?run=lode1"));
+    };
+    await open();
+    answer();
+    await waitFor(() => expect(location.search).toBe("?run=connie1"));
+    dispose!();
+    container.textContent = "";
+    await open();
+    fireEvent.click(rowButton("pom1"));
+    answer();
+    await waitFor(() => expect(rowButton("connie1")).toBeTruthy());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(location.search).toBe("?run=pom1");
+    dispose!();
+    container.textContent = "";
+    await open();
+    fireEvent.click(getByRole(container, "button", { name: "Close panel" }));
+    answer();
+    await waitFor(() => expect(rowButton("connie1")).toBeTruthy());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(location.search).toBe("");
+  });
+
   it("removes the steps of a run that the gateway no longer shows", async () => {
     conversation = part();
     remote = withGrug();

@@ -115,7 +115,7 @@ a.agent-conversations-page-row:hover, .agent-conversations-page-row.agent-conver
 @container agent-conversations (max-width: 760px) {
   .agent-conversations-page-content { padding: 16px 16px 48px; }
   .agent-conversations-page .ui-page-header h1 { font-size: 22px; line-height: 28px; }
-  .agent-conversations-page-toolbar .ui-search-field { width: 100%; margin-left: 0; }
+  .agent-conversations-page-toolbar .ui-search-field { width: 142px; margin-left: 0; }
   .agent-conversations-page-top { grid-template-columns: 16px minmax(0, 1fr) auto; }
   .agent-conversations-page-stack { display: none; }
   .agent-conversations-page-time { grid-column: 3; }

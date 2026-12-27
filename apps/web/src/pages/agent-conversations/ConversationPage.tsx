@@ -1,5 +1,5 @@
 import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, on } from "solid-js";
 import type { AgentConversationDetail, AgentConversationRow, AgentRunDetail } from "@mage/shared/types";
 import { fetchAgentConversationFirst, fetchAgentConversationRun, fetchAgentRun, stopAgentConversation, stopAgentConversationRun } from "../../api/agent-runs";
 import { rawAgentId } from "../../api/gateway";
@@ -152,18 +152,26 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   }, 0);
 
   const openId = () => typeof params.run === "string" && params.run ? params.run : undefined;
-  // Decided once for this page load.
+  // Decided once for this page load, and again when the whole conversation replaces a part.
+  let chosen = !!openId();
   const initial = defaultRunId(data());
   const [highlight, setHighlight] = createSignal<string | undefined>(openId() ?? initial);
   onMount(() => queueMicrotask(() => {
     if (!props.phone && !openId()) setParams({ run: initial }, { replace: true, scroll: false });
   }));
+  createEffect(on(() => props.state.home(), (home) => {
+    if (!home || chosen) return;
+    const id = defaultRunId(data());
+    setHighlight(id);
+    if (!props.phone) setParams({ run: id }, { replace: true, scroll: false });
+  }, { defer: true }));
   const selected = () => openId() ?? (props.phone ? highlight() : undefined);
 
   const rowElement = (id: string) => [...column.querySelectorAll<HTMLElement>("[data-row]")].find((row) => row.dataset.row === id);
   /** A tap on the phone layout added the history entry that holds the sheet. */
   let pushed = false;
   const select = (id: string) => {
+    chosen = true;
     if (id === openId()) return;
     const push = props.phone && !openId();
     if (push) pushed = true;
@@ -171,6 +179,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     setParams({ run: id }, { replace: !push, scroll: false });
   };
   const close = () => {
+    chosen = true;
     if (props.phone && pushed) history.back();
     else setParams({ run: undefined }, { replace: true, scroll: false });
   };

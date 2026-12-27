@@ -105,6 +105,9 @@ function createConversationReader(gateway: string | undefined, filter: Accessor<
   /** The local gateway has no page, or a linked one is "not there": it has no entries, and it can come back. */
   function gone(wanted: AgentConversationsFilter) {
     if (!gateway) return void setAbsent(true);
+    // A read in flight can bring the entries back. Drop its answer.
+    drop();
+    setMoreState("idle");
     setFailedSince(undefined);
     setMeta(undefined);
     setLoaded({ filter: wanted, conversations: [], runs: [] });
@@ -147,6 +150,12 @@ function createConversationReader(gateway: string | undefined, filter: Accessor<
   let generation = 0;
   let reading = false;
   let again = false;
+  /** Makes each read in flight stale. */
+  function drop() {
+    generation += 1;
+    reading = false;
+    again = false;
+  }
   async function refresh(): Promise<void> {
     if (lifetime.signal.aborted || absent()) return;
     if (reading) { again = true; return; }
@@ -200,9 +209,7 @@ function createConversationReader(gateway: string | undefined, filter: Accessor<
   }
 
   createEffect(on(filter, (next, previous) => {
-    generation += 1;
-    reading = false;
-    again = false;
+    drop();
     setMoreState("idle");
     if (!gateway) setFailedSince(undefined);
     if (previous && previous.view !== next.view) setLoaded(undefined);
@@ -224,9 +231,7 @@ function createConversationReader(gateway: string | undefined, filter: Accessor<
       if (result.meta.access !== meta()?.access) {
         setMoreState("idle");
         // A read in flight can hold the old access. Drop its answer.
-        generation += 1;
-        reading = false;
-        again = false;
+        drop();
         return void refresh();
       }
       const now = loaded();

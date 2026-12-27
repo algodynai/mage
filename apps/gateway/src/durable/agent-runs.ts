@@ -2594,7 +2594,7 @@ export class AgentRunsService {
     const agents = new Map<string, AgentRef>();
     for (const run of caller) {
       agents.set(callerAgentWireId(run), { agentId: callerAgentWireId(run), name: callerAgentName(run),
-        ...(run.callerPeer ? { gateway: callerAgentWireId(run).split("@")[1] } : { localId: run.callerAgentId }) });
+        ...(run.callerPeer ? { gateway: run.callerGateway } : { localId: run.callerAgentId }) });
     }
     // A run that asks an agent also has its avatar.
     for (const run of asked) {

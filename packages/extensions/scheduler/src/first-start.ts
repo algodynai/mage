@@ -15,10 +15,7 @@ const MARKER_FILE = "scheduler-state.json";
  */
 export async function applyFirstStartRule(ctx: ExtensionContext): Promise<void> {
   const markerPath = path.join(ctx.getDataDir(), MARKER_FILE);
-  const warn = (action: string, error: unknown) =>
-    ctx.logger.warn(
-      `[scheduler] Failed to ${action}: ${error instanceof Error ? error.message : String(error)}`
-    );
+  const warn = (action: string, error: unknown) => warnFailure(ctx, action, error);
 
   try {
     await fs.access(markerPath);
@@ -32,7 +29,7 @@ export async function applyFirstStartRule(ctx: ExtensionContext): Promise<void> 
 
   if (!ctx.getConfig().extensions?.scheduler) {
     try {
-      await turnOffPastOneShots(ctx, warn);
+      await turnOffPastOneShots(ctx, "the first start of the scheduler");
     } catch (error) {
       warn("turn off old one-shot jobs", error);
     }
@@ -46,10 +43,14 @@ export async function applyFirstStartRule(ctx: ExtensionContext): Promise<void> 
   }
 }
 
-async function turnOffPastOneShots(
-  ctx: ExtensionContext,
-  warn: (action: string, error: unknown) => void
-): Promise<void> {
+function warnFailure(ctx: ExtensionContext, action: string, error: unknown): void {
+  ctx.logger.warn(
+    `[scheduler] Failed to ${action}: ${error instanceof Error ? error.message : String(error)}`
+  );
+}
+
+/** Turn off the enabled one-shot jobs whose time is in the past. `before` names the event in the log. */
+export async function turnOffPastOneShots(ctx: ExtensionContext, before: string): Promise<void> {
   // All configured agents, not only the ones this start runs: the marker covers the gateway.
   const store = new PerAgentScheduleStore(
     ctx.getConfig().agents,
@@ -62,18 +63,21 @@ async function turnOffPastOneShots(
   const isStale = (job: ScheduleJob) =>
     job.enabled && "runAt" in job.schedule && Date.parse(job.schedule.runAt!) < now;
   const stale = jobs.filter(isStale);
+  let failed = false;
 
   for (const agentId of new Set(stale.map((job) => job.agentId))) {
     try {
       await store.disableJobs(agentId, isStale);
     } catch (error) {
-      warn(`turn off old one-shot jobs of agent ${agentId}`, error);
+      warnFailure(ctx, `turn off old one-shot jobs of agent ${agentId}`, error);
+      failed = true;
       continue;
     }
     for (const job of stale.filter((job) => job.agentId === agentId)) {
       ctx.logger.warn(
-        `[scheduler] Turned off one-shot job ${agentId}/${job.id}: its time ${job.schedule.runAt} passed before the first start of the scheduler.`
+        `[scheduler] Turned off one-shot job ${agentId}/${job.id}: its time ${job.schedule.runAt} passed before ${before}.`
       );
     }
   }
+  if (failed) throw new Error("Could not turn off old one-shot jobs.");
 }

@@ -19,6 +19,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- An API turns scheduled jobs and subagents on or off without a restart: `GET /api/admin/features` and `PUT /api/admin/features/scheduler` or `subagents`. It saves the change in `mage.json` and also works through a linked gateway. When you turn scheduled jobs on again, Mage turns off one-time jobs whose time is in the past, also after a hand edit of `mage.json`.
+- Heartbeats now stop and start when you turn the scheduler off or on. Before, they did not come back if the scheduler was off at the gateway start.
 - The desktop app has a right-click menu: **Copy** on selected text, and **Cut**, **Copy**, **Paste** and **Select All** in a text field.
 - The desktop app writes page and window errors to `logs/renderer-errors.log` in its data folder, and keeps one older file at 1 MB. The log holds no messages, drafts, titles or tokens, and nothing leaves the computer.
 - The Agent Conversations page also lists conversations that started on a linked gateway, in one order by time. Each one opens with its request, place and summary, with **Stop conversation** and the approval card. The chat of a linked agent has **Open conversation** and **All of Pom's runs**. If a linked gateway does not answer, the page shows the rest and names that gateway. Both linked gateways need this version.

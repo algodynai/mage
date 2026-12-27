@@ -14,7 +14,9 @@ The scheduler is on by default, on single-user and multi-user gateways. To turn 
 }
 ```
 
-Jobs and heartbeats then do not run. The schedule API still reads and edits jobs.
+Jobs and heartbeats then do not run. The schedule API still reads and edits jobs, and **Run now** still works. A job that runs at the moment of the switch finishes.
+
+You can also use `PUT /api/admin/features/scheduler` with `{ "enabled": false }` or `true` (see [API](api.md#features)). Both ways apply without a restart. When a running gateway turns the scheduler on, it turns off the one-time jobs whose time is in the past. They do not fire. A stopped gateway still fires a missed one-time job at its next start.
 
 Jobs live in `<agent-workspace>/cron/jobs.json`; output lives under `cron/output/<job-id>/`.
 

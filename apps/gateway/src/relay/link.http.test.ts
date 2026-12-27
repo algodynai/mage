@@ -783,6 +783,16 @@ describe("browser link between two real gateways", () => {
     await member("PUT", subagents + "/builtin-models", 403, { enabled: false });
     await member("PUT", subagents + "/hop-limit", 403, { hopLimit: 6 });
 
+    const features = "/api/admin/features";
+    expect(await json(await owner("GET", features, 200))).toMatchObject({ scheduler: { state: "on" }, subagents: { state: "on" } });
+    expect(await json(await owner("PUT", features + "/scheduler", 200, { enabled: false }))).toMatchObject({ state: "off" });
+    expect(await json(await owner("GET", features, 200))).toMatchObject({ scheduler: { state: "off" } });
+    await owner("PUT", features + "/scheduler", 200, { enabled: true });
+    await admin("GET", features, 403);
+    await admin("PUT", features + "/scheduler", 403, { enabled: false });
+    await member("GET", features, 403);
+    await member("PUT", features + "/subagents", 403, { enabled: false });
+
     const currentMode = await json<{ mode: string }>(await owner("GET", management, 200));
     expect(await json(await owner("PUT", management, 200, { mode: "admin" }))).toMatchObject({ mode: "admin" });
     expect(await json(await owner("GET", management, 200))).toMatchObject({ mode: "admin" });

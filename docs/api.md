@@ -71,6 +71,13 @@ Multi-user and superadmin only (403 otherwise); a value in `mage.json` answers 4
 A level that lets more people in than the saved one answers 409 `warning_required` and saves
 nothing until the request carries `warningAccepted: true`.
 
+### Features
+
+- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state } }`. `state` is `on` or `off`. `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
+- `PUT /api/admin/features/scheduler` and `PUT /api/admin/features/subagents` take `{ enabled }` and return the new state of that feature. The change is saved in `mage.json` and applies without a restart. Other keys stay.
+
+Single-user owners and multi-user superadmins can use these routes on the selected gateway, also through a linked gateway. Other accounts get 403. A wrong body returns 400 `invalid_body`, and another id returns 404. If the save or the reload fails, the answer is 500 `apply_failed` with the reason in `message`, and `mage.json` is restored. Each change makes a `features.update` audit entry.
+
 ### Subagent settings
 
 - `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis, hopLimit? }`. `hopLimit` is absent when Natural conversations is off for the account.

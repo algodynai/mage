@@ -3,6 +3,7 @@ export type NavigationDecision = "allow" | "system-browser" | "restart" | "deny"
 
 export const RESTART_URL = "mage-desktop://restart";
 const OAUTH_FRAME_PREFIX = "mage-oauth";
+const FILE_FRAME_PREFIX = "mage-file";
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
 /** Strip Electron's product tokens while retaining the Chromium and platform details. */
@@ -25,12 +26,15 @@ export function isExternalUrl(url: string): boolean {
 
 /**
  * Decide what `window.open` and `target=_blank` do.
- * OAuth popups and MCP app blank windows stay in-app so the opener and
- * postMessage keep working. Everything else goes to the system browser.
+ * OAuth popups stay in-app so the opener and postMessage keep working. A blank
+ * window stays in-app only for the file open button: Chromium kills a sandboxed
+ * file or dashboard that opens one. Web and mail links go to the system browser.
  */
 export function decideWindowOpen(input: { url: string; frameName: string }): WindowOpenDecision {
   if (isOAuthFrame(input.frameName)) return "child-window";
-  if (input.url === "about:blank" || input.url === "") return "child-window";
+  if (input.url === "about:blank" || input.url === "") {
+    return input.frameName.startsWith(FILE_FRAME_PREFIX) ? "child-window" : "deny";
+  }
   return isExternalUrl(input.url) ? "system-browser" : "deny";
 }
 

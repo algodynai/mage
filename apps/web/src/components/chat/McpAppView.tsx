@@ -10,6 +10,8 @@ import { loadMcpAppView, loadMcpAppData, openMcpAppFile, relayMcpAppRequest, log
 
 type RpcMessage = { jsonrpc: "2.0"; id?: string | number | null; method?: string; params?: unknown; result?: unknown; error?: { code: number; message: string; data?: unknown } };
 
+let fileWindowCounter = 0;
+
 function serverLabel(server: string) {
   return server === "yoplai" ? DEFAULT_PLATFORM_NAME : server;
 }
@@ -71,7 +73,9 @@ export function McpAppView(props: { agentId: string; sessionId: string; viewKey:
   let switchCurrent: ((mode: "inline" | "fullscreen", reply?: (result: unknown) => void) => void) | undefined;
 
   async function openInBrowser() {
-    const tab = window.open("about:blank");
+    fileWindowCounter += 1;
+    // The desktop app refuses a blank window without this name prefix.
+    const tab = window.open("about:blank", `mage-file-${fileWindowCounter}`);
     if (!tab) { setOpenStatus("Allow pop-ups to open the file"); return; }
     tab.opener = null;
     setOpenStatus("");

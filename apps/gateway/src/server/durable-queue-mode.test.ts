@@ -1,3 +1,4 @@
+import path from "node:path";
 import { lazyStream } from "@earendil-works/pi-ai-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { AgentRuntime, ChannelMessageInput, DeliverySink, ExtensionContext, ExtensionInput } from "@mage/shared";
@@ -449,7 +450,7 @@ it("reports queue when the active run belongs to a different requester", async (
     await started.promise;
 
     // Seed a different requester in the running conversation. Private chats have one owner.
-    const store = new Database(durableStorePath(gateway.home, "pilot"));
+    const store = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")));
     try {
       const updated = store.prepare(`
         UPDATE entries SET record = json_set(record, '$.data.sender.id', 'other-requester', '$.data.route.user', 'other-requester')

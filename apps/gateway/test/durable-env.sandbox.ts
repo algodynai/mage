@@ -45,9 +45,10 @@ registerEnvConformance({ describe, it, expect }, "Durable sandbox execution envi
 });
 
 describe("production workspace", () => {
-  async function fixture(use: (paths: { home: string; workspace: string; aliceFiles: string; roomFiles: string; projectFiles: string }) => Promise<void>) {
+  async function fixture(external: boolean, use: (paths: { home: string; workspace: string; aliceFiles: string; roomFiles: string; projectFiles: string }) => Promise<void>) {
     const home = await mkdtemp(join(tmpdir(), "durable-production-"));
-    const workspace = join(home, "agents", "pilot");
+    const outside = external ? await mkdtemp(join(tmpdir(), "durable-workspace-")) : undefined;
+    const workspace = outside ? join(outside, "pilot") : join(home, "agents", "pilot");
     const aliceFiles = join(home, "conversation-files", "alice-main");
     const roomFiles = join(home, "conversation-files", "room");
     const projectFiles = join(home, "sessions", "users", "bob", "chat-projects", "room", "files");
@@ -57,9 +58,10 @@ describe("production workspace", () => {
       [join(home, "models-store.json"), "model-catalog-sentinel-fixture"],
       [join(workspace, "durable", "agent.sqlite"), "durable-private-fixture"],
       [join(workspace, "cron", "jobs.json"), "bob-owner-job-prompt-fixture"],
-      [join(workspace, "uploads", "bob-session", "secret.txt"), "legacy-private-fixture"],
+      [join(home, "agents", "pilot", "uploads", "bob-session", "secret.txt"), "legacy-private-fixture"],
       [join(workspace, "dreams", "sessions", "bob.md"), "dream-private-fixture"],
-      [join(workspace, "data", "shared-agent.txt"), "agent-data"],
+      // The data and uploads folders of a sandboxed agent stay in the gateway home.
+      [join(home, "agents", "pilot", "data", "shared-agent.txt"), "agent-data"],
       [join(workspace, "data", "human-chat", "long-mode.jsonl"), "bob-private-review-fixture"],
       [join(workspace, ".env"), "masked-fixture"],
       [join(home, "sessions", "users", "alice", "personal.txt"), "alice-private"],
@@ -74,11 +76,17 @@ describe("production workspace", () => {
         await writeFile(file, text);
       }
       await use({ home, workspace, aliceFiles, roomFiles, projectFiles });
-    } finally { await rm(home, { recursive: true, force: true }); }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+      if (outside) await rm(outside, { recursive: true, force: true });
+    }
   }
 
-  it.each([false, true])("isolates room data from another user's owner-job prompt and the gateway environment (writable=%s)", async (writable) => {
-    await fixture(async ({ home, workspace, aliceFiles, roomFiles, projectFiles }) => {
+  it.each([
+    { writable: false, external: false }, { writable: true, external: false },
+    { writable: false, external: true }, { writable: true, external: true },
+  ])("isolates room data from another user's owner-job prompt and the gateway environment ($writable/$external)", async ({ writable, external }) => {
+    await fixture(external, async ({ home, workspace, aliceFiles, roomFiles, projectFiles }) => {
       vi.stubEnv("OPENAI_API_KEY", "gateway-env-sentinel-fixture");
       vi.stubEnv("MAGE_AGENT_TOKEN", "gateway-token-sentinel-fixture");
       const config = { env: { ANTHROPIC_API_KEY: "config-env-sentinel-fixture" } };

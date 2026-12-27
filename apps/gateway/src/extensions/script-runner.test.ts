@@ -193,6 +193,7 @@ it.each([false, true])("mounts only the script runtime paths with workspaceWrita
     `type=bind,source=${ca},target=/usr/local/share/ca-certificates/onecli-ca.pem,readonly`,
     `type=bind,source=${path.join(home, "run/sandbox-gateway")},target=/run/mage,readonly`,
     "type=bind,source=/dev/null,target=/workspace/.env,readonly",
+    `type=bind,source=${path.join(home, "run/durable-sandbox-mask")},target=/workspace/durable,readonly`,
   ].sort());
 });
 
@@ -237,4 +238,16 @@ it("terminates only webhook containers during an owner-scoped stop", async () =>
   await terminateRunningScripts();
   expect(await job).toMatchObject({ reason: "signal" });
   expect(await containers()).toEqual([]);
+});
+
+it("masks the Durable store of the workspace in a script container", async () => {
+  await writeDataScript("noop.sh", "true");
+  const ctx = await context();
+  await ctx.runAgentScript!({
+    agentId: "alpha", workspaceDir: workspace, script: "./data/noop.sh", timeoutMs: 5000, owner: "scheduler",
+  });
+  const { args } = JSON.parse(await fs.readFile(path.join(home, "last-create.json"), "utf8")) as { args: string[] };
+  const mask = path.join(home, "run", "durable-sandbox-mask");
+  expect(args).toContain(`type=bind,source=${mask},target=/workspace/durable,readonly`);
+  expect(await fs.readdir(mask)).toEqual([]);
 });

@@ -167,7 +167,7 @@ export async function preflight(ref: string, variant: "cheap" | "full" | "baseli
 }
 
 async function loggedHistory(home: string, conversationId: ConversationId, data: ReturnType<typeof scenario>, shipmentId: string, redact: (value: string) => string) {
-  const storage = await openNodeSqliteStorage(durableStorePath(home, "pilot"));
+  const storage = await openNodeSqliteStorage(durableStorePath(path.join(home, "agents", "pilot")));
   const entries: EntryRecord[] = [];
   try {
     let cursor: Cursor | undefined;

@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { AgentConfig, GatewayConfig } from "@mage/shared";
-import { createContainerName } from "../../agents/container.js";
+import { createContainerName, maskedDurableDirs } from "../../agents/container.js";
 import { onAgentEnvChanged } from "../../config/agent-env-changes.js";
 import { onLoadedConfig, resolveWorkspaceDir } from "../../config/index.js";
 import { ContainerExecutionEnv } from "./container-env.js";
@@ -9,7 +9,8 @@ import { buildDurableSandboxArgs, buildDurableSandboxMounts, prepareDurableSandb
 import { dockerEnvPipes } from "./transport.js";
 
 function launchSettings(agent: AgentConfig | undefined, config: GatewayConfig) {
-  return JSON.stringify([agent?.workspace, agent?.sandbox, agent?.onecliToken, config.sandbox, config.onecli, config.env]);
+  const masks = agent && maskedDurableDirs(agent.workspace, config.agents);
+  return JSON.stringify([agent?.workspace, agent?.sandbox, agent?.onecliToken, config.sandbox, config.onecli, config.env, masks]);
 }
 
 type SandboxEntry = {

@@ -45,7 +45,9 @@ export function buildContainerLaunchSpec(
     ipcDir,
     sessionOwnerId,
     config.onecli,
-    params.sessionId
+    params.sessionId,
+    undefined,
+    config.agents
   );
   const conversationFiles = getConversationFiles(params.agentId, params.sessionId, params.userId, true, homeDir);
   // Docker cannot create a nested bind target beneath a read-only workspace.

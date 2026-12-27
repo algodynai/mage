@@ -41,7 +41,7 @@ export async function runSandboxedScript(
 
   try {
     const sandbox = config.sandbox ?? {};
-    const mounts = buildVolumeMounts(agent, sandbox, homeDir, undefined, undefined, config.onecli);
+    const mounts = buildVolumeMounts(agent, sandbox, homeDir, undefined, undefined, config.onecli, undefined, undefined, config.agents);
     const launch = await resolveScriptLaunch(input.workspaceDir, input.script, getScriptMounts(agent, homeDir));
     if (!agent.sandbox?.workspaceWritable) {
       // Docker needs the nested bind target to exist under a read-only mount.

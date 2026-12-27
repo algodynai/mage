@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import { AgentConfigSchema, GatewayConfigSchema } from "@mage/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { updateAgentExtensionConfig } from "../../extensions/agent-config-writer.js";
+import { prepareDurableStore } from "../store-path.js";
 import { DurableSandboxPool } from "./pool.js";
 
 let home: string;
@@ -147,4 +148,40 @@ it.each([
 
   expect(pilot.launch).toHaveBeenCalledTimes(1);
   expect(pilot.close).not.toHaveBeenCalled();
+});
+
+it("closes the outer sandbox when an inner agent appears, and keeps the old inner store masked", async () => {
+  const outer = await fixture("outer");
+  const agent = (id: string, workspace: string) => AgentConfigSchema.parse({
+    id, name: id, workspace, model: { provider: "openai", model: "fixture" },
+    sandbox: { enabled: true, durable: true, network: "none" },
+  });
+  const self = agent("outer", outer.workspace);
+  const scope = { conversationFiles: join(home, "conversation-files", "outer", "1") };
+  const pool = new DurableSandboxPool(home, "outer", outer.launch);
+  pools.push(pool);
+  const environment = (...inner: ReturnType<typeof agent>[]) =>
+    pool.environment(1 as ConversationId, self, GatewayConfigSchema.parse({ version: 3, agents: [self, ...inner] }), scope);
+  const mask = (folder: string) => `type=bind,source=${join(realpathSync(home), "run", "durable-sandbox-mask")},target=/workspace/${folder},readonly`;
+
+  const first = environment();
+  await run(first);
+  expect(outer.launch.mock.lastCall?.[0]).not.toContain(mask("inner/durable"));
+
+  const inner = agent("inner", join(outer.workspace, "inner"));
+  await mkdir(inner.workspace, { recursive: true });
+  const second = environment(inner);
+  await run(second);
+  expect(outer.close).toHaveBeenCalledWith(first.id);
+  expect(outer.launch.mock.lastCall?.[0]).toContain(mask("inner/durable"));
+
+  // The open host of the inner agent keeps its store until a restart.
+  await prepareDurableStore(home, inner);
+  const moved = agent("inner", join(outer.workspace, "moved", "inner"));
+  await mkdir(moved.workspace, { recursive: true });
+  const third = environment(moved);
+  await run(third);
+  expect(outer.close).toHaveBeenCalledWith(second.id);
+  expect(outer.launch.mock.lastCall?.[0]).toContain(mask("inner/durable"));
+  expect(outer.launch.mock.lastCall?.[0]).toContain(mask("moved/inner/durable"));
 });

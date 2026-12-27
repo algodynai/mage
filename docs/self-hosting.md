@@ -80,7 +80,7 @@ Back up:
 - scheduler outputs and board content roots
 - `auth.db` when multi-user mode is enabled
 
-Use [Durable backup and restore](durable-operations.md#back-up-durable) for the agent stores, room log, media, conversation files and chat projects. Protect backups as secrets. Stop the gateway or use storage-aware snapshots for the additional data listed above.
+The agent stores are in the agent workspaces (`<workspace>/durable/`), and a plain file copy of a live store is not a safe backup. Use [Durable backup and restore](durable-operations.md#back-up-durable) for the agent stores, room log, media, conversation files and chat projects. Protect backups as secrets. Stop the gateway or use storage-aware snapshots for the additional data listed above.
 
 ## Container isolation
 

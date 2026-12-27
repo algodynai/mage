@@ -1164,7 +1164,7 @@ it("keeper batch line: logs net topic changes and the entry range per committed 
     expect(second.main.from).toBe(first.main.through + 1);
     expect(second.main.through).toBeGreaterThan(first.main.through);
     // The logged endpoint is the persisted Main cursor, not just internally consistent.
-    const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+    const session = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
     try {
       const stored = await vi.waitFor(async () => {
         const doc = await session.snapshot(MemoryDoc, "user:local", BACKGROUND_CONTEXT);
@@ -1272,7 +1272,7 @@ it("keeper batch line: a refused batch and the next batch of one tick do not ove
 }, 30_000);
 
 async function storedMemoryDoc(gateway: Gateway, key = "user:local") {
-  const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+  const session = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
   try {
     return await session.snapshot(MemoryDoc, key, BACKGROUND_CONTEXT);
   } finally {
@@ -1658,7 +1658,7 @@ it("legacy memory docs load unchanged and the memory API falls back to stored ti
     expect((await gateway.send("local", "Seed the main.", { clientSendId: "seed-main" })).status).toBe(202);
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
     await gateway.restart(undefined, async () => {
-      const session = createSession(await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot")));
+      const session = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
       try {
         await session.commit(async (tx) => {
           const doc = await tx.doc(MemoryDoc, "user:local", null);

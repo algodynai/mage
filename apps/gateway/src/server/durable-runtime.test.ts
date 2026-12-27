@@ -466,7 +466,7 @@ it("keeps overlapping CLI calls running independently and clears progress across
     const detail = await (await gateway.request("local", "/api/agents/pilot/feed/messages/" + answer.id)).json();
     expect(detail.toolCalls).toMatchObject([{ id: "center", status: "done" }]);
     expect(detail.toolCalls[0]).not.toHaveProperty("progress");
-    const db = new Database(durableStorePath(gateway.home, "pilot"), { readonly: true });
+    const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")), { readonly: true });
     try {
       const row = db.prepare("select record from entries where json_extract(record, '$.kind') = ? order by id desc")
         .get(RuntimeToolsEntry.kind) as { record: string };
@@ -499,7 +499,7 @@ it("places a native call after the thinking that preceded it when the streamed t
     const detail: FeedDetail = await (await gateway.request("local", "/api/agents/pilot/feed/messages/" + answer.id)).json();
     expect(detail.parts!.map((part) => part.type === "tool" ? "tool" : part.type)).toEqual(["tool", "thinking"]);
     expect(detail.toolCalls[0]).not.toHaveProperty("label");
-    const db = new Database(durableStorePath(gateway.home, "pilot"), { readonly: true });
+    const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")), { readonly: true });
     try {
       const row = db.prepare("select record from entries where json_extract(record, '$.kind') = ?")
         .get(RuntimeToolsEntry.kind) as { record: string };

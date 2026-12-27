@@ -14,6 +14,7 @@ import type {
   SandboxMount,
 } from "@mage/shared";
 import { resolveWorkspaceDir } from "../config/index.js";
+import { createDurableMaskTarget, durableStorePath, preparedDurableDirs, realPath } from "../durable/store-path.js";
 import { logWarn } from "../logging.js";
 
 export type ContainerVolumeMount = {
@@ -207,6 +208,29 @@ export function usesGatewaySocket(globalSandbox: GlobalSandboxConfig): boolean {
   return globalSandbox.gatewayTransport === "socket";
 }
 
+/** The empty folder that a sandbox mounts over state that it must not read. */
+export function getDurableMaskDir(homeDir: string): string {
+  return path.join(resolveHostPath(homeDir), "run", "durable-sandbox-mask");
+}
+
+/**
+ * The `durable` folders that a container with this workspace must not read: its
+ * own, those of agents with a workspace inside it, and each one inside it that
+ * this gateway opened. Paths are relative to the workspace.
+ */
+export function maskedDurableDirs(workspace: string, agents: readonly AgentConfig[] = []): string[] {
+  const root = realPath(resolveWorkspaceDir(workspace));
+  const inside = (dir: string) => {
+    const relative = path.relative(root, dir);
+    return relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative) ? relative : undefined;
+  };
+  const configured = agents.map((agent) => realPath(path.dirname(durableStorePath(agent.workspace))))
+    // An agent without a workspace folder has no store to hide.
+    .filter((dir) => fs.existsSync(path.dirname(dir)));
+  const prepared = preparedDurableDirs().filter((dir) => fs.existsSync(dir));
+  return [...new Set(["durable", ...[...configured, ...prepared].map(inside).filter((dir) => dir !== undefined)])].sort();
+}
+
 export function buildVolumeMounts(
   agent: AgentConfig,
   globalSandbox: GlobalSandboxConfig,
@@ -215,7 +239,8 @@ export function buildVolumeMounts(
   userId?: string,
   onecli?: OnecliConfig,
   sessionId?: string,
-  mode?: "durable"
+  mode?: "durable",
+  agents?: readonly AgentConfig[]
 ): ContainerVolumeMount[] {
   const mounts: ContainerVolumeMount[] = [];
   const sandbox = agent.sandbox;
@@ -319,7 +344,16 @@ export function buildVolumeMounts(
     }
   }
 
-  return mounts;
+  // A mask replaces any other mount on its target: Docker takes each target once.
+  const mask = getDurableMaskDir(home);
+  if (mode !== "durable") fs.mkdirSync(mask, { recursive: true });
+  const masks = maskedDurableDirs(workspace, agents).map((relative) => {
+    if (mode !== "durable") createDurableMaskTarget(path.join(workspace, relative));
+    return { source: mask, target: path.posix.join("/workspace", relative.split(path.sep).join("/")), readonly: true };
+  });
+  const masked = new Set(masks.map(({ target }) => target));
+
+  return [...mounts.filter((mount) => !masked.has(mount.target)), ...masks];
 }
 
 export function filterSecretEnvVars(

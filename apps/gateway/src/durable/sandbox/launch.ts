@@ -2,14 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentConfig, GatewayConfig } from "@mage/shared";
 import {
-  buildContainerArgs, buildVolumeMounts, CONTAINER_DATA_DIR, CONTAINER_PROJECT_FILES_DIR, getAgentDataDir, getDurableSandboxSnapshotsDir, getSessionUploadsDir,
+  buildContainerArgs, buildVolumeMounts, CONTAINER_DATA_DIR, CONTAINER_PROJECT_FILES_DIR, getAgentDataDir, getDurableMaskDir, getDurableSandboxSnapshotsDir, getSessionUploadsDir, maskedDurableDirs,
   type ContainerVolumeMount,
 } from "../../agents/container.js";
 import { resolveWorkspaceDir } from "../../config/index.js";
 import { CONTAINER_FILES_DIR } from "../../media/conversation-files.js";
-import { durableStorePath } from "../store-path.js";
+import { legacyDurableStorePath } from "../store-path.js";
 
-type SandboxConfig = Pick<GatewayConfig, "env" | "onecli" | "sandbox">;
+type SandboxConfig = Pick<GatewayConfig, "env" | "onecli" | "sandbox"> & { agents?: readonly AgentConfig[] };
 
 export type SandboxScope = {
   conversationFiles: string;
@@ -47,9 +47,9 @@ export function buildDurableSandboxMounts(agent: AgentConfig, config: SandboxCon
       gatewayDirs.some((name) => relativeWithin(path.join(home, name), workspace) !== undefined)) {
     throw new Error("Sandbox workspace overlaps gateway state.");
   }
-  const mask = path.join(home, "run", "durable-sandbox-mask");
+  const mask = getDurableMaskDir(home);
   const masks = [
-    path.join(stateDir, path.basename(path.dirname(durableStorePath(home, agent.id)))),
+    path.join(stateDir, path.basename(path.dirname(legacyDurableStorePath(home, agent.id)))),
     path.join(stateDir, path.basename(path.dirname(getSessionUploadsDir(home, agent.id, "session")))),
     path.join(workspace, "cron"),
     path.join(workspace, "dreams"),
@@ -59,7 +59,8 @@ export function buildDurableSandboxMounts(agent: AgentConfig, config: SandboxCon
   if (masks.some((dir) => relativeWithin(dir, workspace) !== undefined)) {
     throw new Error("Sandbox workspace is inside a masked directory.");
   }
-  const mounts = buildVolumeMounts({ ...agent, workspace }, config.sandbox ?? {}, home, undefined, scope.userId, config.onecli, undefined, "durable");
+  const mounts = buildVolumeMounts({ ...agent, workspace }, config.sandbox ?? {}, home, undefined, scope.userId, config.onecli, undefined, "durable", config.agents);
+  for (const relative of maskedDurableDirs(workspace, config.agents)) directories.add(path.join(workspace, relative));
   for (const mount of mounts) {
     if (mount.target === CONTAINER_DATA_DIR && mount.source === getAgentDataDir(home, agent.id)) mount.source = data;
   }
@@ -76,8 +77,8 @@ export function buildDurableSandboxMounts(agent: AgentConfig, config: SandboxCon
     const relative = relativeWithin(workspace, dir);
     if (!relative) continue;
     const target = path.posix.join("/workspace", relative);
-    if (target === "/workspace/data/human-chat") continue;
     directories.add(dir);
+    if (mounts.some((mount) => mount.target === target)) continue;
     mounts.push({ source: mask, target, readonly: true });
   }
   return { mounts, directories: [...directories] };

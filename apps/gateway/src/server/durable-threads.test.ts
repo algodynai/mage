@@ -573,7 +573,7 @@ it("reads legacy creation times and can reverse two tied legacy tabs without shi
     const glaze = await create(gateway, { title: "Glaze" });
     const kiln = await create(gateway, { title: "Kiln" });
     const legacyTime = 1_700_000_000_000;
-    const storage = await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot"));
+    const storage = await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot")));
     const fixture = createSession(storage);
     try {
       await fixture.commit(async (tx) => {
@@ -741,7 +741,7 @@ it("preserves a tombstone and rejects operations on a deleted thread after resta
       expect(await response.json()).toEqual({ error: "Thread not found" });
     }
 
-    const storage = await openNodeSqliteStorage(durableStorePath(gateway.home, "pilot"));
+    const storage = await openNodeSqliteStorage(durableStorePath(gateway.home + "/agents/pilot"));
     const persisted = createSession(storage);
     try {
       const map = await persisted.snapshot(ThreadMap, BACKGROUND_CONTEXT);

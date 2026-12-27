@@ -119,6 +119,7 @@ export async function startDurableTestGateway({
 
   async function open() {
     homeLock = acquireHomeLock(home);
+    await (await import("../durable/store-path.js")).prepareDurableStores(home, loadConfig().agents);
     await startAuth?.();
     const channels = startChannels && createExtensionContext(loadConfig());
     if (channels) stopChannels = await startChannels?.(channels, home);

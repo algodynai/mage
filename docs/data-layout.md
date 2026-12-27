@@ -13,7 +13,7 @@
 | `agents/<id>/.env`           | Agent-local extension secret aliases            |
 | `agents/<id>/cron/jobs.json` | Scheduler jobs                                  |
 | `agents/<id>/cron/output/`   | Scheduler/heartbeat run output                  |
-| `agents/<id>/durable/agent.sqlite` | Pi Durable transcript, Main identity map, submissions and review decisions |
+| `<workspace>/durable/agent.sqlite` | Pi Durable transcript, Main identity map, submissions and review decisions. See [Durable store location](#durable-store-location) |
 | `durable-mode.json` | Single-user Durable mode preference, `{ enabled: boolean, updatedAt?: string }`. The ISO timestamp is optional for older files. Multi-user preferences have the same shape at `sessions/users/<userId>/durable-mode.json`. |
 | `agents/<id>/dreams/`        | Dream journals/state/staged sessions            |
 | `history/*.jsonl`            | Canonical single-user chat transcripts          |
@@ -33,6 +33,26 @@
 | `restore-in-progress.json`   | Recovery journal present while a restore is replacing live paths |
 | `audit.db`                   | Gateway settings audit, created on first change; secret values redacted |
 | `projects.json`              | Project numeric ID counter                      |
+
+## Durable store location
+
+The Durable store of an agent is always `<workspace>/durable/agent.sqlite`. For an agent with its workspace in `agents/<id>/`, this is `agents/<id>/durable/agent.sqlite`.
+
+- On the first start after the upgrade, Mage moves each existing store from `agents/<id>/durable` into the workspace. It completes a stopped move on the next start.
+- If both folders hold a store, Mage changes neither. The log shows both paths, and that agent does not open until you move one folder away. Other agents start.
+- Mage writes `durable/.gitignore`, so git does not list the store. It does not change an existing file with that name. `git clean -fdx` deletes ignored files, so it deletes the store.
+- A plain file copy of a workspace is not a safe backup of a live store. Use the [Durable backup](durable-operations.md#back-up-durable).
+- An older Mage version does not find moved chats.
+- Two gateways must not use the same workspace.
+
+To change the workspace of an agent:
+
+1. Stop the gateway.
+2. Move the `durable` folder to the new workspace.
+3. Change the config.
+4. Start the gateway.
+
+Mage does not move a store from one workspace to another. After a restart, Mage does not hide a store that stays in the old workspace from sandboxes.
 
 ## Canonical history vs runtime sessions
 

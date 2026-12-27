@@ -5,7 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { durableStorePath } from "../durable/store-path.js";
+import { legacyDurableStorePath, realPath } from "../durable/store-path.js";
 
 const agentStore = z.object({ id: z.string(), store: z.string() });
 const watermarks = z.array(z.object({
@@ -82,16 +82,42 @@ export async function attachmentPaths(home: string) {
   return present.filter((relative) => relative !== undefined);
 }
 
-export async function inventoryStores(home: string, includeSidecars = false): Promise<BackupManifest["agents"]> {
-  if (!(await fileState(home, "agents"))?.isDirectory()) return [];
-  const agents = await pathsIn(path.join(home, "agents"));
-  const stores = await Promise.all(agents.filter((agent) => agent.isDirectory()).map(async ({ name: id }) => {
-    const filename = durableStorePath(home, id);
-    const store = path.relative(home, filename).split(path.sep).join("/");
+export type LiveStore = BackupManifest["agents"][number] & {
+  /** The database on disk. Its symlink checks start at `root`. */
+  root: string;
+  relative: string;
+};
+
+/**
+ * The live stores: each configured agent at its store path, and each folder in
+ * agents/ with a store for an ID that is not configured. `store` is the logical
+ * name in a backup.
+ */
+export async function inventoryStores(
+  home: string, configured: ReadonlyMap<string, string>, includeSidecars = false,
+): Promise<LiveStore[]> {
+  const folders = (await fileState(home, "agents"))?.isDirectory() ? await pathsIn(path.join(home, "agents")) : [];
+  const candidates = [
+    ...[...configured].map(([id, file]) => {
+      const workspace = path.dirname(path.dirname(file));
+      return { id, root: realPath(workspace), relative: path.relative(workspace, file).split(path.sep).join("/") };
+    }),
+    ...folders.filter((folder) => folder.isDirectory() && !configured.has(folder.name))
+      .map(({ name: id }) => ({ id, root: home, relative: logicalStore(home, id) })),
+  ];
+  const stores = await Promise.all(candidates.map(async (candidate) => {
     const suffixes = includeSidecars ? ["", "-wal", "-shm"] : [""];
-    for (const suffix of suffixes) if ((await fileState(home, store + suffix))?.isFile()) return { id, store };
+    for (const suffix of suffixes) {
+      if ((await fileState(candidate.root, candidate.relative + suffix))?.isFile()) {
+        return { ...candidate, store: logicalStore(home, candidate.id) };
+      }
+    }
   }));
   return stores.filter((store) => store !== undefined).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function logicalStore(home: string, id: string) {
+  return path.relative(home, legacyDurableStorePath(home, id)).split(path.sep).join("/");
 }
 
 export async function snapshotDatabase(db: Database.Database, destination: string, signal: AbortSignal) {
@@ -101,14 +127,16 @@ export async function snapshotDatabase(db: Database.Database, destination: strin
   await fs.chmod(destination, 0o600);
 }
 
-export async function snapshotAgents(home: string, root: string, signal: AbortSignal) {
+export async function snapshotAgents(
+  home: string, root: string, configured: ReadonlyMap<string, string>, signal: AbortSignal,
+) {
   const { backup, DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-  const agents = await inventoryStores(home);
-  for (const { store } of agents) {
+  const agents = await inventoryStores(home, configured);
+  for (const { store, root: source, relative } of agents) {
     signal.throwIfAborted();
     const destination = path.join(root, store);
     await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
-    const db = new DatabaseSync(path.join(home, store), { readOnly: true });
+    const db = new DatabaseSync(path.join(source, relative), { readOnly: true });
     try {
       await backup(db, destination, { progress: () => signal.throwIfAborted() });
       signal.throwIfAborted();
@@ -117,7 +145,7 @@ export async function snapshotAgents(home: string, root: string, signal: AbortSi
       db.close();
     }
   }
-  return agents;
+  return agents.map(({ id, store }) => ({ id, store }));
 }
 
 export async function copyAttachments(source: string, dest: string, relative: string, live = false) {

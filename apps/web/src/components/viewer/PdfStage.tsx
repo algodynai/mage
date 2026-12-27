@@ -7,6 +7,18 @@ const EPS = 0.001;
 const MAX_PIXEL_WIDTH = 8192;
 const RERENDER_DELAY = 150;
 
+const isSelected = (node: Node) => {
+  const selection = getSelection();
+  if (!selection || selection.isCollapsed) return false;
+  return Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)).some((range) => range.intersectsNode(node));
+};
+/** A word of the text layer, not the empty part of the layer around the words. */
+const isOnText = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) return false;
+  const layer = target.closest(".textLayer");
+  return !!layer && layer !== target;
+};
+
 /** Stacked PDF pages in a native scroll area. Zoom changes page width; canvases are re-rendered sharp, debounced. */
 export function PdfStage(props: StageProps) {
   let stage!: HTMLDivElement;
@@ -34,7 +46,18 @@ export function PdfStage(props: StageProps) {
   let renderGeneration = 0;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
   const rendered = new Map<number, number>();
+  const texts = new Map<number, HTMLElement>();
   const pageElements = () => Array.from(scroller.querySelectorAll<HTMLElement>(".viewer-page"));
+  async function addText(opened: PdfDocument, index: number, element: HTMLElement) {
+    if (texts.has(index)) return;
+    const layer = document.createElement("div");
+    layer.className = "textLayer";
+    texts.set(index, layer);
+    try { await opened.text(index, layer); } catch { return; } // The page stays a picture.
+    if (texts.get(index) !== layer || !layer.textContent?.trim()) return;
+    element.append(layer);
+    element.setAttribute("role", "group");
+  }
   /** Draws the pages near the viewport at the current zoom × devicePixelRatio; far pages are released. */
   async function renderNear() {
     const opened = doc();
@@ -46,7 +69,14 @@ export function PdfStage(props: StageProps) {
     for (const [index, element] of elements.entries()) {
       const near = element.offsetTop + element.offsetHeight >= top - height && element.offsetTop <= top + height * 2;
       if (!near) {
-        if (rendered.delete(index)) element.replaceChildren();
+        rendered.delete(index);
+        // Keep the words of a selected page, so that a long selection stays whole.
+        if (isSelected(element)) element.querySelector("canvas")?.remove();
+        else {
+          texts.delete(index);
+          element.replaceChildren();
+          element.setAttribute("role", "img");
+        }
         continue;
       }
       if (rendered.get(index) === target) continue;
@@ -56,8 +86,10 @@ export function PdfStage(props: StageProps) {
         await opened.render(index, canvas, target);
       } catch { if (generation === renderGeneration) setStatus("failed"); return; }
       if (generation !== renderGeneration) return;
-      element.replaceChildren(canvas);
+      const old = element.querySelector("canvas");
+      if (old) old.replaceWith(canvas); else element.prepend(canvas);
       rendered.set(index, target);
+      void addText(opened, index, element);
     }
   }
   const scheduleRender = () => { clearTimeout(renderTimer); renderTimer = setTimeout(() => { void renderNear(); }, RERENDER_DELAY); };
@@ -122,7 +154,9 @@ export function PdfStage(props: StageProps) {
       zoomTo(scale() * Math.exp(-event.deltaY * 0.01), stagePoint(event.clientX, event.clientY));
     };
     stage.addEventListener("wheel", wheel, { passive: false });
-    onCleanup(() => { observer?.disconnect(); stage.removeEventListener("wheel", wheel); });
+    // A far page keeps its words only while selected, so look again when the selection moves.
+    document.addEventListener("selectionchange", scheduleRender);
+    onCleanup(() => { observer?.disconnect(); stage.removeEventListener("wheel", wheel); document.removeEventListener("selectionchange", scheduleRender); });
   });
   // Pages appear once the document is known: land on the requested page, then draw.
   let landed = false;
@@ -145,13 +179,15 @@ export function PdfStage(props: StageProps) {
   });
 
   const pointers = new Map<number, [number, number]>();
-  let start: { x: number; y: number; left: number; top: number; type: string; page?: Element } | undefined;
+  let start: { x: number; y: number; left: number; top: number; type: string; page?: Element; selected: boolean } | undefined;
   let pinch: { d: number; s: number } | undefined;
   let lastTap = 0;
   let last = { x: 0, y: 0 };
   let moved = false;
   function down(event: PointerEvent) {
     if (event.button !== 0) return;
+    // A mouse press on text belongs to the browser: it selects. Its click must not close the viewer.
+    if (event.pointerType === "mouse" && isOnText(event.target)) { props.gesture.dragged = true; return; }
     pointers.set(event.pointerId, [event.clientX, event.clientY]);
     props.gesture.dragged = false;
     moved = false;
@@ -165,6 +201,8 @@ export function PdfStage(props: StageProps) {
     start = {
       x: event.clientX, y: event.clientY, left: scroller.scrollLeft, top: scroller.scrollTop, type: event.pointerType,
       page: event.target instanceof Element ? event.target.closest(".viewer-page") ?? undefined : undefined,
+      // Read at the press: the browser can clear the selection before the release.
+      selected: event.pointerType === "mouse" && isSelected(scroller),
     };
   }
   function move(event: PointerEvent) {
@@ -201,6 +239,7 @@ export function PdfStage(props: StageProps) {
     if (origin.type !== "mouse" && scale() <= fit() + EPS && Math.abs(sx) > 60 && Math.abs(sx) > 1.5 * Math.abs(sy)) { props.onSwipe(sx < 0 ? 1 : -1); return; }
     if (moved || event.type !== "pointerup" || !origin.page) return;
     props.gesture.dragged = true;
+    if (origin.selected) { getSelection()?.removeAllRanges(); return; }
     const toggle = () => zoomTo(clickTarget(scale(), fit()), stagePoint(event.clientX, event.clientY));
     const now = Date.now();
     if (origin.type === "mouse") toggle();
@@ -215,7 +254,12 @@ export function PdfStage(props: StageProps) {
         <p class="viewer-note">{`Showing the first ${PDF_PAGE_CAP} of ${doc()!.totalPages} pages. Download the file for all pages.`}</p>
       </Show>
       <For each={doc()?.pages ?? []}>{(size, index) =>
-        <div class="viewer-page" role="img" aria-label={`Page ${index() + 1} of ${doc()!.pages.length}`} style={{ "aspect-ratio": `${size.w} / ${size.h}` }} />}</For>
+        <div class="viewer-page" role="img" aria-label={`Page ${index() + 1} of ${doc()!.pages.length}`} style={{
+          "aspect-ratio": `${size.w} / ${size.h}`,
+          // pdf.js sizes the text layer from these: shown width over the page width in raw PDF units.
+          "--total-scale-factor": String(Math.round(PDF_PAGE_WIDTH * scale()) * (size.unit ?? 1) / size.w),
+          "--scale-round-x": "1px", "--scale-round-y": "1px",
+        }} />}</For>
     </div>
   </div>;
 }

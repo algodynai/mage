@@ -28,6 +28,7 @@ function open(target: ChatProjectFile, body: BlobPart = "bytes", init: ResponseI
   dispose = render(() => <RoomFilePreview room={room} file={target} onClose={onClose} />, host);
 }
 const dialog = () => getByRole(document.body, "dialog");
+const findText = (text: string) => Array.from(dialog().querySelectorAll("p")).find((p) => p.textContent === text)!;
 const fixture = (name: string) => new Uint8Array(readFileSync(new NodeURL(`./fixtures/${name}`, import.meta.url)));
 const viewerImage = () => vi.waitFor(() => { const image = document.querySelector<HTMLImageElement>(".viewer-image"); expect(image).toBeTruthy(); return image!; });
 
@@ -94,34 +95,45 @@ it("keeps Tab between Download and Close", () => {
   expect(document.activeElement).toBe(download);
 });
 
-it("closes when the backdrop is clicked", () => {
-  open(file("photo.png"));
-  fireEvent.click(dialog().parentElement!);
+it("closes on a backdrop click, not on a drag that ends on the backdrop", async () => {
+  open(file("notes.md"), "Some words");
+  await findByText(dialog(), "Some words");
+  const backdrop = dialog().parentElement!;
+  fireEvent.mouseDown(findText("Some words"));
+  fireEvent.click(backdrop);
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.mouseDown(backdrop);
+  fireEvent.click(backdrop);
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("renders Markdown in a script-less sandboxed frame, with raw HTML shown as text", async () => {
-  open(file("notes.md"), "# Plan\n\nSome **bold** words <script>window.hacked = true</script>\n\n[site](https://example.com)");
-  const frame = await findByTitle(dialog(), "Preview of notes.md") as HTMLIFrameElement;
-  expect(frame.tagName).toBe("IFRAME");
-  expect(frame.getAttribute("sandbox")).toBe("");
-  expect(frame.hasAttribute("src")).toBe(false);
-  const doc = new DOMParser().parseFromString(frame.srcdoc, "text/html");
-  expect(doc.querySelector("h1")?.textContent).toBe("Plan");
-  expect(doc.querySelector("strong")?.textContent).toBe("bold");
-  expect(doc.querySelector("script")).toBeNull();
-  expect(doc.body.textContent).toContain("<script>window.hacked = true</script>");
-  expect(doc.querySelector("a")?.getAttribute("href")).toBe("https://example.com");
-  expect(document.querySelector("script")).toBeNull();
+const inPage = () => vi.waitFor(() => { const body = dialog().querySelector<HTMLElement>(".room-file-document"); expect(body).toBeTruthy(); return body!; });
+
+it("renders Markdown in the dialog itself, with raw HTML shown as text and images as their text", async () => {
+  open(file("notes.md"), "# Plan\n\nSome **bold** words <script>window.hacked = true</script>\n\n[site](https://example.com) ![tracker](https://example.com/pixel.png)");
+  const body = await inPage();
+  expect(dialog().querySelector("iframe")).toBeNull();
+  expect(body.querySelector("h1")?.textContent).toBe("Plan");
+  expect(body.querySelector("strong")?.textContent).toBe("bold");
+  expect(body.querySelector("script, style, img, [src]")).toBeNull();
+  expect(body.textContent).toContain("<script>window.hacked = true</script>");
+  expect(body.textContent).toContain("tracker");
+  const link = getByRole(body, "link", { name: "site" });
+  expect(link.getAttribute("href")).toBe("https://example.com");
+  expect(link.getAttribute("target")).toBe("_blank");
   expect((window as unknown as { hacked?: boolean }).hacked).toBeUndefined();
 });
 
-it("allows inline styles and embedded fonts inside the Markdown frame", async () => {
-  open(file("notes.md"), "![tracker](https://example.com/pixel.png)");
-  const frame = await findByTitle(dialog(), "Preview of notes.md") as HTMLIFrameElement;
-  const doc = new DOMParser().parseFromString(frame.srcdoc, "text/html");
-  expect(doc.querySelector("meta[http-equiv='Content-Security-Policy']")?.getAttribute("content")).toBe("default-src 'none'; style-src 'unsafe-inline'; font-src data:");
-  expect(doc.querySelector("img")).toBeNull();
+it.each([["notes.md", "Some words"], ["quarterly-plan.docx", fixture("quarterly-plan.docx")]] as const)(
+  "leaves the %s content selectable and its right-click menu native, and Escape closes from the body", async (name, bytes) => {
+  open(file(name), bytes);
+  const body = await inPage();
+  const menu = fireEvent.contextMenu(body.firstElementChild!);
+  expect(menu).toBe(true);
+  (document.activeElement as HTMLElement).blur();
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it("shows a text file as plain text, never as markup", async () => {
@@ -171,24 +183,20 @@ it.each([["report.doc", "Document"], ["sheet.xls", "Spreadsheet"]])("describes %
   expect(fetched).not.toHaveBeenCalled();
 });
 
-it("renders a Word document at the size cap in a sandbox with embedded images and inert links", async () => {
+it("renders a Word document at the size cap in the dialog, with embedded images and inert links", async () => {
   open(file("quarterly-plan.docx", { size: 5 * 1024 * 1024 }), fixture("quarterly-plan.docx"));
-  const frame = await findByTitle(dialog(), "Preview of quarterly-plan.docx") as HTMLIFrameElement;
-  expect(frame.tagName).toBe("IFRAME");
-  expect(frame.getAttribute("sandbox")).toBe("");
-  expect(frame.hasAttribute("src")).toBe(false);
-  const doc = new DOMParser().parseFromString(frame.srcdoc, "text/html");
-  expect(doc.querySelector("h1")?.textContent).toBe("Quarterly plan");
-  expect(doc.querySelector("strong")?.textContent).toBe("Bold plan");
-  expect(doc.querySelector("em")?.textContent).toBe("Italic note");
-  expect(doc.querySelector("ul li")?.textContent).toBe("Review samples");
-  expect(doc.querySelector("ol li")?.textContent).toBe("Send draft");
-  expect(doc.querySelector("td")?.textContent).toBe("Widget A");
-  expect(doc.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
-  expect(doc.querySelector("a")?.textContent).toBe("Draft link");
-  expect(doc.querySelector("[href], script")).toBeNull();
-  expect(doc.body.textContent).toContain("<script>example</script>");
-  expect(doc.querySelector("meta[http-equiv='Content-Security-Policy']")?.getAttribute("content")).toBe("default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:");
+  const body = await inPage();
+  expect(dialog().querySelector("iframe")).toBeNull();
+  expect(body.querySelector("h1")?.textContent).toBe("Quarterly plan");
+  expect(body.querySelector("strong")?.textContent).toBe("Bold plan");
+  expect(body.querySelector("em")?.textContent).toBe("Italic note");
+  expect(body.querySelector("ul li")?.textContent).toBe("Review samples");
+  expect(body.querySelector("ol li")?.textContent).toBe("Send draft");
+  expect(body.querySelector("td")?.textContent).toBe("Widget A");
+  expect(body.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+  expect(body.querySelector("a")?.textContent).toBe("Draft link");
+  expect(body.querySelector("[href], [style], [class], [id], script, style")).toBeNull();
+  expect(body.textContent).toContain("<script>example</script>");
   expect(fetched).toHaveBeenCalledOnce();
 });
 
@@ -258,7 +266,7 @@ it.each([
 
 it("still previews a file exactly at the cap", async () => {
   open(file("notes.md", { size: 1024 * 1024 }), "# Fits");
-  await findByTitle(dialog(), "Preview of notes.md");
+  await inPage();
   expect(fetched).toHaveBeenCalledOnce();
 });
 
@@ -291,7 +299,7 @@ it.each([
   expect(getByRole(dialog(), "link", { name: "Download" }).getAttribute("href")).toBe(href);
 });
 
-it.each([["notes.md", "# Plan"], ["quarterly-plan.docx", fixture("quarterly-plan.docx")], ["page.html", "<p>Demo</p>"]] as const)(
+it.each([["page.html", "<p>Demo</p>"]] as const)(
   "takes focus back from the %s frame so Escape still reaches the dialog", async (name, bytes) => {
   open(file(name), bytes);
   const frame = await findByTitle(dialog(), "Preview of " + name) as HTMLIFrameElement;

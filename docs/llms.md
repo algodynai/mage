@@ -917,7 +917,7 @@ Access logs emit one completion line. Fast successful GETs for health, session p
 - **Webhooks:** `/hooks/:agentId/:name/:secret`
 - **Container bridge:** `/internal/tools` with per-run token validation
 
-Multi-user mode guards `/api/*` and `/ws`. Cookie sessions and Better Auth API keys resolve to the same request auth context. Extension routes should disappear with `extension_disabled` behavior when their owner is unavailable.
+Multi-user mode guards `/api/*`, `/ws`, and `/ws/device`. Cookie sessions and Better Auth API keys resolve to the same request auth context. `WsBroker` reads the mode at each upgrade, message, and event, so a live switch needs no restart: a socket without a session is valid only while multi-user is off, and the 5 s recheck closes it with 1008. The web realtime client reads the capabilities again on 1008 in single-user state, so an open tab goes to sign-in. Extension routes should disappear with `extension_disabled` behavior when their owner is unavailable.
 
 ## MCP Apps gateway
 

@@ -70,7 +70,8 @@ export class WsBroker {
   private readonly subscriptions = new Map<WebSocket, Subscription>();
   private readonly connectedClients = new Set<WebSocket>();
   private readonly authContexts = new Map<WebSocket, RequestAuthContext>();
-  private readonly deviceContexts = new Map<WebSocket, RequestAuthContext>();
+  /** Each open device socket, with the check that tells if it may stay open. */
+  private readonly deviceSockets = new Map<WebSocket, () => boolean>();
   private authAdapter: WsBrokerAuthAdapter | undefined;
 
   constructor(private readonly options: { recheckMs?: number; durableWeb?: DurableWeb; rooms?: RoomStore; feedSendComplete?: () => Promise<void> } = {}) {}
@@ -83,24 +84,22 @@ export class WsBroker {
   private deviceWss: WebSocketServer | null = null;
 
   attach(server: Server, authAdapter: WsBrokerAuthAdapter): void {
-    const shouldValidateWs = authAdapter.isMultiUserEnabled();
-    const verifyClient: VerifyClientCallbackAsync | undefined = shouldValidateWs
-      ? (info, done) => {
-          const request = new Request("http://localhost/ws", {
-            headers: new Headers(
-              info.req.headers as Record<string, string>
-            ),
-          });
+    const verifyClient: VerifyClientCallbackAsync = (info, done) => {
+      if (!authAdapter.isMultiUserEnabled()) return done(true);
+      const request = new Request("http://localhost/ws", {
+        headers: new Headers(
+          info.req.headers as Record<string, string>
+        ),
+      });
 
-          authAdapter
-            .validateWebSocketRequest(request)
-            .then((authContext) => {
-              (info.req as WsRequest).authContext = authContext;
-              done(!!authContext, authContext ? undefined : 401);
-            })
-            .catch(() => done(false, 401));
-        }
-      : undefined;
+      authAdapter
+        .validateWebSocketRequest(request)
+        .then((authContext) => {
+          (info.req as WsRequest).authContext = authContext;
+          done(!!authContext, authContext ? undefined : 401);
+        })
+        .catch(() => done(false, 401));
+    };
     // One upgrade handler sends each request to its server, because a server with a `path` option refuses the other path.
     this.wss = new WebSocketServer({ noServer: true, verifyClient });
     this.deviceWss = new WebSocketServer({ noServer: true, verifyClient, maxPayload: DEVICE_MAX_MESSAGE_BYTES });
@@ -111,21 +110,20 @@ export class WsBroker {
     this.deviceWss.on("connection", (ws, request) => {
       const authContext = (request as WsRequest).authContext;
       const userId = authContext?.user.id ?? LOCAL_DEVICE_USER;
-      const isActive = authAdapter.isAuthContextActive;
-      if (authContext && isActive) {
-        // The registry checks the key before each call and result. The timer in `attach` closes an idle socket.
-        this.deviceContexts.set(ws, authContext);
-        ws.once("close", () => this.deviceContexts.delete(ws));
-        const hub = this.options.durableWeb?.roomPeers;
-        getDeviceRegistry().accept(ws, userId, () => isActive(authContext), hub && authAdapter.isMultiUserEnabled()
-          ? {
-            hub, canAccessAgent: (id) => authAdapter.canAccessAgent(authContext, id),
-            canUseRooms: () => canUseRooms(userId, true),
-          }
-          : undefined);
-        return;
-      }
-      getDeviceRegistry().accept(ws, userId);
+      // A socket without a session is valid only while multi-user is off.
+      const isAuthorized = authContext
+        ? () => authAdapter.isAuthContextActive?.(authContext) ?? true
+        : () => !authAdapter.isMultiUserEnabled();
+      // The registry checks this before each call and result. The timer in `attach` closes an idle socket.
+      this.deviceSockets.set(ws, isAuthorized);
+      ws.once("close", () => this.deviceSockets.delete(ws));
+      const hub = this.options.durableWeb?.roomPeers;
+      getDeviceRegistry().accept(ws, userId, isAuthorized, authContext && hub && authAdapter.isMultiUserEnabled()
+        ? {
+          hub, canAccessAgent: (id) => authAdapter.canAccessAgent(authContext, id),
+          canUseRooms: () => canUseRooms(userId, true),
+        }
+        : undefined);
     });
     server.on("upgrade", (request, socket, head) => {
       // The same rule as the `path` option of ws: the text before the first "?", with no URL parsing.
@@ -138,15 +136,13 @@ export class WsBroker {
       target.handleUpgrade(request, socket, head, (ws) => target.emit("connection", ws, request));
     });
     this.authAdapter = authAdapter;
-    if (authAdapter.isAuthContextActive) {
-      const timer = setInterval(() => this.recheckSockets(authAdapter.isAuthContextActive!), this.options.recheckMs ?? AUTH_RECHECK_MS);
-      timer.unref();
-      this.disposers.push(() => clearInterval(timer));
-    }
+    const timer = setInterval(() => this.recheckSockets(), this.options.recheckMs ?? AUTH_RECHECK_MS);
+    timer.unref();
+    this.disposers.push(() => clearInterval(timer));
     this.setupEventBroadcast(authAdapter);
     const unsubscribe = this.options.durableWeb?.onActivity((agentId, owner) => {
       for (const ws of this.statusSubscribers) {
-        const principal = this.authContexts.get(ws)?.session.userId ?? (shouldValidateWs ? undefined : "local");
+        const principal = this.authContexts.get(ws)?.session.userId ?? (authAdapter.isMultiUserEnabled() ? undefined : "local");
         if (principal === owner) this.send(ws, { type: "agent_activity", agentId });
       }
     });
@@ -154,24 +150,25 @@ export class WsBroker {
     server.once("close", () => this.close());
   }
 
-  /** Closes each socket whose key no longer works. */
-  private recheckSockets(isActive: (authContext: RequestAuthContext) => boolean): void {
-    for (const ws of [...this.authContexts.keys()]) this.socketActive(ws);
+  /** Closes each socket whose key no longer works, and each socket without a session while multi-user is on. */
+  private recheckSockets(): void {
+    for (const ws of this.connectedClients) this.socketActive(ws);
     for (const feed of this.feeds.values()) void feed.recheck();
-    for (const [ws, authContext] of [...this.deviceContexts]) {
-      if (!isActive(authContext)) ws.close(CLOSE_CREDENTIAL_INVALID, "Credential no longer valid");
+    for (const [ws, isAuthorized] of this.deviceSockets) {
+      if (!isAuthorized()) ws.close(CLOSE_CREDENTIAL_INVALID, "Credential no longer valid");
     }
   }
 
   /**
-   * True while the credential of a chat socket works. Each call reads the current state and reuses no earlier answer,
-   * so a revoked key stops the very next send. A failed check closes the socket.
+   * True while a chat socket may stay open: its credential works, or it has no session and multi-user is off. Each call
+   * reads the current state and reuses no earlier answer, so a revoked key stops the very next send. A failed check
+   * closes the socket.
    */
   private socketActive(ws: WebSocket): boolean {
     const authContext = this.authContexts.get(ws);
-    const isActive = this.authAdapter?.isAuthContextActive;
-    if (!authContext || !isActive) return true;
-    const ok = isActive(authContext);
+    const ok = authContext
+      ? this.authAdapter?.isAuthContextActive?.(authContext) ?? true
+      : !this.authAdapter?.isMultiUserEnabled();
     if (!ok) this.closeInvalidCredential(ws);
     return ok;
   }
@@ -194,7 +191,7 @@ export class WsBroker {
     this.durableSubscriptions.clear();
     this.connectedClients.clear();
     this.authContexts.clear();
-    this.deviceContexts.clear();
+    this.deviceSockets.clear();
     this.authAdapter = undefined;
     this.statusSubscribers.clear();
     this.wss?.close();
@@ -453,6 +450,8 @@ export class WsBroker {
       return;
     }
 
+    // A send can wait here while multi-user turns on. A socket without a session then starts nothing.
+    const refused = () => !authContext && authAdapter.isMultiUserEnabled();
     const tagged = msg.turnId !== undefined;
     let terminalEventSent = false;
     let finish: (() => void) | undefined;
@@ -493,6 +492,7 @@ export class WsBroker {
       }
 
       release = await ingressFence.enter(userId ?? "local");
+      if (refused()) return;
       // A Durable chat is read-only while the setting is off. It must never run as a legacy session.
       if (isDurableChatId(msg.sessionId) && !await durableModeFor(userId, agent)) {
         rejectSend("This Durable chat is read-only.");
@@ -506,6 +506,7 @@ export class WsBroker {
         }
         if ("stop" in parsed) {
           const host = await this.options.durableWeb.host(agent);
+          if (refused()) return;
           const result = await host.stop(userId ?? "local");
           if ("forbidden" in result) rejectSend("Forbidden");
           else this.send(ws, { type: "done", meta: { durationMs: 0, stopStatus: result.status } });
@@ -520,6 +521,7 @@ export class WsBroker {
           const host = await this.options.durableWeb.host(agent);
           const token = "deviceTurnToken" in msg ? msg.deviceTurnToken : undefined;
           const deviceTurnToken = typeof token === "string" && token.length <= 200 ? token : undefined;
+          if (refused()) return;
           await host.submitWeb(durableWebSender(authContext), parsed.input, (event) => {
             if (event.type === "error" || event.type === "done") terminalEventSent = true;
             this.send(ws, event);
@@ -569,6 +571,7 @@ export class WsBroker {
         normalized.params.onDeferredResult = finish;
       }
       release();
+      if (refused()) return;
       const result = await runAgent(normalized.params);
       queued = result?.meta.queued === true;
     } catch (err) {

@@ -522,6 +522,8 @@ Disconnect of a browser link calls `POST /api/auth/gateway-link/revoke` with the
 
 The remote closes the chat socket and the device socket of a key when the key stops (revoked, replaced, expired, disabled, deleted, or the owner is not eligible). `WsBroker` checks `isAuthContextActive` before each client action and before each sent event (each check reads the current state and reuses no earlier answer), and every five seconds for an idle socket. The device registry checks before each message and each call. A closed device socket fails its pending calls. The cookie session of a browser is not affected. The local device link then shows `unauthorized` after its next attempt.
 
+The broker reads the multi-user setting at each use, not at startup. While multi-user is on, an upgrade without a session gets 401. A live switch to multi-user closes each chat and device socket that has no signed-in user with code 1008, in the same checks as above. Such a socket gets no event and runs no action. Link the device again after the switch.
+
 ### CLI
 
 - `mage connect <url> [--name <name>] [--no-browser]` needs the running local gateway at `127.0.0.1:<gateway port>` (config `gateway.port`, or `MAGE_GATEWAY_PORT`). It prints the consent address, opens a browser unless `--no-browser`, and waits. The browser must run on the same computer.

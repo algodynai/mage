@@ -87,6 +87,12 @@ function shouldDeliver(
   return hasInterest(interests, "session");
 }
 
+async function readSignInState(): Promise<void> {
+  // A late import: a static one makes a cycle, because the capabilities module imports the API index.
+  const { capabilities, reloadCapabilities } = await import("../lib/capabilities");
+  if (!capabilities.multiUser) await reloadCapabilities();
+}
+
 /** The stop function of a subscription. `send` writes one message on its socket. */
 export type RealtimeSubscription = (() => void) & { send: (message: unknown) => boolean };
 
@@ -163,8 +169,10 @@ export function subscribeToRealtime({
       onError?.("Realtime subscription connection error");
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (ws === socket) ws = null;
+      // 1008 is a refused socket. In a single-user app it means that multi-user is now on, so sign-in is necessary.
+      if (event?.code === 1008) void readSignInState().catch(() => undefined);
       if (!closed) onClose?.();
       scheduleReconnect();
     };

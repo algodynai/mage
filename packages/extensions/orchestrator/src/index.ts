@@ -206,6 +206,8 @@ export const isRelevantWebhook = isRelevantLinearWebhook;
 
 async function projectDescriptors() {
   if (!ctx) return [];
+  // While the daemon runs, routes and tools use its list, so that a bad saved list breaks nothing.
+  if (daemon) return daemon.projectList;
   return resolveProjects({ paths: config().projects, dataDir: ctx.getDataDir() });
 }
 
@@ -350,6 +352,7 @@ export const orchestratorExtension: Extension = {
     try { await daemon.start(); } catch (error) { daemon.notifyStartupError(error); throw error; }
   },
   async stop() { await daemon?.stop(); store?.close(); ctx = undefined; store = undefined; daemon = undefined; sharedWorkflowLoader = undefined; },
+  async onConfigReload() { await daemon?.reload(); },
   capabilities() { return ["orchestrator"]; },
   getAgentTools(): ExtensionAgentTool[] {
     const tools: ExtensionAgentTool[] = [];
@@ -369,6 +372,7 @@ export type { TrackerClient, TrackerClientFactory, TrackerClientOptions, Tracker
 export type { TrackerConfig, LinearTrackerConfig, PlaneTrackerConfig, TrackerIssue, LinearIssue } from "./types.js";
 export { WorkflowLoader } from "./workflow/loader.js";
 export { resolveProjects, InvalidProjectsError } from "./projects/registry.js";
+export { checkProjects } from "./projects/check.js";
 export { WorkspaceLayout, sanitizeIdentifier } from "./workspace/layout.js";
 export { resolveProfile } from "./profile/resolver.js";
 export { ConcurrencyLimiter } from "./concurrency/limiter.js";

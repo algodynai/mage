@@ -87,7 +87,7 @@ Plane (`--tracker plane`):
 - Writes `WORKFLOW.md` with `tracker.kind: plane` and the resolved `workspace_slug`/`project_id`/`module_id`; `base_url` is only written when `PLANE_BASE_URL` overrides the default.
 - Appends the project folder path to `extensions.orchestrator.projects` in `$MAGE_HOME/mage.json`.
 
-The local project folder must not already exist and a same-named project/module on the configured tracker must not already exist. Because project registration is read at gateway startup, restart the gateway after running `init-project`.
+The local project folder must not already exist and a same-named project/module on the configured tracker must not already exist. A running gateway reads the new folder list and uses the new project without a restart.
 
 ## Create WORKFLOW.md
 

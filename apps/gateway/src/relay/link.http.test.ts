@@ -792,6 +792,12 @@ describe("browser link between two real gateways", () => {
     await admin("PUT", features + "/scheduler", 403, { enabled: false });
     await member("GET", features, 403);
     await member("PUT", features + "/subagents", 403, { enabled: false });
+    expect(await json(await owner("GET", features, 200))).toMatchObject({ orchestrator: { state: "needs_setup" } });
+    const limit = { settings: { concurrency: 2 } };
+    expect(await json(await owner("PUT", features + "/orchestrator", 200, limit)))
+      .toEqual({ state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 2 } });
+    await admin("PUT", features + "/orchestrator", 403, limit);
+    await member("PUT", features + "/orchestrator", 403, limit);
 
     const currentMode = await json<{ mode: string }>(await owner("GET", management, 200));
     expect(await json(await owner("PUT", management, 200, { mode: "admin" }))).toMatchObject({ mode: "admin" });

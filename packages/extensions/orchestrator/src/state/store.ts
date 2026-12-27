@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS heartbeats (daemon_id TEXT PRIMARY KEY, pid INTEGER, 
   setRunPid(runId: string, pid: number | undefined, pidStartedAt?: string): void { if (pid && pid > 0) this.db.prepare(`UPDATE runs SET pid=?, pid_started_at=? WHERE run_id=?`).run(pid, pidStartedAt ?? null, runId); }
   finishRun(runId: string, outcome: string, exitCode?: number): void { this.db.prepare(`UPDATE runs SET finished_at=?, outcome=?, exit_code=?, process_alive=0 WHERE run_id=?`).run(new Date().toISOString(), outcome, exitCode ?? null, runId); }
   appendEvent(runId: string, type: string, payload: unknown, projectId?: string): void {
+    // A hook or worker can print after the orchestrator is turned off.
+    if (!this.db.open) return;
     const createdAt = new Date().toISOString();
     const payloadJson = toPayloadJson(payload);
     const preview = payloadPreview(payloadJson);

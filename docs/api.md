@@ -73,10 +73,11 @@ nothing until the request carries `warningAccepted: true`.
 
 ### Features
 
-- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state } }`. `state` is `on` or `off`. `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
+- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state }, orchestrator: { state, projects, settings: { projects, concurrency } } }`. `state` is `on` or `off`. The orchestrator can also be `needs_setup` (not on, and no project folder). `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
 - `PUT /api/admin/features/scheduler` and `PUT /api/admin/features/subagents` take `{ enabled }` and return the new state of that feature. The change is saved in `mage.json` and applies without a restart. Other keys stay.
+- `PUT /api/admin/features/orchestrator` takes `{ enabled?, settings?: { projects?, concurrency? } }` and returns the new `orchestrator` value. A missing or empty field keeps its saved value. `concurrency` is the number of agents that work at once (default 3). Mage saves the folders as typed, trimmed. A turn-on without a folder returns 400 `needs_setup`. A folder that Mage cannot use returns 400 `invalid_projects` with `issues`, one string for each bad folder. Mage checks the folders before it saves them.
 
-Single-user owners and multi-user superadmins can use these routes on the selected gateway, also through a linked gateway. Other accounts get 403. A wrong body returns 400 `invalid_body`, and another id returns 404. If the save or the reload fails, the answer is 500 `apply_failed` with the reason in `message`, and `mage.json` is restored. Each change makes a `features.update` audit entry.
+Single-user owners and multi-user superadmins can use these routes on the selected gateway, also through a linked gateway. Other accounts get 403. A wrong body (also a `concurrency` that is not a positive integer) returns 400 `invalid_body`, and another id returns 404. If the save or the reload fails, the answer is 500 `apply_failed` with the reason in `message`, and `mage.json` is restored. Each change makes a `features.update` audit entry.
 
 ### Subagent settings
 

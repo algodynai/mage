@@ -381,7 +381,7 @@ export function registerOrchestratorCommands(command: Command, client?: Orchestr
         `Created ${result.projectPath}`,
         `Created ${result.workflowPath}`,
         `Updated ${result.configPath}`,
-        "Restart the gateway for the project registration to take effect.",
+        "A running gateway uses the new project without a restart.",
       ].join(os.EOL));
     });
 

@@ -102,7 +102,8 @@ it("lists each feature with the enabled jobs and their agents", async () => {
   const response = await request("GET", features);
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
-  expect(await response.json()).toEqual({ scheduler: { state: "on", jobs: 3, agents: 2 }, subagents: { state: "on" } });
+  expect(await response.json()).toEqual({ scheduler: { state: "on", jobs: 3, agents: 2 }, subagents: { state: "on" },
+    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } } });
 }, 30_000);
 
 it("saves each switch, applies it without a restart and keeps it after one", async () => {
@@ -133,7 +134,8 @@ it("saves each switch, applies it without a restart and keeps it after one", asy
 
   await stopGateway();
   await startGateway();
-  expect(await get(features)).toEqual({ scheduler: { state: "off", jobs: 0, agents: 0 }, subagents: { state: "off" } });
+  expect(await get(features)).toEqual({ scheduler: { state: "off", jobs: 0, agents: 0 }, subagents: { state: "off" },
+    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } } });
   expect(await capabilities()).not.toContain("subagents");
 
   expect((await toggle("subagents", true)).status).toBe(200);
@@ -316,4 +318,107 @@ it("starts no old job after a hand edit that could not turn the old one-time job
   })).status).toBeLessThan(300);
   await sleep(800);
   expect(await runs("old")).toBe(0);
+}, 30_000);
+
+/** A project folder whose tracker points to a closed port, so no call leaves the machine. */
+async function projectFolder(name: string, slug = name) {
+  const dir = path.join(root, "projects", name);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, "WORKFLOW.md"), `---
+tracker:
+  kind: linear
+  api_key: test-key
+  endpoint: http://127.0.0.1:9/graphql
+  project_slug: ${slug}
+---
+Do {{issue.identifier}}
+`);
+  return dir;
+}
+const orchestrator = (body: unknown) => request("PUT", `${features}/orchestrator`, body);
+
+it("sets up and switches the orchestrator, keeps its settings and the other keys", async () => {
+  await writeTestV3Config(home, { extraConfig: { unknownRoot: "stays" } });
+  const alpha = await projectFolder("alpha");
+  await startGateway();
+  expect((await get(features) as { orchestrator: unknown }).orchestrator)
+    .toEqual({ state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } });
+  const refused = await orchestrator({ enabled: true });
+  expect([refused.status, await refused.json()]).toEqual([400, { error: "needs_setup" }]);
+
+  const saved = await orchestrator({ settings: { projects: [` ${alpha} `, ""], concurrency: 5 } });
+  expect([saved.status, await saved.json()])
+    .toEqual([200, { state: "off", projects: 1, settings: { projects: [alpha], concurrency: 5 } }]);
+  expect((await readConfig()).extensions.orchestrator).toEqual({ projects: [alpha], concurrency: { global: 5 }, enabled: false });
+  expect(await capabilities()).not.toContain("orchestrator");
+
+  const config = await readConfig();
+  config.extensions.orchestrator.notifyChannel = "ops";
+  config.extensions.orchestrator.concurrency.mine = 1;
+  await fs.writeFile(file, JSON.stringify(config));
+  const on = await orchestrator({ enabled: true, settings: { projects: [] } });
+  expect([on.status, await on.json()])
+    .toEqual([200, { state: "on", projects: 1, settings: { projects: [alpha], concurrency: 5 } }]);
+  expect(await capabilities()).toContain("orchestrator");
+  expect(await get("/api/orchestrator/projects")).toMatchObject({ items: [{ id: "alpha", path: alpha }] });
+
+  await stopGateway();
+  await startGateway();
+  expect((await get(features) as { orchestrator: { state: string } }).orchestrator.state).toBe("on");
+
+  const off = await orchestrator({ enabled: false });
+  expect(await off.json()).toEqual({ state: "off", projects: 1, settings: { projects: [alpha], concurrency: 5 } });
+  expect(await capabilities()).not.toContain("orchestrator");
+  const after = await readConfig();
+  expect(after.unknownRoot).toBe("stays");
+  expect(after.extensions.orchestrator).toEqual({ projects: [alpha], concurrency: { global: 5, mine: 1 }, notifyChannel: "ops", enabled: false });
+}, 30_000);
+
+it("refuses a bad orchestrator body or folder by name and leaves mage.json", async () => {
+  await writeTestV3Config(home);
+  const alpha = await projectFolder("alpha");
+  const twin = await projectFolder("twin", "alpha");
+  const broken = await projectFolder("broken");
+  await fs.writeFile(path.join(broken, "WORKFLOW.md"), "no frontmatter");
+  const missing = path.join(root, "projects", "missing");
+  const empty = path.join(root, "projects", "empty");
+  await fs.mkdir(empty);
+  await startGateway();
+  const before = await fs.readFile(file, "utf8");
+
+  for (const body of [{ enabled: "yes" }, { settings: { concurrency: 0 } }, { settings: { concurrency: 1.5 } },
+    { settings: { projects: "alpha" } }, { other: 1 }, undefined]) {
+    const response = await orchestrator(body);
+    expect([response.status, await response.json()]).toEqual([400, { error: "invalid_body" }]);
+  }
+  for (const [projects, named] of [
+    [[missing, empty], [missing, empty]], [[alpha, alpha], [alpha]], [[alpha, broken], [broken]], [[alpha, twin], [twin]],
+  ]) {
+    const response = await orchestrator({ enabled: true, settings: { projects } });
+    const answer = await response.json() as { error: string; issues: string[] };
+    expect([response.status, answer.error, answer.issues.length]).toEqual([400, "invalid_projects", named.length]);
+    named.forEach((folder, index) => expect(answer.issues[index]).toContain(folder));
+  }
+  expect(await fs.readFile(file, "utf8")).toBe(before);
+}, 30_000);
+
+it("keeps the old folders after a bad hand edit, and applies a new folder without a restart", async () => {
+  await writeTestV3Config(home);
+  const alpha = await projectFolder("alpha");
+  const beta = await projectFolder("beta");
+  await startGateway();
+  expect((await orchestrator({ enabled: true, settings: { projects: [alpha] } })).status).toBe(200);
+  const listed = async () => ((await get("/api/orchestrator/projects")) as { items: { path: string }[] }).items.map((item) => item.path);
+
+  expect((await orchestrator({ settings: { projects: [alpha, beta] } })).status).toBe(200);
+  expect(await listed()).toEqual([alpha, beta]);
+
+  const config = await readConfig();
+  config.extensions.orchestrator.projects = [path.join(root, "projects", "gone")];
+  await fs.writeFile(file, JSON.stringify(config));
+  await sleep(500); // The hot reload runs.
+
+  expect(await listed()).toEqual([alpha, beta]);
+  expect((await toggle("scheduler", false)).status).toBe(200);
+  expect((await orchestrator({ settings: { concurrency: 2 } })).status).toBe(200);
 }, 30_000);

@@ -45,6 +45,10 @@ export class ClaimsRegistry {
     return this.claims.delete(this.key(projectId, issueId));
   }
 
+  clear(): void {
+    this.claims.clear();
+  }
+
   get(issueId: string, projectId = "default"): ClaimState | undefined {
     return this.claims.get(this.key(projectId, issueId));
   }

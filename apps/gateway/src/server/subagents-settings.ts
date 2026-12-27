@@ -18,7 +18,11 @@ type Profile = SubagentRuntimeProfile & Record<string, unknown>;
 type Settings = { enabled?: boolean; builtinModels?: boolean; profiles?: Profile[] };
 type RawConfig = {
   agentConversations?: { hopLimit?: number };
-  extensions?: { subagents?: Settings; scheduler?: { enabled?: boolean } };
+  extensions?: {
+    subagents?: Settings;
+    scheduler?: { enabled?: boolean };
+    orchestrator?: { enabled?: boolean; projects?: string[]; concurrency?: { global?: number } };
+  };
 };
 type InstallState = "installed" | "not-installed" | "unknown";
 
@@ -131,11 +135,11 @@ function auditProfile(profile?: Profile) {
 }
 
 /** Change `mage.json` and apply it: agents lock, atomic write, reload, and file rollback if the reload fails. */
-export async function writeConfig(change: (config: RawConfig) => void): Promise<void> {
+export async function writeConfig(change: (config: RawConfig) => void | Promise<void>): Promise<void> {
   await withAgentsLock(path.join(CONFIG_DIR, "agents"), () => reloadAfterExtensionWrite(undefined, async () => {
     const file = await fs.realpath(getConfigPath());
     const [{ text, config }, stat] = await Promise.all([readRawConfig(file), fs.stat(file)]);
-    change(config);
+    await change(config);
     const mode = { exact: stat.mode & 0o7777 };
     await writeJsonAtomic(file, config, mode);
     return () => writeFileAtomic(file, text, mode);

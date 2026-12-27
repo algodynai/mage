@@ -345,10 +345,20 @@ get separate views; sending the exact same filename again updates its view and
 shows **View updated** on the later row. Filenames are basenames, so files with
 the same name in different directories share a view.
 
-Once a file view loads, **Open in browser** opens its currently shown file on
-the separate apps origin. HTML opens as a page, PDFs in the browser's PDF viewer,
+Markdown files also have **Copy** in the header, before Download. It puts the raw
+file of the shown version on the clipboard. A check and "Copied" show for 1.5
+seconds. A failure shows "Could not copy the file".
+
+Once a file view loads, **Open in new window** opens its currently shown file on
+the separate apps origin, in an app window on desktop or a new tab in the
+browser. Markdown opens as a formatted page in a 720 px column, never as source.
+The page has the file name as its title and follows the light or dark setting.
+Its sandbox runs no script from the file: only its own nonce script and the
+Mermaid library from jsDelivr, with `data:` images and fonts and no connections.
+`http` and `https` links open outside the document. Markdown above 10 MiB does
+not open ("Could not open the file"). HTML opens as a page, PDFs in the browser's PDF viewer,
 and PNG, JPEG, GIF, WebP and SVG as images. Text, code, JSON and CSV open as plain
-text. Markdown and unsupported formats have no Open button. Download stays
+text. Unsupported formats have no Open button. Download stays
 available for every file. If a new tab is blocked, allow pop-ups and try again;
 request failures show a short status in the header.
 An open request times out after 15 seconds and closes its blank tab; the file

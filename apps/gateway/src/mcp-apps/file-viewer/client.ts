@@ -1,5 +1,4 @@
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { followLinks, markdownBody, mountMermaid } from "./markdown.js";
 
 type Rpc = { jsonrpc: string; id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message?: string; data?: { reason?: string } } };
 type FileInfo = { uri: string; fileId: string; filename: string; mimeType: string; size: number; title?: string };
@@ -76,7 +75,8 @@ function card(file: FileInfo, mime: string) {
   content.replaceChildren(name, details);
 }
 // Runs in the opaque report document; it has no access to viewer RPC.
-function reportBridge() {
+function reportBridge(follow: typeof followLinks) {
+  follow((url) => window.parent.postMessage({ type: "mage-file-link", url }, "*"));
   function height() {
     const body = document?.body;
     if (!body) return;
@@ -84,24 +84,6 @@ function reportBridge() {
     const margin = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
     window.parent.postMessage({ type: "mage-file-height", height: Math.max(body.scrollHeight, body.offsetHeight) + margin }, "*");
   }
-  document.addEventListener("click", (event) => {
-    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
-    if (!link) return;
-    event.preventDefault();
-    const href = link.getAttribute("href") || "";
-    if (href.startsWith("#")) {
-      try {
-        const id = decodeURIComponent(href.slice(1));
-        if (!id) window.scrollTo(0, 0);
-        else (document.getElementById(id) || document.getElementsByName(id)[0])?.scrollIntoView();
-      } catch { /* Invalid fragments do nothing. */ }
-      return;
-    }
-    try {
-      const url = new URL(href);
-      if (url.protocol === "http:" || url.protocol === "https:") window.parent.postMessage({ type: "mage-file-link", url: url.href }, "*");
-    } catch { /* Relative and unsupported links do nothing. */ }
-  }, true);
   function observe() {
     height();
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(height).observe(document.body);
@@ -110,27 +92,6 @@ function reportBridge() {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", observe, { once: true }); else observe();
   window.addEventListener("load", height);
   window.addEventListener("resize", height);
-}
-function reportMermaid() {
-  const script = document.createElement("script");
-  script.src = "https://cdn.jsdelivr.net/npm/pele@1.9.0/dist/pele.global.js";
-  script.onload = () => {
-    const pele = (globalThis as unknown as { pele: { mount: (element: HTMLElement, source: string, options: { zoom: boolean; onError: () => void }) => { result: unknown; destroy: () => void } } }).pele;
-    for (const code of document.querySelectorAll("pre > code.language-mermaid")) {
-      const pre = code.parentElement!;
-      const mount = document.createElement("div");
-      pre.before(mount);
-      try {
-        const diagram = pele.mount(mount, code.textContent || "", { zoom: false, onError: () => {} });
-        const svg = mount.querySelector("svg");
-        if (!diagram.result || !svg) { diagram.destroy(); mount.remove(); continue; }
-        svg.setAttribute("role", "img");
-        svg.setAttribute("aria-label", "Mermaid diagram");
-        pre.remove();
-      } catch { mount.remove(); }
-    }
-  };
-  document.head.append(script);
 }
 async function reportPdf() {
   const data = new Promise<Uint8Array>((resolve) => {
@@ -197,35 +158,6 @@ async function reportPdf() {
     await renderPages();
   } catch { clearTimeout(timer); fallback(); }
 }
-function markdownBody(text: string): string {
-  const template = document.createElement("template");
-  template.content.append(DOMPurify.sanitize(marked.parse(text, { async: false }), {
-    USE_PROFILES: { html: true, mathMl: true, svg: true, svgFilters: true },
-    FORBID_ATTR: ["srcset", "style"],
-    FORBID_TAGS: ["picture", "source", "style", "template"],
-    RETURN_DOM_FRAGMENT: true,
-  }));
-  for (const image of template.content.querySelectorAll("img")) {
-    const src = image.getAttribute("src") ?? "";
-    // The sandboxed file preview has no local file URL; embedded images still work.
-    if (/^data:image\//i.test(src)) continue;
-    const filename = (src.split(/[?#]/, 1)[0] ?? "").split("/").filter(Boolean).at(-1) ?? "";
-    let label = filename;
-    try { label = decodeURIComponent(filename); } catch { /* Keep the original label. */ }
-    image.replaceWith(image.alt.trim() || label);
-  }
-  // SVG resource references may point to the diagram itself or embedded images, not other files.
-  for (const element of template.content.querySelectorAll("svg, svg *")) {
-    if (element.localName === "a") continue;
-    for (const attribute of ["href", "xlink:href"]) {
-      const href = element.getAttribute(attribute)?.trim();
-      if (href !== undefined && !href.startsWith("#") && !/^data:image\//i.test(href)) {
-        element.removeAttribute(attribute);
-      }
-    }
-  }
-  return template.innerHTML;
-}
 function reportPage(kind: "html" | "markdown" | "pdf", body: string): string {
   const page = new DOMParser().parseFromString(kind === "html" ? body : '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body></body></html>', "text/html");
   if (kind !== "html") {
@@ -247,11 +179,11 @@ function reportPage(kind: "html" | "markdown" | "pdf", body: string): string {
   const fonts = markdown ? "data:" : resources;
   policy.content = `default-src 'none'; script-src 'unsafe-inline' ${resources}; style-src ${styles}; img-src ${images}; font-src ${fonts}; media-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
   const bridge = page.createElement("script");
-  bridge.textContent = `(${reportBridge.toString()})()`;
+  bridge.textContent = `(${reportBridge.toString()})(${followLinks.toString()})`;
   page.head.prepend(policy, bridge);
   if (markdown && page.querySelector("pre > code.language-mermaid")) {
     const script = page.createElement("script");
-    script.textContent = `(${reportMermaid.toString()})()`;
+    script.textContent = `(${mountMermaid.toString()})()`;
     page.body.append(script);
   }
   if (kind === "pdf") {

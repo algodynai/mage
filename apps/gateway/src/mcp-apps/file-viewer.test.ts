@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { JSDOM } from "jsdom";
 import { getByRole, getAllByRole, getByTitle, queryByRole } from "@testing-library/dom";
 import { fileViewerHtml } from "./file-viewer-page.js";
+import { markdownWindowPage } from "./file-viewer/window-page.js";
 
 type Rpc = { jsonrpc?: string; id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown };
 const windows: JSDOM[] = [];
@@ -527,5 +528,54 @@ describe("built-in file viewer", () => {
       open(frame.contentWindow, 3);
       expect(opens(app)).toEqual([{ jsonrpc: "2.0", method: "yoplai/open-viewer", params: { page: 3 } }]);
     });
+  });
+});
+
+describe("Markdown window page", () => {
+  function page(source: string, opened: unknown[][] = []) {
+    const dom = new JSDOM(markdownWindowPage("notes.md", source).html, {
+      url: "https://apps.example.test/open/ticket",
+      runScripts: "dangerously",
+      beforeParse(window) {
+        window.open = (...args: unknown[]) => { opened.push(args); return null; };
+      },
+    });
+    windows.push(dom);
+    return dom.window;
+  }
+
+  it("shows formatted text and embedded images, and runs nothing from the source", () => {
+    const window = page("# Checklist é\n\n| Step | Owner |\n|---|---|\n| Build | Ann |\n\n![dot](data:image/png;base64,iVBORw0KGgo=) ![remote chart](https://example.com/chart.png)\n\n<script>window.ran = 1</script><img src=x onerror=\"window.ran = 2\">\n\n`</script><script>window.ran = 3</script>`");
+    const main = window.document.querySelector("main")!;
+    expect(getByRole(main, "heading", { level: 1 }).textContent).toBe("Checklist é");
+    expect(getAllByRole(main, "cell").map((cell) => cell.textContent)).toEqual(["Build", "Ann"]);
+    expect(getAllByRole(main, "img").map((image) => image.getAttribute("alt"))).toEqual(["dot"]);
+    expect(main.textContent).toContain("remote chart");
+    expect(main.querySelector("script, [onerror]")).toBeNull();
+    expect((window as unknown as { ran?: number }).ran).toBeUndefined();
+    expect(main.textContent).not.toContain("# Checklist");
+  });
+
+  it("opens web links outside the document and ignores other links", () => {
+    const opened: unknown[][] = [];
+    const window = page("[site](https://example.com/a) [local](other.md) [top](#top)", opened);
+    for (const link of window.document.querySelectorAll("a")) link.click();
+    expect(opened).toEqual([["https://example.com/a", "_blank", "noopener,noreferrer"]]);
+    expect(window.location.href).toBe("https://apps.example.test/open/ticket");
+    const [web, local] = window.document.querySelectorAll("a");
+    const middle = () => new window.MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true });
+    expect(local.dispatchEvent(middle())).toBe(false);
+    expect(web.dispatchEvent(middle())).toBe(false);
+    expect(opened).toHaveLength(2);
+  });
+
+  it("says that it cannot show a document, and never shows the source", () => {
+    // A browser that fails during rendering.
+    const dom = new JSDOM(markdownWindowPage("notes.md", "# Secret source").html, {
+      runScripts: "dangerously",
+      beforeParse(window) { window.document.getElementById = () => { throw new Error("broken"); }; },
+    });
+    windows.push(dom);
+    expect(dom.window.document.querySelector("main")!.textContent).toBe("Could not show this file");
   });
 });

@@ -3,6 +3,9 @@ import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid
 import type { McpAppFile } from "@mage/shared/types";
 import { DEFAULT_PLATFORM_NAME } from "@mage/shared/branding";
 import { Button } from "../ui/Button";
+import { Tooltip } from "../ui/Tooltip";
+import { apiFetch } from "../../api/core";
+import { writePendingText } from "../../lib/clipboard";
 import { Viewer, type ViewerItem } from "../viewer/Viewer";
 import { classifyFile, formatFileSize, getFileIcon } from "../../lib/attachments";
 import { version } from "../../../package.json";
@@ -32,6 +35,8 @@ export type FileViewControls = {
   canOpenInBrowser: () => boolean;
   openInBrowser: () => Promise<void>;
   openStatus: () => string;
+  copy: () => Promise<void>;
+  copied: () => boolean;
   failed: () => boolean;
 };
 
@@ -72,6 +77,34 @@ export function McpAppView(props: { agentId: string; sessionId: string; viewKey:
   let updateCurrent: ((callId: string) => void) | undefined;
   let switchCurrent: ((mode: "inline" | "fullscreen", reply?: (result: unknown) => void) => void) | undefined;
 
+  const [copied, setCopied] = createSignal(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let copyController: AbortController | undefined;
+  async function copy() {
+    const current = file();
+    if (!current) return;
+    // A newer copy drops the earlier download, so old text never lands last.
+    copyController?.abort();
+    clearTimeout(copiedTimer);
+    setCopied(false);
+    setOpenStatus("");
+    const controller = copyController = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const abandoned = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason)));
+    const text = apiFetch(`/api/media/download/${current.fileId}`, { signal: controller.signal }).then((response) => {
+      if (!response.ok) throw new Error("File unavailable");
+      return response.text();
+    });
+    try {
+      await Promise.race([writePendingText(Promise.race([text, abandoned])), abandoned]);
+      if (controller !== copyController) return;
+      setCopied(true);
+      copiedTimer = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      if (controller === copyController) setOpenStatus("Could not copy the file");
+    } finally { clearTimeout(timer); }
+  }
+
   async function openInBrowser() {
     fileWindowCounter += 1;
     // The desktop app refuses a blank window without this name prefix.
@@ -106,7 +139,7 @@ export function McpAppView(props: { agentId: string; sessionId: string; viewKey:
 
   const canOpenInBrowser = () => {
     const current = file();
-    return !!current && view()?.server === "yoplai" && !["markdown", "other"].includes(classifyFile(current));
+    return !!current && view()?.server === "yoplai" && classifyFile(current) !== "other";
   };
 
   function start(agentId: string, sessionId: string, toolCallId: string) {
@@ -401,6 +434,9 @@ export function McpAppView(props: { agentId: string; sessionId: string; viewKey:
   }
   window.addEventListener("pagehide", pageHide);
   onCleanup(() => {
+    copyController?.abort();
+    copyController = undefined;
+    clearTimeout(copiedTimer);
     for (const cancel of opening) cancel();
     opening.clear();
     stopCurrent?.(false);
@@ -409,7 +445,7 @@ export function McpAppView(props: { agentId: string; sessionId: string; viewKey:
     window.removeEventListener("pagehide", pageHide);
   });
   return <section class="mcp-app-view" style={{ display: "flex", "flex-direction": "column", height: props.mode === "panel" ? "100%" : undefined, "min-height": "0", "min-width": "0", overflow: "hidden", border: view()?.prefersBorder ? "1px solid var(--line)" : "none", "border-radius": "8px" }}>
-    {props.renderHeader ? props.renderHeader({ canOpenInBrowser, openInBrowser, openStatus, failed }) :
+    {props.renderHeader ? props.renderHeader({ canOpenInBrowser, openInBrowser, openStatus, copy, copied, failed }) :
     <Show when={!!view() || props.mode === "panel"}><header class="mcp-app-view-header" classList={{ "mcp-app-file-header": !!file() }} style={{ display: "flex", "align-items": "center", gap: "8px", "font-size": "0.75rem", color: "var(--ink-muted)" }}>
       <Show when={!!file()} fallback={<><strong>{serverLabel(view()?.server ?? props.viewKey.split("\n")[0])}</strong><span style={{ flex: "1" }}>MCP App</span></>}>
         <span class="file-icon" aria-hidden="true">{getFileIcon(file()!.mimeType)}</span>
@@ -417,20 +453,38 @@ export function McpAppView(props: { agentId: string; sessionId: string; viewKey:
           <strong title={fileName()} style={{ display: "block", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap", color: "var(--ink)" }}>{fileName()}</strong>
           <span>{fileDescription()}</span>
         </div>
-        <a class="file-download" href={`/api/media/download/${file()!.fileId}`} download="" aria-label="Download" title="Download"><Icon name="download" aria-hidden="true" /></a>
-        <Show when={canOpenInBrowser()}>
-          <Button variant="ghost" icon="external-link" aria-label="Open in browser" title="Open in browser" onClick={openInBrowser}>{null}</Button>
-        </Show>
-        <Show when={openStatus()}><span role="status">{openStatus()}</span></Show>
       </Show>
-      <Show when={!!props.onDisplayMode && (props.mode === "panel" || (ready() && allowedModes().includes("fullscreen")))}><Button variant="ghost" icon={props.mode === "panel" ? "minimize-2" : "maximize-2"} aria-label={props.mode === "panel" ? "Collapse" : "Expand"} title={props.mode === "panel" ? "Collapse" : "Expand"} onClick={() => {
-        if (props.mode !== "panel" && viewable()) openViewer(1);
-        else {
-          const change = () => switchCurrent?.(props.mode === "panel" ? "inline" : "fullscreen");
-          if (props.beforeUserModeChange) props.beforeUserModeChange(change);
-          else change();
-        }
-      }}>{null}</Button></Show>
+      <div class="mcp-app-view-actions">
+        <Show when={!!file()}>
+          <Show when={classifyFile(file()!) === "markdown"}>
+            <Tooltip label={copied() ? "Copied" : "Copy"} held={copied} placement="top">
+              <Button variant="ghost" icon={copied() ? "check" : "copy"} classList={{ "mcp-app-copied": copied() }} aria-label="Copy" onClick={copy}>{null}</Button>
+            </Tooltip>
+            <span class="mcp-app-sr-only" aria-live="polite">{copied() ? "Copied" : ""}</span>
+          </Show>
+          <Tooltip label="Download" placement="top">
+            <a class="file-download" href={`/api/media/download/${file()!.fileId}`} download="" aria-label="Download"><Icon name="download" aria-hidden="true" /></a>
+          </Tooltip>
+          <Show when={canOpenInBrowser()}>
+            <Tooltip label="Open in new window" placement="top">
+              <Button variant="ghost" icon="external-link" aria-label="Open in new window" onClick={openInBrowser}>{null}</Button>
+            </Tooltip>
+          </Show>
+        </Show>
+        <Show when={!!props.onDisplayMode && (props.mode === "panel" || (ready() && allowedModes().includes("fullscreen")))}>
+          <Tooltip label={props.mode === "panel" ? "Collapse" : "Expand"} placement="top" disabled={() => !file()}>
+            <Button variant="ghost" icon={props.mode === "panel" ? "minimize-2" : "maximize-2"} aria-label={props.mode === "panel" ? "Collapse" : "Expand"} title={file() ? undefined : props.mode === "panel" ? "Collapse" : "Expand"} onClick={() => {
+              if (props.mode !== "panel" && viewable()) openViewer(1);
+              else {
+                const change = () => switchCurrent?.(props.mode === "panel" ? "inline" : "fullscreen");
+                if (props.beforeUserModeChange) props.beforeUserModeChange(change);
+                else change();
+              }
+            }}>{null}</Button>
+          </Tooltip>
+        </Show>
+      </div>
+      <Show when={openStatus()}><span role="status">{openStatus()}</span></Show>
     </header></Show>}
     <Show when={failed()}>{props.renderFailure ? props.renderFailure() :
       <><p role="status">View unavailable</p><pre style={{ "white-space": "pre-wrap", "overflow-wrap": "anywhere" }}>{props.text}</pre></>}

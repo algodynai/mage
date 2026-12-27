@@ -104,6 +104,7 @@
 .artifact-action:hover { background: var(--selected); color: var(--ink); }
 .artifact-action:disabled { opacity: 0.45; cursor: default; }
 .artifact-action svg { width: 16px; height: 16px; }
+.artifact-action.artifact-action-copied { color: var(--success); }
 .artifact-empty { padding: 40px 8px; text-align: center; color: var(--ink-muted); font: 400 14px/20px var(--font); }
 .artifact-empty button {
   padding: 0;

@@ -20,11 +20,12 @@
 .tooltip[popover] { inset: auto; margin: 0; border: 0; overflow: visible; }
 
 .tooltip-right { transform: translateY(-50%); }
+.tooltip-top { transform: translateY(-100%); }
 .tooltip-detail, .tooltip kbd { color: var(--ink-faint); }
 .tooltip-warning { color: var(--warning); }
 .tooltip-detail, .tooltip-warning { font-weight: 400; }
 .tooltip kbd { font: inherit; font-size: 11px; }
 
 @media (max-width: 768px) {
-  .tooltip { display: none; }
+  .tooltip:not(.tooltip-held) { display: none; }
 }

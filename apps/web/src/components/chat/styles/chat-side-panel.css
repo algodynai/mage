@@ -92,14 +92,11 @@
 
         .mcp-app-view-header { padding: 8px; }
         .mcp-app-file-header { flex-wrap: wrap; }
-        .mcp-app-file-header > .ui-button,
-        .mcp-app-file-header > .file-download {
-          flex-shrink: 0;
-          white-space: nowrap;
-        }
-        .mcp-app-view-header > .ui-button,
-        .mcp-app-view-header > .file-download {
+        .mcp-app-view-actions { display: flex; flex-shrink: 0; gap: 8px; }
+        .mcp-app-view-actions > .ui-button,
+        .mcp-app-view-actions > .file-download {
           display: inline-flex;
+          flex-shrink: 0;
           align-items: center;
           justify-content: center;
           width: 32px;
@@ -110,11 +107,20 @@
           background: transparent;
           color: var(--ink-muted);
           font-size: 14px;
+          white-space: nowrap;
         }
-        .mcp-app-view-header > .ui-button:hover,
-        .mcp-app-view-header > .file-download:hover {
-          background: var(--raised);
+        .mcp-app-view-actions > .ui-button:hover,
+        .mcp-app-view-actions > .file-download:hover {
+          background: var(--hover);
           color: var(--ink);
+        }
+        .mcp-app-view-actions > .ui-button.mcp-app-copied { background: var(--hover); color: var(--success); }
+        .mcp-app-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+        @media (max-width: 768px) {
+          /* The 40px buttons pad their own icons, so the file name takes the header gap. */
+          .mcp-app-file-header .mcp-app-view-actions { gap: 0; margin-left: -8px; }
+          .mcp-app-file-header .mcp-app-view-actions > .ui-button,
+          .mcp-app-file-header .mcp-app-view-actions > .file-download { width: 40px; height: 44px; min-height: 44px; }
         }
 
 .subagent-log-title-suffix {

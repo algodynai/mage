@@ -72,9 +72,9 @@ describe("MCP App view host", () => {
     });
     loadView.mockResolvedValueOnce({ ...view, server: "yoplai" });
     mount(undefined, undefined, undefined, undefined, { fileOf: () => ({ fileId: "report", filename: "report.html", mimeType: "text/html", size: 32 }) });
-    expect(queryByRole(container, "button", { name: "Open in browser" })).toBeNull();
+    expect(queryByRole(container, "button", { name: "Open in new window" })).toBeNull();
     await settle();
-    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
     await settle();
     expect(openFile.mock.calls[0].slice(0, 3)).toEqual(["agent", "chat", "call-1"]);
     expect(tab.navigations).toEqual([{ url: `${origin}/open/file-ticket`, referrerPolicy: "no-referrer" }]);
@@ -86,8 +86,8 @@ describe("MCP App view host", () => {
     loadView.mockResolvedValueOnce({ ...view, server: "yoplai" });
     mount(undefined, undefined, undefined, undefined, { fileOf: () => ({ fileId: "report", filename: "report.html", mimeType: "text/html", size: 32 }) });
     await settle();
-    getByRole(container, "button", { name: "Open in browser" }).click();
-    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
     await settle();
     const named = ["about:blank", expect.stringMatching(/^mage-file-\d+$/)];
     expect(popup.mock.calls).toEqual([named, named]);
@@ -105,7 +105,7 @@ describe("MCP App view host", () => {
     const frame = getByTitle(container, "report.html file view") as HTMLIFrameElement;
     initialize(frame);
     const post = vi.spyOn(frame.contentWindow!, "postMessage");
-    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
     send(frame, { jsonrpc: "2.0", id: "still-alive", method: "ping" });
     expect(post.mock.calls.at(-1)?.[0]).toEqual({ jsonrpc: "2.0", id: "still-alive", result: {} });
     await vi.advanceTimersByTimeAsync(15000);
@@ -122,9 +122,9 @@ describe("MCP App view host", () => {
   it.each([
     ["report.html", "text/html; charset=utf-8", true],
     ["report.htm", "application/octet-stream", true],
-    ["notes.md", "application/octet-stream", false],
-    ["notes.markdown", "", false],
-    ["notes.txt", "text/markdown", false],
+    ["notes.md", "application/octet-stream", true],
+    ["notes.markdown", "", true],
+    ["notes.txt", "text/markdown", true],
     ["report.pdf", "application/octet-stream", true],
     ["picture.png", "image/png", true],
     ["picture.JPG", "", true],
@@ -137,18 +137,142 @@ describe("MCP App view host", () => {
     ["report.html", "text/plain", true],
     ["picture.png", "application/zip", false],
     ["document.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", false],
-  ] as const)("offers Open in browser for supported %s (%s): %s", async (filename, mimeType, supported) => {
+  ] as const)("offers Open in new window for supported %s (%s): %s", async (filename, mimeType, supported) => {
     loadView.mockResolvedValueOnce({ ...view, server: "yoplai" });
     mount(undefined, undefined, undefined, undefined, { mode: "panel", fileOf: () => ({ fileId: "file", filename, mimeType, size: 12 }) });
-    expect(queryByRole(container, "button", { name: "Open in browser" })).toBeNull();
+    expect(queryByRole(container, "button", { name: "Open in new window" })).toBeNull();
     await settle();
-    expect(!!queryByRole(container, "button", { name: "Open in browser" })).toBe(supported);
+    expect(!!queryByRole(container, "button", { name: "Open in new window" })).toBe(supported);
   });
-  it.each(["external app", "unavailable view"])("hides Open in browser for an %s", async (state) => {
+  function clipboard() {
+    const written: Promise<Blob>[] = [];
+    const write = vi.fn(async (items: { data: Record<string, Promise<Blob>> }[]) => {
+      written.push(items[0].data["text/plain"]);
+      await items[0].data["text/plain"];
+    });
+    vi.stubGlobal("ClipboardItem", class { constructor(public data: Record<string, Promise<Blob>>) {} });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write } });
+    return { write, written };
+  }
+  const markdownFile = (fileId = "notes") => ({ fileId, filename: "notes.md", mimeType: "application/octet-stream", size: 32 });
+  async function mountMarkdown(fileOf: (callId: string) => McpAppFile = () => markdownFile(), callId?: () => string) {
+    loadView.mockResolvedValueOnce({ ...view, server: "yoplai" });
+    mount(callId, undefined, undefined, undefined, { fileOf });
+    await settle();
+  }
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  const statusTexts = () => [...container.querySelectorAll('[role="status"], [aria-live]')].map((element) => element.textContent);
+
+  it.each(["report.html", "data.txt"])("offers no Copy for %s", async (filename) => {
+    await mountMarkdown(() => ({ fileId: "other", filename, mimeType: "", size: 12 }));
+    expect(queryByRole(container, "button", { name: "Copy" })).toBeNull();
+  });
+
+  it("puts Copy before Download and writes the raw file, starting the write before the fetch settles", async () => {
+    const { write, written } = clipboard();
+    let respond!: (response: Response) => void;
+    const fetching = vi.fn(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    vi.stubGlobal("fetch", fetching);
+    await mountMarkdown();
+    const copy = getByRole(container, "button", { name: "Copy" });
+    expect(copy.compareDocumentPosition(getByRole(container, "link", { name: "Download" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    copy.click();
+    expect(write).toHaveBeenCalledOnce();
+    expect(fetching.mock.calls[0]).toEqual(["/api/media/download/notes", expect.objectContaining({ credentials: "include" })]);
+    respond(new Response("# Café\n\n```js\nrun();\n```\n| a | b |\n"));
+    await flush();
+    expect(statusTexts()).toContain("Copied");
+    expect(getByRole(document.body, "tooltip").textContent).toBe("Copied");
+    expect(copy.getAttribute("aria-label")).toBe("Copy");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(statusTexts()).not.toContain("Copied");
+    expect(queryByRole(document.body, "tooltip")).toBeNull();
+    vi.useRealTimers();
+    const reader = new FileReader();
+    const pasted = new Promise((resolve) => { reader.onload = () => resolve(reader.result); });
+    reader.readAsText(await written[0]);
+    expect(await pasted).toBe("# Café\n\n```js\nrun();\n```\n| a | b |\n");
+  });
+
+  it("waits for the text where ClipboardItem does not exist", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("ClipboardItem", undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("# Plain")));
+    await mountMarkdown();
+    getByRole(container, "button", { name: "Copy" }).click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("# Plain");
+    expect(statusTexts()).toContain("Copied");
+  });
+
+  it.each(["HTTP error", "network error", "refused write", "no answer"])("says that it could not copy after a %s, until the next click", async (failure) => {
+    const { write } = clipboard();
+    const fetching = vi.fn(async (_url: string, init: RequestInit) => {
+      if (failure === "HTTP error") return new Response("gone", { status: 404 });
+      if (failure === "network error") throw new TypeError("offline");
+      if (failure === "no answer") return new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+      return new Response("# Notes");
+    });
+    vi.stubGlobal("fetch", fetching);
+    if (failure === "refused write") write.mockRejectedValueOnce(new Error("denied"));
+    await mountMarkdown();
+    initialize(getByTitle(container, "notes.md file view") as HTMLIFrameElement);
+    getByRole(container, "button", { name: "Copy" }).click();
+    await vi.advanceTimersByTimeAsync(failure === "no answer" ? 14999 : 0);
+    if (failure === "no answer") {
+      expect(queryByText(container, "Could not copy the file")).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(getByText(container, "Could not copy the file")).toBeTruthy();
+    expect(statusTexts()).not.toContain("Copied");
+    expect(getByRole(container, "link", { name: "Download" })).toBeTruthy();
+    fetching.mockImplementation(async () => new Response("# Notes"));
+    getByRole(container, "button", { name: "Copy" }).click();
+    expect(queryByText(container, "Could not copy the file")).toBeNull();
+    await flush();
+    expect(statusTexts()).toContain("Copied");
+  });
+
+  it("keeps the newest copy when an earlier download finishes later", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("ClipboardItem", undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const respond: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { respond.push(resolve); })));
+    await mountMarkdown();
+    getByRole(container, "button", { name: "Copy" }).click();
+    getByRole(container, "button", { name: "Copy" }).click();
+    respond[1](new Response("newest"));
+    await flush();
+    respond[0](new Response("stale"));
+    await flush();
+    expect(writeText.mock.calls).toEqual([["newest"]]);
+  });
+
+  it("copies the version that the header shows", async () => {
+    clipboard();
+    const fetching = vi.fn(async () => new Response("text"));
+    vi.stubGlobal("fetch", fetching);
+    let update!: (value: unknown) => void;
+    loadData.mockImplementationOnce(() => new Promise((resolve) => { update = resolve; }));
+    const [callId, setCallId] = createSignal("call-1");
+    await mountMarkdown((id) => markdownFile(id === "call-1" ? "first" : "second"), callId);
+    initialize(getByTitle(container, "notes.md file view") as HTMLIFrameElement);
+    setCallId("call-2");
+    await settle();
+    getByRole(container, "button", { name: "Copy" }).click();
+    update({ args: {}, result: { content: [] } });
+    await flush();
+    getByRole(container, "button", { name: "Copy" }).click();
+    expect((fetching.mock.calls as unknown[][]).map((call) => call[0])).toEqual(["/api/media/download/first", "/api/media/download/second"]);
+  });
+
+  it.each(["external app", "unavailable view"])("hides Open in new window for an %s", async (state) => {
     if (state === "unavailable view") loadView.mockResolvedValueOnce({ available: false, reason: "apps_unavailable" });
     mount(undefined, undefined, undefined, undefined, { mode: "panel", fileOf: () => ({ fileId: "report", filename: "report.html", mimeType: "text/html", size: 12 }) });
     await settle();
-    expect(queryByRole(container, "button", { name: "Open in browser" })).toBeNull();
+    expect(queryByRole(container, "button", { name: "Open in new window" })).toBeNull();
     expect(getByRole(container, "link", { name: "Download" })).toBeTruthy();
   });
   it("explains blocked pop-ups without requesting a file ticket", async () => {
@@ -156,7 +280,7 @@ describe("MCP App view host", () => {
     loadView.mockResolvedValueOnce({ ...view, server: "yoplai" });
     mount(undefined, undefined, undefined, undefined, { fileOf: () => ({ fileId: "report", filename: "report.pdf", mimeType: "application/pdf", size: 12 }) });
     await settle();
-    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
     expect(getByText(container, "Allow pop-ups to open the file")).toBeTruthy();
     expect(openFile).not.toHaveBeenCalled();
   });
@@ -168,7 +292,7 @@ describe("MCP App view host", () => {
     loadView.mockResolvedValueOnce({ ...view, server: "yoplai" });
     mount(undefined, undefined, undefined, undefined, { fileOf: () => ({ fileId: "report", filename: "report.pdf", mimeType: "application/pdf", size: 12 }) });
     await settle();
-    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
     await settle();
     expect(tab.close).toHaveBeenCalledOnce();
     expect(tab.location.href).toBe("about:blank");
@@ -192,12 +316,12 @@ describe("MCP App view host", () => {
     setCallId("call-2");
     await settle();
     expect(getByText(container, "Original")).toBeTruthy();
-    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
     await settle();
     update({ args: {}, result: { content: [{ type: "text", text: "Revised" }] } });
     await settle();
     expect(getByText(container, "Revised")).toBeTruthy();
-    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in new window" }).click();
     await settle();
     expect(openFile.mock.calls.map((call) => call.slice(0, 3))).toEqual([["agent", "chat", "call-1"], ["agent", "chat", "call-2"]]);
   });

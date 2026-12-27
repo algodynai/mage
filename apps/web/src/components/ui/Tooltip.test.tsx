@@ -70,3 +70,18 @@ it("suppresses touch and disabled triggers and swaps immediately to the next tri
   pointer(agents, "pointerover", "pen");
   expect(getByRole(document.body, "tooltip").textContent).toBe("Agents");
 });
+
+it("stays open while held, through a click, and can sit above its trigger", () => {
+  const [held, setHeld] = createSignal(false);
+  dispose = render(() => <Tooltip label="Copied" held={held} placement="top"><button>Copy</button></Tooltip>, document.body);
+  const trigger = getByRole(document.body, "button", { name: "Copy" });
+  trigger.getBoundingClientRect = () => new DOMRect(100, 100, 32, 32);
+  expect(queryByRole(document.body, "tooltip")).toBeNull();
+  setHeld(true);
+  expect(getByRole(document.body, "tooltip").textContent).toBe("Copied");
+  expect(getByRole(document.body, "tooltip").style.top).toBe("94px");
+  fireEvent.click(trigger);
+  expect(getByRole(document.body, "tooltip").textContent).toBe("Copied");
+  setHeld(false);
+  expect(queryByRole(document.body, "tooltip")).toBeNull();
+});

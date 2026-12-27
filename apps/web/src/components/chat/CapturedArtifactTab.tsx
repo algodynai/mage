@@ -6,6 +6,7 @@ import { Icon } from "../ui/Icon";
 import { Tooltip } from "../ui/Tooltip";
 import { ArtifactChatAction, ArtifactDownload, artifactDownloadUrl } from "./ArtifactRow";
 import { artifactDate, artifactMetadata } from "./artifactLabels";
+import { classifyFile } from "../../lib/attachments";
 import { McpAppView, type FileViewControls } from "./McpAppView";
 
 export function CapturedArtifactTab(props: {
@@ -26,13 +27,22 @@ export function CapturedArtifactTab(props: {
     <div>{metadata}</div>
     <div>This file is no longer available</div>
   </div>;
-  const Toolbar = (actions: { disabled: boolean; open?: () => void; status?: string }) => <div class="artifact-toolbar">
+  const Toolbar = (actions: { disabled: boolean; open?: () => void; status?: string; copy?: () => void; copied?: boolean }) => <div class="artifact-toolbar">
     <span class="artifact-toolbar-meta" title={metadata}>{metadata}</span>
     <Show when={actions.status}><span role="status">{actions.status}</span></Show>
     <ArtifactChatAction agentName={props.agentName} onClick={props.onShowInChat} />
+    <Show when={file && classifyFile(file) === "markdown"}>
+      <Tooltip label={actions.copied ? "Copied" : "Copy"} held={() => !!actions.copied}>
+        <button type="button" class="artifact-action" classList={{ "artifact-action-copied": actions.copied }} aria-label="Copy"
+          disabled={actions.disabled} onClick={() => actions.copy?.()}>
+          <Icon name={actions.copied ? "check" : "copy"} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <span class="mcp-app-sr-only" aria-live="polite">{actions.copied ? "Copied" : ""}</span>
+    </Show>
     <Show when={file}>{(item) => <ArtifactDownload item={item()} disabled={actions.disabled} />}</Show>
-    <Show when={actions.open}>{(action) => <Tooltip label="Open in new tab">
-      <button type="button" class="artifact-action" aria-label="Open in new tab" onClick={() => action()()}>
+    <Show when={actions.open}>{(action) => <Tooltip label="Open in new window">
+      <button type="button" class="artifact-action" aria-label="Open in new window" onClick={() => action()()}>
         <Icon name="external-link" aria-hidden="true" />
       </button>
     </Tooltip>}</Show>
@@ -41,7 +51,8 @@ export function CapturedArtifactTab(props: {
   return <CapturedArtifactBody item={item} agentId={props.agentId} viewKey={props.viewKey} fileOf={props.fileOf}
     onUserMessage={item.sessionId === props.currentSession ? props.onUserMessage : undefined}
     renderHeader={(controls) => <Toolbar disabled={controls.failed()}
-      open={controls.canOpenInBrowser() ? () => void controls.openInBrowser() : undefined} status={controls.openStatus()} />}
+      open={controls.canOpenInBrowser() ? () => void controls.openInBrowser() : undefined} status={controls.openStatus()}
+      copy={() => void controls.copy()} copied={controls.copied()} />}
     unavailable={(missing) => <><Show when={missing}><Toolbar disabled /></Show>{unavailable()}</>} />;
 }
 

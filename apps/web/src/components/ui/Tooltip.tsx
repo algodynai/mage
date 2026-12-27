@@ -10,8 +10,10 @@ export function Tooltip(props: {
   detail?: string;
   warning?: string;
   shortcut?: string;
-  placement?: "bottom" | "right";
+  placement?: "bottom" | "right" | "top";
   disabled?: Accessor<boolean>;
+  /** Keeps the tooltip open, also after a click, a touch and on a phone. */
+  held?: Accessor<boolean>;
   topLayer?: boolean;
   children: JSX.Element;
 }) {
@@ -24,6 +26,7 @@ export function Tooltip(props: {
       : undefined;
   };
   const right = () => props.placement === "right";
+  const above = () => props.placement === "top";
   const close = () => {
     if (dismissActive === close) dismissActive = undefined;
     setOpen(false);
@@ -77,7 +80,7 @@ export function Tooltip(props: {
         const width = bubble.offsetWidth;
         const center = bounds.left + (bounds.width - width) / 2;
         bubble.style.left = `${right() ? bounds.right + 8 : Math.max(8, Math.min(center, document.documentElement.clientWidth - width - 8))}px`;
-        bubble.style.top = `${right() ? bounds.top + bounds.height / 2 : bounds.bottom + 6}px`;
+        bubble.style.top = `${right() ? bounds.top + bounds.height / 2 : above() ? bounds.top - 6 : bounds.bottom + 6}px`;
       };
       createEffect(update);
       const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
@@ -93,7 +96,7 @@ export function Tooltip(props: {
     });
   }
 
-  const bubble = () => <div ref={position} class="tooltip" classList={{ "tooltip-right": right() }}
+  const bubble = () => <div ref={position} class="tooltip" classList={{ "tooltip-right": right(), "tooltip-top": above(), "tooltip-held": props.held?.() }}
     popover={props.topLayer && typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined} role="tooltip">
     <span>{props.label}</span>
     <Show when={props.detail}><span class="tooltip-detail">{props.detail}</span></Show>
@@ -103,7 +106,7 @@ export function Tooltip(props: {
 
   return <>
     {trigger()}
-    <Show when={open() && !props.disabled?.()}>
+    <Show when={(open() || props.held?.()) && !props.disabled?.()}>
       <Portal mount={host()}>{bubble()}</Portal>
     </Show>
   </>;

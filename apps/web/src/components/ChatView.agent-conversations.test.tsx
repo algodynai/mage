@@ -695,6 +695,13 @@ describe("Agent Conversations hop limit", () => {
     expect(link()).toBeNull();
   });
 
+  it("keeps the gateway of a linked chat in the link of a superadmin", async () => {
+    chatAgent = "pom@Studio";
+    mount();
+    await openList();
+    await waitFor(() => expect(link()?.getAttribute("href")).toBe("/settings/admin/agent-conversations?gateway=Studio"));
+  });
+
   it("says one hop, and shows no line for a gateway that sends no limit", async () => {
     askableLimit = 1;
     mount();

@@ -443,7 +443,7 @@ Root `extensions.<id>` configures and loads extension. Tool-style extensions add
 }
 ```
 
-The scheduler is on by default and needs no key. `"scheduler": { "enabled": false }` turns it off.
+The scheduler is on by default and needs no key. `"scheduler": { "enabled": false }` turns it off. `PUT /api/admin/features/{scheduler,subagents}` writes `enabled` for these two extensions and applies it without a restart (see [API](api.md#features)).
 
 See [Extensions](extensions.md).
 

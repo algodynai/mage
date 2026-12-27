@@ -159,6 +159,7 @@ import { fiveHourState, pace } from "../model-quota/policy.js";
 import { AVATAR_MIME_TYPES } from "./agent-avatar.js";
 import { getLinkCallbackPort, isRelayEnabled } from "../relay/state.js";
 import { createSubagentsSettingsRoutes } from "./subagents-settings.js";
+import { createFeaturesRoutes } from "./features.js";
 
 const api = new Hono();
 // Browser form posts need the same origin check as our other configuration writes.
@@ -1027,6 +1028,8 @@ export async function dashboardSessionExists(userId: string, agentId: string, se
 }
 
 api.route("/", createMcpAppRoutes({ getConfig: loadConfig, getRuntime: getExtensionRuntime, getUserId: getRequestUserId, resolveHistoryFile: resolveExistingSessionHistoryFile }));
+
+api.route("/", createFeaturesRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 
 api.route("/", createSubagentsSettingsRoutes({
   isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin, showsLocalClis, listModels: modelAccess.listModels,

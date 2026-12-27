@@ -878,6 +878,9 @@ const schedulerExtension: Extension = {
     setSchedulerContext(ctx);
     await startScheduler();
   },
+  async onConfigReload() {
+    if (hasSchedulerContext()) await getScheduler().applySwitch();
+  },
   async stop() {
     await stopScheduler();
     clearSchedulerContext();

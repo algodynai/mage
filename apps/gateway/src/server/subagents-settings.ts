@@ -16,7 +16,10 @@ import { writeFileAtomic, writeJsonAtomic } from "../util/atomic-write.js";
 
 type Profile = SubagentRuntimeProfile & Record<string, unknown>;
 type Settings = { enabled?: boolean; builtinModels?: boolean; profiles?: Profile[] };
-type RawConfig = { agentConversations?: { hopLimit?: number }; extensions?: { subagents?: Settings } };
+type RawConfig = {
+  agentConversations?: { hopLimit?: number };
+  extensions?: { subagents?: Settings; scheduler?: { enabled?: boolean } };
+};
 type InstallState = "installed" | "not-installed" | "unknown";
 
 const cliRuntimes = {
@@ -127,18 +130,23 @@ function auditProfile(profile?: Profile) {
     model: profile.model, description: profile.description, reasoningEffort: reasoningOf(profile) };
 }
 
+/** Change `mage.json` and apply it: agents lock, atomic write, reload, and file rollback if the reload fails. */
+export async function writeConfig(change: (config: RawConfig) => void): Promise<void> {
+  await withAgentsLock(path.join(CONFIG_DIR, "agents"), () => reloadAfterExtensionWrite(undefined, async () => {
+    const file = await fs.realpath(getConfigPath());
+    const [{ text, config }, stat] = await Promise.all([readRawConfig(file), fs.stat(file)]);
+    change(config);
+    const mode = { exact: stat.mode & 0o7777 };
+    await writeJsonAtomic(file, config, mode);
+    return () => writeFileAtomic(file, text, mode);
+  }));
+}
+
 async function saveConfig(c: Context, change: (config: RawConfig) => SettingsAuditChange[]) {
   try {
     const actor = await getAuditActor(c);
     let changes: SettingsAuditChange[] = [];
-    await withAgentsLock(path.join(CONFIG_DIR, "agents"), () => reloadAfterExtensionWrite(undefined, async () => {
-      const file = await fs.realpath(getConfigPath());
-      const [{ text, config }, stat] = await Promise.all([readRawConfig(file), fs.stat(file)]);
-      changes = change(config);
-      const mode = { exact: stat.mode & 0o7777 };
-      await writeJsonAtomic(file, config, mode);
-      return () => writeFileAtomic(file, text, mode);
-    }));
+    await writeConfig((config) => { changes = change(config); });
     if (changes.length) {
       recordSettingsChange({ ...actor, actorUserId: actor.actorUserId ?? "local", action: "subagents.update",
         targetType: "subagents", changes });

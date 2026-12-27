@@ -15,7 +15,7 @@ import { DEVICE_OFFLINE_CALL_TEXT, resolveWebBaseUrl } from "@mage/shared";
 import { deliverRunResult, deliveryText, withDeliveryTimeout, type DeliveryOutcome } from "./deliver.js";
 import { PerAgentScheduleStore, type ScheduleStore } from "./store.js";
 import { computeNextRunAtMs } from "./schedule.js";
-import { applyFirstStartRule } from "./first-start.js";
+import { applyFirstStartRule, turnOffPastOneShots } from "./first-start.js";
 import {
   formatScheduleForOutput,
   latestAssistantText,
@@ -141,6 +141,10 @@ type CompleteRunInput = {
 
 let schedulerCtx: ExtensionContext | null = null;
 
+function isSwitchedOn(ctx: ExtensionContext): boolean {
+  return ctx.getConfig().extensions?.scheduler?.enabled !== false;
+}
+
 /** The job of an update does not exist. The route answers 404. */
 export class ScheduleNotFoundError extends Error {
   constructor(agentId: string, id: string) {
@@ -226,6 +230,8 @@ export class SchedulerService {
   private timer: NodeJS.Timeout | null = null;
   private loaded = false;
   private stopped = false;
+  /** The switch at the last load. */
+  private on?: boolean;
   private agentSaveChains = new Map<string, Promise<void>>();
   private executingJobs = new Set<string>();
   private runningJobStartedAtMs = new Map<string, number>();
@@ -251,7 +257,8 @@ export class SchedulerService {
     if (config.extensions?.scheduler?.enabled !== false) await applyFirstStartRule(ctx);
     await this.load();
     await this.jobStore.reconcileRunningRuns();
-    if (config.extensions?.scheduler?.enabled === false) {
+    this.on = isSwitchedOn(ctx);
+    if (!this.on) {
       console.log("[scheduler] Disabled");
       return;
     }
@@ -279,8 +286,21 @@ export class SchedulerService {
     console.log("[scheduler] Stopped");
   }
 
+  /** Apply a change of the on or off switch at once. The hot reload covers changes of the jobs files. */
+  async applySwitch() {
+    if (isSwitchedOn(getSchedulerContext()) !== this.on) await this.refreshFromDisk();
+  }
+
   async refreshFromDisk() {
     const ctx = getSchedulerContext();
+    const on = isSwitchedOn(ctx);
+    // A one-shot job whose time passed while the scheduler was off must not fire now.
+    // A failure here keeps the scheduler off.
+    if (on && this.on === false) {
+      await turnOffPastOneShots(ctx, "the scheduler was turned on");
+      await applyFirstStartRule(ctx);
+    }
+    this.on = on;
     this.jobStore = new PerAgentScheduleStore(
       ctx.getAgents(),
       (agent) => ctx.resolveWorkspaceDir(agent),
@@ -607,8 +627,8 @@ export class SchedulerService {
     }
     if (this.stopped) return;
 
-    const config = getSchedulerContext().getConfig();
-    if (config.extensions?.scheduler?.enabled === false) return;
+    // `on` stays false when the switch to on failed: old one-shot jobs must not fire then.
+    if (this.on === false || !isSwitchedOn(getSchedulerContext())) return;
 
     const nextAt = this.getNextWakeAt();
     if (!nextAt) return;

@@ -1,5 +1,6 @@
 import {
   HeartbeatExtensionConfigSchema,
+  getSchedulerConfig,
   type Extension,
   type ExtensionContext,
 } from "@mage/shared";
@@ -25,6 +26,12 @@ import {
 } from "./runner.js";
 
 let extensionContext: ExtensionContext | null = null;
+/** The scheduler switch at the last load. */
+let schedulerOn = true;
+
+function isSchedulerOn(): boolean {
+  return getSchedulerConfig(getContext().getConfig()).enabled !== false;
+}
 
 function getContext(): ExtensionContext {
   if (!extensionContext) {
@@ -64,7 +71,15 @@ const heartbeatExtension: Extension = {
   async start(ctx: ExtensionContext) {
     extensionContext = ctx;
     setHeartbeatContext(ctx);
+    schedulerOn = isSchedulerOn();
     startAllHeartbeats();
+  },
+  onConfigReload() {
+    // Only a change of the switch: a restart of a timer resets its interval.
+    if (isSchedulerOn() === schedulerOn) return;
+    schedulerOn = !schedulerOn;
+    if (schedulerOn) startAllHeartbeats();
+    else stopAllHeartbeats();
   },
   async stop() {
     stopAllHeartbeats();

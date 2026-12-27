@@ -440,6 +440,7 @@ it("opens a second destination while the first destination request is hung", asy
 });
 
 it("keeps navigation available when opening a chat fails", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   const chat = holdResponse("/api/agents/demo");
   dispose = render(() => <App />, root);
   const card = await findByText(root, agent.name, { exact: true });
@@ -451,6 +452,7 @@ it("keeps navigation available when opening a chat fails", async () => {
 
     const alert = await findByRole(root, "alert");
     expect(alert.textContent).toContain("This page hit an error");
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ stack: expect.stringContaining("\n    at ") }));
     getByRole(root, "button", { name: "Try again" }).click();
     await findByRole(root, "region", { name: "Chat transcript" });
     getByRole(root, "link", { name: "Skills" }).click();

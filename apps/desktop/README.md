@@ -90,6 +90,19 @@ Use a persistent `MAGE_HOME` rather than `--fresh`: `--fresh` creates a new `use
 
 Local feed mode verifies SHA-512, skips the macOS signature check, and relaunches the source app instead of swapping bundles. Because the old version still runs on the next start, Mage shows the "didn't install" card with the previous page and unsent drafts restored. Packaged builds ignore `MAGE_DESKTOP_UPDATE_FEED`.
 
+## Renderer error log
+
+The app writes renderer errors to `logs/renderer-errors.log` in its Electron `userData` folder (packaged app: `~/Library/Application Support/Mage/`). The dev app has its own `userData` folder. Nothing leaves the computer.
+
+Each line is one JSON object with `time` and `version`, and these fields:
+
+- `source`: `page`, `error`, `rejection` or `render-process-gone`.
+- `name`, `stack` (code locations only, without function names) and `page` (first path segment only).
+- No error message, because a message can quote content. The console shows the full error.
+- `reason` and `exitCode`, only for `render-process-gone`.
+
+A line is at most 8 KB. A file larger than 1 MB becomes `renderer-errors.1.log`, which replaces the older one.
+
 ## Run the desktop app from source
 
 `pnpm desktop` uses `~/.mage` by default and opens an existing `~/.yoplai` home in place if only that home has a config. To use a different home, set `MAGE_HOME` on the same line:

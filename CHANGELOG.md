@@ -20,6 +20,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - The desktop app has a right-click menu: **Copy** on selected text, and **Cut**, **Copy**, **Paste** and **Select All** in a text field.
+- The desktop app writes page and window errors to `logs/renderer-errors.log` in its data folder, and keeps one older file at 1 MB. The log holds no messages, drafts, titles or tokens, and nothing leaves the computer.
 - The Agent Conversations page also lists conversations that started on a linked gateway, in one order by time. Each one opens with its request, place and summary, with **Stop conversation** and the approval card. The chat of a linked agent has **Open conversation** and **All of Pom's runs**. If a linked gateway does not answer, the page shows the rest and names that gateway. Both linked gateways need this version.
 - A multi-user gateway shows your photo, not your initials, on your own conversations and runs.
 - The conversation page has an Outline / Timeline switch. The Timeline shows one lane per run, with work, waiting and reports on one time scale.
@@ -64,6 +65,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - In dark mode, dark logos on the Settings pages are visible again: they use a light tile. A logo that does not load shows the line icon of its row.
 - Text in Markdown, Word and PDF previews can be selected, copied with the keyboard and used from the right-click menu. PDFs opened from a chat behave the same.
+- Going from Agents back to Chats no longer shows "This page hit an error" when a read is slow and the agent streams. A page that does fail now prints its error in the browser console.
 - Cancelling one queued room mention no longer cancels the other mentions that were queued with it.
 - A job run opened through a linked gateway shows its conversation, and the Jobs panel shows its outcome line. A user without access now sees who can read the conversation, not "No conversation was saved".
 - The steps of a woken agent run stay visible while it works.

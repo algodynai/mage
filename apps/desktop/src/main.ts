@@ -4,6 +4,7 @@ import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, Menu, nat
 import { attachContextMenu } from "./context-menu.js";
 import { createDesktopTheme } from "./desktop-theme.js";
 import { attachDesktopFolderPicker } from "./desktop-folder.js";
+import { attachRendererErrorLog } from "./renderer-error-log.js";
 import { attachDesktopExtensionUpdates } from "./desktop-extension-updates.js";
 import { createDesktopUpdateBridge } from "./desktop-update.js";
 import { createDevHome, seedDevHome } from "./dev-home.js";
@@ -166,6 +167,7 @@ function createWindow(userData: string, desktopTheme: ReturnType<typeof createDe
   });
   attachDesktopFolderPicker(win, activeOrigin, (window, options) => dialog.showOpenDialog(window, options));
   attachDesktopExtensionUpdates(win, userData, activeOrigin);
+  attachRendererErrorLog(win, userData, app.getVersion(), activeOrigin);
   updateBridge.attach(win, activeOrigin, desktopUpdater);
   attachWindowButtons(win);
   // Child windows (OAuth) must reach identity providers, so only the main window is pinned.

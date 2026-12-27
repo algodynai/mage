@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import { Icon, type IconName } from "./Icon";
 import "./SegmentedControl.css";
 
-export type SegmentedOption<T extends string> = { value: T; label: string; icon?: IconName };
+export type SegmentedOption<T extends string> = { value: T; label: string; icon?: IconName; disabled?: boolean };
 
 /**
  * One choice out of a few, as a radio group. The selected option is the only tab stop; arrow keys move and select
@@ -39,7 +39,7 @@ export function SegmentedControl<T extends string>(props: {
       : event.key === "Home" ? 0
       : event.key === "End" ? last
       : undefined;
-    if (target === undefined || off()) return;
+    if (target === undefined || off() || props.options[target]!.disabled) return;
     event.preventDefault();
     const radios = () => (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
     // Focus before onChange so a dialog opened by the pick remembers the target as its return focus.
@@ -54,7 +54,7 @@ export function SegmentedControl<T extends string>(props: {
     aria-busy={props.busy !== undefined ? true : undefined}
     onMouseDown={(event) => { if (props.busy !== undefined) event.preventDefault(); }}>
     <For each={props.options}>{(option, index) =>
-      <button type="button" role="radio" disabled={props.disabled || props.locked} aria-disabled={props.held || undefined}
+      <button type="button" role="radio" disabled={props.disabled || props.locked || option.disabled} aria-disabled={props.held || undefined}
         aria-label={props.iconOnly && option.icon ? option.label : undefined}
         title={props.iconOnly && option.icon ? option.label : undefined}
         aria-checked={props.value === option.value} tabIndex={props.value === option.value ? 0 : -1}

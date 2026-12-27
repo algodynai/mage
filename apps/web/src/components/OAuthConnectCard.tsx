@@ -15,7 +15,10 @@ import { isSingleUser, type Requester } from "../lib/requester";
 import { createOAuthPopupFlow, type OAuthVerdict } from "../lib/oauth-popup-flow";
 import { CredentialScopeTabs, preferredScope, STATUS_CONNECTED, STATUS_NOT_SET_UP, STATUS_RECONNECT, type CredentialScope, type ScopeStatus } from "./CredentialScopeTabs";
 import { onOAuthReturn } from "../lib/oauth-popup";
-import { readOAuthResult } from "../lib/oauth-return";
+import { readOAuthResult, type OAuthResult } from "../lib/oauth-return";
+import { Button } from "./ui/Button";
+import { Icon } from "./ui/Icon";
+import { SegmentedControl } from "./ui/SegmentedControl";
 import { showToast } from "../lib/toast";
 import { ReconnectWarning, ScopeUsageNote, TEAM_MANAGED_NOTE } from "./ScopedConnectionNotes";
 
@@ -54,11 +57,21 @@ export function OAuthConnectCard(props: {
   onConnected?: () => void | Promise<void>;
   /** Called after each status load with whether any scope is connected. */
   onStatus?: (connected: boolean) => void;
+  /** The look of the Extensions panel: an Account section, with the settings below it. */
+  panel?: {
+    /** The sign-in result of the link that opened the settings. The host removes it from the address. */
+    result: () => OAuthResult | undefined;
+    /** Runs `proceed` now, or after the user drops the unsaved edits. */
+    guard: (proceed: () => void) => void;
+    hasEdits: () => boolean;
+    /** A status read differs from the one before. */
+    onChanged: () => void;
+  };
   /** Settings shown in the selected tab's panel, below the connect row. */
   children?: JSX.Element;
 }) {
   const settings = children(() => props.children);
-  const oauthResult = readOAuthResult();
+  const oauthResult = props.panel ? props.panel.result() : readOAuthResult();
   if (oauthResult?.status === "connected") showToast(`Connected to ${props.label}`, "success");
   const [statuses, setStatuses] = createSignal<Partial<Record<CredentialScope, OAuthStatus>>>({});
   const [loading, setLoading] = createSignal(false);
@@ -82,6 +95,7 @@ export function OAuthConnectCard(props: {
   let scopePicked = !!oauthResult;
   if (oauthResult) props.onScopeChange?.(oauthResult.scope);
   let statusRequest = 0;
+  let lastSeen: string | undefined;
   // A status answer that arrives after the card is gone must not call back into the page.
   let disposed = false;
   onCleanup(() => { statusRequest++; disposed = true; });
@@ -107,8 +121,12 @@ export function OAuthConnectCard(props: {
       if (request !== statusRequest) return;
       if (team.canConfigureTeam === false) setCanConfigureTeam(false);
       setStatuses({ team, personal });
+      const seen = JSON.stringify([team, personal]);
+      if (lastSeen !== undefined && lastSeen !== seen) props.panel?.onChanged();
+      lastSeen = seen;
       props.onStatus?.(stateOf(team) === "connected" || stateOf(personal) === "connected");
-      if (!scopePicked) {
+      // A status read never drops edits, so it leaves the scope alone while there are some.
+      if (!scopePicked && !props.panel?.hasEdits()) {
         scopePicked = true;
         setScope(preferredScope({ personal: tabStatus("personal"), team: tabStatus("team") }, !!personal));
       }
@@ -219,6 +237,73 @@ export function OAuthConnectCard(props: {
       if (same()) setError(cause instanceof Error ? cause.message : String(cause));
     }
   };
+
+  const flowFailure = () => { const current = flow.state(); return current.phase === "failed" ? current.message : undefined; };
+  const checking = () => (loading() || !requester().ready) && !status();
+  const teamNote = () => connected() || needsGrant()
+    ? TEAM_MANAGED_NOTE
+    : lifecycle() === "needs_reconnect"
+      ? "The whole team connection needs reconnecting. An admin must reconnect it."
+      : "The whole team connection is not set up. An admin must connect it.";
+
+  const accountSection = () => <>
+    <style>{OAUTH_CONNECT_CARD_STYLES}</style>
+    <section class="ext-account" aria-label="Account">
+      <h4>Account</h4>
+      <Show when={oauthResult?.status === "error" && oauthResult}>
+        {(result) => <p class="ext-account-error" role="alert">{result().error}</p>}
+      </Show>
+      <Show when={error()}>{(message) => <p class="ext-account-error" role="alert">{message()}</p>}</Show>
+      <Show when={requester().ready && requester().unknown}>
+        <RequesterFailure requester={props.requester} class="ext-account-error">Could not read who you are on {props.gateway ?? "this gateway"}.</RequesterFailure>
+      </Show>
+      <Show when={!singleUser()}>
+        <SegmentedControl label="Credentials for" value={scope()}
+          options={[{ value: "personal", label: "Just me", disabled: !requester().user }, { value: "team", label: "Whole team" }]}
+          onChange={(next) => props.panel!.guard(() => { scopePicked = true; setScope(next); })} />
+      </Show>
+      <Show when={status()} fallback={<Show when={checking()}><p class="ext-account-note" role="status">Checking connection…</p></Show>}>
+        <div class="ext-account-row">
+          <div class="ext-account-copy">
+            <Show when={connected() || needsGrant() || lifecycle() === "needs_reconnect"}
+              fallback={<div class="ext-account-name">No account connected</div>}>
+              <div class="ext-account-name">{status()!.account ?? `${props.label} account`}</div>
+              <div class="ext-account-state" classList={{ "ext-account-state-warn": !connected() }}>
+                <Icon name={connected() ? "circle-check" : "triangle-alert"} aria-hidden="true" />
+                {connected() ? "Connected" : needsGrant() ? "Access not granted" : "Needs reconnecting"}
+              </div>
+            </Show>
+          </div>
+          <Show when={!teamReadOnly()}>
+            <div class="ext-account-actions">
+              <Show when={connected() || needsGrant() || lifecycle() === "needs_reconnect"}>
+                <Button size="md" onClick={() => void disconnect()}>Disconnect</Button>
+              </Show>
+              <Show when={!connected()}>
+                <Button size="md" variant="primary" disabled={!props.agentId || pendingConnect()} onClick={() => void connect()}>
+                  {pendingConnect() ? connectingLabel()
+                    : needsGrant() ? `Grant ${props.label} access`
+                    : lifecycle() === "needs_reconnect" ? "Reconnect" : `Connect ${props.label}`}
+                </Button>
+              </Show>
+            </div>
+          </Show>
+        </div>
+      </Show>
+      <Show when={flowBusy()}>
+        <p class="ext-account-note" role="status">
+          Finish the sign-in in the new window. This page confirms the connection.{" "}
+          <Button size="sm" variant="ghost" onClick={() => flow.cancel()}>Cancel</Button>
+        </p>
+      </Show>
+      <Show when={flowFailure()}>{(message) => <p class="ext-account-error" role="alert">{message()}</p>}</Show>
+      <Show when={teamReadOnly() && !singleUser()}><p class="ext-account-note">{teamNote()}</p></Show>
+      <Show when={!singleUser() && (connected() || needsGrant() || lifecycle() === "needs_reconnect")}><ScopeUsageNote scope={scope()} /></Show>
+    </section>
+    {settings()}
+  </>;
+
+  if (props.panel) return accountSection();
 
   return (
     <>

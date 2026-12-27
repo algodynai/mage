@@ -94,3 +94,33 @@ it("shows only registered phone tabs and aggregates their attention in the toolb
     expect(within(getByRole(root, "tablist")).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Memory"]);
   } finally { dispose(); }
 });
+
+it.each([false, true])("shows a back button for a nested view and goes back before closing (phone %s)", (phone) => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const [nested, setNested] = createSignal(true);
+  const [dirty, setDirty] = createSignal(true);
+  const panel: PanelDefinition = {
+    id: "extensions", label: "Extensions", title: () => "All extensions", icon: () => null, dirty,
+    back: () => nested() ? { label: "Connections", run: () => { setDirty(false); setNested(false); } } : undefined,
+    content: () => <input aria-label="API key" />,
+  };
+  const dispose = render(() => {
+    const host = createPanelHost(() => [panel]);
+    return <><PanelButtons host={host} phone={phone} /><PanelSurface host={host} phone={phone} /><host.Dialog /></>;
+  }, root);
+  try {
+    getByRole(root, "button", { name: phone ? "Agent tools" : "Extensions" }).click();
+    expect(queryByRole(root, "heading", { name: "All extensions" })).toBeNull();
+    const dialog = () => within(getByRole(document.body, "alertdialog", { name: "Discard unsaved changes?" }));
+    getByRole(root, "button", { name: "Connections" }).click();
+    dialog().getByRole("button", { name: "Keep editing" }).click();
+    fireEvent.keyDown(getByRole(root, "textbox", { name: "API key" }), { key: "Escape" });
+    dialog().getByRole("button", { name: "Discard" }).click();
+    expect(queryByRole(root, "button", { name: "Connections" })).toBeNull();
+    expect(queryByRole(document.body, "alertdialog")).toBeNull();
+    if (!phone) expect(getByRole(root, "heading", { name: "All extensions" })).toBeTruthy();
+    fireEvent.keyDown(getByRole(root, "textbox", { name: "API key" }), { key: "Escape" });
+    expect(queryByRole(root, "region", { name: "Extensions" })).toBeNull();
+  } finally { dispose(); root.remove(); }
+});

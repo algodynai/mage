@@ -5,7 +5,13 @@ import {
   For,
   onCleanup,
   Show,
+  createUniqueId,
+  untrack,
 } from "solid-js";
+import { Portal } from "solid-js/web";
+import { Button } from "../components/ui/Button";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Switch } from "../components/ui/Switch";
 import { useParams } from "@solidjs/router";
 import {
   fetchAgentExtensions,
@@ -69,6 +75,15 @@ export function ExtensionConfigForm(props: {
   personalOnly?: boolean;
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  /** The look of the Extensions panel: no card, and Discard and Save in the footer of the panel. */
+  panel?: {
+    footer: () => HTMLElement | undefined;
+    onDirtyChange: (dirty: boolean) => void;
+    /** Runs `proceed` now, or after the user drops the unsaved edits. */
+    guard: (proceed: () => void) => void;
+    /** Save also works without a change, so an extension with only optional fields can be added. */
+    notAdded: () => boolean;
+  };
 }) {
   const routeParams = useParams<{ agentId: string; extensionId: string }>();
   // One form belongs to one gateway, agent, and extension. The parent mounts a new form when that identity
@@ -81,8 +96,12 @@ export function ExtensionConfigForm(props: {
 
   // Updated in place after saving, from the PATCH response.
   const [entry, setEntry] = createSignal<ExtensionCatalogEntry>(props.entry);
+  // In the panel, a list refresh keeps the fields that the user changed.
+  let keepEdits = false;
   createEffect(() => {
-    if (props.entry.teamOnly) setEntry(props.entry);
+    if (!props.entry.teamOnly) return;
+    keepEdits = !!props.panel && props.entry !== untrack(entry);
+    setEntry(props.entry);
   });
 
   const fields = createMemo(() => {
@@ -230,9 +249,35 @@ export function ExtensionConfigForm(props: {
         next[field.name] = field.defaultBoolean;
       }
     }
-    setValues(next);
+    const edited = untrack(() => keepEdits ? fields().filter((field) => changed(field)) : []);
+    const kept = untrack(() => Object.fromEntries(edited.map((field) => [field.name, values()[field.name]!])));
+    keepEdits = false;
+    setValues({ ...next, ...kept });
     setSavedValues(next);
   });
+
+  const comparable = (field: AutoFormField, value: unknown) => field.type === "boolean" ? Boolean(value) : String(value ?? "");
+  const changed = (field: AutoFormField) => comparable(field, values()[field.name]) !== comparable(field, savedValues()[field.name]);
+  // Any field, a typed secret too.
+  const dirty = createMemo(() => !teamReadOnly() && !autoSave() && fields().some(changed));
+  createEffect(() => props.panel?.onDirtyChange(dirty()));
+  onCleanup(() => props.panel?.onDirtyChange(false));
+  // The list can be late to say that a saved extension is added, so the form remembers its own save.
+  const [added, setAdded] = createSignal(false);
+  const notAdded = () => !added() && !!props.panel?.notAdded();
+  const formId = createUniqueId();
+  let form: HTMLFormElement | undefined;
+  let removeButton: HTMLButtonElement | undefined;
+  const discard = () => {
+    setValues(savedValues());
+    setError(null);
+    setSaved(false);
+    form?.focus();
+  };
+  const cancelRemove = () => {
+    setConfirmingRemove(false);
+    queueMicrotask(() => removeButton?.focus());
+  };
 
   const renderField = (field: AutoFormField) => (
     <div class="ext-config-field" classList={{ "ext-config-field-boolean": field.type === "boolean" }}>
@@ -244,7 +289,14 @@ export function ExtensionConfigForm(props: {
           </Show>
         </label>
       </Show>
-      <Show when={field.type === "boolean"}>
+      <Show when={field.type === "boolean" && props.panel}>
+        <div class="ext-config-switch-row">
+          <span>{field.label}</span>
+          <Switch aria-label={field.label} checked={Boolean(values()[field.name])} disabled={blocked() || teamReadOnly()}
+            onChange={(next) => setValue(field.name, next)} />
+        </div>
+      </Show>
+      <Show when={field.type === "boolean" && !props.panel}>
         <label class="ext-config-checkbox-label">
           <input
             id={`ext-field-${field.name}`}
@@ -349,6 +401,7 @@ export function ExtensionConfigForm(props: {
       setValues((previous) => Object.fromEntries(Object.entries(previous).map(([name, value]) => [name, value !== "" && formFields.some((field) => field.name === name && field.secret) ? REDACTED_SECRET_VALUE : value])));
       setSavedValues(values());
       setSaved(true);
+      setAdded(true);
       return refreshed;
     } finally {
       if (!disposed) reportSaving(false);
@@ -357,7 +410,7 @@ export function ExtensionConfigForm(props: {
 
   const handleSubmit = async (event: Event) => {
     event.preventDefault();
-    if (blocked()) return;
+    if (blocked() || (props.panel && !dirty() && !notAdded())) return;
     try {
       await submit();
     } catch (cause) {
@@ -382,6 +435,14 @@ export function ExtensionConfigForm(props: {
       return (scope === "personal" ? oauth?.personalScopes ?? oauth?.scopes : oauth?.scopes) ?? [];
     },
   });
+
+  const scopeNote = () => credentialScope() === "personal"
+    ? "Your own credentials and settings, stored encrypted and used only for your requests. Fields left at the team value keep following it."
+    : teamReadOnly()
+      ? teamConfigured()
+        ? "Whole team credentials are managed by an admin. They are used when you have no credentials of your own."
+        : "Whole team credentials are not set up. An admin must configure them."
+      : "Shared with everyone on this agent who has no credentials of their own.";
 
   const formBody = () => (
     <>
@@ -414,11 +475,18 @@ export function ExtensionConfigForm(props: {
     </Show>
     <Show when={!teamReadOnly()}>
     <Show when={confirmingRemove() && hasCredentials()}>
-      <div class="ext-config-remove-confirm" role="alertdialog" aria-label="Confirm removing credentials">
+      <div class="ext-config-remove-confirm" role="alertdialog" aria-label="Confirm removing credentials"
+        onKeyDown={(event) => {
+          if (!props.panel || event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancelRemove();
+        }}>
         <WarningIcon />
         <p>{removeQuestion()}</p>
         <div class="ext-config-remove-confirm-actions">
-          <button type="button" class="ext-config-remove-cancel" onClick={() => setConfirmingRemove(false)}>
+          <button type="button" class="ext-config-remove-cancel" onClick={() => props.panel ? cancelRemove() : setConfirmingRemove(false)}
+            ref={(element) => { if (props.panel) queueMicrotask(() => element.focus()); }}>
             Cancel
           </button>
           <button type="button" class="ext-config-remove-confirm-button" disabled={blocked()} onClick={() => void removeCredentials()}>
@@ -431,6 +499,7 @@ export function ExtensionConfigForm(props: {
       <Show when={!props.personalOnly && hasCredentials() && !confirmingRemove()}>
         <button
           type="button"
+          ref={removeButton}
           class="ext-config-remove"
           disabled={blocked()}
           onClick={() => setConfirmingRemove(true)}
@@ -441,12 +510,12 @@ export function ExtensionConfigForm(props: {
             : personalTab() ? "Remove my credentials" : "Remove team credentials"}
         </button>
       </Show>
-      <Show when={saved()}>
+      <Show when={saved() && !props.panel}>
         <span class={entry().teamOnly && !entry().configured ? "ext-config-hint" : "ext-config-saved"}>
           {entry().teamOnly && !entry().configured ? "Saved" : "Saved ✓"}
         </span>
       </Show>
-      <Show when={!autoSave()}>
+      <Show when={!autoSave() && !props.panel}>
         <button
           type="submit"
           class="ext-config-save"
@@ -456,6 +525,15 @@ export function ExtensionConfigForm(props: {
         </button>
       </Show>
     </div>
+    <Show when={props.panel && !autoSave() && fields().length > 0 && props.panel.footer()}>
+      {(footer) => <Portal mount={footer()}>
+        <span class="ext-settings-saved" role="status">{saved() && !dirty() ? "Saved" : ""}</span>
+        <Button disabled={blocked() || !dirty()} onClick={discard}>Discard</Button>
+        <Button type="submit" form={formId} variant="primary" disabled={blocked() || (!dirty() && !notAdded())}>
+          {saving() ? "Saving…" : "Save"}
+        </Button>
+      </Portal>}
+    </Show>
     </Show>
     <Show when={!props.singleUser && teamReadOnly() && (entry().oauth || entry().personalSecretFields === undefined)}>
       <p class="ext-config-scope-note">These settings are managed by an admin.</p>
@@ -481,12 +559,19 @@ export function ExtensionConfigForm(props: {
                 <p class="ext-config-scope-note">Configured in agent.yaml</p>
               </Show>
               <Show when={!ext().managedAtRoot && fields().length > 0}>
-                <form class="ext-config-form" classList={{ "ext-config-panel": ext().personalSecretFields === undefined && !ext().oauth }} onSubmit={handleSubmit}>
+                <form id={formId} ref={form} tabIndex={-1} class="ext-config-form" classList={{ "ext-config-panel": !props.panel && ext().personalSecretFields === undefined && !ext().oauth }} onSubmit={handleSubmit}>
                   <Show when={props.personalOnly}>
                     <p class="ext-config-scope-note">Your own credentials, stored encrypted and used only for your requests.</p>
                     {formBody()}
                   </Show>
-                  <Show when={!props.personalOnly && ext().personalSecretFields !== undefined} fallback={props.personalOnly ? null : formBody()}>
+                  <Show when={props.panel && !ext().oauth && ext().personalSecretFields !== undefined && !props.singleUser}>
+                    <SegmentedControl label="Credentials for" value={credentialScope()}
+                      options={[{ value: "personal", label: "Just me" }, { value: "team", label: "Whole team" }]}
+                      disabled={blocked()}
+                      onChange={(next) => props.panel!.guard(() => { setCredentialScope(next); setSaved(false); setError(null); setConfirmingRemove(false); })} />
+                    <p class="ext-config-scope-note">{scopeNote()}</p>
+                  </Show>
+                  <Show when={!props.personalOnly && !props.panel && ext().personalSecretFields !== undefined} fallback={props.personalOnly ? null : formBody()}>
                     <CredentialScopeTabs
                       value={credentialScope()}
                       hidePersonal={props.singleUser}
@@ -496,15 +581,7 @@ export function ExtensionConfigForm(props: {
                       onChange={(next) => { setCredentialScope(next); setSaved(false); setError(null); setConfirmingRemove(false); }}
                     >
                       <Show when={!props.singleUser}>
-                        <p class="ext-config-scope-note">
-                          {credentialScope() === "personal"
-                            ? "Your own credentials and settings, stored encrypted and used only for your requests. Fields left at the team value keep following it."
-                            : teamReadOnly()
-                              ? teamConfigured()
-                                ? "Whole team credentials are managed by an admin. They are used when you have no credentials of your own."
-                                : "Whole team credentials are not set up. An admin must configure them."
-                              : "Shared with everyone on this agent who has no credentials of their own."}
-                        </p>
+                        <p class="ext-config-scope-note">{scopeNote()}</p>
                       </Show>
                       {formBody()}
                     </CredentialScopeTabs>

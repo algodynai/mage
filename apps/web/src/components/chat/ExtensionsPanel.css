@@ -120,7 +120,56 @@
   margin: 0;
 }
 
+.extensions-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The one main control of a row covers it. The switch, Retry and Disconnect sit above. */
+.extensions-panel .extensions-row-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.extensions-panel .extensions-row-hit:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.extensions-panel :is(.extensions-switch, .extensions-retry, .connections-row-end) {
+  position: relative;
+  z-index: 1;
+}
+
+.extensions-glyph {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  color: var(--ink-muted);
+}
+
+.extensions-glyph svg {
+  width: 16px;
+  height: 16px;
+}
+
+:is(.extensions-row, .connections-row):hover .extensions-glyph {
+  color: var(--ink);
+}
+
 .extensions-row {
+  position: relative;
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
@@ -330,19 +379,6 @@
   color: var(--surface);
 }
 
-.extensions-setup-header,
-.extensions-setup-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.extensions-setup-header h3,
-.extensions-setup-item p {
-  margin: 0;
-}
-
 .extensions-panel [role="alert"] {
   color: var(--danger);
 }
@@ -379,6 +415,7 @@
 }
 
 .connections-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;

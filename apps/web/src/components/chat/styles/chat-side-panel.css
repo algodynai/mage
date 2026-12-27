@@ -166,6 +166,36 @@
   white-space: nowrap;
 }
 
+.panel-surface-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  margin-inline: -6px auto;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink);
+  font: 600 15px/20px var(--font);
+  cursor: pointer;
+}
+
+.panel-surface-back > svg { width: 16px; height: 16px; }
+.panel-surface-back:hover { background: var(--hover); }
+.panel-surface-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+.panel-surface-back-row {
+  display: flex;
+  flex: 0 0 44px;
+  align-items: center;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-surface-back-row .panel-surface-back { height: 44px; }
+
 .panel-surface-header .chat-toolbar-button {
   flex: none;
   width: 30px;

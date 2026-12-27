@@ -6,6 +6,7 @@ import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, waitFor, wi
 import { MemoryRouter, Route } from "@solidjs/router";
 import { ExtensionsPanel } from "./ExtensionsPanel";
 import { createAgentExtensions } from "./agent-extensions";
+import { createExtensionsView } from "./extensions-view";
 import type { Requester } from "../../lib/requester";
 
 const requester: Requester = {
@@ -238,7 +239,7 @@ test.each([undefined, "studio"])("connects an account notice in a popup on gatew
     fireEvent.click(getByRole(root, "button", { name: "Cancel" }));
     expect(popup.close).toHaveBeenCalledTimes(1);
     fireEvent.click(getByRole(root, "button", { name: "Connect" }));
-    await waitFor(() => expect(getByRole(root, "link", { name: "Configure Atlas" })).toBeTruthy());
+    await waitFor(() => expect(getByRole(root, "button", { name: "Configure Atlas" })).toBeTruthy());
     expect(open).toHaveBeenCalledTimes(3);
     expect(statusRead).toHaveBeenCalledWith(
       (gateway ? "/api/relay/gateways/studio" : "") + "/api/oauth/atlas/status?agent=" + encodeURIComponent(agentId) + "&scope=personal",
@@ -278,26 +279,27 @@ test("keeps OAuth setup in the panel until Done, then shows the enabled extensio
     return catalog();
   });
   const root = document.createElement("div");
+  const view = createExtensionsView();
   document.body.append(root);
   try {
     dispose = render(() => <MemoryRouter><Route path="/" component={() => {
       const state = createAgentExtensions(() => "pif", () => undefined, () => ({ ...requester, gateway: undefined }));
-      return <ExtensionsPanel agentName="Pif" extensions={state} openPanel={() => undefined} />;
+      return <ExtensionsPanel agentName="Pif" extensions={state} view={view} openPanel={() => undefined} />;
     }} /></MemoryRouter>, root);
     fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Add Atlas" })));
     expect(getByRole(root, "heading", { name: "Add Atlas" })).toBeTruthy();
     expect(queryByRole(root, "button", { name: "Done" })).toBeNull();
-    fireEvent.click(getByRole(root, "button", { name: "Back to extensions" }));
+    view.close();
     fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Add Atlas" })));
     fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Connect Atlas" })));
     await waitFor(() => expect(getByRole(root, "alert").textContent).toContain("Failed to update extension"));
     expect(queryByRole(root, "button", { name: "Done" })).toBeNull();
-    fireEvent.click(getByRole(root, "button", { name: "Refresh" }));
+    window.dispatchEvent(new Event("focus"));
     const done = await waitFor(() => getByRole(root, "button", { name: "Done" }));
     expect(popup.location.href).toBe(window.location.origin + "/api/oauth/atlas/authorize?agent=pif&scopes=read&scope=team");
     expect(queryByRole(root, "heading", { name: "On for Pif" })).toBeNull();
     fireEvent.click(done);
-    await waitFor(() => expect(getByRole(root, "link", { name: "Configure Atlas" })).toBeTruthy());
+    await waitFor(() => expect(getByRole(root, "button", { name: "Configure Atlas" })).toBeTruthy());
     expect(root.textContent).toContain("Nothing else to add to Pif.");
   } finally {
     open.mockRestore();
@@ -444,7 +446,8 @@ function mountConnectionsPanel(options: {
 }) {
   const agentId = options.agentId ?? "pif";
   const gateway = options.gateway;
-  const [tab, setTab] = createSignal<"extensions" | "connections">(options.tab ?? "extensions");
+  const view = createExtensionsView();
+  view.setTab(options.tab ?? "extensions");
   const who: Requester = {
     ...requester,
     gateway,
@@ -457,9 +460,15 @@ function mountConnectionsPanel(options: {
   document.body.append(root);
   dispose = render(() => <MemoryRouter><Route path="/" component={() => {
     const state = createAgentExtensions(() => agentId, () => gateway, () => who);
-    return <ExtensionsPanel agentName={options.agentName ?? "Pif"} extensions={state} tab={tab()} setTab={setTab} openPanel={() => undefined} />;
+    return <ExtensionsPanel agentName={options.agentName ?? "Pif"} extensions={state} view={view} openPanel={() => undefined} />;
   }} /></MemoryRouter>, root);
-  return { root, setTab };
+  return { root, view, setTab: view.setTab };
+}
+
+function onConnections() {
+  const view = createExtensionsView();
+  view.setTab("connections");
+  return view;
 }
 
 const catalogEntry = (id: string, overrides: Record<string, unknown> = {}) => ({
@@ -471,7 +480,7 @@ const catalogEntry = (id: string, overrides: Record<string, unknown> = {}) => ({
 
 test("opens on Extensions, switches to Connections, and hides the switch in the setup view", async () => {
   const atlas = catalogEntry("atlas", { displayName: "Atlas", enabled: false, configured: false });
-  const { root } = mountConnectionsPanel({ fetch: connectionRoutes({ catalog: [atlas] }) });
+  const { root, view } = mountConnectionsPanel({ fetch: connectionRoutes({ catalog: [atlas] }) });
   expect(getByRole(root, "tablist", { name: "Show" })).toBeTruthy();
   expect(getByRole(root, "tab", { name: "Extensions" }).getAttribute("aria-selected")).toBe("true");
   expect(getByRole(root, "tab", { name: "Connections" }).getAttribute("aria-selected")).toBe("false");
@@ -484,7 +493,7 @@ test("opens on Extensions, switches to Connections, and hides the switch in the 
   fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Add Atlas" })));
   expect(getByRole(root, "heading", { name: "Add Atlas" })).toBeTruthy();
   expect(queryByRole(root, "tablist", { name: "Show" })).toBeNull();
-  fireEvent.click(getByRole(root, "button", { name: "Back to extensions" }));
+  view.close();
   await waitFor(() => getByRole(root, "tablist", { name: "Show" }));
 });
 
@@ -562,7 +571,7 @@ test("lists sign-ins, API keys and MCP in order with scope states, logos, toolti
   expect(within(items[1]).getByText("API credentials")).toBeTruthy();
   expect(within(items[1]).getByRole("img", { name: "Just me: not connected" })).toBeTruthy();
   expect(within(items[1]).getByRole("img", { name: "Whole team: connected" })).toBeTruthy();
-  expect(within(items[1]).queryByRole("button")).toBeNull();
+  expect(within(items[1]).queryByRole("button", { name: /Disconnect/ })).toBeNull();
   expect(within(items[2]).getByText("MCP server")).toBeTruthy();
   expect(within(items[2]).getByRole("img", { name: "Just me: connected" })).toBeTruthy();
   expect(within(items[2]).getByRole("img", { name: "Whole team: needs reconnecting" })).toBeTruthy();
@@ -668,7 +677,8 @@ test("links rows to their details pages, bespoke when loaded, MCP route, and no 
   expect(within(items[0]).getByRole("link").getAttribute("href")).toBe("/agents/pif/gmail");
   expect(within(items[1]).queryByRole("link")).toBeNull();
   expect(within(items[1]).getByRole("button", { name: "Disconnect your own Slack connection" })).toBeTruthy();
-  expect(within(items[2]).getByRole("link").getAttribute("href")).toBe("/agents/pif/extensions/exa");
+  expect(within(items[2]).getByRole("button", { name: "Configure Exa" })).toBeTruthy();
+  expect(within(items[2]).queryByRole("link")).toBeNull();
   expect(within(items[3]).getByRole("link").getAttribute("href")).toBe("/agents/pif/mcp-servers/notion");
 });
 
@@ -696,8 +706,8 @@ test("row links and disconnect use a linked agent's qualified id and relay", asy
   });
   await waitFor(() => expect(getAllByRole(root, "listitem").length).toBe(2));
   const items = getAllByRole(root, "listitem");
-  expect(within(items[0]).getByRole("link").getAttribute("href")).toBe("/agents/pif%40studio/extensions/googleDrive");
-  expect(within(items[1]).getByRole("link").getAttribute("href")).toBe("/agents/pif%40studio/extensions/exa");
+  expect(within(items[0]).getByRole("button", { name: "Configure Google" })).toBeTruthy();
+  expect(within(items[1]).getByRole("button", { name: "Configure Exa" })).toBeTruthy();
   fireEvent.click(within(items[0]).getByRole("button", { name: "Disconnect your own Google connection" }));
   await waitFor(() => expect(deleted).toBe("/api/relay/gateways/studio/api/agents/pif%40studio/connections/oauth/google"));
 });
@@ -870,7 +880,7 @@ test("ignores a late connections answer from the previously selected agent", asy
     const state = createAgentExtensions(agentId, () => undefined, () => ({
       ...requester, ready: true, multiUser: true, user: { id: "alice" },
     }));
-    return <ExtensionsPanel agentName="Pif" extensions={state} tab="connections" openPanel={() => undefined} />;
+    return <ExtensionsPanel agentName="Pif" extensions={state} view={onConnections()} openPanel={() => undefined} />;
   }} /></MemoryRouter>, root);
   await waitFor(() => expect(resolveOld).toBeTypeOf("function"));
   setAgentId("two");
@@ -899,7 +909,7 @@ test("clears connections and ignores a late answer when the signed-in user chang
   document.body.append(root);
   dispose = render(() => <MemoryRouter><Route path="/" component={() => {
     const state = createAgentExtensions(() => "scribe", () => undefined, who);
-    return <ExtensionsPanel agentName="Pif" extensions={state} tab="connections" openPanel={() => undefined} />;
+    return <ExtensionsPanel agentName="Pif" extensions={state} view={onConnections()} openPanel={() => undefined} />;
   }} /></MemoryRouter>, root);
   await waitFor(() => expect(resolveAlice).toBeTypeOf("function"));
   setWho({ ...who(), user: { id: "bob" } });
@@ -951,7 +961,7 @@ test("keeps the Extensions tab in step after a disconnect and the Connections ta
   });
   fireEvent.click(await waitFor(() => getByRole(second.root, "button", { name: "Add Atlas" })));
   afterSetup = true;
-  fireEvent.click(getByRole(second.root, "button", { name: "Back to extensions" }));
+  second.view.close();
   await waitFor(() => expect(getByRole(second.root, "tablist", { name: "Show" })).toBeTruthy());
   fireEvent.click(getByRole(second.root, "tab", { name: "Connections" }));
   await waitFor(() => expect(second.root.textContent).toContain("Google"));

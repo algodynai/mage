@@ -1,0 +1,137 @@
+.ext-settings {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ext-settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 20px 32px;
+}
+
+.ext-settings-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.ext-settings-logo {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--ink-muted);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.ext-settings-logo:has(img) { background: var(--extension-logo-tile); }
+.ext-settings-logo > :is(img, svg) { width: 22px; height: 22px; object-fit: contain; }
+
+.ext-settings-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.extensions-panel .ext-settings-title h3 {
+  margin: 0;
+  color: var(--ink);
+  font: 600 17px/24px var(--font);
+}
+
+/* Focus moves here on opening, for screen readers. It is no tab stop, so it has no ring. */
+.ext-settings-title h3:focus { outline: none; }
+.extensions-panel .ext-settings-title p { margin: 0; font: 400 13px/18px var(--font); }
+
+.extensions-panel :is(.ext-account h4) {
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+  font: 600 13px/18px var(--font);
+}
+
+.ext-account { margin-bottom: 24px; }
+.ext-account .ui-segmented { margin-bottom: 12px; }
+
+.ext-account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.ext-account-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ext-account-name { font: 500 14px/20px var(--font); }
+
+.ext-account-state {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-muted);
+}
+
+.ext-account-state svg { width: 14px; height: 14px; color: var(--success); }
+.ext-account-state-warn,
+.ext-account-state-warn svg { color: var(--warning); }
+.ext-account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.extensions-panel .ext-account p { margin: 8px 0 0; }
+.ext-account p[role="alert"], .ext-account .ext-account-error { color: var(--danger); }
+
+.ext-settings .ext-config-form { gap: 16px; }
+.ext-settings .ext-config-form:focus { outline: none; }
+.ext-settings .ext-config-field { gap: 6px; }
+.ext-settings .ext-config-label { font: 500 13px/18px var(--font); }
+
+.ext-settings .ext-config-input {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--field);
+  color: var(--ink);
+  font: 400 13px/18px var(--font);
+}
+
+.ext-settings .ext-config-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ext-settings .ext-config-hint,
+.ext-settings .ext-config-field-boolean .ext-config-hint { color: var(--ink-muted); padding: 0; }
+
+.ext-config-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font: 500 13px/18px var(--font);
+}
+
+.ext-settings .ext-config-remove .ext-config-warning-icon { display: none; }
+.ext-settings .ext-config-actions:empty { display: none; }
+
+.ext-settings-footer {
+  display: flex;
+  flex: none;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.ext-settings-footer:empty { display: none; }
+/* The Portal of the form adds one wrapper. */
+.ext-settings-footer > div { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 8px; }
+.ext-settings-saved { margin-inline-end: auto; color: var(--ink-muted); }
+.ext-settings .ext-details-done { margin-top: 16px; }
+
+@media (max-width: 768px) {
+  .ext-settings .ext-config-input { height: 44px; font-size: 16px; }
+  .ext-settings-footer .ui-button { height: 44px; }
+  .ext-settings-saved:empty { display: none; }
+}
+
+.ext-settings .ui-segmented { align-self: flex-start; }

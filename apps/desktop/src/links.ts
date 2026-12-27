@@ -4,6 +4,8 @@ export type NavigationDecision = "allow" | "system-browser" | "restart" | "deny"
 export const RESTART_URL = "mage-desktop://restart";
 const OAUTH_FRAME_PREFIX = "mage-oauth";
 const FILE_FRAME_PREFIX = "mage-file";
+/** The Google sign-in window of the sign-in page. */
+export const SIGN_IN_FRAME = "mage-oauth-sign-in";
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
 /** Strip Electron's product tokens while retaining the Chromium and platform details. */

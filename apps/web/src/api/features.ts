@@ -15,7 +15,7 @@ export type Features = {
 };
 export type MultiUserFeature =
   | { state: "on" }
-  | { state: "off"; webAddress?: string; hasSuperadmin: boolean; linkedGateways: string[]; cliAgents: boolean };
+  | { state: "off"; webAddress?: string; hasSuperadmin: boolean; linkedGateways: string[]; cliAgents: boolean; googleRedirectUrl?: string };
 export type MultiUserSetup = {
   webAddress?: string;
   emailAndPassword: boolean;

@@ -580,3 +580,47 @@ it("gives each new web contents a right-click menu", async () => {
   contents.emit("context-menu", {}, { isEditable: false, selectionText: "blue heron", editFlags: { canCopy: true } });
   expect(desktop.popup.mock.calls).toEqual([[[expect.objectContaining({ label: "Copy" })]]]);
 });
+
+// ALG-1167: the main process seam, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
+it("closes only the sign-in window when it goes to the UI origin", async () => {
+  const opener = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn<WebContents["setWindowOpenHandler"]>() });
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
+  const contentsCreated = desktop.onAppEvent.mock.calls.find(([name]) => name === "web-contents-created")![1];
+  contentsCreated({ preventDefault: vi.fn() }, opener);
+
+  function openChild(frameName: string) {
+    const child = { webContents: new EventEmitter(), close: vi.fn() };
+    opener.emit("did-create-window", child, { frameName });
+    return child;
+  }
+  const redirect = (child: ReturnType<typeof openChild>, url: string, isMainFrame = true) =>
+    child.webContents.emit("will-redirect", { preventDefault: vi.fn(), url, isMainFrame });
+
+  const signIn = openChild("mage-oauth-sign-in");
+  redirect(signIn, "http://127.0.0.1:4000/api/auth/error?error=unable_to_create_user");
+  redirect(signIn, "https://accounts.google.test/consent");
+  redirect(signIn, `${uiUrl}/`, false);
+  expect(signIn.close).not.toHaveBeenCalled();
+  redirect(signIn, `${uiUrl}/`);
+  expect(signIn.close).toHaveBeenCalledTimes(1);
+
+  const connect = openChild("mage-oauth");
+  redirect(connect, `${uiUrl}/`);
+  expect(connect.close).not.toHaveBeenCalled();
+});
+
+it("gives the stack the fixed port of the home, and reads it again on each start", async () => {
+  const home = process.env.MAGE_HOME!;
+  await fs.mkdir(home);
+  storage.packaged = false;
+  await import("./main.js");
+  await vi.waitFor(() => expect(desktop.start).toHaveBeenCalled());
+  const { fixedGatewayPort } = desktop.start.mock.calls[0][0];
+  expect(fixedGatewayPort!()).toBeUndefined();
+  await fs.writeFile(path.join(home, "mage.json"), JSON.stringify({
+    gateway: { port: 4009 },
+    extensions: { multiUser: { enabled: true, oauth: { google: { clientId: "a", clientSecret: "b" } } } },
+  }));
+  expect(fixedGatewayPort!()).toBe(4009);
+});

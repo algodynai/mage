@@ -67,8 +67,18 @@ On a single-user gateway, open **Settings → Features** and use **Set up** unde
 - The gateway creates `MAGE_SESSION_SECRET` when it has no session secret. It keeps a saved secret that still works.
 - The Google client secret goes to `MAGE_GOOGLE_CLIENT_SECRET` in `$MAGE_HOME/.env`. `GOOGLE_CLIENT_SECRET` stays free for the Google connections of agents.
 - A gateway with old accounts keeps them. If an old account uses a sign-in way that you leave off, add that way in `mage.json` and restart the gateway.
-- In the Mac app, the dialog has email and password only.
+- In the Mac app, the dialog offers Google when the home has no `server.baseUrl` and no `web.baseUrl`. See below.
 - There is no off switch in the app. To turn multi-user off, edit `mage.json`.
+
+### Google sign-in in the Mac app
+
+1. In **Set up multi-user**, turn on **Google** and copy the **Redirect URL**. It is `http://127.0.0.1:<gateway port>/api/auth/callback/google`.
+2. Add that URL to your OAuth client in Google Cloud.
+3. Enter the client ID and client secret, and turn multi-user on.
+
+**Continue with Google** opens Google in a window of the app. The window closes after the sign-in. Setup saves the port as `gateway.port`, and the app then starts the gateway on that port only. If the port is in use, the app shows the port number. Quit the program that uses it, then select **Restart**.
+
+A home with `server.baseUrl` or `web.baseUrl` has no Google option in the Mac app, because Google returns to that address.
 
 ## Configuration
 

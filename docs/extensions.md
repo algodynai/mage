@@ -292,7 +292,7 @@ An extension can also set and remove variables in the agent `.env` with `ctx.upd
 
 ## Multi-user mode
 
-To turn it on from a single-user gateway, use **Set up** under **Settings → Features → Access**. It writes `extensions.multiUser`, keeps the secrets in `$MAGE_HOME/.env` and needs no restart. See [multi-user setup](../packages/extensions/multi-user/README.md#set-up-from-settings).
+To turn it on from a single-user gateway, use **Set up** under **Settings → Features → Access**. It writes `extensions.multiUser`, keeps the secrets in `$MAGE_HOME/.env` and needs no restart. In the Mac app, setup with Google also saves `gateway.port`, and the app does not move the gateway to another port. See [multi-user setup](../packages/extensions/multi-user/README.md#set-up-from-settings).
 
 To do it by hand, add `extensions.multiUser`:
 

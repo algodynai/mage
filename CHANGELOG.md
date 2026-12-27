@@ -64,6 +64,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - In dark mode, dark logos on the Settings pages are visible again: they use a light tile. A logo that does not load shows the line icon of its row.
+- When you turn on multi-user on a running gateway, `/ws` and `/ws/device` now need a sign-in without a restart. Mage closes the open sockets that have no account, and an open tab goes to the sign-in page. Link your devices again after you turn on multi-user.
 - Text in Markdown, Word and PDF previews can be selected, copied with the keyboard and used from the right-click menu. PDFs opened from a chat behave the same.
 - Going from Agents back to Chats no longer shows "This page hit an error" when a read is slow and the agent streams. A page that does fail now prints its error in the browser console.
 - Cancelling one queued room mention no longer cancels the other mentions that were queued with it.

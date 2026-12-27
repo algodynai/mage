@@ -303,6 +303,52 @@ describe("CLI runtimes on a multi-user gateway", () => {
     });
   });
 
+  describe("usage rings (ALG-1104)", () => {
+    const rings = "/api/model-quota/rings";
+    const setLevel = async (level: string) => expect((await put(superadmin, { level, warningAccepted: true })).status).toBe(200);
+    const statuses = async () => [(await get(rings, superadmin)).status, (await get(rings, admin)).status, (await get(rings, member)).status];
+
+    it.each([
+      ["off", [403, 403, 403]],
+      ["superadmin", [200, 403, 403]],
+      ["admin", [200, 200, 403]],
+      ["anyone", [200, 200, 200]],
+    ])("at level %s answers superadmin, admin and member as the policy says", async (level, expected) => {
+      await setLevel(level);
+      expect(await statuses()).toEqual(expected);
+      for (const account of [admin, member]) expect((await get("/api/admin/model-quota", account)).status).toBe(403);
+    });
+
+    it("gives a refused reader no quota data, and nobody a cached answer", async () => {
+      await setLevel("superadmin");
+      const refused = await get(rings, member);
+      expect(await refused.json()).toEqual({ error: "forbidden" });
+      expect(refused.headers.get("cache-control")).toBe("no-store");
+      const allowed = await get(rings, superadmin);
+      expect(allowed.headers.get("cache-control")).toBe("no-store");
+      expect(await allowed.json()).toMatchObject({ logins: [] });
+    });
+
+    it("refuses a signed-out request", async () => {
+      await setLevel("anyone");
+      expect([401, 403]).toContain((await fetch(origin + rings)).status);
+    });
+
+    it("applies a level change and a role change to the next request", async () => {
+      await setLevel("admin");
+      expect((await get(rings, member)).status).toBe(403);
+      try {
+        expect((await write("PATCH", `/api/admin/users/${member.id}`, superadmin, { role: "admin" })).status).toBe(200);
+        expect((await get(rings, member)).status).toBe(200);
+      } finally {
+        await write("PATCH", `/api/admin/users/${member.id}`, superadmin, { role: "user" });
+      }
+      expect((await get(rings, member)).status).toBe(403);
+      await setLevel("off");
+      expect((await get(rings, superadmin)).status).toBe(403);
+    });
+  });
+
   describe("native CLI sessions", () => {
     it("never resume another account's session when two accounts use the same session id", async () => {
       expect((await put(superadmin, { level: "anyone", warningAccepted: true })).status).toBe(200);

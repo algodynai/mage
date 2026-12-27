@@ -1,6 +1,6 @@
 import { Icon } from "./ui/Icon";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import { fetchModelQuota, modelQuotaSavedSetting, QuotaForbiddenError, type ModelQuota } from "../api/model-quota";
+import { fetchQuotaRings, modelQuotaSavedSetting, QuotaForbiddenError, type QuotaRingReading } from "../api/model-quota";
 import { capabilities } from "../lib/capabilities";
 import { withBase } from "../lib/path";
 import { isSuperadmin } from "../lib/roles";
@@ -91,7 +91,7 @@ function Usage(props: { rows: QuotaRow[]; note: string | null; alert: QuotaAlert
   </>;
 }
 
-function Card(props: { ring: QuotaRingModel; pinned: boolean; top: number; onPointerEnter: () => void; onPointerLeave: () => void; ref: (el: HTMLDivElement) => void; linkRef: (el: HTMLAnchorElement) => void }) {
+function Card(props: { ring: QuotaRingModel; pinned: boolean; quotaPage: boolean; top: number; onPointerEnter: () => void; onPointerLeave: () => void; ref: (el: HTMLDivElement) => void; linkRef: (el: HTMLAnchorElement) => void }) {
   return (
     <div ref={props.ref} class="quota-card" role="dialog" aria-label={`${props.ring.providerName} usage`} onPointerEnter={props.onPointerEnter} onPointerLeave={props.onPointerLeave} style={{ top: `${props.top}px` }}>
       <h2 class="quota-card-head">
@@ -107,7 +107,7 @@ function Card(props: { ring: QuotaRingModel; pinned: boolean; top: number; onPoi
       )}</Show>
       <div class="quota-card-foot">
         <span>{props.ring.updated}</span>
-        <Show when={props.pinned}><a ref={props.linkRef} href={withBase("/settings/quota")}>Quota page <Icon name="arrow-right" size={14} aria-hidden="true" /></a></Show>
+        <Show when={props.pinned && props.quotaPage}><a ref={props.linkRef} href={withBase("/settings/quota")}>Quota page <Icon name="arrow-right" size={14} aria-hidden="true" /></a></Show>
       </div>
     </div>
   );
@@ -115,8 +115,9 @@ function Card(props: { ring: QuotaRingModel; pinned: boolean; top: number; onPoi
 
 /** Usage rings for the subscription logins the gateway tracks, shown at the foot of the nav rail. */
 export function QuotaRings() {
-  const permitted = () => !capabilities.multiUser || isSuperadmin(capabilities.user?.role);
-  const [quota, setQuota] = createSignal<ModelQuota>();
+  // The server decides who sees the rings. The Quota page stays superadmin-only.
+  const quotaPage = () => !capabilities.multiUser || isSuperadmin(capabilities.user?.role);
+  const [quota, setQuota] = createSignal<QuotaRingReading>();
   const [open, setOpen] = createSignal<{ key: string; pinned: boolean }>();
   const [top, setTop] = createSignal(0);
   const buttons = new Map<string, HTMLButtonElement>();
@@ -127,7 +128,10 @@ export function QuotaRings() {
   const rings = () => {
     const data = quota();
     // Turned off in Settings → General: no rings, even for readings already captured.
-    return data?.pollingEnabled ? quotaRings(data.logins, data.generatedAt, data.display ?? "used") : [];
+    if (!data?.pollingEnabled) return [];
+    // The id is the login's key among its provider's rings.
+    const logins = data.logins.map((login) => ({ ...login, accountRef: login.id, source: null }));
+    return quotaRings(logins, data.generatedAt, data.display ?? "used");
   };
   const ringFor = (key: string) => rings().find((ring) => ring.key === key);
   // Keyed by string so a refresh updates rings in place and keeps keyboard focus on a ring.
@@ -136,7 +140,6 @@ export function QuotaRings() {
 
   createEffect(() => {
     const saved = modelQuotaSavedSetting();
-    if (!permitted()) { setQuota(undefined); return; }
     // A just-saved "off" hides the rings now, without waiting for the refetch below.
     if (saved.pollingEnabled === false) setQuota((data) => (data ? { ...data, pollingEnabled: false } : data));
     // A just-saved used/left choice flips the rings now, too.
@@ -149,10 +152,10 @@ export function QuotaRings() {
       controller = request;
       const deadline = setTimeout(() => request.abort(), REQUEST_TIMEOUT_MS);
       try {
-        const next = await fetchModelQuota(request.signal);
+        const next = await fetchQuotaRings(request.signal);
         if (!disposed) setQuota(next);
       } catch (error) {
-        // Keep the last good reading on a transient failure; a 403 means permission is gone.
+        // Keep the last good reading on a transient failure; a 401 or 403 means access is gone.
         if (!disposed && error instanceof QuotaForbiddenError) setQuota(undefined);
       } finally {
         clearTimeout(deadline);
@@ -212,7 +215,7 @@ export function QuotaRings() {
   createEffect(() => { if (open() && !openRing()) close(); });
 
   return (
-    <Show when={permitted() && rings().length > 0}>
+    <Show when={rings().length > 0}>
       <div class="quota-rings" role="group" aria-label="Usage limits">
         <For each={keys()}>{(key) => (
           <RingButton ring={ringFor(key)!} pinned={open()?.key === key && open()!.pinned}
@@ -238,7 +241,7 @@ export function QuotaRings() {
         )}</For>
       </div>
       <Show when={openRing()}>{(ring) => (
-        <Card ring={ring()} pinned={open()!.pinned} top={top()}
+        <Card ring={ring()} pinned={open()!.pinned} quotaPage={quotaPage()} top={top()}
           onPointerEnter={() => clearTimeout(hoverTimer)}
           onPointerLeave={() => { clearTimeout(hoverTimer); if (!open()?.pinned) hoverTimer = setTimeout(close, LEAVE_GRACE_MS); }} ref={(el) => { card = el; }} linkRef={(el) => { link = el; }} />
       )}</Show>

@@ -2,19 +2,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { fireEvent, getByRole, queryByRole, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
-import type { ModelQuota, QuotaLogin } from "../api/model-quota";
+import type { QuotaRingLogin, QuotaRingReading } from "../api/model-quota";
 import { QuotaRings } from "./QuotaRings";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 
 const NOW = 1_800_000_000;
-const login = (over: Partial<QuotaLogin>): QuotaLogin => ({
-  provider: "anthropic", accountRef: "host", source: "headers", updatedAt: NOW - 120, stale: false, error: null,
+const login = (over: Partial<QuotaRingLogin>): QuotaRingLogin => ({
+  provider: "anthropic", id: "1", updatedAt: NOW - 120, stale: false, error: null,
   fiveHour: { usedPercent: 38, resetAt: NOW + 6480 }, monthly: null, weekly: { usedPercent: 46, resetAt: NOW + 3 * 86400 },
   weeklyPace: 0.9, fiveHourState: "ok", ...over,
 });
-const quota = (logins: QuotaLogin[]): ModelQuota => ({ generatedAt: NOW, pollingEnabled: true, logins });
+const quota = (logins: QuotaRingLogin[]): QuotaRingReading => ({ generatedAt: NOW, pollingEnabled: true, logins });
 const claude = login({});
-const chatgpt = login({ provider: "openai-codex", accountRef: "h", plan: "Plus", fiveHour: { usedPercent: 12, resetAt: NOW + 3600 } });
+const chatgpt = login({ provider: "openai-codex", id: "h", plan: "Plus", fiveHour: { usedPercent: 12, resetAt: NOW + 3600 } });
 
 let dispose: (() => void) | undefined;
 let fetchMock: MockInstance<typeof fetch>;
@@ -26,7 +26,7 @@ const respond = (...responses: (Response | Error)[]) => {
     return next.clone();
   });
 };
-const ok = (logins: QuotaLogin[]) => Response.json(quota(logins));
+const ok = (logins: QuotaRingLogin[]) => Response.json(quota(logins));
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 const mount = async () => {
   dispose = render(() => <QuotaRings />, document.body);
@@ -50,7 +50,7 @@ afterEach(() => {
 
 describe("QuotaRings", () => {
   it("shows the group name and the Antigravity mark for an Antigravity ring", async () => {
-    respond(ok([login({ provider: "antigravity", accountRef: "gemini", plan: "Gemini", source: "agy-usage" })]));
+    respond(ok([login({ provider: "antigravity", id: "gemini", plan: "Gemini" })]));
     await mount();
     const [ring] = rings();
     expect(ring!.getAttribute("aria-label")).toBe("Antigravity: Gemini 5-hour window 38% used, weekly 46% used");
@@ -61,8 +61,8 @@ describe("QuotaRings", () => {
   it("shows one Antigravity ring for both model groups, with a section per group in its card", async () => {
     vi.useFakeTimers();
     respond(ok([
-      login({ provider: "antigravity", accountRef: "gemini", plan: "Gemini", source: "agy-usage", fiveHour: { usedPercent: 10, resetAt: NOW + 3600 }, weekly: { usedPercent: 20, resetAt: NOW + 3 * 86400 } }),
-      login({ provider: "antigravity", accountRef: "claude-gpt", plan: "Claude/GPT", source: "agy-usage", fiveHour: { usedPercent: 0, resetAt: 0 }, weekly: { usedPercent: 0, resetAt: 0 } }),
+      login({ provider: "antigravity", id: "gemini", plan: "Gemini", fiveHour: { usedPercent: 10, resetAt: NOW + 3600 }, weekly: { usedPercent: 20, resetAt: NOW + 3 * 86400 } }),
+      login({ provider: "antigravity", id: "claude-gpt", plan: "Claude/GPT", fiveHour: { usedPercent: 0, resetAt: 0 }, weekly: { usedPercent: 0, resetAt: 0 } }),
       claude,
     ]));
     await mount();
@@ -84,9 +84,9 @@ describe("QuotaRings", () => {
 
   it("draws the provider mark for OpenCode Go and Grok, and the generic gauge for an unknown provider", async () => {
     respond(ok([
-      login({ provider: "opencode-go", accountRef: "k", source: "opencode-go-usage" }),
-      login({ provider: "grok", accountRef: "g", source: "grok-billing" }),
-      login({ provider: "someday", accountRef: "s" }),
+      login({ provider: "opencode-go", id: "k" }),
+      login({ provider: "grok", id: "g" }),
+      login({ provider: "someday", id: "s" }),
     ]));
     await mount();
     const marks = Object.fromEntries(rings().map((ring) => [ring.getAttribute("aria-label")!.split(":")[0], ring]));
@@ -156,19 +156,62 @@ describe("QuotaRings", () => {
     expect(arc?.namespaceURI).toBe("http://www.w3.org/2000/svg");
   });
 
-  it("renders nothing and sends no request for a non-superadmin in multi-user mode", async () => {
-    setCapabilitiesForTests({ multiUser: true, user: { id: "u", role: "user" } } as never);
-    respond(ok([claude]));
+  const signedIn = (role: string) => setCapabilitiesForTests({ multiUser: true, user: { id: "u", role } } as never);
+  const denied = () => Response.json({ error: "forbidden" }, { status: 403 });
+
+  it("shows a member rings when the server allows it, also when access starts later", async () => {
+    vi.useFakeTimers();
+    signedIn("user");
+    respond(denied(), ok([claude]));
     await mount();
     expect(rings()).toEqual([]);
-    expect(fetchMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(rings()).toHaveLength(1);
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(["/api/model-quota/rings", "/api/model-quota/rings"]);
   });
 
-  it("fetches for a multi-user superadmin", async () => {
-    setCapabilitiesForTests({ multiUser: true, user: { id: "u", role: "superadmin" } } as never);
+  it.each([401, 403])("removes the rings and an open card on a %s", async (status) => {
+    vi.useFakeTimers();
+    signedIn("user");
+    respond(ok([claude]), Response.json({}, { status }));
+    await mount();
+    fireEvent.click(rings()[0]!);
+    expect(queryByRole(document.body, "dialog")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(rings()).toEqual([]);
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+  });
+
+  it.each(["admin", "user"])("pins a card with no Quota page link for a multi-user %s, and closes it on Escape", async (role) => {
+    signedIn(role);
     respond(ok([claude]));
     await mount();
-    expect(rings()).toHaveLength(1);
+    const ring = rings()[0]!;
+    ring.focus();
+    fireEvent.click(ring);
+    await flush();
+    expect(within(getByRole(document.body, "dialog")).queryByRole("link")).toBeNull();
+    expect(document.activeElement).toBe(ring);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+    expect(document.activeElement).toBe(ring);
+  });
+
+  it("links a multi-user superadmin to the Quota page", async () => {
+    signedIn("superadmin");
+    respond(ok([claude]));
+    await mount();
+    fireEvent.click(rings()[0]!);
+    expect(within(getByRole(document.body, "dialog")).getByRole("link", { name: /Quota page/ })).toBeTruthy();
+  });
+
+  it("shows one ring for each login of one provider", async () => {
+    respond(ok([login({ id: "1" }), login({ id: "2", fiveHour: { usedPercent: 70, resetAt: NOW + 60 } })]));
+    await mount();
+    expect(rings().map((ring) => ring.getAttribute("aria-label"))).toEqual([
+      "Claude: 5-hour window 38% used, weekly 46% used",
+      "Claude: 5-hour window 70% used, weekly 46% used",
+    ]);
   });
 
   it("renders nothing without logins, after a single fetch", async () => {
@@ -192,7 +235,7 @@ describe("QuotaRings", () => {
   it("draws no fill for a passed reset on a fresh reading and for a login without windows", async () => {
     respond(ok([
       login({ fiveHourState: "unknown", fiveHour: { usedPercent: 50, resetAt: NOW - 10 } }),
-      login({ provider: "openai-codex", accountRef: "x", fiveHour: null, weekly: null, fiveHourState: "unknown" }),
+      login({ provider: "openai-codex", id: "x", fiveHour: null, weekly: null, fiveHourState: "unknown" }),
     ]));
     await mount();
     expect(document.querySelectorAll("circle.quota-ring-fill")).toHaveLength(0);

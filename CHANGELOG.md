@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Changed
+
+- **⚠ BREAKING** On a multi-user gateway, **Who can use the server's CLIs** now also sets who sees the usage rings and whether Mage reads the CLI logins for usage. With Superadmins, Admins or Anyone, those roles see the rings, and Claude Code, Codex, Grok, OpenCode Go and Antigravity CLI usage is read. With Off, which is the default, superadmins on a multi-user gateway no longer see rings, also not for Mage's own logins. The Quota page stays superadmin-only. A single-user gateway does not change.
+
 ### Added
 
 - The Agent Conversations page also lists conversations that started on a linked gateway, in one order by time. Each one opens with its request, place and summary, with **Stop conversation** and the approval card. The chat of a linked agent has **Open conversation** and **All of Pom's runs**. If a linked gateway does not answer, the page shows the rest and names that gateway. Both linked gateways need this version.

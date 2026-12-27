@@ -642,7 +642,7 @@ describe("API-key provider polling (OpenCode Go)", () => {
     const store = new QuotaStore({ now, isLoginActive: () => true });
     const fetcher = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(goUsage(30))));
     const log = vi.fn();
-    const listApiKeys = vi.fn(async () => keys);
+    const listApiKeys = vi.fn(async () => keys.map((key) => ({ key, cli: false })));
     const pollers = createQuotaPollers({
       store,
       readCredential: () => undefined,

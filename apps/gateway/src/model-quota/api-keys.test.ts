@@ -16,18 +16,18 @@ function setup(over: Partial<Parameters<typeof createApiKeyLister>[0]> = {}) {
 describe("OpenCode Go API-key sources", () => {
   it("lists saved and env keys and never reads the CLI login when either exists", async () => {
     const { list, readCli } = setup();
-    expect(await list("opencode-go")).toEqual(["sk-test-saved", "sk-test-env"]);
+    expect(await list("opencode-go")).toEqual([{ key: "sk-test-saved", cli: false }, { key: "sk-test-env", cli: false }]);
     expect(readCli).not.toHaveBeenCalled();
   });
 
   it("collapses the same key found in two sources to one", async () => {
     const { list } = setup({ readEnv: () => "sk-test-saved" });
-    expect(await list("opencode-go")).toEqual(["sk-test-saved"]);
+    expect(await list("opencode-go")).toEqual([{ key: "sk-test-saved", cli: false }]);
   });
 
   it("falls back to the CLI login when no other source gives a key", async () => {
     const { list, readCli } = setup({ readSaved: () => undefined, readEnv: () => undefined });
-    expect(await list("opencode-go")).toEqual(["sk-test-cli"]);
+    expect(await list("opencode-go")).toEqual([{ key: "sk-test-cli", cli: true }]);
     expect(readCli).toHaveBeenCalledTimes(1);
   });
 
@@ -43,7 +43,7 @@ describe("OpenCode Go API-key sources", () => {
       readEnv: () => "$SECRET",
       readCli: () => "sk-test-cli",
     });
-    expect(await list("opencode-go")).toEqual(["sk-test-cli"]);
+    expect(await list("opencode-go")).toEqual([{ key: "sk-test-cli", cli: true }]);
   });
 
   it("knows no keys for other providers", async () => {

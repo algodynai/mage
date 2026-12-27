@@ -7,10 +7,9 @@ import { createExtensionsView } from "./extensions-view";
 import type { Requester } from "../../lib/requester";
 
 /** The Extensions panel inside a real panel host, as the chat mounts it. */
-export function mountExtensionsPanel(root: HTMLElement, requester: Requester, agentId = "pif") {
+export function mountExtensionsPanel(root: HTMLElement, requester: Requester, agentId = "pif", view = createExtensionsView()) {
   return render(() => <MemoryRouter><Route path="/" component={() => {
     const state = createAgentExtensions(() => agentId, () => requester.gateway, () => requester);
-    const view = createExtensionsView();
     const panel: PanelDefinition = {
       id: "extensions", label: "Extensions", title: () => "Extensions", icon: () => null,
       dirty: view.dirty, back: view.back,

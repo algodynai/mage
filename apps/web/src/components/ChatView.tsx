@@ -2,7 +2,7 @@ import { createAgentJobs } from "./chat/agent-jobs";
 import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
 import { ExtensionsPanel } from "./chat/ExtensionsPanel";
-import { createExtensionsView, type ExtensionsTab } from "./chat/extensions-view";
+import { createExtensionsView, type ExtensionsTab, type SettingsKind } from "./chat/extensions-view";
 import { useRequester } from "../lib/requester";
 import { adminHref } from "../lib/settings-nav";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
@@ -617,7 +617,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   createEffect(() => {
     const panel = typeof searchParams.panel === "string" ? searchParams.panel : undefined;
     const tab = typeof searchParams.tab === "string" ? searchParams.tab : undefined;
-    const ext = panel === "extensions" && typeof searchParams.ext === "string" ? searchParams.ext || undefined : undefined;
+    const asked = (value: unknown) => panel === "extensions" && typeof value === "string" ? value || undefined : undefined;
+    // An address has `ext` or `mcp`. Both name open settings.
+    const ext = asked(searchParams.ext);
+    const mcp = ext ? undefined : asked(searchParams.mcp);
+    const item = ext ? { kind: "extension" as const, id: ext } : mcp ? { kind: "mcp" as const, id: mcp } : undefined;
     if (!panel && !tab) { panelQueryLink = undefined; return; }
     if (routing()) { panelQueryLink = undefined; return; }
     if (dashboardFromUrl()) {
@@ -634,18 +638,19 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
     // The address of the settings that are on screen: the panel wrote it.
     // A sign-in result is new, also for the settings that are open.
-    const signIn = ext && typeof searchParams.oauth === "string" ? searchParams.oauth : undefined;
-    if (ext && !signIn && untrack(() => panels.isOpen("extensions") && extensionsView.settings()?.id === ext)) {
+    const signIn = item && typeof searchParams.oauth === "string" ? searchParams.oauth : undefined;
+    const shown = () => extensionsView.settings()?.id === item?.id && extensionsView.settings()?.kind === item?.kind;
+    if (item && !signIn && untrack(() => panels.isOpen("extensions") && shown())) {
       panelQueryLink = undefined;
       return;
     }
-    const link = [agentId, panel ?? "", tab ?? "", ext ?? "", signIn ?? ""].join("\n");
+    const link = [agentId, panel ?? "", tab ?? "", ext ?? "", mcp ?? "", signIn ?? ""].join("\n");
     if (panelQueryLink === link) return;
     panelQueryLink = link;
     void getDurableMode().catch(() => ({ enabled: false })).then(() => {
       if (routing() || params.agentId !== agentId || panelQueryLink !== link) return;
-      if (ext && !(ext === "webhooks" && panels.panels().some((entry) => entry.id === "webhooks"))) {
-        openSettingsLink(ext);
+      if (item && !(ext === "webhooks" && panels.panels().some((entry) => entry.id === "webhooks"))) {
+        openSettingsLink(item);
         return;
       }
       if (ext) panels.open("webhooks");
@@ -657,12 +662,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         } else panels.open(panel);
       }
       if (params.agentId === agentId && panelQueryLink === link) {
-        setSearchParams({ panel: undefined, tab: undefined, ext: undefined }, { replace: true });
+        setSearchParams({ panel: undefined, tab: undefined, ext: undefined, mcp: undefined }, { replace: true });
       }
     });
   });
-  /** `?ext=` opens those settings. The address keeps it, so a reload shows the same. */
-  const openSettingsLink = (ext: string) => {
+  /** `?ext=` and `?mcp=` open those settings. The address keeps them, so a reload shows the same. */
+  const openSettingsLink = (item: { kind: SettingsKind; id: string }) => {
     const status = searchParams.oauth;
     const result = status === "connected" || status === "error" ? {
       status: status as "connected" | "error",
@@ -671,19 +676,21 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     } : undefined;
     // The router removes the result, or the next change of the query would bring it back.
     if (result) setSearchParams({ oauth: undefined, oauth_error: undefined, oauth_scope: undefined }, { replace: true });
-    const open = () => extensionsView.open(ext, { result });
+    if (item.kind === "extension" && searchParams.mcp !== undefined) setSearchParams({ mcp: undefined }, { replace: true });
+    const open = () => extensionsView.open(item.id, { kind: item.kind, result });
     if (panels.isOpen("extensions")) panels.confirm(open);
     else panels.open("extensions", undefined, open);
   };
   // While settings are open the address holds them. Every way out of them removes it.
   createEffect(() => {
-    const id = extensionsView.settings()?.id;
-    if (!id || routing() || !panels.isOpen("extensions")) return;
-    if (searchParams.ext === undefined) setSearchParams({ panel: "extensions", ext: id, tab: undefined }, { replace: true });
+    const open = extensionsView.settings();
+    if (!open || routing() || !panels.isOpen("extensions")) return;
+    if (searchParams.ext !== undefined || searchParams.mcp !== undefined) return;
+    setSearchParams({ panel: "extensions", [open.kind === "mcp" ? "mcp" : "ext"]: open.id, tab: undefined }, { replace: true });
   });
-  createEffect(on(() => extensionsView.settings()?.id, (id, previous) => {
-    if (id || !previous || routing() || untrack(() => searchParams.ext) === undefined) return;
-    setSearchParams({ panel: undefined, ext: undefined }, { replace: true });
+  createEffect(on(() => !!extensionsView.settings(), (open, was) => {
+    if (open || !was || routing() || untrack(() => searchParams.ext ?? searchParams.mcp) === undefined) return;
+    setSearchParams({ panel: undefined, ext: undefined, mcp: undefined }, { replace: true });
   }, { defer: true }));
   createEffect(on(() => panels.isOpen("extensions"), (open) => { if (!open) extensionsView.reset(); }, { defer: true }));
   useBeforeLeave((event) => {

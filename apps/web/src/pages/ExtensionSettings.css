@@ -136,3 +136,101 @@
 }
 
 .ext-settings .ui-segmented { align-self: flex-start; }
+
+/* MCP server settings. */
+.ext-settings-logo .edit-agent-ext-icon { display: contents; }
+.ext-settings-logo .edit-agent-ext-icon > :is(img, svg) { width: 22px; height: 22px; object-fit: contain; }
+.ext-settings-logo:has(img) .edit-agent-ext-icon > img { border-radius: 4px; }
+
+.ext-settings-more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.ext-settings-more:hover { background: var(--hover); color: var(--ink); }
+.ext-settings-more:focus-visible, .ext-disclosure-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ext-settings-more svg { width: 16px; height: 16px; }
+
+.extensions-panel .ext-settings-note { margin: 0 0 16px; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.ext-status-line { display: flex; align-items: center; gap: 6px; margin: 8px 0 16px; color: var(--warning); font: 400 13px/18px var(--font); }
+.ext-status-line svg { width: 14px; height: 14px; flex: none; }
+.ext-status-line .ui-button { margin-inline-start: auto; }
+
+.ext-settings .ext-config-form { display: flex; flex-direction: column; }
+.ext-settings .ext-config-form .ext-config-field { display: flex; flex-direction: column; min-width: 0; }
+.extensions-panel .ext-settings .ext-config-field p { margin: 0; }
+.ext-settings .ext-config-input[readonly] { color: var(--ink-muted); }
+.ext-settings textarea.ext-config-json {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 148px;
+  padding: 10px 12px;
+  font: 400 13px/20px var(--mono);
+  resize: vertical;
+}
+
+.ext-disclosure { border-top: 1px solid var(--line); }
+.ext-disclosure:last-child { border-bottom: 1px solid var(--line); }
+.ext-disclosure-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink);
+  font: 500 14px/20px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ext-disclosure-toggle svg { width: 16px; height: 16px; color: var(--ink-faint); transition: rotate .16s ease; }
+.ext-disclosure-toggle[aria-expanded="true"] svg { rotate: 90deg; }
+.ext-disclosure-body { display: flex; flex-direction: column; gap: 18px; padding: 4px 0 24px; }
+/* The design puts 28 px between the configuration and the rows. The form gap gives 16. */
+.ext-settings .ext-config-field + .ext-disclosures { margin-top: 12px; }
+.ext-disclosure-body[hidden] { display: none; }
+.extensions-panel .ext-disclosure-body .ext-settings-note { margin: 0; }
+
+.ext-copy-row { display: flex; gap: 8px; }
+.ext-settings .ext-copy-row .ext-config-input { flex: 1; min-width: 0; }
+.ext-copy-row .mcp-oauth-copy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink);
+  font: 500 13px/18px var(--font);
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .ext-settings-more { width: 44px; height: 44px; margin-top: 0; }
+  .ext-settings textarea.ext-config-json { height: auto; line-height: 22px; }
+  .ext-copy-row .mcp-oauth-copy { height: 44px; }
+  .ext-status-line .ui-button, .ext-account-actions .ui-button { height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) { .ext-disclosure-toggle svg { transition: none; } }
+
+/* The menu and the Copy button of the settings, as the design shows them. */
+.ext-settings-menu.action-menu--batch { min-width: 200px; }
+.ext-copy-row .mcp-oauth-copy svg { display: none; }

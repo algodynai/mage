@@ -105,3 +105,9 @@ export function useRequester(gateway: Accessor<GatewayName>, linkRevision: Acces
     };
   });
 }
+
+/** The photo of the signed-in user, for the person with this name. A single-user gateway has none. */
+export function useViewerImage() {
+  const viewer = useRequester(() => undefined);
+  return (name: string | undefined) => viewer().user?.name === name ? viewer().user?.image ?? undefined : undefined;
+}

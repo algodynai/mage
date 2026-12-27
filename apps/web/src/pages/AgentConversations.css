@@ -105,6 +105,7 @@ a.agent-conversations-page-row:hover, .agent-conversations-page-row.agent-conver
 .agent-conversations-page-clear { margin-top: 12px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--accent-ink); font: 500 13px/18px var(--font); cursor: pointer; }
 .agent-conversations-page-clear:hover { text-decoration: underline; text-underline-offset: 3px; }
 .agent-conversations-page-note { margin: 0; color: var(--ink-muted); font: 400 14px/20px var(--font); }
+.agent-conversations-page-note[role="alert"] { margin-bottom: 8px; }
 .agent-conversations-page-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
 .agent-conversations-page-more p { margin: 0; color: var(--danger); font: 400 13px/18px var(--font); }
 
@@ -114,7 +115,7 @@ a.agent-conversations-page-row:hover, .agent-conversations-page-row.agent-conver
 @container agent-conversations (max-width: 760px) {
   .agent-conversations-page-content { padding: 16px 16px 48px; }
   .agent-conversations-page .ui-page-header h1 { font-size: 22px; line-height: 28px; }
-  .agent-conversations-page-toolbar .ui-search-field { width: 100%; margin-left: 0; }
+  .agent-conversations-page-toolbar .ui-search-field { width: 142px; margin-left: 0; }
   .agent-conversations-page-top { grid-template-columns: 16px minmax(0, 1fr) auto; }
   .agent-conversations-page-stack { display: none; }
   .agent-conversations-page-time { grid-column: 3; }

@@ -208,11 +208,22 @@ In Natural conversations, the rail item **Agent Conversations** follows **Agents
 - The page updates live. **Load more** reads older history.
 - When the list is 760 px wide or less, it uses the phone layout.
 
-In the chat of a local agent, the Agent Conversations panel has a link to all runs of that agent, such as **All of Pom's runs**. The link opens the table. The chat of a linked agent has no link. The page does not list conversations that exist only on a linked gateway.
+The Agent Conversations panel has a link to all runs of the chat agent, such as **All of Pom's runs**. The link opens the table. The chat of a linked agent has this link too.
+
+##### Conversations of linked gateways
+
+The page also lists the conversations that started on linked gateways, in one order by time.
+
+- The local list shows at once. The entries of a linked gateway show when it answers.
+- Each conversation and each run shows once. The whole conversation of the home gateway replaces the local part.
+- Search, the agent filter and the numbers under the title cover all gateways. The agent menu shows `@<gateway>` after the name of a linked agent.
+- If a gateway does not answer, the page shows **Couldn’t load conversations from Mac-Studio.** with **Retry**. The loaded entries stay, and their live runs show as offline. The page tries again each 5 seconds while something is live, else each 30 seconds.
+- A gateway without this feature, or a removed link, has no entries and no error line.
+- An entry of a linked gateway opens `/agent-conversations/<id>?gateway=<name>`.
 
 A scheduled job or a webhook can start a conversation. Its entry and run detail show **Schedule** or **Webhook** in place of a person. The entry shows the schedule or the webhook name, and it links to the run page.
 
-The run page of that job or webhook shows **Open conversation** if the run asked at least one agent that you can see. The link opens the conversation page, and an "Asked" row opens that run there. A linked agent has no link.
+The run page of that job or webhook shows **Open conversation** if the run asked at least one agent that you can see. The link opens the conversation page, and an "Asked" row opens that run there. A run page of a job or webhook of a linked agent has no link.
 
 While a job runs, its run page has **Stop** in place of **Run now**. Stop ends the job run and all runs below it. The button is absent while the check script runs.
 
@@ -225,8 +236,14 @@ While a job runs, its run page has **Stop** in place of **Run now**. Stop ends t
 - The page updates while a run or the first agent is live. **Stop conversation** asks for confirmation, then stops all runs.
 - A request that needs your OK shows its card in the detail of the run that asks.
 - A conversation that a job or a webhook started names the schedule or webhook in place of a person, with a link to its run page. **Stop conversation** also ends that job or webhook run.
-- A conversation that started on a linked gateway has no **Stop conversation**.
-- A room conversation opens for each person who can open the room, and names the member and the room, for example "Thinh in # Launch review". Only that member and the room owner have **Stop conversation**.
+- A conversation that started on a linked gateway reads from that gateway, the home gateway. It shows the request, the place, the first agent and the summary. **Stop conversation** stops the runs on both gateways, and the approval card works there.
+- The run of an agent on this computer is read and stopped on this computer. Its path and hop line use the names of the header.
+- In a room of a linked gateway, the room host reads and stops all runs.
+- A run that the home gateway no longer shows is removed, with its steps.
+- If the home gateway does not answer, the page keeps what it loaded and shows **Couldn’t load this conversation from Mac-Studio.** The live runs of that gateway show as offline, also in the Timeline.
+- A local part of such a conversation has no **Stop conversation** until the home gateway answers.
+- The web page of the linked gateway does not read your computer. It keeps its own look for a conversation that you started here.
+- A room conversation opens for each person who can open the room, and names the member and the room, for example "Thinh in # Launch review". The room name links to the room. Only that member and the room owner have **Stop conversation**.
 
 ##### Timeline
 
@@ -241,7 +258,7 @@ The switch **Outline / Timeline** at the right end of the summary line changes t
 - While the conversation is live, the timeline grows each second on the clock of the gateway.
 - For a room conversation, the first lane shows the member who started it: **You**, or the first name. It has no last dot, because the answers are in the room.
 
-In the chat of a local agent, **Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel.
+**Open conversation** shows below the "Asked" rows of a reply and in the run detail of the panel. In the chat of a linked agent, the link names the gateway.
 
 #### Runs on a linked gateway
 

@@ -193,7 +193,9 @@ export class LinkedAskGate {
         asking: { id: addGatewaySuffix(start.callerId, link.name), name: start.callerName },
         asked: { id: start.agent, name: getAgent(start.agent)?.name ?? start.agent },
         message: start.message, ...(start.files?.length && { files: start.files.map(({ name, size }) => ({ name, size })) }),
-        runId: start.runId, ...(start.viaRunId && { viaRunId: start.viaRunId }), ...(parentRunId && { parentRunId }),
+        runId: start.runId, conversationId: start.conversationId, ...(start.viaRunId && { viaRunId: start.viaRunId }),
+        // A conversation of the linked gateway can ask from a run that this computer does not have.
+        ...((parentRunId ?? (chat.linked && start.parentRunId)) && { parentRunId: parentRunId ?? start.parentRunId }),
         requestedAt, endsAt: requestedAt + timeoutMs, connected: this.options.connected(peer.key),
       },
       page: undefined, signal: request.waiting.abort.signal, timeoutMs,

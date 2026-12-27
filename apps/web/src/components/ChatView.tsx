@@ -454,7 +454,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     onOpen: () => { conversations()?.show(); void conversations()?.refresh(); void conversations()?.readAskable(); },
     content: () => <Show when={conversations()} keyed>{(state) =>
       <AgentConversationsPanel state={state} agentName={agent()?.name ?? "the agent"} hopSettingsHref={hopSettingsHref()}
-        runsHref={agent.loading || chatGateway() ? undefined : `/agent-conversations?view=runs&agent=${encodeURIComponent(params.agentId)}`} />}</Show>,
+        runsHref={agent.loading ? undefined : `/agent-conversations?view=runs&agent=${encodeURIComponent(params.agentId)}`} />}</Show>,
   };
   const extensionsAgent = createMemo(() => {
     if (agent.state !== "ready" && agent.state !== "refreshing") return;
@@ -991,17 +991,17 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     return !!agent()?.gateway && session.deviceApprovals().some((item) =>
       item.request.ask?.asked.id === id && item.request.ask.message.trim() === message.trim() && item.state !== "timeout" && session.isDeviceApprovalShown(item));
   };
-  /** The lines below the "Asked" rows. This gateway does not hold the conversations of a linked agent. */
+  /** The lines below the "Asked" rows. `gateway` is the linked gateway of the chat agent. */
   const askedConversations = () => {
     const chat = feedChat();
-    if (!chat || agent.loading || chatGateway()) return [];
+    if (!chat || agent.loading) return [];
     return chat.agentRuns.conversations().map((conversation) => {
       const runs = chat.agentRuns.runs().filter((run) => run.conversationId === conversation.id);
       const ids = new Set(runs.map((run) => run.id));
       const ask = session.deviceApprovals().find((item) => item.state !== "timeout" && session.isDeviceApprovalShown(item)
         && ids.has(item.request.ask?.parentRunId ?? item.request.ask?.viaRunId ?? ""))?.request.ask;
       const waiting = runs.find((run) => run.needsOk && run.endedAt === undefined);
-      return { ...conversation, needsOk: ask ? `${ask.asking.name} needs your OK to ask ${ask.asked.name}`
+      return { ...conversation, gateway: chatGateway(), needsOk: ask ? `${ask.asking.name} needs your OK to ask ${ask.asked.name}`
         : waiting ? `${waiting.name} needs your OK` : undefined };
     });
   };
@@ -2241,7 +2241,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <Show when={log()} keyed fallback={<Show when={!homePanel()}>
             <Show when={conversations()?.top()} keyed fallback={<PanelSurface host={panels} phone={isPhone()} />}>
               {(entry) => <AgentConversationRun state={conversations()!} entry={entry} mode={viewMode()}
-                linkConversation={!agent.loading && !chatGateway()} linkedChat={!!chatGateway()}
+                linkConversation={!agent.loading} linkedChat={!!chatGateway()}
                 canStop={!impersonationStatus()?.active} onClose={panels.closeFromSurface} />}
             </Show>
           </Show>}>

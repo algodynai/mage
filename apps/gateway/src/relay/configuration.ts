@@ -5,6 +5,7 @@ import { decodeSkillId } from "@mage/shared/skill-id-wire";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { getAgent } from "../config/index.js";
 import { MAX_UPLOAD_SIZE_BYTES } from "../media/upload.js";
+import { conversationAgentFilter } from "./agent-conversations.js";
 import { allowedCorsOrigins } from "../server/origins.js";
 import { isLoopbackForwardedFor, isRelayEnabled, isTrustedRequest, resolveRemoteAgent } from "./state.js";
 import { fetchRemote, isSafeRemotePath, remoteHttpUrl } from "./remote.js";
@@ -13,9 +14,13 @@ import type { RemoteGateway } from "./store.js";
 /**
  * `multipart` bounds the whole envelope before parsing or forwarding, with the skills limit as the default.
  * `bodyless` marks a write that must carry no body.
+ * `prefixOnly` marks a route that stays local without the gateway prefix.
  * `json` marks a global write whose JSON body the relay reads within the 1 MiB bound before it forwards. */
-type Rule = { methods: string[]; path: RegExp; agent?: "path" | "query" | "body"; json?: true | "optional"; multipart?: true | number; bodyless?: boolean };
+type Rule = { methods: string[]; path: RegExp; agent?: "path" | "query" | "body"; json?: true | "optional"; multipart?: true | number; bodyless?: boolean; prefixOnly?: true };
 const rules: Rule[] = [
+  // Agent conversations: the two lists, one conversation, its first agent, one run, and the two stops.
+  { methods: ["GET"], path: /^\/api\/agent-conversations(?:\/[^/]+(?:\/first|\/runs\/[^/]+)?)?$/, prefixOnly: true },
+  { methods: ["POST"], path: /^\/api\/agent-conversations\/[^/]+(?:\/runs\/[^/]+)?\/stop$/, bodyless: true, prefixOnly: true },
   { methods: ["GET"], path: /^\/api\/agent-management\/(?:permissions|models)$/ },
   { methods: ["POST"], path: /^\/api\/agent-management\/agents$/, json: true, multipart: true },
   { methods: ["GET"], path: /^\/api\/agents\/[^/]+\/settings$/, agent: "path" },
@@ -421,7 +426,7 @@ export async function relayConfiguration(request: Request, gateways: RemoteGatew
   if (!prefix && request.method === "DELETE" && /^\/api\/agents\/[^/]+$/.test(path)) return null;
   const rule = rules.find((item) => item.path.test(path) && item.methods.includes(request.method)) ?? rules.find((item) => item.path.test(path));
   const authorize = /^\/api\/(?:oauth\/[^/]+|mcp\/oauth)\/authorize$/.test(path);
-  if (!prefix && !isStart && !rule && !authorize) return null;
+  if (!prefix && !isStart && (!rule || rule.prefixOnly) && !authorize) return null;
   // A request for the named gateway and the OAuth start need a safe path now. An unprefixed request stays local unless it
   // resolves to a remote agent below, and the same check then runs before any forward.
   const unsafePath = !isSafeRemotePath(url.pathname);
@@ -480,6 +485,11 @@ export async function relayConfiguration(request: Request, gateways: RemoteGatew
     remotePath = segments.join("/");
   }
   if (agentKind === "query") url.searchParams.set("agent", agent!);
+  // The lists need no `agent`, so this is not the `agent: "query"` rule.
+  if (rule?.prefixOnly) {
+    const filter = url.searchParams.get("agent");
+    if (filter) url.searchParams.set("agent", conversationAgentFilter(filter, gateway.name));
+  }
   if (agentKind === "body") request = withJson(request, { ...body, agentId: agent });
   const roomRoute = path === "/api/rooms" || path.startsWith("/api/rooms/");
   const gatewayName = gateway.name;
@@ -548,7 +558,7 @@ export async function relayConfiguration(request: Request, gateways: RemoteGatew
   }
   if (rule?.bodyless) {
     if (request.headers.has("transfer-encoding") || (request.headers.get("content-length") ?? "0") !== "0") return fail("body_not_allowed");
-    if ((ownsExtensionCatalogPath(path) || roomRoute) && request.body) {
+    if ((ownsExtensionCatalogPath(path) || roomRoute || rule.prefixOnly) && request.body) {
       // The Node adapter supplies a stream even for a write with no body.
       if (await hasBodyBytes(request)) return fail("body_not_allowed");
       request = new Request(request.url, { method: request.method, headers: request.headers, signal: request.signal });

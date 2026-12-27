@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentConversationDetail, AgentConversationsResponse, AgentRun, AgentRunDetail, ExtensionContext, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
+import type { AgentConversationDetail, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun, AgentRunDetail, ExtensionContext, FeedWindow, WsDeviceApprovalRequest } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { json, linkedGateways } from "../test-utils/linked-rooms.js";
 
@@ -680,4 +680,147 @@ it("ends the wait of a linked run for a refused request, without a lane for it",
   const bars = page_.timeline!.bars[page_.runs[0]!.id]!;
   expect(bars.every((bar) => bar.endedAt !== undefined && !bar.runs)).toBe(true);
   iris.close();
+}, 90_000);
+
+/** The routes of the other gateway, read on the laptop through the relay. */
+const relayed = ({ desktop }: Linked, path: string, init?: RequestInit) =>
+  desktop.request(`/api/relay/gateways/ridge/api/agent-conversations${path}`, init);
+const startedThere = async (gateways: Linked, query = "") =>
+  await (await relayed(gateways, `?started=here${query}`)).json() as AgentConversationsResponse;
+
+it("lists and opens a conversation of Pom through the relay, and names the conversation on each card", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const pom = await page(gateways, POM);
+  const events: { type: string }[] = [];
+  const listener = await desktop.socket();
+  listener.on("message", (raw) => events.push(JSON.parse(raw.toString()) as { type: string }));
+  listener.send(JSON.stringify({ type: "subscribeStatus" }));
+  hub.script(askTool(LODE, "Count for Pom."), askTool("pilot", "Ask Lode for me."), askTool(LODE, "Count for Grug."),
+    "Grug got it.", "Both counted.");
+  await desktop.script("Nine.", "Ten.");
+  pom.send("Ask Lode, then Grug.");
+
+  const own = await pom.card("Count for Pom.");
+  pom.answer(own, true);
+  const nested = await pom.card("Count for Grug.");
+  const grugRun = (await hubRuns(gateways, "pilot"))[0]!;
+  expect(nested.ask).toMatchObject({ conversationId: own.ask.conversationId, parentRunId: grugRun.id });
+  const id = own.ask.conversationId!;
+
+  const list = await startedThere(gateways);
+  expect(list.live).toEqual([id]);
+  expect(list.counts.conversations).toBe(1);
+  expect(list.running[0]).toMatchObject({ id, origin: { agentId: POM, name: "Iris" } });
+  expect(list.running[0]!.runs.map((run) => [run.agentId, run.gateway])).toEqual([["scout", undefined], ["pilot@ridge", "ridge"]]);
+  expect(list.agents.map((agent) => [agent.agentId, agent.gateway]).sort()).toEqual(
+    [[POM, "ridge"], ["pilot@ridge", "ridge"], ["scout", undefined]]);
+  expect(list.agents.find((agent) => agent.agentId === POM)).not.toHaveProperty("working");
+  // A linked, a local and a third agent, and the same query without the prefix.
+  expect((await startedThere(gateways, `&agent=${POM}`)).running).toHaveLength(1);
+  expect((await startedThere(gateways, "&agent=scout")).running).toHaveLength(1);
+  expect((await startedThere(gateways, "&agent=iris%40elsewhere")).running).toEqual([]);
+  const unprefixed = await desktop.request(`/api/agent-conversations?agent=${POM}`);
+  // The laptop has only its own part: the run of Lode, without the run of Grug.
+  const part = await unprefixed.json() as AgentConversationsResponse;
+  expect([...part.running, ...part.items][0]!.runs.map((run) => run.agentId)).toEqual(["scout"]);
+  const runList = await (await relayed(gateways, "/runs?started=here")).json() as AgentConversationRunsResponse;
+  expect(runList.items.map((run) => run.agentId).sort()).toEqual(["pilot@ridge", "scout"]);
+  expect(runList.live).toEqual([id]);
+
+  const detail = await (await relayed(gateways, `/${id}`)).json() as AgentConversationDetail;
+  expect(detail.first).toMatchObject({ agentId: POM, gateway: "ridge", callerAgentId: "user" });
+  expect(detail.origin).toMatchObject({ agentId: POM, place: "Main" });
+  expect(detail.origin).not.toHaveProperty("gateway");
+  const first = await (await relayed(gateways, `/${id}/first`)).json() as AgentRunDetail;
+  expect(first).toMatchObject({ agentId: POM, path: [{ agentId: POM }] });
+  const grug = await (await relayed(gateways, `/${id}/runs/${grugRun.id}`)).json() as AgentRunDetail;
+  expect(grug).toMatchObject({ agentId: "pilot@ridge", callerAgentId: POM });
+  expect((await relayed(gateways, `/${id}`, { method: "DELETE" })).status).toBe(405);
+  expect((await relayed(gateways, `/${id}/timeline`)).status).toBe(405);
+
+  pom.answer(nested, true);
+  await until(async () => expect(await hubFeed(gateways)).toContain("Both counted."));
+  // The event of the run of Grug reaches the laptop with the names of the linked gateway.
+  await until(() => expect(events).toContainEqual(expect.objectContaining(
+    { type: "agent_run_changed", runId: grugRun.id, agentId: "pilot@ridge" })));
+  listener.terminate();
+  pom.close();
+}, 90_000);
+
+it("marks the first row while a request of Pom waits for the OK, and stops that conversation from the laptop", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  const pom = await page(gateways, POM);
+  hub.script(askTool(LODE, "Count the crates."), askTool(LODE, "Count the loaves."), "Must not be written.");
+  await desktop.script("Nine.");
+  pom.send("Ask Lode.");
+  pom.answer(await pom.card("Count the crates."), true);
+  const card = await pom.card("Count the loaves.");
+  const id = card.ask.conversationId!;
+  await until(async () => expect((await (await relayed(gateways, `/${id}`)).json() as AgentConversationDetail).first)
+    .toMatchObject({ needsOk: true }));
+
+  const release = await desktop.hold("Too late.");
+  pom.answer(card, true);
+  await until(async () => expect((await localRuns(gateways, "scout")).map((run) => run.status)).toContain("working"));
+  const hubRequests = hub.requests.length;
+
+  expect(await (await relayed(gateways, `/${id}/stop`, { method: "POST" })).json()).toEqual({ status: "stopped" });
+  const ended = async (runs: Promise<AgentRun[]>) => (await runs).map((run) => run.status).sort();
+  await until(async () => expect(await ended(localRuns(gateways, "scout"))).toEqual(["done", "stopped"]));
+  await until(async () => expect(await ended(hubRuns(gateways))).toEqual(["done", "stopped"]));
+  await release();
+  // No report wakes Pom.
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  expect(hub.requests).toHaveLength(hubRequests);
+  expect(await hubFeed(gateways)).not.toContain("Must not be written.");
+  pom.close();
+}, 90_000);
+
+it("leaves a conversation of the laptop out of `started=here`, and hides what the account cannot see", async () => {
+  const gateways = await start();
+  const { hub, desktop } = gateways;
+  hub.script("Twelve.");
+  await desktop.script(askTool(POM, "Count the figs."), "Iris heard twelve.");
+  await say(gateways, "Ask Pom.");
+  await until(async () => expect(await localFeed(gateways)).toContain("Iris heard twelve."));
+  const read = async (path: string) => await (await hub.request("alice", `/api/agent-conversations${path}`)).json();
+
+  const all = await read("") as AgentConversationsResponse;
+  expect(all.items).toHaveLength(1);
+  expect(all.agents.map((agent) => agent.agentId).sort()).toEqual(["iris", "pilot@orchard-desktop"]);
+  for (const query of ["?started=here", "?started=here&before=9999999999999_a"]) {
+    expect(await read(query)).toMatchObject({ running: [], items: [], agents: [], live: [], counts: { conversations: 0, agents: 0 } });
+    expect(await read(`/runs${query}`)).toMatchObject({ items: [], agents: [], live: [] });
+  }
+  const id = all.items[0]!.id;
+  expect((await relayed(gateways, `/${id}`)).status).toBe(200);
+  expect((await hub.request("bob", `/api/agent-conversations/${id}`)).status).toBe(404);
+  expect(await (await hub.request("bob", "/api/agent-conversations")).json()).toMatchObject({ running: [], items: [] });
+  expect((await relayed(gateways, `/${randomUUID()}`)).status).toBe(404);
+}, 90_000);
+
+it("hides Grug from an account that lost access to him", async () => {
+  linked = await linkedGateways({ user: "bob", lends: false });
+  const { hub, desktop } = linked;
+  expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
+  await until(async () => expect(JSON.stringify(await (await desktop.request("/api/agents/pilot/askable-agents")).json())).toContain(POM));
+  const pom = await page(linked, POM);
+  hub.script(askTool("pilot", "Count the figs."), "Eight.", "Grug said eight.");
+  pom.send("Ask Grug.");
+  let id = "";
+  await until(async () => {
+    const [conversation] = (await startedThere(linked!)).items;
+    expect(conversation?.runs.map((run) => run.agentId)).toEqual(["pilot@ridge"]);
+    id = conversation!.id;
+  });
+  const runId = (await startedThere(linked)).items[0]!.runs[0]!.id;
+  expect((await relayed(linked, `/${id}/runs/${runId}`)).status).toBe(200);
+
+  expect((await hub.request("alice", "/api/admin/forks/pilot/visibility", json("PATCH", { public: false }))).status).toBe(200);
+  expect(await startedThere(linked)).toMatchObject({ running: [], items: [], agents: [] });
+  expect((await relayed(linked, `/${id}`)).status).toBe(404);
+  expect((await relayed(linked, `/${id}/runs/${runId}`)).status).toBe(404);
+  pom.close();
 }, 90_000);

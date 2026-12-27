@@ -162,6 +162,8 @@ export type ConversationPageQuery = {
   before?: PagePosition;
   /** The rooms that the viewer can open. */
   rooms?: string[];
+  /** Only conversations that started on this gateway. */
+  here?: boolean;
 };
 
 export type PagePosition = { time: number; id: string };
@@ -180,11 +182,12 @@ export type ConversationEntry = {
   endedAt?: number;
 };
 
-export type AgentRef = { agentId: string; name: string; localId?: string; avatar?: string };
+export type AgentRef = { agentId: string; name: string; localId?: string; avatar?: string; gateway?: string; working?: true };
 
 export type AgentRunOverview = {
   counts: { conversations: number; agents: number };
   agents: AgentRef[];
+  live: string[];
   /** The local agents that the viewer can use. It changes when the visible runs can change for that reason. */
   access: string;
   next?: string;
@@ -390,7 +393,7 @@ const OWNED = "CASE WHEN conversations.room_id IS NULL THEN conversations.acting
 const SHOWN_TITLE = `COALESCE(NULLIF(conversations.title, ''), title_of((SELECT runs.task FROM runs
   WHERE runs.conversation_id = conversations.id AND ${VISIBLE} ORDER BY runs.started_at, runs.rowid LIMIT 1)))`;
 const VISIBLE_RUNS = `FROM runs JOIN conversations ON conversations.id = runs.conversation_id
-  WHERE ${OWNED} AND ${VISIBLE}`;
+  WHERE ${OWNED} AND ${VISIBLE} AND (@here = 0 OR conversations.origin_gateway IS NULL)`;
 const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = @agent) AND (@q IS NULL
   OR instr(fold(runs.task), @q) OR instr(fold(${SHOWN_TITLE}), @q)
   OR (runs.asked_peer IS NULL AND runs.asked_agent IN (SELECT value FROM json_each(@named)))
@@ -398,7 +401,7 @@ const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = 
   OR instr(fold(runs.asked_name), @q) OR instr(fold(runs.caller_name), @q)))`;
 
 /** `named` are the local agents whose name contains `q`. Their names are in the config, not here. */
-type PageFilter = { users: string; visible: string; rooms: string; agent: string | null; q: string | null; named: string };
+type PageFilter = { users: string; visible: string; rooms: string; agent: string | null; q: string | null; named: string; here: number };
 
 const fold = (text: string) => text.toLocaleLowerCase();
 
@@ -576,10 +579,11 @@ export class AgentRunStore {
       .all(title, title, actingUser, agentId, conversation) as { id: string }[]).map((row) => row.id);
   }
 
-  pageCounts(filter: PageFilter): { conversations: number; agents: number } {
-    return this.db.prepare(`SELECT COUNT(DISTINCT CASE WHEN ${LIVE} THEN runs.conversation_id END) AS conversations,
-      COUNT(DISTINCT CASE WHEN status = 'working' THEN ${ASKED_WIRE} END) AS agents ${VISIBLE_RUNS}`)
-      .get(filter) as { conversations: number; agents: number };
+  /** The running conversations, and the agents with a `working` run, by ID. */
+  pageLive(filter: PageFilter): { conversations: string[]; agents: string[] } {
+    const ids = (column: string, where: string) =>
+      (this.db.prepare(`SELECT DISTINCT ${column} AS id ${VISIBLE_RUNS} AND ${where}`).all(filter) as { id: string }[]).map(({ id }) => id);
+    return { conversations: ids("runs.conversation_id", LIVE), agents: ids(ASKED_WIRE, "status = 'working'") };
   }
 
   /** One run of each agent that asks or is asked in a visible run: the latest one. */
@@ -1775,6 +1779,12 @@ export class AgentRunsService {
   }
 
   /** True when the agent asked for a run, so it can still read and stop it. */
+  /** True while a request that the first agent itself made waits for the OK of the user. */
+  firstNeedsOk(conversationId: string): boolean {
+    return this.store.runsInConversation(conversationId)
+      .some((run) => run.parentRunId === null && run.asking && !run.copying && isLive(run));
+  }
+
   hasRuns(input: Pick<AskToolInput, "caller" | "callerAgentId" | "owner">): boolean {
     return this.store.listForCaller(input.callerAgentId, input.owner, 1, this.teamConversationId(input)).length > 0;
   }
@@ -2570,11 +2580,11 @@ export class AgentRunsService {
     }
   }
 
-  private async pageFilter(owner: string, { agent, q, rooms = [] }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
+  private async pageFilter(owner: string, { agent, q, rooms = [], here }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
     const visible = new Set((await this.askable(owner, "__none__")).map((entry) => entry.id));
     const needle = q ? fold(q) : null;
     const named = needle === null ? [] : loadConfig().agents.filter((entry) => fold(entry.name).includes(needle)).map((entry) => entry.id);
-    return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), rooms: JSON.stringify(rooms), agent: agent ?? null, q: needle, named: JSON.stringify(named) } };
+    return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), rooms: JSON.stringify(rooms), agent: agent ?? null, q: needle, named: JSON.stringify(named), here: Number(!!here) } };
   }
 
   /** The counts and the agent filter of the pages. Both ignore the filter and the search. */
@@ -2584,14 +2594,16 @@ export class AgentRunsService {
     const agents = new Map<string, AgentRef>();
     for (const run of caller) {
       agents.set(callerAgentWireId(run), { agentId: callerAgentWireId(run), name: callerAgentName(run),
-        ...(!run.callerPeer && { localId: run.callerAgentId }) });
+        ...(run.callerPeer ? { gateway: run.callerGateway } : { localId: run.callerAgentId }) });
     }
     // A run that asks an agent also has its avatar.
     for (const run of asked) {
       agents.set(askedAgentWireId(run), { agentId: askedAgentWireId(run), name: askedAgentName(run),
-        ...(run.askedPeer ? { avatar: run.askedAvatar } : { localId: run.askedAgentId }) });
+        ...(run.askedPeer ? { avatar: run.askedAvatar, gateway: run.askedGateway } : { localId: run.askedAgentId }) });
     }
-    return { counts: this.store.pageCounts(all), agents: [...agents.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    const live = this.store.pageLive(all);
+    for (const id of live.agents) agents.set(id, { ...agents.get(id)!, working: true });
+    return { counts: { conversations: live.conversations.length, agents: live.agents.length }, live: live.conversations, agents: [...agents.values()].sort((a, b) => a.name.localeCompare(b.name)),
       access: [...JSON.parse(filter.visible) as string[], ...(JSON.parse(filter.users) as string[]).slice(1), ...JSON.parse(filter.rooms) as string[]].sort().join() };
   }
 

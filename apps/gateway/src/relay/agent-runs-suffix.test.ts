@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { conversationAgentFilter, suffixAgentConversations } from "./agent-conversations.js";
 import { suffixAgentIds } from "./remote.js";
 
 vi.mock("node:os", async (original) => {
@@ -7,7 +8,7 @@ vi.mock("node:os", async (original) => {
 });
 vi.mock("../config/index.js", async (original) => ({
   ...await original<typeof import("../config/index.js")>(),
-  getAgent: (id: string) => id === "scout" ? { id, avatar: "🦉" } : id === "iris" ? { id } : undefined,
+  getAgent: (id: string) => id === "scout" ? { id, avatar: "🦉" } : id === "iris" || id === "lode@home" ? { id } : undefined,
 }));
 
 it("suffixes every agent ID of a remote agent run detail", () => {
@@ -87,4 +88,48 @@ it("keeps the local avatar of a caller that is an agent of this computer", () =>
   const body = { agentId: "pom", callerAgentId: "scout@orchard-desktop", callerAvatar: "/api/agents/scout%40orchard-desktop/avatar" };
 
   expect(suffixAgentIds(body, "Mac-Studio")).toEqual({ agentId: "pom@Mac-Studio", callerAgentId: "scout", callerAvatar: "🦉" });
+});
+
+it("names the agents, the room and the room avatars of a relayed conversation list, and keeps the user", () => {
+  const roomAvatar = "/api/rooms/launch/agent-avatar?agent=grug";
+  const body = {
+    running: [{
+      id: "c1", origin: { agentId: "pom", name: "Pom", avatar: roomAvatar, room: { id: "launch", name: "Launch review" } },
+      runs: [{ id: "r1", conversationId: "c1", agentId: "grug", callerAgentId: "pom", avatar: roomAvatar, origin: { kind: "room", agentId: "pom", roomId: "launch" } }],
+    }],
+    items: [],
+    agents: [{ agentId: "pom", name: "Pom", working: true }, { agentId: "scout@orchard-desktop", name: "Lode" }],
+    live: ["c1"],
+    first: { id: "first", conversationId: "c1", agentId: "pom", callerAgentId: "user" },
+    children: [{ id: "r2", conversationId: "c1", agentId: "grug", origin: { kind: "room", agentId: "pom", room: "Launch review" } }],
+  };
+  const relayed = `/api/relay/gateways/Mac-Studio${roomAvatar}`;
+
+  expect(suffixAgentConversations(body, "Mac-Studio")).toEqual({
+    running: [{
+      id: "c1",
+      origin: { agentId: "pom@Mac-Studio", name: "Pom", avatar: relayed, room: { id: "launch@Mac-Studio", name: "Launch review" } },
+      runs: [{
+        id: "r1", conversationId: "c1", agentId: "grug@Mac-Studio", gateway: "Mac-Studio", callerAgentId: "pom@Mac-Studio", avatar: relayed,
+        origin: { kind: "room", agentId: "pom@Mac-Studio", roomId: "launch@Mac-Studio" },
+      }],
+    }],
+    items: [],
+    agents: [{ agentId: "pom@Mac-Studio", name: "Pom", working: true, gateway: "Mac-Studio" }, { agentId: "scout", name: "Lode", avatar: "🦉" }],
+    live: ["c1"],
+    first: { id: "first", conversationId: "c1", agentId: "pom@Mac-Studio", gateway: "Mac-Studio", callerAgentId: "user" },
+    children: [{
+      id: "r2", conversationId: "c1", agentId: "grug@Mac-Studio", gateway: "Mac-Studio",
+      origin: { kind: "room", agentId: "pom@Mac-Studio", room: "Launch review" },
+    }],
+  });
+});
+
+it("gives the agent filter the name that the linked gateway knows", () => {
+  expect(["pom@Mac-Studio", "lode", "lode@Third"].map((agent) => conversationAgentFilter(agent, "Mac-Studio")))
+    .toEqual(["pom", "lode@orchard-desktop", "lode@Third"]);
+});
+
+it("names a local agent whose ID holds `@` as an agent of this computer", () => {
+  expect(conversationAgentFilter("lode@home", "Mac-Studio")).toBe("lode@home@orchard-desktop");
 });

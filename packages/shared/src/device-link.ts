@@ -110,6 +110,8 @@ export type DeviceAskDetails = {
   /** Files of the request. */
   files?: AskFile[];
   runId: string;
+  /** The conversation of the request. */
+  conversationId?: string;
   viaRunId?: string;
   /** The run that asks. */
   parentRunId?: string;

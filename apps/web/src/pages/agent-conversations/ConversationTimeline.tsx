@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { useViewerImage } from "../../lib/requester";
 import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import type { AgentConversationDetail, AgentConversationRow, AgentConversationTimelineBar } from "@mage/shared/types";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
@@ -110,6 +111,7 @@ function Lanes(props: Parameters<typeof ConversationTimeline>[0] & {
 }) {
   const data = () => props.conversation;
   const timeline = () => data().timeline!;
+  const viewerImage = useViewerImage();
   const live = () => data().endedAt === undefined;
   const end = () => props.scale.end;
   const reported = createMemo(() => conversationReported(data()));
@@ -239,7 +241,7 @@ function Lanes(props: Parameters<typeof ConversationTimeline>[0] & {
     </div>
     <div class="timeline-person" style={{ height: `${PERSON_LANE}px` }}>
       <span class="timeline-name" aria-hidden="true">
-        <Show when={source()} fallback={<RoomPersonAvatar name={data().user?.name ?? "You"} image={data().origin.user?.image} size={22} />}>
+        <Show when={source()} fallback={<RoomPersonAvatar name={data().user?.name ?? "You"} image={data().origin.user?.image ?? viewerImage(data().user?.name)} size={22} />}>
           {(value) => <SourceAvatar source={value()} />}
         </Show>
         <b>{personName()}</b>

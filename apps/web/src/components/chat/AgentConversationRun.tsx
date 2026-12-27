@@ -3,6 +3,7 @@ import type { AgentRunDetail as Detail } from "@mage/shared/types";
 import { rawAgentId } from "../../api/gateway";
 import { fetchAgentConversationRun, fetchAgentRun, stopAgentConversationRun, stopAgentRun } from "../../api/agent-runs";
 import { fetchRoomAgentRun, stopRoomAgentRun } from "../../api/rooms";
+import { conversationHref } from "../../pages/agent-conversations/conversation-facts";
 import { Icon } from "../ui/Icon";
 import type { AgentRunStack, OpenAgentRun } from "./agent-run-stack";
 import { agentRunIsLive } from "./agent-run-status";
@@ -22,6 +23,8 @@ export function AgentConversationRun(props: {
   read?: (signal: AbortSignal) => Promise<Detail | null>;
   /** Replaces the Stop of the run on its agent route. */
   stop?: () => Promise<void>;
+  /** The gateway of the run does not answer since then. The loaded detail shows as offline. */
+  offlineSince?: number;
   /** The page shows its own outline, so the detail has no Back button. */
   noBack?: boolean;
   takeFocus?: boolean;
@@ -37,7 +40,9 @@ export function AgentConversationRun(props: {
   const origin = entry.run.origin;
   // A room run is read through the room routes: access to the room decides, not access to the agent.
   // The room is on the gateway that listed the run. `run.gateway` names the computer of the asked agent.
-  const host = props.state.agentId?.split("@")[1];
+  // An agent ID can contain "@", so the gateway is the part after the last one.
+  const chatAgent = props.state.agentId;
+  const host = chatAgent?.includes("@") ? chatAgent.slice(chatAgent.lastIndexOf("@") + 1) : undefined;
   const room = entry.run.room ?? (origin?.kind === "room" ? { id: rawAgentId(origin.roomId, host), gateway: host } : undefined);
   const [detail, setDetail] = createSignal<Detail & { canStop?: boolean } | undefined>(entry.detail);
   const [problem, setProblem] = createSignal<"error" | "unavailable">();
@@ -92,11 +97,16 @@ export function AgentConversationRun(props: {
     const parent = props.state.parent();
     return parent ? `Back to ${parent.run.name}’s run` : "Back to Agent Conversations";
   };
-  return <AgentRunDetail run={entry.run} detail={detail()} problem={detail() && problem() === "error" ? undefined : problem()}
+  const shown = () => {
+    const value = detail();
+    return value && props.offlineSince !== undefined
+      ? { ...value, gateway: entry.run.gateway, offlineSince: props.offlineSince } : value;
+  };
+  return <AgentRunDetail run={entry.run} detail={shown()} problem={detail() && problem() === "error" ? undefined : problem()}
     disclosures={entry.disclosures} mode={props.mode} backLabel={props.noBack ? undefined : backLabel()} focusRunId={focusRunId}
     takeFocus={props.takeFocus} card={props.card}
     openHref={props.linkConversation && detail()?.conversationId
-      ? `/agent-conversations/${encodeURIComponent(detail()!.conversationId)}?run=${encodeURIComponent(entry.run.id)}` : undefined}
+      ? conversationHref(detail()!.conversationId, entry.run.id, host) : undefined}
     scrollTop={entry.scrollTop} onScroll={(top) => { entry.scrollTop = top; }}
     onBack={props.state.back} onClose={props.onClose} onRetry={() => { setProblem(undefined); void read(); }}
     onOpenRun={(run) => props.state.push({ ...run, room })}

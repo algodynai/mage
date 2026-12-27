@@ -6,7 +6,8 @@ import { render } from "solid-js/web";
 import type { AgentConversation, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun } from "@mage/shared/types";
 import { AgentConversations } from "./AgentConversations";
 
-vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+let signedIn: { name: string; image: string } | undefined;
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: signedIn ? { user: { id: "u1", ...signedIn } } : null }) }));
 
 const minute = 60_000;
 /** A fixed local noon, so that the day groups do not depend on the time of the test run. */
@@ -37,6 +38,9 @@ const brief = () => conversation({ id: "c3", title: "Morning brief", startedAt: 
 const agents = [{ agentId: "connie", name: "Connie" }, { agentId: "iris", name: "Iris" }, { agentId: "pom", name: "Pom" }];
 let listResponse: (query: URLSearchParams) => Partial<AgentConversationsResponse> | number;
 let runsResponse: (query: URLSearchParams) => Partial<AgentConversationRunsResponse> | number;
+let links: string[];
+/** The answer of Mac-Studio: a page, a status, or a promise that the test settles. */
+let remoteResponse: (query: URLSearchParams, path: string) => object | number | Promise<object | number>;
 let requests: string[];
 let stopped: string[];
 let sockets: FakeSocket[];
@@ -70,6 +74,9 @@ function mount(url = "/agent-conversations") {
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
   requests = [];
+  signedIn = undefined;
+  links = [];
+  remoteResponse = () => ({ running: [], items: [] });
   stopped = [];
   sockets = [];
   listResponse = () => ({ running: [rooms()], items: [review(), brief()] });
@@ -82,6 +89,13 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), location.origin);
     const path = decodeURIComponent(url.pathname);
+    if (path === "/api/relay/gateways") return Response.json({ gateways: links.map((name) => ({ name })) });
+    if (path.startsWith("/api/relay/gateways/Mac-Studio/api/agent-conversations")) {
+      requests.push(path + url.search);
+      const body = await remoteResponse(url.searchParams, path);
+      if (typeof body !== "number") return Response.json({ counts: { conversations: 0, agents: 0 }, agents: [], live: [], ...body });
+      return Response.json(body === 403 ? { error: "relay_unavailable" } : {}, { status: body });
+    }
     const list = path === "/api/agent-conversations" ? listResponse : path === "/api/agent-conversations/runs" ? runsResponse : undefined;
     if (list) {
       requests.push(path + url.search);
@@ -228,6 +242,12 @@ describe("URL and views", () => {
     expect(location.search).toBe("");
     expect(search().value).toBe("");
     expect(document.activeElement).toBe(search());
+  });
+
+  it("shows the photo of the signed-in user on their conversations", async () => {
+    signedIn = { name: "Thinh Dinh", image: "data:image/png;base64,dGQ=" };
+    mount();
+    await waitFor(() => expect(container.querySelector(`.agent-conversations-page-who img[src="${signedIn!.image}"]`)).toBeTruthy());
   });
 
   it("shows the avatar of the agent from a copied address in the agent button", async () => {
@@ -679,5 +699,143 @@ describe("Room conversations", () => {
     expect(title("Conversation c9").getAttribute("href")).toBe("/agent-conversations/c9");
     expect([...entry("Conversation c9").querySelectorAll("a")].map((link) => link.getAttribute("href")))
       .toContain("/agent-conversations/c9?run=jony1");
+  });
+});
+
+// ALG-1157: the approved seam is component tests on the rendered page with a mocked API (issue "Testing Decisions").
+describe("Conversations of linked gateways", () => {
+  const ago = (minutes: number) => NOW - minutes * minute;
+  const ended = (id: string, name: string, minutes: number, patch: Partial<AgentConversation> = {}) => conversation({
+    id, title: name, startedAt: ago(minutes + 5), endedAt: ago(minutes), runs: [], ...patch,
+  });
+  const pomAsked = (minutes = 30) => ended("m1", "Plan the offsite", minutes,
+    { origin: { agentId: "pom@Mac-Studio", name: "Pom", place: "Main" } });
+  const liveOnStudio = () => conversation({ id: "m2", title: "Sync the roadmap", origin: { agentId: "pom@Mac-Studio", name: "Pom", place: "Main" },
+    runs: [run({ id: "g1", conversationId: "m2", agentId: "grug@Mac-Studio", name: "Grug", gateway: "Mac-Studio" })] });
+  const titles = () => [...container.querySelectorAll("article h3")].map(text);
+  const note = () => queryByText(container, /Couldn’t load conversations from Mac-Studio\./);
+  beforeEach(() => { links = ["Mac-Studio"]; });
+
+  it("shows the local list at once, and adds the entries of a gateway that answers late in one order", async () => {
+    let answer!: (body: object) => void;
+    remoteResponse = () => new Promise((resolve) => { answer = resolve; });
+    mount();
+    await loaded();
+    expect(titles()).toEqual(["Get Rooms ready to launch", "Weekly portfolio review", "Morning brief"]);
+    await waitFor(() => expect(requests.some((path) => path.includes("Mac-Studio"))).toBe(true));
+    answer({ running: [], items: [pomAsked()] });
+    await waitFor(() => expect(titles()).toEqual(["Get Rooms ready to launch", "Plan the offsite", "Weekly portfolio review", "Morning brief"]));
+    expect(requests).toContain("/api/relay/gateways/Mac-Studio/api/agent-conversations?started=here");
+    expect(title("Plan the offsite").getAttribute("href")).toBe("/agent-conversations/m1?gateway=Mac-Studio");
+    expect(text(entry("Plan the offsite"))).toContain("Thinh in Pom · Main");
+  });
+
+  it("replaces the local part with the whole conversation", async () => {
+    remoteResponse = () => ({ running: [], items: [ended("c2", "Whole review", 92)] });
+    mount();
+    await loaded();
+    await waitFor(() => expect(titles()).toEqual(["Get Rooms ready to launch", "Whole review", "Morning brief"]));
+  });
+
+  it("counts each running conversation and agent once", async () => {
+    listResponse = () => ({ running: [rooms()], items: [], live: ["c1"],
+      agents: [{ agentId: "lode", name: "Lode", working: true }] });
+    remoteResponse = () => ({ running: [], items: [], live: ["c1", "m2"], agents: [
+      { agentId: "lode", name: "Lode", working: true }, { agentId: "lode@Mac-Studio", name: "Lode", gateway: "Mac-Studio", working: true },
+    ] });
+    mount();
+    await loaded();
+    await waitFor(() => getByText(container, "2 conversations running · 2 agents working"));
+    fireEvent.click(title("Agent: Any agent"));
+    expect(getAllByRole(container, "menuitemradio").map(text)).toEqual(["Any agent", "Lode", "Lode@Mac-Studio"]);
+  });
+
+  it("says which gateway did not answer, keeps what it loaded, and retries", async () => {
+    remoteResponse = () => ({ running: [liveOnStudio()], items: [] });
+    mount();
+    await loaded();
+    await waitFor(() => title("Sync the roadmap"));
+    remoteResponse = () => 502;
+    await vi.advanceTimersByTimeAsync(5000);
+    await waitFor(() => expect(note()).toBeTruthy());
+    expect(text(entry("Sync the roadmap"))).toContain("Mac-Studio is offline");
+    expect(text(entry("Get Rooms ready to launch"))).not.toContain("offline");
+    remoteResponse = () => ({ running: [liveOnStudio()], items: [] });
+    fireEvent.click(getByRole(note()!, "button", { name: "Retry" }));
+    await waitFor(() => expect(note()).toBeNull());
+    expect(text(entry("Sync the roadmap"))).not.toContain("offline");
+  });
+
+  it.each([404, 403])("drops the entries without a line when the gateway is not there (%i)", async (status) => {
+    remoteResponse = () => ({ running: [liveOnStudio()], items: [] });
+    mount();
+    await loaded();
+    await waitFor(() => title("Sync the roadmap"));
+    remoteResponse = () => status;
+    await vi.advanceTimersByTimeAsync(5000);
+    await waitFor(() => expect(titles()).not.toContain("Sync the roadmap"));
+    expect(note()).toBeNull();
+  });
+
+  it("shows no ended entry older than the last one of a reader with more pages, and loads that reader more", async () => {
+    remoteResponse = (query) => query.get("before") ? { running: [], items: [ended("m3", "Old notes", 3000)] }
+      : { running: [], items: [pomAsked()], next: "page2" };
+    mount();
+    await loaded();
+    await waitFor(() => title("Plan the offsite"));
+    expect(titles()).toEqual(["Get Rooms ready to launch", "Plan the offsite"]);
+    fireEvent.click(getByRole(container, "button", { name: "Load more" }));
+    await waitFor(() => expect(titles()).toEqual(
+      ["Get Rooms ready to launch", "Plan the offsite", "Weekly portfolio review", "Old notes", "Morning brief"]));
+    expect(requests).toContain("/api/relay/gateways/Mac-Studio/api/agent-conversations?before=page2&started=here");
+  });
+
+  it("holds the empty text until each gateway answered", async () => {
+    listResponse = () => ({ running: [], items: [] });
+    let answer!: (body: number) => void;
+    remoteResponse = () => new Promise((resolve) => { answer = resolve; });
+    runsResponse = () => ({ items: [] });
+    mount("/agent-conversations?view=runs");
+    await waitFor(() => expect(requests).toContain("/api/relay/gateways/Mac-Studio/api/agent-conversations/runs?started=here"));
+    expect(queryByText(container, "No runs yet.")).toBeNull();
+    answer(502);
+    await waitFor(() => expect(note()).toBeTruthy());
+    await waitFor(() => getByText(container, "No runs yet."));
+  });
+
+  it("says which gateway did not answer a Load more, and shows the older local entries", async () => {
+    remoteResponse = (query) => query.get("before") ? 502 : { running: [], items: [pomAsked()], next: "page2" };
+    mount();
+    await loaded();
+    await waitFor(() => title("Plan the offsite"));
+    fireEvent.click(getByRole(container, "button", { name: "Load more" }));
+    await waitFor(() => expect(note()).toBeTruthy());
+    expect(titles()).toEqual(["Get Rooms ready to launch", "Plan the offsite", "Weekly portfolio review", "Morning brief"]);
+  });
+
+  it("does not bring the entries back when an older read ends after the gateway is gone", async () => {
+    const page = { running: [liveOnStudio()], items: [pomAsked()], next: "page2" };
+    remoteResponse = () => page;
+    mount();
+    await loaded();
+    await waitFor(() => title("Sync the roadmap"));
+    let late!: (body: object) => void;
+    remoteResponse = (query) => query.get("before") ? 404 : new Promise((resolve) => { late = resolve; });
+    await vi.advanceTimersByTimeAsync(5000);
+    fireEvent.click(getByRole(container, "button", { name: "Load more" }));
+    await waitFor(() => expect(titles()).not.toContain("Sync the roadmap"));
+    late(page);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(titles()).not.toContain("Sync the roadmap");
+  });
+
+  it("treats a gateway that sends no live field as not there", async () => {
+    remoteResponse = () => ({ live: undefined, running: [liveOnStudio()], items: [] });
+    mount("/agent-conversations?view=conversations");
+    await loaded();
+    await waitFor(() => expect(requests.some((path) => path.includes("Mac-Studio"))).toBe(true));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(titles()).not.toContain("Sync the roadmap");
+    expect(note()).toBeNull();
   });
 });

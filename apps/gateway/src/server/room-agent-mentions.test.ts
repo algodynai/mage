@@ -802,7 +802,9 @@ it("serves the page of a room conversation by room access, and lets only its sta
     const first = await get<AgentRunDetail>("carol", "/first");
     expect(first).toMatchObject({ agentId: "pom", children: [{ id: runId }] });
     expect(first.steps.items).toMatchObject([{ text: "@jony check the picker." }]);
-    expect(await get("carol", "/runs/" + runId)).toMatchObject({ id: runId, canStop: false });
+    // A member has no Full view, so the page shows the simple view.
+    expect(first).toMatchObject({ fullView: false });
+    expect(await get("carol", "/runs/" + runId)).toMatchObject({ id: runId, canStop: false, fullView: false });
     expect((await stop("carol")).status).toBe(403);
     expect((await stop("carol", "/runs/" + runId)).status).toBe(403);
 

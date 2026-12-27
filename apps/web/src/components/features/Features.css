@@ -29,8 +29,6 @@
 .features-dialog input[type="number"] { width: 96px; }
 .features-dialog .ui-field--access input.ui-field__input { height: 36px; }
 .features-dialog .ui-field:has(textarea) + .ui-field__help { margin-top: 11px; }
-/* A phone keeps the 16px text of the shared field, so that iOS does not zoom on focus. */
-@media (min-width: 761px) {
-  .features-dialog .ui-field--access .ui-field__input { font-size: 14px; }
-}
+/* 14px on a phone too: the viewport limit in index.html already stops the iOS zoom on focus. */
+.features-dialog .ui-field--access .ui-field__input { font-size: 14px; }
 .features-dialog .ui-modal__footer .ui-button[aria-disabled="true"] { opacity: 0.5; cursor: progress; }

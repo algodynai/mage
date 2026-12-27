@@ -60,6 +60,16 @@ Custom tables:
   transaction-backed migration converts legacy assignments into teams,
   memberships, and fork links; authorization no longer reads the allowlist.
 
+## Set up from Settings
+
+On a single-user gateway, open **Settings → Features** and use **Set up** under **Access**. Select the ways to sign in (email and password, Google, or both). The gateway saves the config, starts multi-user without a restart and opens the sign-in page. The first person to sign in becomes superadmin.
+
+- The gateway creates `MAGE_SESSION_SECRET` when it has no session secret. It keeps a saved secret that still works.
+- The Google client secret goes to `MAGE_GOOGLE_CLIENT_SECRET` in `$MAGE_HOME/.env`. `GOOGLE_CLIENT_SECRET` stays free for the Google connections of agents.
+- A gateway with old accounts keeps them. If an old account uses a sign-in way that you leave off, add that way in `mage.json` and restart the gateway.
+- In the Mac app, the dialog has email and password only.
+- There is no off switch in the app. To turn multi-user off, edit `mage.json`.
+
 ## Configuration
 
 ```jsonc

@@ -83,7 +83,7 @@ export {
   getUserSessionsPath,
 } from "./isolation.js";
 export type { ConnectPromptState, ConnectPromptStore } from "./connect-prompt.js";
-export { initializeMultiUserDatabase, getAuthDbPath } from "./db.js";
+export { initializeMultiUserDatabase, getAuthDbPath, hasSuperadmin } from "./db.js";
 export { createMultiUserAuth, getTrustedOrigins } from "./auth.js";
 export type { MultiUserAuth } from "./auth.js";
 export { rejectBetterAuthAdminRoute } from "./routes.js";

@@ -4,6 +4,9 @@
 .features .setting-row-control { gap: 12px; min-height: 32px; }
 .features .ui-switch[aria-busy="true"] { opacity: 0.5; cursor: progress; }
 .features-busy { color: var(--ink-muted); font: 400 13px/18px var(--font); white-space: nowrap; }
+.features .settings-section { margin: 40px 0 0; }
+.features .settings-section + .features-note { margin-top: 40px; }
+.features .setting-row-label code { font: 400 12px var(--mono); }
 .features-note { margin: 28px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
 
 @media (max-width: 768px) {
@@ -14,6 +17,8 @@
   .features .ui-switch::before { position: absolute; inset: -12px -8px; content: ""; }
   .features-edit.ui-button, .features-busy { grid-column: 1; grid-row: 2; justify-self: start; }
   .features-edit.ui-button { height: 44px; padding: 0 14px; }
+  .features .features-setup.ui-button { grid-column: 1; grid-row: 2; justify-self: start; height: 44px; margin-top: 6px; padding: 0 14px; }
+  .features .setting-row-control .ui-status-word { grid-column: 2; grid-row: 1; justify-self: end; margin-top: 6px; }
 }
 
 .features-dialog form > p { margin: 0; color: var(--ink-muted); font: 400 14px/21px var(--font); }
@@ -32,3 +37,37 @@
 /* 14px on a phone too: the viewport limit in index.html already stops the iOS zoom on focus. */
 .features-dialog .ui-field--access .ui-field__input { font-size: 14px; }
 .features-dialog .ui-modal__footer .ui-button[aria-disabled="true"] { opacity: 0.5; cursor: progress; }
+
+/* Set up multi-user: the mockup's wider panel, its sign-in ways and the list of what changes. */
+@media (min-width: 761px) {
+  .ui-modal.ui-modal--sheet.features-dialog--multi { width: min(500px, 100%); }
+}
+.features-label { display: block; margin-bottom: 6px; color: var(--ink); font: 500 13px/18px var(--font); }
+.features-optional { color: var(--ink-faint); font-weight: 400; }
+.features-ways { margin-top: 16px; }
+.features-way { display: flex; align-items: center; justify-content: space-between; min-height: 40px; font: 400 14px/20px var(--font); }
+.features-way + .features-way { box-shadow: 0 -1px 0 var(--line); }
+.features-way .ui-switch { position: relative; }
+.features-way .ui-switch::before { position: absolute; inset: -12px -8px; content: ""; }
+.features-dialog .features-google { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 4px; }
+.features-dialog .features-google > .ui-field { align-self: start; margin-top: 0; }
+.features-redirect { margin-top: 12px; }
+.features-url { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: var(--r-md); background: var(--field); }
+.features-dialog .features-url code { min-width: 0; color: var(--ink); font: 400 12px/18px var(--mono); font-variant-ligatures: none; overflow-wrap: anywhere; }
+.features-url .ui-button { flex: none; margin-left: auto; }
+.features-none { margin: 6px 0 0; color: var(--danger); font: 400 13px/18px var(--font); }
+.features-changes { display: flex; flex-direction: column; gap: 12px; margin: 16px 0 16px; padding: 0; list-style: none; }
+.features-changes li { display: flex; gap: 10px; font: 400 14px/20px var(--font); }
+.features-changes .lucide { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--warning); }
+.features-dialog .ui-modal__footer .ui-button:disabled { opacity: 0.5; }
+
+@media (max-width: 768px) {
+  .features-way { min-height: 44px; }
+  .features-dialog .features-google { grid-template-columns: minmax(0, 1fr); }
+  .features-url { flex-wrap: wrap; }
+  .features-url code { flex-basis: 100%; }
+  /* The mockup leaves a strip of the page above the sheet. */
+  .ui-modal.ui-modal--sheet.features-dialog--multi { max-height: calc(100dvh - 48px); }
+  /* The dialog is inside the page, so the page's place for a switch does not apply. */
+  .features .features-way .ui-switch { margin-top: 0; }
+}

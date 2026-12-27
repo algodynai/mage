@@ -29,6 +29,8 @@ afterEach(async () => {
   await stopGateway();
   for (const close of servers.splice(0)) await close();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -111,7 +113,8 @@ it("lists each feature with the enabled jobs and their agents", async () => {
   expect(await response.json()).toEqual({ scheduler: { state: "on", jobs: 3, agents: 2 }, subagents: { state: "on" },
     agentConversations: { state: "on" },
     orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } },
-    langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: { secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] } } });
+    langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: { secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] } },
+    multiUser: { state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false } });
 }, 30_000);
 
 it("saves each switch, applies it without a restart and keeps it after one", async () => {
@@ -143,7 +146,8 @@ it("saves each switch, applies it without a restart and keeps it after one", asy
   await stopGateway();
   await startGateway();
   expect(await get(features)).toEqual({ scheduler: { state: "off", jobs: 0, agents: 0 }, subagents: { state: "off" }, agentConversations: { state: "on" },
-    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } }, langfuse: expect.objectContaining({ state: "needs_setup" }) });
+    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } }, langfuse: expect.objectContaining({ state: "needs_setup" }),
+    multiUser: expect.objectContaining({ state: "off" }) });
   expect(await capabilities()).not.toContain("subagents");
 
   expect((await toggle("subagents", true)).status).toBe(200);
@@ -727,11 +731,17 @@ it("removes the new .env when mage.json cannot be written", async () => {
   expect(process.env.LANGFUSE_SECRET_KEY).toBeUndefined();
 }, 30_000);
 
-it("keeps the secret key out of the answers and the gateway log", async () => {
+/** The lines that the gateway logs from now. */
+function gatewayLog() {
   const logged: string[] = [];
   for (const level of ["log", "info", "warn", "error", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args) => { logged.push(args.map((arg) => String(arg instanceof Error ? arg.stack : JSON.stringify(arg))).join(" ")); });
   }
+  return logged;
+}
+
+it("keeps the secret key out of the answers and the gateway log", async () => {
+  const logged = gatewayLog();
   const server = await fakeLangfuse();
   await startWithLangfuse(server, { langfuse: { enabled: false, debug: true } });
   await tracedWith(server, "logged");
@@ -775,4 +785,297 @@ it("traces with the fallback variable when the key of mage.json is empty", async
   expect((await langfuse()).settings).toMatchObject({ publicKey: "pk-one", locked: ["publicKey"] });
   expect((await put({ enabled: true, settings: { secretKey: "sk-one-secret", baseUrl: server.url } })).status).toBe(200);
   expect(await tracedWith(server, "empty-key")).toEqual(traces("pk-one", "sk-one-secret"));
+}, 30_000);
+
+// ALG-1156: HTTP answers and files on disk, the seam of its Testing Decisions (approved by Pom on the issue).
+const setupPath = "/api/admin/multi-user/setup";
+const setUp = (body: unknown, headers: Record<string, string> = {}) => request("POST", setupPath, body, headers);
+const email = { emailAndPassword: true };
+const envValue = async (name: string) => new RegExp(`^${name}=(.*)$`, "m").exec(await fs.readFile(dotenv(), "utf8"))?.[1];
+const cookiesOf = (response: Response) => response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
+const password = "multi-user-fixture-password";
+async function account(mode: "sign-up" | "sign-in", name: string) {
+  const response = await request("POST", `/api/auth/${mode}/email`, { name, email: `${name}@example.test`, password });
+  expect(response.status).toBe(200);
+  const Cookie = cookiesOf(response);
+  const session = await (await request("GET", "/api/auth/get-session", undefined, { Cookie })).json() as { user: { role: string } };
+  return { Cookie, role: session.user.role };
+}
+const as = (who: { Cookie: string }, url: string) => request("GET", url, undefined, { Cookie: who.Cookie });
+const socketState = () => new Promise<string>((resolve) => {
+  const socket = new WebSocket(origin.replace("http", "ws") + "/ws");
+  socket.onopen = () => { socket.close(); resolve("open"); };
+  socket.onerror = socket.onclose = () => resolve("refused");
+});
+/** The variables that a setup sets in this process. A test must not see those of another. */
+function freshSecrets() {
+  vi.stubEnv("MAGE_SESSION_SECRET", undefined);
+  vi.stubEnv("MAGE_GOOGLE_CLIENT_SECRET", undefined);
+}
+
+it("sets up multi-user without a restart, keeps subagents and jobs on, and keeps the state after one", async () => {
+  freshSecrets();
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "agent-connections-secret");
+  await writeTestV3Config(home, { agents: [{ id: "a" }], extensions: { multiUser: { enabled: false, autoApprove: false } }, extraConfig: { unknownRoot: "stays" } });
+  const runs = await scriptJobs([{ id: "tick", schedule: everySecond }]);
+  const logged = gatewayLog();
+  await startGateway();
+  expect((await get(features)).multiUser).toEqual({ state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false });
+  expect(await socketState()).toBe("open");
+
+  const response = await setUp({ webAddress: "http://127.0.0.1:3000/mage/", ...email,
+    google: { clientId: "client-one", clientSecret: "google-fixture-secret" }, allowedDomains: ["example.test"] });
+  const answer = await response.text();
+  expect([response.status, answer]).toEqual([200, '{"ok":true}']);
+
+  const sessionSecret = (await envValue("MAGE_SESSION_SECRET"))!;
+  expect(sessionSecret.length).toBeGreaterThanOrEqual(32);
+  expect(await envValue("MAGE_GOOGLE_CLIENT_SECRET")).toBe("google-fixture-secret");
+  expect((await fs.stat(dotenv())).mode & 0o777).toBe(0o600);
+  expect(process.env.GOOGLE_CLIENT_SECRET).toBe("agent-connections-secret");
+  const saved = await readConfig();
+  expect(saved.unknownRoot).toBe("stays");
+  expect(saved.server).toEqual({ baseUrl: "http://127.0.0.1:3000/mage" });
+  expect(saved.extensions).toEqual({
+    multiUser: { autoApprove: false, enabled: true, emailAndPassword: { enabled: true }, allowedDomains: ["example.test"],
+      sessionSecret: "$env:MAGE_SESSION_SECRET", oauth: { google: { clientId: "client-one", clientSecret: "$env:MAGE_GOOGLE_CLIENT_SECRET" } } },
+    subagents: { enabled: true },
+  });
+
+  expect((await request("GET", features)).status).toBe(401);
+  expect((await setUp(email)).status).toBe(401);
+  expect(await socketState()).toBe("refused");
+  const owner = await account("sign-up", "iman");
+  const second = await account("sign-up", "mira");
+  expect([owner.role, second.role]).toEqual(["superadmin", "user"]);
+  expect((await (await as(owner, features)).json()).multiUser).toEqual({ state: "on" });
+  const again = await setUp(email, { Cookie: owner.Cookie });
+  expect([again.status, await again.json()]).toEqual([409, { error: "already_on" }]);
+  expect((await setUp(email, { Cookie: second.Cookie })).status).toBe(403);
+  const listed = async (who: { Cookie: string }) => Object.keys((await (await as(who, "/api/capabilities")).json()).extensions);
+  expect(await listed(owner)).toEqual(expect.arrayContaining(["multiUser", "scheduler", "subagents"]));
+
+  const { listSettingsChanges } = await import("../audit/store.js");
+  const audit = listSettingsChanges().entries.filter((entry) => entry.action === "multi_user.setup");
+  expect(audit).toHaveLength(1);
+  expect(audit[0]).toMatchObject({ actorUserId: "local" });
+  expect(audit[0]!.changes).toEqual([
+    { field: "webAddress", after: "http://127.0.0.1:3000/mage" }, { field: "emailAndPassword", after: true }, { field: "google", after: true },
+    { field: "googleClientId", after: "client-one" }, { field: "allowedDomains", after: ["example.test"] },
+    { field: "sessionSecret", secret: "set" }, { field: "googleClientSecret", secret: "set" },
+  ]);
+  expect(logged.length).toBeGreaterThan(0);
+  const shown = answer + JSON.stringify(audit) + logged.join("\n");
+  vi.restoreAllMocks();
+  console.log(`gateway log scan: ${logged.length} lines, session secret found: ${shown.includes(sessionSecret)}, Google secret found: ${shown.includes("google-fixture-secret")}`);
+  expect(shown).not.toContain(sessionSecret);
+  expect(shown).not.toContain("google-fixture-secret");
+
+  await stopGateway();
+  freshSecrets();
+  await startGateway();
+  const before = await runs("tick");
+  await vi.waitFor(async () => expect(await runs("tick")).toBeGreaterThan(before), { timeout: 6000 });
+  const returning = await account("sign-in", "iman");
+  expect(await listed(returning)).toEqual(expect.arrayContaining(["multiUser", "scheduler", "subagents"]));
+}, 60_000);
+
+it("signs in with Google after a setup with Google only", async () => {
+  freshSecrets();
+  await writeTestV3Config(home, { extensions: { subagents: { enabled: false } } });
+  await startGateway();
+  const web = "http://127.0.0.1:3000";
+  expect((await setUp({ webAddress: web, emailAndPassword: false, google: { clientId: "client-one", clientSecret: "google-fixture-secret" } })).status).toBe(200);
+  expect((await readConfig()).extensions.multiUser.emailAndPassword).toEqual({ enabled: false });
+  expect((await readConfig()).extensions.subagents).toEqual({ enabled: false });
+  expect((await request("POST", "/api/auth/sign-up/email", { name: "a", email: "a@example.test", password })).status).toBe(400);
+
+  const real = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) !== "https://oauth2.googleapis.com/token") return real(input, init);
+    const profile = Buffer.from(JSON.stringify({ sub: "google-1", name: "Iman", email: "iman@example.test", email_verified: true })).toString("base64url");
+    return Response.json({ access_token: "access", token_type: "Bearer", expires_in: 3600, id_token: `eyJhbGciOiJub25lIn0.${profile}.test` });
+  });
+  const start = await request("POST", "/api/auth/sign-in/social", { provider: "google", callbackURL: `${web}/` }, { Origin: web });
+  const url = new URL((await start.json() as { url: string }).url);
+  expect(url.searchParams.get("redirect_uri")).toBe(`${web}/api/auth/callback/google`);
+  const callback = await fetch(`${origin}/api/auth/callback/google?code=code&state=${url.searchParams.get("state")}`,
+    { headers: { cookie: cookiesOf(start), connection: "close" }, redirect: "manual" });
+  expect([callback.status, callback.headers.get("location")]).toEqual([302, `${web}/`]);
+  const session = await (await as({ Cookie: cookiesOf(callback) }, "/api/auth/get-session")).json() as { user: { role: string } };
+  expect(session.user.role).toBe("superadmin");
+  vi.unstubAllGlobals();
+}, 60_000);
+
+it("connects an agent to Google with GOOGLE_CLIENT_SECRET after a setup with Google sign-in", async () => {
+  freshSecrets();
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "agent-connections-secret");
+  await writeTestV3Config(home, { agents: [{ id: "a" }], extraConfig: { oauth: {
+    encryptionKey: "an-oauth-encryption-key-of-32-characters",
+    providers: { google: { clientId: "agents-client", clientSecret: "$env:GOOGLE_CLIENT_SECRET" } },
+  } } });
+  const sent: (string | null)[][] = [];
+  const real = globalThis.fetch;
+  // The OAuth service takes `fetch` at start, so the fake Google is here before it.
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "https://oauth2.googleapis.com/token") {
+      const form = new URLSearchParams(String(init?.body));
+      sent.push([form.get("client_id"), form.get("client_secret")]);
+      return Response.json({ access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 3600 });
+    }
+    return url.includes("googleapis.com") ? Response.json({ email: "iman@example.test" }) : real(input, init);
+  });
+  await startGateway();
+  // A Google extension registers this descriptor at its start.
+  const { registerOAuthProvider } = await import("@mage/shared");
+  const { googleProvider } = await import("../../../../packages/shared/src/oauth/__tests__/providers.fixture.js");
+  registerOAuthProvider(googleProvider);
+  expect((await setUp({ ...email, google: { clientId: "login-client", clientSecret: "google-fixture-secret" } })).status).toBe(200);
+  const owner = await account("sign-up", "iman");
+
+  const start = await fetch(`${origin}/api/oauth/google/authorize?agent=a&scope=team`,
+    { headers: { cookie: owner.Cookie, connection: "close" }, redirect: "manual" });
+  expect(start.status).toBe(302);
+  const state = new URL(start.headers.get("location")!).searchParams.get("state");
+  expect((await as(owner, `/api/oauth/google/callback?code=code&state=${state}`)).status).toBe(200);
+  expect(sent).toEqual([["agents-client", "agent-connections-secret"]]);
+  expect(await (await as(owner, "/api/oauth/google/status?agent=a&scope=team")).json()).toMatchObject({ connected: true });
+  vi.unstubAllGlobals();
+}, 60_000);
+
+it("accepts a page of this gateway at an unsaved address, and refuses other pages and the relay", async () => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await fs.writeFile(path.join(home, "remote-gateways.json"),
+    JSON.stringify([{ name: "studio", url: "https://studio.example.test", token: "linked-fixture-token" }]));
+  await startGateway();
+  expect((await get(features)).multiUser).toMatchObject({ linkedGateways: ["studio"] });
+  const before = await fs.readFile(file, "utf8");
+  const refused: Record<string, string>[] = [
+    { Origin: "https://evil.example" },
+    { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" },
+    // DNS rebinding: a host name over http, also when it is the host of the request.
+    { Origin: "http://rebound.example:3000", "X-Forwarded-Host": "rebound.example:3000" },
+    { Origin: "http://192.0.2.10:3000", "X-Forwarded-Host": "192.0.2.11:3000" },
+    { Origin: "http://192.0.2.10:3000" },
+    { Origin: "null" },
+  ];
+  for (const headers of refused) {
+    const response = await setUp(email, headers);
+    expect([headers, response.status, await response.json()]).toEqual([headers, 403, { error: "untrusted_origin" }]);
+  }
+  const relayed = await request("POST", "/api/relay/gateways/studio/api/admin/multi-user/setup", email);
+  expect([relayed.status, await relayed.json()]).toMatchObject([405, { error: "relay_route_not_allowed" }]);
+  // The check of the other routes does not change.
+  expect((await request("PUT", `${features}/scheduler`, { enabled: false },
+    { Origin: "http://192.0.2.10:3000", "X-Forwarded-Host": "192.0.2.10:3000" })).status).toBe(403);
+  expect(await fs.readFile(file, "utf8")).toBe(before);
+
+  const response = await setUp({ ...email, webAddress: "http://192.0.2.10:3000" },
+    { Origin: "http://192.0.2.10:3000", "X-Forwarded-Host": "192.0.2.10:3000" });
+  expect(response.status).toBe(200);
+}, 60_000);
+
+it.each<[string, Record<string, string>]>([
+  ["an https page that the browser calls same-origin", { Origin: "https://new.example.test", "Sec-Fetch-Site": "same-origin" }],
+  ["an IPv6 address that is the host", { Origin: "http://[2001:db8::1]:3000", "X-Forwarded-Host": "[2001:db8::1]:3000" }],
+])("sets up from %s", async (_name, headers) => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await startGateway();
+  expect((await setUp(email, headers)).status).toBe(200);
+}, 30_000);
+
+it("keeps the old accounts and the saved session secret on a second setup", async () => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await startGateway();
+  expect((await setUp(email)).status).toBe(200);
+  await account("sign-up", "iman");
+  await stopGateway();
+  const config = await readConfig();
+  config.extensions.multiUser = { ...config.extensions.multiUser, enabled: false, sessionSecret: "a-saved-session-secret-of-32-characters",
+    oauth: { google: { clientId: "old", clientSecret: "old" } }, allowedDomains: ["old.example"] };
+  await fs.writeFile(file, JSON.stringify(config));
+  freshSecrets();
+  await startGateway();
+  expect((await get(features)).multiUser).toMatchObject({ state: "off", hasSuperadmin: true });
+
+  expect((await setUp(email)).status).toBe(200);
+  expect((await readConfig()).extensions.multiUser).toEqual(
+    { enabled: true, emailAndPassword: { enabled: true }, sessionSecret: "a-saved-session-secret-of-32-characters" });
+  expect((await account("sign-in", "iman")).role).toBe("superadmin");
+}, 60_000);
+
+it.each<[string, string | null]>([
+  ["without .env", null],
+  ["with a filled .env", "OTHER=kept\nMAGE_GOOGLE_CLIENT_SECRET=old-google-secret\n"],
+])("restores the files and stays single-user when the start fails, %s", async (_name, env) => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await fs.writeFile(path.join(home, "auth.db"), "not a database".repeat(100));
+  if (env) await fs.writeFile(dotenv(), env);
+  const logged = gatewayLog();
+  await startGateway();
+  expect((await get(features)).multiUser).toMatchObject({ hasSuperadmin: false });
+  const before = await files();
+  const secrets = () => [process.env.MAGE_SESSION_SECRET, process.env.MAGE_GOOGLE_CLIENT_SECRET];
+  const environment = secrets();
+
+  const response = await setUp({ ...email, google: { clientId: "client-one", clientSecret: "google-fixture-secret" } });
+  const body = await response.text();
+  expect([response.status, JSON.parse(body)]).toEqual([500, { error: "apply_failed", message: expect.stringContaining("database") }]);
+  expect([body, ...logged].join("\n")).not.toContain("google-fixture-secret");
+  expect(await files()).toEqual(before);
+  if (env === null) await expect(fs.access(dotenv())).rejects.toMatchObject({ code: "ENOENT" });
+  else expect(before[1]).toBe(env);
+  expect(secrets()).toEqual(environment);
+  expect((await get(features)).multiUser).toMatchObject({ state: "off" });
+  const { listSettingsChanges } = await import("../audit/store.js");
+  expect(listSettingsChanges().entries).toEqual([]);
+}, 30_000);
+
+it("refuses a wrong setup body and saves nothing", async () => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await startGateway();
+  const before = await fs.readFile(file, "utf8");
+  const google = { clientId: "client-one", clientSecret: "secret" };
+  for (const body of [undefined, {}, { emailAndPassword: false }, { ...email, other: 1 },
+    { ...email, google: { ...google, clientId: " " } }, { ...email, google: { ...google, clientSecret: "" } },
+    { ...email, google: { ...google, clientSecret: "$env:HOME" } }, { ...email, google: { ...google, clientId: "$secret:x" } },
+    { ...email, allowedDomains: ["not a domain"] }, { ...email, allowedDomains: ["user@example.com"] },
+    ...["mage.example.com", "https:mage.example", "https:/mage.example", "ftp://example.com", "http://user:pw@example.com", "http://example.com/?a=1", "http://example.com/#a", "$env:HOME"]
+      .map((webAddress) => ({ ...email, webAddress }))]) {
+    const response = await setUp(body);
+    expect([body, response.status, await response.json()]).toEqual([body, 400, { error: "invalid_body", message: expect.any(String) }]);
+  }
+  expect(await fs.readFile(file, "utf8")).toBe(before);
+  await expect(fs.access(dotenv())).rejects.toThrow();
+}, 30_000);
+
+it("gives 409 to a second setup at the same time", async () => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await startGateway();
+  const responses = await Promise.all([setUp(email), setUp(email)]);
+  expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+}, 30_000);
+
+it("says which web address is saved and that a CLI agent stops", async () => {
+  await writeTestV3Config(home, { agents: [{ id: "a", extraYaml: "sdk: cli-fake" }], extraConfig: { web: { baseUrl: "https://web.example.test" } } });
+  vi.resetModules();
+  const config = await import("../config/index.js");
+  config.setLoadedConfig(config.loadConfig());
+  const { getExtensionRuntime } = await import("../extensions/registry.js");
+  const { runtimeFixture } = await import("../test-utils/durable-runtime.js");
+  getExtensionRuntime().load([runtimeFixture(async () => ({ text: "" }), { id: "cli-fake", singleUserOnly: true })]);
+  const { startServer } = await import("./index.js");
+  const server = startServer(0, "127.0.0.1", getExtensionRuntime());
+  closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  if (!server.listening) await once(server, "listening");
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  expect((await get(features)).multiUser).toMatchObject({ webAddress: "https://web.example.test", cliAgents: true });
 }, 30_000);

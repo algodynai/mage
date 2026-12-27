@@ -19,7 +19,9 @@ type Profile = SubagentRuntimeProfile & Record<string, unknown>;
 type Settings = { enabled?: boolean; builtinModels?: boolean; profiles?: Profile[] };
 type RawConfig = {
   agentConversations?: { enabled?: boolean; hopLimit?: number };
+  server?: { baseUrl?: string };
   extensions?: {
+    multiUser?: Record<string, unknown>;
     subagents?: Settings;
     scheduler?: { enabled?: boolean };
     orchestrator?: { enabled?: boolean; projects?: string[]; concurrency?: { global?: number } };

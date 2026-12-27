@@ -29,6 +29,8 @@ afterEach(async () => {
   await stopGateway();
   for (const close of servers.splice(0)) await close();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -729,11 +731,17 @@ it("removes the new .env when mage.json cannot be written", async () => {
   expect(process.env.LANGFUSE_SECRET_KEY).toBeUndefined();
 }, 30_000);
 
-it("keeps the secret key out of the answers and the gateway log", async () => {
+/** The lines that the gateway logs from now. */
+function gatewayLog() {
   const logged: string[] = [];
   for (const level of ["log", "info", "warn", "error", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args) => { logged.push(args.map((arg) => String(arg instanceof Error ? arg.stack : JSON.stringify(arg))).join(" ")); });
   }
+  return logged;
+}
+
+it("keeps the secret key out of the answers and the gateway log", async () => {
+  const logged = gatewayLog();
   const server = await fakeLangfuse();
   await startWithLangfuse(server, { langfuse: { enabled: false, debug: true } });
   await tracedWith(server, "logged");
@@ -810,6 +818,7 @@ it("sets up multi-user without a restart, keeps subagents and jobs on, and keeps
   vi.stubEnv("GOOGLE_CLIENT_SECRET", "agent-connections-secret");
   await writeTestV3Config(home, { agents: [{ id: "a" }], extensions: { multiUser: { enabled: false, autoApprove: false } }, extraConfig: { unknownRoot: "stays" } });
   const runs = await scriptJobs([{ id: "tick", schedule: everySecond }]);
+  const logged = gatewayLog();
   await startGateway();
   expect((await get(features)).multiUser).toEqual({ state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false });
   expect(await socketState()).toBe("open");
@@ -855,7 +864,10 @@ it("sets up multi-user without a restart, keeps subagents and jobs on, and keeps
     { field: "googleClientId", after: "client-one" }, { field: "allowedDomains", after: ["example.test"] },
     { field: "sessionSecret", secret: "set" }, { field: "googleClientSecret", secret: "set" },
   ]);
-  const shown = answer + JSON.stringify(audit);
+  expect(logged.length).toBeGreaterThan(0);
+  const shown = answer + JSON.stringify(audit) + logged.join("\n");
+  vi.restoreAllMocks();
+  console.log(`gateway log scan: ${logged.length} lines, session secret found: ${shown.includes(sessionSecret)}, Google secret found: ${shown.includes("google-fixture-secret")}`);
   expect(shown).not.toContain(sessionSecret);
   expect(shown).not.toContain("google-fixture-secret");
 
@@ -892,6 +904,43 @@ it("signs in with Google after a setup with Google only", async () => {
   expect([callback.status, callback.headers.get("location")]).toEqual([302, `${web}/`]);
   const session = await (await as({ Cookie: cookiesOf(callback) }, "/api/auth/get-session")).json() as { user: { role: string } };
   expect(session.user.role).toBe("superadmin");
+  vi.unstubAllGlobals();
+}, 60_000);
+
+it("connects an agent to Google with GOOGLE_CLIENT_SECRET after a setup with Google sign-in", async () => {
+  freshSecrets();
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "agent-connections-secret");
+  await writeTestV3Config(home, { agents: [{ id: "a" }], extraConfig: { oauth: {
+    encryptionKey: "an-oauth-encryption-key-of-32-characters",
+    providers: { google: { clientId: "agents-client", clientSecret: "$env:GOOGLE_CLIENT_SECRET" } },
+  } } });
+  const sent: (string | null)[][] = [];
+  const real = globalThis.fetch;
+  // The OAuth service takes `fetch` at start, so the fake Google is here before it.
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "https://oauth2.googleapis.com/token") {
+      const form = new URLSearchParams(String(init?.body));
+      sent.push([form.get("client_id"), form.get("client_secret")]);
+      return Response.json({ access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 3600 });
+    }
+    return url.includes("googleapis.com") ? Response.json({ email: "iman@example.test" }) : real(input, init);
+  });
+  await startGateway();
+  // A Google extension registers this descriptor at its start.
+  const { registerOAuthProvider } = await import("@mage/shared");
+  const { googleProvider } = await import("../../../../packages/shared/src/oauth/__tests__/providers.fixture.js");
+  registerOAuthProvider(googleProvider);
+  expect((await setUp({ ...email, google: { clientId: "login-client", clientSecret: "google-fixture-secret" } })).status).toBe(200);
+  const owner = await account("sign-up", "iman");
+
+  const start = await fetch(`${origin}/api/oauth/google/authorize?agent=a&scope=team`,
+    { headers: { cookie: owner.Cookie, connection: "close" }, redirect: "manual" });
+  expect(start.status).toBe(302);
+  const state = new URL(start.headers.get("location")!).searchParams.get("state");
+  expect((await as(owner, `/api/oauth/google/callback?code=code&state=${state}`)).status).toBe(200);
+  expect(sent).toEqual([["agents-client", "agent-connections-secret"]]);
+  expect(await (await as(owner, "/api/oauth/google/status?agent=a&scope=team")).json()).toMatchObject({ connected: true });
   vi.unstubAllGlobals();
 }, 60_000);
 
@@ -959,21 +1008,29 @@ it("keeps the old accounts and the saved session secret on a second setup", asyn
   expect((await account("sign-in", "iman")).role).toBe("superadmin");
 }, 60_000);
 
-it("restores mage.json and .env and stays single-user when the start fails", async () => {
+it.each<[string, string | null]>([
+  ["without .env", null],
+  ["with a filled .env", "OTHER=kept\nMAGE_GOOGLE_CLIENT_SECRET=old-google-secret\n"],
+])("restores the files and stays single-user when the start fails, %s", async (_name, env) => {
   freshSecrets();
   await writeTestV3Config(home);
   await fs.writeFile(path.join(home, "auth.db"), "not a database".repeat(100));
+  if (env) await fs.writeFile(dotenv(), env);
+  const logged = gatewayLog();
   await startGateway();
   expect((await get(features)).multiUser).toMatchObject({ hasSuperadmin: false });
-  const before = await fs.readFile(file, "utf8");
+  const before = await files();
+  const secrets = () => [process.env.MAGE_SESSION_SECRET, process.env.MAGE_GOOGLE_CLIENT_SECRET];
+  const environment = secrets();
 
   const response = await setUp({ ...email, google: { clientId: "client-one", clientSecret: "google-fixture-secret" } });
   const body = await response.text();
   expect([response.status, JSON.parse(body)]).toEqual([500, { error: "apply_failed", message: expect.stringContaining("database") }]);
-  expect(body).not.toContain("google-fixture-secret");
-  expect(await fs.readFile(file, "utf8")).toBe(before);
-  await expect(fs.access(dotenv())).rejects.toThrow();
-  expect([process.env.MAGE_SESSION_SECRET, process.env.MAGE_GOOGLE_CLIENT_SECRET]).toEqual([undefined, undefined]);
+  expect([body, ...logged].join("\n")).not.toContain("google-fixture-secret");
+  expect(await files()).toEqual(before);
+  if (env === null) await expect(fs.access(dotenv())).rejects.toMatchObject({ code: "ENOENT" });
+  else expect(before[1]).toBe(env);
+  expect(secrets()).toEqual(environment);
   expect((await get(features)).multiUser).toMatchObject({ state: "off" });
   const { listSettingsChanges } = await import("../audit/store.js");
   expect(listSettingsChanges().entries).toEqual([]);

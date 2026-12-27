@@ -20,6 +20,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - An API turns scheduled jobs and subagents on or off without a restart: `GET /api/admin/features` and `PUT /api/admin/features/scheduler` or `subagents`. It saves the change in `mage.json` and also works through a linked gateway. When you turn scheduled jobs on again, Mage turns off one-time jobs whose time is in the past, also after a hand edit of `mage.json`.
+- The same API sets up and switches the orchestrator: `PUT /api/admin/features/orchestrator` sets the project folders and the number of agents. A new folder applies without a restart, and agents of the other folders continue. A removed folder stops its agents. Turning the orchestrator off and on again picks up interrupted issues.
 - Heartbeats now stop and start when you turn the scheduler off or on. Before, they did not come back if the scheduler was off at the gateway start.
 - The desktop app has a right-click menu: **Copy** on selected text, and **Cut**, **Copy**, **Paste** and **Select All** in a text field.
 - The desktop app writes page and window errors to `logs/renderer-errors.log` in its data folder, and keeps one older file at 1 MB. The log holds no messages, drafts, titles or tokens, and nothing leaves the computer.

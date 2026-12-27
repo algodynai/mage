@@ -5530,3 +5530,190 @@ Do {{issue.identifier}}
     store.close();
   });
 });
+
+/** A running daemon with one fake tracker issue per folder and a fake worker. */
+async function folderHarness() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "orch-folders-"));
+  const store = new StateStore(path.join(root, "state.db"));
+  store.bootstrap();
+  const claims = new ClaimsRegistry();
+  const worker = mockWorkerRunner();
+  worker.start.mockImplementation(async (input: any) => ({ id: input.issue.identifier, kind: "fake" }));
+  const settings: { projects: string[]; concurrency?: { global: number } } = { projects: [] };
+  const trackerWrites = vi.fn();
+  const create = () => new OrchestratorDaemon({
+    ctx: { getDataDir: () => root, getConfig: () => ({ extensions: { subagents: { profiles } } }), emit: vi.fn() } as any,
+    store,
+    claims,
+    getConfig: () => settings,
+    workerRunner: worker.runner,
+    createTrackerClient: ({ config }) => ({
+      pollIssues: async () => {
+        const slug = (config as LinearTrackerConfig).projectSlug;
+        return [{ id: `id-${slug}`, identifier: slug.toUpperCase(), title: "Ready", state: "Ready", labels: [], projectSlug: slug }];
+      },
+      createComment: trackerWrites,
+      setIssueState: trackerWrites,
+    }) as any,
+  });
+  return {
+    root,
+    claims,
+    worker,
+    settings,
+    trackerWrites,
+    create,
+    async folder(relative: string, slug = path.basename(relative), extra = "") {
+      const dir = path.join(root, relative);
+      await fs.mkdir(dir, { recursive: true });
+      await writeCustomWorkflow(dir, { projectSlug: slug, intervalMs: 1000 });
+      if (extra) {
+        const file = path.join(dir, "WORKFLOW.md");
+        await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace("workspace:\n", `${extra}workspace:\n`));
+      }
+      return dir;
+    },
+    started: () => worker.start.mock.calls.map(([input]: any) => input.issue.identifier),
+    aborted: () => (worker.abort.mock.calls as any[]).map(([handle]) => handle.id),
+    claimed: () => claims.list().map((claim) => claim.projectId).sort(),
+  };
+}
+
+describe("orchestrator folder changes", () => {
+  it("polls a new folder without a restart while a run continues", async () => {
+    const t = await folderHarness();
+    t.settings.projects = [await t.folder("alpha")];
+    const daemon = t.create();
+    await daemon.start();
+    await daemon.tick();
+    expect(t.started()).toEqual(["ALPHA"]);
+
+    t.settings.projects = [...t.settings.projects, await t.folder("beta")];
+    await daemon.reload();
+
+    await vi.waitFor(() => expect(t.started()).toEqual(["ALPHA", "BETA"]), { timeout: 4000 });
+    expect(t.aborted()).toEqual([]);
+    expect(t.claimed()).toEqual(["alpha", "beta"]);
+    await daemon.stop();
+  }, 15_000);
+
+  it("stops the agents of a removed folder, also when only its id changes", async () => {
+    const t = await folderHarness();
+    const alpha = await t.folder("alpha");
+    const beta = await t.folder("beta");
+    t.settings.projects = [alpha, beta];
+    const daemon = t.create();
+    await daemon.start();
+    await daemon.tick();
+
+    t.settings.projects = [alpha];
+    await daemon.reload();
+    expect(t.aborted()).toEqual(["BETA"]);
+    expect(t.claimed()).toEqual(["alpha"]);
+
+    // A second folder with the same name gives both folders a new id.
+    t.settings.projects = [alpha, await t.folder("other/alpha", "gamma")];
+    await daemon.reload();
+    expect(t.aborted()).toEqual(["BETA", "ALPHA"]);
+    expect(t.claimed()).toEqual([]);
+    await daemon.tick();
+    expect(t.claimed()).toEqual([expect.stringMatching(/^alpha-/), expect.stringMatching(/^alpha-/)]);
+    expect(t.trackerWrites).not.toHaveBeenCalled();
+    await daemon.stop();
+  }, 15_000);
+
+  it("keeps the old folders when the new list is bad", async () => {
+    const t = await folderHarness();
+    const alpha = await t.folder("alpha");
+    t.settings.projects = [alpha];
+    const daemon = t.create();
+    await daemon.start();
+    await daemon.tick();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    t.settings.projects = [path.join(t.root, "missing")];
+    await daemon.reload();
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("missing"));
+    expect(daemon.projectList.map((project) => project.path)).toEqual([alpha]);
+    expect(t.aborted()).toEqual([]);
+    warn.mockRestore();
+    await daemon.stop();
+  }, 15_000);
+
+  it("picks up an issue in progress again after off and on", async () => {
+    const t = await folderHarness();
+    t.settings.projects = [await t.folder("alpha")];
+    const first = t.create();
+    await first.start();
+    await first.tick();
+    await first.stop();
+
+    const second = t.create();
+    await second.start();
+    await second.tick();
+
+    expect(t.started()).toEqual(["ALPHA", "ALPHA"]);
+    await second.stop();
+  }, 15_000);
+
+  it.each(["the orchestrator stops", "its folder is removed"])("starts no agent when %s during a hook", async (when) => {
+    const t = await folderHarness();
+    const marker = path.join(t.root, "hook-runs");
+    t.settings.projects = [await t.folder("alpha", "alpha", `hooks:\n  before_run: "touch ${marker}; sleep 0.5"\n`)];
+    const daemon = t.create();
+    await daemon.start();
+    const tick = daemon.tick();
+    await vi.waitFor(() => fs.access(marker), { timeout: 4000 });
+
+    if (when === "the orchestrator stops") await daemon.stop();
+    else {
+      t.settings.projects = [await t.folder("beta")];
+      await daemon.reload();
+    }
+    await tick;
+
+    expect(t.started()).toEqual([]);
+    expect(t.claimed()).toEqual([]);
+    await daemon.stop();
+  }, 15_000);
+
+  it("keeps the claim of a new run when an older release ends late", async () => {
+    const t = await folderHarness();
+    const marker = path.join(t.root, "hook-runs");
+    const alpha = await t.folder("alpha", "alpha", `hooks:\n  after_run: "test -e ${marker} || { touch ${marker}; sleep 0.5; }"\n`);
+    t.settings.projects = [alpha];
+    const daemon = t.create();
+    await daemon.start();
+    await daemon.tick();
+    const release = daemon.releaseRun("alpha", "id-alpha");
+    await vi.waitFor(() => fs.access(marker), { timeout: 4000 });
+
+    t.settings.projects = [await t.folder("beta")];
+    await daemon.reload();
+    t.settings.projects = [alpha];
+    await daemon.reload();
+    await daemon.tick("alpha");
+    await release;
+
+    expect(t.started()).toEqual(["ALPHA", "ALPHA"]);
+    expect(t.claimed()).toEqual(["alpha"]);
+    await daemon.stop();
+  }, 15_000);
+
+  it("uses a new limit at the next tick", async () => {
+    const t = await folderHarness();
+    t.settings.projects = [await t.folder("alpha"), await t.folder("beta")];
+    t.settings.concurrency = { global: 1 };
+    const daemon = t.create();
+    await daemon.start();
+    await daemon.tick();
+    expect(t.started()).toEqual(["ALPHA"]);
+
+    t.settings.concurrency = { global: 2 };
+    await daemon.tick();
+
+    expect(t.started()).toEqual(["ALPHA", "BETA"]);
+    await daemon.stop();
+  }, 15_000);
+});

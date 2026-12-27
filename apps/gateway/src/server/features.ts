@@ -1,8 +1,11 @@
+import { checkProjects, InvalidProjectsError } from "@mage/extension-orchestrator";
 import { getScheduler, hasSchedulerContext } from "@mage/extension-scheduler";
-import type { GatewayConfig } from "@mage/shared";
+import type { GatewayConfig, SettingsAuditChange } from "@mage/shared";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { z } from "zod";
+import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
-import { loadConfig } from "../config/index.js";
+import { CONFIG_DIR, loadConfig } from "../config/index.js";
 import { writeConfig } from "./subagents-settings.js";
 
 /** A feature of this gateway that an owner can turn on or off. The state comes from the config. */
@@ -30,25 +33,83 @@ async function readFeature(id: FeatureId) {
   return { state: features[id].isOn(loadConfig()) ? "on" : "off", ...await features[id].counts() };
 }
 
+/** The orchestrator has settings, so it can also be `needs_setup`. */
+function orchestratorSettings(config: GatewayConfig) {
+  const saved = config.extensions?.orchestrator;
+  const projects = saved?.projects ?? [];
+  const isOn = saved !== undefined && saved.enabled !== false;
+  return { isOn, projects, concurrency: saved?.concurrency?.global ?? 3 };
+}
+
+function readOrchestrator() {
+  const { isOn, projects, concurrency } = orchestratorSettings(loadConfig());
+  const state = isOn ? "on" : projects.length ? "off" : "needs_setup";
+  return { state, projects: projects.length, settings: { projects, concurrency } };
+}
+
+const OrchestratorBody = z.object({
+  enabled: z.boolean().optional(),
+  settings: z.object({
+    projects: z.array(z.string()).nullish(),
+    concurrency: z.number().int().positive().nullish(),
+  }).strict().optional(),
+}).strict();
+
+class NeedsSetup extends Error {}
+
+/** Run one change of `mage.json`, record it, and answer with the new state. */
+async function applyFeature(c: Context, id: string, change: Parameters<typeof writeConfig>[0],
+  changes: () => SettingsAuditChange[], read: () => unknown) {
+  try {
+    const actor = await getAuditActor(c);
+    await writeConfig(change);
+    recordSettingsChange({ ...actor, actorUserId: actor.actorUserId ?? "local", action: "features.update",
+      targetType: "feature", targetId: id, changes: changes() });
+    return c.json(await read());
+  } catch (error) {
+    if (error instanceof NeedsSetup) return c.json({ error: "needs_setup" }, 400);
+    if (error instanceof InvalidProjectsError) return c.json({ error: "invalid_projects", issues: error.issues }, 400);
+    return c.json({ error: "apply_failed", message: error instanceof Error ? error.message : String(error) }, 500);
+  }
+}
+
+async function saveOrchestrator(c: Context) {
+  const body = OrchestratorBody.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_body" }, 400);
+  const { enabled, settings } = body.data;
+  const folders = settings?.projects?.map((folder) => folder.trim()).filter(Boolean) ?? [];
+  let changes: SettingsAuditChange[] = [];
+  return applyFeature(c, "orchestrator", async (config) => {
+    const { isOn, ...before } = orchestratorSettings(loadConfig());
+    const after = {
+      projects: folders.length ? folders : before.projects,
+      concurrency: settings?.concurrency ?? before.concurrency,
+    };
+    if (enabled && !after.projects.length) throw new NeedsSetup();
+    if (folders.length || enabled && !isOn) await checkProjects({ paths: after.projects, dataDir: CONFIG_DIR });
+    const saved = config.extensions?.orchestrator;
+    config.extensions = { ...config.extensions, orchestrator: {
+      ...saved,
+      ...(folders.length ? { projects: folders } : {}),
+      ...(settings?.concurrency ? { concurrency: { ...saved?.concurrency, global: settings.concurrency } } : {}),
+      enabled: enabled ?? isOn,
+    } };
+    changes = diffSettings({ enabled: isOn, ...before }, { enabled: enabled ?? isOn, ...after });
+  }, () => changes, readOrchestrator);
+}
+
 async function saveFeature(c: Context) {
   const id = c.req.param("id") ?? "";
+  if (id === "orchestrator") return saveOrchestrator(c);
   if (!isFeatureId(id)) return c.notFound();
   const body = await c.req.json<{ enabled?: unknown }>().catch(() => null);
   const enabled = body?.enabled;
   if (typeof enabled !== "boolean") return c.json({ error: "invalid_body" }, 400);
-  try {
-    const actor = await getAuditActor(c);
-    let before = enabled;
-    await writeConfig((config) => {
-      before = features[id].isOn(loadConfig());
-      config.extensions = { ...config.extensions, [id]: { ...config.extensions?.[id], enabled } };
-    });
-    recordSettingsChange({ ...actor, actorUserId: actor.actorUserId ?? "local", action: "features.update",
-      targetType: "feature", targetId: id, changes: [{ field: "enabled", before, after: enabled }] });
-    return c.json(await readFeature(id));
-  } catch (error) {
-    return c.json({ error: "apply_failed", message: error instanceof Error ? error.message : String(error) }, 500);
-  }
+  let before = enabled;
+  return applyFeature(c, id, (config) => {
+    before = features[id].isOn(loadConfig());
+    config.extensions = { ...config.extensions, [id]: { ...config.extensions?.[id], enabled } };
+  }, () => [{ field: "enabled", before, after: enabled }], () => readFeature(id));
 }
 
 export function createFeaturesRoutes(deps: {
@@ -62,7 +123,8 @@ export function createFeaturesRoutes(deps: {
     await next();
   });
   routes.use("*", deps.checkWriteOrigin);
-  routes.get("/", async (c) => c.json({ scheduler: await readFeature("scheduler"), subagents: await readFeature("subagents") }));
+  routes.get("/", async (c) => c.json({ scheduler: await readFeature("scheduler"), subagents: await readFeature("subagents"),
+    orchestrator: readOrchestrator() }));
   routes.put("/:id", saveFeature);
   return routes;
 }

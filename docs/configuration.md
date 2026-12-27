@@ -443,7 +443,7 @@ Root `extensions.<id>` configures and loads extension. Tool-style extensions add
 }
 ```
 
-The scheduler is on by default and needs no key. `"scheduler": { "enabled": false }` turns it off. `PUT /api/admin/features/{scheduler,subagents}` writes `enabled` for these two extensions and applies it without a restart (see [API](api.md#features)).
+The scheduler is on by default and needs no key. `"scheduler": { "enabled": false }` turns it off. `PUT /api/admin/features/{scheduler,subagents}` writes `enabled` for these two extensions and applies it without a restart (see [API](api.md#features)). `PUT /api/admin/features/orchestrator` also writes `orchestrator.enabled`, `projects` and `concurrency.global`. A running orchestrator applies a changed folder list without a restart. If the new list is bad, it logs a warning and keeps the old list.
 
 See [Extensions](extensions.md).
 

@@ -9,7 +9,6 @@ import type {
   WorkflowSnapshot,
 } from "../types.js";
 import type { TrackerClient, TrackerClientFactory } from "../tracker/client.js";
-import { trackerScopeKey } from "../tracker/client.js";
 import { ClaimsRegistry } from "./claims.js";
 import { ConcurrencyLimiter } from "../concurrency/limiter.js";
 import { resolveProfile } from "../profile/resolver.js";
@@ -18,7 +17,7 @@ import { WorkspaceLayout } from "../workspace/layout.js";
 import { WorkflowLoader } from "../workflow/loader.js";
 import { runHook } from "../hooks/runner.js";
 import { createHitlBurstBuffer } from "../notifications/hitl.js";
-import { resolveProjects } from "../projects/registry.js";
+import { checkProjects } from "../projects/check.js";
 import {
   WorkflowWorkerRunner,
   type WorkerRunner,
@@ -125,7 +124,10 @@ export class OrchestratorDaemon {
   private readonly hitl = createHitlBurstBuffer({
     flush: async (messages) => this.flushHitl(messages),
   });
+  /** The folders in use. A project keeps its object while its path and id stay the same. */
   private projects: ProjectDescriptor[] = [];
+  /** The configured folders of `projects`. Unset while the daemon does not run. */
+  private appliedPaths: string | undefined;
   private watchers: Array<{ close: () => void }> = [];
   private readonly workflowLoader: WorkflowLoader;
   private readonly workerRunner: WorkerRunner;
@@ -153,27 +155,87 @@ export class OrchestratorDaemon {
     this.workerRunner = this.deps.workerRunner ?? new WorkflowWorkerRunner();
   }
 
+  get projectList(): ProjectDescriptor[] {
+    return this.projects;
+  }
+
+  private checkFolders(paths: string[]): Promise<ProjectDescriptor[]> {
+    return checkProjects(
+      { paths, dataDir: this.deps.ctx.getDataDir() },
+      this.loader()
+    );
+  }
+
+  private isInUse(project: ProjectDescriptor): boolean {
+    return this.projects.includes(project);
+  }
+
   async start(): Promise<void> {
-    this.projects = await resolveProjects({
-      paths: this.deps.getConfig().projects ?? [],
-      dataDir: this.deps.ctx.getDataDir(),
-    });
-    await this.validateTrackerScopes();
+    const paths = this.deps.getConfig().projects ?? [];
+    this.projects = await this.checkFolders(paths);
+    this.appliedPaths = JSON.stringify(paths);
     await this.stopStaleOwnedWorkers();
     this.deps.store.markOpenRunsInterrupted("interrupted_gateway_restart");
-    const loader = this.loader();
+    this.watchProjects();
+    for (const project of this.projects) await this.scheduleProject(project);
+  }
+
+  /** Apply changed project folders. Agents of a folder that stays continue. A bad list changes nothing. */
+  async reload(): Promise<void> {
+    const paths = this.deps.getConfig().projects ?? [];
+    const configured = JSON.stringify(paths);
+    if (this.appliedPaths === undefined || configured === this.appliedPaths)
+      return;
+    let checked: ProjectDescriptor[];
+    try {
+      checked = await this.checkFolders(paths);
+    } catch (error) {
+      console.warn(
+        `[orchestrator] keeping the previous project folders: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return;
+    }
+    if (this.appliedPaths === undefined) return; // Stopped during the check.
+    const previous = this.projects;
+    const next = checked.map(
+      (project) =>
+        previous.find(
+          (old) => old.id === project.id && old.path === project.path
+        ) ?? project
+    );
+    const removed = previous.filter((project) => !next.includes(project));
+    const orphaned = removed.flatMap((project) =>
+      this.deps.claims.list({ projectId: project.id })
+    );
+    for (const project of removed) {
+      clearTimeout(this.timers.get(project.id));
+      this.timers.delete(project.id);
+    }
+    this.projects = next;
+    this.appliedPaths = configured;
+    this.watchProjects();
+    for (const claim of orphaned)
+      await this.release(claim.projectId, claim.issueId, "project_removed");
+    for (const project of next)
+      if (!previous.includes(project)) await this.scheduleProject(project);
+  }
+
+  private watchProjects(): void {
+    for (const watcher of this.watchers) watcher.close();
     this.watchers = this.projects.map((project) =>
-      loader.watch(project.path, (event) =>
+      this.loader().watch(project.path, (event) =>
         this.deps.ctx.emit("orchestrator.workflow.changed", {
           project: project.id,
           ...event,
         })
       )
     );
-    for (const project of this.projects) await this.scheduleProject(project);
   }
 
   async stop(): Promise<void> {
+    // First, so that a running tick or dispatch starts no agent.
+    this.projects = [];
+    this.appliedPaths = undefined;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     for (const run of this.runs.values())
@@ -186,6 +248,7 @@ export class OrchestratorDaemon {
       .catch(() => undefined);
     for (const watcher of this.watchers) watcher.close();
     this.watchers = [];
+    this.deps.claims.clear();
     this.deps.store.markActiveProcessStopped();
     this.deps.ctx.setActiveWork?.("orchestrator", []);
     await this.hitl.flush();
@@ -222,22 +285,6 @@ export class OrchestratorDaemon {
     return this.workerRunner;
   }
 
-  private async validateTrackerScopes(): Promise<void> {
-    const seen = new Map<string, string>();
-    for (const project of this.projects) {
-      const workflow = await this.loader().loadProjectWorkflow({
-        projectPath: project.path,
-      });
-      const key = trackerScopeKey(workflow.config.tracker);
-      const existing = seen.get(key);
-      if (existing)
-        throw new Error(
-          `duplicate tracker scope ${key}: ${existing}, ${project.id}`
-        );
-      seen.set(key, project.id);
-    }
-  }
-
   private readStartTime(pid: number): string | undefined {
     return (this.deps.readProcessStartTime ?? readProcessStartTime)(pid);
   }
@@ -269,6 +316,7 @@ export class OrchestratorDaemon {
       projectPath: project.path,
       allowStale: true,
     });
+    if (!this.isInUse(project)) return;
     const delay = workflow.config.polling.intervalMs;
     const jitter = workflow.config.polling.jitterMs;
     const next = Math.max(
@@ -360,6 +408,7 @@ export class OrchestratorDaemon {
         projectLimiter.tryReserve({ issueId: claim.issueId });
 
       for (const issue of issues) {
+        if (!this.isInUse(project)) break;
         const claim = this.deps.claims.get(issue.id, project.id);
         if (claim && issue.state === states.needsHuman) {
           await this.release(project.id, issue.id, "needs_human");
@@ -464,6 +513,7 @@ export class OrchestratorDaemon {
       0
     )
       return false;
+    if (!this.isInUse(project)) return false;
     if (this.deps.claims.get(issue.id, project.id)) return false;
     const previousRuns = this.deps.store.countRunsByIssue(issue.id, project.id);
     const attempt = previousRuns === 0 ? null : previousRuns + 1;
@@ -505,10 +555,16 @@ export class OrchestratorDaemon {
     const label = `${issue.identifier}-${runId.split(":").at(-1)}`;
     const claim = await this.deps.claims.tryClaim(issue.id, runId, project.id);
     if (!claim) return false;
+    // After a stop or a removed folder, the claim is released elsewhere and no agent starts.
+    if (!this.isInUse(project)) {
+      this.deps.claims.release(issue.id, project.id);
+      return false;
+    }
     try {
       const workspace = await new WorkspaceLayout(
         resolvedWorkflow.config.workspace.root
       ).create({ identifier: issue.identifier });
+      if (!this.isInUse(project)) return false;
       const env = this.hookEnv(issue, workspace.path, project.id);
       this.deps.store.claim(issue.id, runId, project.id);
       this.deps.store.insertRun({
@@ -558,6 +614,7 @@ export class OrchestratorDaemon {
         store: this.deps.store,
         env,
       });
+      if (!this.isInUse(project)) return false;
       if (before !== 0) {
         this.deps.store.finishRun(runId, "hook_failed", before);
         await this.release(project.id, issue.id, "hook_failed");
@@ -589,6 +646,12 @@ export class OrchestratorDaemon {
           });
         },
       });
+      if (!this.isInUse(project)) {
+        await this.runner()
+          .abort(worker)
+          .catch(() => undefined);
+        return false;
+      }
       this.runs.set(`${project.id}:${issue.id}`, {
         runId,
         startedAt: new Date().toISOString(),
@@ -615,6 +678,7 @@ export class OrchestratorDaemon {
       this.retry.reset(`${project.id}:${issue.id}`, "dispatch");
       return true;
     } catch (error) {
+      if (!this.isInUse(project)) return false;
       this.retry.register(`${project.id}:${issue.id}`, "dispatch");
       this.deps.store.appendEvent(
         runId,
@@ -672,7 +736,8 @@ export class OrchestratorDaemon {
   private async observeSubagentCompletions(): Promise<Set<string>> {
     const completed = new Set<string>();
     for (const [key, run] of this.runs) {
-      if (!run.worker || run.afterRunFired) continue;
+      if (!run.worker || run.afterRunFired || !this.isInUse(run.project))
+        continue;
       const status = await this.runner()
         .status(run.worker)
         .catch(() => undefined);
@@ -692,7 +757,7 @@ export class OrchestratorDaemon {
         );
       const terminal =
         status && status.status !== "running" ? status : undefined;
-      if (!terminal) continue;
+      if (!terminal || !this.isInUse(run.project)) continue;
       run.afterRunFired = true;
       this.reportActiveWork();
       if (!claim) continue;
@@ -712,6 +777,8 @@ export class OrchestratorDaemon {
           run.project.id
         )
       );
+      // A stop or a removed folder during the hook releases the claim itself.
+      if (!this.isInUse(run.project)) continue;
       this.runs.set(key, run);
       if (terminal.status === "error") {
         await this.park(
@@ -738,6 +805,7 @@ export class OrchestratorDaemon {
       const run = this.runs.get(`${claim.projectId}:${claim.issueId}`);
       const timeout = run?.workflow.config.agent.stall_timeout_ms ?? 300_000;
       if (now - Date.parse(claim.lastEventAt) <= timeout || !run) continue;
+      if (!this.isInUse(run.project)) continue;
       const client = this.clientFor(run.project, run.workflow);
       await client
         .createComment(
@@ -797,7 +865,10 @@ export class OrchestratorDaemon {
     const claim = this.deps.claims.get(issueId, projectId);
     if (!claim) return;
     const run = this.runs.get(`${projectId}:${issueId}`);
-    if ((outcome === "terminal" || outcome === "needs_human") && run?.worker) {
+    if (
+      ["terminal", "needs_human", "project_removed"].includes(outcome) &&
+      run?.worker
+    ) {
       await this.runner()
         .abort(run.worker)
         .catch(() => undefined);
@@ -826,11 +897,14 @@ export class OrchestratorDaemon {
         )
       );
     }
+    // A stop or a removed folder can release this claim during the hook.
+    if (this.deps.claims.get(issueId, projectId) !== claim) return;
     if (
       run?.workflow.config.workspace.cleanupOnTerminal &&
       WORKSPACE_CLEANUP_RELEASE_OUTCOMES.has(outcome)
     )
       await this.removeWorkspace(run, claim.runId);
+    if (this.deps.claims.get(issueId, projectId) !== claim) return;
     this.deps.claims.release(issueId, projectId);
     this.deps.store.release(issueId, projectId);
     this.deps.store.finishRun(claim.runId, outcome);

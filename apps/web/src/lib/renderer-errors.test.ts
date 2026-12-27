@@ -18,12 +18,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("keeps the message and the stack frames of a TypeError, and only the first path segment", () => {
+it("keeps the name and the stack frames of a TypeError, but not its message", () => {
   reportPageError(new TypeError("Cannot read properties of undefined (reading 'text')"));
 
   expect(records).toEqual([{
     source: "page", name: "TypeError", page: "chat",
-    message: "Cannot read properties of undefined (reading 'text')",
     stack: expect.arrayContaining([expect.stringMatching(/^at .*renderer-errors\.test\.ts:\d+:\d+/)]),
   }]);
 });
@@ -44,12 +43,12 @@ it.each([
   ["a JSON parse error", parseError()],
   ["an API error with several lines", new ApiError("Server said:\n    at private diary")],
   ["a TypeError that quotes a value", new TypeError("Cannot create property 'a' on string 'private diary'")],
+  ["a TypeError that names a one-word key", new TypeError("Cannot read properties of undefined (reading 'diary')")],
   ["a TypeError from the in operator", new TypeError("Cannot use 'in' operator to search for 'a' in private diary")],
 ])("leaves no private text of %s", (_name, error) => {
   reportPageError(error);
 
   expect(records).toHaveLength(1);
-  expect(records[0].message).toBeUndefined();
   expect(JSON.stringify(records[0])).not.toMatch(/diary|orchard|secret/);
   expect(records[0].stack?.length).toBeGreaterThan(0);
 });
@@ -74,7 +73,6 @@ it.each([
   reportPageError(thrownBy(run));
 
   expect(records).toHaveLength(1);
-  expect(records[0].message).toBeUndefined();
   expect(JSON.stringify(records[0])).not.toMatch(/diary/);
   expect(records[0].stack?.length).toBeGreaterThan(0);
 });
@@ -95,7 +93,30 @@ it("removes the query from a frame address", () => {
 
   reportPageError(error);
 
-  expect(records[0].stack).toEqual(["at input (http://127.0.0.1:7000/app.js:1:2)"]);
+  expect(records[0].stack).toEqual(["at http://127.0.0.1:7000/app.js:1:2"]);
+});
+
+it("keeps only the code location of a frame, because a function label can hold content", () => {
+  const notes = {
+    "private diary"() {
+      throw new TypeError("x is not a function");
+    },
+  };
+
+  reportPageError(thrownBy(() => notes["private diary"]()));
+
+  expect(JSON.stringify(records[0])).not.toMatch(/diary/);
+  expect(records[0].stack?.[0]).toMatch(/^at \/.*renderer-errors\.test\.ts:\d+:\d+$/);
+});
+
+it("leaves no private text when the message became shorter after the error was made", () => {
+  const error = new Error("Failed\n    at private diary (app.js:1:2)\n    at diary:3:4");
+  void error.stack;
+  error.message = "Failed";
+
+  reportPageError(error);
+
+  expect(JSON.stringify(records[0])).not.toMatch(/diary/);
 });
 
 it("records a thrown value that is not an Error only as NonError", () => {
@@ -111,9 +132,9 @@ it("reports uncaught errors and unhandled rejections without a second console li
   window.dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
   window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new ReferenceError("pear is not defined") }));
 
-  expect(records.map(({ source, name, message }) => [source, name, message])).toEqual([
-    ["error", "RangeError", "Invalid array length"],
-    ["rejection", "ReferenceError", "pear is not defined"],
+  expect(records.map(({ source, name }) => [source, name])).toEqual([
+    ["error", "RangeError"],
+    ["rejection", "ReferenceError"],
   ]);
   expect(console.error).not.toHaveBeenCalled();
 });

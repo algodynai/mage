@@ -38,14 +38,13 @@ export function attachRendererErrorLog(
   contents.ipc.on("desktop-renderer-error", (event, value: unknown) => {
     if (!isCurrentFrame(contents, event.senderFrame, activeOrigin())) return;
     if (typeof value !== "object" || value === null) return;
-    const { source, name, message, stack, page } = value as Record<string, unknown>;
+    const { source, name, stack, page } = value as Record<string, unknown>;
     // The page sends these fields only. Copy them by name and cap each, so no other data reaches the file.
     // A character can take 6 bytes in JSON, so these caps keep a record without frames below the line limit.
-    const text = (field: unknown, cap = 100) => typeof field === "string" ? field.slice(0, cap) : undefined;
+    const text = (field: unknown) => typeof field === "string" ? field.slice(0, 100) : undefined;
     append({
       source: text(source),
       name: text(name),
-      message: text(message, 1000),
       stack: Array.isArray(stack) ? stack.filter((frame) => typeof frame === "string") : undefined,
       page: text(page),
     });

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachRendererErrorLog } from "./renderer-error-log.js";
 
 const origin = "http://127.0.0.1:7000";
-const record = { source: "page", name: "TypeError", message: "x is not a function", stack: ["at input (app.js:1:2)"], page: "chat" };
+const record = { source: "page", name: "TypeError", stack: ["at input (app.js:1:2)"], page: "chat" };
 let userData: string;
 
 beforeEach(() => {
@@ -41,7 +41,7 @@ const lines = (name?: string) => fs.readFileSync(logFile(name), "utf8").trimEnd(
 it("appends one line with the time and app version, and only the known fields", () => {
   const { report } = open();
 
-  report({ ...record, draft: "private diary" });
+  report({ ...record, message: "private diary", draft: "private diary" });
   report({ source: "rejection", name: "NonError", page: "chat" });
 
   expect(lines()).toEqual([
@@ -69,7 +69,7 @@ it("writes a line when the renderer process is gone", () => {
 });
 
 it("limits one record to 8 KB", () => {
-  open().report({ ...record, message: "m".repeat(20_000), stack: Array.from({ length: 500 }, (_, i) => `at frame${i} (app.js:1:2)`) });
+  open().report({ ...record, stack: Array.from({ length: 500 }, (_, i) => `at frame${i} (app.js:1:2)`) });
 
   expect(fs.statSync(logFile()).size).toBeLessThanOrEqual(8 * 1024);
   expect(lines()[0].stack[0]).toBe("at frame0 (app.js:1:2)");
@@ -78,7 +78,7 @@ it("limits one record to 8 KB", () => {
 it("limits a record to 8 KB when its text fields are long and escape badly", () => {
   const long = "\u0000".repeat(5000);
 
-  open().report({ source: long, name: long, message: long, page: long });
+  open().report({ source: long, name: long, page: long });
 
   expect(fs.statSync(logFile()).size).toBeLessThanOrEqual(8 * 1024);
 });

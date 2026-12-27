@@ -97,8 +97,8 @@ The app writes renderer errors to `logs/renderer-errors.log` in its Electron `us
 Each line is one JSON object with `time` and `version`, and these fields:
 
 - `source`: `page`, `error`, `rejection` or `render-process-gone`.
-- `name`, `stack` (frames only) and `page` (first path segment only).
-- `message`, only for known `TypeError`, `ReferenceError` and `RangeError` texts that hold code names only. All other messages are dropped, because they can quote content.
+- `name`, `stack` (code locations only, without function names) and `page` (first path segment only).
+- No error message, because a message can quote content. The console shows the full error.
 - `reason` and `exitCode`, only for `render-process-gone`.
 
 A line is at most 8 KB. A file larger than 1 MB becomes `renderer-errors.1.log`, which replaces the older one.

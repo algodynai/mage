@@ -4,7 +4,7 @@ import { prefetch, type CachedQuery } from "./cached-read";
 import { capabilities } from "./capabilities";
 import { dashboardsQuery } from "./dashboard-list";
 import {
-  adminSkillsQuery, agentsQuery, archivedSessionsQuery, cliRuntimesQuery, gatewayLinksQuery, linkedGatewaysQuery, mainAgentQuery, managementModeQuery,
+  adminSkillsQuery, agentsQuery, archivedSessionsQuery, cliRuntimesQuery, featuresQuery, gatewayLinksQuery, linkedGatewaysQuery, mainAgentQuery, managementModeQuery,
   mcpCatalogQuery, projectFilesQuery, projectNotesQuery, projectQuery, projectReferencesQuery, quotaQuery, releaseCatalogQuery,
   roomQuery, runtimesQuery, sessionsQuery, skillQuery, skillsQuery, subagentsQuery, teamlessQuery, teamsQuery, usersQuery,
 } from "./page-reads";
@@ -37,6 +37,7 @@ export const preloadSkills = onIntent(({ params, location }) => {
 
 const settings: Record<string, (gateway: GatewayName) => Queries> = {
   "general": () => !capabilities.multiUser || isSuperadmin(capabilities.user?.role) ? [quotaQuery()] : [],
+  "features": (gateway) => [featuresQuery(gateway)],
   "linked-gateways": () => [linkedGatewaysQuery()],
   "linked-devices": () => [gatewayLinksQuery()],
   "local-clis": (gateway) => [runtimesQuery(gateway)],

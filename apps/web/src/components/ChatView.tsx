@@ -466,7 +466,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   /** The page with the hop limit of the gateway that serves the agent, for a user who can change it there. */
   const hopSettingsHref = () => {
     const requester = extensionsRequester();
-    if (!extensionsAgent() || !requester.ready || requester.unknown) return;
+    // The page of the hop limit goes away while Subagents is off.
+    if (!extensionsAgent() || !requester.ready || requester.unknown || !requester.isExtensionEnabled("subagents")) return;
     if (!requester.multiUser) return requester.gateway === undefined ? "/settings/subagents" : undefined;
     return requester.isSuperadmin ? adminHref("agent-management", requester.gateway) : undefined;
   };

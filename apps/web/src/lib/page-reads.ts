@@ -3,6 +3,7 @@ import { fetchCliRuntimes, fetchManagementMode } from "../api/agent-management";
 import { fetchAgents, fetchAgentSessions } from "../api";
 import { fetchChatProject, fetchChatProjectFiles, fetchChatProjectNotes, fetchChatProjectReferences } from "../api/chat-projects";
 import { gatewayKey, type GatewayName } from "../api/gateway";
+import { fetchFeatures } from "../api/features";
 import { fetchGatewayLinks } from "../api/gateway-link";
 import { fetchMainAgentPreference } from "../api/main-agent";
 import { fetchMcpCatalog } from "../api/mcp-servers";
@@ -71,6 +72,7 @@ export const visibilityQuery = (gateway: GatewayName) => query(gateway, ["visibi
 export const mcpCatalogQuery = (gateway: GatewayName) => query(gateway, ["mcp-catalog"], () => fetchMcpCatalog(gateway));
 export const adminSkillsQuery = (gateway: GatewayName) => query(gateway, ["admin-skills"], () => fetchAdminSkills(gateway));
 export const subagentsQuery = (gateway: GatewayName) => query(gateway, ["subagents"], () => fetchSubagentsSettings(gateway));
+export const featuresQuery = (gateway: GatewayName) => query(gateway, ["features"], () => fetchFeatures(gateway));
 export const runtimesQuery = (gateway: GatewayName) => query(gateway, ["runtimes"], () => fetchRuntimeStatuses(false, gateway));
 export const managementModeQuery = (gateway: GatewayName) => query(gateway, ["management-mode"], () => fetchManagementMode(gateway));
 export const cliRuntimesQuery = (gateway: GatewayName) => query(gateway, ["cli-runtimes"], () => fetchCliRuntimes(gateway));

@@ -194,7 +194,7 @@ it.each([false, true])("sends the old Local CLIs link to its Settings page for m
     expect(read).not.toHaveBeenCalled();
   } else {
     const headings = sidebar.getAllByRole("heading", { level: 3 }).map((item) => item.textContent);
-    expect(headings).toEqual(["Account", "This computer"]);
+    expect(headings).toEqual(["Account", "This gateway"]);
     expect(sidebar.getByRole("link", { name: "Local CLIs", current: "page" })).toBeTruthy();
     expect(sidebar.queryByRole("link", { name: "Server CLIs" })).toBeNull();
   }

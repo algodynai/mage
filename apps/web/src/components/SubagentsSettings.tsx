@@ -14,7 +14,6 @@ import { ActionMenu } from "./ui/ActionMenu";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Button } from "./ui/Button";
 import { ListRow, ListRows, SettingRow, SettingsSection } from "./settings";
-import { EmptyState } from "./ui/EmptyState";
 import { Notice, WarningBox } from "./ui/Notice";
 import { Skeleton } from "./ui/Skeleton";
 import { Stepper } from "./ui/Stepper";
@@ -119,11 +118,6 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
             decrementLabel="Fewer hops" incrementLabel="More hops" id={field.id} describedBy={field.describedBy} onChange={(value) => void changeHops(value)} />}
         </SettingRow>
       </SettingsSection>
-    </Show>
-    <Show when={loaded()?.available === false}>
-      <EmptyState icon="git-fork" title={`Subagents are off on ${props.place}`}>
-        Turn them on under <code>extensions.subagents</code> in <code>mage.json</code>.
-      </EmptyState>
     </Show>
     <Show when={loaded()?.available && loaded()}>{(data) => <>
       <SettingsSection title="Profiles" heading={heading()} help={props.embedded ? "Models you name and describe. Agents see them first." : "Models you name and describe, so agents know when to pick each one."}

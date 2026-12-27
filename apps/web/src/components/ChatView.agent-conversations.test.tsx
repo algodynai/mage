@@ -668,12 +668,24 @@ describe("Agent Conversations hop limit", () => {
     ["an admin", { multiUser: true, user: { id: "conversations", role: "admin" } }, null],
     ["a member", { multiUser: true, user: { id: "conversations", role: "user" } }, null],
   ] as const)("shows the limit to %s, with the link only when it can change it", async (_who, capabilities, href) => {
-    setCapabilitiesForTests(capabilities);
+    setCapabilitiesForTests({ ...capabilities, extensions: { subagents: true } });
     signedIn.role = "user" in capabilities ? capabilities.user.role : undefined;
     mount();
     await openList();
     await waitFor(() => getByText(panel(), "3 hops per pair of agents in a conversation."));
     expect(link()?.getAttribute("href") ?? null).toBe(href);
+  });
+
+  it.each([
+    ["single-user owner", { multiUser: false }],
+    ["superadmin", { multiUser: true, user: { id: "conversations", role: "superadmin" } }],
+  ] as const)("gives a %s no link while Subagents is off", async (_who, capabilities) => {
+    setCapabilitiesForTests(capabilities);
+    signedIn.role = "user" in capabilities ? capabilities.user.role : undefined;
+    mount();
+    await openList();
+    await waitFor(() => getByText(panel(), "3 hops per pair of agents in a conversation."));
+    expect(link()).toBeNull();
   });
 
   it("says one hop, and shows no line for a gateway that sends no limit", async () => {

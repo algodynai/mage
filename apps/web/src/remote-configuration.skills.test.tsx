@@ -653,6 +653,7 @@ describe("skill administration of a chosen gateway", () => {
       ["Users", "/settings/admin/users?gateway=east"],
       ["Teams", "/settings/admin/teams?gateway=east"],
       ["Agent management", "/settings/admin/agent-management?gateway=east"],
+      ["Features", "/settings/admin/features?gateway=east"],
       ["Extensions", "/settings/admin/extensions?gateway=east"],
       ["MCP servers", "/settings/admin/mcp-servers?gateway=east"],
       ["Skills", "/settings/admin/skills?gateway=east"],

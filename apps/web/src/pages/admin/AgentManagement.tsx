@@ -12,6 +12,7 @@ import { SettingRow, SettingsPage, SettingsSection } from "../../components/sett
 import { createCachedRead } from "../../lib/cached-read";
 import { cliRuntimesQuery, managementModeQuery } from "../../lib/page-reads";
 import type { GatewayName } from "../../api/gateway";
+import { useRequester } from "../../lib/requester";
 import { AdminGatewayVisit, useAdminGateway } from "./AdminGatewayVisit";
 
 const choices = [
@@ -132,15 +133,18 @@ function PermissionRow(props: {
 
 export default function AgentManagement() {
   const gateway = useAdminGateway();
+  const requester = useRequester(gateway);
+  const subagentsOff = () => requester().ready && !requester().unknown && !requester().isExtensionEnabled("subagents");
   return <SettingsPage account title="Agent management"
-    lead="Who builds agents, who runs them on the server's CLIs, and the models agents hand work to.">
+    lead={subagentsOff() ? "Who builds agents, and who runs them on the server’s CLIs."
+      : "Who builds agents, who runs them on the server's CLIs, and the models agents hand work to."}>
     <AdminGatewayVisit gateway={gateway} superadmin>
-      {(visit) => <ManagementSettings gateway={visit.gateway} />}
+      {(visit) => <ManagementSettings gateway={visit.gateway} subagents={visit.requester().isExtensionEnabled("subagents")} />}
     </AdminGatewayVisit>
   </SettingsPage>;
 }
 
-function ManagementSettings(props: { gateway: GatewayName }) {
+function ManagementSettings(props: { gateway: GatewayName; subagents: boolean }) {
   const setting = createCachedRead(() => managementModeQuery(props.gateway));
   const cli = createCachedRead(() => cliRuntimesQuery(props.gateway));
   const place = () => props.gateway ?? "the gateway's server";
@@ -165,10 +169,12 @@ function ManagementSettings(props: { gateway: GatewayName }) {
           save={async (level, warningAccepted) => { const saved = await saveCliRuntimes(level, props.gateway, warningAccepted); cli.mutate(() => saved); }} />}
       </Show>
     </SettingsSection>
-    <SettingsSection title="Subagents" help={`Models agents on ${place()} can hand work to.`}>
-      <div class="agent-management-subagents-body">
-        <SubagentsSettings gateway={props.gateway} place={place()} embedded cliMode={cli.data()?.mode} />
-      </div>
-    </SettingsSection>
+    <Show when={props.subagents}>
+      <SettingsSection title="Subagents" help={`Models agents on ${place()} can hand work to.`}>
+        <div class="agent-management-subagents-body">
+          <SubagentsSettings gateway={props.gateway} place={place()} embedded cliMode={cli.data()?.mode} />
+        </div>
+      </SettingsSection>
+    </Show>
   </>;
 }

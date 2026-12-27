@@ -279,16 +279,16 @@ it("goes back to the saved hop limit and keeps the help when a save fails", asyn
   expect(await findByText(document.body, help("3 hops are", 6))).toBeTruthy();
 });
 
-it("shows the hop limit first, also while the subagents extension is off, and hides it without a value", async () => {
-  open({ ...initial, available: false, hopLimit: 3 }, () => Response.json({ ok: true }));
+it("shows the hop limit first, and hides it without a value", async () => {
+  open({ ...initial, hopLimit: 3 }, () => Response.json({ ok: true }));
   const section = await findByRole(document.body, "region", { name: "Agent Conversations" });
-  const off = await findByText(document.body, "Subagents are off on this computer");
-  expect(section.compareDocumentPosition(off) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const profiles = await findByRole(document.body, "region", { name: "Profiles" });
+  expect(section.compareDocumentPosition(profiles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   dispose!();
   document.body.replaceChildren();
   open(initial, () => Response.json({ ok: true }));
   await findByRole(document.body, "switch", { name: "Built-in models" });
-  expect(queryByText(document.body, "Agent Conversations")).toBeNull();
+  await waitFor(() => expect(queryByText(document.body, "Agent Conversations")).toBeNull());
 });
 
 it("sends no more saves when the page closes during a save", async () => {

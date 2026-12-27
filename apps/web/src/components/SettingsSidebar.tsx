@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import type { GatewayName } from "../api/gateway";
 import { useAccountTeams } from "../lib/account-teams";
-import { capabilities } from "../lib/capabilities";
+import { capabilities, isExtensionEnabled } from "../lib/capabilities";
+import { isDesktopWindow } from "../lib/desktop-window";
 import { useSectionGateways } from "../lib/section-gateway";
 import {
   adminGatewayFromSearch, adminHref, adminItems, adminPathFor, adminRole, configurationItems, settingsRoute,
@@ -59,6 +60,8 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
     props.onSelect?.();
   }
 
+  // A feature that is off has no menu item.
+  const computerItems = () => configurationItems.filter((item) => item.page !== "subagents" || isExtensionEnabled("subagents"));
   const trailing = () => props.list ? "chevron-right" as const : undefined;
   const pairings = () => capabilities.multiUser || yourTeams.linkedNames().length > 0;
   const accountItem = (page: string, icon: IconName, label: string, count?: () => number | undefined) =>
@@ -75,8 +78,8 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
       <Show when={capabilities.multiUser}>{accountItem("linked-devices", "laptop", "Linked devices")}</Show>
     </SidebarGroup>
     <Show when={!capabilities.multiUser}>
-      <SidebarGroup label="This computer">
-        <For each={configurationItems}>{(item) =>
+      <SidebarGroup label={isDesktopWindow() ? "This computer" : "This gateway"}>
+        <For each={computerItems()}>{(item) =>
           <SidebarItem href={path(item.page)} icon={item.icon} current={current("config", item.page)} onSelect={props.onSelect}
             trailing={trailing()}>{item.label}</SidebarItem>
         }</For>

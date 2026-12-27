@@ -27,6 +27,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- **Settings → Features** turns scheduled jobs, subagents, the orchestrator and Langfuse tracing on or off, with a setup dialog for the orchestrator and Langfuse. A superadmin gets the same page under Administration, also for a linked gateway. A change applies without a restart or a reload. Subagents and Orchestrator have no menu item while they are off. In a browser, the **This computer** group of Settings is now **This gateway**.
 - The Features API sets up Langfuse tracing: `PUT /api/admin/features/langfuse` takes the switch, the keys and the server, and `GET /api/admin/features` shows them without the secret key. Mage checks the keys with Langfuse before it saves them. A change applies without a restart, also after a hand edit of `mage.json`.
 - An API turns scheduled jobs and subagents on or off without a restart: `GET /api/admin/features` and `PUT /api/admin/features/scheduler` or `subagents`. It saves the change in `mage.json` and also works through a linked gateway. When you turn scheduled jobs on again, Mage turns off one-time jobs whose time is in the past, also after a hand edit of `mage.json`.
 - The same API sets up and switches the orchestrator: `PUT /api/admin/features/orchestrator` sets the project folders and the number of agents. A new folder applies without a restart, and agents of the other folders continue. A removed folder stops its agents. Turning the orchestrator off and on again picks up interrupted issues.

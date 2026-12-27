@@ -425,6 +425,18 @@ it.each(["admin", "user"])("still shows Page not found on /orchestrator to a %s"
   expect(location_()).toBe("/orchestrator");
 });
 
+it.each(["/settings/subagents", "/orchestrator"])("keeps %s while the capabilities are slow, then goes to Features", async (path) => {
+  const local = gateway((state) => { state.subagents = { state: "off" }; });
+  const held = Promise.withResolvers<Response>();
+  let reads = 0;
+  open(path, { local, capabilities: () => reads++ ? undefined : held.promise });
+  await waitFor(() => expect(reads).toBe(1));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(location.pathname).toBe(path);
+  held.resolve(Response.json({ version: 2, multiUser: false, extensions: { scheduler: true }, agents: [], apps: { available: false }, relayLink: { available: false } }));
+  await waitFor(() => expect(location.pathname).toBe("/settings/features"));
+});
+
 it.each(["/settings/subagents", "/orchestrator"])("does not redirect %s when the capabilities could not be read", async (path) => {
   open(path, { capabilities: () => Response.json({}, { status: 500 }) });
   await findByRole(document.body, "navigation", { name: "Primary" });

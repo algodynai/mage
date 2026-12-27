@@ -82,7 +82,7 @@ export function OrchestratorDialog(props: DialogProps & { feature: Features["orc
   return <SetupDialog name="Orchestrator" first={props.feature.state === "needs_setup"} place={props.place}
     read={read} refused={refused} save={props.save} onClose={props.onClose} initialFocus={() => folderInput}>
     <p>Point Mage at the projects agents should work on. Each folder needs a <code>WORKFLOW.md</code> that names its Linear or Plane project.</p>
-    <TextAreaField variant="access" label="Project folders" ref={folderInput} rows={3} spellcheck={false} placeholder="~/projects/website"
+    <TextAreaField variant="access" label="Project folders" ref={folderInput} rows={2} spellcheck={false} placeholder="~/projects/website"
       value={folders()} onInput={(event) => setFolders(event.currentTarget.value)} error={folderError()}
       help={props.folderPlace ? `One per line, on ${props.folderPlace}.` : "One per line."} />
     <TextField variant="access" label="Agents working at once" ref={numberInput} type="number" min="1"

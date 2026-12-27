@@ -22,5 +22,7 @@
 .features-dialog .ui-field__help { margin: 6px 0 0; color: var(--ink-faint); font: 400 12px/16px var(--font); }
 .features-dialog .ui-field__error { white-space: pre-line; }
 .features-dialog .ui-field__input:disabled { opacity: 0.5; }
+/* The mockup size: it grows with the folders. */
+.features-dialog .ui-field__textarea { min-height: 60px; padding-block: 8px; field-sizing: content; }
 .features-dialog input[type="number"] { width: 96px; }
 .features-dialog .ui-modal__footer .ui-button[aria-disabled="true"] { opacity: 0.5; cursor: progress; }

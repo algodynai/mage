@@ -157,6 +157,7 @@
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--line);
 }
+.list-row-tile:has(img) { color-scheme: light; background: var(--extension-logo-tile); }
 .list-row-tile img { width: 18px; height: 18px; object-fit: contain; }
 .list-row-tile .lucide { color: var(--ink-muted); }
 .list-row-custom-tile { display: grid; }

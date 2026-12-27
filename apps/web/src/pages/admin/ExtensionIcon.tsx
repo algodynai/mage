@@ -1,11 +1,13 @@
-import { Show } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 
 /** Extension icon, or the generic puzzle piece the Edit-Agent list uses. */
 export function ExtensionIcon(props: { src?: string }) {
+  const [broken, setBroken] = createSignal(false);
+  createEffect(() => { void props.src; setBroken(false); });
   return (
     <span class="edit-agent-ext-icon">
       <Show
-        when={props.src}
+        when={!broken() && props.src}
         fallback={
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path
@@ -15,7 +17,7 @@ export function ExtensionIcon(props: { src?: string }) {
           </svg>
         }
       >
-        {(src) => <img src={src()} alt="" class="edit-agent-ext-icon-img" />}
+        {(src) => <img src={src()} alt="" class="edit-agent-ext-icon-img" onError={() => setBroken(true)} />}
       </Show>
     </span>
   );

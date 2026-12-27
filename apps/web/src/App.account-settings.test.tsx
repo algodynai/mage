@@ -171,6 +171,15 @@ it("keeps rows while refreshing, then offers Retry on failure and the catalog wh
   expect(page.queryByRole("button", { name: "Check again" })).toBeNull();
 });
 
+it("shows the terminal icon on a CLI row whose logo fails to load", async () => {
+  runtimeStatuses = async () => Response.json([{ id: "coding", displayName: "Coding CLI", state: "signed-in", iconDataUri: "data:image/svg+xml;base64,broken" }]);
+  mount("/settings/local-clis");
+  const row = await findByRole(root, "listitem", { name: "Coding CLI: Signed in" });
+  fireEvent.error(row.querySelector("img")!);
+  expect(row.querySelector("img")).toBeNull();
+  expect(row.querySelector(".lucide-terminal")).not.toBeNull();
+});
+
 it.each([false, true])("sends the old Local CLIs link to its Settings page for multi-user %s", async (mode) => {
   multiUser = mode;
   const read = vi.fn(async () => Response.json([]));

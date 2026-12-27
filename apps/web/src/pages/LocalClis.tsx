@@ -65,7 +65,7 @@ function RuntimeRow(props: { runtime: RuntimeStatus; where: string }) {
     label={`${runtime().displayName}: ${presentation().label}`}
     name={runtime().displayName}
     logo={runtime().iconDataUri}
-    icon={runtime().iconDataUri ? undefined : "terminal"}
+    icon="terminal"
     version={present() ? runtime().version : undefined}
     meta={present() && runtime().path ? <code title={runtime().path}>{runtime().path}</code> : undefined}
     description={description()}

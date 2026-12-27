@@ -137,5 +137,6 @@
   background: var(--raised);
   color-scheme: inherit;
 }
+.extension-settings-page .list-row .edit-agent-ext-icon:has(img) { color-scheme: light; background: var(--extension-logo-tile); }
 .extension-settings-page .list-row .edit-agent-ext-icon svg { width: 18px; height: 18px; }
 .extension-settings-page .list-row .mcp-ext-icon-filled img { object-fit: contain; }

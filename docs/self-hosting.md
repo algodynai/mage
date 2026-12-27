@@ -42,6 +42,12 @@ Service install captures current config directory. Export intended `MAGE_HOME` b
 
 Do not expose unauthenticated single-user mode directly to public internet. Prefer Tailscale, authenticated reverse proxy, or Mage multi-user extension. See [configuration](configuration.md) and [multi-user extension](../packages/extensions/multi-user/README.md).
 
+### Turn on multi-user
+
+On a new server, open Mage in a browser and use **Set up** under **Settings → Features → Access**. See [multi-user setup](../packages/extensions/multi-user/README.md#set-up-from-settings). The setup works at `localhost`, at an `https` address, and at an `http` IP address. A host name over plain `http` is not trusted before the setup.
+
+The setup saves the web address as `server.baseUrl`. A web address with a new host name can need a restart of the web UI, because it reads its allowed host names at start.
+
 ### Tailscale Serve
 
 Set `ui.tailscale.mode: "serve"` with gateway/UI bind left as loopback. Tailscale must be installed and logged in. Remote clients use tailnet HTTPS URL; local clients can still use loopback ports.

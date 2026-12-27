@@ -73,12 +73,29 @@ nothing until the request carries `warningAccepted: true`.
 
 ### Features
 
-- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state }, agentConversations: { state }, orchestrator: { state, projects, settings: { projects, concurrency } }, langfuse }`. For all but `langfuse`, `state` is `on` or `off`. The orchestrator can also be `needs_setup` (not on, and no project folder). `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
+- `GET /api/admin/features` returns `{ scheduler: { state, jobs, agents }, subagents: { state }, agentConversations: { state }, orchestrator: { state, projects, settings: { projects, concurrency } }, langfuse, multiUser }`. For all but `langfuse`, `state` is `on` or `off`. The orchestrator can also be `needs_setup` (not on, and no project folder). `jobs` counts the enabled jobs of all agents. `agents` counts the agents that have one or more of them.
 - `PUT /api/admin/features/scheduler` and `PUT /api/admin/features/subagents` take `{ enabled }` and return the new state of that feature. The change is saved in `mage.json` and applies without a restart. Other keys stay.
 - `PUT /api/admin/features/agentConversations` takes `{ enabled }` and returns `{ state }`. It writes the root key `agentConversations.enabled` and keeps `hopLimit`. It applies to the whole gateway without a restart (see [Agent Conversations](#agent-conversations-settings)).
 - `PUT /api/admin/features/orchestrator` takes `{ enabled?, settings?: { projects?, concurrency? } }` and returns the new `orchestrator` value. A missing or empty field keeps its saved value. `concurrency` is the number of agents that work at once (default 3). Mage saves the folders as typed, trimmed. A turn-on without a folder returns 400 `needs_setup`. A folder that Mage cannot use returns 400 `invalid_projects` with `issues`, one string for each bad folder. Mage checks the folders before it saves them.
 
 Single-user owners and multi-user superadmins can use these routes on the selected gateway, also through a linked gateway. Other accounts get 403. A wrong body (also a `concurrency` that is not a positive integer) returns 400 `invalid_body`, and another id returns 404. If the save or the reload fails, the answer is 500 `apply_failed` with the reason in `message`, and `mage.json` is restored. Each change makes a `features.update` audit entry.
+
+### Multi-user setup
+
+`multiUser` in the Features answer is `{ state: "on" }` or `{ state: "off", webAddress?, hasSuperadmin, linkedGateways, cliAgents }`. `webAddress` is `server.baseUrl`, else `web.baseUrl`. `linkedGateways` has the names. `cliAgents` is true when an agent uses a CLI runtime and the multi-user CLI setting is Off.
+
+`POST /api/admin/multi-user/setup` takes `{ webAddress?, emailAndPassword, google?: { clientId, clientSecret }, allowedDomains? }` and turns multi-user on without a restart. A linked gateway does not relay this route.
+
+| Answer | When |
+| --- | --- |
+| 200 `{ ok: true }` | Multi-user is on |
+| 400 `invalid_body`, with `message` | No sign-in way, an empty Google key, a value that starts with `$env:` or `$secret:`, a bad domain, or a web address that is not a plain `http` or `https` URL |
+| 401 | Multi-user is on and the caller has no session |
+| 403 `forbidden` / `untrusted_origin` | The caller is not a superadmin on a multi-user gateway / the page is not trusted |
+| 409 `already_on` | Multi-user is on |
+| 500 `apply_failed`, with `message` | The save or the reload failed. `mage.json` and `.env` are restored |
+
+This route alone also trusts a page that comes from the gateway: an `https` origin with `Sec-Fetch-Site: same-origin`, or an `http` IP address origin that equals `X-Forwarded-Host` (else `Host`). The setup makes a `multi_user.setup` audit entry without secrets.
 
 ### Langfuse
 

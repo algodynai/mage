@@ -1,7 +1,7 @@
 import { A } from "@solidjs/router";
 import { Show, createSignal, type Accessor } from "solid-js";
 import { dropCachedKey } from "../../api/cache";
-import { isUnreachable, saveFeature, type FeatureId, type Features, type FeatureWrite } from "../../api/features";
+import { isUnreachable, saveFeature, type FeatureId, type Features, type FeatureWrite, type MultiUserFeature } from "../../api/features";
 import type { GatewayName } from "../../api/gateway";
 import { createCachedRead } from "../../lib/cached-read";
 import { reloadCapabilities } from "../../lib/capabilities";
@@ -11,8 +11,11 @@ import type { Requester } from "../../lib/requester";
 import { adminHref } from "../../lib/settings-nav";
 import { Notice } from "../ui/Notice";
 import { Skeleton } from "../ui/Skeleton";
+import { SettingRow, SettingsSection } from "../settings";
+import { Button } from "../ui/Button";
+import { StatusWord } from "../ui/StatusWord";
 import { FeatureRow } from "./FeatureRow";
-import { LangfuseDialog, OrchestratorDialog } from "./SetupDialogs";
+import { LangfuseDialog, MultiUserDialog, OrchestratorDialog } from "./SetupDialogs";
 import "./Features.css";
 
 const count = (amount: number, noun: string) => `${amount} ${noun}${amount === 1 ? "" : "s"}`;
@@ -23,7 +26,7 @@ const count = (amount: number, noun: string) => `${amount} ${noun}${amount === 1
  */
 export function FeatureList(props: { place: string; gateway?: GatewayName; requester?: Accessor<Requester> }) {
   const features = createCachedRead(() => featuresQuery(props.gateway));
-  const [setup, setSetup] = createSignal<"orchestrator" | "langfuse">();
+  const [setup, setSetup] = createSignal<"orchestrator" | "langfuse" | "multiUser">();
   const administration = () => props.requester !== undefined;
 
   async function write<K extends FeatureId>(id: K, body: FeatureWrite) {
@@ -93,7 +96,23 @@ export function FeatureList(props: { place: string; gateway?: GatewayName; reque
         detail={data().langfuse.state === "needs_setup" ? "Needs Langfuse API keys" : data().langfuse.host}
         onSetup={data().langfuse.state === "needs_setup" ? () => setSetup("langfuse") : undefined}
         onEdit={data().langfuse.state === "needs_setup" ? undefined : () => setSetup("langfuse")} />
+      {/* This gateway offers the setup; Administration shows that multi-user is on. */}
+      <Show when={data().multiUser?.state === (administration() ? "on" : "off")}>
+        <SettingsSection title="Access">
+          <SettingRow top inline label="Multi-user" help="People sign in, and teams decide which agents they can chat with."
+            below={<Show when={administration()}>
+              <p class="features-detail">To turn it off, edit <code>mage.json</code> on the server. Without sign-in, anyone who can reach {props.place} can use its agents.</p>
+            </Show>}>
+            <Show when={administration()} fallback={<Button size="sm" class="features-setup" onClick={() => setSetup("multiUser")}>Set up</Button>}>
+              <StatusWord tone="ok" icon="circle-check">On</StatusWord>
+            </Show>
+          </SettingRow>
+        </SettingsSection>
+      </Show>
       <p class="features-note">Webhooks, heartbeats and chat channels like Slack are set on each agent.</p>
+      <Show when={setup() === "multiUser" && data().multiUser}>{(multiUser) =>
+        <MultiUserDialog place={props.place} feature={multiUser() as Extract<MultiUserFeature, { state: "off" }>} onClose={() => setSetup(undefined)} />
+      }</Show>
       <Show when={setup() === "orchestrator"}>
         <OrchestratorDialog feature={data().orchestrator} place={props.place}
           folderPlace={administration() ? props.gateway ?? "the gateway’s server" : undefined}

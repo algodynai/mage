@@ -160,6 +160,7 @@ import { AVATAR_MIME_TYPES } from "./agent-avatar.js";
 import { getLinkCallbackPort, isRelayEnabled } from "../relay/state.js";
 import { createAgentConversationsSettingsRoutes, createSubagentsSettingsRoutes } from "./subagents-settings.js";
 import { createFeaturesRoutes } from "./features.js";
+import { createMultiUserSetupRoutes } from "./multi-user-setup.js";
 
 const api = new Hono();
 // Browser form posts need the same origin check as our other configuration writes.
@@ -1030,6 +1031,8 @@ export async function dashboardSessionExists(userId: string, agentId: string, se
 api.route("/", createMcpAppRoutes({ getConfig: loadConfig, getRuntime: getExtensionRuntime, getUserId: getRequestUserId, resolveHistoryFile: resolveExistingSessionHistoryFile }));
 
 api.route("/", createFeaturesRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
+
+api.route("/", createMultiUserSetupRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 
 api.route("/", createAgentConversationsSettingsRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 

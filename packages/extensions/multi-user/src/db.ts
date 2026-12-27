@@ -9,6 +9,20 @@ export function getAuthDbPath(dataDir: string): string {
   return path.join(dataDir, AUTH_DB_FILENAME);
 }
 
+/** Read an existing `auth.db` without a change to it. False when the file or the table is missing or not readable. */
+export function hasSuperadmin(dataDir: string): boolean {
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(getAuthDbPath(dataDir), { readonly: true, fileMustExist: true });
+    // A user can hold more than one role, separated by commas.
+    return db.prepare("SELECT 1 FROM user WHERE ',' || role || ',' LIKE '%,superadmin,%' LIMIT 1").get() !== undefined;
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
 function ensureAgentAssignmentsTable(
   db: Database.Database
 ): void {

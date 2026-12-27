@@ -736,3 +736,167 @@ it("has no hop limit on the Subagents page or in Agent management", async () => 
   await findByRole(document.body, "switch", { name: "Built-in models" });
   expect(queryByRole(document.body, "group", { name: /hop/i })).toBeNull();
 });
+
+// ALG-1156: the whole app with HTTP fixtures, the web seam of its Testing Decisions (approved by Pom on the issue).
+type MultiUser = { state: "on" | "off"; webAddress?: string; hasSuperadmin?: boolean; linkedGateways?: string[]; cliAgents?: boolean };
+const off = (value: Partial<MultiUser> = {}): MultiUser => ({ state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false, ...value });
+const withAccess = (multiUser: MultiUser) => gateway((state) => { Object.assign(state, { multiUser }); });
+const access = async () => within(await main()).queryByRole("region", { name: "Access" });
+const setupPath = "/api/admin/multi-user/setup";
+
+/** The page loads that leave the app. */
+function pageLoads() {
+  const assign = vi.fn();
+  const real = window.location;
+  // `Location` does not let a property be replaced, so the stub reads the others from the real object.
+  vi.stubGlobal("location", {
+    assign,
+    get href() { return real.href; }, get origin() { return real.origin; }, get pathname() { return real.pathname; },
+    get search() { return real.search; }, get hash() { return real.hash; }, get host() { return real.host; },
+    get hostname() { return real.hostname; }, get protocol() { return real.protocol; },
+  });
+  return assign;
+}
+
+async function openSetup(multiUser: MultiUser, options: { desktop?: boolean; answer?: () => Response | Promise<Response> } = {}) {
+  const local = withAccess(multiUser);
+  local.answer = (resource, method) => resource === setupPath && method === "POST" ? options.answer?.() : undefined;
+  const sent: unknown[] = [];
+  open("/settings/features", { local, desktop: options.desktop });
+  const fixture = window.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === setupPath) {
+      sent.push(JSON.parse(String(init!.body)));
+      return Promise.resolve(options.answer?.() ?? Response.json({ ok: true }));
+    }
+    return fixture(input, init);
+  });
+  const page = within(await main());
+  (await page.findByRole("button", { name: "Set up" })).click();
+  const dialog = within(await findByRole(document.body, "dialog", { name: "Set up multi-user" }));
+  return { dialog, sent };
+}
+type Dialog = Awaited<ReturnType<typeof openSetup>>["dialog"];
+const control = (dialog: Dialog, label: string | RegExp) => dialog.getByLabelText(label) as HTMLInputElement;
+const enter = (dialog: Dialog, label: string | RegExp, value: string) => fireEvent.input(control(dialog, label), { target: { value } });
+const changes = (dialog: Dialog) => within(dialog.getByRole("list")).getAllByRole("listitem").map((item) => item.textContent);
+const turnOn = (dialog: Dialog) => dialog.getByRole("button", { name: /Turn on|Turning on/ }) as HTMLButtonElement;
+
+const first = "The first person to sign in becomes superadmin. Create your account as soon as the sign-in page opens.";
+const chats = "Your current chats don’t carry over to the new accounts.";
+
+it("shows the Access section with Set up on this single-user gateway", async () => {
+  open("/settings/features", { local: withAccess(off()) });
+  await toggle("Scheduled jobs");
+  const section = within((await access())!);
+  expect(section.getByText("People sign in, and teams decide which agents they can chat with.")).toBeTruthy();
+  expect(section.getByRole("button", { name: "Set up" })).toBeTruthy();
+});
+
+it.each<[string, string, MultiUser | undefined, string | null]>([
+  ["a multi-user gateway", "/settings/admin/features", { state: "on" }, "this gateway"],
+  ["a linked multi-user gateway", "/settings/admin/features?gateway=ams", { state: "on" }, "ams"],
+  ["a linked single-user gateway", "/settings/admin/features?gateway=ams", off(), null],
+  ["a linked gateway that does not send multiUser", "/settings/admin/features?gateway=ams", undefined, null],
+])("shows On, or no Access section, in Administration of %s", async (_name, path, multiUser, place) => {
+  const target = gateway((state) => { Object.assign(state, multiUser && { multiUser }); });
+  if (path.includes("gateway=")) open(path, { linked: { ams: target } });
+  else open(path, { local: target, role: "superadmin" });
+  await toggle("Scheduled jobs");
+  const section = await access();
+  if (!place) return void expect(section).toBeNull();
+  expect(section!.textContent).toContain(`To turn it off, edit mage.json on the server. Without sign-in, anyone who can reach ${place} can use its agents.`);
+  expect(within(section!).getByText("On")).toBeTruthy();
+  expect(within(section!).queryByRole("button")).toBeNull();
+});
+
+it("sets up from a browser with email and Google, shows the redirect URL and opens the sign-in page", async () => {
+  const assign = pageLoads();
+  const { dialog, sent } = await openSetup(off({ cliAgents: true, linkedGateways: ["Mac-Studio", "Lab"] }));
+  expect((await findByRole(document.body, "dialog")).textContent).toContain("Everyone who uses Mage on this gateway has to sign in, including you.");
+  expect(control(dialog, "Web address").value).toBe(location.origin);
+  expect(dialog.getByText("Where people open Mage. It’s the address you’re using now.")).toBeTruthy();
+  expect(dialog.getByRole("switch", { name: "Email and password" }).getAttribute("aria-checked")).toBe("true");
+  expect(dialog.queryByLabelText("Client ID")).toBeNull();
+  expect(changes(dialog)).toEqual([first, chats,
+    "Linked gateways stop working here. The agents of Mac-Studio and Lab leave this app.",
+    "Agents on a local CLI, like Claude Code, stop until a superadmin allows them."]);
+
+  dialog.getByRole("switch", { name: "Google" }).click();
+  enter(dialog, "Web address", "https://mage.example.test/mage/");
+  const shown = (await findByRole(document.body, "dialog")).textContent;
+  expect(shown).toContain("https://mage.example.test/api/auth/callback/google");
+  expect(shown).toContain("Add it to your OAuth client in Google Cloud.");
+  expect(dialog.queryByText(/It’s the address you’re using now/)).toBeNull();
+  enter(dialog, "Client ID", " client-one ");
+  enter(dialog, "Client secret", "secret-one");
+  expect(control(dialog, "Client secret").type).toBe("password");
+  dialog.getByRole("switch", { name: "Google" }).click();
+  dialog.getByRole("switch", { name: "Google" }).click();
+  expect(control(dialog, "Client ID").value).toBe(" client-one ");
+  enter(dialog, /Allowed email domains/, "example.test, example.org  example.net");
+
+  turnOn(dialog).click();
+  await waitFor(() => expect(assign).toHaveBeenCalledWith("https://mage.example.test/mage/login"));
+  expect(sent).toEqual([{ webAddress: "https://mage.example.test/mage/", emailAndPassword: true,
+    google: { clientId: "client-one", clientSecret: "secret-one" }, allowedDomains: ["example.test", "example.org", "example.net"] }]);
+  expect(turnOn(dialog).textContent).toBe("Turning on…");
+});
+
+it("sets up in the Mac app with email only, without a web address or Google", async () => {
+  const assign = pageLoads();
+  const { dialog, sent } = await openSetup(off({ hasSuperadmin: true, linkedGateways: ["Mac-Studio"] }), { desktop: true });
+  expect((await findByRole(document.body, "dialog")).textContent).toContain("Everyone who uses Mage on this computer has to sign in, including you.");
+  expect(dialog.queryByLabelText("Web address")).toBeNull();
+  expect(dialog.queryByRole("switch", { name: "Google" })).toBeNull();
+  expect(changes(dialog)).toEqual(["Sign in with your existing account.", chats,
+    "Only people using this computer can sign in. To share agents with a team, run Mage on a server.",
+    "Linked gateways stop working here. Mac-Studio’s agents leave this app."]);
+  turnOn(dialog).click();
+  await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+  expect(sent).toEqual([{ emailAndPassword: true }]);
+});
+
+it("needs a way to sign in and the required fields", async () => {
+  const { dialog, sent } = await openSetup(off({ webAddress: "https://saved.example.test" }));
+  expect(control(dialog, "Web address").value).toBe("https://saved.example.test");
+  expect(dialog.queryByText(/It’s the address you’re using now/)).toBeNull();
+  dialog.getByRole("switch", { name: "Email and password" }).click();
+  expect(dialog.getByRole("alert").textContent).toBe("Turn on at least one.");
+  expect(turnOn(dialog).disabled).toBe(true);
+
+  dialog.getByRole("switch", { name: "Google" }).click();
+  enter(dialog, "Web address", " ");
+  turnOn(dialog).click();
+  expect(dialog.getAllByRole("alert").map((item) => item.textContent))
+    .toEqual(["Enter the address people open.", "Enter the client ID.", "Enter the client secret."]);
+  expect(document.activeElement).toBe(control(dialog, /Web address/));
+  enter(dialog, /Web address/, "https://saved.example.test");
+  turnOn(dialog).click();
+  expect(document.activeElement).toBe(control(dialog, /Client ID/));
+  expect(sent).toEqual([]);
+});
+
+it.each([
+  [500, { error: "apply_failed", message: "Port 4000 is taken." }, "Port 4000 is taken."],
+  [400, { error: "invalid_body", message: "A domain is not valid." }, "A domain is not valid."],
+  [403, { error: "untrusted_origin" }, "Mage doesn’t trust this address. Open Mage at localhost on the server, or set server.baseUrl in mage.json."],
+])("keeps the dialog and the typed values after a %i answer", async (status, body, reason) => {
+  const assign = pageLoads();
+  const { dialog } = await openSetup(off(), { answer: () => Response.json(body, { status }) });
+  enter(dialog, /Allowed email domains/, "example.test");
+  turnOn(dialog).click();
+  await waitFor(() => expect(dialog.getByRole("alert").textContent).toBe(reason));
+  expect(control(dialog, /Allowed email domains/).value).toBe("example.test");
+  expect(turnOn(dialog).textContent).toBe("Turn on");
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it.each([401, 409])("opens its own sign-in page on a %i answer, because multi-user is on", async (status) => {
+  const assign = pageLoads();
+  const { dialog } = await openSetup(off(), { answer: () => Response.json({ error: "already_on" }, { status }) });
+  // The gateway did not check this address.
+  enter(dialog, "Web address", "https://other.example.test");
+  turnOn(dialog).click();
+  await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+});

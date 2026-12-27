@@ -863,24 +863,29 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       }
       if (offlineNotice) setDurableSendNotice((notice) => notice === offlineNotice ? undefined : notice);
     }) : undefined;
-    const stop = thread ? undefined : subscribeToFeed(agentId, FEED_PAGE_SIZE, (frame) => {
-      if (frame.type === "feed_end" && frame.reason === "forbidden") forbidden = true;
-      feed.onFrame(frame);
-      if (frame.type === "feed_snapshot") {
+    let stop: (() => void) | undefined;
+    // Subscribe only when the chat is on screen. A frame that arrives during a route transition
+    // renders UI that reads values which exist only inside the transition.
+    if (!thread) onMount(() => {
+      stop = subscribeToFeed(agentId, FEED_PAGE_SIZE, (frame) => {
+        if (frame.type === "feed_end" && frame.reason === "forbidden") forbidden = true;
+        feed.onFrame(frame);
+        if (frame.type === "feed_snapshot") {
+          void subagents.refresh();
+          void agentRuns.refresh();
+        }
+        if (agentId === jobsAgentId()) {
+          const items = frame.type === "feed_snapshot" ? frame.items : frame.type === "feed_delta" ? frame.upsert : [];
+          for (const item of items) {
+            if (item.role === "event" && item.kind === "background" && item.surface === "job") jobs.noteJobEvent(item.run);
+          }
+        }
+      }, feed.disconnected, () => {
+        threads.refresh();
         void subagents.refresh();
         void agentRuns.refresh();
-      }
-      if (agentId === jobsAgentId()) {
-        const items = frame.type === "feed_snapshot" ? frame.items : frame.type === "feed_delta" ? frame.upsert : [];
-        for (const item of items) {
-          if (item.role === "event" && item.kind === "background" && item.surface === "job") jobs.noteJobEvent(item.run);
-        }
-      }
-    }, feed.disconnected, () => {
-      threads.refresh();
-      void subagents.refresh();
-      void agentRuns.refresh();
-    }, subagents.changed, (event) => { agentRuns.changed(event); conversations()?.changed(event); });
+      }, subagents.changed, (event) => { agentRuns.changed(event); conversations()?.changed(event); });
+    });
     onCleanup(() => {
       const tail = feed.tail();
       if (forbidden || feed.lost()) forget();

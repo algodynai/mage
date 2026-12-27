@@ -91,6 +91,7 @@ import { ExtensionUpdatesList } from "./components/ExtensionUpdatesList";
 import { releaseCatalogChanged } from "./api/release-catalog";
 import { isDesktopWindow } from "./lib/desktop-window";
 import { SetupGate } from "./desktop-setup/SetupGate";
+import { reportPageError } from "./lib/renderer-errors";
 import { RoomRoute } from "./pages/Room";
 import { useScheduleAlerts } from "./lib/schedule-alerts";
 
@@ -312,12 +313,15 @@ function AppFrame(props: RouteSectionProps) {
         <Show when={showProgress()}>
           <div class="navigation-progress" role="progressbar" aria-label="Loading page" />
         </Show>
-        <ErrorBoundary fallback={(_, retry) => (
-          <EmptyState variant="page" icon="triangle-exclamation-point" title="This page hit an error" alert
-            actions={[{ label: "Try again", icon: "rotate-cw", onClick: retry }]}>
-            The rest of the app still works. Try again, or go back.
-          </EmptyState>
-        )}>
+        <ErrorBoundary fallback={(error, retry) => {
+          reportPageError(error);
+          return (
+            <EmptyState variant="page" icon="triangle-exclamation-point" title="This page hit an error" alert
+              actions={[{ label: "Try again", icon: "rotate-cw", onClick: retry }]}>
+              The rest of the app still works. Try again, or go back.
+            </EmptyState>
+          );
+        }}>
           <Suspense fallback={<p class="page-loading" role="status">Loading…</p>}>
             <PageNavigationContext.Provider value={preparingPage}>
               {props.children}

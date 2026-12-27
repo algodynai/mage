@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 if (process.isMainFrame && location.protocol === "http:") {
+  contextBridge.exposeInMainWorld("mageDesktopErrorLog", {
+    report: (record: unknown) => ipcRenderer.send("desktop-renderer-error", record),
+  });
   contextBridge.exposeInMainWorld("mageDesktopFolder", {
     choose: () => ipcRenderer.invoke("desktop-folder"),
   });

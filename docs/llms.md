@@ -17,6 +17,8 @@ Browser and gateway copy resolve `branding.name` through the browser-safe `@mage
 
   The desktop stores the theme choice in `desktop-preferences.json` next to the splash choice. The saved choice takes priority before the first paint, even when the UI port changes. Without a saved choice, the splash uses System. On the first trusted load, the UI imports `mage-theme` or the legacy `yoplai-theme` from that origin. If both keys are absent, it saves System. System uses the current macOS appearance and responds to changes. It also stores the main window's normal size and position (`windowBounds`) on quit and on close, and fits them to the connected displays at the next start.
 
+  Renderer errors: `apps/web/src/lib/renderer-errors.ts` prints page errors and sends a safe record (no chat content or secrets) through `window.mageDesktopErrorLog`, also for window `error` and `unhandledrejection`. `apps/desktop/src/renderer-error-log.ts` accepts it from the current main frame only, adds time and app version, and appends one JSON line to `<userData>/logs/renderer-errors.log` (8 KB per line, one older `renderer-errors.1.log` past 1 MB). It also logs `render-process-gone`. See the [desktop README](../apps/desktop/README.md#renderer-error-log).
+
   A sandboxed preload sends the theme choice to the main process before paint and when the choice changes. The main process accepts only the top frame of the main window at the active UI origin.
 
   Desktop OAuth popups use the `mage-oauth` frame-name prefix. The desktop removes the Electron and app product tokens from their HTTP user agent before sending each request, including the initial navigation and redirects.

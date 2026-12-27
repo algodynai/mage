@@ -199,7 +199,9 @@
 
 .ext-disclosure-toggle svg { width: 16px; height: 16px; color: var(--ink-faint); transition: rotate .16s ease; }
 .ext-disclosure-toggle[aria-expanded="true"] svg { rotate: 90deg; }
-.ext-disclosure-body { display: flex; flex-direction: column; gap: 18px; padding: 4px 0 14px; }
+.ext-disclosure-body { display: flex; flex-direction: column; gap: 18px; padding: 4px 0 24px; }
+/* The design puts 28 px between the configuration and the rows. The form gap gives 16. */
+.ext-settings .ext-config-field + .ext-disclosures { margin-top: 12px; }
 .ext-disclosure-body[hidden] { display: none; }
 .extensions-panel .ext-disclosure-body .ext-settings-note { margin: 0; }
 

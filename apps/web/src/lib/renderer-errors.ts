@@ -51,11 +51,22 @@ function safeRecord(source: RendererErrorRecord["source"], error: unknown): Rend
   return { source, name: error.name, message: safeMessage(error), stack: frames(error), page };
 }
 
-/** Other error types can quote content, such as the input of a JSON parse error or server text. */
+/**
+ * Engine messages can quote a value, such as a draft in "Cannot assign to read only property '0' of string '...'".
+ * So keep only the shapes that name code. All other messages are dropped.
+ * A property key stays only when it is a plain word or an index, so a token used as a key is dropped.
+ */
+const SAFE_MESSAGES = [
+  /^Cannot (read|set) properties of (undefined|null)( \((reading|setting) '([A-Za-z_$]{1,30}|\d+)'\))?$/,
+  /^[\w$.?()]+ is not (a function|a constructor|iterable|defined)$/,
+  /^Cannot access '[\w$]+' before initialization$/,
+  /^Cannot convert undefined or null to object$/,
+  /^(Maximum call stack size exceeded|Invalid array length|Invalid string length|Invalid time value)$/,
+];
+
 function safeMessage({ name, message }: Error): string | undefined {
   if (!["TypeError", "ReferenceError", "RangeError"].includes(name)) return;
-  if (/^(Cannot create property |Cannot use 'in' operator )/.test(message)) return;
-  return message;
+  return SAFE_MESSAGES.some((shape) => shape.test(message)) ? message : undefined;
 }
 
 /** The stack starts with "<name>: <message>", so only the lines after that header are safe. */

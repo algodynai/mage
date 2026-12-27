@@ -40,13 +40,14 @@ Enable optional features in root `extensions`:
   "version": 3,
   "agents": ["agents/*"],
   "extensions": {
-    "scheduler": { "enabled": true },
     "subagents": { "enabled": true }
   },
   "gateway": { "bind": "loopback", "port": 4000 },
   "ui": { "bind": "loopback", "port": 3000 }
 }
 ```
+
+The scheduler is on by default. `"scheduler": { "enabled": false }` turns it off.
 
 Agent-specific tool extensions also require an entry in `agent.yaml`. See [Configuration](configuration.md) and [Extensions](extensions.md).
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const reloadConfig = vi.fn();
 const setLoadedConfig = vi.fn();
 const reconcileExternal = vi.fn();
+const refreshFromDisk = vi.fn();
 
 vi.mock("../extensions/registry.js", () => ({
   reconcileExternal,
@@ -16,8 +17,8 @@ let configPath = "";
 
 vi.mock("@mage/extension-scheduler", () => ({
   getAgentJobsPath: (workspace: string) => path.join(workspace, "jobs.yaml"),
-  getScheduler: () => ({ refreshFromDisk: vi.fn() }),
-  hasSchedulerContext: () => false,
+  getScheduler: () => ({ refreshFromDisk }),
+  hasSchedulerContext: () => true,
 }));
 
 vi.mock("./index.js", () => ({
@@ -102,5 +103,24 @@ describe("startGatewayHotReload", () => {
     expect(setLoadedConfig).toHaveBeenCalledWith(resolvedConfig);
     expect(reconcileExternal).toHaveBeenCalledWith(resolvedConfig);
     expect(onReload).toHaveBeenCalledWith(resolvedConfig);
+  });
+
+  it.each([
+    ["a missing scheduler key", {}],
+    ["a disabled scheduler", { extensions: { scheduler: { enabled: false } } }],
+  ])("refreshes jobs after a jobs file changes with %s", async (_name, extensions) => {
+    const workspace = path.join(tmpDir, "agent");
+    const jobsPath = path.join(workspace, "jobs.yaml");
+    fs.mkdirSync(workspace);
+    fs.writeFileSync(jobsPath, "jobs: []\n");
+    const config = { agents: [{ id: "casey", workspace, workspaceDir: workspace }], ...extensions };
+    reloadConfig.mockReturnValue(config);
+
+    const { startGatewayHotReload } = await import("./hot-reload.js");
+    timer = startGatewayHotReload(config as never, { intervalMs: 1000 });
+    fs.writeFileSync(jobsPath, "jobs: [] # changed\n");
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(refreshFromDisk).toHaveBeenCalled();
   });
 });

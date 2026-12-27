@@ -264,7 +264,7 @@ describe("extension registry", () => {
 
     const result = await loadExtensions(config);
 
-    // scheduler and heartbeat must be opted in via config — only multiUser loads here
+    // The scheduler is on by default. Heartbeat needs an agent or root config.
     expect(result.filter((extension) => extension.id !== "mcp").map((extension) => extension.id)).toEqual([
       "taskLifecycle",
       "capabilityDiscovery",
@@ -273,10 +273,11 @@ describe("extension registry", () => {
       "deviceTools",
       "webhooks",
       "human-chat",
+      "scheduler",
       "multiUser",
     ]);
     expect(isExtensionLoaded("multiUser")).toBe(true);
-    expect(isExtensionLoaded("scheduler")).toBe(false);
+    expect(isExtensionLoaded("scheduler")).toBe(true);
     expect(isExtensionLoaded("heartbeat")).toBe(false);
   });
 
@@ -306,6 +307,7 @@ describe("extension registry", () => {
       "webhooks",
       "subagents",
       "human-chat",
+      "scheduler",
       "heartbeat",
     ]);
     expect(isExtensionLoaded("heartbeat")).toBe(true);
@@ -402,6 +404,18 @@ describe("extension registry", () => {
     );
   });
 
+  it.each([
+    ["no scheduler key", undefined],
+    ["an empty scheduler block", { scheduler: {} }],
+    ["a disabled scheduler", { scheduler: { enabled: false } }],
+  ])("loads the scheduler with %s", async (_name, extensions) => {
+    const config = GatewayConfigSchema.parse({ version: 3, agents: [], extensions });
+
+    await loadExtensions(config);
+
+    expect(isExtensionLoaded("scheduler")).toBe(true);
+  });
+
   it("loads disabled scheduler for API and CLI routes", async () => {
     const config = GatewayConfigSchema.parse({
       version: 2,
@@ -494,6 +508,7 @@ describe("extension registry", () => {
       "webhooks",
       "subagents",
       "human-chat",
+      "scheduler",
       "heartbeat",
     ]);
   });

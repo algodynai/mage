@@ -45,7 +45,6 @@ try {
       agents: ["agents/*"],
       gateway: { host: "127.0.0.1", port },
       ui: { enabled: false },
-      extensions: { scheduler: { enabled: true } },
     })
   );
   await fs.writeFile(

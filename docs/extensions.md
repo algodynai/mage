@@ -5,11 +5,12 @@ Mage optional features are extensions. Root `extensions.<id>` loads/configures e
 ```json
 {
   "extensions": {
-    "scheduler": { "enabled": true },
     "subagents": { "enabled": true }
   }
 }
 ```
+
+The scheduler is on by default and needs no key. `"scheduler": { "enabled": false }` turns it off.
 
 ```yaml
 # agent.yaml

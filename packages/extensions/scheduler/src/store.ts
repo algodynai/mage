@@ -143,6 +143,33 @@ export class PerAgentScheduleStore {
   }
 
   async saveAgentJobs(agentId: string, jobs: ScheduleJob[]): Promise<void> {
+    const diskJobs = jobs.map((job) => {
+      const diskJob: Record<string, unknown> = { ...job };
+      delete diskJob.agentId;
+      delete diskJob.state;
+      return diskJob;
+    });
+    await this.writeAgentJobs(agentId, async () => diskJobs);
+  }
+
+  /** Turns jobs off in place. All other content of the jobs file stays, also jobs that do not load. */
+  async disableJobs(agentId: string, matches: (job: ScheduleJob) => boolean): Promise<void> {
+    await this.writeAgentJobs(agentId, async (jobsPath) => {
+      const file = JobsFileSchema.parse(JSON.parse(await fs.readFile(jobsPath, "utf8")));
+      return file.jobs.map((raw) => {
+        const job = ScheduleJobFileSchema.safeParse(raw);
+        if (!job.success || !matches({ ...job.data, agentId })) return raw;
+        const off: Record<string, unknown> = { ...(raw as object), enabled: false };
+        delete off.pausedReason;
+        return off;
+      });
+    });
+  }
+
+  private async writeAgentJobs(
+    agentId: string,
+    buildJobs: (jobsPath: string) => Promise<unknown[]>
+  ): Promise<void> {
     const agent = this.agents.find((candidate) => candidate.id === agentId);
     if (!agent) throw new Error(`Agent not found: ${agentId}`);
     const workspaceDir = this.resolveWorkspaceDir(agent);
@@ -154,13 +181,7 @@ export class PerAgentScheduleStore {
       realpath: false,
     });
     try {
-      const diskJobs = jobs.map((job) => {
-        const diskJob: Record<string, unknown> = { ...job };
-        delete diskJob.agentId;
-        delete diskJob.state;
-        return diskJob;
-      });
-      const content = `${JSON.stringify({ version: 1, jobs: diskJobs }, null, 2)}\n`;
+      const content = `${JSON.stringify({ version: 1, jobs: await buildJobs(jobsPath) }, null, 2)}\n`;
       const tmpPath = path.join(
         path.dirname(jobsPath),
         `.jobs.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`

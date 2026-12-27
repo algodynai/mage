@@ -1199,39 +1199,19 @@ describe("heartbeat lifecycle", () => {
       );
     });
 
-    it("warns and noops when scheduler extension is unavailable and heartbeat is configured", async () => {
+    it.each([
+      ["a missing scheduler key", { extensions: { heartbeat: {} } }],
+      ["a missing extensions block", {}],
+      ["an empty scheduler block", { extensions: { scheduler: {} } }],
+    ])("starts heartbeats with %s", async (_name, config) => {
       const agent = { id: "agent-hb", heartbeat: { every: "5m" } };
-      mockLoadConfig.mockReturnValue({
-        agents: [agent],
-        extensions: { heartbeat: {} },
-      });
+      mockLoadConfig.mockReturnValue({ agents: [agent], ...config });
       mockGetAgent.mockReturnValue(agent);
 
       const module = await getLifecycleModule();
       module.startAllHeartbeats();
 
-      expect(module.getActiveHeartbeats()).toEqual([]);
-      expect(mockLoggerWarn).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "Scheduler extension is disabled or unavailable"
-        )
-      );
-    });
-
-    it("warns and noops when extensions block is absent and heartbeat is configured", async () => {
-      const agent = { id: "agent-hb", heartbeat: { every: "5m" } };
-      mockLoadConfig.mockReturnValue({ agents: [agent] });
-      mockGetAgent.mockReturnValue(agent);
-
-      const module = await getLifecycleModule();
-      module.startAllHeartbeats();
-
-      expect(module.getActiveHeartbeats()).toEqual([]);
-      expect(mockLoggerWarn).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "Scheduler extension is disabled or unavailable"
-        )
-      );
+      expect(module.getActiveHeartbeats()).toContain("agent-hb");
     });
 
     it("uses getAgents so v3 config agent globs do not break iteration", async () => {

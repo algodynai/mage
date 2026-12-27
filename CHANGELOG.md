@@ -11,6 +11,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- **⚠ BREAKING** The scheduler is now on by default, on single-user and multi-user gateways. To keep it off, set `"scheduler": { "enabled": false }` in `extensions` before you update. On a gateway without the `extensions.scheduler` key:
+  - Enabled recurring jobs start to run, from their next time. Mage does not replay missed runs.
+  - Agents with `heartbeat.every` start their heartbeats.
+  - Mage turns off one-time jobs whose time is in the past. They do not fire.
 - **⚠ BREAKING** On a multi-user gateway, **Who can use the server's CLIs** now also sets who sees the usage rings and whether Mage reads the CLI logins for usage. With Superadmins, Admins or Anyone, those roles see the rings, and Claude Code, Codex, Grok, OpenCode Go and Antigravity CLI usage is read. With Off, which is the default, superadmins on a multi-user gateway no longer see rings, also not for Mage's own logins. The Quota page stays superadmin-only. A single-user gateway does not change.
 
 ### Added

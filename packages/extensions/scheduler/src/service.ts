@@ -15,6 +15,7 @@ import { DEVICE_OFFLINE_CALL_TEXT, resolveWebBaseUrl } from "@mage/shared";
 import { deliverRunResult, deliveryText, withDeliveryTimeout, type DeliveryOutcome } from "./deliver.js";
 import { PerAgentScheduleStore, type ScheduleStore } from "./store.js";
 import { computeNextRunAtMs } from "./schedule.js";
+import { applyFirstStartRule } from "./first-start.js";
 import {
   formatScheduleForOutput,
   latestAssistantText,
@@ -245,9 +246,11 @@ export class SchedulerService {
 
   async start() {
     this.stopped = false;
+    const ctx = getSchedulerContext();
+    const config = ctx.getConfig();
+    if (config.extensions?.scheduler?.enabled !== false) await applyFirstStartRule(ctx);
     await this.load();
     await this.jobStore.reconcileRunningRuns();
-    const config = getSchedulerContext().getConfig();
     if (config.extensions?.scheduler?.enabled === false) {
       console.log("[scheduler] Disabled");
       return;

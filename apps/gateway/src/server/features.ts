@@ -6,6 +6,7 @@ import { z } from "zod";
 import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { CONFIG_DIR, loadConfig } from "../config/index.js";
+import { agentConversationsOn } from "../durable/hop-limit.js";
 import { readLangfuse, saveLangfuse } from "./features-langfuse.js";
 import { writeConfig } from "./subagents-settings.js";
 
@@ -23,6 +24,10 @@ const features = {
     // Without a key: on for a single user, off for multi-user, as in the extension registry.
     isOn: ({ extensions }: GatewayConfig) =>
       extensions?.subagents ? extensions.subagents.enabled !== false : !extensions?.multiUser?.enabled,
+    counts: async () => ({}),
+  },
+  agentConversations: {
+    isOn: () => agentConversationsOn(),
     counts: async () => ({}),
   },
 };
@@ -109,7 +114,9 @@ async function saveFeature(c: Context) {
   let before = enabled;
   return applyFeature(c, id, (config) => {
     before = features[id].isOn(loadConfig());
-    config.extensions = { ...config.extensions, [id]: { ...config.extensions?.[id], enabled } };
+    // Agent Conversations is a core extension, so its setting is a root key.
+    if (id === "agentConversations") config.agentConversations = { ...config.agentConversations, enabled };
+    else config.extensions = { ...config.extensions, [id]: { ...config.extensions?.[id], enabled } };
   }, () => [{ field: "enabled", before, after: enabled }], () => readFeature(id));
 }
 
@@ -125,6 +132,7 @@ export function createFeaturesRoutes(deps: {
   });
   routes.use("*", deps.checkWriteOrigin);
   routes.get("/", async (c) => c.json({ scheduler: await readFeature("scheduler"), subagents: await readFeature("subagents"),
+    agentConversations: await readFeature("agentConversations"),
     orchestrator: readOrchestrator(), langfuse: readLangfuse() }));
   routes.put("/langfuse", saveLangfuse);
   routes.put("/:id", saveFeature);

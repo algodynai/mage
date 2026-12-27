@@ -109,6 +109,7 @@ it("lists each feature with the enabled jobs and their agents", async () => {
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(await response.json()).toEqual({ scheduler: { state: "on", jobs: 3, agents: 2 }, subagents: { state: "on" },
+    agentConversations: { state: "on" },
     orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } },
     langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: { secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] } } });
 }, 30_000);
@@ -141,7 +142,7 @@ it("saves each switch, applies it without a restart and keeps it after one", asy
 
   await stopGateway();
   await startGateway();
-  expect(await get(features)).toEqual({ scheduler: { state: "off", jobs: 0, agents: 0 }, subagents: { state: "off" },
+  expect(await get(features)).toEqual({ scheduler: { state: "off", jobs: 0, agents: 0 }, subagents: { state: "off" }, agentConversations: { state: "on" },
     orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } }, langfuse: expect.objectContaining({ state: "needs_setup" }) });
   expect(await capabilities()).not.toContain("subagents");
 
@@ -149,6 +150,47 @@ it("saves each switch, applies it without a restart and keeps it after one", asy
   expect((await readConfig()).extensions.subagents).toEqual({ maxActiveRuns: 2, mine: 1, enabled: true });
   expect(await capabilities()).toContain("subagents");
   expect((await request("GET", "/api/subagents")).status).toBe(200);
+}, 30_000);
+
+// ALG-1158: the seams are in its Testing Decisions (HTTP, files on disk), approved by Pom on the issue.
+it("turns Agent Conversations off and on without a restart, keeps the hop limit and survives a restart", async () => {
+  await writeTestV3Config(home, { extraConfig: { agentConversations: { hopLimit: 7 } } });
+  await startGateway();
+  const state = async () => (await get(features)).agentConversations;
+  expect(await state()).toEqual({ state: "on" });
+  expect(await capabilities()).toContain("agentConversations");
+
+  const off = await toggle("agentConversations", false);
+  expect(off.status).toBe(200);
+  expect(await off.json()).toEqual({ state: "off" });
+  expect((await readConfig()).agentConversations).toEqual({ enabled: false, hopLimit: 7 });
+  expect((await readConfig()).extensions?.agentConversations).toBeUndefined();
+  expect(await capabilities()).not.toContain("agentConversations");
+
+  await stopGateway();
+  await startGateway();
+  expect(await state()).toEqual({ state: "off" });
+  expect(await capabilities()).not.toContain("agentConversations");
+
+  expect(await (await toggle("agentConversations", true)).json()).toEqual({ state: "on" });
+  expect((await readConfig()).agentConversations).toEqual({ enabled: true, hopLimit: 7 });
+  expect(await capabilities()).toContain("agentConversations");
+
+  expect((await request("PUT", features + "/agentConversations", { enabled: "no" })).status).toBe(400);
+  expect((await request("PUT", features + "/agentConversations", { enabled: false }, { Origin: "https://evil.example" })).status).toBe(403);
+  const { listSettingsChanges } = await import("../audit/store.js");
+  expect(listSettingsChanges().entries.map(({ action, targetId, changes }) => ({ action, targetId, changes }))).toEqual(
+    [true, false].map((after) => ({ action: "features.update", targetId: "agentConversations",
+      changes: [{ field: "enabled", before: !after, after }] })));
+}, 30_000);
+
+it("treats a hand edit of the Agent Conversations setting like the switch", async () => {
+  await writeTestV3Config(home);
+  await startGateway();
+  const config = await readConfig();
+  await fs.writeFile(file, JSON.stringify({ ...config, agentConversations: { enabled: false } }));
+  await vi.waitFor(async () => expect(await capabilities()).not.toContain("agentConversations"), { timeout: 6000 });
+  expect((await get(features)).agentConversations).toEqual({ state: "off" });
 }, 30_000);
 
 it("refuses a wrong body, an unknown feature and another origin, and audits each change once", async () => {

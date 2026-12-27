@@ -19,6 +19,7 @@ import { extensionSecretFields, resolveExtensionTokenConfig } from "../credentia
 import { getConversationFiles } from "../media/conversation-files.js";
 import { logWarn } from "../logging.js";
 import { captureExtensionFrame, captureMcpApp } from "../mcp-apps/capture.js";
+import { agentConversationsOn } from "../durable/hop-limit.js";
 
 export type RunIdentity = Pick<ExtensionAgentToolContext, "sessionOwnerId" | "requesterId" | "origin" | "conversationFiles" | "sandboxFiles" | "subagent" | "actorUserId" | "actorKind" | "toolCallId" | "env"> & ExtensionRunInfo & { expectedExtensionId?: string };
 
@@ -261,6 +262,8 @@ export function registerExtensionOAuthProviders(extensions: Extension[]): void {
 
 /** human-chat is always loaded so rooms can use it. It is a capability only when an agent opts in. */
 export function listsAsCapability(extensionId: string, config?: GatewayConfig): boolean {
+  // Always loaded. It is a capability only while its switch is on.
+  if (extensionId === "agentConversations") return agentConversationsOn();
   if (extensionId !== "human-chat") return true;
   return config?.agents.some((agent) => {
     const block = (agent.extensions as Record<string, { enabled?: boolean } | null> | undefined)?.["human-chat"];

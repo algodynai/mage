@@ -68,6 +68,15 @@ describe("container tool bridge", () => {
     ]);
   });
 
+  it("leaves out ask_agent, which runs only in Durable", async () => {
+    mockGetExtensionAgentTools.mockResolvedValueOnce([
+      { extensionId: "agentConversations", name: "ask_agent", description: "Ask", parameters: { type: "object" }, execute: vi.fn() },
+    ]);
+    const bridge = new ContainerToolBridge();
+    const tools = await bridge.buildTools({ agent: { id: "cloud" } } as never, { extensions: {} } as never);
+    expect(tools.map((tool) => tool.name)).not.toContain("ask_agent");
+  });
+
   it("offers generate_image only when enabled, including for models with vision", async () => {
     const bridge = new ContainerToolBridge();
     const params = { agent: { id: "cloud" } } as never;

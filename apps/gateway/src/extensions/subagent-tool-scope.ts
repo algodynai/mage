@@ -12,7 +12,7 @@ export function createSubagentToolScope<T extends Descriptor>(
 ): SubagentToolScope {
   let snapshot: Promise<readonly T[]> | undefined;
   const list = () => snapshot ??= Promise.resolve(inventory()).then((tools) => tools.filter(({ extensionId, canonicalName }) =>
-    extensionId !== "subagents" && extensionId !== "taskLifecycle" &&
+    extensionId !== "subagents" && extensionId !== "taskLifecycle" && extensionId !== "agentConversations" &&
     canonicalName !== "subagent" && !(background && extensionId === "deviceTools")));
   return {
     list,

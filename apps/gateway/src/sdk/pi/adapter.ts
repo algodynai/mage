@@ -149,7 +149,9 @@ export async function createPiExtensionTools(
     params
   );
   // A sandbox needs its own adapter to supply the native subagent workspace.
-  const offered = tools.filter(({ extensionId }) => extensionId !== "subagents" || !agent.sandbox?.enabled);
+  // ask_agent runs only in Durable.
+  const offered = tools.filter(({ extensionId }) => extensionId !== "agentConversations" &&
+    (extensionId !== "subagents" || !agent.sandbox?.enabled));
   const invisibleToolNames = new Set<string>();
   const mcpViews = new Map<string, McpAppView>();
   const descriptors: Parameters<typeof createToolDeferralCatalog>[0][number][] = [];

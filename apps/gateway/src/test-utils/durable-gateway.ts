@@ -81,7 +81,9 @@ export async function startDurableTestGateway({
   faux.script("The seedlings are ready.");
   const runtime = getExtensionRuntime();
 
-  const extensions: Extension[] = [...(typeof fixtureExtensions === "function" ? await fixtureExtensions() : fixtureExtensions)];
+  const { agentConversationsExtension } = await import("../durable/agent-conversations-extension.js");
+  const extensions: Extension[] = [agentConversationsExtension,
+    ...(typeof fixtureExtensions === "function" ? await fixtureExtensions() : fixtureExtensions)];
   if (reviewer) {
     extensions.push({
       id: "fixture-reviewer", displayName: "Fixture Reviewer", description: "", dependencies: [], routePrefixes: [],

@@ -15,13 +15,20 @@ import { AgentRunsService, type RemoteRun, type RemoteStart } from "./agent-runs
 import { LinkedAgentRuns } from "./linked-agent-runs.js";
 
 const agents = [{ id: "pilot", name: "Pilot" }, { id: "iris", name: "Iris" }, { id: "secret", name: "Hidden Planner" }];
+/** The setting of the gateway under test. */
+const setting = vi.hoisted(() => ({} as { agentConversations?: { enabled: boolean } }));
+/** Runs at each access check, which is a wait inside a request. A test changes the switch there. */
+const accessCheck = vi.hoisted(() => ({} as { run?: () => void }));
 vi.mock("../config/index.js", async (original) => ({
   ...await original<typeof import("../config/index.js")>(),
-  loadConfig: () => ({ agents }),
+  loadConfig: () => ({ agents, ...setting }),
   getAgent: (id: string) => agents.find((agent) => agent.id === id),
 }));
 vi.mock("../durable-mode/resolve.js", () => ({
-  durableModeFor: async (_user: unknown, agent: { id: string }) => agent.id !== "secret",
+  durableModeFor: async (_user: unknown, agent: { id: string }) => {
+    accessCheck.run?.();
+    return agent.id !== "secret";
+  },
 }));
 
 vi.mock("../relay/state.js", () => ({
@@ -33,6 +40,8 @@ vi.mock("../relay/state.js", () => ({
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
+  delete setting.agentConversations;
+  delete accessCheck.run;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -551,4 +560,44 @@ it("leaves a request that waits for the user's OK out of the lists, the counts, 
   gateway.service.approveRequest(runId);
   expect((await gateway.service.conversationPage("alice", pageQuery)).running.map((entry) => entry.runs.map((run) => run.id))).toEqual([[runId]]);
   expect((await gateway.service.runPage("alice", pageQuery)).items.map((item) => item.run.id)).toEqual([runId]);
+});
+
+// ALG-1158: the other gateway can read its list before the switch, so its request still arrives.
+it.each([["opened the link", undefined], ["accepted the link", "alice"]])(
+  "lists no agent and refuses a request with the reason while Agent Conversations is off, on the gateway that %s", async (_side, account) => {
+    const gateway = await linkedService(account ? { key: account, userId: account } : {});
+    setting.agentConversations = { enabled: false };
+    expect(await gateway.request({ op: "ask_list" })).toEqual([]);
+    expect(await gateway.request(incoming())).toEqual({ error: "Agent Conversations is off on the other gateway. Go on without this agent." });
+    expect(gateway.callers).toEqual([]);
+  });
+
+/** Turns the switch off during the access check with this number. */
+function offAtAccessCheck(number: number) {
+  let checks = 0;
+  accessCheck.run = () => { if (++checks === number) setting.agentConversations = { enabled: false }; };
+}
+
+it("starts nothing when the switch goes off while a start waits", async () => {
+  const gateway = await linkedService();
+  offAtAccessCheck(1);
+  expect(await gateway.ask({ action: "start", agent: "iris", message: "Count." }))
+    .toEqual({ isError: true, error: "Agent Conversations is off on this gateway. Answer without the other agent." });
+  expect(gateway.callers).toEqual([]);
+});
+
+// The rules of a request are read twice. Each read waits for one access check per agent.
+it.each([["first", 1], ["second", agents.length + 1]])(
+  "starts no run of a linked request when the switch goes off during the %s read of the rules", async (_read, number) => {
+    const gateway = await accepting();
+    offAtAccessCheck(number);
+    expect(await gateway.request(incoming())).toEqual({ error: "Agent Conversations is off on the other gateway. Go on without this agent." });
+    expect(gateway.callers).toEqual([]);
+  });
+
+it("shows no card when the switch goes off while a linked request is checked", async () => {
+  const gateway = await keptHere();
+  offAtAccessCheck(1);
+  expect(await gateway.request(gateway.back())).toEqual({ error: "Agent Conversations is off on the other gateway. Go on without this agent." });
+  expect(gateway.cards()).toEqual([]);
 });

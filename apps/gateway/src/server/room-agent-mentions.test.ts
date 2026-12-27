@@ -433,6 +433,42 @@ it("fails the run of an asked agent that leaves the room, and keeps mentions in 
   }
 }, 40_000);
 
+// ALG-1158: the gateway that hosts the room decides.
+it("wakes no agent for an agent mention while Agent Conversations is off, in the room and in a thread", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    const thread = path + "/threads/" + (await post(gateway, "local", path + "/threads") as { id: string }).id;
+    const off = await gateway.request("local", "/api/admin/features/agentConversations", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    const read = play(gateway, { pom: ["@jony here.", "@jony there."], jony: ["It works."] });
+    await say(gateway, "local", path, "@pom go.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toEqual(["Local user: @pom go.", "Pom: @jony here."]));
+    await say(gateway, "local", thread, "@pom go.");
+    await settled(gateway, "local", thread, (items) => expect(texts(items)).toEqual(["Local user: @pom go.", "Pom: @jony there."]));
+    expect(JSON.stringify(gateway.requests.map((request) => request.messages))).not.toContain("<room_agents>");
+    expect(await agentRuns(gateway, "local", path)).toEqual([]);
+    expect((await feed(gateway, "local", path)).at(-1)).not.toHaveProperty("mentions.0");
+    expect(read.jony).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("lets a person mention an agent while Agent Conversations is off", async () => {
+  const gateway = await startGateway({ extraConfig: { agentConversations: { enabled: false } } });
+  try {
+    const { path } = await room(gateway);
+    gateway.script("Here.");
+    await say(gateway, "local", path, "@jony are you there?");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toEqual(["Local user: @jony are you there?", "Jony: Here."]));
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
 it("keeps one run of an agent in the room and one in a thread", async () => {
   const gateway = await startGateway();
   const release = latch();

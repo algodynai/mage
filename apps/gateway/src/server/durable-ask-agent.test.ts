@@ -267,6 +267,106 @@ it("enforces the hop limit from both sides in one conversation", async () => {
   }
 }, 60_000);
 
+// ALG-1158: the seams are in its Testing Decisions (HTTP, files, agent answers), approved by Pom on the issue.
+const switchConversations = (gateway: Gateway, enabled: boolean) =>
+  gateway.request("local", "/api/admin/features/agentConversations", { ...post({ enabled }), method: "PUT" });
+
+it("takes ask_agent and the agent list away while Agent Conversations is off, and gives them back", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout] });
+  const turn = async (id: string) => {
+    const call = gateway.callCount();
+    gateway.script("Noted.");
+    expect((await gateway.send("local", "Hello " + id, { clientSendId: id })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    return { prompt: gateway.prompt(call), tools: gateway.offeredTools(call) };
+  };
+  const askable = async () => (await gateway.request("local", "/api/agents/pilot/askable-agents")).json();
+  try {
+    expect((await switchConversations(gateway, false)).status).toBe(200);
+    const off = await turn("off");
+    expect(off.tools).not.toContain("ask_agent");
+    expect(off.prompt).not.toContain("<available_agents>");
+    expect(await askable()).toEqual({ agents: [], instructions: "", hopLimit: 3 });
+
+    expect((await switchConversations(gateway, true)).status).toBe(200);
+    const on = await turn("on");
+    expect(on.tools).toContain("ask_agent");
+    expect(on.prompt).toContain("- scout: scout, Counts garden beds");
+    expect(await askable()).toMatchObject({ agents: [{ id: "scout" }] });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it.each(["start", "resume"] as const)("refuses %s in a turn that was in progress when the switch went off", async (action) => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout] });
+  try {
+    gateway.script({ tool: "ask_agent", args: { action: "start", agent: "scout", message: "Count the pears." } }, "Seven.", "Seven pears.");
+    expect((await gateway.send("local", "Ask scout.", { clientSendId: "first" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const [first] = (await runs(gateway, "local", "pilot")).body.items;
+    gateway.script(async () => {
+      await switchConversations(gateway, false);
+      return { tool: "ask_agent", args: { action, message: "Count again.", ...(action === "start" ? { agent: "scout" } : { runId: first!.id }) } };
+    }, "I go on alone.");
+    expect((await gateway.send("local", "Ask scout again.", { clientSendId: "second" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+
+    const results = (await toolResult(gateway, "local")).messages.filter((m) => m.role === "toolResult" && m.toolName === "ask_agent");
+    expect(results.at(-1)).toMatchObject({ isError: true });
+    // The agent reads why, and goes on alone.
+    expect(JSON.stringify(gateway.requests.at(-1)?.messages)).toContain("Tool is no longer available.");
+    expect((await runs(gateway, "local", "pilot")).body.items).toHaveLength(1);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("lets a working run finish, report and stop after the switch, and keeps it readable", async () => {
+  const gateway = await startDurableTestGateway({ additionalAgents: [scout, bird] });
+  const release = latch();
+  const stuck = latch();
+  try {
+    const asked: string[] = [];
+    const ask = (agent: string, message: string) => ({ tool: "ask_agent", args: { action: "start", agent, message, mode: "async" } });
+    gateway.script(...Array.from({ length: 12 }, () =>
+      async (_model: string, signal: AbortSignal | undefined, request: { messages: { role: string }[] }) => {
+        const last = JSON.stringify(request.messages.filter((message) => message.role !== "system").at(-1));
+        if (last.includes("Reports from the agents")) return "Scout counted seven.";
+        if (last.includes("[from pilot (agent)") && last.includes("How many crates?")) { await release.promise; return "Seven pear crates."; }
+        if (last.includes("[from pilot (agent)")) {
+          await new Promise<void>((resolve) => { signal?.addEventListener("abort", () => resolve(), { once: true }); void stuck.promise.then(resolve); });
+          return "Clear sky.";
+        }
+        asked.push(last);
+        return asked.length === 1 ? ask("scout", "How many crates?") : asked.length === 2 ? ask("bird", "Watch the sky.") : "I asked both.";
+      }));
+    expect((await gateway.postMessage("local", "Ask both.", { clientSendId: "both" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await runs(gateway, "local", "pilot")).body.items.map((run) => run.status)).toEqual(["working", "working"]), { timeout: 20_000 });
+    expect((await switchConversations(gateway, false)).status).toBe(200);
+
+    const items = (await runs(gateway, "local", "pilot")).body.items;
+    const watching = items.find((run) => run.agentId === "bird")!;
+    expect((await gateway.request("local", `/api/agents/pilot/agent-runs/${watching.id}/stop`, post({}))).status).toBe(200);
+    release.resolve();
+    await vi.waitFor(async () => {
+      const feed = await (await gateway.request("local", "/api/agents/pilot/feed")).json() as FeedWindow;
+      expect(feed.items.filter((item) => item.role === "assistant").at(-1)).toMatchObject({ text: "Scout counted seven." });
+    }, { timeout: 20_000 });
+
+    const after = (await runs(gateway, "local", "pilot")).body.items;
+    expect(after.map((run) => [run.agentId, run.status]).sort()).toEqual([["bird", "stopped"], ["scout", "done"]]);
+    const counted = after.find((run) => run.agentId === "scout")!;
+    expect((await runDetail(gateway, "local", "pilot", counted.id)).body.reply).toBe("Seven pear crates.");
+    const page = await (await gateway.request("local", "/api/agent-conversations")).json() as { items: unknown[] };
+    expect(page.items).toHaveLength(1);
+  } finally {
+    release.resolve();
+    stuck.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
 it("stops runs below a stopped turn", async () => {
   const gateway = await startDurableTestGateway({ additionalAgents: [scout] });
   const entered = latch();

@@ -14,6 +14,7 @@ import { askedAgentName, callerAgentName, type AgentRunPeer, type AgentRunRecord
   type KeptSteps, type LinkedAgentLinks, type RemoteRun, type RemoteStart, type WireFile } from "./agent-runs.js";
 import { deliverRunFiles, discardRunFiles, fileBytes, incomingDir, keepRunFile, parseRunFiles, readRunFile, removeRunFiles, validIncoming, writeIncoming, type RunFile } from "./run-files.js";
 import { MAX_APPROVAL_COMMAND_CHARS } from "../relay/device-approvals.js";
+import { agentConversationsOn } from "./hop-limit.js";
 import { LinkedAskGate, type AskDenial, type LinkedAskGateOptions } from "./linked-ask-gate.js";
 
 const LIST_TIMEOUT_MS = 2_000;
@@ -696,6 +697,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   private async serve(peer: RoomPeer, frame: Extract<z.infer<typeof frames>, { op: "ask_list" | "ask_start" | "ask_stop" | "ask_status" }>) {
     switch (frame.op) {
       case "ask_list": {
+        if (!agentConversationsOn()) return [];
         const agents = await this.service.askable(peer.userId, "");
         return agents.map((agent) => {
           const avatar = resolveAvatarForApi(getAgent(agent.id));

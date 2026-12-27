@@ -54,7 +54,7 @@ describe("/capabilities API", () => {
       ribbonAvatars: true,
       apps: { available: false },
       // only configured extensions load (heartbeat absent from config)
-      extensions: { canvas: true, sessionHistory: true, deviceTools: true, webhooks: true, subagents: true, scheduler: true },
+      extensions: { canvas: true, sessionHistory: true, agentConversations: true, deviceTools: true, webhooks: true, subagents: true, scheduler: true },
       agents: ["main"],
       multiUser: false,
       desktopSetup: false,

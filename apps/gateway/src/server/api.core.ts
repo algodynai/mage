@@ -2054,9 +2054,9 @@ function toVisibleAgentRun(service: AgentRunsService, run: AgentRunRecord, conve
 }
 
 function toAgentRefs(agents: AgentRef[]) {
-  return agents.map(({ agentId, name, localId, avatar }) => {
+  return agents.map(({ localId, avatar, ...agent }) => {
     const shown = localId === undefined ? avatar : resolveAvatarForApi(getAgent(localId));
-    return { agentId, name, ...(shown ? { avatar: shown } : {}) };
+    return { ...agent, ...(shown ? { avatar: shown } : {}) };
   });
 }
 
@@ -2130,6 +2130,7 @@ function conversationPageQuery(c: Context, defaultLimit: number): ConversationPa
     q: c.req.query("q") || undefined,
     limit: Number.isNaN(limit) ? defaultLimit : Math.min(100, Math.max(1, limit)),
     before,
+    here: c.req.query("started") === "here",
   };
 }
 
@@ -2311,6 +2312,7 @@ async function agentConversationPage(c: Context) {
     ...(view.first.endedAt === undefined ? {} : { endedAt: view.first.endedAt }),
     hop: 0,
     ...(conversation.originGateway ? { gateway: conversation.originGateway } : {}),
+    ...(service.firstNeedsOk(conversation.id) ? { needsOk: true as const } : {}),
     ...replyPreview(view.first.reply),
   };
   const detail: AgentConversationDetail = {
@@ -2357,7 +2359,9 @@ api.get("/agent-conversations/:id", async (c) => {
 // GET /api/agent-conversations/:id/first - the part of the first agent, as a run detail
 api.get("/agent-conversations/:id/first", async (c) => {
   const roomPage = await roomConversationPage(c);
-  if (roomPage) return c.json(roomPage.firstDetail);
+  // The page shows the tool details only with the Full view, as for a run.
+  const fullView = await isSuperadminRequest(c) ? {} : { fullView: false as const };
+  if (roomPage) return c.json({ ...roomPage.firstDetail, ...fullView });
   const page = await agentConversationPage(c);
   if (!page) return c.json({ error: "Not found" }, 404);
   const { view, detail } = page;
@@ -2369,6 +2373,7 @@ api.get("/agent-conversations/:id/first", async (c) => {
     ...(detail.user ? { user: detail.user } : {}),
     path: [{ agentId: first.agentId, name: first.name, ...(first.avatar ? { avatar: first.avatar } : {}) }],
     children: detail.runs.filter((run) => run.parentRunId === null && run.callerAgentId === first.agentId),
+    ...fullView,
   };
   return c.json(body);
 });
@@ -2581,7 +2586,8 @@ api.get("/agent-conversations/:id/runs/:runId", async (c) => {
   const room = await roomConversationRun(c);
   if (room) {
     const detail = await roomRunDetail(room.viewer, room.run, room.conversation);
-    return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
+    const fullView = await isSuperadminRequest(c) ? {} : { fullView: false as const };
+    return detail ? c.json({ ...detail, ...fullView }) : c.json({ error: "Not found" }, 404);
   }
   const request = await agentConversationRunRequest(c);
   return request ? c.json(await agentRunDetailBody(request, true, await isSuperadminRequest(c))) : c.json({ error: "Not found" }, 404);

@@ -12,7 +12,7 @@ export function outlineRows(conversation: AgentConversationDetail) {
 /** The deepest run that needs the OK of the user, else the first working row, else the first agent. */
 export function defaultRunId(conversation: AgentConversationDetail): string {
   const rows = outlineRows(conversation);
-  const needsOk = rows.filter(({ row }) => row.id !== "first" && agentRunNeedsOk(row))
+  const needsOk = rows.filter(({ row }) => agentRunNeedsOk(row))
     .sort((a, b) => b.depth - a.depth)[0];
   return (needsOk ?? rows.find(({ row }) => row.status === "working" && !agentRunNeedsOk(row)))?.row.id ?? "first";
 }

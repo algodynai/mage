@@ -20,9 +20,11 @@ function failedRun(conversation: AgentConversation): AgentRun | undefined {
   return conversation.runs.find((run) => run.status === "failed" && !above.has(run.id));
 }
 
-/** The page of a conversation, with a run selected or without. */
-export const conversationHref = (conversationId: string, runId?: string) =>
-  `/agent-conversations/${encodeURIComponent(conversationId)}${runId ? `?run=${encodeURIComponent(runId)}` : ""}`;
+/** The page of a conversation, with a run selected or without. `gateway` is the linked gateway that listed it. */
+export function conversationHref(conversationId: string, runId?: string, gateway?: string) {
+  const query = new URLSearchParams({ ...(runId && { run: runId }), ...(gateway && { gateway }) }).toString();
+  return `/agent-conversations/${encodeURIComponent(conversationId)}${query ? `?${query}` : ""}`;
+}
 
 /** "Thinh in # Launch review · Picker colors", for a conversation that a member started in a room. */
 export function roomOriginText({ user, room }: AgentConversation["origin"]) {

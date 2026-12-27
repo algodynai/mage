@@ -142,7 +142,8 @@ export function AgentRunDetail(props: {
   const offlineNote = (detail: Detail) => {
     const gateway = detail.gateway!;
     const start = `${gateway} went offline ${agentRunSince(detail.offlineSince!)}. ${detail.name} may still be working there`;
-    return detail.callerAgentId.endsWith(`@${gateway}`)
+    // The first agent has no caller on this computer that waits for a report.
+    return detail.callerAgentId.endsWith(`@${gateway}`) || detail.id === "first"
       ? `${start}. The rest shows when it’s back.`
       : `${start}, and the report arrives when it’s back. After 1 hour, ${detail.callerName} goes on without it.`;
   };

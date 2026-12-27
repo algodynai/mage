@@ -4,6 +4,7 @@ import { fireEvent, getByRole, getByText, queryByRole, queryByText, waitFor } fr
 import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentConversationDetail, AgentConversationRow } from "@mage/shared/types";
+import { setDetailLevel } from "../../lib/detail-level";
 import { ConversationPage } from "./ConversationPage";
 
 vi.mock("../../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
@@ -28,6 +29,11 @@ const detail = (patch: Partial<AgentConversationDetail> = {}): AgentConversation
 });
 
 let conversation: AgentConversationDetail | number;
+/** The answer of Mac-Studio. */
+let remote: AgentConversationDetail | number;
+let requests: string[];
+/** Mac-Studio answers after this. */
+let held: Promise<void> | undefined;
 let stopStatus: number;
 let stops: number;
 let sockets: FakeSocket[];
@@ -47,10 +53,12 @@ class FakeSocket {
   send(data: string) { this.sent.push(JSON.parse(data)); }
   close() {}
 }
+const steps = (command: string) => ({ live: null, items: [{ role: "assistant" as const, id: command, text: "", timestamp: NOW,
+  toolCallCount: 1, reasoning: [], toolCalls: [{ id: command, name: "bash", status: "done" as const, isError: false, arguments: { command } }] }] });
 const emit = (event: object) => { for (const socket of sockets) socket.onmessage?.({ data: JSON.stringify(event) }); };
-const ask = (approvalId: string, parentRunId: string) => ({ type: "device_approval_request", approvalId, chat: "session:main", agentId: "iris",
+const ask = (approvalId: string, parentRunId: string | undefined, conversationId = "c1") => ({ type: "device_approval_request", approvalId, chat: "session:main", agentId: "iris",
   ask: { asking: { id: "pom@studio", name: "Pom" }, asked: { id: "lode", name: "Lode" }, message: `Run ${approvalId}`,
-    runId: "r", parentRunId, requestedAt: NOW, endsAt: NOW + 60_000, connected: true } });
+    runId: "r", conversationId, parentRunId, requestedAt: NOW, endsAt: NOW + 60_000, connected: true } });
 const changed = () => {
   for (const socket of sockets) socket.onmessage?.({ data: JSON.stringify({ type: "agent_run_changed", runId: "x", status: "done" }) });
 };
@@ -60,6 +68,10 @@ beforeEach(() => {
   conversation = detail();
   stopStatus = 200;
   stops = 0;
+  remote = 404;
+  requests = [];
+  localStorage.clear();
+  held = undefined;
   sockets = [];
   width = 1200;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
@@ -70,6 +82,16 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = decodeURIComponent(new URL(String(input), location.origin).pathname);
+    requests.push(`${init?.method ?? "GET"} ${path}`);
+    const studio = "/api/relay/gateways/Mac-Studio/api/agent-conversations/c1";
+    if (path.startsWith(studio)) {
+      await held;
+      if (typeof remote === "number") return Response.json(remote === 403 ? { error: "relay_unavailable" } : {}, { status: remote });
+      if (path === studio) return Response.json(remote);
+      if (init?.method === "POST") return Response.json({ status: "stopped" });
+      const part = path.endsWith("/first") ? remote.first : remote.runs.find((run) => path.endsWith(`/runs/${run.id}`))!;
+      return Response.json({ ...part, hopLimit: 3, steps: steps("echo remote"), children: [], fullView: false });
+    }
     if (path === "/api/agent-conversations/c1") {
       return typeof conversation === "number" ? Response.json({}, { status: conversation }) : Response.json(conversation);
     }
@@ -82,7 +104,10 @@ beforeEach(() => {
     // A run on a linked gateway has no agent route here: only its conversation reads it.
     const id = path.match(/(?:agent-runs|conversations\/c1\/runs)\/([^/]+)$/)?.[1];
     const found = first ? conversation.first : conversation.runs.find((run) => run.id === id);
-    return found ? Response.json({ ...found, hopLimit: first ? undefined : 3, steps: { items: [], live: null },
+    return found ? Response.json({ ...found, hopLimit: first ? undefined : 3,
+      // The steps of Lode are only on this computer, and it knows the caller by its raw ID only.
+      steps: id === "lode1" ? steps("echo lode") : { items: [], live: null },
+      ...(id === "lode1" && { callerName: "pom", path: [{ agentId: "pom", name: "pom" }, { agentId: "lode", name: "Lode" }] }),
       children: first ? conversation.runs.filter((run) => run.parentRunId === null) : [] })
       : Response.json({}, { status: 404 });
   }));
@@ -289,7 +314,7 @@ describe("approval card", () => {
     await waitFor(() => expect(sockets.length).toBeGreaterThan(1));
     await Promise.resolve();
     emit(ask("mine", "pom1"));
-    emit(ask("other", "elsewhere"));
+    emit(ask("other", "pom1", "c2"));
     const card = await waitFor(() => getByRole(container, "group", { name: "Pom wants to ask Lode on this Mac" }));
     expect(card.textContent).toContain("Run mine");
     expect(text()).not.toContain("Run other");
@@ -496,5 +521,176 @@ describe("conversation page of a room conversation", () => {
     conversation = 404;
     mount();
     await waitFor(() => getByText(container, "This conversation isn’t available"));
+  });
+});
+
+// ALG-1157: the approved seam is component tests on the rendered page with a mocked API (issue "Testing Decisions").
+describe("conversation that started on a linked gateway", () => {
+  const studio = "/api/relay/gateways/Mac-Studio/api/agent-conversations/c1";
+  const pom = { agentId: "pom@Mac-Studio", name: "Pom", gateway: "Mac-Studio" };
+  const lode = () => row({ id: "lode1", agentId: "lode", name: "Lode", callerAgentId: "pom@Mac-Studio", callerName: "Pom", task: "Fix ALG-898" });
+  const whole = () => detail({
+    origin: { agentId: "pom@Mac-Studio", name: "Pom", place: "Main", conversation: "main", surface: "web" },
+    first: row({ id: "first", ...pom, callerAgentId: "user", callerName: "Thinh Dinh", task: "Get Rooms ready", hop: 0 }),
+    runs: [lode()],
+  });
+  const part = () => detail({ title: "A part", origin: { agentId: "pom@Mac-Studio", name: "Pom", conversation: "main", gateway: "Mac-Studio" },
+    first: whole().first, runs: [lode()] });
+  const alert = () => queryByText(container, /Couldn’t load this conversation from Mac-Studio\./);
+
+  it("replaces the part with the whole conversation, and keeps a run of this computer here", async () => {
+    conversation = part();
+    remote = whole();
+    mount("/agent-conversations/c1?run=lode1");
+    await loaded();
+    expect(text()).toContain("Thinh Dinh via web·Pom · Main·started");
+    getByRole(container, "button", { name: "Stop conversation" });
+    await waitFor(() => expect(run()).toEqual(["Lode’s run"]));
+    await waitFor(() => expect(requests).toContain("GET /api/agent-conversations/c1/runs/lode1"));
+    expect(requests).not.toContain(`GET ${studio}/runs/lode1`);
+    fireEvent.click(getByRole(container, "button", { name: "Stop conversation" }));
+    fireEvent.click(getByRole(getByRole(container, "alertdialog"), "button", { name: "Stop conversation" }));
+    await waitFor(() => expect(requests).toContain(`POST ${studio}/stop`));
+  });
+
+  it("reads the gateway of the address when this computer has no part", async () => {
+    conversation = 404;
+    remote = whole();
+    mount("/agent-conversations/c1?gateway=Mac-Studio&run=first");
+    await loaded();
+    await waitFor(() => expect(requests).toContain(`GET ${studio}/first`));
+  });
+
+  it.each([404, 403])("is not available when the gateway is not there and there is no part (%i)", async (status) => {
+    conversation = 404;
+    remote = status;
+    mount("/agent-conversations/c1?gateway=Mac-Studio");
+    await waitFor(() => getByText(container, "This conversation isn’t available"));
+  });
+
+  it("names the gateway that did not answer, above the part", async () => {
+    conversation = part();
+    remote = 502;
+    mount();
+    await waitFor(() => expect(alert()).toBeTruthy());
+    getByRole(container, "heading", { name: "A part" });
+    expect(queryByRole(container, "button", { name: "Stop conversation" })).toBeNull();
+  });
+
+  it("names the gateway that did not answer without a part", async () => {
+    conversation = 404;
+    remote = 502;
+    mount("/agent-conversations/c1?gateway=Mac-Studio");
+    await waitFor(() => expect(alert()).toBeTruthy());
+    getByRole(container, "button", { name: "Retry" });
+  });
+
+  it("keeps what it loaded when the gateway fails later, shows it offline, and still stops a run of this computer", async () => {
+    conversation = part();
+    remote = whole();
+    mount("/agent-conversations/c1?run=lode1");
+    await loaded();
+    remote = 502;
+    await vi.advanceTimersByTimeAsync(5000);
+    await waitFor(() => expect(alert()).toBeTruthy());
+    expect(rowButton("first").textContent).toContain("Mac-Studio is offline");
+    expect(rowButton("lode1").textContent).not.toContain("offline");
+    fireEvent.click(await waitFor(() => getByRole(container, "button", { name: "Stop" })));
+    await waitFor(() => expect(requests).toContain("POST /api/agent-conversations/c1/runs/lode1/stop"));
+  });
+
+  it("shows the card of a request that the first agent made", async () => {
+    const base = whole();
+    conversation = 404;
+    remote = { ...base, first: { ...base.first, needsOk: true } };
+    mount("/agent-conversations/c1?gateway=Mac-Studio");
+    await waitFor(() => expect(run()).toEqual(["Pom’s run"]));
+    await waitFor(() => expect(sockets.length).toBeGreaterThan(1));
+    await Promise.resolve();
+    emit({ ...ask("own", undefined), agentId: "pom@Mac-Studio" });
+    await waitFor(() => getByRole(container, "group", { name: "Pom wants to ask Lode on this Mac" }));
+  });
+
+  it("shows the offline bar on the timeline, and asks for events of linked gateways", async () => {
+    conversation = 404;
+    remote = { ...whole(), timeline: { now: NOW, bars: { first: [{ kind: "work", startedAt: NOW - 60_000 }] } } };
+    mount("/agent-conversations/c1?gateway=Mac-Studio");
+    await loaded();
+    expect(sockets.flatMap((socket) => socket.sent)).toContainEqual({ type: "subscribeStatus" });
+    fireEvent.click(getByRole(container, "radio", { name: "Timeline" }));
+    remote = 502;
+    await vi.advanceTimersByTimeAsync(5000);
+    await waitFor(() => expect(text()).toContain("Mac-Studio is offline for"));
+  });
+
+  const grug = () => row({ id: "grug1", agentId: "grug@Mac-Studio", name: "Grug", gateway: "Mac-Studio", status: "done", endedAt: NOW });
+  const withGrug = () => ({ ...whole(), runs: [...whole().runs, grug()] });
+  const view = () => container.querySelector<HTMLElement>("section.agent-run")!;
+
+  it("reads a run that this computer does not have from the gateway, after the whole conversation arrives", async () => {
+    conversation = part();
+    remote = withGrug();
+    let answer!: () => void;
+    held = new Promise((resolve) => { answer = resolve; });
+    mount("/agent-conversations/c1?run=grug1");
+    await waitFor(() => expect(view()?.textContent).toContain("This run isn’t available."));
+    answer();
+    await waitFor(() => expect(run()).toEqual(["Grug’s run"]));
+    await waitFor(() => expect(requests).toContain(`GET ${studio}/runs/grug1`));
+    await waitFor(() => expect(view().textContent).toContain("Clear the blockers"));
+  });
+
+  it("removes the steps of a run that the gateway no longer shows", async () => {
+    conversation = part();
+    remote = withGrug();
+    mount("/agent-conversations/c1?run=grug1");
+    await waitFor(() => expect(view()?.textContent).toContain("echo remote"));
+    remote = whole();
+    await vi.advanceTimersByTimeAsync(5000);
+    await waitFor(() => expect(view().textContent).toContain("This run isn’t available."));
+    expect(view().textContent).not.toContain("echo remote");
+  });
+
+  it("shows the steps of a run of this computer online and offline, with the names of the header", async () => {
+    conversation = part();
+    remote = whole();
+    mount("/agent-conversations/c1?run=lode1");
+    await loaded();
+    await waitFor(() => expect(view()?.textContent).toContain("echo lode"));
+    const path = () => getByRole(view(), "list", { name: "Path" }).textContent!;
+    await waitFor(() => expect(path()).toMatch(/Thinh.*Pom.*Lode/));
+    expect(path()).not.toContain("You");
+    expect(path()).not.toContain("pom");
+    expect(view().textContent).toContain("Hop 1 of 3 with Pom");
+    remote = 502;
+    await vi.advanceTimersByTimeAsync(5000);
+    await waitFor(() => expect(alert()).toBeTruthy());
+    expect(view().textContent).toContain("echo lode");
+  });
+
+  it("shows the simple view when the gateway does not allow the Full view", async () => {
+    setDetailLevel("full");
+    conversation = part();
+    remote = withGrug();
+    mount("/agent-conversations/c1?run=lode1");
+    await loaded();
+    const mode = () => view()?.querySelector("[data-mode]")?.getAttribute("data-mode");
+    await waitFor(() => expect(mode()).toBe("full"));
+    await waitFor(() => expect(rowButton("grug1")).toBeTruthy());
+    fireEvent.click(rowButton("grug1"));
+    await waitFor(() => expect(run()).toEqual(["Grug’s run"]));
+    await waitFor(() => expect(mode()).toBe("simple"));
+    setDetailLevel("simple");
+  });
+
+  it("links the room of a linked gateway, and reads a run of this computer through the home conversation", async () => {
+    conversation = 404;
+    const room = { id: "launch@Mac-Studio", name: "Launch review", threadId: "th_1", thread: "Picker colors" };
+    const base = whole();
+    remote = { ...base, origin: { ...base.origin, room } };
+    mount("/agent-conversations/c1?gateway=Mac-Studio&run=lode1");
+    await loaded();
+    expect(getByRole(container, "link", { name: /# Launch review/ }).getAttribute("href")).toBe("/rooms/Mac-Studio/launch");
+    await waitFor(() => expect(requests).toContain("GET /api/relay/gateways/Mac-Studio/api/agent-conversations/c1/runs/lode1"));
   });
 });

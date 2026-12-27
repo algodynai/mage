@@ -1,7 +1,9 @@
 import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import type { AgentConversationDetail, AgentConversationRow } from "@mage/shared/types";
+import type { AgentConversationDetail, AgentConversationRow, AgentRunDetail } from "@mage/shared/types";
 import { fetchAgentConversationFirst, fetchAgentConversationRun, fetchAgentRun, stopAgentConversation, stopAgentConversationRun } from "../../api/agent-runs";
+import { rawAgentId } from "../../api/gateway";
+import { roomHref } from "../../api/rooms";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
 import { RemoteAgentMark } from "../../components/RemoteAgentMark";
 import { impersonationStatus } from "../../components/ImpersonationBanner";
@@ -60,7 +62,9 @@ function Conversation(props: { id: string }) {
   // The phone presentation goes by the width that the column has now.
   const [narrow, setNarrow] = createSignal(false);
   const [view, setView] = createSignal(storedConversationView());
-  const state = createConversationState(props.id, () => view() === "timeline" && !narrow());
+  const [params] = useSearchParams<{ gateway?: string }>();
+  const state = createConversationState(props.id, () => view() === "timeline" && !narrow(),
+    typeof params.gateway === "string" && params.gateway ? params.gateway : undefined);
   const choose = (next: ConversationView) => {
     setView(next);
     storeConversationView(next);
@@ -94,7 +98,7 @@ function Conversation(props: { id: string }) {
           <Breadcrumb />
           <Show when={state.failed()} fallback={<p class="agent-conversations-page-note" role="status">Loading…</p>}>
             <p class="agent-conversations-page-note" role="alert">
-              Couldn’t load this conversation. <Button size="sm" onClick={() => void state.refresh()}>Retry</Button>
+              Couldn’t load this conversation{state.unanswered() ? ` from ${state.unanswered()}` : ""}. <Button size="sm" onClick={() => void state.refresh()}>Retry</Button>
             </p>
           </Show>
         </div></div>
@@ -197,14 +201,16 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   }, openId());
 
   // Each run keeps its open steps and its scroll position while the page is open.
-  const entries = new Map<string, OpenAgentRun>();
+  // A run that joins or leaves the outline gets a new entry, so no row or steps of the old one stay.
+  const entries = new Map<string, OpenAgentRun & { listed: boolean }>();
   const entry = createMemo(() => {
     const id = openId();
     if (!id) return;
     let found = entries.get(id);
-    if (!found) {
-      const run = rows().get(id);
-      found = { disclosures: new Map(), scrollTop: 0, run: run ?? { id, agentId: data().origin.agentId, name: "", conversationId: data().id } };
+    const run = rows().get(id);
+    if (!found || found.listed !== !!run) {
+      found = { listed: !!run, disclosures: found?.disclosures ?? new Map(), scrollTop: found?.scrollTop ?? 0,
+        run: run ?? found?.run ?? { id, agentId: data().origin.agentId, name: "", conversationId: data().id } };
       entries.set(id, found);
     }
     return found;
@@ -219,7 +225,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     refresh: props.state.refresh,
   };
 
-  const needsOk = createMemo(() => data().runs.some(agentRunNeedsOk) && !data().origin.gateway);
+  const needsOk = createMemo(() => [data().first, ...data().runs].some(agentRunNeedsOk) && !data().origin.gateway);
   const approvals = createConversationApprovals(() => needsOk()
     ? { agentId: data().origin.agentId, conversation: data().origin.conversation } : undefined);
   const changeAccess = () => {
@@ -235,7 +241,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   const stop = async () => {
     setStopFailed(false);
     try {
-      await stopAgentConversation(data().id);
+      await stopAgentConversation(data().id, props.state.home());
     } catch {
       return void setStopFailed(true);
     }
@@ -251,6 +257,10 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
   /** A room conversation: `user` is the member who started it, who is not always the viewer. */
   const room = () => data().origin.room;
   const userName = () => data().user?.name;
+  const roomLink = () => {
+    const gateway = props.state.home() ?? data().origin.gateway;
+    return roomHref({ id: rawAgentId(room()!.id, gateway), gateway });
+  };
   const started = () => agentRunMoment(data().startedAt).replace(/^Yesterday/, "yesterday");
   const place = () => [data().origin.name, data().origin.place].filter(Boolean).join(" · ");
   const surface = () => data().origin.surface && !data().origin.gateway ? SURFACES[data().origin.surface!] : undefined;
@@ -305,22 +315,46 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     </button>;
   }
 
-  const readFirst = (signal: AbortSignal) => fetchAgentConversationFirst(data().id, signal);
+  const readFirst = (signal: AbortSignal) => fetchAgentConversationFirst(data().id, signal, props.state.home());
   const readNothing = async () => null;
   // The page names no hidden agent above or below a run.
   // The caller of a linked run can be hidden, so such a run is read and stopped through its conversation.
-  const readRun = (run: OpenAgentRun["run"]) => (signal: AbortSignal) => run.gateway
-    ? fetchAgentConversationRun(data().id, run.id, signal) : fetchAgentRun(run.agentId, run.id, signal, "visible");
+  // With a linked home gateway, a run of an agent of this computer stays on this computer: only it has the steps.
+  // A room of a linked gateway is not in the conversation routes of this computer, so the home gateway reads and stops all its runs.
+  /** A detail of this computer knows the agents and the user of the linked gateway by other names than the header. */
+  const withHeaderNames = <T extends AgentRunDetail>(found: T): T => {
+    const home = props.state.home();
+    const all = [data().first, ...data().runs];
+    return { ...found, user: data().user ?? found.user, callerName: rows().get(found.id)?.callerName ?? found.callerName,
+      path: found.path?.map((step) => {
+        const known = all.find((row) => row.agentId === step.agentId) ?? all.find((row) => row.agentId === `${step.agentId}@${home}`);
+        return known ? { ...step, agentId: known.agentId, name: known.name, avatar: known.avatar } : step;
+      }) };
+  };
+  const runGateway = (run: OpenAgentRun["run"]) => run.gateway || room() ? props.state.home() : undefined;
+  const readRun = (run: OpenAgentRun["run"]) => async (signal: AbortSignal) => {
+    const home = props.state.home();
+    if (!run.gateway && !home) return fetchAgentRun(run.agentId, run.id, signal, "visible");
+    const gateway = runGateway(run);
+    const found = await fetchAgentConversationRun(data().id, run.id, signal, gateway);
+    return found && home && !gateway ? withHeaderNames(found) : found;
+  };
+  const stopRun = (run: OpenAgentRun["run"]) => async () => {
+    await stopAgentConversationRun(data().id, run.id, runGateway(run));
+  };
 
+  const cards = (runId: string) => approvals.of(runId, data().id, rows());
   const detail = () => <Show when={entry()} keyed>{(current) => {
     const known = () => rows().has(current.run.id);
     return <AgentConversationRun state={stack} entry={current} mode={detailLevel()} canStop={!impersonationStatus()?.active}
       noBack takeFocus={props.phone} onClose={close}
       // A room run is read and stopped through its room.
-      read={!known() ? readNothing : current.run.id === "first" ? readFirst : room() ? undefined : readRun(current.run)}
-      stop={current.run.gateway ? () => stopAgentConversationRun(data().id, current.run.id) : undefined}
-      card={<For each={approvals.of(current.run.id).map((item) => item.request.approvalId)}>{(approvalId) =>
-        <Show when={approvals.of(current.run.id).find((item) => item.request.approvalId === approvalId)}>{(item) =>
+      read={!known() ? readNothing : current.run.id === "first" ? readFirst
+        : room() && !props.state.home() ? undefined : readRun(current.run)}
+      stop={current.run.gateway || props.state.home() ? stopRun(current.run) : undefined}
+      offlineSince={current.run.gateway && current.run.gateway === props.state.home() ? props.state.failedSince() : undefined}
+      card={<For each={cards(current.run.id).map((item) => item.request.approvalId)}>{(approvalId) =>
+        <Show when={cards(current.run.id).find((item) => item.request.approvalId === approvalId)}>{(item) =>
           <AskApprovalCard ask={item().request.ask!} approvalId={approvalId} answered={item().answered}
             connectionLost={approvals.connectionLost()} onAnswer={(approve) => approvals.answer(approvalId, approve)}
             onChangeAccess={changeAccess} />
@@ -337,7 +371,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
           <p class="conversation-meta">
             <Show when={source()} fallback={<Show when={!room()} fallback={<>
               <RoomPersonAvatar name={userName()!} image={data().origin.user?.image} size={18} />
-              <span>{roomOriginText(data().origin)}</span>
+              <A href={roomLink()}>{roomOriginText(data().origin)}</A>
             </>}>
               <RoomPersonAvatar name={userName() ?? "You"} size={18} />
               <span>{userName() ?? "You"}{surface() ? ` via ${surface()}` : ""}</span>
@@ -363,6 +397,11 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
             </Button>
           </Show>
         </header>
+        <Show when={props.state.unanswered()}>{(gateway) =>
+          <p class="agent-conversations-page-note" role="alert">
+            Couldn’t load this conversation from {gateway()}. <Button size="sm" onClick={() => void props.state.refresh()}>Retry</Button>
+          </p>
+        }</Show>
         <div class="conversation-bar">
         <p class="conversation-summary">
           <For each={conversationSummary(data(), now())}>{(fact, index) => <>

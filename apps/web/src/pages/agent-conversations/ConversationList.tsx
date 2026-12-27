@@ -1,7 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
 import { A, useNavigate } from "@solidjs/router";
 import { formatElapsedTimer } from "@mage/shared/activity-summary";
-import type { AgentConversation } from "@mage/shared/types";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
 import { RoomPersonAvatar } from "../../components/rooms/RoomAgentAvatar";
 import { Icon } from "../../components/ui/Icon";
@@ -12,12 +11,13 @@ import { agentRunClock, agentRunDay, daysAgo } from "../../components/chat/agent
 import {
   conversationAgents, conversationHref, conversationNote, conversationStatus, conversationTree, originStatus, roomOriginText, type ConversationStatus,
 } from "./conversation-facts";
+import type { ListedConversation } from "./page-state";
 
 const headingDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const headingDateWithYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 /** The group of an ended conversation is the day of its end. A date group is keyed by the start of that day. */
-function groupOf(conversation: AgentConversation): string {
+function groupOf(conversation: ListedConversation): string {
   if (conversation.endedAt === undefined) return "running";
   const days = daysAgo(conversation.endedAt);
   return days <= 0 ? "today" : days < 7 ? "week" : String(new Date(conversation.endedAt).setHours(0, 0, 0, 0));
@@ -40,13 +40,15 @@ function ConversationGlyph(props: { status: ConversationStatus }) {
 }
 
 export type ConversationListProps = {
-  conversations: AgentConversation[];
+  conversations: ListedConversation[];
   /** More pages follow, so the last group is not complete. */
   more: boolean;
   /** A filter or a search applies. */
   filtered: boolean;
   userName?: string;
   now: number;
+  /** Each linked gateway answered or failed. */
+  settled: boolean;
 };
 
 /** The Conversations view: running ones first, then the ended ones by the day of their end. */
@@ -56,7 +58,7 @@ export function ConversationList(props: ConversationListProps) {
   const groups = createMemo(() => [...new Set(props.conversations.map(groupOf))]);
   const idsOf = (group: string) => props.conversations.filter((item) => groupOf(item) === group).map((item) => item.id);
   const complete = (group: string) => !props.more || groups().at(-1) !== group;
-  const nothingRunning = () => !props.filtered && !groups().includes("running");
+  const nothingRunning = () => !props.filtered && props.settled && !groups().includes("running");
 
   return <>
     <Show when={nothingRunning()}>
@@ -85,13 +87,14 @@ export function ConversationList(props: ConversationListProps) {
   </>;
 }
 
-function ConversationEntry(props: ConversationListProps & { conversation: AgentConversation; dated: boolean }) {
+function ConversationEntry(props: ConversationListProps & { conversation: ListedConversation; dated: boolean }) {
   const navigate = useNavigate();
   const conversation = () => props.conversation;
   const status = () => conversationStatus(conversation());
   const agents = createMemo(() => conversationAgents(conversation()));
   const note = createMemo(() => conversationNote(conversation()));
   const rows = createMemo(() => new Map(conversationTree(conversation()).map((row) => [row.run.id, row])));
+  const href = (run?: string) => conversationHref(conversation().id, run, conversation().link);
   const time = () => {
     const end = conversation().endedAt;
     if (end === undefined) return formatElapsedTimer(props.now - conversation().startedAt);
@@ -107,12 +110,12 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
 
   return <article class="agent-conversations-page-entry" onClick={(event) => {
     // The links navigate by themselves.
-    if (!(event.target as Element).closest("a")) navigate(conversationHref(conversation().id));
+    if (!(event.target as Element).closest("a")) navigate(href());
   }}>
     <div class="agent-conversations-page-top">
       <ConversationGlyph status={status()} />
       <h3>
-        <A data-focus={`entry:${conversation().id}`} href={conversationHref(conversation().id)}>{conversation().title}</A>
+        <A data-focus={`entry:${conversation().id}`} href={href()}>{conversation().title}</A>
       </h3>
       <span class="agent-conversations-page-stack" aria-hidden="true">
         <For each={agents().slice(0, 5)}>{(agent) =>
@@ -141,13 +144,13 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
       <ul class="agent-conversations-page-tree" role="list">
         <li>
           <A class="agent-conversations-page-row" style={{ "--depth": 0 }} data-focus={`first:${conversation().id}`}
-            href={conversationHref(conversation().id, "first")}>
+            href={href("first")}>
             <span />
             <span class="agent-conversations-page-avatar" style={{ "--size": "20px" }} aria-hidden="true">
               <AgentAvatarFill agentId={conversation().origin.agentId} avatar={conversation().origin.avatar} />
             </span>
             <b>{conversation().origin.name}</b>
-            <AgentRunStatus run={originStatus(conversation())} now={props.now} />
+            <AgentRunStatus run={{ ...originStatus(conversation()), ...conversation().originOffline }} now={props.now} />
             <span class="agent-conversations-page-task">{conversation().request}</span>
             <time>{agentRunClock(conversation().startedAt)}</time>
           </A>
@@ -156,7 +159,7 @@ function ConversationEntry(props: ConversationListProps & { conversation: AgentC
           <Show when={rows().get(id)}>{(row) =>
             <li>
               <A class="agent-conversations-page-row" style={{ "--depth": row().depth }} data-run-id={id}
-                data-focus={`run:${id}`} href={conversationHref(conversation().id, id)}>
+                data-focus={`run:${id}`} href={href(id)}>
                 <span class="agent-conversations-page-guides" aria-hidden="true">
                   <For each={row().lines.filter((level) => level > 0)}>{(level) => <i style={{ "--level": level }} />}</For>
                   <Show when={row().depth > 0}><i class={row().last ? "elbow" : "tee"} style={{ "--level": row().depth }} /></Show>

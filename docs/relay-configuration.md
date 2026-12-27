@@ -85,6 +85,28 @@ Streams can continue after that deadline.
 An ordinary redirect stays inside the selected gateway and the allowed GET routes, or the relay returns `unsafe_remote_redirect`.
 The relay returns `gateway_offline` with status 502 when the remote fetch fails.
 
+## Agent conversations on linked gateways
+
+These routes go to a linked gateway only with the prefix `/api/relay/gateways/:name`.
+Without the prefix, they stay local, also with `agent=pom@<name>`.
+
+| Method | Path after `/api` |
+| --- | --- |
+| GET | `/agent-conversations`, `/agent-conversations/runs` |
+| GET | `/agent-conversations/:id`, `/agent-conversations/:id/first`, `/agent-conversations/:id/runs/:runId` |
+| POST | `/agent-conversations/:id/stop`, `/agent-conversations/:id/runs/:runId/stop` (no body) |
+
+The relay changes the `agent` query value:
+
+- `pom@<name>` becomes `pom`.
+- A local `lode` becomes `lode@<name of this computer>`.
+- An agent of a third gateway stays unchanged, so it matches nothing.
+
+In each answer, an agent of the linked gateway gets the suffix, a relayed avatar URL and `gateway`.
+An agent of this computer gets its local ID and avatar, and no `gateway`.
+The caller `user` stays `user`. A room ID in `origin` gets the suffix.
+The gateway sends `agent_run_changed` of a linked gateway to a page socket after `subscribeStatus`.
+
 ## Rooms on linked gateways
 
 The [Rooms API](api.md#rooms) is available under

@@ -1,3 +1,4 @@
+import { conversationHref } from "../../pages/agent-conversations/conversation-facts";
 import { A } from "@solidjs/router";
 import { formatElapsedTimer } from "@mage/shared/activity-summary";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
@@ -42,7 +43,7 @@ function conversationFacts(conversation: AskedConversation): string {
 
 export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trigger: HTMLElement) => void; openId?: string;
   /** Without it, there is no "Open conversation". */
-  conversations?: AskedConversation[] }) {
+  conversations?: (AskedConversation & { gateway?: string })[] }) {
   const linked = () => props.conversations?.filter((conversation) => props.runs.some((run) => run.conversationId === conversation.id)) ?? [];
   const [now, setNow] = createSignal(Date.now());
   const working = createMemo(() => props.runs.some((run) => run.status === "working" && !offline(run)));
@@ -71,7 +72,7 @@ export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trig
     </li>}</Index>
   </ul>
   <Index each={linked()}>{(conversation) => <p class="feed-asked-conversation">
-    <A class="agent-conversations-open" href={`/agent-conversations/${encodeURIComponent(conversation().id)}`}>
+    <A class="agent-conversations-open" href={conversationHref(conversation().id, undefined, conversation().gateway)}>
       <Icon name="bot-message-square" size={14} aria-hidden="true" />Open conversation
     </A>
     <span>{conversationFacts(conversation())}</span>

@@ -1,6 +1,7 @@
-import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { PageToolbar } from "../components/PageToolbar";
+import { RemoteAgentMark } from "../components/RemoteAgentMark";
 import { ActionMenu, type ActionMenuItem } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -105,7 +106,8 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
   const agentItems = (): ActionMenuItem[] => [
     { label: "Any agent", icon: "user", checked: !page.filter().agent, onSelect: () => navigate({ agent: "" }) },
     ...(page.meta()?.agents ?? []).map((agent) => ({
-      label: agent.name, leading: agentAvatar(agent), checked: page.filter().agent === agent.agentId,
+      label: agent.name, suffix: agent.gateway ? <RemoteAgentMark gateway={agent.gateway} /> : undefined,
+      leading: agentAvatar(agent), checked: page.filter().agent === agent.agentId,
       onSelect: () => navigate({ agent: agent.agentId }),
     })),
   ];
@@ -139,6 +141,12 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
             </>} />
           <SearchField label="Find a run" value={draft()} onInput={search} />
         </div>
+        <For each={page.unanswered().map((reader) => reader.gateway)}>{(gateway) =>
+          <p class="agent-conversations-page-note" role="alert">
+            Couldn’t load conversations from {gateway}.{" "}
+            <Button size="sm" onClick={() => void page.unanswered().find((reader) => reader.gateway === gateway)?.refresh()}>Retry</Button>
+          </p>
+        }</For>
         <Show when={page.loaded()} fallback={
           <Show when={page.failed()} fallback={<p class="agent-conversations-page-note" role="status">Loading…</p>}>
             <p class="agent-conversations-page-note" role="alert">
@@ -147,17 +155,18 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
           </Show>
         }>
           {(loaded) => <>
-            <Show when={!filtered() || count()} fallback={
+            <Show when={!filtered() || count() || !page.settled()} fallback={
               <div class="agent-conversations-page-empty">
                 <p><b>No runs match.</b> Try another word or agent.</p>
                 <button type="button" class="agent-conversations-page-clear" onClick={clearFilters}>Clear filters</button>
               </div>
             }>
               <Show when={loaded().filter.view === "runs"} fallback={
-                <ConversationList conversations={loaded().conversations} more={!!loaded().next} filtered={filtered()}
+                <ConversationList conversations={loaded().conversations} more={!!loaded().more} filtered={filtered()}
+                  settled={page.settled()}
                   userName={page.meta()?.user?.name} now={now()} />
               }>
-                <Show when={loaded().runs.length} fallback={
+                <Show when={loaded().runs.length || !page.settled()} fallback={
                   <div class="agent-conversations-page-empty">
                     <p><b>No runs yet.</b> When one agent asks another, the run shows up here.</p>
                   </div>
@@ -166,7 +175,7 @@ function AgentConversationsContent(props: { page: AgentConversationsPageState })
                 </Show>
               </Show>
             </Show>
-            <Show when={loaded().next}>
+            <Show when={loaded().more}>
               <div class="agent-conversations-page-more">
                 <Button size="md" disabled={page.moreState() === "loading" || !page.pageable()} onClick={() => void page.loadMore()}>Load more</Button>
                 <Show when={page.moreState() === "failed"}><p role="alert">Couldn’t load more. Try again.</p></Show>

@@ -43,9 +43,16 @@ export function createConversationApprovals(chat: Accessor<{ agentId: string; co
   onCleanup(() => cleanup?.());
 
   return {
-    /** The requests of one run, oldest first. */
-    of: (runId: string) => items()
-      .filter((item) => item.request.ask && (item.request.ask.parentRunId ?? item.request.ask.viaRunId) === runId)
+    /**
+     * The requests of one conversation that show in one run, oldest first. A request of a run that the outline
+     * does not have shows in the first agent. One chat can have several conversations at work.
+     */
+    of: (runId: string, conversationId: string, rows: ReadonlyMap<string, unknown>) => items()
+      .filter(({ request: { ask } }) => {
+        if (ask?.conversationId !== conversationId) return false;
+        const asking = ask.parentRunId ?? ask.viaRunId;
+        return (asking && rows.has(asking) ? asking : "first") === runId;
+      })
       .sort((a, b) => a.request.ask!.requestedAt - b.request.ask!.requestedAt),
     connectionLost,
     answer(approvalId: string, approve: boolean) {

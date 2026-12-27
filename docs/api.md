@@ -825,12 +825,15 @@ conversations of the signed-in user, from the store of this gateway. They return
 
 Both responses have `counts` (`conversations` that run, and distinct `agents`
 with a `working` run), `agents` (`{ agentId, name, avatar? }[]`, every agent in
-the visible runs, by name), `access`, and optional `user` (`{ name }`) and `next`.
-`counts` and `agents` ignore `agent` and `q`. `access` names the agents that the
+the visible runs, by name), `live`, `access`, and optional `user` (`{ name }`) and `next`.
+`live` has the IDs of the running conversations that `counts` counts. An agent
+with a `working` run has `working: true`. An agent of a linked gateway has
+`gateway`. `counts`, `live` and `agents` ignore `agent` and `q`. `access` names the agents that the
 viewer can use. When it changes, read the older pages again.
 
 | Query | Meaning |
 | --- | --- |
+| `started` | `here` gives only the conversations that started on this gateway. It applies to entries, `counts`, `live`, `agents` and paging. |
 | `agent` | An agent ID as the API gives it (`pom` or `pom@ridge`). The agent asks or is asked. |
 | `q` | Text in the task, in the name of either agent, or in the title. Case does not count. `%` and `_` are plain characters. |
 | `limit` | Ended conversations (default 30) or runs that are not live (default 50) on one page, at most 100. |
@@ -892,6 +895,10 @@ this computer has its local `id` and `avatar`, and no `gateway`. In
 | `GET /api/agent-conversations/:id/runs/:runId` | `AgentRunDetail` of one visible run, without the names of hidden agents. The page uses it for a run of a linked gateway. |
 | `POST /api/agent-conversations/:id/runs/:runId/stop` | Stops that run and the runs below it. |
 
+The first row has `needsOk` while a request that the first agent made waits for the OK of the user. `.../first` and `.../runs/:runId` have `fullView: false` when the viewer may not use the Full view.
+
+A linked gateway can read these routes through the [relay](relay-configuration.md#agent-conversations-on-linked-gateways).
+
 The three routes for one conversation give the same 404 body when Natural conversations is off, the ID is unknown, the conversation belongs to another user, or the viewer can see no run of it. A room conversation follows the access to its room in place of the user: without it, each route returns that 404. Its `origin.room` and `user` name the room and the member who started it, and `canStop` is true for that member and the room owner. `first` and its steps come from the room log. `POST .../stop` and `POST .../runs/:runId/stop` return 403 to other members, and stop as in the room. `endedAt` of the page is absent while the page is live. `GET /api/agents/:id/agent-runs?conversation=…` also returns `conversations`: `{ id, startedAt, endedAt?, agents, working, runs }[]`, where `agents` and `runs` count the first agent.
 
 `timeline` has these fields:
@@ -911,7 +918,7 @@ A room conversation also takes `?view=timeline`, with the access rule of the roo
 A request of a linked agent reaches the page as a `device_approval_request` with
 `tool: "ask_agent"`, `toolCallId` (the run ID), empty `cwd` and `arguments`, and
 `ask`: `{ asking: { id, name }, asked: { id, name }, message, files?, runId,
-viaRunId?, parentRunId?, requestedAt, endsAt, connected }`. `files` is `{ name, size }[]`. The same `approvalId` sent again updates the
+conversationId, viaRunId?, parentRunId?, requestedAt, endsAt, connected }`. `files` is `{ name, size }[]`. For a conversation that started on the linked gateway, `parentRunId` is the asking run as that gateway sent it. The same `approvalId` sent again updates the
 card. The page answers with `device_approval_answer`.
 
 `GET|PUT /api/relay/device-settings?agentId=<id@gateway>&chat=<chat>` also has

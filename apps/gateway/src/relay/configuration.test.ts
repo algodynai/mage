@@ -664,6 +664,16 @@ describe("configuration body ownership", () => {
     expect(records).toEqual([]);
   });
 
+  it.each(["/api/agent-conversations/c1/stop", "/api/agent-conversations/c1/runs/r1/stop"])(
+    "refuses a body without a length header on %s", async (path) => {
+      const { relayConfiguration } = await import("./configuration.js");
+      const request = new Request(`http://localhost${prefix()}${path}`, { method: "POST", body: "{}", headers: { origin } });
+      const forward = vi.fn();
+      const result = await relayConfiguration(request, fixture.gateways, forward);
+      expect(await (result as Response).json()).toEqual({ error: "body_not_allowed" });
+      expect(forward).not.toHaveBeenCalled();
+    });
+
   it("returns a bounded error when the body read fails", async () => {
     const { relayConfiguration } = await import("./configuration.js");
     const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(new Error("private read error")); } });

@@ -14,7 +14,7 @@ export function createMenuDismiss(open: () => boolean, root: () => HTMLElement |
   });
 }
 
-export type ActionMenuItem = { label: string; detail?: string; icon?: IconName; /** Before the label, in place of an icon. */ leading?: JSX.Element; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
+export type ActionMenuItem = { label: string; detail?: string; icon?: IconName; /** Before the label, in place of an icon. */ leading?: JSX.Element; /** After the label. */ suffix?: JSX.Element; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
 
 /** A selectable action list with optional separation before destructive actions. */
 export function ActionMenu(props: { label: string; class: string; trigger: JSX.Element; items: ActionMenuItem[]; disabled?: boolean; fitViewport?: boolean; placement?: "overlap"; selection?: boolean; separateDanger?: boolean; menuClass?: string; appearance?: "batch" }) {
@@ -90,7 +90,7 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
             onClick={() => { if (!item.disabled) { close(true); item.onSelect(); } }}>
             <Show when={item.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>
             {item.leading}
-            <span>{item.label}<Show when={item.detail}><small class="action-menu-detail">{item.detail}</small></Show></span>
+            <span>{item.label}{item.suffix}<Show when={item.detail}><small class="action-menu-detail">{item.detail}</small></Show></span>
             <Show when={item.checked}><Icon name="check" class="action-menu-check" aria-hidden="true" /></Show>
           </button>
         </>}</For>

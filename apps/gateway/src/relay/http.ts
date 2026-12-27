@@ -7,6 +7,7 @@ import { SidebarOrderStore } from "../durable-mode/sidebar-order-store.js";
 import { allowsCatalogWriteOrigin } from "../server/extension-catalog-policy.js";
 import { createRelayedFileOpen, createRelayedFileView, createRelayedMcpView, revokeMcpAppSession } from "../mcp-apps/views.js";
 import { addGatewaySuffix, isSupportedRemoteAgentId } from "./agent-id.js";
+import { suffixAgentConversations } from "./agent-conversations.js";
 import { MAX_UPLOAD_SIZE_BYTES } from "../media/upload.js";
 import { getLinkedGateways, isLoopbackForwardedFor, isTrustedRequest, resolveRemoteAgent } from "./state.js";
 import {
@@ -184,7 +185,9 @@ async function forward(
   const roomSummary = pathname === "/api/rooms" || /^\/api\/rooms\/(?!recipients$)[^/]+$/.test(pathname);
   // Room runs have the shape of agent runs.
   const roomRunRoute = /^\/api\/rooms\/[^/]+\/agent-runs(?:\/|$)/.test(pathname);
-  let body = roomRoute && !roomRunRoute ? suffixRoomFields(rawBody, gateway.name, roomSummary) : suffixAgentIds(rawBody, gateway.name);
+  let body = roomRoute && !roomRunRoute ? suffixRoomFields(rawBody, gateway.name, roomSummary)
+    : /^\/api\/agent-conversations(?:\/|$)/.test(pathname) ? suffixAgentConversations(rawBody, gateway.name)
+      : suffixAgentIds(rawBody, gateway.name);
   if (response.ok && request.method === "GET" && pathAndQuery.split("?")[0] === "/api/agents" && Array.isArray(body)) {
     body = (rawBody as RemoteAgent[]).filter(isRelayedAgent).map((agent) => suffixAgent(agent, gateway.name));
   }

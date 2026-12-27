@@ -712,12 +712,24 @@ describe("Agent Conversations panel link and titles", () => {
     expect(getByRole(panel(), "link", { name: "All of Pom's runs" }).getAttribute("href")).toBe("/agent-conversations?view=runs&agent=pom");
   });
 
-  it("has no link in the chat of a linked agent", async () => {
+  it("links to all runs of a linked agent with its gateway suffix", async () => {
     chatAgent = "pom@Mac-Studio";
     mount();
     await openList();
     await waitFor(() => getByText(panel(), /No agent conversations this week/));
-    expect(queryByRole(panel(), "link", { name: /All of/ })).toBeNull();
+    expect(getByRole(panel(), "link", { name: "All of Pom's runs" }).getAttribute("href")).toBe("/agent-conversations?view=runs&agent=pom%40Mac-Studio");
+  });
+
+  it("opens the conversation of a run of a linked agent with its gateway", async () => {
+    chatAgent = "pom@Mac-Studio";
+    const found = run({ agentId: "lode@Mac-Studio", callerAgentId: "pom@Mac-Studio", name: "Lode" });
+    runs = [found];
+    details = { n2: detail(found) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Lode");
+    await waitFor(() => expect(getByRole(view(), "link", { name: "Open conversation" }).getAttribute("href"))
+      .toBe(`/agent-conversations/${found.conversationId}?run=n2&gateway=Mac-Studio`));
   });
 
   it("shows the conversation title in a row, and the first line of the request without one", async () => {
@@ -840,13 +852,13 @@ describe("Open conversation", () => {
       .toContain("/agent-conversations/c1?run=n3"));
   });
 
-  it("has no link in the chat of a linked agent", async () => {
+  it("links the reply of a linked agent to the conversation with its gateway", async () => {
     chatAgent = "pom@studio";
     runs = [lode({ callerAgentId: "pom@studio", toolCallId: "ask-lode", handedOff: true })];
     summaries = [{ id: "c1", startedAt: 1_000, agents: 2, working: 1, runs: 2 }];
     feed = [{ id: "a1", role: "assistant", text: "I asked Lode.", timestamp: 1, toolCallCount: 1, hasTrace: true }];
     mount();
-    await waitFor(() => expect(container.querySelector(".feed-asked")).toBeTruthy());
-    expect(queryByRole(container, "link", { name: "Open conversation" })).toBeNull();
+    const link = await waitFor(() => getByRole(container, "link", { name: "Open conversation" }));
+    expect(link.getAttribute("href")).toBe("/agent-conversations/c1?gateway=studio");
   });
 });

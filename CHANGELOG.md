@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The Agent Conversations page also lists conversations that started on a linked gateway, in one order by time. Each one opens with its request, place and summary, with **Stop conversation** and the approval card. The chat of a linked agent has **Open conversation** and **All of Pom's runs**. If a linked gateway does not answer, the page shows the rest and names that gateway. Both linked gateways need this version.
 - The conversation page has an Outline / Timeline switch. The Timeline shows one lane per run, with work, waiting and reports on one time scale.
 - A run of an agent on a linked gateway now shows its steps and files. This gateway keeps them while the linked gateway is offline. The Outline and the run header show `@gateway` after the agent name. The Timeline shows the offline time as a dashed bar, not as work or waiting. A live run shows "gateway is offline" while the link is down, and the run detail says when the link went down and what occurs next. Both linked gateways need this version.
 - In Natural conversations, the agent of a scheduled job or a webhook can ask other agents. The run stays "running" until the final answer, then sends one notification and writes one digest, and the job time limit covers the wait. A team job can ask public agents and agents of its team. The job run page has a **Stop** button. The Agent Conversations page and the run detail show the schedule or webhook that started a conversation, and the run pages link to it.

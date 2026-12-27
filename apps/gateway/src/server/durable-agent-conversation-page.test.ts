@@ -276,6 +276,8 @@ it("gives one answer for a conversation of another user, without a visible run, 
     expect(hidden.runs.map((run) => run.agentId)).toEqual(["scout"]);
     expect(JSON.stringify(hidden.runs)).not.toContain("Watch the sky.");
     const first = await (await gateway.request("bob", `/api/agent-conversations/${id}/first`)).text();
+    // A member has no Full view, so the page shows the simple view also for the first agent.
+    expect(JSON.parse(first)).toMatchObject({ fullView: false });
     expect(first).toContain("Count the crates.");
     expect(first).not.toContain("Watch the sky.");
 

@@ -66,7 +66,7 @@ describe("MCP App view host", () => {
     const tab = blankTab();
     const popup = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
     openFile.mockImplementationOnce(async () => {
-      expect(popup).toHaveBeenCalledWith("about:blank");
+      expect(popup).toHaveBeenCalledWith("about:blank", expect.stringMatching(/^mage-file-\d+$/));
       expect(tab.opener).toBeNull();
       return { url: `${origin}/open/file-ticket` };
     });
@@ -79,6 +79,19 @@ describe("MCP App view host", () => {
     expect(openFile.mock.calls[0].slice(0, 3)).toEqual(["agent", "chat", "call-1"]);
     expect(tab.navigations).toEqual([{ url: `${origin}/open/file-ticket`, referrerPolicy: "no-referrer" }]);
     expect(tab.close).not.toHaveBeenCalled();
+  });
+
+  it("gives each blank file window a new name", async () => {
+    const popup = vi.spyOn(window, "open").mockImplementation(() => blankTab() as unknown as Window);
+    loadView.mockResolvedValueOnce({ ...view, server: "yoplai" });
+    mount(undefined, undefined, undefined, undefined, { fileOf: () => ({ fileId: "report", filename: "report.html", mimeType: "text/html", size: 32 }) });
+    await settle();
+    getByRole(container, "button", { name: "Open in browser" }).click();
+    getByRole(container, "button", { name: "Open in browser" }).click();
+    await settle();
+    const named = ["about:blank", expect.stringMatching(/^mage-file-\d+$/)];
+    expect(popup.mock.calls).toEqual([named, named]);
+    expect(popup.mock.calls[0][1]).not.toBe(popup.mock.calls[1][1]);
   });
 
   it("closes a hung browser request after 15 seconds while the file view remains usable", async () => {

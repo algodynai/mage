@@ -30,8 +30,14 @@ describe("decideWindowOpen", () => {
     expect(decideWindowOpen({ url: "", frameName: "mage-oauth-3" })).toBe("child-window");
   });
 
-  it("keeps MCP app blank windows as child windows", () => {
-    expect(decideWindowOpen({ url: "about:blank", frameName: "" })).toBe("child-window");
+  it("keeps the blank window of the file open button as a child window", () => {
+    expect(decideWindowOpen({ url: "about:blank", frameName: "mage-file-1" })).toBe("child-window");
+    expect(decideWindowOpen({ url: "", frameName: "mage-file-2" })).toBe("child-window");
+  });
+
+  it.each(["", "_blank", "unknown"])("denies a blank window with the name %j", (frameName) => {
+    expect(decideWindowOpen({ url: "about:blank", frameName })).toBe("deny");
+    expect(decideWindowOpen({ url: "", frameName })).toBe("deny");
   });
 
   it("sends other web and mail links to the system browser", () => {

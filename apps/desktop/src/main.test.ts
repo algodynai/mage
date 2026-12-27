@@ -199,7 +199,7 @@ it("uses a Chrome user agent only in OAuth child windows", async () => {
   const chromeUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36";
   expect(sendRequest(openChild("https://idp.example/auth", "mage-oauth"))).toEqual({ "User-Agent": chromeUA, Accept: "text/html" });
   expect(sendRequest(openChild("about:blank", "mage-oauth-1"), "user-agent")).toEqual({ "user-agent": chromeUA, Accept: "text/html" });
-  expect(sendRequest(openChild("about:blank", ""))).toEqual({ "User-Agent": desktopUA, Accept: "text/html" });
+  expect(sendRequest(openChild("about:blank", "mage-file-1"))).toEqual({ "User-Agent": desktopUA, Accept: "text/html" });
   expect(sendRequest(opener)).toEqual({ "User-Agent": desktopUA, Accept: "text/html" });
 });
 

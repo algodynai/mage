@@ -67,6 +67,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- The desktop app keeps HTML files and dashboards visible when their code opens a blank window. The app now refuses that window, so `window.open` returns `null`.
 - In dark mode, dark logos on the Settings pages are visible again: they use a light tile. A logo that does not load shows the line icon of its row.
 - When you turn on multi-user on a running gateway, `/ws` and `/ws/device` now need a sign-in without a restart. Mage closes the open sockets that have no account, and an open tab goes to the sign-in page. Link your devices again after you turn on multi-user.
 - Text in Markdown, Word and PDF previews can be selected, copied with the keyboard and used from the right-click menu. PDFs opened from a chat behave the same.

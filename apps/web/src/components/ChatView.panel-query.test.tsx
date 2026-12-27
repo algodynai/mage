@@ -372,4 +372,27 @@ describe("?mcp= on a chat route", () => {
     mount("/chat/sage?panel=extensions&ext=exa&mcp=docs");
     await waitFor(() => expect(location.search).toBe("?panel=extensions&ext=exa"));
   });
+
+  it("asks before close, another panel and another agent when a closed section has an edit", async () => {
+    setCapabilitiesForTests(capabilities);
+    options = { capabilities, extraFetch: (path) => path.startsWith("/api/mcp/servers?")
+      ? Response.json({ servers: [server], canConfigureTeam: true, canEditLabels: true }) : undefined };
+    mount("/chat/sage?panel=extensions&mcp=my%20docs%20%26%20more", { href: "/chat/pom%40ams", label: "Other agent" });
+    const section = () => getByRole(container, "button", { name: "Name and description" });
+    await waitFor(() => expect(section()).toBeTruthy());
+    section().click();
+    fireEvent.input(container.querySelector<HTMLInputElement>('input[maxlength="100"]')!, { target: { value: "Docs" } });
+    section().click();
+    const ask = async (leave: () => void) => {
+      leave();
+      const dialog = await waitFor(() => getByRole(document.body, "alertdialog"));
+      (queryByRole(dialog, "button", { name: "Keep editing" }) as HTMLButtonElement).click();
+      await waitFor(() => expect(queryByRole(document.body, "alertdialog")).toBeNull());
+      expect(container.querySelector<HTMLInputElement>('input[maxlength="100"]')!.value).toBe("Docs");
+    };
+    await ask(() => getByRole(container, "button", { name: "Close panel" }).click());
+    await ask(() => getByRole(container, "button", { name: /^Settings/ }).click());
+    await ask(() => getByRole(container, "link", { name: "Other agent" }).click());
+  });
 });
+

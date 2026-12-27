@@ -320,3 +320,19 @@ test("a name stays saved when the server cannot be read again", async () => {
   await find(() => expect(writes).toHaveLength(2));
   expect(writes[1]![1]).toEqual({ displayName: "Oak", description: "Trees" });
 });
+
+test("an account that needs reconnecting offers Disconnect and a popup Reconnect", async () => {
+  const popup = { location: { href: "" }, closed: false, close: vi.fn() };
+  vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);
+  const view = createExtensionsView();
+  const { writes } = mount({ server: { auth: "oauth", teamState: "needs_reconnect", teamAccount: "lea@example.test" } }, view);
+  await find(() => button("Reconnect"));
+  view.open("cedar", { kind: "mcp" });
+  await find(heading);
+  expect(root.textContent).toContain("lea@example.test");
+  expect(root.textContent).toContain("Needs reconnecting");
+  expect(button("Disconnect")).toBeTruthy();
+  fireEvent.click(button("Reconnect"));
+  await find(() => expect(popup.location.href).toBe("https://provider.example/auth"));
+  expect(writes.map(([url]) => url)).toEqual(["/api/relay/oauth/start"]);
+});

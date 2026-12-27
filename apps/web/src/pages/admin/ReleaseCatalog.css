@@ -26,6 +26,8 @@
 .release-catalog-tag { margin-left: 8px; color: var(--ink-faint); font: 400 12px/16px var(--font); }
 .release-catalog-meta { overflow: hidden; text-overflow: ellipsis; }
 .release-catalog-warning { color: var(--warning); }
+/* The version of a hand-installed row must stay readable on a phone, so its meta line wraps. */
+.release-catalog .list-row-meta:has(.release-catalog-meta--manual) { flex-wrap: wrap; row-gap: 0; white-space: normal; }
 .release-catalog-detail {
   padding: 12px 14px;
   border-radius: var(--r-md);

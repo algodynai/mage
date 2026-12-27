@@ -386,3 +386,43 @@ test("an install from the catalog of a linked gateway shows under Add to the age
   await waitFor(() => expect(button("Add Atlas")).toBeTruthy());
   await waitFor(() => expect(document.activeElement).toBe(button("Browse the catalog")));
 });
+
+// What an MCP extension before 0.3.0 answers for a server without dynamic client registration.
+const oldAnswer = () => new Response("OAuth server does not support dynamic client registration; set oauth.clientId (and oauth.clientSecret if the provider requires one) on this server in mcp.json", { status: 400 });
+
+test.each([
+  { host: undefined, superadmin: false, multiUser: false, where: "this gateway", link: true },
+  { host: "studio", superadmin: true, multiUser: true, where: "studio", link: true },
+  { host: undefined, superadmin: false, multiUser: true, where: "this gateway", link: false },
+  { host: "studio", superadmin: false, multiUser: true, where: "studio", link: false },
+])("an old MCP extension on $where asks for an update, with a catalog link: $link", async ({ host, superadmin, multiUser, where, link }) => {
+  popupStub();
+  mount({ who: { ...requester, gateway: host, multiUser, isSuperadmin: superadmin, user: multiUser ? { id: "ada" } : undefined }, add: oldAnswer });
+  await openAdd();
+  submitUrl();
+  const alert = await waitFor(() => getByRole(root, "alert"));
+  getByText(alert, `Update the MCP extension on ${where}`);
+  getByText(alert, `This server needs a client ID, and the MCP extension on ${where} is too old to ask for one. Version 0.3.0 or later is needed.`);
+  expect(root.textContent).not.toContain("mcp.json");
+  expect(field().value).toBe(url);
+  expect(field().getAttribute("aria-invalid")).toBe("false");
+  await waitFor(() => expect(button("Add and connect").hasAttribute("disabled")).toBe(false));
+  if (!link) {
+    getByText(alert, `Ask an admin of ${where} to update it.`);
+    expect(queryByRole(root, "button", { name: "Open Extensions" })).toBeNull();
+    return;
+  }
+  expect(alert.textContent).not.toContain("Ask an admin");
+  fireEvent.click(button("Open Extensions"));
+  await waitFor(() => getByRole(root, "heading", { name: "Catalog" }));
+  expect(queryByRole(document.body, "button", { name: "Discard" })).toBeNull();
+});
+
+test("another add error keeps its own text and marks the field", async () => {
+  popupStub();
+  mount({ add: () => new Response("MCP server URL must be HTTP or HTTPS without embedded credentials", { status: 400 }) });
+  await openAdd();
+  submitUrl();
+  await waitFor(() => expect(getByRole(root, "alert").textContent).toBe("MCP server URL must be HTTP or HTTPS without embedded credentials"));
+  expect(field().getAttribute("aria-invalid")).toBe("true");
+});

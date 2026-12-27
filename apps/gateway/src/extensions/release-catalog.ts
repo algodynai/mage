@@ -1,11 +1,12 @@
 import { beginActiveWork } from "../agents/active-turns.js";
 import { platformName } from "@mage/shared/branding";
+import { compareVersions } from "@mage/shared/compare-versions";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
-  discoverExternalExtensions, extensionIdSchema, readInstallRecord,
+  discoverExternalExtensions, extensionIdSchema, extensionVersionSchema, readInstallRecord,
   type GatewayConfig, type InstallRecord, type ReleaseCatalogAgentRef, type ReleaseCatalogEntry,
   type ReleaseCatalogErrorCode, type ReleaseCatalogRow, type ReleaseCatalogView,
 } from "@mage/shared";
@@ -23,31 +24,6 @@ const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
 // Allow an XML prolog, but require SVG to be the root element.
 const svgRoot = /^(?:\s|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE\s+svg(?=[\s>])[^>]*>)*<svg(?=[\s/>])/;
 const catalogIcons = new Map<string, Promise<string | undefined>>();
-
-function compareVersions(left: string, right: string): number {
-  const split = (v: string) => v.split("+", 1)[0].split(/-(.*)/, 2);
-  const [leftVersion, leftPre] = split(left);
-  const [rightVersion, rightPre] = split(right);
-  const leftNumbers = leftVersion.split(".");
-  const rightNumbers = rightVersion.split(".");
-  for (let i = 0; i < 3; i++) {
-    const difference = Number(leftNumbers[i]) - Number(rightNumbers[i]);
-    if (difference) return difference;
-  }
-  if (leftPre === rightPre) return 0;
-  if (!leftPre || !rightPre) return leftPre ? -1 : 1;
-  const a = leftPre.split(".");
-  const b = rightPre.split(".");
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    if (a[i] === b[i]) continue;
-    const aNumeric = /^\d+$/.test(a[i]);
-    const bNumeric = /^\d+$/.test(b[i]);
-    if (aNumeric && bNumeric) return Number(a[i]) - Number(b[i]);
-    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
-    return a[i] < b[i] ? -1 : 1;
-  }
-  return a.length - b.length;
-}
 
 export class CatalogOperationError extends Error {
   readonly code?: ReleaseCatalogErrorCode;
@@ -67,6 +43,16 @@ async function lstat(directory: string) {
   try { return await fs.lstat(directory); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
+/** The version in the `manifest.json` of a manual install. Never fails the list. */
+async function manualVersion(folder: string): Promise<string | undefined> {
+  try {
+    const manifest = JSON.parse(await fs.readFile(path.join(folder, "manifest.json"), "utf8"));
+    return extensionVersionSchema.safeParse(manifest?.version).data;
+  } catch {
     return undefined;
   }
 }
@@ -154,8 +140,11 @@ export async function listReleaseCatalog(config: GatewayConfig, refresh = false)
     const target = path.join(root, entry.id);
     const stat = await lstat(target);
     const install = stat?.isDirectory() ? await readInstallRecord(target) : undefined;
-    entries.push(row(config, entry.id, entry, install, hit?.managed === "manual" || !!stat && !install ||
-      reservedExtensionIds().some((id) => id.toLowerCase() === key)));
+    const manual = hit?.managed === "manual" || !!stat && !install ||
+      reservedExtensionIds().some((id) => id.toLowerCase() === key);
+    const listedRow = row(config, entry.id, entry, install, manual);
+    if (manual) listedRow.installedVersion = await manualVersion(hit?.managed === "manual" ? hit.path : target);
+    entries.push(listedRow);
     listed.add(key);
   }
   const names = await fs.readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
@@ -169,7 +158,9 @@ export async function listReleaseCatalog(config: GatewayConfig, refresh = false)
     const id = hit?.id ?? folder.name;
     if (listed.has(id.toLowerCase())) continue;
     const install = folder.isDirectory() ? await readInstallRecord(location) : undefined;
-    entries.push({ ...row(config, id, undefined, install, !install), name: hit?.extension.displayName, description: hit?.extension.description });
+    const folderRow = row(config, id, undefined, install, !install);
+    if (!install) folderRow.installedVersion = await manualVersion(location);
+    entries.push({ ...folderRow, name: hit?.extension.displayName, description: hit?.extension.description });
     listed.add(id.toLowerCase());
   }
   await Promise.all(entries.map(async (entry) => {

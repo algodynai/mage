@@ -56,6 +56,11 @@
       "import": "./dist/tool-labels.js",
       "types": "./dist/tool-labels.d.ts"
     },
+    "./compare-versions": {
+      "development": "./src/compare-versions.ts",
+      "import": "./dist/compare-versions.js",
+      "types": "./dist/compare-versions.d.ts"
+    },
     "./mcp-url": {
       "development": "./src/mcp-url.ts",
       "import": "./dist/mcp-url.js",

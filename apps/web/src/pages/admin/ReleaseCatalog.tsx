@@ -2,6 +2,7 @@ import { Icon } from "../../components/ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
 import { For, Match, Show, Switch, createComputed, createMemo, createResource, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
 import type { ReleaseCatalogRow } from "@mage/shared";
+import { compareVersions } from "@mage/shared/compare-versions";
 import { changeReleaseCatalog, fetchCatalogRuntime, fetchReleaseCatalog, lostCatalogResponse, releaseCatalogChanged, saveCatalogRuntimePath } from "../../api/release-catalog";
 import type { GatewayName } from "../../api/gateway";
 import { clearUnknownExtensionUpdate, enqueueExtensionUpdate, extensionUpdateRow, formatWaitingMessage } from "../../lib/extension-updates";
@@ -220,9 +221,16 @@ export function ReleaseCatalog(props: {
     const rowMeta = () => [
       !entry.runtime && (isInstalled(entry) || entry.usedByAgents > 0) ? usage(entry) : undefined,
       entry.category?.replace(/^./, (letter) => letter.toUpperCase()),
-      entry.installedVersion ?? entry.version,
+      ...versionMeta(),
     ].filter(Boolean);
-    const warning = () => entry.state === "update" ? `${entry.version} available` : entry.state === "incompatible" ? badge(entry) : undefined;
+    /** A hand-installed row never shows the catalog version as the installed one. */
+    const versionMeta = () => entry.state !== "manual" ? [entry.installedVersion ?? entry.version]
+      : entry.installedVersion ? [entry.installedVersion]
+      : ["Version unknown", entry.version && `${entry.version} in the catalog`];
+    const outdatedByHand = () => entry.state === "manual" && !!entry.version && !!entry.installedVersion &&
+      compareVersions(entry.version, entry.installedVersion) > 0;
+    const warning = () => entry.state === "update" || outdatedByHand() ? `${entry.version} available`
+      : entry.state === "incompatible" ? badge(entry) : undefined;
     const action = () => (
       <Button size="sm" variant={entry.state === "update" ? "primary" : "secondary"}
         disabled={waiting()} onClick={() => {
@@ -257,7 +265,7 @@ export function ReleaseCatalog(props: {
       tile={props.icon(entry.iconDataUri)}
       description={entry.tagline}
       meta={rowMeta().length || warning() ? <>
-        <span class="release-catalog-meta">{rowMeta().join(" · ")}</span>
+        <span class="release-catalog-meta" classList={{ "release-catalog-meta--manual": entry.state === "manual" }}>{rowMeta().join(" · ")}</span>
         <Show when={warning()}>{(text) => <span class="release-catalog-warning">{rowMeta().length ? "· " : ""}<span>{text()}</span></span>}</Show>
       </> : undefined}
       actions={
@@ -284,6 +292,10 @@ export function ReleaseCatalog(props: {
         <Show when={selected() === entry.id}>
           <div class="release-catalog-detail">
             <Show when={entry.description}><p>{entry.description}</p></Show>
+            <Show when={entry.state === "manual"}>
+              <p>Installed by hand, so {configuredPlatformName()} can’t update it.{entry.version
+                ? " Update the files yourself, or remove the folder from the gateway’s extensions folder and install it from here." : ""}</p>
+            </Show>
             <Show when={docs()}>{(url) => <a href={url()} target="_blank" rel="noreferrer">Documentation</a>}</Show>
             <Show when={entry.runtime && entry.installedVersion}>
               <RuntimePath gateway={props.gateway} id={entry.id} canWrite={props.canWrite && !waiting()} />

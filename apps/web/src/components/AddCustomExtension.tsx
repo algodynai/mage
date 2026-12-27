@@ -8,6 +8,7 @@ import { createOAuthPopupFlow, type OAuthVerdict } from "../lib/oauth-popup-flow
 import { readOAuthResult } from "../lib/oauth-return";
 import { McpOAuthStep } from "./McpOAuthApp";
 import { Button } from "./ui/Button";
+import { WarningBox } from "./ui/Notice";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { configuredPlatformName } from "../lib/capabilities";
 import { ToastNotification, type ToastVariant } from "./ui/Toast";
@@ -16,6 +17,8 @@ import "../pages/ExtensionSettings.css";
 import "./AddCustomExtension.css";
 
 const DUPLICATE_MCP_MESSAGE = "This MCP server has already been added.";
+/** MCP extensions before 0.3.0 answer with this text and cannot ask for an OAuth app. Released versions do not change. */
+const OUTDATED_MCP_PREFIX = "OAuth server does not support dynamic client registration";
 
 /**
  * Adds an MCP server to an agent. It is the add view of the Extensions panel while `open`. It stays mounted
@@ -32,6 +35,8 @@ export function AddCustomExtension(props: {
   /** The list is on screen: a waiting or failed sign-in shows under it. */
   listShown: boolean;
   onClose: () => void;
+  /** Opens the catalog of this gateway. Absent when this person cannot open it. */
+  onOpenCatalog?: () => void;
   /** Typed values that a close of the view drops. */
   onDirtyChange: (dirty: boolean) => void;
   reload: () => Promise<boolean>;
@@ -46,6 +51,8 @@ export function AddCustomExtension(props: {
   const [pickedScope, setMcpScope] = createSignal<McpScope>();
   const mcpScope = (): McpScope => !props.user || (props.popup && props.singleUser) ? "team" : pickedScope() ?? "personal";
   const [mcpError, setMcpError] = createSignal<string>();
+  const mcpOutdated = () => mcpError()?.startsWith(OUTDATED_MCP_PREFIX) ?? false;
+  const gatewayLabel = () => props.gateway ?? "this gateway";
   const oauthResult = props.popup ? undefined : readOAuthResult();
   const [mcpAddedToast, setMcpAddedToast] = createSignal<{ message: string; variant: ToastVariant } | undefined>(oauthResult
     ? { message: oauthResult.status === "connected" ? "Connected" : oauthResult.error ?? "Connection failed.", variant: oauthResult.status === "connected" ? "success" : "error" }
@@ -394,8 +401,17 @@ export function AddCustomExtension(props: {
               <input id={urlId} class="ext-config-input" type="url" placeholder="https://example.com/mcp" autocomplete="off" spellcheck={false}
                 ref={(element) => { urlInput = element; queueMicrotask(() => element.focus()); }}
                 value={mcpUrl()} onInput={(event) => setMcpUrl(event.currentTarget.value)}
-                aria-invalid={!!mcpError()} aria-describedby={mcpError() ? urlErrorId : undefined} />
-              <Show when={mcpError()}>{(message) => <p id={urlErrorId} role="alert" class="ext-add-error">{message()}</p>}</Show>
+                aria-invalid={!!mcpError() && !mcpOutdated()} aria-describedby={mcpError() && !mcpOutdated() ? urlErrorId : undefined} />
+              <Show when={!mcpOutdated() && mcpError()}>{(message) => <p id={urlErrorId} role="alert" class="ext-add-error">{message()}</p>}</Show>
+              <Show when={mcpOutdated()}>
+                <WarningBox role="alert" class="ext-add-outdated">
+                  <strong>Update the MCP extension on {gatewayLabel()}</strong>
+                  <span>This server needs a client ID, and the MCP extension on {gatewayLabel()} is too old to ask for one. Version 0.3.0 or later is needed.</span>
+                  <Show when={props.onOpenCatalog} fallback={<span>Ask an admin of {gatewayLabel()} to update it.</span>}>
+                    <button type="button" class="ext-add-link" onClick={() => props.onOpenCatalog?.()}>Open Extensions</button>
+                  </Show>
+                </WarningBox>
+              </Show>
             </div>
             <Show when={!props.singleUser}>
               <div class="ext-config-field">

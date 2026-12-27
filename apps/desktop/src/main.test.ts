@@ -29,11 +29,13 @@ const desktop = vi.hoisted(() => ({
   setPath: vi.fn(),
   whenReady: vi.fn(async () => {}),
   menu: vi.fn((template: MenuItemConstructorOptions[]) => ({
+    popup: (): void => desktop.popup(template),
     getMenuItemById: (id: string) => (template[0].submenu as MenuItemConstructorOptions[]).find((item) => item.id === id),
   })),
   loadFile: vi.fn<(_file: string, _options: { query: { mode: string } }) => Promise<void>>(),
   loadURL: vi.fn<(_url: string) => Promise<void>>(),
   execute: vi.fn<(_code: string) => Promise<void>>(),
+  popup: vi.fn(),
   themeMessage: vi.fn<(name: string, listener: (event: { senderFrame: unknown; returnValue?: unknown }, action: string) => void) => void>(),
   ipcHandle: vi.fn<(name: string, listener: (event: { senderFrame: unknown }, action: string) => unknown) => void>(),
   ipcSend: vi.fn(),
@@ -72,6 +74,7 @@ vi.mock("electron", () => ({
   },
   autoUpdater: nativeAutoUpdater,
   BrowserWindow: class {
+    static fromWebContents = () => null;
     constructor(options: BrowserWindowConstructorOptions) { desktop.options(options); }
     on = desktop.onWindowEvent;
     once = vi.fn();
@@ -567,4 +570,13 @@ it("marks arrival played via desktop-update IPC only from the current frame", as
     version: "0.31.2",
     arrivalPending: false,
   });
+});
+
+it("gives each new web contents a right-click menu", async () => {
+  const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() });
+  await import("./main.js");
+  const contentsCreated = desktop.onAppEvent.mock.calls.find(([name]) => name === "web-contents-created")![1];
+  contentsCreated({ preventDefault: vi.fn() }, contents);
+  contents.emit("context-menu", {}, { isEditable: false, selectionText: "blue heron", editFlags: { canCopy: true } });
+  expect(desktop.popup.mock.calls).toEqual([[[expect.objectContaining({ label: "Copy" })]]]);
 });

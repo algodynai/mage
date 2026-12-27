@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell, type MenuItem, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { attachContextMenu } from "./context-menu.js";
 import { createDesktopTheme } from "./desktop-theme.js";
 import { attachDesktopFolderPicker } from "./desktop-folder.js";
 import { attachDesktopExtensionUpdates } from "./desktop-extension-updates.js";
@@ -187,6 +188,7 @@ const oauthWindows = new WeakSet<WebContents>();
 
 /** Handlers for every web contents, including OAuth and MCP app child windows. */
 app.on("web-contents-created", (_event, contents) => {
+  attachContextMenu(contents);
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.on("did-create-window", (child, { frameName }) => {
     if (isOAuthFrame(frameName)) oauthWindows.add(child.webContents);

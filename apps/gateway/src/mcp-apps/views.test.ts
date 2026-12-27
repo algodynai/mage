@@ -249,7 +249,7 @@ describe("MCP Apps gateway views", () => {
     expect(await opened.text()).toBe('<svg xmlns="http://www.w3.org/2000/svg"/>');
   });
 
-  it("opens text and data as UTF-8 plain text while refusing Markdown and other files", async () => {
+  it("opens text and data as UTF-8 plain text while refusing other files", async () => {
     for (const [filename, mimeType] of [
       ["riverstone.txt", "text/plain"], ["riverstone.csv", "text/csv"], ["riverstone.json", "application/json"],
       ["riverstone.js", "application/javascript"], ["riverstone.custom", "application/vnd.riverstone+json"],
@@ -264,10 +264,67 @@ describe("MCP Apps gateway views", () => {
       expect(opened.headers.get("content-length")).toBe("25");
       expect(await opened.text()).toBe("<script>plain</script>\né");
     }
-    for (const [filename, mimeType] of [["notes.md", "text/markdown"], ["notes.markdown", "application/octet-stream"], ["archive.zip", "application/zip"], ["other.png", "image/bmp"]]) {
+    for (const [filename, mimeType] of [["archive.zip", "application/zip"], ["other.png", "image/bmp"]]) {
       const file = await fileRecord(filename, mimeType);
       const response = await fetch(file.endpoint + "/open", { method: "POST", headers: { Origin: "http://localhost:3000" } });
       expect(await response.json()).toEqual({ available: false, reason: "unsupported_type" });
+    }
+  });
+
+  it("opens Markdown as a titled page that carries the source as inert data under a nonce policy", async () => {
+    for (const [filename, mimeType] of [["a&<b>.md", "text/markdown"], ["release.markdown", "application/octet-stream"]]) {
+      const source = "# Notes é\n\n</script><script>alert(1)</script>";
+      const file = await fileRecord(filename, mimeType, source);
+      const issued = await (await fetch(file.endpoint.replaceAll("<", "%3C") + "/open", { method: "POST", headers: { Origin: "http://localhost:3000" } })).json();
+      const opened = await appGet(issued.url);
+      expect(opened.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      const policy = opened.headers.get("content-security-policy")!;
+      const nonce = /'nonce-([^']+)'/.exec(policy)![1];
+      expect(policy).toBe(`default-src 'none'; script-src 'nonce-${nonce}' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox`);
+      const html = await opened.text();
+      expect(opened.headers.get("content-length")).toBe(String(Buffer.byteLength(html)));
+      expect(html).toContain(filename === "release.markdown" ? "<title>release.markdown</title>" : "<title>a&amp;&lt;b&gt;.md</title>");
+      expect(html).toContain('"# Notes é\\n\\n\\u003c/script>\\u003cscript>alert(1)\\u003c/script>"');
+      expect(html).not.toContain("<script>alert(1)");
+      expect((await (await appGet(issued.url)).headers.get("content-security-policy"))).not.toContain(nonce);
+    }
+  });
+
+  it("refuses to open Markdown above the 10 MiB preview limit", async () => {
+    const file = await fileRecord("huge.md", "text/markdown", "x".repeat(10 * 1024 * 1024 + 1));
+    const response = await fetch(file.endpoint + "/open", { method: "POST", headers: { Origin: "http://localhost:3000" } });
+    expect(await response.json()).toEqual({ available: false, reason: "too_large" });
+    const grown = await fileRecord("grown.md", "text/markdown", "small");
+    const issued = await (await fetch(grown.endpoint + "/open", { method: "POST", headers: { Origin: "http://localhost:3000" } })).json();
+    await fs.writeFile(grown.filePath, "x".repeat(10 * 1024 * 1024 + 1));
+    expect((await appGet(issued.url)).status).toBe(404);
+  });
+
+  it("opens a linked agent's Markdown with the same page and size limit", async () => {
+    const fileId = "1ed99053-212b-4003-b148-60c6fb1869b2";
+    const data = (size: number) => JSON.stringify({ server: "yoplai", tool: "send_file", args: {}, result: { structuredContent: { uri: `yoplai-file://${fileId}`, filename: "harbor.md", mimeType: "text/markdown", size } } });
+    const remote = http.createServer((req, res) => {
+      if (req.url?.endsWith("/mcp-apps/small/data")) { res.setHeader("Content-Type", "application/json"); res.end(data(9)); }
+      else if (req.url?.endsWith("/mcp-apps/big/data")) { res.setHeader("Content-Type", "application/json"); res.end(data(10 * 1024 * 1024 + 1)); }
+      else if (req.url === `/api/media/download/${fileId}`) res.end("# Harbor\n");
+      else { res.statusCode = 404; res.end(); }
+    });
+    await new Promise<void>((resolve) => remote.listen(0, "127.0.0.1", resolve));
+    const { getRemoteGatewayStore } = await import("../relay/state.js");
+    const links = getRemoteGatewayStore();
+    links.save({ name: "dock", url: `http://127.0.0.1:${(remote.address() as AddressInfo).port}` });
+    try {
+      const session = gatewayUrl + "/api/agents/harbor%40dock/sessions/linked-md/mcp-apps/";
+      const open = async (call: string) => (await fetch(session + call + "/open", { method: "POST", headers: { Origin: "http://localhost:3000" } })).json();
+      const opened = await appGet((await open("small")).url);
+      expect(opened.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      const html = await opened.text();
+      expect(html).toContain("<title>harbor.md</title>");
+      expect(html).toContain('"# Harbor\\n"');
+      expect(await open("big")).toEqual({ available: false, reason: "too_large" });
+    } finally {
+      links.remove("dock");
+      await new Promise<void>((resolve) => { remote.closeAllConnections(); remote.close(() => resolve()); });
     }
   });
 

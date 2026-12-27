@@ -968,7 +968,13 @@ Its apps listener streams the authenticated media download from the linked
 gateway under the local file content policy. Deleting the session through the
 relay revokes its local tickets.
 Update the linked gateway first so its `data` response identifies the server.
-After editing `mcp-apps/file-viewer/client.ts`, regenerate its committed HTML with
+For Markdown, `/open/:ticket` (local and linked) answers with a page from
+`file-viewer/window-page.ts`: the source as inert JSON, plus a bundle that renders
+it with the preview's own `file-viewer/markdown.ts`. The policy is a per-response
+script nonce plus jsDelivr, inline styles, `data:` images and fonts, no
+connections, and the HTML-file sandbox. Above 10 MiB, `open` answers `too_large`.
+After editing `client.ts`, `window-client.ts` or `markdown.ts` in
+`mcp-apps/file-viewer/`, regenerate the committed HTML and bundle with
 `node apps/gateway/src/mcp-apps/file-viewer/build-file-viewer.mjs` from the repo root.
 
 Three modules own this slice: `mcp-apps/view-context.ts` owns bounded, versioned, memory-only view context; `apps/gateway/src/mcp-apps/capture.ts` owns raw records, execution references and cleanup; `mcp-apps/views.ts` owns the isolated listener, origins, tickets, CSP, routes, bootstrap and audit. The MCP extension supplies tool `mcp` metadata and the plain optional `Extension.mcpApps` property (`readResource`, `callTool`); the gateway opens no additional MCP connection pool. Shared contracts live in `packages/shared/src/types.ts`.
@@ -993,7 +999,7 @@ Configuration: root `apps.origin` and `apps.port` (default 4001), with the main 
 
 The web host lives in `apps/web/src/components/chat/McpAppView.tsx`: one lifetime owns bootstrap/initialize ordering (a repeated `sandbox-proxy-ready` from its frame means the sandbox document restarted: it bootstraps and initializes again under a fresh 15-second deadline, then redelivers the anchor and latest call), viewer RPC/logging, origin/source/message checks, display modes, size, deadlines and teardown. Identity is agent/session/view key; its initial call anchors resource/RPC/log requests. `api/mcp-apps.ts` is the HTTP seam. `appViews` keys reuse by `server + "\n" + resourceUri`, appending `"\n" + file.filename` for file references, hosts the earliest loaded captured call, delivers the latest captured call, and gives later rows a "View updated" link ("Updating view…" while pending for non-file calls). Exact basename matches share a file view even across directories; pending file calls lack file metadata and do not join a successful filename group. Failed captures keep their text fallback and do not replace the live view. Reuse data fetches have abort/generation guards and a 32-second deadline; errors keep the last delivered data.
 
-File headers show Open in browser only for supported files after the view request succeeds. The host synchronously opens a blank tab without an opener (name `mage-file-<n>`, new for each click, which the desktop needs to allow it), requests `open` for `shownCallId()`, then navigates to the apps URL; errors close the tab and report status, including blocked pop-ups. Download is unchanged.
+File headers show Open in new window only for supported files after the view request succeeds, and Copy for files that `classifyFile` calls Markdown (`writePendingText` in `lib/clipboard.ts` starts the clipboard write during the click; 15 s limit). The host synchronously opens a blank tab without an opener (name `mage-file-<n>`, new for each click, which the desktop needs to allow it), requests `open` for `shownCallId()`, then navigates to the apps URL; errors close the tab and report status, including blocked pop-ups. Download is unchanged.
 
 `McpAppView` reports the call whose tool result it delivered through `onShown`; `appViews` owns the session-scoped shown-call registry and file lookup. File headers, iframe titles and Download follow that delivered file, retaining the old version during pending/failed updates. `TranscriptFileCard` hides only outbound cards matching a shown file ID at every main-transcript card site, including `ContentBlocks`; superseded versions and unavailable views retain cards and ALG-613 previews. Fatal failure/pagehide clears the report; normal teardown/remount and Expand/Collapse preserve it to avoid flashes. Reload starts with cards visible until delivery. Uploaded files and other file lists are unchanged.
 

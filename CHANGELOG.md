@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Added
+
+- Markdown files that an agent sends have **Copy** and **Open in new window** buttons. Copy takes the raw Markdown. The new window shows the formatted document and runs no script from the file. The open button for all files now has the name **Open in new window** (before: "Open in browser" or "Open in new tab").
+
 ### Changed
 
 - **⚠ BREAKING** The scheduler is now on by default, on single-user and multi-user gateways. To keep it off, set `"scheduler": { "enabled": false }` in `extensions` before you update. On a gateway without the `extensions.scheduler` key:

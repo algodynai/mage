@@ -68,3 +68,32 @@ test("an app captured in another thread cannot post into the current chat", asyn
     expect(panel.querySelector("a[download]")).toBeNull();
   } finally { dispose(); vi.unstubAllGlobals(); }
 });
+
+test("a captured Markdown file offers Copy before Download, the new window, and reports a failed copy", async () => {
+  let downloads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.startsWith("/api/media/")) return ++downloads === 1 ? new Response("# Notes") : new Response(null, { status: 500 });
+    return Response.json({
+      available: true, sandboxUrl: "https://apps.example.test/sandbox/ticket", appsOrigin: "https://apps.example.test",
+      server: "yoplai", toolName: "send_file", args: {}, result: {}, csp: {}, prefersBorder: false,
+    });
+  }));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => {}) } });
+  const dispose = render(() => {
+    const views = createAppViews(() => "durable-main", () => []);
+    views.openCaptured({
+      kind: "file", id: "md", recordId: "md", agentId: "pif", sessionId: "thread:x", toolCallId: "call",
+      title: "Release checklist", filename: "notes.md", fileId: "notes", mimeType: "application/octet-stream",
+      size: 12, createdAt: Date.now(), threadTitle: "Harbor",
+    });
+    return <ChatPanelTabs appViews={views} agentId="pif" sessionId="durable-main" agentName="Pif"
+      onShowInChat={() => {}} onUserMessage={async () => {}} />;
+  }, document.body);
+  try {
+    await vi.waitFor(() => expect(getByRole(document.body, "button", { name: "Open in new window" })).toBeTruthy());
+    const copy = getByRole(document.body, "button", { name: "Copy" });
+    expect(copy.compareDocumentPosition(getByRole(document.body, "link", { name: "Download Release checklist" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(copy);
+    await vi.waitFor(() => expect(getByText(document.body, "Could not copy the file")).toBeTruthy());
+  } finally { dispose(); vi.unstubAllGlobals(); }
+});

@@ -67,8 +67,8 @@ export function ArtifactPreview(props: {
             <Icon name="download" aria-hidden="true" />
           </a></Tooltip>
         </Show>}</Show>
-        <Show when={status()?.open}>{(open) => <Tooltip label="Open in new tab">
-          <button type="button" class="artifact-action" aria-label={`Open ${title()} in a new tab`} onClick={() => open()()}>
+        <Show when={status()?.open}>{(open) => <Tooltip label="Open in new window">
+          <button type="button" class="artifact-action" aria-label={`Open ${title()} in a new window`} onClick={() => open()()}>
             <Icon name="external-link" aria-hidden="true" />
           </button>
         </Tooltip>}</Show>

@@ -5,6 +5,8 @@ import { getMediaFileMetadata, resolveMediaFilePath } from "../media/metadata.js
 import type { McpAppRecord } from "./capture.js";
 import { fileViewerHtml } from "./file-viewer-page.js";
 
+/** The largest file that the viewer and the Markdown window page read whole. */
+export const MAX_VIEWED_FILE_BYTES = 10 * 1024 * 1024;
 export const fileResourceDomains = ["https://cdn.jsdelivr.net", "https://cdnjs.cloudflare.com", "https://unpkg.com", "https://fonts.googleapis.com", "https://fonts.gstatic.com"];
 export const fileViewerMeta = { ui: { prefersBorder: true, csp: { resourceDomains: fileResourceDomains } } };
 
@@ -25,7 +27,7 @@ export function createFileAppProvider(record: McpAppRecord): NonNullable<Extensi
       if (!metadata || metadata.agentId !== record.agentId) unavailable();
       context.signal?.throwIfAborted();
       const filePath = await resolveMediaFilePath(metadata);
-      const maxBytes = 10 * 1024 * 1024;
+      const maxBytes = MAX_VIEWED_FILE_BYTES;
       const tooLarge = () => { throw Object.assign(new Error("File exceeds 10 MiB"), { name: "McpAppsError", reason: "too_large" }); };
       if ((await fs.stat(filePath)).size > maxBytes) tooLarge();
       const bytes = await fs.readFile(filePath, { signal: context.signal });

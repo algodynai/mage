@@ -216,3 +216,41 @@ it("keeps the local request of a navigation alive when the gateway names arrive 
     network.mockRestore();
   }
 });
+
+it("offers Open in new window for a Markdown artifact", async () => {
+  const history = createMemoryHistory();
+  history.set({ value: "/artifacts" });
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/api/relay/gateways") return Response.json({ gateways: [] });
+    if (path === "/api/agents") return Response.json([{ id: "sage", name: "Sage" }]);
+    if (path === "/api/artifacts?limit=200") return Response.json({
+      items: [{
+        kind: "file", id: "record", recordId: "record", agentId: "sage", createdAt: 10,
+        title: "Release checklist", sessionId: "thread:launch", toolCallId: "call", entryId: "entry",
+        fileId: "notes", filename: "notes.md", size: 12, mimeType: "text/markdown",
+      }],
+      nextCursor: null,
+    });
+    if (path === "/api/media/download/notes") return new Response("# Notes");
+    if (path.endsWith("/mcp-apps/call/view")) return Response.json({
+      available: true, sandboxUrl: "https://apps.example.test/sandbox/ticket", appsOrigin: "https://apps.example.test",
+      server: "yoplai", toolName: "send_file", args: {}, result: {}, csp: {}, prefersBorder: false,
+    });
+    return new Response(null, { status: 404 });
+  });
+  const dispose = render(() => <MemoryRouter history={history}><Route path="/artifacts" component={Artifacts} /></MemoryRouter>, document.body);
+  try {
+    await vi.waitFor(() => expect(document.body.querySelector("iframe")).toBeTruthy());
+    const frame = document.body.querySelector("iframe")!;
+    for (const message of [{ method: "ui/notifications/sandbox-proxy-ready" }, { id: 1, method: "ui/initialize", params: {} }, { method: "ui/notifications/initialized" }]) {
+      window.dispatchEvent(new MessageEvent("message", { data: { jsonrpc: "2.0", ...message }, source: frame.contentWindow, origin: "https://apps.example.test" }));
+    }
+    const open = await findByRole(document.body, "button", { name: "Open Release checklist in a new window" });
+    fireEvent.pointerOver(open);
+    expect(getByRole(document.body, "tooltip").textContent).toBe("Open in new window");
+  } finally {
+    dispose();
+    network.mockRestore();
+  }
+});

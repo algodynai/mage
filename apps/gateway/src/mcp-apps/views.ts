@@ -8,8 +8,9 @@ import { DURABLE_MAIN_SESSION_ID, type GatewayConfig } from "@mage/shared";
 import { durableModeFor } from "../durable-mode/resolve.js";
 import { isSafeSessionId } from "../history/sessions.js";
 import { readMcpAppRecord } from "./capture.js";
-import { createFileAppProvider, fileResourceDomains, fileViewerMeta } from "./file-provider.js";
+import { createFileAppProvider, fileResourceDomains, fileViewerMeta, MAX_VIEWED_FILE_BYTES } from "./file-provider.js";
 import { fileViewerHtml } from "./file-viewer-page.js";
+import { markdownWindowPage } from "./file-viewer/window-page.js";
 import { getMediaFileMetadata, resolveMediaFilePath } from "../media/metadata.js";
 import { logInfo, logWarn } from "../logging.js";
 import { accessLogger } from "../server/access-log.js";
@@ -76,9 +77,11 @@ export function startAppsListener(config: GatewayConfig, host: string, onBindErr
     if (!ticket || ticket.kind !== "file" || ticket.expiresAt <= Date.now() || new URL(c.req.url).host !== new URL(ticket.appsOrigin).host) return c.notFound();
     let response: ReturnType<typeof fileResponse>;
     let body: ReadableStream;
+    let filename: string;
     if (ticket.linked) {
       response = fileResponse(ticket.linked);
       if (!response) return c.notFound();
+      filename = ticket.linked.filename;
       const stream = await streamLinkedFile(ticket.agentId, ticket.fileId, ticket.linked, c.req.raw.signal);
       if (!stream) return c.notFound();
       body = stream;
@@ -89,6 +92,7 @@ export function startAppsListener(config: GatewayConfig, host: string, onBindErr
         if (!metadata || metadata.agentId !== ticket.agentId) return c.notFound();
         response = fileResponse(metadata);
         if (!response) return c.notFound();
+        filename = metadata.filename;
         file = await fs.open(await resolveMediaFilePath(metadata), "r");
         const stat = await file.stat();
         if (!stat.isFile()) { await file.close(); return c.notFound(); }
@@ -96,13 +100,23 @@ export function startAppsListener(config: GatewayConfig, host: string, onBindErr
         body = Readable.toWeb(file.createReadStream()) as ReadableStream;
       } catch { await file?.close(); return c.notFound(); }
     }
+    let page: string | undefined;
+    if (response === "markdown") {
+      // The page carries the whole source, so it has the viewer's size limit.
+      c.header("Content-Length", undefined); // The server counts the page, not the file.
+      const source = await readText(body, MAX_VIEWED_FILE_BYTES);
+      if (source === undefined) return c.notFound();
+      const rendered = markdownWindowPage(filename, source);
+      page = rendered.html;
+      response = rendered;
+    }
     c.header("Content-Type", response.contentType);
     c.header("Content-Security-Policy", response.policy);
     if (response.contentType === "application/pdf") c.header("Content-Disposition", "inline");
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
-    return c.body(body);
+    return c.body(page ?? body);
   });
   const server = serve({
     fetch: (request) => request.method === "GET" ? app.fetch(request) : new Response("Not Found", { status: 404 }),
@@ -207,7 +221,22 @@ function storeTicket(ticket: Ticket): string {
   return id;
 }
 
-function fileResponse(file: { filename: string; mimeType: string }): { contentType: string; policy: string } | undefined {
+/** The text of a stream, or nothing when it fails or passes the limit. */
+async function readText(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<string | undefined> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of stream) {
+      size += chunk.byteLength;
+      if (size > maxBytes) return;
+      chunks.push(chunk);
+    }
+  } catch { return; }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** How `/open` serves a file. Markdown becomes a page, so its headers depend on the source. */
+function fileResponse(file: { filename: string; mimeType: string }): { contentType: string; policy: string } | "markdown" | undefined {
   let mime = file.mimeType?.split(";")[0].trim().toLowerCase();
   if (!mime || mime === "application/octet-stream") {
     const ext = file.filename.split(".").at(-1)?.toLowerCase() ?? "";
@@ -221,7 +250,7 @@ function fileResponse(file: { filename: string; mimeType: string }): { contentTy
   if (mime === "application/pdf") return { contentType: mime, policy: "default-src 'none'; frame-ancestors 'none'; sandbox" };
   if (mime === "image/svg+xml") return { contentType: mime, policy: "default-src 'none'; style-src 'unsafe-inline'; sandbox" };
   if (/^image\/(png|jpeg|gif|webp)$/.test(mime)) return { contentType: mime, policy: "default-src 'none'; img-src 'self'" };
-  if (mime === "text/markdown") return;
+  if (mime === "text/markdown") return "markdown";
   if (mime.startsWith("text/") || /^(application\/(json|javascript|x-javascript|xml|yaml|x-yaml|sql|toml|x-sh|typescript))$/.test(mime) || /\+(json|xml)$/.test(mime)) return { contentType: "text/plain; charset=utf-8", policy: "default-src 'none'" };
 }
 
@@ -327,7 +356,7 @@ export async function createRelayedFileOpen(
   pendingViews.add(pending);
   try {
     const record = object(await readData());
-    const { uri, filename, mimeType } = object(object(record.result).structuredContent);
+    const { uri, filename, mimeType, size } = object(object(record.result).structuredContent);
     if (record.server !== "yoplai" || typeof uri !== "string" || !/^yoplai-file:\/\/[^/]+$/.test(uri)) return;
     const authorization = await ticketOrigin(getConfig(), c);
     if ("reason" in authorization) {
@@ -335,7 +364,9 @@ export async function createRelayedFileOpen(
       return c.json({ available: false, reason: authorization.reason });
     }
     if (typeof filename !== "string" || typeof mimeType !== "string") return c.json({ available: false, reason: "file_unavailable" });
-    if (!fileResponse({ filename, mimeType })) return c.json({ available: false, reason: "unsupported_type" });
+    const response = fileResponse({ filename, mimeType });
+    if (!response) return c.json({ available: false, reason: "unsupported_type" });
+    if (response === "markdown" && Number(size) > MAX_VIEWED_FILE_BYTES) return c.json({ available: false, reason: "too_large" });
     if (pending.revoked) return c.json({ available: false, reason: "session_deleted" });
     if (c.req.raw.signal.aborted) return c.json({ available: false, reason: "aborted" });
     const { chatOrigin, origin } = authorization;
@@ -569,7 +600,9 @@ export function createMcpAppRoutes(deps: {
         const fileId = uri.slice("yoplai-file://".length);
         const metadata = await getMediaFileMetadata(fileId).catch(() => null);
         if (!metadata || metadata.agentId !== record.agentId) return unavailable("file_unavailable");
-        if (!fileResponse(metadata)) return unavailable("unsupported_type");
+        const response = fileResponse(metadata);
+        if (!response) return unavailable("unsupported_type");
+        if (response === "markdown" && metadata.size > MAX_VIEWED_FILE_BYTES) return unavailable("too_large");
         if (pending?.revoked) return unavailable("session_deleted");
         if (c.req.raw.signal.aborted) return unavailable("aborted");
         const id = storeTicket({ kind: "file", agentId, sessionId, ownerUserId: userId, chatOrigin, appsOrigin: origin, fileId, expiresAt: Date.now() + 3600_000 });

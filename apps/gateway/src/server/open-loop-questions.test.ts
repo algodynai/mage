@@ -1,0 +1,384 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { expect, it, vi } from "vitest";
+import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+
+type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
+type User = Parameters<Gateway["request"]>[0];
+type Loop = { id: string; type: string; status: string; text: string; at: number; due?: string; href: string;
+  agent: { id: string; name: string }; place: { kind: string; room?: { id: string }; thread?: { id: string; title: string } } };
+type CheckInput = { agent: string; person: string; today: string; openQuestions: { id: string; question: string }[];
+  messagesBeforeReply: string; agentReply: string };
+/** What the model says about one reply. `answers` names open questions by their text. */
+type Verdict = { kind?: "question" | "offer" | "none"; question?: string; due?: string; answers?: string[] };
+
+const maintenance = { provider: "anthropic", model: "claude-sonnet-5-5" };
+
+const json = (method: string, body: object) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+async function call(gateway: Gateway, user: User, pathname: string, method = "GET", body?: object) {
+  const response = await gateway.request(user, pathname, body ? json(method, body) : { method });
+  expect(response.ok, method + " " + pathname + " " + response.status).toBe(true);
+  return response.json();
+}
+
+const list = async (gateway: Gateway, user: User = "local") =>
+  await call(gateway, user, "/api/me/open-loops") as { items: Loop[]; questionCheck: boolean };
+const waiting = async (gateway: Gateway, user: User = "local") =>
+  (await list(gateway, user)).items.filter(({ status }) => status === "waiting");
+const texts = async (gateway: Gateway, user: User = "local") => (await waiting(gateway, user)).map(({ text }) => text);
+const activity = async (gateway: Gateway, user: User = "local") =>
+  (await call(gateway, user, "/api/me/agent-activity")).waiting as boolean;
+const exchange = (gateway: Gateway, id: string, user: User = "local") =>
+  gateway.request(user, "/api/me/open-loops/exchange?id=" + encodeURIComponent(id));
+
+/** A model that answers the question check, and no other maintenance call. */
+async function stubCheck(verdict: (input: CheckInput) => Verdict | string | null | Promise<Verdict | string | null>) {
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const inputs: CheckInput[] = [];
+  vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ system, prompt }) => {
+    if (!system.startsWith("You read the last turn of a chat")) return null;
+    const input = JSON.parse(prompt) as CheckInput;
+    inputs.push(input);
+    const result = await verdict(input);
+    if (result === null || typeof result === "string") return result;
+    const { kind = "none", question = null, due = null, answers = [] } = result;
+    const answered = input.openQuestions.filter((open) => answers.includes(open.question)).map(({ id }) => id);
+    return "```json\n" + JSON.stringify({ kind, question, due, answered }) + "\n```";
+  });
+  const checked = (reply: string, count = 1) => vi.waitFor(() =>
+    expect(inputs.filter(({ agentReply }) => agentReply === reply).length).toBeGreaterThanOrEqual(count));
+  return { inputs, checked };
+}
+
+async function thread(gateway: Gateway, title: string, user: User = "local") {
+  return (await call(gateway, user, "/api/agents/pilot/threads", "POST", { title })).id as string;
+}
+
+async function ask(gateway: Gateway, message: string, reply: string, threadId?: string, user: User = "local") {
+  gateway.script(reply);
+  const response = await gateway.send(user, message, { clientSendId: message.replace(/\W/g, "-"), ...(threadId && { sessionId: "thread:" + threadId }) });
+  expect(response.status).toBe(202);
+}
+
+const start = (options: Parameters<typeof startDurableTestGateway>[0] = {}) =>
+  startDurableTestGateway({ extraConfig: { maintenance }, ...options });
+
+it("lists a question of Main and of a private thread, with the exchange that asked it", async () => {
+  const gateway = await start();
+  try {
+    const nursery = await thread(gateway, "Nursery");
+    const check = await stubCheck(({ agentReply }) =>
+      agentReply.startsWith("Which colour") ? { kind: "question", question: "Which colour should the shed get?" }
+        : agentReply.startsWith("Shall I order") ? { kind: "question", question: "Should the agent order seeds?", due: "2027-03-01" }
+          : agentReply.startsWith("Done") ? { kind: "offer", question: "Do you want more detail?" }
+            : {});
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds by 1 March 2027?", nursery);
+    await ask(gateway, "Count the jars.", "Done. Want more detail?");
+
+    const items = await vi.waitFor(async () => {
+      const items = await waiting(gateway);
+      expect(items).toHaveLength(2);
+      return items;
+    });
+    await check.checked("Done. Want more detail?");
+    expect(items.map(({ type, text, due, place, href }) => [type, text, due, place.kind, href])).toEqual([
+      ["question", "Should the agent order seeds?", "2027-03-01", "thread", "/chat/pilot?thread=" + nursery],
+      ["question", "Which colour should the shed get?", undefined, "main", "/chat/pilot"],
+    ]);
+    expect(items[0]).toMatchObject({ agent: { id: "pilot" }, place: { thread: { id: nursery, title: "Nursery" } } });
+    expect(check.inputs[0]).toMatchObject({ agent: "pilot", openQuestions: [], messagesBeforeReply: "Paint the shed.",
+      agentReply: "Which colour do you want?" });
+    expect((await list(gateway)).questionCheck).toBe(true);
+    expect(await activity(gateway)).toBe(true);
+
+    // The question is not the newest exchange any more.
+    await ask(gateway, "Water the herbs.", "Herbs watered.");
+    expect(await (await exchange(gateway, items[1]!.id)).json()).toEqual({
+      request: { author: "Local user", self: true, text: "Paint the shed.", at: expect.any(Number) },
+      reply: { text: "Which colour do you want?", at: items[1]!.at },
+      mark: items[1]!.at,
+    });
+    await call(gateway, "local", "/api/me/agent-read", "PUT", { agentId: "pilot", seenAt: items[1]!.at, thread: null });
+    expect((await list(gateway)).items.filter(({ status }) => status === "new").map(({ text }) => text)).toContain("Herbs watered.");
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+/** A shed assistant: each reply asks, offers, reports or notes an answer. */
+function shed({ messagesBeforeReply, agentReply, openQuestions }: CheckInput): Verdict {
+  const answers = openQuestions.map(({ question }) => question).filter((question) =>
+    (question.includes("colour") && messagesBeforeReply.includes("Green")) ||
+    (question.includes("seeds") && messagesBeforeReply.includes("Order them")));
+  if (agentReply.includes("Which colour")) return { kind: "question", question: "Which colour should the shed get?", answers };
+  if (agentReply.includes("order seeds")) return { kind: "question", question: "Should the agent order seeds?", answers };
+  if (agentReply.includes("more detail")) return { kind: "offer", question: "Do you want more detail?", answers };
+  return { answers };
+}
+
+const colour = "Which colour should the shed get?";
+const seeds = "Should the agent order seeds?";
+const settled = (gateway: Gateway, expected: string[], user: User = "local") =>
+  vi.waitFor(async () => expect(await texts(gateway, user)).toEqual(expected));
+
+it("keeps a question through a change of subject and a restart, and removes only the answered one", async () => {
+  const gateway = await start();
+  try {
+    let check = await stubCheck(shed);
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [colour, seeds]);
+    const [first] = await waiting(gateway);
+
+    await ask(gateway, "What is the weather?", "It rains. Want more detail?");
+    await check.checked("It rains. Want more detail?");
+    await settled(gateway, [colour, seeds]);
+    // The same question again is not a second item: it keeps its first time and takes the new exchange.
+    await ask(gateway, "And the shed?", "Which colour, then?");
+    await vi.waitFor(async () => expect(await (await exchange(gateway, first!.id)).json()).toMatchObject({
+      request: { text: "And the shed?" }, reply: { text: "Which colour, then?" },
+    }));
+    expect((await waiting(gateway)).map(({ id, at }) => [id, at])).toContainEqual([first!.id, first!.at]);
+    expect(await texts(gateway)).toHaveLength(2);
+
+    await gateway.restart();
+    check = await stubCheck(shed);
+    expect(await texts(gateway)).toEqual([colour, seeds]);
+    await ask(gateway, "Green, please.", "Noted.");
+    await settled(gateway, [seeds]);
+    expect(await activity(gateway)).toBe(true);
+    await ask(gateway, "Order them.", "Ordered.");
+    await settled(gateway, []);
+    expect(await activity(gateway)).toBe(false);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("removes the questions of a private thread that the person closes", async () => {
+  const gateway = await start();
+  try {
+    const nursery = await thread(gateway, "Nursery");
+    await stubCheck(shed);
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?", nursery);
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [seeds, colour]);
+
+    await call(gateway, "local", `/api/agents/pilot/threads/${nursery}/close`, "POST", { generation: 1 });
+    expect(await texts(gateway)).toEqual([colour]);
+    // It does not come back with the thread.
+    await call(gateway, "local", `/api/agents/pilot/threads/${nursery}/reopen`, "POST");
+    expect(await texts(gateway)).toEqual([colour]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("changes nothing after a failed check, and does not wait for a slow one", async () => {
+  const gateway = await start();
+  try {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const check = await stubCheck(async (input) => {
+      if (input.agentReply.includes("nothing")) return null;
+      if (input.agentReply.includes("garbage")) return "I think {\"kind\": \"maybe\"}";
+      if (input.agentReply.includes("slow")) await held;
+      return shed(input);
+    });
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    expect((await list(gateway)).items.map(({ status }) => status)).toEqual(["waiting"]);
+
+    // Both runs answer the open question, but a failed check changes nothing.
+    await ask(gateway, "Green.", "A nothing reply.");
+    await ask(gateway, "Green again.", "A garbage reply.");
+    await check.checked("A garbage reply.");
+    expect(await texts(gateway)).toEqual([colour]);
+
+    // `ask` returns only when the reply is complete, while the check still runs.
+    await ask(gateway, "Restock slowly.", "A slow one. Shall I order seeds?");
+    await check.checked("A slow one. Shall I order seeds?");
+    expect(await texts(gateway)).toEqual([colour]);
+    release();
+    await settled(gateway, [colour, seeds]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("runs no check without a maintenance model, and shows the stored questions when one is set again", async () => {
+  const gateway = await start();
+  try {
+    const check = await stubCheck(shed);
+    const { reloadConfig } = await import("../config/index.js");
+    const file = path.join(gateway.home, "mage.json");
+    const setModel = (model?: typeof maintenance) => gateway.restart(undefined, async () => {
+      await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, "utf8")), maintenance: model }));
+      reloadConfig();
+    });
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+
+    await setModel();
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    expect(await list(gateway)).toMatchObject({ questionCheck: false });
+    expect(await waiting(gateway)).toEqual([]);
+    expect(await activity(gateway)).toBe(false);
+    expect(check.inputs).toHaveLength(1);
+
+    await setModel(maintenance);
+    expect(await list(gateway)).toMatchObject({ questionCheck: true });
+    expect(await texts(gateway)).toEqual([colour]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("stores nothing for a reply that still waited for its check when the person closed the thread", async () => {
+  const gateway = await start();
+  try {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const check = await stubCheck(async (input) => {
+      if (input.agentReply === "Which colour do you want?") await held;
+      return shed(input);
+    });
+    const nursery = await thread(gateway, "Nursery");
+    await ask(gateway, "Paint the shed.", "Which colour do you want?", nursery);
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?", nursery);
+    await call(gateway, "local", `/api/agents/pilot/threads/${nursery}/close`, "POST", { generation: 1 });
+    release();
+    // A later reply of another chat shows that the gateway still checks.
+    await ask(gateway, "Water the herbs.", "Which colour for the gate?");
+    await settled(gateway, [colour]);
+    await check.checked("Shall I order seeds?");
+    expect((await waiting(gateway)).map(({ place }) => place.kind)).toEqual(["main"]);
+    expect(await texts(gateway)).toEqual([colour]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+const say = (gateway: Gateway, path: string, message: string, user: User = "local") =>
+  call(gateway, user, path + "/messages", "POST", { clientSendId: message.replace(/\W/g, "-"), message });
+
+const lastText = (gateway: Gateway, path: string, text: string, user: User = "local") => vi.waitFor(async () => {
+  const feed = await call(gateway, user, path + "/feed");
+  expect(feed.items.at(-1)).toMatchObject({ text });
+  expect(feed.roomRuns).toEqual([]);
+});
+
+async function createRoom(gateway: Gateway, user: User = "local", name = "Orchard") {
+  const { id } = await call(gateway, user, "/api/chat-projects", "POST", { name }) as { id: string };
+  await call(gateway, user, `/api/rooms/${id}/agents`, "POST", { agentId: "pilot" });
+  return { id, path: "/api/rooms/" + id };
+}
+
+/** One message to the agent of a room or room thread, and its reply. */
+async function turn(gateway: Gateway, path: string, message: string, reply: string, user: User = "local") {
+  gateway.script(reply);
+  await say(gateway, path, message, user);
+  await lastText(gateway, path, reply, user);
+}
+
+it("lists the questions of a room and a room thread until they are answered, closed or deleted", async () => {
+  let later = 0;
+  const gateway = await start({ now: () => Date.now() + later, threadSweepIntervalMs: 20 });
+  try {
+    const check = await stubCheck(shed);
+    const room = await createRoom(gateway);
+    const threadId = (await call(gateway, "local", room.path + "/threads", "POST", {})).id as string;
+    const side = room.path + "/threads/" + threadId;
+    await turn(gateway, room.path, "@pilot Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    await turn(gateway, side, "@pilot Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [colour, seeds]);
+
+    const [inRoom, inThread] = await waiting(gateway);
+    expect(inRoom).toMatchObject({ agent: { id: "pilot", name: "pilot" }, href: "/rooms/" + room.id,
+      place: { kind: "room", room: { id: room.id, name: "Orchard" } } });
+    expect(inThread).toMatchObject({ href: `/rooms/${room.id}?thread=${threadId}`, place: { kind: "room-thread", thread: { id: threadId } } });
+    expect(await (await exchange(gateway, inRoom!.id)).json()).toMatchObject({
+      request: { author: "Local user", self: true, text: "@pilot Paint the shed." },
+      reply: { text: "Which colour do you want?" }, mark: 2,
+    });
+    expect(check.inputs[0]!.messagesBeforeReply).toBe("[Local user] @pilot Paint the shed.");
+
+    // The thread closes by itself after 24 idle hours.
+    later = 25 * 60 * 60 * 1000;
+    await vi.waitFor(async () => expect(await call(gateway, "local", room.path + "/feed")).toSatisfy(
+      (feed) => JSON.stringify(feed).includes("closed]")));
+    expect(await texts(gateway)).toEqual([colour, seeds]);
+
+    // An answer without a mention wakes nobody. The next reply of the agent sees it.
+    await say(gateway, room.path, "Green, please.");
+    await turn(gateway, room.path, "@pilot Water the herbs.", "Herbs watered.");
+    await settled(gateway, [seeds]);
+    expect(check.inputs.at(-1)!.messagesBeforeReply).toBe(
+      "[pilot] Which colour do you want?\n[Thread digest] [thread \"@pilot Restock the nursery.\" closed] Shall I order seeds?\n" +
+      "[Local user] Green, please.\n[Local user] @pilot Water the herbs.");
+
+    await turn(gateway, side, "@pilot Still there?", "Yes.");
+    await call(gateway, "local", side + "/close", "POST", { generation: 2 });
+    expect(await texts(gateway)).toEqual([]);
+
+    await turn(gateway, room.path, "@pilot Paint the gate.", "Which colour for the gate?");
+    await settled(gateway, [colour]);
+    await call(gateway, "local", "/api/chat-projects/" + room.id, "DELETE");
+    expect(await texts(gateway)).toEqual([]);
+    expect(await activity(gateway)).toBe(false);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("gives a room question only to the person it is for, also when another person starts the next run", async () => {
+  const gateway = await start({ multiUser: true });
+  try {
+    await stubCheck((input) => {
+      // The reply names bob: the model finds the question in his inbox.
+      if (input.agentReply.startsWith("bob,")) {
+        return input.person === "bob" ? { kind: "question", question: "Should the agent order seeds?" }
+          : { kind: "question", question: "This question is for bob." };
+      }
+      return shed(input);
+    });
+    const room = await createRoom(gateway, "alice");
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    const events = { alice: await gateway.socket("alice"), bob: await gateway.socket("bob") };
+    for (const socket of Object.values(events)) {
+      socket.send({ type: "subscribeStatus" });
+      await socket.flush();
+    }
+    const frames = (user: "alice" | "bob") => events[user].events.filter(({ type }) => type === "agent_activity").length;
+
+    await turn(gateway, room.path, "@pilot Paint the shed.", "Which colour do you want?", "alice");
+    await settled(gateway, [colour], "alice");
+    expect(await texts(gateway, "bob")).toEqual([]);
+    expect(await activity(gateway, "bob")).toBe(false);
+    const [mine] = await waiting(gateway, "alice");
+    expect((await exchange(gateway, mine!.id, "bob")).status).toBe(404);
+    await vi.waitFor(() => expect(frames("alice")).toBeGreaterThan(0));
+    expect(frames("bob")).toBe(0);
+
+    // alice answers without a mention, and bob starts the next run.
+    await say(gateway, room.path, "Green, please.", "alice");
+    await turn(gateway, room.path, "@pilot Water the herbs.", "Herbs watered.", "bob");
+    await settled(gateway, [], "alice");
+
+    // alice starts a run whose reply asks bob, who wrote here before.
+    await turn(gateway, room.path, "@pilot Ask about the seeds.", "bob, shall I order seeds?", "alice");
+    await settled(gateway, [seeds], "bob");
+    expect(await texts(gateway, "alice")).toEqual([]);
+    expect(await activity(gateway, "bob")).toBe(true);
+    await vi.waitFor(() => expect(frames("bob")).toBeGreaterThan(0));
+
+    await call(gateway, "alice", `${room.path}/members/${gateway.accountId("bob")}`, "DELETE");
+    expect(await texts(gateway, "bob")).toEqual([]);
+    expect(await activity(gateway, "bob")).toBe(false);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

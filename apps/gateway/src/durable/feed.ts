@@ -379,6 +379,30 @@ export class DurableFeed {
     return last;
   }
 
+  /** The reply that ends at `answer`, and the messages of the person that its run answered. */
+  async replyTurn(conversation: Conversation, answer: EntryId, forkedAt?: EntryId) {
+    const entries: EntryRecord[] = [];
+    let cursor: Cursor | undefined;
+    scan: do {
+      const page = await conversation.entries({ order: "descending", maxEntryId: answer }, 50, cursor, context);
+      for (const entry of page.items) {
+        if (forkedAt !== undefined && entry.id <= forkedAt) break scan;
+        // The run of this reply starts after the previous turn ended: its last answer called no tool.
+        if (entry.id !== answer && AssistantEntry.is(entry) &&
+            entry.model?.some((message) => message.role === "assistant" && message.stopReason !== "toolUse")) break scan;
+        entries.push(entry);
+      }
+      cursor = page.next;
+    } while (cursor !== undefined);
+    const items = feedItems((await this.project(conversation, entries.reverse())).records).filter(isFeedMessage);
+    const reply = [...items].reverse().find((item) => item.role === "assistant");
+    if (!reply?.text) return;
+    return {
+      requests: items.filter((item) => item.role === "user"),
+      reply: { text: reply.text, at: answerEndedAt.get(reply) ?? reply.timestamp },
+    };
+  }
+
   async activity(conversation: Conversation | undefined, forkedAt?: EntryId) {
     if (!conversation) return { running: false, lastResponseAt: 0, replyDoneAt: 0, excerpt: "" };
     const observation = await this.observe(conversation);

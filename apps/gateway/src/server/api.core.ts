@@ -1968,12 +1968,18 @@ api.post("/agents/:id/threads", (c) => durableRoute(c, async (open, principal) =
   return c.json(await (await open()).createThread(principal, body.data), 201);
 }));
 
+/** A person removed a private thread: its questions go with it. */
+const dropThreadQuestions = (c: Context, userId: string) => (c.env as { durableWeb: DurableWeb }).durableWeb.questions
+  .dropThread(userId, ["a", c.req.param("id")!, c.req.param("threadId")!]);
+
 api.post("/agents/:id/threads/:threadId/close", (c) => durableRoute(c, async (open, principal) => {
   const body = await c.req.json().catch(() => undefined);
   if (!Number.isSafeInteger(body?.generation) || body.generation < 1) {
     return c.json({ error: "Supply a positive integer generation" }, 400);
   }
-  return c.json(await (await open()).closeThread(principal, c.req.param("threadId"), body.generation));
+  const closed = await (await open()).closeThread(principal, c.req.param("threadId"), body.generation);
+  await dropThreadQuestions(c, principal);
+  return c.json(closed);
 }));
 
 const threadOrderBody = z.object({ ids: z.array(z.string()) });
@@ -1996,6 +2002,7 @@ api.post("/agents/:id/threads/:threadId/reopen", (c) => durableRoute(c, async (o
 
 api.delete("/agents/:id/threads/:threadId", (c) => durableRoute(c, async (open, principal) => {
   await (await open()).deleteThread(principal, c.req.param("threadId"));
+  await dropThreadQuestions(c, principal);
   return c.body(null, 204);
 }));
 

@@ -12,6 +12,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - Remote access, the computer side: **Settings › Remote access** replaces the `curl` commands. The gateway checks that it can reach its own host name, and the desktop app keeps its UI port while a host name is set.
+- Open loops, questions: with a `maintenance` model set, the gateway finds the agent replies that wait for your answer. `GET /api/me/open-loops` lists them first as `waiting` items until you answer in their chat, and `GET /api/me/agent-activity` says if something waits
 - An agent of a linked gateway can add to a request that an agent on your computer still works on (`ask_agent` `steer`). You get a card for each addition, and the agent gets it only after you allow it.
 - Remote access, the screens on the device: a one-time link signs a phone or another computer in with no button, and the web app works there, with local dashboards and their edits. A device that is not signed in says how to get a new link, and **Settings › Remote access** signs it out. A `localhost` dashboard link in a chat opens on the device.
 - Open loops page: a new rail entry (Natural conversations only) shows your new replies, the agents that work and your quiet threads across all your agents on this gateway. A row opens in place with the last exchange and marks only that conversation read.

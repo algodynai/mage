@@ -31,7 +31,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET/PUT | `/api/me/sidebar-order` | Read or set the caller's sidebar agent order, pins, and groups |
 | GET | `/api/me/agent-activity` | Read the caller's continuous-session sidebar activity |
 | PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
-| GET | `/api/me/open-loops` | List new replies, working agents and quiet open threads |
+| GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
 | GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item |
 | GET | `/api/me/agent-focus?agentId=<id>` | Resolve the tab to open on an agent switch |
 | GET | `/api/me/agent-focus` | Resolve the last focused agent and its tab (no `agentId`) |
@@ -460,7 +460,8 @@ and peer PUT responses. Peer writes and reconciliation preserve their slots.
 ### Sidebar activity
 
 `GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } } }`
-for visible continuous-session agents. Running and the latest assistant timestamp
+for visible continuous-session agents. Beside `agents`, `waiting` is `true` while the
+open-loops list of the caller has a question. Running and the latest assistant timestamp
 cover the caller's Main and open threads. A reply is unread only while the agent
 is idle and its `lastResponseAt` is newer than both the read mark and the baseline.
 `lastResponseThread` names the conversation that owns `lastResponseAt`: a thread id,
@@ -500,14 +501,15 @@ which only the open-loops list uses. Without it, the call moves only the agent m
 
 ### Open loops
 
-`GET /api/me/open-loops` returns `{ items }` for the caller: all visible
+`GET /api/me/open-loops` returns `{ items, questionCheck }` for the caller: all visible
 continuous-session agents and all rooms that the caller can open. Each item is:
 
 ```ts
 type OpenLoop = {
   id: string; // stable for the conversation, opaque
-  type: "reply" | "run" | "thread";
-  status: "new" | "working" | "quiet";
+  type: "question" | "reply" | "run" | "thread";
+  status: "waiting" | "new" | "working" | "quiet";
+  due?: string; // YYYY-MM-DD, only on a question
   agent: { id: string; name: string; avatar?: string };
   place: {
     kind: "main" | "thread" | "room" | "room-thread";
@@ -522,6 +524,10 @@ type OpenLoop = {
 
 Items are grouped and ordered:
 
+- `waiting`: one item for each agent question that the caller did not answer yet.
+  `id` is the ID of the question, `text` the question, and `at` the time of the reply
+  that first asked it. Items with a due date come first, earliest first. Then the
+  others, oldest first. A reply that asks a question is also `new` while it is unread.
 - `new`: one item for each Main, private thread, room or room thread with an unread
   agent reply. Newest first.
 - `working`: one item for each agent and conversation with a live run. `text` and
@@ -538,8 +544,17 @@ Read marks are kept per conversation. Main and private threads use
 and room threads use `PUT /api/rooms/:roomId/threads/:threadId/read`. On first use,
 older replies in Main, private threads and room threads are not `new`.
 
-`GET /api/me/open-loops/exchange?id=<id>` takes the ID of a `reply` or `thread`
-item and returns `{ request?: { author, self, text, at }, reply?: { text, at }, mark? }`.
+`questionCheck` is `true` when a `maintenance` model is set. Then that model checks
+each agent reply in Main, private threads and hosted rooms, after the reply is saved.
+A question stays until the check of a later reply in that chat finds it answered. A
+person who closes or deletes a thread removes their questions in it. A thread that
+closes by itself keeps them. A room question shows only to the person it is for, and
+only while that person can open the room. When the questions of a person change, that
+person gets an `agent_activity` frame. A failed check changes nothing.
+
+`GET /api/me/open-loops/exchange?id=<id>` takes the ID of a `reply`, `thread` or
+`question` item. A question gives the stored exchange of the reply that asked it last.
+The route returns `{ request?: { author, self, text, at }, reply?: { text, at }, mark? }`.
 `text` is the full Markdown. With an unread reply, `reply` is the newest agent
 message. Else, a request with no answer comes back alone. `mark` is the read mark of
 the reply: its finish time for Main and private threads, its sequence for rooms and

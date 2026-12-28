@@ -363,8 +363,10 @@ const select = (columns: Record<string, string>, table: string) =>
 /** Wire IDs, as `askedAgentWireId` and `callerAgentWireId` give them. */
 const ASKED_WIRE = "CASE WHEN runs.asked_peer IS NULL THEN runs.asked_agent ELSE runs.asked_agent || '@' || runs.asked_gateway END";
 const CALLER_WIRE = "CASE WHEN runs.caller_peer IS NULL THEN runs.caller_agent ELSE runs.caller_agent || '@' || runs.caller_gateway END";
-/** A run that the viewer can see: the asked agent is linked, or the viewer can use it. A request is not a run. */
-/** A room run is visible with its room: `VISIBLE_RUNS` selects the rooms of the viewer. */
+/**
+ * A run that the viewer can see: the asked agent is linked, or the viewer can use it. A request is not a run.
+ * A room run is visible with its room: `VISIBLE_RUNS` selects the rooms of the viewer.
+ */
 const VISIBLE = "(runs.asking IS NOT 1 AND CASE WHEN runs.message_id IS NULL THEN runs.asked_peer IS NOT NULL OR runs.asked_agent IN (SELECT value FROM json_each(@visible)) ELSE runs.room_role IS 'run' END)";
 /** A chat conversation belongs to its user, or to its team. A room conversation belongs to who can open the room now. */
 const OWNED = "CASE WHEN conversations.room_id IS NULL THEN conversations.acting_user IN (SELECT value FROM json_each(@users)) ELSE conversations.room_id IN (SELECT value FROM json_each(@rooms)) END";
@@ -746,7 +748,6 @@ export class AgentRunStore {
 
   insertRun(run: AgentRunRecord): void { this.insert("runs", RUN_COLUMNS, run); }
 
-  /** Only for a run that the linked gateway refused: it must use no hop. */
   keptSteps(runId: string): { answer: string; final: number } | undefined {
     return this.db.prepare("SELECT answer, final FROM run_steps WHERE run_id = ?").get(runId) as { answer: string; final: number } | undefined;
   }
@@ -773,6 +774,7 @@ export class AgentRunStore {
       { startedAt: number; endedAt: number | null }[]).map(({ startedAt, endedAt }) => ({ startedAt, ...(endedAt !== null && { endedAt }) }));
   }
 
+  /** Only for a run that the linked gateway refused: it must use no hop. */
   deleteRun(id: string): void { this.db.prepare("DELETE FROM runs WHERE id = ?").run(id); }
 
   replaceWaits(runId: string, waits: RemoteRun["waits"]): void {
@@ -846,10 +848,6 @@ export class AgentRunStore {
 
   liveRunInSession(sessionKey: string, askedAgentId: string): AgentRunRecord | undefined {
     return this.runs(`WHERE session_key = ? AND asked_agent = ? AND ${LIVE} ORDER BY started_at DESC, rowid DESC LIMIT 1`, sessionKey, askedAgentId)[0];
-  }
-
-  latestSessionRun(sessionKey: string, askedAgentId: string): AgentRunRecord | undefined {
-    return this.runs("WHERE session_key = ? AND asked_agent = ? ORDER BY started_at DESC, rowid DESC LIMIT 1", sessionKey, askedAgentId)[0];
   }
 
   /** The first entry of the run that comes after this one in the same session. */
@@ -1380,17 +1378,11 @@ export class AgentRunsService {
 
     if (remoteStart) {
       const answer = await this.links!.start(linked!.peer, { ...remoteStart, hop: inserted.hop });
-      if (answer.state === "refused") {
+      if (answer.state === "refused" || answer.state === "denied") {
         this.pending.delete(runId);
         this.store.deleteRun(runId);
         this.changed(parentRun?.id ?? runId);
-        return refuse(unknown());
-      }
-      if (answer.state === "denied") {
-        this.pending.delete(runId);
-        this.store.deleteRun(runId);
-        this.changed(parentRun?.id ?? runId);
-        return refuse(failure(answer.error));
+        return refuse(answer.state === "denied" ? failure(answer.error) : unknown());
       }
       if (answer.state === "failed") {
         this.settleRun(runId, { state: "failed", error: answer.error });
@@ -1763,13 +1755,13 @@ export class AgentRunsService {
     return this.store.descendantsOf(runId).some((run) => run.asking && !run.copying && isLive(run)) || !!this.links?.needsOk(runId);
   }
 
-  /** True when the agent asked for a run, so it can still read and stop it. */
   /** True while a request that the first agent itself made waits for the OK of the user. */
   firstNeedsOk(conversationId: string): boolean {
     return this.store.runsInConversation(conversationId)
       .some((run) => run.parentRunId === null && run.asking && !run.copying && isLive(run));
   }
 
+  /** True when the agent asked for a run, so it can still read and stop it. */
   hasRuns(input: Pick<AskToolInput, "caller" | "callerAgentId" | "owner">): boolean {
     return this.store.listForCaller(input.callerAgentId, input.owner, 1, this.teamConversationId(input)).length > 0;
   }

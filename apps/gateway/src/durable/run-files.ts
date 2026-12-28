@@ -149,16 +149,16 @@ export async function writeIncoming(source: RoomAttachment): Promise<string> {
   return target;
 }
 
-export function formatFileSize(size: number) {
+function formatFileSize(size: number) {
   return size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** The list that an agent reads. */
-export function runFileList(files: readonly RunFile[], receiver?: string) {
+export function runFileList(files: readonly RunFile[]) {
   if (!files.length) return "";
   return ["Files:", ...files.map((file) => file.path
     ? `- ${file.name} (${formatFileSize(file.size)}): ${file.path}`
-    : `- “${file.name}” could not be copied${receiver ? ` to ${receiver}` : ""}: ${file.error ?? "Unknown error"}`)].join("\n");
+    : `- “${file.name}” could not be copied: ${file.error ?? "Unknown error"}`)].join("\n");
 }
 
 export const parseRunFiles = (json: string | undefined): RunFile[] => json ? JSON.parse(json) as RunFile[] : [];

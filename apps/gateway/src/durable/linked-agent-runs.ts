@@ -25,8 +25,7 @@ const SLEEP_GAP_MS = 5_000;
 /** A copy has no time limit of its own: the progress limits and the loss of the link end it. */
 const COPY_REQUEST_MS = 24 * 60 * 60_000;
 const COPY_ATTEMPTS = 3;
-/** The size limit of one answer with the steps of a run. */
-/** One room frame, less the room for its envelope. */
+/** The size limit of one answer with the steps of a run: one room frame, less the room for its envelope. */
 const STEPS_BYTES = 9 * 1024 * 1024 - 4 * 1024;
 /** Time for the links to connect again after a sleep. */
 const WAKE_GRACE_MS = 30_000;

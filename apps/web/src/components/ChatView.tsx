@@ -319,9 +319,12 @@ type Composer = ReturnType<typeof newComposer>;
 /** Durable composers by scope. Each one is a desktop update draft source for as long as it is here. */
 function createComposers() {
   const entries = new Map<string, { composer: Composer; unregister: () => void }>();
+  // A thread can be created after the chat closed. Its composer must not become a draft source then.
+  let disposed = false;
   return {
     get: (scope: string) => entries.get(scope)?.composer,
     set(scope: string, composer: Composer) {
+      if (disposed) return;
       entries.set(scope, { composer, unregister: registerDraftSource(`chat:${scope}`, composer.text) });
     },
     delete(scope: string) {
@@ -329,6 +332,7 @@ function createComposers() {
       entries.delete(scope);
     },
     dispose() {
+      disposed = true;
       entries.forEach(({ composer, unregister }) => {
         composer.files.clearFiles();
         unregister();
@@ -896,13 +900,17 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const cacheKey = chatFeedKey(agentId, thread);
     // A refusal covers the whole agent, so its other threads go too. Any other end is about this feed only.
     let forbidden = false;
-    // The newest page is gone, so the window still holds the seed of an earlier visit.
-    let missing = false;
+    // Until a read of the newest page succeeds, the window holds only the seed of an earlier visit.
+    // Writing that back would mark it fresh, or bring back a thread that is gone.
+    let confirmed = false;
     const forget = () => forbidden ? dropCached(chatFeedKey(agentId)) : dropCachedKey(cacheKey);
     const readNow = (selector: FeedSelector = {}) => fetchFeedWindow(agentId, selector, FEED_PAGE_SIZE,
       AbortSignal.any([requests.signal, AbortSignal.timeout(15_000)]), thread).catch((error) => {
       if (error?.status === 403) forbidden = true;
-      if (error?.status === 403 || error?.status === 404) forget();
+      if (error?.status === 403 || error?.status === 404) {
+        confirmed = false;
+        forget();
+      }
       throw error;
     });
     // The first tail read can use the one that a pointer on the sidebar row started. The live
@@ -913,14 +921,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       const opening = first && newest;
       first = false;
       const page = opening ? loadCached(cacheKey, () => readNow(), PREFETCH_AGE) : readNow(selector);
-      // A 404 for an older or linked message says nothing about the newest page.
       if (!newest) return page;
       return page.then((found) => {
-        missing = false;
+        confirmed = true;
         return found;
-      }, (error) => {
-        if (error?.status === 404) missing = true;
-        throw error;
       });
     };
     const feed = createFeedWindow(read, preserveFeedScroll, peekCached(cacheKey));
@@ -946,7 +950,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     // renders UI that reads values which exist only inside the transition.
     if (!thread) onMount(() => {
       stop = subscribeToFeed(agentId, FEED_PAGE_SIZE, (frame) => {
-        if (frame.type === "feed_snapshot") missing = false;
+        if (frame.type === "feed_snapshot") confirmed = true;
         if (frame.type === "feed_end" && frame.reason === "forbidden") forbidden = true;
         feed.onFrame(frame);
         if (frame.type === "feed_snapshot") {
@@ -967,8 +971,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     });
     onCleanup(() => {
       const tail = feed.tail();
-      if (forbidden || missing || feed.lost()) forget();
-      else if (tail) putCached(cacheKey, tail);
+      if (forbidden || feed.lost()) forget();
+      else if (confirmed && tail) putCached(cacheKey, tail);
       feed.dispose();
       requests.abort();
       watch?.stop();

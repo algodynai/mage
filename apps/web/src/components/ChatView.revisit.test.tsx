@@ -139,3 +139,77 @@ it("does not bring back the cached messages of a thread that is gone", async () 
   expect(peekCached(key)).toBeUndefined();
   vi.restoreAllMocks();
 });
+
+function seedOld(key: string) {
+  clearCached();
+  putCached(key, {
+    items: [{ id: "m_1", role: "assistant", text: "Old notes", timestamp: 1, toolCallCount: 0 }],
+    hasBefore: true, hasAfter: false, live: null,
+  });
+  // An old answer: the chat must read again.
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+}
+
+function close() {
+  dispose?.();
+  dispose = undefined;
+}
+
+it.each([
+  { status: 404, kept: false, name: "does not write back a thread that paging reports as gone" },
+  { status: 503, kept: true, name: "keeps a thread when paging fails for another reason" },
+])("$name", async ({ status, kept }) => {
+  const key = chatFeedKey("quince", "t_1");
+  seedOld(key);
+  let older!: (response: Response) => void;
+  const base = fetch;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = new URL(String(input), location.origin);
+    if (!url.pathname.endsWith("/feed")) return base(input);
+    if (url.searchParams.has("before")) return new Promise<Response>((resolve) => { older = resolve; });
+    return Promise.resolve(json({
+      items: [{ id: "m_1", role: "assistant", text: "New notes", timestamp: 2, toolCallCount: 0 }],
+      hasBefore: true, hasAfter: false, live: null,
+    }));
+  }));
+  const view = open("/chat/quince?thread=t_1");
+  await waitFor(() => expect(view.textContent).toContain("New notes"));
+  await waitFor(() => {
+    view.querySelector(".messages")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+    expect(older).toBeDefined();
+  });
+  older(new Response(null, { status }));
+  await new Promise((done) => setTimeout(done, 20));
+  close();
+  expect(peekCached(key) !== undefined).toBe(kept);
+  vi.restoreAllMocks();
+});
+
+it.each([
+  { leaveFirst: false, name: "drops the seed when the shared prefetch of an open thread reports it gone" },
+  { leaveFirst: true, name: "drops the seed when the shared prefetch reports it gone after the chat closed" },
+])("$name", async ({ leaveFirst }) => {
+  const key = chatFeedKey("quince", "t_1");
+  seedOld(key);
+  let answer!: (response: Response) => void;
+  const base = fetch;
+  const feedFetch = vi.fn((input: RequestInfo | URL) => String(input).includes("/feed?")
+    ? new Promise<Response>((resolve) => { answer = resolve; })
+    : base(input));
+  vi.stubGlobal("fetch", feedFetch);
+  prefetchChat("quince", "t_1");
+  const view = open("/chat/quince?thread=t_1");
+  await waitFor(() => expect(view.textContent).toContain("Old notes"));
+  if (leaveFirst) {
+    const before = peekCached(key);
+    close();
+    // The unread seed is left as it was, not stored again as a fresh answer.
+    expect(peekCached(key)).toBe(before);
+  }
+  answer(new Response(null, { status: 404 }));
+  await waitFor(() => expect(peekCached(key)).toBeUndefined());
+  close();
+  expect(peekCached(key)).toBeUndefined();
+  expect(feedFetch.mock.calls.filter(([input]) => String(input).includes("/feed?"))).toHaveLength(1);
+  vi.restoreAllMocks();
+});

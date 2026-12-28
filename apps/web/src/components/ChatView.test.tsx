@@ -5465,6 +5465,36 @@ describe("ChatView abort handling", () => {
     expect(collectUnsentDrafts()).toEqual({});
   });
 
+  it("registers no draft source for a thread created after the chat closed", async () => {
+    resetDesktopUpdateForTests();
+    fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
+    const thread = { id: "glaze", title: "Glaze", closed: false, generation: 1, createdAt: 1, order: 1, lastActivityAt: 1 };
+    let create!: (response: Response) => void;
+    const post = vi.fn(() => Response.json({ error: "Send unavailable" }, { status: 503 }));
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith("/threads")) {
+        return init?.method === "POST" ? new Promise<Response>((resolve) => { create = resolve; }) : Response.json([]);
+      }
+      if (String(url).endsWith("/messages") && init?.method === "POST") return post();
+      return Response.json(String(url).includes("/feed?") ? feedWindow([]) : {});
+    }));
+    await seedDurableMode(true);
+    routeState.session = undefined;
+    history.replaceState(null, "", "/chat/agent-1");
+    const { container, dispose } = renderView();
+    await waitFor(() => expect(queryByRole(container, "button", { name: "New thread" })).not.toBeNull());
+    getByRole(container, "button", { name: "New thread" }).click();
+    fireEvent.input(getByRole(container, "textbox"), { target: { value: "Check this glaze." } });
+    getByRole(container, "button", { name: "Send message" }).click();
+    await waitFor(() => expect(create).toBeDefined());
+
+    dispose();
+    create(Response.json(thread, { status: 201 }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    await tick();
+    expect(collectUnsentDrafts()).toEqual({});
+  });
+
   it("releases an unsent Draft tab composer when the Draft is gone after a run visit", async () => {
     fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
     const run = { name: "Orchard inventory", surface: "webhook", startedAt: 1, status: "done" };

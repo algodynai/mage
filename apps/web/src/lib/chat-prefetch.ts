@@ -1,5 +1,5 @@
 import { agentKey, chatFeedKey, fetchAgent } from "../api/agents";
-import { peekCached, prefetchCached } from "../api/cache";
+import { dropCachedKey, peekCached, prefetchCached } from "../api/cache";
 import { fetchFeedWindow } from "../api/feed";
 import type { Agent } from "../api/types";
 import { FEED_PAGE_SIZE } from "../components/chat/feed-window";
@@ -14,6 +14,11 @@ export function prefetchChat(agentId: string, thread?: string): void {
   const known = peekCached<Agent>(agentKey(agentId));
   if (!known) prefetchCached(agentKey(agentId), () => fetchAgent(agentId));
   else if (!known.durable) return;
-  prefetchCached(chatFeedKey(agentId, thread), () =>
-    fetchFeedWindow(agentId, {}, FEED_PAGE_SIZE, AbortSignal.timeout(15_000), thread), PREFETCH_AGE);
+  const key = chatFeedKey(agentId, thread);
+  // A chat that opens shares this read and can close before the answer, so a 404 drops the seed here.
+  prefetchCached(key, () => fetchFeedWindow(agentId, {}, FEED_PAGE_SIZE, AbortSignal.timeout(15_000), thread)
+    .catch((error) => {
+      if (error?.status === 404) dropCachedKey(key);
+      throw error;
+    }), PREFETCH_AGE);
 }

@@ -47,10 +47,11 @@ export function createConversationApprovals(chat: Accessor<{ agentId: string; co
      * The requests of one conversation that show in one run, oldest first. A request of a run that the outline
      * does not have shows in the first agent. One chat can have several conversations at work.
      */
-    of: (runId: string, conversationId: string, rows: ReadonlyMap<string, unknown>) => items()
+    of: (runId: string, conversationId: string, rows: ReadonlyMap<string, { parentRunId: string | null }>) => items()
       .filter(({ request: { ask } }) => {
         if (ask?.conversationId !== conversationId) return false;
-        const asking = ask.parentRunId ?? ask.viaRunId;
+        // This computer does not always know the run that asks for an addition, but it has the run that gets it.
+        const asking = ask.addsTo === undefined ? ask.parentRunId ?? ask.viaRunId : rows.get(ask.runId)?.parentRunId;
         return (asking && rows.has(asking) ? asking : "first") === runId;
       })
       .sort((a, b) => a.request.ask!.requestedAt - b.request.ask!.requestedAt),

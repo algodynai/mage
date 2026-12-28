@@ -262,7 +262,8 @@ function AddedStep(props: { addition: Addition }) {
 function additionResult(text = ""): { agent?: string; unconfirmed: boolean } {
   try {
     const result: { agent?: unknown; addition?: unknown } | null = JSON.parse(text);
-    return { agent: typeof result?.agent === "string" ? result.agent : undefined, unconfirmed: result?.addition === "not_confirmed" };
+    return { agent: typeof result?.agent === "string" ? result.agent : undefined, // Also while the addition waits for the OK of the user: the result of the call does not change after the answer.
+      unconfirmed: result?.addition === "not_confirmed" || result?.addition === "waiting_for_ok" };
   } catch {
     return { unconfirmed: false };
   }

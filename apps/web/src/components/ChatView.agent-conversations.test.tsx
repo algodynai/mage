@@ -509,6 +509,25 @@ describe("Agent Conversations of a run on a linked gateway", () => {
     expect(urls().filter((url) => url.includes("/agent-runs/n2"))).toEqual([]);
   });
 
+  it("shows the additions of a run without steps oldest first, with their times, before the notice", async () => {
+    runs = [remote()];
+    const at = (minute: number) => new Date(2026, 0, 1, 10, minute).getTime();
+    details = { n2: detail(runs[0]!, { stepsMissing: true, children: [lode()], additions: [
+      { id: "a2", text: "Then the figs.", sentAt: at(41), readAt: at(42) },
+      { id: "a1", text: "Also the crates.", sentAt: at(40) },
+    ] }) };
+    mount();
+    await openList();
+    const view = await openRow("n2", "Iris");
+    await waitFor(() => getByText(view(), "The steps of Iris aren’t available here."));
+    const all = view().textContent!;
+    const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    const positions = ["Asking Lode", clock.format(at(40)), "Also the crates.", clock.format(at(42)), "Then the figs.",
+      "The steps of Iris aren’t available here."].map((text) => all.indexOf(text));
+    expect(positions).not.toContain(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+
   it("adds new steps while the run is open, and opens the run below from its Asking box", async () => {
     runs = [remote()];
     const child = lode();

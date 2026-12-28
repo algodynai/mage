@@ -139,7 +139,7 @@ export function DeviceApprovalCards(props: {
           <For each={timedOut()}>
             {(item) => <p role="status" class="device-approval-timeout">
               {item.request.ask
-                ? `${escapeHidden(item.request.ask.asking.name)}'s request to ask ${escapeHidden(item.request.ask.asked.name)} got no answer in time.`
+                ? `${escapeHidden(item.request.ask.asking.name)}'s ${item.request.ask.addsTo === undefined ? "request to ask" : "addition to its request to"} ${escapeHidden(item.request.ask.asked.name)} got no answer in time.`
                 : "A device call got no answer in time."}
             </p>}
           </For>

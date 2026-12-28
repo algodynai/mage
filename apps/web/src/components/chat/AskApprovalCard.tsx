@@ -5,6 +5,12 @@ import { Icon } from "../ui/Icon";
 import { escapeHidden } from "./escape-hidden";
 import "./AskApprovalCard.css";
 
+/** The words after the name of the asking agent, in the lines that say who needs the OK of the user. */
+export function needsOkWords(ask: DeviceAskDetails): string {
+  const wants = ask.addsTo === undefined ? "ask" : "add to its request to";
+  return `needs your OK to ${wants} ${escapeHidden(ask.asked.name)}`;
+}
+
 export function askTitle(ask: DeviceAskDetails): string {
   const wants = ask.addsTo === undefined ? "ask" : "add to its request to";
   return `${escapeHidden(ask.asking.name)} wants to ${wants} ${escapeHidden(ask.asked.name)} on this Mac`;

@@ -29,6 +29,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 - **⚠ BREAKING** The data folder of a sandboxed agent is now `<workspace>/data`, and the agent can read and write it also when the workspace is read-only. Uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. At the start, Mage moves the old folders from `$MAGE_HOME/agents/<id>`. If both data folders have files, the sandbox of that agent does not start until you keep one. A backup of `$MAGE_HOME` alone does not include the data of an external agent.
+- While an addition to a request waits for your OK, the chat, the conversation page and the run detail now say that it is an addition. The run detail and the steps of the asking agent do not show it as arrived.
 - Room names in the sidebar start closer to the `#`, so long names show more text.
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 

@@ -144,7 +144,8 @@ export function AgentRunDetail(props: {
   });
   /** The steps, cut where the agent got an addition. The last segment has no addition. */
   const segments = createMemo(() => {
-    const read = (props.detail?.additions ?? []).filter((addition) => addition.readAt !== undefined)
+    // Without the steps of the run, no addition has a place between them.
+    const read = (props.detail?.stepsMissing ? [] : props.detail?.additions ?? []).filter((addition) => addition.readAt !== undefined)
       .sort((a, b) => a.readAt! - b.readAt!);
     if (!read.length) return [{ parts: parts(), addition: undefined as Addition | undefined }];
     const times = new Map<AnswerPart, number>();
@@ -159,7 +160,12 @@ export function AgentRunDetail(props: {
       return { parts: left.splice(0, end < 0 ? left.length : end), addition: addition as Addition | undefined };
     }), { parts: left, addition: undefined }];
   });
-  const unreadAdditions = () => props.detail?.additions?.filter((addition) => addition.readAt === undefined) ?? [];
+  /** The additions after the steps: the unread ones, or all of them, oldest first, when there are no steps. */
+  const laterAdditions = () => {
+    const all = props.detail?.additions ?? [];
+    if (!props.detail?.stepsMissing) return all.filter((addition) => addition.readAt === undefined);
+    return [...all].sort((a, b) => (a.readAt ?? a.sentAt) - (b.readAt ?? b.sentAt));
+  };
   const children = createMemo(() => props.detail?.origin.kind === "room"
     ? roomChildren().map((child) => ({ ...child, toolCallId: child.id })) : props.detail?.children ?? []);
   const agentRuns = {
@@ -286,9 +292,10 @@ export function AgentRunDetail(props: {
               <Show when={segment().addition}>{(addition) => <AdditionBlock addition={addition()} by={detail().callerName} />}</Show>
             </>;
           }}</Index>
-          <For each={unreadAdditions()}>{(addition) =>
+          <For each={laterAdditions()}>{(addition) =>
             <AdditionBlock addition={addition} by={detail().callerName}
-              note={addition.error ? `Not delivered: ${addition.error}` : live() ? "Not read yet" : "Not read"} />}</For>
+              note={addition.error ? `Not delivered: ${addition.error}` : addition.readAt !== undefined ? undefined : !live() ? "Not read"
+                : addition.waitsForOk ? "Waiting for your OK" : "Not read yet"} />}</For>
           <Show when={unread()}>
             <p class="agent-conversations-note">The steps and the reply of {detail().name} aren’t available here.</p>
           </Show>

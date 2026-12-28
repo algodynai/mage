@@ -66,6 +66,8 @@ import { AgentConversationsPanel, agentConversationsHint } from "./chat/AgentCon
 import { AgentConversationRun } from "./chat/AgentConversationRun";
 import { SubagentRunningStrip } from "./chat/SubagentRunningStrip";
 import { AgentsWorkingLine, AskReviewLine } from "./chat/AgentHandoff";
+import { needsOkWords } from "./chat/AskApprovalCard";
+import { escapeHidden } from "./chat/escape-hidden";
 import { ChatSubagentLog } from "./chat/ChatSubagentLog";
 import { fetchAgentModels } from "../api/agent-management";
 import { createDashboardAnnotations, DashboardAnnotationsContext, noteTarget } from "./chat/dashboardAnnotations";
@@ -1077,7 +1079,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const awaitsOk = (target: string, message: string) => {
     const [id] = target.split("@");
     return !!agent()?.gateway && session.deviceApprovals().some((item) =>
-      item.request.ask?.asked.id === id && item.request.ask.message.trim() === message.trim() && item.state !== "timeout" && session.isDeviceApprovalShown(item));
+      // An addition stands for no `start` or `resume` step.
+      item.request.ask?.addsTo === undefined && item.request.ask?.asked.id === id && item.request.ask.message.trim() === message.trim() && item.state !== "timeout" && session.isDeviceApprovalShown(item));
   };
   /** The lines below the "Asked" rows. `gateway` is the linked gateway of the chat agent. */
   const askedConversations = () => {
@@ -1087,9 +1090,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       const runs = chat.agentRuns.runs().filter((run) => run.conversationId === conversation.id);
       const ids = new Set(runs.map((run) => run.id));
       const ask = session.deviceApprovals().find((item) => item.state !== "timeout" && session.isDeviceApprovalShown(item)
-        && ids.has(item.request.ask?.parentRunId ?? item.request.ask?.viaRunId ?? ""))?.request.ask;
+        // The run that asks for an addition is not always known, and the first agent has no run.
+        && (item.request.ask?.addsTo === undefined ? ids.has(item.request.ask?.parentRunId ?? item.request.ask?.viaRunId ?? "")
+          : item.request.ask.conversationId === conversation.id))?.request.ask;
       const waiting = runs.find((run) => run.needsOk && run.endedAt === undefined);
-      return { ...conversation, gateway: chatGateway(), needsOk: ask ? `${ask.asking.name} needs your OK to ask ${ask.asked.name}`
+      return { ...conversation, gateway: chatGateway(), needsOk: ask ? `${escapeHidden(ask.asking.name)} ${needsOkWords(ask)}`
         : waiting ? `${waiting.name} needs your OK` : undefined };
     });
   };

@@ -367,7 +367,7 @@ export function ExtensionsPanel(props: {
           }} />}
       </Show>}
     </Show>
-    <AddCustomExtension popup agentId={canAddCustom() ? target()?.id : undefined} agentName={props.agentName}
+    <AddCustomExtension agentId={canAddCustom() ? target()?.id : undefined} agentName={props.agentName}
       gateway={gateway()} singleUser={isSingleUser(requester())} user={requester().user}
       list={props.extensions.mcp()} open={view.page() === "add"} listShown={!nested()}
       onClose={() => { if (view.page() === "add") view.close(); }}

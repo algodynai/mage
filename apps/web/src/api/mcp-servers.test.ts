@@ -82,7 +82,7 @@ describe("addMcpServer with a non-DCR server", () => {
   it("sends the OAuth app and no return path on request", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ server: { name: "slack" }, authorizationUrl: "https://p.test/a" })));
     vi.stubGlobal("fetch", fetch);
-    await addMcpServer("a", "https://slack.test/mcp", "team", undefined, undefined, { clientId: "cid-1", clientSecret: "shh-1" });
+    await addMcpServer("a", "https://slack.test/mcp", "team", undefined, { clientId: "cid-1", clientSecret: "shh-1" });
     expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toEqual({ url: "https://slack.test/mcp", credentialScope: "team", oauth: { clientId: "cid-1", clientSecret: "shh-1" } });
   });
 });

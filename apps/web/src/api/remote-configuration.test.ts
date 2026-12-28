@@ -130,12 +130,13 @@ describe("remote configuration calls", () => {
     expect((await fetchMcpServers("assistant")).servers[0].name).toBe("local-only");
   });
 
-  it("sends no return path with a remote MCP add and keeps it for a local add", async () => {
-    await addMcpServer("assistant@east", "https://docs.test/mcp", "team", "/chat/assistant%40east?panel=extensions", "east");
-    await addMcpServer("assistant", "https://docs.test/mcp", "personal", "/chat/assistant?panel=extensions");
+  it("sends an MCP add through the relay prefix of a remote agent, and sends no return path for any add", async () => {
+    await addMcpServer("assistant@east", "https://docs.test/mcp", "team", "east");
+    await addMcpServer("assistant", "https://docs.test/mcp", "personal");
     expect(gateways.requests[0]).toMatchObject({ method: "POST", url: `${east}/api/mcp/servers?agent=assistant%40east`, body: { url: "https://docs.test/mcp", credentialScope: "team" } });
     expect(gateways.requests[0].body).not.toHaveProperty("returnTo");
-    expect(gateways.requests[1].body).toMatchObject({ returnTo: "/chat/assistant?panel=extensions" });
+    expect(gateways.requests[1]).toMatchObject({ method: "POST", url: "/api/mcp/servers?agent=assistant", body: { url: "https://docs.test/mcp", credentialScope: "personal" } });
+    expect(gateways.requests[1].body).not.toHaveProperty("returnTo");
   });
 
   it("sends the global dashboard, team, and top-extension calls through the named gateway", async () => {

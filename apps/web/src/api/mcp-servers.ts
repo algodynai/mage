@@ -82,12 +82,11 @@ export async function refreshMcpServerIcon(agentId: string, name: string, gatewa
   return result;
 }
 
-/** A remote add sends no return path: the remote callback must not load a local page. */
-export async function addMcpServer(agentId: string, url: string, credentialScope: McpScope, returnTo?: string, gateway?: GatewayName, oauth?: McpOAuthApp): Promise<{ server: McpServer; authorizationUrl?: string }> {
+export async function addMcpServer(agentId: string, url: string, credentialScope: McpScope, gateway?: GatewayName, oauth?: McpOAuthApp): Promise<{ server: McpServer; authorizationUrl?: string }> {
   const response = await fetch(endpoint(agentId, gateway), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(gateway === undefined ? { url, credentialScope, returnTo, oauth } : { url, credentialScope, oauth }),
+    body: JSON.stringify({ url, credentialScope, oauth }),
     signal: AbortSignal.timeout(45_000),
   });
   if (!response.ok) throw (await readOAuthClientRequired(response)) ?? new Error((await response.text()) || "Failed to add MCP server.");

@@ -73,14 +73,18 @@ export const preparePiSubagent: PreparePiSubagent = async ({ agentId, provider, 
   if (reasoningEffort && !thinkingLevel) throw new Error(`Unknown reasoning effort: ${reasoningEffort}`);
 
   const inherited = parentTools ? { scope: parentTools, tools: await parentTools.list() } : undefined;
-  return async ({ cwd, sessionFile, prompt, signal, onEvent }) => {
+  return async ({ cwd, sessionFile, prompt, signal, onEvent, onSteerable }) => {
     const {
       createAgentSession, createBashToolDefinition, defineTool, DefaultResourceLoader, SessionManager, SettingsManager,
     } = await import("@earendil-works/pi-coding-agent");
     const settingsManager = SettingsManager.inMemory();
     const resourceLoader = new DefaultResourceLoader({
       cwd, agentDir: CONFIG_DIR, settingsManager,
-      appendSystemPrompt: ["Between major steps, write one short sentence on what you found or are checking next."],
+      appendSystemPrompt: [
+        "Between major steps, write one short sentence on what you found or are checking next.",
+        "When you are truly blocked and need an answer, end your run with one short question. Do not guess. The calling agent can continue this session with the answer.",
+        "The calling agent can send you messages during the run. Only your last answer goes back to it, so that answer must cover the task and those messages.",
+      ],
       noExtensions: true, disabledBuiltinExtensions: ["mcp"],
       noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     });
@@ -118,20 +122,49 @@ export const preparePiSubagent: PreparePiSubagent = async ({ agentId, provider, 
       customTools: [...customTools, ...extensionTools],
       sessionManager: SessionManager.open(sessionFile, path.dirname(sessionFile), cwd),
     });
-    const abort = () => { void session.abort(); };
+    // An abort keeps Pi's queue, so clear it first: a stopped run must not save a message it never read.
+    const abort = () => {
+      session.clearQueue();
+      void session.abort();
+    };
+    const sending = new Set<Promise<unknown>>();
+    let closed = false;
+    const steer = async (message: string) => {
+      if (closed || signal.aborted) return false;
+      const queued = session.steer(message);
+      sending.add(queued);
+      try {
+        await queued;
+      } finally {
+        sending.delete(queued);
+      }
+      if (!signal.aborted) return true;
+      session.clearQueue();
+      return false;
+    };
     const unsubscribe = session.subscribe((event) => onEvent(event));
     signal.addEventListener("abort", abort, { once: true });
     try {
       signal.throwIfAborted();
       session.setAutoRetryEnabled(false);
       repairOrphanedToolCalls(session);
+      onSteerable(steer);
       await session.prompt(prompt);
+      // Pi can decide to end just before a message enters its queue. Run such a message here. The
+      // last check and the close share one synchronous step, so no message gets in between.
+      for (;;) {
+        if (sending.size) await Promise.all(sending);
+        else if (!signal.aborted && session.pendingMessageCount) await session.agent.continue();
+        else break;
+      }
+      closed = true;
       const last = session.messages.at(-1);
       if (last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted")) {
         return { status: "error", error: last.errorMessage ?? "Model request failed." };
       }
       return { status: "done" };
     } finally {
+      closed = true;
       signal.removeEventListener("abort", abort);
       unsubscribe();
       session.dispose();

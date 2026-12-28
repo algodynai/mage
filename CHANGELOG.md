@@ -9,6 +9,11 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Added
+
+- An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
+- A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
+
 ### Changed
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 

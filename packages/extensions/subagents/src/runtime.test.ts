@@ -12,6 +12,7 @@ import {
   listSubagentRuns,
   resumeSubagentRun,
   startSubagentRun,
+  steerSubagentRun,
   waitForSubagentAttempt,
   waitForSubagentBackgroundWork,
   __subagentTestHooks,
@@ -479,6 +480,18 @@ exec sleep 4
     })).rejects.toThrow(error);
     const configPath = path.join(tempDir, "sessions", "subagents", "runs", "sar_rejected", "config.json");
     expect(JSON.parse(await fs.readFile(configPath, "utf8")).reportBack.target).toBe("main");
+  });
+
+  it("lets only the report owner steer a run", async () => {
+    await writeRun("sar_reported", [], undefined, {
+      owner: "reader", agentId: "scout", reportBack: { agentId: "scout", owner: "visitor", target: "main" },
+    });
+    await expect(steerSubagentRun(runtimeOptions(), "sar_reported", {
+      owner: "reader", agentId: "scout", message: "Check the draft.",
+    })).rejects.toThrow("Only the report owner can steer this subagent.");
+    await expect(steerSubagentRun(runtimeOptions(), "sar_reported", {
+      owner: "reader", agentId: "other", message: "Check the draft.",
+    })).rejects.toThrow("Subagent not found");
   });
 
   it("lets only the run owner enable reporting during concurrent resumes", async () => {

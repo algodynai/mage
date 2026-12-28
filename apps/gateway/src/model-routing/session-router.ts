@@ -86,22 +86,27 @@ async function readLockBypass(context: RoutingContext, lock: RouteLock, deps: Se
       agent: context.agent, sessionOwnerId: context.sessionOwnerId, now: Date.now(),
     });
     const decision = decideBypass(config, lock, pool, quota);
-    return decision && { decision, pool };
+    return decision && { decision, pool, quota };
   } catch {
     // An unavailable reading cannot establish exhaustion.
     return undefined;
   }
 }
 
-export async function nextTurnBypassTarget(context: RoutingContext, deps: SessionRoutingDependencies = {}) {
-  if (!eligible(context) || context.config?.mode !== "enforce") return undefined;
+export async function canBypassToOtherPool(
+  failedProvider: string | undefined, context: RoutingContext, deps: SessionRoutingDependencies = {},
+): Promise<boolean> {
+  if (!eligible(context) || context.config?.mode !== "enforce") return false;
   try {
     const stored = await readSessionMeta(context.agent.id, context.sessionId, "modelRoute", context.sessionOwnerId);
-    if (stored === undefined) return undefined;
+    if (stored === undefined) return false;
     const bypass = await readLockBypass(context, RouteLockSchema.parse(stored), deps);
-    if (bypass) return bypass.decision.model ?? context.agent.model;
+    if (!bypass) return false;
+    const failedPool = providerPool(failedProvider);
+    const targetPool = providerPool((bypass.decision.model ?? context.agent.model).provider);
+    return !!failedPool && !!targetPool && targetPool !== failedPool && !isPoolExhausted(bypass.quota[targetPool]);
   } catch {
-    return undefined;
+    return false;
   }
 }
 

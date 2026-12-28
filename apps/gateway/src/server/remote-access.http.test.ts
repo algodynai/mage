@@ -847,6 +847,9 @@ describe("remote access on a multi-user gateway", () => {
       const bob = await login("bob");
       const none = await call("POST", "/api/remote-access/link", { cookie: bob });
       expect([none.status, none.body]).toEqual([409, { error: "no_host_name" }]);
+      // With no public address, only the superadmin has the menu item.
+      expect((await call("GET", "/api/capabilities", { cookie: bob })).body.remoteAccess).toBeUndefined();
+      expect((await call("GET", "/api/capabilities", { cookie: alice })).body.remoteAccess).toBe("computer");
 
       const saved = await call("PUT", "/api/remote-access/host", { cookie: alice }, { hostName: HOST });
       expect(saved.body).toMatchObject({ hostName: HOST, hostNameFrom: "saved", devices: 0 });

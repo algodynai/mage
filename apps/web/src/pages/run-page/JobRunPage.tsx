@@ -36,9 +36,10 @@ export function JobRunPage() {
   const known = () => target().state === "ready" && (requester().ready || requester().unknown);
   const [scrollPhase, setScrollPhase] = createSignal<RunScrollPhase | undefined>(undefined, { equals: false });
   const historyHref = () => `/agents/${encodeURIComponent(params.agentId)}/schedules/${encodeURIComponent(params.jobId)}/runs`;
+  const chatHref = () => `/chat/${encodeURIComponent(params.agentId)}`;
   const stateCrumbs = (jobName?: string): Crumb[] => [
-    { label: agent.name(), href: `/chat/${encodeURIComponent(params.agentId)}` },
-    { label: "Jobs", href: `/chat/${encodeURIComponent(params.agentId)}`, tip: "Opens the Jobs panel" },
+    { label: agent.name(), href: chatHref() },
+    { label: "Jobs", href: `${chatHref()}?panel=jobs`, tip: "Opens the Jobs panel" },
     { label: jobName ?? "Run history", href: historyHref() },
   ];
   const stateHead = (jobName?: string) => <header class="run-head">
@@ -244,7 +245,7 @@ function JobRun(props: {
         <header class="run-head">
           <RunCrumbs items={[
             { label: props.agentName, href: `/chat/${encodeURIComponent(props.agentId)}` },
-            { label: "Jobs", href: `/chat/${encodeURIComponent(props.agentId)}`, tip: "Opens the Jobs panel" },
+            { label: "Jobs", href: `/chat/${encodeURIComponent(props.agentId)}?panel=jobs`, tip: "Opens the Jobs panel" },
             { label: "Run history", href: props.historyHref },
           ]} />
           <div class="run-title-row">

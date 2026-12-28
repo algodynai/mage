@@ -21,6 +21,16 @@ const cliOrder = ["codex", "claude-code", "opencode", "pi-cli", "grok", "antigra
 const shortList = ["anthropic", "openai", "google", "openrouter", "zai", "opencode", "deepseek"];
 const cliRuntimePath = (id: string) => `model-access/cli-runtimes/${encodeURIComponent(id)}`;
 const attemptPath = (attempt: Attempt) => `model-access/oauth/attempts/${encodeURIComponent(attempt.handle)}`;
+const POLL_TIMEOUT_MS = 8_000;
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.finally(() => signal.removeEventListener("abort", onAbort)).then(resolve, reject);
+  });
+}
 
 export function ReadyMark() { return <span class="setup-ready">Ready</span>; }
 
@@ -61,12 +71,20 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
   };
   let disposed = false;
   onCleanup(() => { disposed = true; });
+  const isWaiting = (state: Attempt["state"]) => state === "waiting-browser" || state === "waiting-code";
   const updateAttempt = (attempt: Attempt) => setAttempts((rows) => {
     const other = rows.filter((row) => row.provider !== attempt.provider);
-    return attempt.state === "waiting-browser" || attempt.state === "waiting-code" ? [...other, attempt] : other;
+    return isWaiting(attempt.state) ? [...other, attempt] : other;
   });
   const fail = (cause: unknown) => setError(errorText(cause));
+  const [rowErrors, setRowErrors] = createSignal<Record<string, string>>({});
+  const [pollErrors, setPollErrors] = createSignal<Record<string, string>>({});
   const setRowError = (id: string, message: string) => setRowErrors((all) => ({ ...all, [id]: message }));
+  const setPollError = (id: string, message: string) => setPollErrors((all) => ({ ...all, [id]: message }));
+  // Rows whose alert came from Submit code. It goes stale once the code prompt closes.
+  const codeErrors = new Set<string>();
+  const clearRowErrors = (id: string) => { codeErrors.delete(id); setRowError(id, ""); setPollError(id, ""); };
+  const rowError = (id: string) => rowErrors()[id] || pollErrors()[id];
   const perform = async (action: () => Promise<void>) => {
     if (busy()) return;
     setBusy(true);
@@ -76,38 +94,69 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
       if (disposed) props.onDetachedActionSettled?.();
     }
   };
-  const finish = async (attempt: Attempt) => {
+  const finish = async (attempt: Attempt, fromPoll = false) => {
     updateAttempt(attempt);
+    setPollError(attempt.provider, "");
     if (attempt.state === "failed") {
       setRowError(attempt.provider, attempt.message ?? "Sign-in failed. Try again.");
+    } else if (!fromPoll || !isWaiting(attempt.state) || (codeErrors.has(attempt.provider) && attempt.state !== "waiting-code")) {
+      setRowError(attempt.provider, "");
     }
     if (attempt.state === "done") await reload();
   };
-  let polling = false;
-  const timer = setInterval(async () => {
-    if (polling || busy() || !attempts().length) return;
-    polling = true;
+  const activePolls = new Map<string, AbortController>();
+  const abortPoll = (provider?: string) => {
+    if (provider === undefined) {
+      for (const controller of activePolls.values()) controller.abort();
+      activePolls.clear();
+      return;
+    }
+    const controller = activePolls.get(provider);
+    if (controller) {
+      controller.abort();
+      activePolls.delete(provider);
+    }
+  };
+  const pollAttempt = async (current: Attempt) => {
+    if (activePolls.has(current.provider)) return;
+    const controller = new AbortController();
+    activePolls.set(current.provider, controller);
+    const timeoutId = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
+    const isCurrent = () => !disposed && !controller.signal.aborted && activePolls.get(current.provider) === controller
+      && !busy() && attempts().some((row) => row.handle === current.handle);
     try {
-      await Promise.all(attempts().map(async (current) => {
-        try {
-          const next = await request<Attempt>(attemptPath(current));
-          if (!disposed && !busy() && attempts().includes(current)) await finish(next);
-        } catch (cause) {
-          if (!disposed && !busy() && attempts().includes(current)) {
-            setRowError(current.provider, errorText(cause));
-            if (cause instanceof SetupError && cause.code === "attempt_not_found") updateAttempt({ ...current, state: "failed" });
-          }
-        }
-      }));
-    } finally { polling = false; }
+      const next = await raceAbort(
+        request<Attempt>(attemptPath(current), "GET", undefined, controller.signal),
+        controller.signal,
+      );
+      if (isCurrent()) await finish(next, true);
+    } catch (cause) {
+      if (!isCurrent()) return;
+      if (cause instanceof SetupError && cause.code === "attempt_not_found") {
+        setPollError(current.provider, "");
+        setRowError(current.provider, errorText(cause));
+        updateAttempt({ ...current, state: "failed" });
+      } else {
+        setPollError(current.provider, errorText(cause));
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      if (activePolls.get(current.provider) === controller) activePolls.delete(current.provider);
+    }
+  };
+  const timer = setInterval(() => {
+    if (disposed || busy() || !attempts().length) return;
+    for (const current of attempts()) void pollAttempt(current);
   }, 1000);
-  onCleanup(() => clearInterval(timer));
+  onCleanup(() => { clearInterval(timer); abortPoll(); });
 
   const confirmError = (row: string, cause: unknown, code: string, fallback: string, accept: () => Promise<void>) => {
     if (!(cause instanceof SetupError) || cause.code !== code) throw cause;
     setConfirm({ message: code === "replacement_required" ? fallback : cause.message, accept, row });
   };
   const signIn = async (id: string, warningAccepted = false, replace = false): Promise<void> => {
+    abortPoll(id);
+    clearRowErrors(id);
     try { await finish(await request<Attempt>(`model-access/oauth/${id}`, "POST", { warningAccepted, replace })); }
     catch (cause) {
       if (cause instanceof SetupError && cause.code === "warning_required") {
@@ -119,11 +168,21 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
       }
     }
   };
+  const updateAttemptAction = (attempt: Attempt, suffix: "answer" | "cancel", body?: unknown) => perform(async () => {
+    abortPoll(attempt.provider);
+    clearRowErrors(attempt.provider);
+    try {
+      await finish(await request<Attempt>(`${attemptPath(attempt)}/${suffix}`, "POST", body));
+      setCodes((values) => ({ ...values, [attempt.provider]: "" }));
+    } catch (cause) {
+      if (suffix === "answer") codeErrors.add(attempt.provider);
+      setRowError(attempt.provider, errorText(cause));
+    }
+  });
   // Switching a CLI on installs its runtime extension; switching it off only hides its models.
   const [installing, setInstalling] = createSignal<string>();
-  const [rowErrors, setRowErrors] = createSignal<Record<string, string>>({});
   const toggleRuntime = async (id: string, enabled: boolean) => {
-    setRowError(id, "");
+    clearRowErrors(id);
     setInstalling(enabled ? id : undefined);
     try { await request(cliRuntimePath(id), "POST", { enabled }); if (!disposed) await reload(); }
     catch (cause) { setRowError(id, errorText(cause)); }
@@ -253,7 +312,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
           <Show when={row.id === "key"} fallback={
             <Show when={!attempt() && !openBlock()}>
               <Button size="sm" variant="secondary" disabled={busy() || info.loading} onClick={() => {
-                setRowError(row.id, "");
+                clearRowErrors(row.id);
                 void perform(() => signIn(row.id));
               }}>Sign in</Button>
             </Show>
@@ -271,7 +330,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
           <Switch label={row.name} checked={runtime()!.enabled} disabled={busy()} onChange={(enabled) => void perform(() => toggleRuntime(row.id, enabled))} />
         </Show>
       </div>
-      <Show when={rowErrors()[row.id]}>
+      <Show when={rowError(row.id)}>
         {(message) => <p class="setup-row-note" role="alert"><Icon name="circle-alert" aria-hidden="true" />{message()}</p>}
       </Show>
       <Show when={attempt()}>
@@ -280,29 +339,13 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
           <Show when={active().state === "waiting-code"}>
             <form onSubmit={(event) => {
               event.preventDefault();
-              void perform(async () => {
-                try {
-                  await finish(await request<Attempt>(`${attemptPath(active())}/answer`, "POST", { code: codes()[row.id] }));
-                  setCodes((values) => ({ ...values, [row.id]: "" }));
-                  setRowError(row.id, "");
-                } catch (cause) {
-                  setRowError(row.id, errorText(cause));
-                }
-              });
+              void updateAttemptAction(active(), "answer", { code: codes()[row.id] });
             }}>
               <label>Sign-in code<input autocomplete="off" value={codes()[row.id] ?? ""} onInput={(event) => setCodes((values) => ({ ...values, [row.id]: event.currentTarget.value }))} required /></label>
               <Button size="sm" variant="primary" disabled={busy()} type="submit">Submit code</Button>
             </form>
           </Show>
-          <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void perform(async () => {
-            try {
-              await finish(await request<Attempt>(`${attemptPath(active())}/cancel`, "POST"));
-              setCodes((values) => ({ ...values, [row.id]: "" }));
-              setRowError(row.id, "");
-            } catch (cause) {
-              setRowError(row.id, errorText(cause));
-            }
-          })}>Cancel</Button>
+          <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void updateAttemptAction(active(), "cancel")}>Cancel</Button>
         </div>}
       </Show>
       <Show when={row.id === "key" && entry() && (!confirming() || !props.editing)}>{keyForm()}</Show>

@@ -17,8 +17,8 @@ async function setupRequest(path: string, method = "GET", body?: unknown, signal
   return response;
 }
 
-export async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  return (await setupRequest(path, method, body)).json();
+export async function request<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
+  return (await setupRequest(path, method, body, signal)).json();
 }
 
 export const readSetup = () => request<DesktopSetupState>("desktop-setup");

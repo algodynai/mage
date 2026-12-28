@@ -298,6 +298,40 @@ describe("conversation page", () => {
     expect(queryByRole(container, "button", { name: "Stop conversation" })).toBeNull();
   });
 
+  it("copies code blocks from the run detail panel", async () => {
+    const writeText = vi.fn(async () => {});
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const base = detail();
+    conversation = detail({
+      runs: [base.runs[0]!, { ...base.runs[1]!, status: "done", endedAt: NOW }],
+    });
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await baseFetch(input, init);
+      const path = decodeURIComponent(new URL(String(input), location.origin).pathname);
+      if (path.endsWith("/lode1")) {
+        const body = await response.json();
+        return Response.json({ ...body, reply: "Run this:\n\n```ts\nconst answer = 42;\n```\n" });
+      }
+      return response;
+    }));
+    try {
+      mount("/agent-conversations/c1?run=lode1");
+      await loaded();
+      const copyButton = await waitFor(() => {
+        const button = container.querySelector<HTMLButtonElement>("section.agent-run button[data-copy-code]");
+        expect(button).toBeTruthy();
+        return button!;
+      });
+      fireEvent.click(copyButton);
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("const answer = 42;\n"));
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("leaves out place, report and Stop for a conversation of a linked gateway", async () => {
     const base = detail();
     conversation = detail({ user: undefined, request: "", origin: { ...base.origin, gateway: "Mac-Studio" } });

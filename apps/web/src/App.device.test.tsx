@@ -7,6 +7,10 @@ import { apiFetch } from "./api/core";
 import { resetCapabilitiesForTests, reloadCapabilities } from "./lib/capabilities";
 import { resetDeviceSignInForTests } from "./lib/device-sign-in";
 
+// A full page load, which jsdom cannot do.
+const { loadApp } = vi.hoisted(() => ({ loadApp: vi.fn() }));
+vi.mock("./lib/load-app", () => ({ loadApp }));
+
 /** What `GET /api/capabilities` answers: a signed-in device, the computer, a multi-user gateway, or a refusal. */
 type Gateway = "device" | "computer" | "plain" | "multiUser" | "signedOut" | "otherHost" | "down";
 
@@ -26,7 +30,8 @@ const agent = { id: "demo", name: "Demo agent", description: "Device fixture" };
 function capabilitiesAnswer(): Response {
   if (gateway === "signedOut") return refusal(401, "device_sign_in_required");
   if (gateway === "otherHost") return refusal(403, "forbidden_host");
-  if (gateway === "multiUser") return refusal(401, "unauthorized");
+  // A multi-user gateway answers a device with no session with no user.
+  if (gateway === "multiUser") return Response.json({ version: 2, extensions: {}, agents: [], multiUser: true });
   if (gateway === "down") return new Response("Bad Gateway", { status: 502 });
   return Response.json({
     version: 2, extensions: {}, agents: agents.map(({ id }) => id), multiUser: false,
@@ -233,7 +238,7 @@ describe("the sign-in page", () => {
     expect(signIns()).toEqual([posted(SECRET), posted("freshSecret")]);
   });
 
-  it.each(["computer", "plain", "multiUser"] as const)("goes home and keeps the link for a later device (%s)", async (answer) => {
+  it.each(["computer", "plain"] as const)("goes home and keeps the link for a later device (%s)", async (answer) => {
     gateway = answer;
     open(`/sign-in#${SECRET}`);
 
@@ -278,6 +283,37 @@ describe("the sign-in page", () => {
     await atHome();
     await findByRole(root, "complementary");
     expect(signIns()).toEqual([posted(SECRET)]);
+  });
+});
+
+describe("the sign-in page of a multi-user gateway", () => {
+  beforeEach(() => {
+    gateway = "multiUser";
+    loadApp.mockReset();
+    signInAnswer = () => new Response(null, { status: 204 });
+  });
+
+  it("sends the secret, then loads the app again from its base path", async () => {
+    open(`/sign-in#${SECRET}`);
+
+    await waitFor(() => expect(loadApp).toHaveBeenCalledWith());
+    expect(signIns()).toEqual([posted(SECRET)]);
+    expect(location.hash).toBe("");
+  });
+
+  it.each([["link_used", "This link was already used"], ["link_expired", "This link expired"]])("shows a dead link (%s)", async (error, title) => {
+    signInAnswer = () => refusal(410, error);
+    open(`/sign-in#${SECRET}`);
+
+    await heading(title);
+    expect(loadApp).not.toHaveBeenCalled();
+  });
+
+  it("goes home with no secret", async () => {
+    open("/sign-in");
+
+    await waitFor(() => expect(location.pathname).not.toBe("/sign-in"));
+    expect(signIns()).toEqual([]);
   });
 });
 

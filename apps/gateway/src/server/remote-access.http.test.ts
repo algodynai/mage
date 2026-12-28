@@ -755,6 +755,79 @@ describe("remote access on a multi-user gateway", () => {
       }
     }, 30_000);
 
+    it("reports Remote access by the session: device, computer, or nothing under impersonation and for an API key", async () => {
+      const read = async (headers: Headers) => (await call("GET", "/api/capabilities", headers)).body.remoteAccess;
+      expect(await read(at(PUBLIC, await device(bob)))).toBe("device");
+      expect(await read(at(PUBLIC, await device(alice)))).toBe("device");
+      expect(await read({ cookie: alice })).toBe("computer");
+      expect(await read({ cookie: bob })).toBe("computer");
+      expect(await read({})).toBeUndefined();
+      const key = await call("POST", "/api/auth/api-key/create", { cookie: bob, origin: "http://localhost:3000" }, { name: "script" });
+      expect(await read({ authorization: `Bearer ${key.body.key}` })).toBeUndefined();
+      expect((await call("POST", "/api/admin/impersonate/start", { cookie: alice }, { targetUserId: gateway.accountId("bob") })).status).toBe(204);
+      expect(await read({ cookie: alice })).toBeUndefined();
+    }, 30_000);
+
+    it("lets a device read its session, sign out, and sign in again, and closes the rest of the auth routes", async () => {
+      const phone = await device(alice);
+      const headers = at(PUBLIC, phone);
+      const refused: [string, string][] = [
+        ["POST", "/api/auth/api-key/create"], ["GET", "/api/auth/api-key/list"], ["POST", "/api/auth/api-key/delete"],
+        ["GET", "/api/auth/list-sessions"], ["POST", "/api/auth/revoke-session"], ["POST", "/api/auth/revoke-sessions"],
+        ["POST", "/api/auth/revoke-other-sessions"], ["GET", "/api/auth/list-accounts"], ["POST", "/api/auth/link-social"],
+        ["POST", "/api/auth/unlink-account"], ["POST", "/api/auth/get-access-token"], ["POST", "/api/auth/refresh-token"],
+        ["GET", "/api/auth/account-info"], ["POST", "/api/auth/change-password"], ["POST", "/api/auth/change-email"],
+        ["POST", "/api/auth/update-user"], ["POST", "/api/auth/delete-user"],
+        ["POST", "/api/auth/gateway-link/approve"], ["GET", "/api/auth/gateway-link/links"],
+        ["POST", "/api/auth/api-key/%63reate"],
+      ];
+      for (const [method, target] of refused) {
+        const reply = await call(method, target, headers, method === "GET" ? undefined : { name: "lost-phone" });
+        expect([method, target, reply.status, reply.body]).toEqual([method, target, 403, { error: "computer_only" }]);
+      }
+      // The Better Auth admin routes are closed to each caller.
+      expect((await call("POST", "/api/auth/admin/impersonate-user", headers, {})).status).toBe(404);
+      expect((await call("GET", "/api/auth/api-key/list", { cookie: alice })).body).toMatchObject({ total: 0 });
+      const key = await call("POST", "/api/auth/api-key/create", { cookie: alice, origin: "http://localhost:3000" }, { name: "script" });
+      expect(key.status).toBe(200);
+      expect((await call("GET", "/api/auth/list-sessions", { cookie: alice })).status).toBe(200);
+
+      expect(await who(phone)).toBe("alice");
+      expect((await call("POST", "/api/auth/sign-out", headers, {})).status).toBe(200);
+      const again = await call("POST", "/api/auth/sign-in/email", at(PUBLIC), { email: "alice@example.test", password: "fixture-password-123" });
+      expect(again.status).toBe(200);
+      expect((await call("GET", "/api/auth/list-sessions", at(PUBLIC, cookies(again)))).status).toBe(200);
+    }, 30_000);
+
+    it("refuses a pairing, webhook management and an impersonation from a device only", async () => {
+      const phone = at(PUBLIC, await device(alice));
+      const token = "a".repeat(43);
+      const base = "/api/agents/pilot/webhooks";
+      const hook = { name: "triage", prompt: "Sort the event.", credentialMode: "team" };
+      const own = { cookie: alice, origin: "http://localhost:3000" };
+      const created = await call("POST", base, own, hook);
+      expect(created.status).toBe(201);
+      const actions: [string, string, unknown?][] = [
+        ["POST", `/api/surface-links/pair/${token}`],
+        ["GET", base], ["POST", base, { ...hook, name: "other" }], ["PATCH", `${base}/triage`, { enabled: false }],
+        ["DELETE", `${base}/triage`], ["POST", `${base}/triage/rotate`], ["GET", "/api/agents/pilot/%77ebhooks"],
+        ["POST", "/api/admin/impersonate/start", { targetUserId: gateway.accountId("bob") }],
+      ];
+      for (const [method, target, body] of actions) {
+        const reply = await call(method, target, phone, method === "GET" ? undefined : body ?? {});
+        expect([method, target, reply.status, reply.body]).toEqual([method, target, 403, { error: "computer_only" }]);
+      }
+      expect((await call("GET", base, own)).body).toEqual([created.body]);
+      expect((await call("GET", `${base}/triage/calls`, phone)).status).toBe(200);
+      expect((await call("GET", "/api/impersonation/status", { cookie: alice })).body).toEqual({ active: false });
+      // The normal session reaches each route.
+      expect((await call("POST", `/api/surface-links/pair/${token}`, own, {})).body).not.toEqual({ error: "computer_only" });
+      expect((await call("PATCH", `${base}/triage`, own, { enabled: false })).status).toBe(200);
+      expect((await call("POST", `${base}/triage/rotate`, own)).status).toBe(200);
+      expect((await call("DELETE", `${base}/triage`, own)).status).toBe(200);
+      expect((await call("POST", "/api/admin/impersonate/start", own, { targetUserId: gateway.accountId("bob") })).status).toBe(204);
+    }, 30_000);
+
     it("shows the public address to the superadmin only, and refuses the host name of a normal user", async () => {
       expect(await state(alice)).toEqual({
         devices: 0, link: null, hostName: PUBLIC, hostNameFrom: "config", uiPort: 3000, reachable: null,

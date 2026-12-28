@@ -2,6 +2,7 @@ import type { SettingsAuditEntry } from "@mage/shared";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
+  getForwardedAuthContext,
   getRequestAuthContext,
   canManageAgent,
   hasSuperadminRole,
@@ -144,6 +145,9 @@ export function registerMultiUserAdminRoutes(app: Hono): void {
   });
 
   app.post("/admin/impersonate/start", requireSuperadmin(), async (c) => {
+    if ((getRequestAuthContext(c) ?? getForwardedAuthContext(c.req.raw.headers))?.session.viaLink) {
+      return c.json({ error: "computer_only" }, 403);
+    }
     const parsed = StartImpersonationBodySchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: parsed.error.message }, 400);

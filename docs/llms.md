@@ -593,6 +593,8 @@ In multi-user mode the check of `gate.ts` does not apply. `routes.ts` answers on
 
 Web app: `lib/device-sign-in.ts` holds "this device is not signed in"; `apiFetch` sets it on `401 device_sign_in_required` and `403 forbidden_host`, so send API requests through it. While it is set, the root layout is only the not-signed-in page. `/sign-in` (`pages/SignIn.tsx`) uses a one-time link. A realtime socket that closes before it opened makes a device send one GET, because a browser hides a refused upgrade. Operator guide: [self-hosting](self-hosting.md#remote-access-single-user).
 
+Multi-user gateway: `GET /api/capabilities` answers `remoteAccess` from `userRemoteAccess` (`remote-access/user-routes.ts`): `device` for a link session (`viaLink`), `computer` for a superadmin or for a user of a gateway with a public address, else nothing. A link session gets `403 computer_only` from the existing guards: below `/api/auth` all but the session read, sign-out and sign-in routes (`multi-user/src/routes.ts`), account pairing, webhook management and impersonation. Add new account routes outside `/api/auth` with the same check.
+
 ### Sandbox/container flow
 
 The image includes pinned `playwright-cli` and Chromium. Pi Bash inherits `MAGE_GATEWAY_URL`, `MAGE_AGENT_TOKEN`, and `MAGE_DASHBOARD_URL_PREFIX`; browser state/output defaults to `/tmp/playwright`. Use the dashboard skill recipe, then `read` the PNG for an image content block.

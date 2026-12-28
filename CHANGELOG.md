@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Remote access on a multi-user gateway has its page. Each user shows a QR code in **Settings › Remote access**, and the device signs in as that user with no password. A superadmin also sets the host name there. A signed-in device can only sign itself out. It cannot make API keys, gateway links, account pairings or webhooks, change account security, or view the app as another user.
 - Remote access on a multi-user gateway, API only: each user can make a one-time link that signs a device in as themselves, and sign out all such devices at once. A superadmin can set the host name, and a public `server.baseUrl` works with no setup.
 - Remote access, the computer side: **Settings › Remote access** replaces the `curl` commands. The gateway checks that it can reach its own host name, and the desktop app keeps its UI port while a host name is set.
 - Open loops, questions: with a `maintenance` model set, the gateway finds the agent replies that wait for your answer. `GET /api/me/open-loops` lists them first as `waiting` items until you answer in their chat, and `GET /api/me/agent-activity` says if something waits

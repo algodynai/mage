@@ -46,10 +46,12 @@ export function registerSurfaceLinkRoutes(app: Hono, getBranding: () => GatewayC
     if (!service) return c.html(page(c, "<p class=\"lead\">Account linking requires multi-user sign-in.</p>"), 503);
     try {
       const token = c.req.param("token");
-      const identity = service.inspect(token);
-      const surface = identity.surface === "threadit" ? "Threadit" : "Mattermost";
       const runtime = getMultiUserRuntime();
       const session = await runtime?.auth.api.getSession({ headers: c.req.raw.headers });
+      // A pairing stays after Sign out all devices, so a device signed in with a link makes none.
+      if (c.req.method === "POST" && (session?.session as { viaLink?: boolean } | undefined)?.viaLink) return c.json({ error: "computer_only" }, 403);
+      const identity = service.inspect(token);
+      const surface = identity.surface === "threadit" ? "Threadit" : "Mattermost";
       const description = `<p class="lead">${surface} account: <strong>@${escapeHtml(identity.username)}</strong></p><p class="meta">${escapeHtml(identity.scope)}</p>`;
       if (!session || !runtime) {
         const login = new URL("/login", service.baseUrl);

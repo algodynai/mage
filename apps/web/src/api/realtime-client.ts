@@ -93,6 +93,11 @@ async function readSignInState(): Promise<void> {
   // A late import: a static one makes a cycle, because the capabilities module imports the API index.
   const { capabilities, reloadCapabilities } = await import("../lib/capabilities");
   if (!capabilities.multiUser) await reloadCapabilities();
+  // A multi-user gateway ended the session of this link device. It answers the read with no user.
+  else if (capabilities.remoteAccess === "device" && !(await reloadCapabilities()).user) {
+    const { loadApp } = await import("../lib/load-app");
+    loadApp("login");
+  }
 }
 
 /**
@@ -101,7 +106,9 @@ async function readSignInState(): Promise<void> {
  */
 async function askWhetherSignedIn(): Promise<void> {
   const { capabilities } = await import("../lib/capabilities");
-  if (capabilities.remoteAccess === "device") await apiFetch(`${API_BASE}/capabilities`);
+  if (capabilities.remoteAccess !== "device") return;
+  if (capabilities.multiUser) await readSignInState();
+  else await apiFetch(`${API_BASE}/capabilities`);
 }
 
 /** The stop function of a subscription. `send` writes one message on its socket. */

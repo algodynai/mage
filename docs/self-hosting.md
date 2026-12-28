@@ -72,7 +72,9 @@ A gateway that was open at `server.baseUrl` or `web.baseUrl` through your own pr
 
 ### Remote access (multi-user)
 
-A multi-user gateway can sign a device in with a one-time link. The device signs in as the user who made the link, with a session of its own. This version has no page for it: use the API below `/api/remote-access` with the session cookie of a normal sign-in.
+A multi-user gateway can sign a device in with a one-time link. The device signs in as the user who made the link, with a session of its own. Each user opens **Settings › Remote access** and clicks **Show QR code**. A superadmin also sets the host name there, and **Change** replaces a name that comes from the config. A user has no such menu item when the gateway has no public address. The page uses the API below `/api/remote-access`.
+
+A device that signed in with a link can use the app, but it cannot keep a way in after **Sign out all devices**. It gets `403 computer_only` for the account routes below `/api/auth` (API keys, gateway links, sessions, linked accounts, password, email, account deletion), for Slack, Threadit and Mattermost account pairing, for webhook management and for impersonation. An agent that you ask on the device can still do these things. A normal sign-in on the same device has no such limit.
 
 The link opens the public address:
 

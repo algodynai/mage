@@ -15,10 +15,12 @@ export async function signOutDevice(): Promise<void> {
   if (!response.ok) throw httpError(response, "Failed to sign out this device");
 }
 
-/** The state of Remote access, as the computer sees it. */
+/** The state of Remote access. A normal user of a multi-user gateway gets `devices` and `link` only. */
 export type RemoteAccessStatus = {
-  hostName: string | null;
-  uiPort: number;
+  hostName?: string | null;
+  /** On a multi-user gateway: where the host name comes from. */
+  hostNameFrom?: "saved" | "config" | null;
+  uiPort?: number;
   devices: number;
   /** Null: no host name, or no result of the address check yet. */
   reachable: boolean | null;

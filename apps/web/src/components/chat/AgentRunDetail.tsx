@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createLiveClock } from "../../lib/live-clock";
 import { useViewerImage } from "../../lib/requester";
 import { A } from "@solidjs/router";
 import type { AgentRun, AgentRunDetail as Detail } from "@mage/shared/types";
@@ -50,16 +51,10 @@ export function AgentRunDetail(props: {
   let close!: HTMLButtonElement;
   const head = () => back ?? close;
   let body!: HTMLDivElement;
-  const [now, setNow] = createSignal(Date.now());
   const [stopping, setStopping] = createSignal(false);
   const [stopFailed, setStopFailed] = createSignal(false);
   const live = () => !!props.detail && agentRunIsLive(props.detail);
-  createEffect(() => {
-    if (!live()) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
+  const now = createLiveClock(live);
   let restored = false;
   createEffect(() => {
     if (restored || !props.detail) return;

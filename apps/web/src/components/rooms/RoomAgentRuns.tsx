@@ -1,5 +1,6 @@
-import { createEffect, createSignal, Index, onCleanup, onMount, Show } from "solid-js";
+import { Index, onMount, Show } from "solid-js";
 import type { RoomRef } from "../../api/rooms";
+import { createLiveClock } from "../../lib/live-clock";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { AgentRunStatus, agentRunRow } from "../chat/agent-run-status";
 import { agentRunDay } from "../chat/agent-run-time";
@@ -12,13 +13,7 @@ import "../chat/AgentConversations.css";
 export function RoomAgentRuns(props: { room: RoomRef; state: AgentRunList; onClose: () => void }) {
   let body!: HTMLDivElement;
   let close!: HTMLButtonElement;
-  const [now, setNow] = createSignal(Date.now());
-  createEffect(() => {
-    if (!props.state.workingCount()) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
+  const now = createLiveClock(() => !!props.state.workingCount());
   onMount(() => {
     const returnTo = props.state.list.returnTo;
     props.state.list.returnTo = undefined;

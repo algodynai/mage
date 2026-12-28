@@ -24,6 +24,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { Icon } from "../../components/ui/Icon";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { detailLevel } from "../../lib/detail-level";
+import { createLiveClock } from "../../lib/live-clock";
 import { describeSchedule } from "../../lib/schedule-format";
 import { createConversationApprovals } from "./conversation-approvals";
 import { roomOriginText } from "./conversation-facts";
@@ -126,13 +127,7 @@ function Loaded(props: { state: ReturnType<typeof createConversationState>; data
     onCleanup(() => { observer.disconnect(); window.removeEventListener("resize", measure); });
   });
 
-  const [now, setNow] = createSignal(Date.now());
-  createEffect(() => {
-    if (!props.state.live()) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
+  const now = createLiveClock(() => props.state.live());
 
   const rows = createMemo(() => new Map(outlineRows(data()).map((item) => [item.row.id, item.row])));
   const childIds = createMemo(() => {

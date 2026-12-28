@@ -1,9 +1,10 @@
 import { conversationHref } from "../../pages/agent-conversations/conversation-facts";
 import { A } from "@solidjs/router";
 import { formatElapsedTimer } from "@mage/shared/activity-summary";
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, For, Index, Show } from "solid-js";
 import type { DeviceAskDetails } from "@mage/shared";
 import type { AgentConversationSummary, AgentReport, AgentRun, FeedToolCall, WorkingAgent } from "@mage/shared/types";
+import { createLiveClock } from "../../lib/live-clock";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Icon } from "../ui/Icon";
 import { ThreadWorking } from "./ThreadWorking";
@@ -45,14 +46,8 @@ export function AskedRows(props: { runs: AgentRun[]; open?: (run: AgentRun, trig
   /** Without it, there is no "Open conversation". */
   conversations?: (AskedConversation & { gateway?: string })[] }) {
   const linked = () => props.conversations?.filter((conversation) => props.runs.some((run) => run.conversationId === conversation.id)) ?? [];
-  const [now, setNow] = createSignal(Date.now());
   const working = createMemo(() => props.runs.some((run) => run.status === "working" && !offline(run)));
-  createEffect(() => {
-    if (!working()) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
+  const now = createLiveClock(working);
   const row = (run: () => AgentRun) => <>
     <span class="feed-asked-glyph" role="img" aria-label={offline(run()) ? "Offline" : runStates[agentRunShownStatus(run())].label}>
       <Show when={offline(run()) ? "wifi-off" as const : runStates[agentRunShownStatus(run())].icon} fallback={<ThreadWorking decorative />}>

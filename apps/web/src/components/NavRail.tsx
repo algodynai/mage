@@ -12,7 +12,7 @@ import { skillsPath } from "../lib/skills-path";
 import { useLocalProfile } from "../api/local-profile";
 import { UserAvatar } from "./UserAvatar";
 import { useDurableMode } from "../api/durable-mode";
-import { hasUnreadAgent } from "../lib/agent-activity";
+import { hasUnreadAgent, hasWaitingQuestion } from "../lib/agent-activity";
 import { anyScheduleAlert } from "../lib/schedule-alerts";
 import { ScheduleAlertDot } from "./ScheduleAlertDot";
 import { openSessionSearch } from "./SessionSearch";
@@ -95,8 +95,12 @@ export function NavRail(props: {
       <Show when={durable()}>
         <Tooltip label="Open loops" placement="right">
           <a link href={withBase(sectionHome("open-loops"))} class="nav-rail-button"
-            aria-current={section() === "open-loops" ? "page" : undefined} aria-label="Open loops">
+            aria-current={section() === "open-loops" ? "page" : undefined}
+            aria-label={hasWaitingQuestion() ? "Open loops, Waiting for you" : "Open loops"}>
             <Icon name="inbox" size={18} aria-hidden="true" />
+            <Show when={hasWaitingQuestion()}>
+              <span class="agents-nav-unread" role="img" aria-label="Waiting for you" />
+            </Show>
           </a>
         </Tooltip>
       </Show>

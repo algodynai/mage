@@ -2,8 +2,10 @@ import { API_BASE, apiFetch } from "./core";
 
 export type OpenLoop = {
   id: string;
-  type: "reply" | "run" | "thread";
-  status: "new" | "working" | "quiet";
+  type: "question" | "reply" | "run" | "thread";
+  status: "waiting" | "new" | "working" | "quiet";
+  /** YYYY-MM-DD, only on a question. */
+  due?: string;
   agent: { id: string; name: string; avatar?: string };
   place: {
     kind: "main" | "thread" | "room" | "room-thread";
@@ -27,6 +29,7 @@ async function read<T>(path: string): Promise<T> {
   return response.json();
 }
 
-export const fetchOpenLoops = async () => (await read<{ items: OpenLoop[] }>("/me/open-loops")).items;
+/** `questionCheck` is false when the gateway has no maintenance model: the list then has no questions. */
+export const fetchOpenLoops = () => read<{ items: OpenLoop[]; questionCheck: boolean }>("/me/open-loops");
 export const fetchOpenLoopExchange = (id: string) =>
   read<OpenLoopExchange>("/me/open-loops/exchange?id=" + encodeURIComponent(id));

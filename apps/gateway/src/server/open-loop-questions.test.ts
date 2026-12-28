@@ -382,3 +382,99 @@ it("gives a room question only to the person it is for, also when another person
     await gateway.close();
   }
 }, 90_000);
+
+const places = async (gateway: Gateway) =>
+  (await list(gateway)).items.map(({ status, place, text }) => [status, place.kind, text]);
+
+it("shows a private conversation with a question only as that question, and a later plain reply beside it", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(shed);
+    // The first list read sets the read baseline.
+    await list(gateway);
+    const nursery = await thread(gateway, "Nursery");
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?", nursery);
+    await settled(gateway, [colour, seeds]);
+    expect(await places(gateway)).toEqual([["waiting", "main", colour], ["waiting", "thread", seeds]]);
+
+    // Reading the question does not give the thread a quiet item.
+    const [, inThread] = await waiting(gateway);
+    await call(gateway, "local", "/api/me/agent-read", "PUT", { agentId: "pilot", seenAt: inThread!.at, thread: nursery });
+    expect(await places(gateway)).toEqual([["waiting", "main", colour], ["waiting", "thread", seeds]]);
+
+    await ask(gateway, "What is the weather?", "It rains.");
+    await vi.waitFor(async () => expect(await places(gateway)).toEqual(
+      [["waiting", "main", colour], ["waiting", "thread", seeds], ["new", "main", "It rains."]]));
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("shows a room and a room thread with a question only as that question, and a later plain reply beside it", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(shed);
+    await list(gateway);
+    const room = await createRoom(gateway);
+    const threadId = (await call(gateway, "local", room.path + "/threads", "POST", {})).id as string;
+    const side = room.path + "/threads/" + threadId;
+    await turn(gateway, room.path, "@pilot Paint the shed.", "Which colour do you want?");
+    await turn(gateway, side, "@pilot Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [colour, seeds]);
+    expect(await places(gateway)).toEqual([["waiting", "room", colour], ["waiting", "room-thread", seeds]]);
+
+    await call(gateway, "local", side + "/read", "PUT", { seq: (await (await exchange(gateway, (await waiting(gateway))[1]!.id)).json()).mark });
+    expect(await places(gateway)).toEqual([["waiting", "room", colour], ["waiting", "room-thread", seeds]]);
+
+    await turn(gateway, room.path, "@pilot Water the herbs.", "Herbs watered.");
+    await vi.waitFor(async () => expect(await places(gateway)).toEqual(
+      [["waiting", "room", colour], ["waiting", "room-thread", seeds], ["new", "room", "Herbs watered."]]));
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("removes the questions of a deleted room also with a stray file in the users folder", async () => {
+  const gateway = await start({ multiUser: true });
+  try {
+    await stubCheck(shed);
+    const room = await createRoom(gateway, "alice");
+    await turn(gateway, room.path, "@pilot Paint the shed.", "Which colour do you want?", "alice");
+    await settled(gateway, [colour], "alice");
+    // One name is not a user ID, the other one looks like a user ID. Both sort before the users.
+    for (const name of [".DS_Store", "-backup"]) await fs.writeFile(path.join(gateway.home, "sessions", "users", name), "");
+    const file = path.join(gateway.home, "sessions", "users", gateway.accountId("alice"), "agent-questions.json");
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toHaveLength(1);
+
+    await call(gateway, "alice", "/api/chat-projects/" + room.id, "DELETE");
+    await vi.waitFor(async () => expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual([]));
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("makes no model call for a queued check after the maintenance model is removed", async () => {
+  const gateway = await start();
+  try {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const check = await stubCheck(async (input) => {
+      if (input.agentReply === "Which colour do you want?") await held;
+      return shed(input);
+    });
+    const { reloadConfig } = await import("../config/index.js");
+    const file = path.join(gateway.home, "mage.json");
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await check.checked("Which colour do you want?");
+    // This check waits behind the first one.
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, "utf8")), maintenance: undefined }));
+    reloadConfig();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(check.inputs.map(({ agentReply }) => agentReply)).toEqual(["Which colour do you want?"]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

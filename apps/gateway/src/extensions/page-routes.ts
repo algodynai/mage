@@ -2,6 +2,17 @@ import { Hono, type Context } from "hono";
 import { resolveWebBaseUrl, type Extension, type GatewayConfig } from "@mage/shared";
 import type { ExtensionRuntime } from "./runtime.js";
 
+/** True for a declared route of a loaded extension that checks its own signed token. */
+export function isExtensionTokenRoute(runtime: ExtensionRuntime, method: string, pathname: string): boolean {
+  return runtime.getLoadedExtensions().some((extension) => {
+    const declared = new Hono();
+    for (const route of extension.tokenAuthenticatedRoutes ?? []) {
+      declared.on(route.method, `/x/${encodeURIComponent(extension.id)}${route.path}`, (c) => c.body(null));
+    }
+    return declared.router.match(method, pathname)[0].length > 0;
+  });
+}
+
 /** Mount extension pages under a host-owned prefix, following runtime reloads. */
 export function createExtensionPageRoutes(deps: {
   getRuntime(): ExtensionRuntime;

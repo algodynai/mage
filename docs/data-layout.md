@@ -7,6 +7,7 @@
 | `mage.json`                | Required v3 instance config                     |
 | `.env`                       | Instance environment aliases/secrets            |
 | `auth.json`                  | Pi OAuth/API credentials                        |
+| `remote-access.json`         | Hashes of Remote access links and device sessions |
 | `scheduler-state.json`       | Time of the first scheduler start               |
 | `models.json`                | Optional custom provider definitions            |
 | `agents/<id>/agent.yaml`     | Agent configuration                             |

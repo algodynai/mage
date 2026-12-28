@@ -51,10 +51,12 @@ describe("UI listener", () => {
   let ui: http.Server;
   let gatewayPort: number;
   let uiPort: number;
+  let remoteHostName: string | null = null;
   let seen = undefined as Seen | undefined;
   let upgradeSeen = undefined as Seen | undefined;
 
   beforeEach(async () => {
+    remoteHostName = null;
     seen = undefined;
     upgradeSeen = undefined;
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "mage-ui-listener-"));
@@ -114,6 +116,7 @@ describe("UI listener", () => {
       port: uiPort,
       gatewayHost: "127.0.0.1",
       gatewayPort,
+      remoteHostName: () => remoteHostName,
       onError: (error) => {
         throw error;
       },
@@ -206,6 +209,52 @@ describe("UI listener", () => {
     ws.terminate();
     expect(status).not.toBe(101);
     expect(upgradeSeen).toBeUndefined();
+  });
+
+  const upgradeStatus = async (headers: Record<string, string>) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${uiPort}/ws`, { headers });
+    const status = await new Promise<number | undefined>((resolve) => {
+      ws.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+      ws.once("open", () => resolve(101));
+      ws.once("error", () => resolve(undefined));
+    });
+    ws.terminate();
+    return status;
+  };
+
+  it("accepts the host name of Remote access from the time it is set", async () => {
+    expect((await rawGet(uiPort, "/", "desk.example")).status).toBe(403);
+    remoteHostName = "desk.example";
+    for (const host of ["desk.example", "Desk.Example:443"]) {
+      expect((await rawGet(uiPort, "/", host)).status, host).toBe(200);
+    }
+    expect((await rawGet(uiPort, "/api/agents", "desk.example")).status).toBe(200);
+    expect(await upgradeStatus({ Host: "desk.example" })).toBe(101);
+    for (const host of ["other.example", "desk.example:8443"]) {
+      expect((await rawGet(uiPort, "/", host)).status, host).toBe(403);
+      expect(await upgradeStatus({ Host: host })).toBe(403);
+    }
+    remoteHostName = null;
+    expect((await rawGet(uiPort, "/", "desk.example")).status).toBe(403);
+  });
+
+  it("passes on the outer protocol and, behind a proxy that rewrites Host, the outer host", async () => {
+    remoteHostName = "desk.example";
+    const sent = async (headers: Record<string, string>) => {
+      await new Promise<void>((resolve, reject) => {
+        const request = http.get({ host: "127.0.0.1", port: uiPort, path: "/api/things", headers }, (response) => {
+          response.resume();
+          response.on("end", () => resolve());
+        });
+        request.on("error", reject);
+      });
+      return [seen?.headers["x-forwarded-host"], seen?.headers["x-forwarded-proto"]];
+    };
+    expect(await sent({ host: `localhost:${uiPort}` })).toEqual([`localhost:${uiPort}`, "http"]);
+    expect(await sent({ host: "desk.example", "x-forwarded-proto": "https" })).toEqual(["desk.example", "https"]);
+    expect(await sent({ host: `127.0.0.1:${uiPort}`, "x-forwarded-host": "desk.example", "x-forwarded-proto": "https" })).toEqual(["desk.example", "https"]);
+    // A browser page at another name cannot pass as this computer with its own forwarded host.
+    expect(await sent({ host: "desk.example", "x-forwarded-host": `localhost:${uiPort}` })).toEqual(["desk.example", "http"]);
   });
 
   it("does not serve the app shell to a non-GET request", async () => {

@@ -1,0 +1,688 @@
+import fs from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Extension } from "@mage/shared";
+import { WebSocket } from "ws";
+import { z } from "zod";
+import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+
+/**
+ * Remote access through the real gateway server. The requests go through `node:http`, so a forged
+ * `Host` and forged forwarding headers arrive as written.
+ */
+const HOST = "desk.example.ts.net";
+const DEVICE_ADDRESS = "100.64.0.9";
+
+type Headers = Record<string, string>;
+type Reply = { status: number; headers: http.IncomingHttpHeaders; body: any };
+
+let gateway: Awaited<ReturnType<typeof startDurableTestGateway>>;
+let port: number;
+
+async function start(options: Parameters<typeof startDurableTestGateway>[0] = {}) {
+  gateway = await startDurableTestGateway({ enableDurableMode: false, ...options });
+  port = Number(new URL((await gateway.request("local", "/health")).url).port);
+}
+
+function call(method: string, target: string, headers: Headers = {}, body?: unknown): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const request = http.request({
+      host: "127.0.0.1", port, method, path: target,
+      headers: { ...(payload && { "content-type": "application/json", "content-length": Buffer.byteLength(payload) }), ...headers },
+    }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => (text += chunk));
+      response.on("end", () => {
+        let parsed: unknown = text;
+        try { parsed = JSON.parse(text); } catch { /* A text body stays text. */ }
+        resolve({ status: response.statusCode ?? 0, headers: response.headers, body: parsed });
+      });
+    });
+    request.on("error", reject);
+    request.end(payload);
+  });
+}
+
+/** The headers that an HTTPS proxy on the computer adds for a request of another device. */
+function proxied(cookie?: string, extra: Headers = {}): Headers {
+  return { host: HOST, "x-forwarded-for": DEVICE_ADDRESS, "x-forwarded-proto": "https", origin: `https://${HOST}`, ...(cookie && { cookie }), ...extra };
+}
+
+async function setHost(hostName = HOST) {
+  expect((await call("PUT", "/api/remote-access/host", {}, { hostName })).status).toBe(200);
+}
+
+async function makeSecret(): Promise<string> {
+  const link = await call("POST", "/api/remote-access/link");
+  expect(link.status).toBe(200);
+  return new URL(link.body.url).hash.slice(1);
+}
+
+async function signIn(secret?: string, cookie?: string) {
+  return call("POST", "/api/remote-access/sign-in", proxied(cookie), { secret: secret ?? await makeSecret() });
+}
+
+const cookieOf = (reply: Reply) => reply.headers["set-cookie"]![0]!.split(";")[0]!;
+const signedIn = async () => cookieOf(await signIn());
+
+const sockets: WebSocket[] = [];
+
+/** The upgrade with the headers as given. It gives the open socket, or the status of the refusal. */
+function upgrade(headers: Headers, pathname = "/ws"): Promise<{ status: 101; socket: WebSocket } | { status: number; error: string }> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${pathname}`, { headers });
+    sockets.push(socket);
+    socket.once("open", () => resolve({ status: 101, socket }));
+    socket.once("unexpected-response", (_request, response) => {
+      let text = "";
+      response.on("data", (chunk) => (text += chunk));
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, error: JSON.parse(text).error }));
+    });
+    socket.once("error", reject);
+  });
+}
+
+async function openSocket(headers: Headers, pathname = "/ws"): Promise<WebSocket> {
+  const result = await upgrade(headers, pathname);
+  if (!("socket" in result)) throw new Error(`Upgrade refused: ${result.status} ${result.error}`);
+  return result.socket;
+}
+
+afterEach(async () => {
+  for (const socket of sockets.splice(0)) socket.terminate();
+  await gateway?.close();
+  gateway = undefined!;
+});
+
+describe("a device signs in with a one-time link", () => {
+  beforeEach(() => start());
+
+  it("uses the API of this computer", async () => {
+    const before = await call("GET", "/api/remote-access");
+    expect(before.body).toEqual({ hostName: null, uiPort: 3000, devices: 0, link: null });
+    expect((await call("POST", "/api/remote-access/link")).status).toBe(409);
+
+    await setHost(" https://Desk.Example.ts.net/ ");
+    const link = await call("POST", "/api/remote-access/link");
+    expect(link.body.url).toMatch(new RegExp(`^https://${HOST}/sign-in#[A-Za-z0-9_-]{22}$`));
+    expect(Date.parse(link.body.expiresAt) - Date.now()).toBeGreaterThan(9 * 60_000);
+
+    const signIn = await call("POST", "/api/remote-access/sign-in", proxied(), { secret: new URL(link.body.url).hash.slice(1) });
+    expect(signIn.status).toBe(204);
+    const [setCookie] = signIn.headers["set-cookie"]!;
+    for (const part of ["__Host-mage_device=", "HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=34560000"]) expect(setCookie).toContain(part);
+    expect(setCookie).not.toContain("Domain");
+
+    const cookie = cookieOf(signIn);
+    const agents = await call("GET", "/api/agents", proxied(cookie));
+    expect(agents.status).toBe(200);
+    expect(agents.body.map((agent: { id: string }) => agent.id)).toEqual(["pilot"]);
+    const capabilities = await call("GET", "/api/capabilities", proxied(cookie));
+    expect(capabilities.body.remoteAccess).toBe("device");
+    expect(capabilities.headers["set-cookie"]![0]).toContain("Max-Age=34560000");
+    expect((await call("GET", "/api/capabilities")).body.remoteAccess).toBe("computer");
+    const saved = await call("PATCH", "/api/me/profile", proxied(cookie), { name: "Robin" });
+    expect(saved.status).toBe(200);
+
+    expect((await call("GET", "/api/remote-access")).body).toMatchObject({ hostName: HOST, devices: 1, link: { state: "used" } });
+  }, 30_000);
+});
+
+it("sends a device the events of a message to a local agent", async () => {
+  await start({ enableDurableMode: true });
+  await setHost();
+  const cookie = await signedIn();
+  const socket = await openSocket(proxied(cookie));
+  const events: { type: string; data?: string }[] = [];
+  socket.on("message", (data) => events.push(JSON.parse(data.toString())));
+  socket.send(JSON.stringify({ type: "send", agentId: "pilot", message: "How are the seedlings?", clientSendId: "from-device" }));
+  await vi.waitFor(() => expect(events.some((event) => event.type === "done")).toBe(true), { timeout: 10_000 });
+  expect(events).toContainEqual(expect.objectContaining({ type: "text", data: "The seedlings are ready." }));
+}, 30_000);
+
+describe("who gets in with a host name set", () => {
+  let cookie: string;
+  beforeEach(async () => {
+    await start();
+    await setHost();
+    cookie = await signedIn();
+  });
+
+  const evil = "https://evil.example";
+  /** Name, headers for a device cookie, and the answer. A status 200 means that the request gets in. */
+  const cases: [string, (cookie: string) => Headers, number, string?][] = [
+    ["a request of this computer", () => ({}), 200],
+    ["a localhost name with a loopback origin", () => ({ host: "mage.localhost:4000", origin: "http://[::1]:3000" }), 200],
+    ["a signed-in device", (c) => proxied(c), 200],
+    ["a signed-in device behind a proxy that rewrites Host", (c) => proxied(c, { host: "127.0.0.1:4000", "x-forwarded-host": HOST }), 200],
+    ["another host name", (c) => proxied(c, { host: "other.example.ts.net" }), 403, "forbidden_host"],
+    ["another forwarded host", (c) => proxied(c, { "x-forwarded-host": "other.example" }), 403, "forbidden_host"],
+    ["no session", () => proxied(), 401, "device_sign_in_required"],
+    ["a wrong cookie", () => proxied("__Host-mage_device=nope"), 401, "device_sign_in_required"],
+    ["a forged loopback Host with a remote address", () => proxied(undefined, { host: "localhost", origin: "http://localhost" }), 403, "forbidden_host"],
+    ["a forged loopback forwarded host", () => ({ host: "127.0.0.1", "x-forwarded-host": "localhost", "x-forwarded-for": DEVICE_ADDRESS }), 403, "forbidden_host"],
+    ["a forged loopback address before the real one", (c) => ({ host: "localhost", "x-forwarded-for": `127.0.0.1, ${DEVICE_ADDRESS}`, cookie: c }), 403, "forbidden_host"],
+    ["a remote Forwarded header", () => ({ forwarded: `for=${DEVICE_ADDRESS}` }), 403, "forbidden_host"],
+    ["a remote X-Real-IP header", () => ({ "x-real-ip": DEVICE_ADDRESS }), 403, "forbidden_host"],
+    ["a remote Host with no forwarding header", () => ({ host: "evil.example" }), 403, "forbidden_host"],
+    ["a loopback Host with a remote forwarded host", () => ({ "x-forwarded-host": "evil.example" }), 403, "forbidden_host"],
+    ["a web page of another origin on this computer", () => ({ origin: evil }), 403, "untrusted_origin"],
+    ["an opaque origin on this computer", () => ({ origin: "null" }), 403, "untrusted_origin"],
+    ["an opaque origin on the device", (c) => proxied(c, { origin: "null" }), 403, "untrusted_origin"],
+  ];
+
+  it.each(cases)("HTTP: %s", async (_name, headers, status, error) => {
+    const reply = await call("GET", "/api/agents", headers(cookie));
+    expect(reply.status).toBe(status);
+    if (error) expect(reply.body).toEqual({ error });
+  });
+
+  it.each(cases)("WebSocket: %s", async (_name, headers, status, error) => {
+    const reply = await upgrade(headers(cookie));
+    expect(reply.status).toBe(status === 200 ? 101 : status);
+    if (error) expect(reply).toMatchObject({ error });
+  });
+
+  it("refuses a write and an upgrade with another origin or none, also with a session", async () => {
+    for (const origin of [evil, `http://${HOST}`]) {
+      const headers = proxied(cookie, { origin });
+      expect((await call("PATCH", "/api/me/profile", headers, { name: "Eve" })).body).toEqual({ error: "untrusted_origin" });
+      expect(await upgrade(headers)).toMatchObject({ status: 403, error: "untrusted_origin" });
+    }
+    const headers = proxied(cookie);
+    delete headers.origin;
+    expect((await call("PATCH", "/api/me/profile", headers, { name: "Eve" })).status).toBe(403);
+    expect(await upgrade(headers)).toMatchObject({ status: 403, error: "untrusted_origin" });
+    expect((await call("GET", "/api/agents", headers)).status).toBe(200);
+  });
+
+  it("checks the device socket path too", async () => {
+    expect(await upgrade(proxied(), "/ws/device")).toMatchObject({ status: 401 });
+    expect(await upgrade(proxied(cookie), "/ws/device")).toMatchObject({ status: 101 });
+  });
+});
+
+describe("one-time links and sign-out", () => {
+  beforeEach(async () => {
+    // A long recheck time shows that a sign-out closes sockets without the timer.
+    await start({ recheckMs: 60_000 });
+    await setHost();
+  });
+
+  const closed = (socket: WebSocket) => new Promise<number>((resolve) => socket.once("close", resolve));
+  const agents = (cookie: string) => call("GET", "/api/agents", proxied(cookie)).then((reply) => reply.status);
+  const state = () => call("GET", "/api/remote-access").then((reply) => reply.body);
+
+  it("uses each link once, also for two devices at the same time", async () => {
+    const secret = await makeSecret();
+    const replies = await Promise.all([signIn(secret), signIn(secret)]);
+    expect(replies.map((reply) => reply.status).sort()).toEqual([204, 410]);
+    expect(replies.find((reply) => reply.status === 410)!.body).toEqual({ error: "link_used" });
+    expect((await state()).devices).toBe(1);
+  });
+
+  it("ends the old link when it makes a new one, and refuses an unknown secret", async () => {
+    const old = await makeSecret();
+    const next = await makeSecret();
+    for (const secret of [old, "unknown", ""]) {
+      const reply = await signIn(secret);
+      expect([reply.status, reply.body]).toEqual([410, { error: "link_expired" }]);
+      expect(reply.headers["set-cookie"]).toBeUndefined();
+    }
+    expect((await signIn(next)).status).toBe(204);
+  });
+
+  it("refuses a sign-in from another origin or host", async () => {
+    const secret = await makeSecret();
+    const other = await call("POST", "/api/remote-access/sign-in", proxied(undefined, { origin: "https://evil.example" }), { secret });
+    expect(other.body).toEqual({ error: "untrusted_origin" });
+    const elsewhere = await call("POST", "/api/remote-access/sign-in", proxied(undefined, { host: "other.example" }), { secret });
+    expect(elsewhere.body).toEqual({ error: "forbidden_host" });
+    expect((await signIn(secret)).status).toBe(204);
+  });
+
+  it("gives a signed-in device a new session in place of its old one", async () => {
+    const first = await signedIn();
+    const second = cookieOf(await signIn(undefined, first));
+    expect(await agents(first)).toBe(401);
+    expect(await agents(second)).toBe(200);
+    expect((await state()).devices).toBe(1);
+  });
+
+  it("signs out only the device that asks", async () => {
+    const phone = await signedIn();
+    const tablet = await signedIn();
+    const socket = await openSocket(proxied(phone));
+    const code = closed(socket);
+    const reply = await call("POST", "/api/remote-access/sign-out", proxied(phone));
+    expect(reply.status).toBe(204);
+    expect(reply.headers["set-cookie"]![0]).toContain("Max-Age=0");
+    expect(await code).toBe(1008);
+    expect(await agents(phone)).toBe(401);
+    expect(await agents(tablet)).toBe(200);
+  });
+
+  it("signs out all devices, closes their sockets, and voids the open link", async () => {
+    const phone = await signedIn();
+    const computer = await openSocket({});
+    const codes = [closed(await openSocket(proxied(phone))), closed(await openSocket(proxied(phone), "/ws/device"))];
+    const secret = await makeSecret();
+    expect((await call("POST", "/api/remote-access/sign-out-all")).body).toEqual({ devices: 0 });
+    expect(await Promise.all(codes)).toEqual([1008, 1008]);
+    expect(computer.readyState).toBe(WebSocket.OPEN);
+    expect(await agents(phone)).toBe(401);
+    expect((await signIn(secret)).body).toEqual({ error: "link_expired" });
+    expect((await state()).link.state).toBe("expired");
+  });
+
+  it("keeps the host name and the sessions after a restart", async () => {
+    const phone = await signedIn();
+    await gateway.restart();
+    port = Number(new URL((await gateway.request("local", "/health")).url).port);
+    expect(await agents(phone)).toBe(200);
+    expect(await state()).toMatchObject({ hostName: HOST, devices: 1 });
+  });
+
+  it("ends each session when the host name changes", async () => {
+    const phone = await signedIn();
+    const code = closed(await openSocket(proxied(phone)));
+    const secret = await makeSecret();
+    await setHost("other.example.ts.net");
+    expect(await code).toBe(1008);
+    expect((await state()).devices).toBe(0);
+    await setHost();
+    expect(await agents(phone)).toBe(401);
+    expect((await signIn(secret)).body).toEqual({ error: "link_expired" });
+  });
+
+  it("gives nothing at the old address after Remove", async () => {
+    const phone = await signedIn();
+    const code = closed(await openSocket(proxied(phone)));
+    expect((await call("DELETE", "/api/remote-access/host")).body).toMatchObject({ hostName: null, devices: 0 });
+    expect(await code).toBe(1008);
+    expect((await call("GET", "/api/agents", proxied(phone))).body).toEqual({ error: "forbidden_host" });
+    expect(await upgrade(proxied(phone))).toMatchObject({ status: 403 });
+    expect((await call("GET", "/api/agents")).status).toBe(200);
+  });
+
+  it("refuses a port, a path, an address and a loopback name as a host name", async () => {
+    for (const hostName of ["desk.example:8443", "desk.example/app", "192.168.1.4", "100.64.0.1", "[::1]", "localhost", "a.localhost", "http://desk.example", "0x7f000001", ""]) {
+      const reply = await call("PUT", "/api/remote-access/host", {}, { hostName });
+      expect([hostName, reply.status]).toEqual([hostName, 400]);
+    }
+    expect((await state()).hostName).toBe(HOST);
+  });
+});
+
+it("refuses each computer-only action on a signed-in device", async () => {
+  await start();
+  await setHost();
+  const cookie = await signedIn();
+  const actions: [string, string][] = [
+    ["GET", "/api/remote-access"], ["PUT", "/api/remote-access/host"], ["DELETE", "/api/remote-access/host"],
+    ["POST", "/api/remote-access/link"], ["POST", "/api/remote-access/sign-out-all"],
+    ["POST", "/api/relay/link/start"], ["POST", "/api/relay/link/metadata"], ["POST", "/api/relay/%6Cink/start"],
+    ["GET", "/api/desktop-setup"], ["POST", "/api/desktop-setup/agent"], ["GET", "/api/model-access"],
+    ["POST", "/api/agents"], ["POST", "/api/agent-management/agents"], ["POST", "/api/agent-management/%61gents"],
+    ["POST", "/api/admin/multi-user/setup"],
+  ];
+  for (const [method, path] of actions) {
+    // The multi-user setup accepts an https page of the same origin, which a device is.
+    const reply = await call(method, path, proxied(cookie, { "sec-fetch-site": "same-origin" }), method === "GET" ? undefined : {});
+    expect([method, path, reply.status, reply.body]).toEqual([method, path, 403, { error: "computer_only" }]);
+  }
+  expect((await call("GET", "/api/agent-management/permissions", proxied(cookie))).body.canCreate).toBe(false);
+  expect((await call("GET", "/api/agent-management/permissions")).body.canCreate).toBe(true);
+}, 30_000);
+
+it("gives a signed-in device no linked-gateway data", async () => {
+  // A linked gateway with one agent. Each of its answers holds the word "orchard".
+  const linked = http.createServer((request, response) => {
+    const url = request.url ?? "";
+    const body = url.startsWith("/api/agents/status") ? { statuses: { far: "idle" } }
+      : url.startsWith("/api/agents") ? [{ id: "far", name: "orchard agent" }]
+      : {};
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => linked.listen(0, "127.0.0.1", resolve));
+  try {
+    await start({ enableDurableMode: true });
+    await setHost();
+    const cookie = await signedIn();
+    await fs.writeFile(path.join(gateway.home, "remote-gateways.json"), JSON.stringify([
+      { name: "orchard", url: `http://127.0.0.1:${(linked.address() as { port: number }).port}` },
+    ]), { mode: 0o600 });
+    const reads = ["/api/agents", "/api/agents/status", "/api/relay/gateways", "/api/admin/features", "/api/agents/far@orchard", "/api/me/sidebar-order", "/api/me/agent-activity"];
+    const textOf = async (target: string, headers: Headers) => JSON.stringify((await call("GET", target, headers)).body);
+    for (const target of reads.slice(0, 5)) expect([target, await textOf(target, {})]).toEqual([target, expect.stringContaining("orchard")]);
+
+    // The proxy headers, and a direct request on the gateway port with no Origin and no X-Forwarded-For.
+    for (const headers of [proxied(cookie), { host: HOST, cookie }]) {
+      for (const target of reads) expect([target, await textOf(target, headers)]).toEqual([target, expect.not.stringContaining("orchard")]);
+    }
+    const socket = await openSocket(proxied(cookie));
+    const events: { type: string; message?: string }[] = [];
+    socket.on("message", (data) => events.push(JSON.parse(data.toString())));
+    socket.send(JSON.stringify({ type: "subscribe", agentId: "far@orchard", sessionKey: "main" }));
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "error", message: "Agent not found" }));
+  } finally {
+    linked.closeAllConnections();
+    linked.close();
+  }
+}, 30_000);
+
+/** An extension with one page write that checks its own token, and one that does not. */
+const pageExtension: Extension = {
+  id: "fixture-pages", displayName: "Fixture Pages", description: "", dependencies: [], routePrefixes: [],
+  configSchema: z.object({}), validateConfig: () => ({ valid: true, errors: [] }), registerRoutes() {},
+  async start() {}, async stop() {}, capabilities: () => [],
+  tokenAuthenticatedRoutes: [{ method: "POST", path: "/signed/:id" }],
+  registerPageRoutes(pages) {
+    pages.post("/signed/:id", (c) => c.text("signed page"));
+    pages.post("/plain", (c) => c.text("plain page"));
+  },
+};
+
+describe("paths with no device session", () => {
+  beforeEach(() => start({ fixtureExtensions: [pageExtension] }));
+
+  const remote = { host: "elsewhere.example", "x-forwarded-for": DEVICE_ADDRESS };
+
+  /** Status and body of one request. The bodies of a handler are short, so a test names all of them. */
+  const answer = async (method: string, target: string, headers: Headers = {}, body?: unknown) => {
+    const reply = await call(method, target, headers, body);
+    return [reply.status, reply.body] as const;
+  };
+  const forbidden = [403, { error: "forbidden_host" }];
+  const signInFirst = [401, { error: "device_sign_in_required" }];
+
+  it("answers the paths with their own secret at any host, with and without a host name", async () => {
+    for (const hostName of [null, HOST]) {
+      if (hostName) await setHost(hostName);
+      /** Each request gets the answer of its own handler. This gateway loads no webhooks and no MCP extension. */
+      const open: [string, string, number, unknown, unknown?][] = [
+        ["GET", "/health", 200, { ok: true }],
+        ["POST", "/hooks/pilot/build/synthetic", 404, { error: "extension_disabled", extension: "webhooks" }],
+        ["POST", "/internal/tools", 403, { error: "Invalid agent token" }, { tool: "none", args: {}, agentId: "pilot", agentToken: "wrong" }],
+        ["GET", "/api/oauth/google/callback", 400, expect.stringContaining("Connection failed")],
+        ["GET", "/api/mcp/oauth/callback", 404, "404 Not Found"],
+        ["GET", "/api/mcp/oauth/client-metadata.json", 404, "404 Not Found"],
+      ];
+      for (const [method, target, code, expected, body] of open) {
+        for (const headers of [remote, { ...remote, origin: "https://elsewhere.example" }]) {
+          expect([target, ...await answer(method, target, headers, body)]).toEqual([target, code, expected]);
+        }
+      }
+      // The exact path is public. An encoded alias is not.
+      for (const [method, target] of [["GET", "/api/oauth/google%2Fx/callback"], ["GET", "/%68ealth"], ["POST", "/api/oauth/google/callback"]]) {
+        expect([target, ...await answer(method, target, remote)]).toEqual([target, ...forbidden]);
+      }
+    }
+  });
+
+  it("answers the sign-in page files on the host name only", async () => {
+    await setHost();
+    const files: [string, number][] = [["/api/theme.css", 204], ["/api/manifest.webmanifest", 200], ["/d-assets/theme.css", 200],
+      ["/api/branding/default/favicon.png", 404]];
+    for (const [target, code] of files) {
+      expect([target, (await call("GET", target, proxied())).status]).toEqual([target, code]);
+      expect([target, ...await answer("GET", target, remote)]).toEqual([target, ...forbidden]);
+    }
+    expect((await call("GET", "/api/capabilities", proxied())).status).toBe(401);
+  });
+
+  it("takes a signed page write with an opaque origin only while a device is signed in", async () => {
+    await setHost();
+    const sandbox = proxied(undefined, { origin: "null" });
+    const writes = ["/d/board/edit", "/d/board/add", "/x/fixture-pages/signed/7"];
+    for (const target of writes) expect([target, ...await answer("POST", target, sandbox)]).toEqual([target, ...signInFirst]);
+
+    const cookie = await signedIn();
+    // The dashboard handler answers: an empty write is invalid.
+    const invalid = [400, { ok: false, error: "Invalid request" }];
+    for (const target of writes.slice(0, 2)) expect([target, ...await answer("POST", target, sandbox)]).toEqual([target, ...invalid]);
+    expect(await answer("POST", "/x/fixture-pages/signed/7", sandbox)).toEqual([200, "signed page"]);
+    expect(await answer("POST", "/x/fixture-pages/plain", sandbox)).toEqual(signInFirst);
+    expect(await answer("POST", "/d/board/share", sandbox)).toEqual(signInFirst);
+
+    await call("POST", "/api/remote-access/sign-out-all");
+    for (const target of writes) expect([target, ...await answer("POST", target, sandbox)]).toEqual([target, ...signInFirst]);
+    expect((await call("GET", "/api/agents", proxied(cookie))).status).toBe(401);
+  });
+
+  it("keeps sandboxed frames of this computer working", async () => {
+    for (const hostName of [null, HOST]) {
+      if (hostName) await setHost(hostName);
+      expect((await call("POST", "/x/fixture-pages/plain", { origin: "null" })).body).toBe("plain page");
+      expect((await call("GET", "/d-assets/theme.css", { origin: "null" })).status).toBe(200);
+      expect(await answer("GET", "/api/relay/dashboard-views/abc", { origin: "null" })).toEqual([404, { error: "invalid_dashboard_view_route" }]);
+      expect(await upgrade({ origin: "null" })).toMatchObject({ status: 403, error: "untrusted_origin" });
+    }
+  });
+});
+
+it("keeps the base URL of a gateway open until the first host name", async () => {
+  await start({ extraConfig: { server: { baseUrl: "https://old.example.ts.net" } } });
+  const old = { host: "old.example.ts.net", "x-forwarded-for": DEVICE_ADDRESS, origin: "https://old.example.ts.net" };
+  expect((await call("GET", "/api/agents", old)).status).toBe(200);
+  expect(await upgrade(old)).toMatchObject({ status: 101 });
+  expect((await call("GET", "/api/capabilities", old)).body.remoteAccess).toBeUndefined();
+  // It is not this computer.
+  expect((await call("GET", "/api/remote-access", old)).body).toEqual({ error: "computer_only" });
+  expect((await call("PUT", "/api/remote-access/host", old, { hostName: HOST })).status).toBe(403);
+  expect((await call("GET", "/api/agents", { ...old, host: "other.example" })).body).toEqual({ error: "forbidden_host" });
+  const open = await openSocket(old);
+  const computer = await openSocket({});
+  const code = new Promise<number>((resolve) => open.once("close", resolve));
+
+  // The same name as the base URL, then Remove.
+  await setHost("old.example.ts.net");
+  expect((await call("GET", "/api/agents", old)).status).toBe(401);
+  // A socket from before the host name has no session, so it ends too.
+  expect(await code).toBe(1008);
+  expect(computer.readyState).toBe(WebSocket.OPEN);
+  await call("DELETE", "/api/remote-access/host");
+  expect((await call("GET", "/api/agents", old)).body).toEqual({ error: "forbidden_host" });
+  for (const socket of sockets.splice(0)) socket.terminate();
+  await gateway.restart();
+  port = Number(new URL((await gateway.request("local", "/health")).url).port);
+  expect((await call("GET", "/api/agents", old)).body).toEqual({ error: "forbidden_host" });
+}, 30_000);
+
+it.each([
+  ["a LAN-bound UI", { extraConfig: { ui: { bind: "lan" } } }],
+  ["Tailscale serve", { extraConfig: { ui: { tailscale: { mode: "serve" } } } }],
+])("leaves a gateway with %s as before", async (_name, options) => {
+  await start(options);
+  const remote = { host: "elsewhere.example", "x-forwarded-for": DEVICE_ADDRESS };
+  expect((await call("GET", "/api/agents", remote)).status).toBe(200);
+  expect((await call("GET", "/api/remote-access")).status).toBe(404);
+  expect((await call("PUT", "/api/remote-access/host", {}, { hostName: HOST })).status).toBe(404);
+  expect((await call("GET", "/api/capabilities")).body.remoteAccess).toBeUndefined();
+}, 30_000);
+
+it("leaves a gateway with a tailnet-bound UI as before", async () => {
+  // The address that `ui.bind: tailnet` gives. CI has no tailnet interface, so the test names it.
+  vi.stubEnv("MAGE_UI_HOST", "100.101.102.103");
+  try {
+    await start({ extraConfig: { ui: { bind: "tailnet" } } });
+    const remote = { host: "desk.tailnet.example", "x-forwarded-for": DEVICE_ADDRESS };
+    expect((await call("GET", "/api/agents", remote)).status).toBe(200);
+    expect((await call("GET", "/api/remote-access")).status).toBe(404);
+    expect((await call("GET", "/api/capabilities")).body.remoteAccess).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 30_000);
+
+it("leaves a multi-user gateway as before", async () => {
+  await start({ multiUser: true });
+  const remote = { host: "elsewhere.example", "x-forwarded-for": DEVICE_ADDRESS };
+  expect((await call("GET", "/api/agents", remote)).status).toBe(401);
+  expect((await call("GET", "/api/agents", remote)).body.error).not.toBe("forbidden_host");
+  const signedInAdmin = await gateway.request("alice", "/api/remote-access");
+  expect(signedInAdmin.status).toBe(404);
+}, 30_000);
+
+it("does not let a public prefix carry a request to a private route", async () => {
+  await start();
+  await setHost();
+  const remote = { host: "elsewhere.example", "x-forwarded-for": DEVICE_ADDRESS };
+  const targets = ["/hooks/../api/agents", "/hooks/%2e%2e/api/agents", "/internal/%2E%2E/api/agents", "/hooks\\..\\api\\agents", "/hooks/..%2fapi/agents",
+    "/d-assets/../api/agents", "http://localhost/api/agents", "//localhost/api/agents"];
+  for (const target of targets) {
+    for (const headers of [remote, proxied()]) {
+      const reply = await call("GET", target, headers);
+      expect([target, JSON.stringify(reply.body)]).toEqual([target, expect.not.stringContaining("pilot")]);
+    }
+  }
+}, 30_000);
+
+it("gives a signed-in device no agent of a linked gateway in rooms or in the agents that it can ask", async () => {
+  const { linkedGateways, json, threadRoom } = await import("../test-utils/linked-rooms.js");
+  const { hub, desktop } = await linkedGateways();
+  try {
+    port = Number(new URL((await desktop.request("/health")).url).port);
+    await setHost();
+    const cookie = cookieOf(await signIn());
+    const text = async (target: string, headers: Headers = {}) => JSON.stringify((await call("GET", target, headers)).body);
+    const offers = "/api/rooms/borrowable-agents";
+    await vi.waitFor(async () => expect(await text(offers)).toContain("iris@ridge"), { timeout: 12_000, interval: 200 });
+    const room = await call("POST", "/api/rooms", {}, { name: "Beds", agentIds: ["iris@ridge"] });
+    expect(room.status).toBe(201);
+    const detail = `/api/rooms/${room.body.id}`;
+    for (const target of [offers, detail, "/api/agents/pilot/askable-agents"]) {
+      expect([target, await text(target)]).toEqual([target, expect.stringContaining("iris@ridge")]);
+    }
+
+    for (const target of [offers, "/api/rooms", "/api/agents/pilot/askable-agents"]) {
+      expect([target, await text(target, proxied(cookie))]).toEqual([target, expect.not.stringContaining("iris")]);
+    }
+    // A room with a borrowed agent is closed to the device: no read, no message, no live feed.
+    expect(await text("/api/rooms", proxied(cookie))).not.toContain(room.body.id);
+    for (const target of [detail, `${detail}/feed`, `${detail}/agent-avatar?agent=iris%40ridge`]) {
+      expect([target, (await call("GET", target, proxied(cookie))).status]).toEqual([target, 404]);
+    }
+    expect((await call("POST", `${detail}/messages`, proxied(cookie), { text: "@iris check the crop", clientSendId: "from-device" })).status).toBe(404);
+    const socket = await openSocket(proxied(cookie));
+    const events: { type: string; message?: string }[] = [];
+    socket.on("message", (data) => events.push(JSON.parse(data.toString())));
+    socket.send(JSON.stringify({ type: "subscribeRoomFeed", roomId: room.body.id }));
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ message: "Room not found" })));
+    expect((await call("POST", "/api/rooms", proxied(cookie), { name: "Seeds", agentIds: ["iris@ridge"] })).status).toBe(400);
+
+    // A mention of the borrowed agent makes a run of the room. The device gets none of it.
+    expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
+    const computerSocket = await openSocket({});
+    const deviceSocket = await openSocket(proxied(cookie));
+    const seen = (socket: WebSocket) => {
+      const changed: unknown[] = [];
+      socket.on("message", (data) => {
+        const event = JSON.parse(data.toString());
+        if (event.type === "agent_run_changed") changed.push(event);
+      });
+      return changed;
+    };
+    const [computerRuns, deviceRuns] = [seen(computerSocket), seen(deviceSocket)];
+    const shared = await threadRoom(desktop, ["pilot", "iris@ridge"]);
+    await desktop.script("@iris weigh the beans.", "Nine, as said.");
+    hub.script("Nine kilos.");
+    await shared.post("from-computer", "@pilot check the beans.");
+    const roomLists = ["/api/agent-conversations", "/api/agent-conversations/runs"];
+    await vi.waitFor(async () => expect(await text(roomLists[0]!)).toContain("Weigh the beans."), { timeout: 12_000, interval: 200 });
+    for (const target of roomLists) {
+      expect([target, await text(target, proxied(cookie))]).toEqual([target, expect.not.stringContaining("beans")]);
+    }
+    expect(computerRuns).not.toEqual([]);
+    expect(deviceRuns).toEqual([]);
+
+    // The computer borrows an agent while the message of a device is still on its way.
+    let local = await call("POST", "/api/rooms", {}, { name: "Local", agentIds: ["pilot"] });
+    const body = JSON.stringify({ message: "@iris check the crop", clientSendId: "slow" });
+    const slow = (path: string) => new Promise<number>((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port, method: "POST", path: `/api/rooms/${local.body.id}${path}`,
+        headers: { ...proxied(cookie), "content-type": "multipart/form-data; boundary=x", "content-length": String(body.length) } },
+      (response) => { response.resume(); resolve(response.statusCode ?? 0); });
+      request.on("error", reject);
+      request.write(body.slice(0, 5));
+      setTimeout(() => void call("POST", `/api/rooms/${local.body.id}/agents`, {}, { agentId: "iris@ridge" })
+        .then(() => request.end(body.slice(5)), reject), 500);
+    });
+    for (const path of ["/messages", "/threads"]) {
+      expect([path, await slow(path)]).toEqual([path, 404]);
+      await call("DELETE", `/api/rooms/${local.body.id}/agents/iris%40ridge`);
+      // A removed borrowed agent still closes the room, so the next case needs a new one.
+      local = await call("POST", "/api/rooms", {}, { name: "Local " + path, agentIds: ["pilot"] });
+    }
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);
+
+it("gives a signed-in device no run that crossed to a linked gateway, and keeps the local runs", async () => {
+  const { linkedGateways, json } = await import("../test-utils/linked-rooms.js");
+  const { hub, desktop } = await linkedGateways({ lends: false });
+  try {
+    port = Number(new URL((await desktop.request("/health")).url).port);
+    expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
+    await vi.waitFor(async () => expect((await call("GET", "/api/agents/pilot/askable-agents")).body.agents)
+      .toContainEqual(expect.objectContaining({ id: "iris@ridge" })), { timeout: 15_000, interval: 200 });
+    await setHost();
+    const cookie = cookieOf(await signIn());
+    const events = async (headers: Headers) => {
+      const socket = await openSocket(headers);
+      const runIds: string[] = [];
+      socket.on("message", (data) => {
+        const event = JSON.parse(data.toString());
+        if (event.type === "agent_run_changed") runIds.push(event.runId);
+      });
+      return runIds;
+    };
+    const computerEvents = await events({});
+    const deviceEvents = await events(proxied(cookie));
+
+    const runs = async () => (await call("GET", "/api/agents/pilot/agent-runs")).body.items as { id: string; conversationId: string; agentId: string; status: string }[];
+    const delegate = async (agent: string, task: string, reply: string, count: number) => {
+      await desktop.script({ tool: "ask_agent", args: { action: "start", agent, message: task } },
+        ...(agent.includes("@") ? [] : [reply]), "Done.");
+      expect((await call("POST", "/api/agents/pilot/messages", {}, { message: task, clientSendId: `send-${count}` })).status).toBe(202);
+      await vi.waitFor(async () => expect((await runs()).filter((run) => run.status === "done")).toHaveLength(count),
+        { timeout: 20_000, interval: 150 });
+      return (await runs()).find((run) => run.agentId === agent)!;
+    };
+    hub.script("Twelve pear crates.");
+    const linkedRun = await delegate("iris@ridge", "Count the pear crates.", "Twelve pear crates.", 1);
+    const localRun = await delegate("scout", "Count the nets.", "Five nets.", 2);
+
+    const details = (run: typeof linkedRun) => [
+      `/api/agents/pilot/agent-runs/${run.id}`, `/api/agent-conversations/${run.conversationId}/runs/${run.id}`,
+      `/api/agent-conversations/${run.conversationId}`, `/api/agent-conversations/${run.conversationId}/first`,
+    ];
+    const lists = ["/api/agents/pilot/agent-runs", "/api/agents/pilot/agent-runs?conversation=main",
+      "/api/agent-conversations", "/api/agent-conversations/runs"];
+    for (const target of details(linkedRun)) {
+      // A direct request on the gateway port, with no Origin and no X-Forwarded-For.
+      expect([target, (await call("GET", target, { host: HOST, cookie })).status]).toEqual([target, 404]);
+      expect([target, (await call("GET", target)).status]).toEqual([target, 200]);
+    }
+    expect((await call("POST", `/api/agents/pilot/agent-runs/${linkedRun.id}/stop`, proxied(cookie))).status).toBe(404);
+    for (const target of details(localRun)) expect([target, (await call("GET", target, proxied(cookie))).status]).toEqual([target, 200]);
+    for (const target of lists) {
+      const text = JSON.stringify((await call("GET", target, proxied(cookie))).body);
+      expect([target, text]).toEqual([target, expect.stringContaining("Count the nets.")]);
+      for (const word of ["ridge", "pear", linkedRun.id]) expect([target, text]).toEqual([target, expect.not.stringContaining(word)]);
+      expect(JSON.stringify((await call("GET", target)).body)).toContain(linkedRun.id);
+    }
+    expect(computerEvents).toContain(linkedRun.id);
+    expect(deviceEvents).toContain(localRun.id);
+    expect(deviceEvents).not.toContain(linkedRun.id);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 90_000);

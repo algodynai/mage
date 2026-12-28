@@ -4,6 +4,7 @@ import { getAgent } from "../config/index.js";
 import { addGatewaySuffix, isSupportedRemoteAgentId } from "../relay/agent-id.js";
 import { fetchRemote, fetchRemoteJson } from "../relay/remote.js";
 import { getLinkedGateways, isTrustedRequest, resolveRemoteAgent } from "../relay/state.js";
+import { isDeviceRequest } from "../remote-access/gate.js";
 import type { RemoteGateway } from "../relay/store.js";
 import type { DurableWeb } from "../durable/web.js";
 import { agentFocusSchema, agentFocusState } from "./agent-focus-store.js";
@@ -96,7 +97,7 @@ export function createAgentActivityRoutes(deps: {
       .flatMap(([id, tab]) => tab.at === undefined ? [] : [{ id, thread: tab.thread, at: tab.at }])
       .sort((a, b) => b.at - a.at);
     const web = (c.env as { durableWeb: DurableWeb }).durableWeb;
-    const trusted = isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"));
+    const trusted = !isDeviceRequest(c) && isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"));
     let visible: string[] | undefined;
     for (const { id, thread } of saved) {
       const agent = getAgent(id);
@@ -125,7 +126,7 @@ export function createAgentActivityRoutes(deps: {
     const web = (c.env as { durableWeb: DurableWeb }).durableWeb;
     const forLink = c.req.query("local") === "1";
     const local = (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible);
-    const trusted = isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"));
+    const trusted = !isDeviceRequest(c) && isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"));
     const [entries, remote] = await Promise.all([
       Promise.all(local.map(async (agent) => {
         const activity = await web.activity(agent, userId ?? "local");
@@ -169,7 +170,7 @@ export function createAgentActivityRoutes(deps: {
 
     const agent = getAgent(agentId);
     const origin = c.req.header("origin");
-    const trusted = isTrustedRequest(origin, c.req.header("x-forwarded-for"));
+    const trusted = !isDeviceRequest(c) && isTrustedRequest(origin, c.req.header("x-forwarded-for"));
     if (!agent) {
       const gateways = trusted ? getLinkedGateways() : [];
       const remote = resolveRemoteAgent(agentId, gateways);

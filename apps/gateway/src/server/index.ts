@@ -9,7 +9,7 @@ import { desktopSetupGuard } from "../desktop/guard.js";
 import { createDesktopSetupRoutes } from "../desktop/setup.js";
 import { serve } from "@hono/node-server";
 import path from "node:path";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { startAppsListener } from "../mcp-apps/views.js";
 import { closeRuntimeToolServer } from "../runtime-tools/server.js";
 import { startUiListener } from "./ui-listener.js";
@@ -50,12 +50,16 @@ import { getAgent, CONFIG_DIR } from "../config/index.js";
 import { createDashboardAssetRoutes, createDashboardRoutes } from "../canvas/routes.js";
 import { getDashboardRegistry } from "../canvas/store.js";
 import { resolveDashboardHttpActor, listDashboardRecipients, dashboardOwnerName, authenticateDashboardRequest } from "../canvas/http-auth.js";
-import { createExtensionPageRoutes } from "../extensions/page-routes.js";
+import { createExtensionPageRoutes, isExtensionTokenRoute } from "../extensions/page-routes.js";
+import { createRemoteAccess, isDeviceRequest, remoteAccessCheck, requestAccess } from "../remote-access/gate.js";
+import { createRemoteAccessRoutes } from "../remote-access/routes.js";
 
 type RequestAuthContext =
   import("@mage/extension-multi-user").RequestAuthContext;
 
 const app = new Hono();
+// Remote access answers first: a request that it refuses gets nothing from this gateway.
+app.use("*", remoteAccessCheck);
 // Refuse this namespace before CORS or authentication can answer a normalized alias.
 app.use("*", async (c, next) => {
   if (!currentExtensionRuntime().isEnabled("multiUser")) return next();
@@ -105,9 +109,11 @@ app.use("*", (c, next) => {
 });
 app.use("*", accessLogger());
 app.use("/api/*", compressJson());
+// A signed-in device gets no linked-gateway data, so each linked-gateway handler lets its requests pass.
+const linked = (handler: MiddlewareHandler): MiddlewareHandler => (c, next) => isDeviceRequest(c) ? next() : handler(c, next);
 // The mounts match every path so encoded and mixed-case viewer targets get local refusals.
-app.use("*", dashboardViewHttp());
-app.use("*", extensionViewHttp());
+app.use("*", linked(dashboardViewHttp()));
+app.use("*", linked(extensionViewHttp()));
 app.route("/internal", internalTools);
 app.route("/x", createExtensionPageRoutes({
   getRuntime: currentExtensionRuntime,
@@ -143,6 +149,7 @@ app.route(
 );
 // The link namespace answers before the extension gate. It owns every spelling of its path and refuses what no route owns.
 app.use("*", relayLinkApi());
+app.route("/api/remote-access", createRemoteAccessRoutes());
 const setupGuard = desktopSetupGuard(
   () => currentExtensionRuntime().isEnabled("multiUser"),
   () => loadConfig().ui?.port ?? 3000
@@ -153,7 +160,7 @@ app.use("/api/model-access/*", setupGuard);
 app.route("/api/model-access", modelAccess.routes);
 app.on("POST", "/api/agents", setupGuard);
 app.route("/api/agents", createAgentRoutes(CONFIG_DIR, modelAccess.listModels, createInstructionWriter(modelAccess.getAuth)));
-const configurationRelay = relayConfigurationHttp();
+const configurationRelay = linked(relayConfigurationHttp());
 app.use("/api/*", (c, next) => {
   // Local multi-user mode keeps the relay off. Only the gateway list answers there, with an explicit refusal.
   if (currentExtensionRuntime().isEnabled("multiUser") && c.req.path !== GATEWAY_LIST_PATH) return next();
@@ -304,8 +311,8 @@ if (readEnv("DEV")) {
   );
 }
 
-app.use("/api/*", relayDeviceApi());
-app.use("/api/*", relayHttp());
+app.use("/api/*", linked(relayDeviceApi()));
+app.use("/api/*", linked(relayHttp()));
 
 app.all("/api/*", async (c) => {
   const url = new URL(c.req.url);
@@ -338,7 +345,7 @@ app.all("/api/*", async (c) => {
   // The socket peer reaches the inner API only through this binding. The remote link routes use it for rate limits.
   const peerAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
   const { durableWeb, opsMetrics, rooms } = (c.env as { durableWeb?: DurableWeb; opsMetrics?: OpsMetrics; rooms?: RoomStore } | undefined) ?? {};
-  return (getCurrentInnerApi() ?? api).fetch(request, { multiUserAuthContext: authContext, multiUserBearerVerified, peerAddress, durableWeb, opsMetrics, rooms });
+  return (getCurrentInnerApi() ?? api).fetch(request, { multiUserAuthContext: authContext, multiUserBearerVerified, peerAddress, durableWeb, opsMetrics, rooms, access: requestAccess(c) });
 });
 
 app.all("/hooks/*", async (c) => {
@@ -368,6 +375,13 @@ function resolveGatewayBindHost(bind?: GatewayBindMode): string {
     );
   }
   return host;
+}
+
+/** Each header line as sent, so a repeated `Host` or `Origin` reads the same as on an HTTP request. */
+function rawHeaders(lines: string[]): Headers {
+  const headers = new Headers();
+  for (let index = 0; index < lines.length; index += 2) headers.append(lines[index], lines[index + 1]);
+  return headers;
 }
 
 function setupGracefulShutdown(server: ReturnType<typeof serve>, shutdown: () => void): void {
@@ -475,11 +489,17 @@ function startLockedServer(
         status: run.status,
         // The broker checks it for a team run and does not send it.
         askedAgent: run.askedAgentId,
-      } as WsAgentRunChangedEvent & { askedAgent: string });
+        crossedLink: durableWeb.agentRuns.crossedLink(run.conversationId) || (roomId !== undefined && rooms.hasBorrowedAgent(roomId)),
+      } as WsAgentRunChangedEvent & { askedAgent: string; crossedLink: boolean });
     }
   };
+  const remoteAccess = createRemoteAccess({
+    dataDir: CONFIG_DIR,
+    getConfig: loadConfig,
+    isExtensionTokenRoute: (method, pathname) => isExtensionTokenRoute(currentExtensionRuntime(), method, pathname),
+  });
   const server = serve({
-    fetch: (request, env) => app.fetch(request, { ...env, durableWeb, opsMetrics, rooms }),
+    fetch: (request, env) => app.fetch(request, { ...env, durableWeb, opsMetrics, rooms, remoteAccess }),
     port: resolvedPort,
     hostname: resolvedHost,
   });
@@ -548,6 +568,7 @@ function startLockedServer(
       port: uiPort,
       gatewayHost: ["0.0.0.0", "::"].includes(resolvedHost) ? "127.0.0.1" : resolvedHost,
       gatewayPort: resolvedPort,
+      remoteHostName: remoteAccess.activeHostName,
       onError: (error) => {
         logError(`UI listener failed on 127.0.0.1:${uiPort}`, error);
         process.exit(1);
@@ -581,6 +602,14 @@ function startLockedServer(
     },
     canAccessAgent,
     getExtensionRuntime: currentExtensionRuntime,
+    checkUpgrade: (request, pathname) => remoteAccess.check({
+      peer: request.socket.remoteAddress,
+      headers: rawHeaders(request.rawHeaders),
+      method: request.method ?? "GET",
+      pathname,
+      upgrade: true,
+    }),
+    deviceSessions: remoteAccess.store,
   };
   new WsBroker({ ...brokerOptions, durableWeb, rooms }).attach(server as import("http").Server, wsAuthAdapter);
   server.once("close", startDeviceLinks(durableWeb.roomPeers, rooms.linked));

@@ -148,6 +148,7 @@ import { writeModelQuotaSettings } from "../model-quota/settings.js";
 import { fiveHourState, pace } from "../model-quota/policy.js";
 import { AVATAR_MIME_TYPES } from "./agent-avatar.js";
 import { getLinkCallbackPort, isRelayEnabled } from "../relay/state.js";
+import { deviceCookie, isDeviceRequest, requestAccess } from "../remote-access/gate.js";
 import { createAgentConversationsSettingsRoutes, createSubagentsSettingsRoutes } from "./subagents-settings.js";
 import { createFeaturesRoutes } from "./features.js";
 import { createMultiUserSetupRoutes } from "./multi-user-setup.js";
@@ -335,7 +336,8 @@ async function getAgentManagementRequest(c: Context) {
 api.get("/agent-management/permissions", async (c) => {
   c.header("Cache-Control", "no-store");
   const { canCreate } = await getAgentManagementRequest(c);
-  return c.json({ canCreate, ribbonAvatars: true });
+  // A device cannot create an agent here, so the app does not offer this computer for a new one.
+  return c.json({ canCreate: canCreate && !isDeviceRequest(c), ribbonAvatars: true });
 });
 
 export const modelAccess = createModelAccess(CONFIG_DIR);
@@ -952,6 +954,9 @@ api.get("/capabilities", async (c) => {
   const branding = config.branding;
   const home = getHomeExtension();
   const multiUserConfig = config.extensions?.multiUser;
+  const access = requestAccess(c);
+  // The app calls this at each load, so a device in use keeps its cookie.
+  if (access?.class === "device") c.header("Set-Cookie", deviceCookie(access.token));
 
   return c.json({
     version: 2,
@@ -960,7 +965,8 @@ api.get("/capabilities", async (c) => {
     agents: agents.map((agent) => agent.id),
     multiUser: isMultiUserEnabled,
     ...(isMultiUserEnabled ? { localClis: await showsLocalClis(c) } : {}),
-    desktopSetup: desktopSetupAllowed(c, isMultiUserEnabled, config.ui?.port ?? 3000),
+    desktopSetup: access?.class !== "device" && desktopSetupAllowed(c, isMultiUserEnabled, config.ui?.port ?? 3000),
+    ...(access?.class === "computer" || access?.class === "device" ? { remoteAccess: access.class } : {}),
     ribbonAvatars: true,
     ...(isMultiUserEnabled
       ? {
@@ -972,7 +978,7 @@ api.get("/capabilities", async (c) => {
       : {}),
     ...((await isGatewayLinkReady()) ? { gatewayLink: { version: 1, method: "loopback-pkce" } } : {}),
     // Only a gateway with the relay on reports it. `available` is false while the listener cannot receive the callback.
-    ...(isRelayEnabled() ? { relayLink: { available: getLinkCallbackPort() !== undefined } } : {}),
+    ...(isRelayEnabled() && access?.class !== "device" ? { relayLink: { available: getLinkCallbackPort() !== undefined } } : {}),
     enableCronMonitoring: config.enableCronMonitoring ?? false,
     dashboardEmbed: {
       version: DASHBOARD_EMBED_VERSION,

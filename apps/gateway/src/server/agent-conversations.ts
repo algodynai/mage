@@ -1,3 +1,4 @@
+import { isDeviceRequest } from "../remote-access/gate.js";
 import { Hono, type Context } from "hono";
 import { isNoReply } from "@mage/shared";
 import { getAgent } from "../config/index.js";
@@ -102,6 +103,8 @@ type RoomRunViewer = {
   /** The rooms that the viewer can open now. */
   names: Map<string, string>;
   images: Map<string, string>;
+  /** False when the room is closed to this viewer now. Ask again after a slow read. */
+  mayRead: (roomId: string) => boolean;
 };
 
 /** The avatar route of an agent refuses a member who can't use it, so a room shows its agents through its own route. */
@@ -206,7 +209,7 @@ async function roomRunSteps({ durableWeb, rooms }: RoomRunViewer, roomId: string
 /** Returns nothing when the viewer lost the room while the steps loaded. */
 async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, conversation: AgentConversationRecord,
   fullView: boolean): Promise<(AgentRunDetail & { canStop: boolean }) | undefined> {
-  const { durableWeb, rooms, userId } = viewer;
+  const { durableWeb, userId } = viewer;
   const service = durableWeb.agentRuns;
   const roomId = conversation.roomId!;
   const threadId = conversation.threadId;
@@ -220,7 +223,7 @@ async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, convers
     const avatar = roomAgentAvatar(viewer, roomId, agentId);
     return { agentId, name, ...(avatar && { avatar }) };
   };
-  if (!rooms.mayAccess(roomId, userId)) return;
+  if (!viewer.mayRead(roomId)) return;
   return {
     ...toRoomAgentRun(viewer, service, run, conversation),
     ...(!fullView && { fullView: false as const }),
@@ -338,6 +341,7 @@ function conversationPageQuery(c: AgentContext, defaultLimit: number): Conversat
     limit: Number.isNaN(limit) ? defaultLimit : Math.min(100, Math.max(1, limit)),
     before,
     here: c.req.query("started") === "here",
+    local: isDeviceRequest(c),
   };
 }
 
@@ -445,6 +449,10 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
 export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) {
   const routes = new Hono<Env>();
 
+  /** A signed-in device gets no linked-gateway data, so a conversation that crossed a link is closed to it. */
+  const closed = (c: AgentContext, service: AgentRunsService, conversationId: string) =>
+    isDeviceRequest(c) && service.crossedLink(conversationId);
+
   async function agentRunOwner(c: AgentContext) {
     return await deps.getUserId(c) ?? "local";
   }
@@ -454,23 +462,28 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const signedIn = await deps.getUserId(c);
     if (!env?.durableWeb || !env.rooms) return;
     const userId = signedIn ?? "local";
+    const { rooms } = env;
+    // A room with a borrowed agent is closed to a signed-in device, so are its runs.
+    const closedRoom = (roomId: string) => isDeviceRequest(c) && rooms.hasBorrowedAgent(roomId);
     const accessible = canUseRooms(signedIn, isExtensionLoaded("multiUser"))
-      ? [...await env.rooms.listAccessibleRooms(userId), ...await env.rooms.listAccessibleRooms(userId, { archived: true })] : [];
+      ? [...await env.rooms.listAccessibleRooms(userId), ...await env.rooms.listAccessibleRooms(userId, { archived: true })]
+        .filter((room) => !closedRoom(room.id)) : [];
     const images = new Map((await listDashboardRecipients()).flatMap(({ id, image }) => image ? [[id, image] as const] : []));
-    return { durableWeb: env.durableWeb, rooms: env.rooms, userId, images, names: new Map(accessible.map(({ id, name }) => [id, name])) };
+    return { durableWeb: env.durableWeb, rooms, userId, images, mayRead: (roomId) => rooms.mayAccess(roomId, userId) && !closedRoom(roomId), names: new Map(accessible.map(({ id, name }) => [id, name])) };
   }
 
   async function listRoomAgentRuns(c: AgentContext, roomId: string): Promise<Response> {
     const viewer = await roomRunViewer(c);
     if (!viewer?.names.has(roomId)) return c.json({ error: "Room not found" }, 404);
     const service = viewer.durableWeb.agentRuns;
-    return c.json({ items: service.roomRuns(roomId).map((run) =>
+    return c.json({ items: service.roomRuns(roomId).filter((run) => !closed(c, service, run.conversationId)).map((run) =>
       toRoomAgentRun(viewer, service, run, service.conversationById(run.conversationId)!)) });
   }
 
   async function roomAgentRunDetail(c: AgentContext, roomId: string, runId: string): Promise<Response> {
     const viewer = await roomRunViewer(c);
     const found = viewer?.names.has(roomId) ? roomRunOf(viewer, roomId, runId) : undefined;
+    if (found && closed(c, viewer!.durableWeb.agentRuns, found.conversation.id)) return c.json({ error: "Run not found" }, 404);
     const detail = viewer && found ? await roomRunDetail(viewer, found.run, found.conversation, await deps.isSuperadmin(c)) : undefined;
     return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
   }
@@ -478,7 +491,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
   async function stopRoomAgentRun(c: AgentContext, roomId: string, runId: string): Promise<Response> {
     const viewer = await roomRunViewer(c);
     const found = viewer?.names.has(roomId) ? roomRunOf(viewer, roomId, runId) : undefined;
-    if (!viewer || !found) return c.json({ error: "Run not found" }, 404);
+    if (!viewer || !found || closed(c, viewer.durableWeb.agentRuns, found.conversation.id)) return c.json({ error: "Run not found" }, 404);
     const status = await stopRoomRun(viewer, found.run, found.conversation);
     return status ? c.json({ status }) : c.json({ error: "Only the run starter or room owner can stop this run" }, 403);
   }
@@ -542,11 +555,11 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const roomViewer = viewer && await roomRunViewer(c);
     if (!viewer || !roomViewer) return;
     const { service } = viewer;
-    const { durableWeb, rooms, userId, names } = roomViewer;
+    const { durableWeb, userId, names } = roomViewer;
     const view = () => service.roomConversationView(c.req.param("id")!, [...names.keys()]);
     const found = view();
     const mentions = durableWeb.roomMentions;
-    if (!found || !mentions) return;
+    if (!found || !mentions || closed(c, service, found.conversation.id)) return;
     const roomId = found.conversation.roomId!;
     const { threadId, originAgentId: agentId, requestId: anchor } = found.conversation;
     if (anchor === undefined) return;
@@ -554,7 +567,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     // Read after the steps, so that a run that started meanwhile is not missing.
     const entry = view();
     const state = mentions.firstRun(roomId, threadId, agentId, anchor);
-    if (!entry || !state || !rooms.mayAccess(roomId, userId)) return;
+    if (!entry || !state || !roomViewer.mayRead(roomId)) return;
     const { conversation, runs } = entry;
     const facts = toRoomConversation(roomViewer, service, entry);
     const { room, user, thread } = roomOrigin(roomViewer, conversation);
@@ -609,7 +622,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
         first: { items, live, complete, status: state.status, stoppedByLabel: state.stoppedByLabel },
         stepsOf: async (run) => roomRunSteps(roomViewer, roomId, threadId, run.askedAgentId, run.messageId!),
       });
-      return rooms.mayAccess(roomId, userId) ? value : undefined;
+      return roomViewer.mayRead(roomId) ? value : undefined;
     };
     return { roomViewer, detail, firstDetail, stop, timeline, viewerStarted: conversation.actingUser === userId };
   }
@@ -618,7 +631,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
   async function agentConversationPage(c: AgentContext) {
     const viewer = await agentConversationsViewer(c);
     const view = viewer && await viewer.service.conversationView(viewer.owner, c.req.param("id")!);
-    if (!viewer || !view) return;
+    if (!viewer || !view || closed(c, viewer.service, view.conversation.id)) return;
     const { service, owner } = viewer;
     const userName = await agentRunUserName(owner);
     const facts = toAgentConversation(service, view, userName);
@@ -683,7 +696,9 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const page = await agentConversationPage(c);
     if (!page) return c.json({ error: "Not found" }, 404);
     if (c.req.query("view") !== "timeline") return c.json(page.detail);
-    return c.json({ ...page.detail, timeline: await page.service.timeline(page.owner, page.view) });
+    const timeline = await page.service.timeline(page.owner, page.view);
+    if (closed(c, page.service, page.view.conversation.id)) return c.json({ error: "Not found" }, 404);
+    return c.json({ ...page.detail, timeline });
   });
 
   // GET /api/agent-conversations/:id/first - the part of the first agent, as a run detail
@@ -752,9 +767,11 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       conversation: c.req.query("conversation"),
       limit: Number.isNaN(limit) ? 50 : Math.min(200, Math.max(1, limit)),
       before: c.req.query("before"),
+      local: isDeviceRequest(c),
     });
     const conversation = c.req.query("conversation");
-    const working = conversation === undefined ? undefined : (await service.working(owner, agent.id, conversation)).map((run) => {
+    const working = conversation === undefined ? undefined : (await service.working(owner, agent.id, conversation))
+      .filter((run) => !closed(c, service, run.conversationId)).map((run) => {
       const avatar = askedAvatar(run);
       return { agentId: askedAgentWireId(run), name: askedAgentName(run), ...(avatar ? { avatar } : {}) };
     });
@@ -778,7 +795,8 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const { durableWeb, agent, owner } = request;
     const viewer = await roomRunViewer(c);
     const detail = await durableWeb.agentRuns.detailVisible(owner, c.req.param("runId")!, [...viewer?.names.keys() ?? []]);
-    if (!detail || (askedAgentWireId(detail.run) !== agent.id && callerAgentWireId(detail.run) !== agent.id)) {
+    if (!detail || closed(c, durableWeb.agentRuns, detail.conversation.id) ||
+      (askedAgentWireId(detail.run) !== agent.id && callerAgentWireId(detail.run) !== agent.id)) {
       return { error: "Run not found" };
     }
     return { ...request, ...detail, viewer };
@@ -789,7 +807,9 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const request = await agentRunsRequest(c);
     if (!request) return c.json({ error: "Agent not found" }, 404);
     const { durableWeb, agent, owner } = request;
-    const askable = await durableWeb.agentRuns.askableAll(owner, agent.id);
+    const all = await durableWeb.agentRuns.askableAll(owner, agent.id);
+    // A device gets no agent of a linked gateway.
+    const askable = isDeviceRequest(c) ? all.filter((entry) => !entry.gateway) : all;
     const working = durableWeb.agentRuns.workingAgentIds(owner);
     const agents = askable.map(({ needsApproval: _needsApproval, ...entry }) => {
       const avatar = entry.gateway ? entry.avatar : resolveAvatarForApi(getAgent(entry.id));
@@ -811,7 +831,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
     }
     const detail = await agentRunDetailBody(request, await deps.isSuperadmin(c));
-    return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
+    return detail && !closed(c, request.durableWeb.agentRuns, request.conversation.id) ? c.json(detail) : c.json({ error: "Run not found" }, 404);
   });
 
   /**
@@ -821,7 +841,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
   async function agentConversationRunRequest(c: AgentContext) {
     const viewer = await agentConversationsViewer(c);
     const detail = viewer && await viewer.service.detailVisible(viewer.owner, c.req.param("runId")!);
-    if (!viewer || !detail || detail.conversation.id !== c.req.param("id")) return;
+    if (!viewer || !detail || detail.conversation.id !== c.req.param("id") || closed(c, viewer.service, detail.conversation.id)) return;
     return { ...viewer, ...detail, durableWeb: c.env.durableWeb! };
   }
 
@@ -833,7 +853,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const roomId = viewer?.service.conversationById(id)?.roomId;
     if (!roomViewer || roomId === undefined || !roomViewer.names.has(roomId)) return;
     const found = roomRunOf(roomViewer, roomId, c.req.param("runId")!);
-    if (!found || found.conversation.id !== id) return;
+    if (!found || found.conversation.id !== id || closed(c, viewer.service, id)) return;
     const { threadId, originAgentId, requestId } = found.conversation;
     const { durableWeb, rooms, userId } = roomViewer;
     if (requestId === undefined || !durableWeb.roomMentions?.firstRun(roomId, threadId, originAgentId, requestId)
@@ -849,7 +869,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     }
     const request = await agentConversationRunRequest(c);
     const detail = request && await agentRunDetailBody(request, await deps.isSuperadmin(c));
-    return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
+    return detail && !closed(c, request.service, request.conversation.id) ? c.json(detail) : c.json({ error: "Not found" }, 404);
   });
 
   routes.post("/agent-conversations/:id/runs/:runId/stop", async (c) => {

@@ -136,6 +136,16 @@ export type ChatTurn = {
   items: RoomRunTrace["items"];
 };
 
+/** A message that the asking agent added to a live run. `id` is also the request ID of its input. */
+export type AgentRunAddition = {
+  id: string; runId: string; text: string; sentAt: number;
+  /** The input that the run followed before this one. */
+  previousRequestId: string;
+};
+
+/** Where an addition goes: into the current work, or into a turn after the current one. */
+export type AdditionPlace = "next_step" | "after_turn";
+
 /** The part of the first agent in a conversation. The gateway stores no run for it. */
 export type FirstAgentPart = {
   status: AgentRunStatus;
@@ -281,7 +291,10 @@ export interface LinkedAgentLinks {
 export type AgentChildOutcome =
   | { state: "done"; reply: string; answerEntry?: number }
   | { state: "failed"; error: string }
-  | { state: "stopped" };
+  /** `unread`: an addition that was withdrawn before the agent got it. It says nothing about the run. */
+  | { state: "stopped"; unread?: true };
+
+const unread = (outcome: AgentChildOutcome | "live" | undefined) => typeof outcome === "object" && outcome.state === "stopped" && !!outcome.unread;
 
 export interface AgentRunTargetHost {
   agentTurnLive(ref: string, owner: string, turnKey: string): Promise<boolean>;
@@ -289,6 +302,16 @@ export interface AgentRunTargetHost {
   runAgentMessage(input: { sessionKey: string; owner: string; callerAgentId: string; name: string; text: string; requestId: string }):
     Promise<{ settled: Promise<AgentChildOutcome>; firstEntry?: number }>;
   stopAgentSession(sessionKey: string): Promise<void>;
+  /**
+   * Adds a message to the session of an agent run. `idle`: the run waits after its turn, so the message starts one.
+   * Undefined: there is no live turn that could take it.
+   */
+  addAgentMessage(input: { sessionKey: string; owner: string; name: string; text: string; requestId: string; idle: boolean }):
+    Promise<{ addition: AdditionPlace; settled: Promise<AgentChildOutcome> } | undefined>;
+  /** Withdraws the queued additions when no turn can take them. True: the agent never got the addition of `requestId`. */
+  withdrawAgentAdditions(sessionKey: string, requestId: string): Promise<boolean>;
+  /** When each addition got its place in the conversation. One without a place has no time. */
+  agentAdditionReads(sessionKey: string, requestIds: string[]): Promise<Record<string, number>>;
   agentSessionOutcome(sessionKey: string, requestId: string): Promise<AgentChildOutcome | "live" | undefined>;
   watchAgentSession(sessionKey: string, requestId: string): Promise<AgentChildOutcome>;
   /** `requestId` finds the first entry when `firstEntry` is absent. */
@@ -485,6 +508,10 @@ export class AgentRunStore {
       CREATE INDEX IF NOT EXISTS runs_conversation ON runs (conversation_id);
       CREATE INDEX IF NOT EXISTS runs_session ON runs (session_key);
       CREATE INDEX IF NOT EXISTS runs_parent ON runs (parent_run_id);
+      CREATE TABLE IF NOT EXISTS additions (
+        id TEXT PRIMARY KEY, run_id TEXT NOT NULL, text TEXT NOT NULL, sent_at INTEGER NOT NULL,
+        previous_request_id TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS waits (
         id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER,
         run_ids TEXT NOT NULL
@@ -734,6 +761,19 @@ export class AgentRunStore {
 
   insertRun(run: AgentRunRecord): void { this.insert("runs", RUN_COLUMNS, run); }
 
+  addAddition({ id, runId, text, sentAt, previousRequestId }: AgentRunAddition): void {
+    this.db.prepare("INSERT INTO additions (id, run_id, text, sent_at, previous_request_id) VALUES (?,?,?,?,?)")
+      .run(id, runId, text, sentAt, previousRequestId);
+  }
+  removeAddition(id: string): void { this.db.prepare("DELETE FROM additions WHERE id = ?").run(id); }
+
+  private additions(where: string, value: string): AgentRunAddition[] {
+    return this.db.prepare(`SELECT id, run_id AS runId, text, sent_at AS sentAt, previous_request_id AS previousRequestId
+      FROM additions WHERE ${where} = ? ORDER BY sent_at, rowid`).all(value) as AgentRunAddition[];
+  }
+  addition(id: string) { return this.additions("id", id)[0]; }
+  additionsOf(runId: string) { return this.additions("run_id", runId); }
+
   keptSteps(runId: string): { answer: string; final: number } | undefined {
     return this.db.prepare("SELECT answer, final FROM run_steps WHERE run_id = ?").get(runId) as { answer: string; final: number } | undefined;
   }
@@ -950,6 +990,7 @@ export type AskToolInput = {
 type AskArgs =
   | { action: "start"; agent: string; message: string; handOff: boolean; files: string[] }
   | { action: "resume"; runId: string; message: string; handOff: boolean; files: string[] }
+  | { action: "steer"; runId: string; message: string }
   | { action: "status"; runId: string; wait: boolean }
   | { action: "stop"; runId: string }
   | { action: "list" };
@@ -966,20 +1007,27 @@ function parseAskArgs(value: unknown): AskArgs | string {
   switch (args.action) {
     case "start": return agent && message ? { action: "start", agent, message, handOff, files } : "start needs agent and message.";
     case "resume": return runId && message ? { action: "resume", runId, message, handOff, files } : "resume needs runId and message.";
+    case "steer":
+      if (files.length) return "steer takes text only, without files.";
+      return runId && message ? { action: "steer", runId, message } : "steer needs runId and message.";
     case "status": return runId ? { action: "status", runId, wait: args.wait === true } : "status needs runId.";
     case "stop": return runId ? { action: "stop", runId } : "stop needs runId.";
     case "list": return { action: "list" };
-    default: return "action must be start, resume, status, stop or list.";
+    default: return "action must be start, resume, steer, status, stop or list.";
   }
 }
 
 const failure = (error: string) => ({ isError: true as const, error });
 const RUN_NOT_FOUND = "Run not found.";
 const NOT_ANSWERED_HINT = "The user did not answer the request yet. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
-const HANDED_OFF_HINT = "Tell the user who you asked, then end your turn. Do not poll: one message will bring all reports.";
+const HANDED_OFF_HINT = "Tell the user who you asked, then end your turn. Do not poll: one message will bring all reports. To add to the request while it runs, call ask_agent with action steer.";
 const COPYING_HINT = "The files are still being copied. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
-const BACKGROUND_HANDED_OFF_HINT = "End your turn. Do not poll: one message will bring all reports. Then write the final answer of this run.";
-const STILL_WORKING_HINT = "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later.";
+const BACKGROUND_HANDED_OFF_HINT = "End your turn. Do not poll: one message will bring all reports. Then write the final answer of this run. To add to the request while it runs, call ask_agent with action steer.";
+const STILL_WORKING_HINT = "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later. To add to the request, call ask_agent with action steer.";
+const ADDITION_HINTS: Record<AdditionPlace, string> = {
+  next_step: "The agent gets the addition at its next step. One report will cover the request and the addition.",
+  after_turn: "The agent handles the addition after its current turn. One report will cover the request and the addition.",
+};
 
 function callerRef(caller: AskToolInput["caller"]): string {
   if (caller.kind === "agent-run") return caller.sessionKey;
@@ -997,11 +1045,12 @@ function replyFilesOf(run: AgentRunRecord): RunFile[] {
 const wireFiles = (files: RunFile[]): WireFile[] =>
   files.flatMap(({ fileId, name, size }) => fileId ? [{ fileId, name, size }] : []);
 
-function reportText(request: string, reports: AgentReport[], files: ReadonlyMap<string, string>, hops: AgentHops, background: boolean): string {
+function reportText(request: string, additions: string[], reports: AgentReport[], files: ReadonlyMap<string, string>, hops: AgentHops, background: boolean): string {
   return [
     background ? "Reports from the agents that you asked. Write the final answer of this run."
       : "Reports from the agents that you asked. The user did not write this message. Write one reply to the user.",
     `Original request:\n${request}`,
+    ...additions.map((addition) => `Added to the request:\n${addition}`),
     ...reports.map((report) => [
       `## ${report.name} (run ${report.run}): ${report.status}`,
       report.status === "done" ? report.text : "",
@@ -1164,6 +1213,7 @@ export class AgentRunsService {
     const own = this.store.findOwnRun(args.runId, callerAgentId, owner, this.teamConversationId(input));
     if (!own) return failure(RUN_NOT_FOUND);
     if (args.action === "resume") return this.start(input, askedAgentWireId(own), args.message, args.files, args.handOff, own);
+    if (args.action === "steer") return this.steer(input, own, args.message);
     if (args.action === "stop") {
       await this.stopRunTree(own.id, callerAgentId);
       return this.give(input, own.id);
@@ -1317,7 +1367,7 @@ export class AgentRunsService {
     if (!agentConversationsOn()) return refuse(failure(CONVERSATIONS_OFF));
     if (resumed) {
       const busy = this.store.liveRunInSession(resumed.sessionKey, resumed.askedAgentId);
-      if (busy) return refuse(failure(`That conversation is still working (run ${busy.id}). Call status with wait true to wait for it.`));
+      if (busy) return refuse(failure(`That conversation is still working (run ${busy.id}). Call status with wait true to wait for it, or steer to add to it.`));
     }
     if (caller.kind === "agent-run" && (!parentRun || !isLive(this.store.getRun(parentRun.id)!))) return refuse(failure(RUN_NOT_FOUND));
     if (caller.kind === "chat" && this.stoppedTurns.has(caller.turnKey)) return refuse(failure("This turn was stopped."));
@@ -1405,6 +1455,84 @@ export class AgentRunsService {
         hint: current.asking ? `${waitingHint(current)} ${handedOffHint}` : handedOffHint };
     }
     return this.waitForRun(input, this.store.getRun(runId)!, parentRun);
+  }
+
+  /** Adds a message to a live run of this agent. It never waits for the answer. */
+  private async steer(input: AskToolInput, own: AgentRunRecord, message: string): Promise<unknown> {
+    const { callerAgentId, owner, caller } = input;
+    if (!agentConversationsOn()) return failure(CONVERSATIONS_OFF);
+    const resume = `call ask_agent with action resume and runId ${own.id}`;
+    if (own.askedPeer) {
+      return failure(`Additions to an agent on another gateway are not possible yet. Nothing was sent. When the run ends, ${resume}.`);
+    }
+    // Additions go only down the tree, so two agents that asked each other cannot pass the hop limit with them.
+    const parentRun = this.callerRun(input);
+    if (caller.kind === "agent-run" && !parentRun) return failure(RUN_NOT_FOUND);
+    if (parentRun && own.parentRunId !== parentRun.id) {
+      return failure("Your current run did not start that run, so you cannot add to it.");
+    }
+    const askable = await this.askable(owner, callerAgentId);
+    if (!askable.some((agent) => agent.id === own.askedAgentId)) {
+      return failure(`No agent "${own.askedAgentId}". You can ask: ${askable.map((agent) => agent.id).join(", ") || "none"}.`);
+    }
+    const host = await this.opts.hostFor(own.askedAgentId);
+    // After a restart, the turns of the run need their watchers before an addition marks the run as followed.
+    await this.reconcile();
+    // The lane of the session also takes the reports, so the stored request ID is the one of the newest input.
+    return this.inSession(own.sessionKey, async () => {
+      if (!agentConversationsOn()) return failure(CONVERSATIONS_OFF);
+      const run = this.store.getRun(own.id)!;
+      if (!isLive(run)) return failure(`That run ended. Nothing was sent. For a new request, ${resume}.`);
+      const conversation = this.store.getConversation(run.conversationId)!;
+      const source = sourceOf(conversation);
+      if (parentRun && !isLive(this.store.getRun(parentRun.id)!)) return failure(RUN_NOT_FOUND);
+      if (conversation.stoppedAt !== undefined) return failure("This conversation was stopped.");
+      if (input.signal?.aborted || (caller.kind === "chat" && this.stoppedTurns.has(caller.turnKey)) ||
+        (source && this.store.backgroundEnd(conversation.originAgentId, source.run))) return failure("This turn was stopped.");
+      const id = randomUUID();
+      const previousRequestId = run.requestId;
+      const idle = this.held.has(run.id);
+      // Stored before the admission, so that an answer of this moment cannot settle the run without the addition.
+      this.store.addAddition({ id, runId: run.id, text: message, sentAt: this.now(), previousRequestId });
+      this.store.updateRun(run.id, { requestId: id });
+      const revert = () => {
+        this.store.updateRun(run.id, { requestId: previousRequestId });
+        this.store.removeAddition(id);
+      };
+      const name = getAgent(callerAgentId)?.name ?? callerAgentId;
+      let admitted: Awaited<ReturnType<AgentRunTargetHost["addAgentMessage"]>>;
+      try {
+        admitted = await host.addAgentMessage({ sessionKey: run.sessionKey, owner, name, requestId: id, idle,
+          text: `[from ${name} (agent), adding to the request that is in progress]\n` +
+            `This adds to the request that is in progress. ${name} gets only your last answer, ` +
+            `so that answer must cover the request and all additions.\n\n${message}` });
+      } catch (error) {
+        revert();
+        throw error;
+      }
+      if (!admitted) {
+        revert();
+        return failure(`That run is ending. Nothing was sent. When it ends, ${resume}.`);
+      }
+      if (idle) {
+        // The addition starts a turn. The run waits again after it.
+        this.held.delete(run.id);
+        this.store.closeHandoffWait(run.id, this.now());
+        this.resumeCaller(run.id);
+      }
+      this.follow(run.id, admitted.settled, id);
+      this.changed(run.id);
+      return { ...this.snapshot(this.store.getRun(run.id)!), addition: admitted.addition, hint: ADDITION_HINTS[admitted.addition] };
+    });
+  }
+
+  /** The additions of a run, oldest first, with the time when the asked agent got each one. */
+  async additionsOf(run: AgentRunRecord): Promise<{ id: string; text: string; sentAt: number; readAt?: number }[]> {
+    const additions = run.askedPeer ? [] : this.store.additionsOf(run.id);
+    if (!additions.length) return [];
+    const host = await this.opts.hostFor(run.askedAgentId);
+    const reads = await host.agentAdditionReads(run.sessionKey, additions.map(({ id }) => id));
+    return additions.map(({ id, text, sentAt }) => ({ id, text, sentAt, ...(reads[id] !== undefined && { readAt: reads[id] }) }));
   }
 
   private createBackgroundConversation({ callerAgentId, owner, caller }: AskToolInput): AgentConversationRecord {
@@ -1845,18 +1973,61 @@ export class AgentRunsService {
     }
   }
 
-  /** Settles the run when the host reports, with or without a waiting caller. */
-  private follow(runId: string, settled: Promise<AgentChildOutcome>): void {
+  /** Settles the run when the host reports, with or without a waiting caller. `requestId` is the input that `settled` is about. */
+  private follow(runId: string, settled: Promise<AgentChildOutcome>, requestId = this.store.getRun(runId)?.requestId): void {
     this.pending.add(runId);
-    const requestId = this.store.getRun(runId)?.requestId;
-    // A wake-up gives the run a new turn. The end of an older turn then says nothing.
     const settle = (outcome: AgentChildOutcome) => {
-      if (this.store.getRun(runId)?.requestId === requestId) this.settleRun(runId, outcome);
+      const run = this.store.getRun(runId);
+      if (!run || !isLive(run)) return;
+      // The turn that left a withdrawn addition behind decides how the run ends.
+      if (unread(outcome)) return;
+      if (run.requestId === requestId) return this.settleRun(runId, outcome);
+      // A wake-up or an addition gave the run a newer input.
+      void this.endOlder(run, requestId!, outcome).catch(() => { /* The store closed before the run settled. */ });
     };
     void settled.then(
       settle,
       (error: unknown) => settle({ state: "failed", error: error instanceof Error ? error.message : String(error) }),
     ).catch(() => { /* The store closed before the run settled. */ });
+  }
+
+  /**
+   * The end of an input that the run no longer follows. It settles the run in two cases: the host did not admit the newer
+   * input, or the turn ended and left the newer addition in the queue.
+   */
+  private endOlder({ id, sessionKey, askedAgentId }: AgentRunRecord, requestId: string, outcome: AgentChildOutcome): Promise<void> {
+    return this.inSession(sessionKey, async () => {
+      const run = this.store.getRun(id);
+      if (!run || !isLive(run)) return;
+      if (run.requestId === requestId) return this.settleRun(id, outcome);
+      // A turn that answered takes its queued additions along. Only a stopped or failed one leaves them behind.
+      if (outcome.state === "done" || !this.store.addition(run.requestId)) return;
+      const host = await this.opts.hostFor(askedAgentId);
+      if (await host.withdrawAgentAdditions(sessionKey, run.requestId)) this.settleRun(id, outcome);
+    });
+  }
+
+  /** Follows a live run that no host promise follows, after a restart. "live": its turn still works. */
+  private async rejoin(run: AgentRunRecord): Promise<void> {
+    const host = await this.opts.hostFor(run.askedAgentId);
+    let requestId = run.requestId;
+    let outcome = await host.agentSessionOutcome(run.sessionKey, requestId);
+    // An addition that the host never got, or that it withdrew: the turn before it decides.
+    for (let addition = this.store.addition(requestId); addition && (outcome === undefined || unread(outcome));
+      addition = this.store.addition(requestId)) {
+      if (outcome === undefined) this.store.removeAddition(requestId);
+      requestId = addition.previousRequestId;
+      this.store.updateRun(run.id, { requestId });
+      outcome = await host.agentSessionOutcome(run.sessionKey, requestId);
+    }
+    if (outcome !== "live") return this.settleRun(run.id, outcome ?? { state: "failed", error: INTERRUPTED });
+    const watch = (input: string) => this.follow(run.id, host.watchAgentSession(run.sessionKey, input)
+      .catch(() => ({ state: "failed" as const, error: INTERRUPTED })), input);
+    watch(requestId);
+    // The turns before an addition can still fail and leave it in the queue.
+    for (let addition = this.store.addition(requestId); addition; addition = this.store.addition(addition.previousRequestId)) {
+      watch(addition.previousRequestId);
+    }
   }
 
   private async waitForRun(input: AskToolInput, run: AgentRunRecord, parentRun?: AgentRunRecord) {
@@ -1878,6 +2049,8 @@ export class AgentRunsService {
     signal?.addEventListener("abort", finish);
     let poll: NodeJS.Timeout | undefined;
     const check = async () => {
+      // Only one recovery of a run at a time: the one of the restart goes first.
+      await this.reconcile();
       if (!this.pending.has(run.id)) await this.recover(run);
       if (isLive(this.store.getRun(run.id)!) && !this.pending.has(run.id)) poll = setTimeout(() => void check().catch(finish), POLL_MS);
     };
@@ -1904,13 +2077,11 @@ export class AgentRunsService {
   private async recover(run: AgentRunRecord): Promise<void> {
     // The link follows a run of a linked gateway.
     if (run.askedPeer) return;
-    let outcome: AgentChildOutcome | "live" | undefined;
     try {
-      outcome = await (await this.opts.hostFor(run.askedAgentId)).agentSessionOutcome(run.sessionKey, run.requestId);
+      await this.rejoin(this.store.getRun(run.id)!);
     } catch {
-      outcome = undefined;
+      this.settleRun(run.id, { state: "failed", error: INTERRUPTED });
     }
-    if (outcome !== "live") this.settleRun(run.id, outcome ?? { state: "failed", error: INTERRUPTED });
   }
 
   private changed(runId: string): void {
@@ -2090,24 +2261,30 @@ export class AgentRunsService {
     }));
     const lists = new Map(runs.map((run) => [run.id, runFileList(replyFilesOf(run))]));
     const requestId = "agent-report:" + turnKey;
-    const release = await this.opts.enterIngress?.(owner);
-    const result = await host.deliverAgentReport({
-      owner: conversation.actingUser, ref: group.callerRef, requestId, reports, conversationId: conversation.id,
-      text: reportText(parent ? parent.task : conversation.request, reports, lists, this.hops(conversation, group.callerAgentId), !parent && !!conversation.source),
-      ...(!parent && conversation.requestId && group.callerRef === conversation.originConversation ? { request: { id: conversation.requestId, text: conversation.request } } : {}),
-      due: () => !this.closed && !this.store.group(turnKey)?.delivered,
-    }).finally(release);
-    if (result.state !== "admitted") {
-      if (result.state === "unavailable") await this.cannotDeliver(conversation, group);
-      return result.state === "busy";
-    }
-    this.removeFiles(this.store.markDelivered(turnKey, parent?.id, requestId, this.now()));
-    if (parent && result.settled) {
-      this.held.delete(parent.id);
-      this.resumeCaller(parent.id);
-      this.follow(parent.id, result.settled);
-    }
-    return false;
+    const deliver = async () => {
+      // An addition can start a turn of the agent run while this waits for its lane.
+      if (parent && !this.held.has(parent.id)) return true;
+      const release = await this.opts.enterIngress?.(owner);
+      const result = await host.deliverAgentReport({
+        owner: conversation.actingUser, ref: group.callerRef, requestId, reports, conversationId: conversation.id,
+        text: reportText(parent ? parent.task : conversation.request,
+          parent ? this.store.additionsOf(parent.id).map((addition) => addition.text) : [], reports, lists, this.hops(conversation, group.callerAgentId), !parent && !!conversation.source),
+        ...(!parent && conversation.requestId && group.callerRef === conversation.originConversation ? { request: { id: conversation.requestId, text: conversation.request } } : {}),
+        due: () => !this.closed && !this.store.group(turnKey)?.delivered,
+      }).finally(release);
+      if (result.state !== "admitted") {
+        if (result.state === "unavailable") await this.cannotDeliver(conversation, group);
+        return result.state === "busy";
+      }
+      this.removeFiles(this.store.markDelivered(turnKey, parent?.id, requestId, this.now()));
+      if (parent && result.settled) {
+        this.held.delete(parent.id);
+        this.resumeCaller(parent.id);
+        this.follow(parent.id, result.settled);
+      }
+      return false;
+    };
+    return parent ? this.inSession(parent.sessionKey, deliver) : deliver();
   }
 
   /** A chat gets the report at the next start. A job, webhook or agent run below one fails, or it would wait forever. */
@@ -2473,17 +2650,7 @@ export class AgentRunsService {
     return this.reconciled ??= (async () => {
       for (const run of this.store.liveRuns()) {
         if (run.askedPeer || this.pending.has(run.id)) continue;
-        try {
-          const host = await this.opts.hostFor(run.askedAgentId);
-          const outcome = await host.agentSessionOutcome(run.sessionKey, run.requestId);
-          if (outcome === "live") {
-            this.follow(run.id, host.watchAgentSession(run.sessionKey, run.requestId).catch(() => ({ state: "failed", error: INTERRUPTED })));
-          } else {
-            this.settleRun(run.id, outcome ?? { state: "failed", error: INTERRUPTED });
-          }
-        } catch {
-          this.settleRun(run.id, { state: "failed", error: INTERRUPTED });
-        }
+        await this.recover(run);
       }
       this.schedulePump();
     })();

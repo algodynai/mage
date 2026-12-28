@@ -44,6 +44,13 @@ class FakeHost implements AgentRunTargetHost {
   outcome: AgentChildOutcome | "live" | undefined = "live";
   agentSessionOutcome: AgentRunTargetHost["agentSessionOutcome"] = async () => this.outcome;
   watchAgentSession() { return new Promise<AgentChildOutcome>(() => {}); }
+  additions: string[] = [];
+  addAgentMessage: AgentRunTargetHost["addAgentMessage"] = async ({ requestId }) => {
+    this.additions.push(requestId);
+    return { addition: "next_step" as const, settled: new Promise<AgentChildOutcome>(() => {}) };
+  };
+  async withdrawAgentAdditions() { return false; }
+  async agentAdditionReads() { return {}; }
   agentRunTrace: AgentRunTargetHost["agentRunTrace"] = async () => ({ items: [], live: null });
   async chatTurns() { return []; }
   async stopChatTurn() {}
@@ -135,7 +142,7 @@ it("names the busy run on resume, then resumes in the same session", async () =>
 
   expect(await resume()).toEqual({
     isError: true,
-    error: `That conversation is still working (run ${first.runId}). Call status with wait true to wait for it.`,
+    error: `That conversation is still working (run ${first.runId}). Call status with wait true to wait for it, or steer to add to it.`,
   });
 
   hosts.pom!.settle({ state: "done", reply: "Loam." });
@@ -183,7 +190,7 @@ it("returns the reply to a waiting status call", async () => {
 it("returns a working run after the wait limit and keeps the run", async () => {
   const result = await start("pom", { waitLimitMs: 30 });
 
-  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later." });
+  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later. To add to the request, call ask_agent with action steer." });
   hosts.pom!.settle({ state: "done", reply: "Loam." });
   await vi.waitFor(async () => expect(await ask({ action: "status", runId: result.runId })).toMatchObject({ status: "done", reply: "Loam." }));
 });
@@ -212,7 +219,7 @@ it("leaves the run working when the signal of the caller aborts the wait", async
 
   const result = await start("pom", { signal: controller.signal });
 
-  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later." });
+  expect(result).toMatchObject({ status: "working", hint: "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later. To add to the request, call ask_agent with action steer." });
   expect((await service.detailVisible("local", result.runId))!.run.status).toBe("working");
   expect(hosts.pom!.stopped).toEqual([]);
   const status = ask({ action: "status", runId: result.runId, wait: true });
@@ -986,4 +993,55 @@ describe("timeline", () => {
     expect(service.waitsFor(hosts.pom!.messages[0]!.requestId)).toMatchObject([{ endedAt: clock }]);
   });
 
+});
+
+it("refuses an addition to a run on a linked gateway, also while it waits for the OK, and sends nothing", async () => {
+  service.links = linkToRidge();
+  const asked = await start("mill@ridge", { waitLimitMs: 1 });
+  const refused = await ask({ action: "steer", runId: asked.runId, message: "Also sow." });
+  expect(refused).toMatchObject({ isError: true });
+  expect(refused.error).toContain("another gateway are not possible yet. Nothing was sent.");
+});
+
+it("lets only the asking agent, for the same user, add to a run", async () => {
+  const first = await start("pom", { waitLimitMs: 1 });
+  const addition = { action: "steer", runId: first.runId, message: "Also sow." };
+  const notFound = { isError: true, error: "Run not found." };
+  expect(await ask(addition, { callerAgentId: "zed" })).toEqual(notFound);
+  expect(await ask(addition, { owner: "bob" })).toEqual(notFound);
+  expect(hosts.pom!.additions).toEqual([]);
+  expect(await ask(addition)).toMatchObject({ runId: first.runId, status: "working", addition: "next_step" });
+});
+
+it("ends a run whose turn fails after an addition that came before the restart recovery", async () => {
+  const first = await start("pom", { waitLimitMs: 1 });
+  service.close();
+  let fail!: (outcome: AgentChildOutcome) => void;
+  hosts.pom!.watchAgentSession = () => new Promise<AgentChildOutcome>((resolve) => { fail = resolve; });
+  hosts.pom!.withdrawAgentAdditions = async () => true;
+  service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+  await ask({ action: "steer", runId: first.runId, message: "Also sow." });
+  fail({ state: "failed", error: "The branch broke." });
+  await vi.waitFor(async () => expect(await ask({ action: "status", runId: first.runId }))
+    .toMatchObject({ status: "failed", error: "The branch broke." }));
+});
+
+it("ends with the failure of the last turn, not the answer of an earlier one, after a restart", async () => {
+  const first = await start("pom", { waitLimitMs: 1 });
+  await ask({ action: "steer", runId: first.runId, message: "Also sow." });
+  await ask({ action: "steer", runId: first.runId, message: "Also water." });
+  const [sow, water] = hosts.pom!.additions;
+  service.close();
+  const settle = new Map<string, (outcome: AgentChildOutcome) => void>();
+  hosts.pom!.watchAgentSession = (_session?: string, requestId?: string) =>
+    new Promise<AgentChildOutcome>((resolve) => { settle.set(requestId!, resolve); });
+  hosts.pom!.withdrawAgentAdditions = async () => true;
+  service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+  await service.reconcile();
+  expect([...settle.keys()].sort()).toEqual([first.runId, sow, water].sort());
+  settle.get(first.runId!)!({ state: "done", reply: "Rebased." });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  settle.get(sow!)!({ state: "failed", error: "The branch broke." });
+  await vi.waitFor(async () => expect(await ask({ action: "status", runId: first.runId }))
+    .toMatchObject({ status: "failed", error: "The branch broke." }));
 });

@@ -864,6 +864,8 @@ of that chat, once, oldest run first.
 that answers, for `GET /api/media/download/:id`. It is absent for a file that
 could not be copied. A live or stopped run has no `replyFiles`.
 
+`AgentRunDetail` also has optional `additions`: the messages that the asking agent added with `ask_agent` `steer`, oldest first, each with `id`, `text`, `sentAt` and `readAt`. `readAt` is the time when the input got its place in the conversation of the asked agent. It is absent while the addition waits, and also when the run ended first. An addition is not an item in `steps`.
+
 The feed shows one `agent-reports` event for each report delivery, with
 `reports` (`run`, `agentId`, `name`, `status`, `text`, `error?`, `stoppedBy?`,
 `endedAt`) and an optional `request` (`id`, `text`, `later`).

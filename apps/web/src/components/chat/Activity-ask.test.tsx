@@ -135,3 +135,23 @@ it("says Needs your OK on the Asking box of a run that waits for the user", () =
     expect(getByText(box(root), "Needs your OK")).toBeTruthy();
   }, { running: true });
 });
+
+it("shows an addition as a row of its own, in both modes", () => {
+  for (const mode of ["full", "simple"] as const) {
+    withActivity([ask({ id: "add", arguments: { action: "steer", runId: "run-pom", message: "Also check the budget" },
+      result: { text: JSON.stringify({ runId: "run-pom", agent: "pom", addition: "next_step" }) } })], maps(run()), (root) => {
+      expect(getByText(root, "Added to Pom's request")).toBeTruthy();
+      expect(getByText(root, "Also check the budget", { ignore: "pre" })).toBeTruthy();
+      expect(queryByText(root, /agents? asked/)).toBeNull();
+    }, { mode });
+  }
+});
+
+it("shows why an addition was refused", () => {
+  const reason = "That run ended. Nothing was sent.";
+  withActivity([ask({ status: "error", arguments: { action: "steer", runId: "run-pom", message: "Also check the budget" },
+    result: { text: JSON.stringify({ isError: true, error: reason }), isError: true } })], maps(run()), (root) => {
+    expect(getByText(root, reason, { ignore: "pre" })).toBeTruthy();
+    expect(queryByText(root, /Added to/)).toBeNull();
+  });
+});

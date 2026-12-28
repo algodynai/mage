@@ -649,6 +649,81 @@ describe("remote access on a multi-user gateway", () => {
   const state = (cookie: string) => call("GET", "/api/remote-access", { cookie }).then((reply) => reply.body);
   const who = (cookie: string) => call("GET", "/api/auth/get-session", { cookie }).then((reply) => reply.body?.user?.name);
 
+  describe("account pairing", () => {
+    const slack = "../../../../packages/extensions/slack/src";
+
+    it("pairs no Slack or surface account from a device, and pairs from a normal sign-in", async () => {
+      // Slack itself is the only fake: the routes, the pairing store and the sessions are real.
+      await start({
+        multiUser: true, recheckMs: 60_000, extraConfig: { server: { baseUrl: `https://${PUBLIC}` } },
+        fixtureExtensions: async () => {
+          const { api } = await import("./api.core.js");
+          const { slackExtension } = await import(`${slack}/index.js`);
+          slackExtension.registerRoutes(api);
+          // Loaded so that the gateway opens its routes. It starts no bot.
+          return [{ ...slackExtension, start: async () => {}, stop: async () => {} }];
+        },
+      });
+      const { SlackPairingService, setSlackPairingService } = await import(`${slack}/pairing.js`);
+      const { setSlackContext, clearSlackContext } = await import(`${slack}/context.js`);
+      const { trackSlackSender } = await import(`${slack}/requester.js`);
+      const { createCredentialConnectLink, clearCredentialConnectRequests } = await import(`${slack}/credential-connect.js`);
+      const { getSurfaceLinkService, registerSurfaceIdentityProvider } = await import("@mage/shared");
+
+      const pairing = new SlackPairingService(path.join(gateway.home, "slack-fixture"), `https://${PUBLIC}`);
+      setSlackPairingService(pairing);
+      const email = "alice@example.test";
+      const client = {
+        auth: { test: async () => ({ team_id: "T1" }) },
+        users: { info: async ({ user }: { user: string }) => ({ ok: true, user: { id: user, profile: { email } } }) },
+        chat: { postMessage: async () => ({ ok: true }) },
+      };
+      const save = vi.fn(async () => {});
+      setSlackContext({
+        getConfig: () => ({}), resolveSessionId: async () => undefined,
+        credentialConnect: { save, fields: async () => [] },
+      });
+      const sender = { agentId: "pilot", sessionKey: "thread", sessionId: "session", user: "U2", channel: "C1", threadTs: "1", client, pairingLink: undefined as string | undefined };
+      const untrack = trackSlackSender(sender);
+      const surfaceIdentity = { surface: "threadit" as const, scope: "https://board.example.test", externalId: "17", username: "alice" };
+      const unregister = registerSurfaceIdentityProvider({ ...surfaceIdentity, lookup: async () => ({ username: "alice", email, isAgent: false }) });
+      try {
+        await createCredentialConnectLink({ agent: { id: "pilot" }, sessionId: "session" }, { kind: "token", extensionId: "probe" });
+        const pathOf = (url: string) => new URL(url).pathname;
+        const slackLink = pathOf(await pairing.issue("T1", "U1", client));
+        const connectLink = pathOf(sender.pairingLink!);
+        const surfaceLink = pathOf(await getSurfaceLinkService()!.issue(surfaceIdentity));
+
+        const own = await login("alice");
+        const phone = await device(own);
+        const paired = () => [
+          pairing.resolve("T1", "U1"), pairing.resolve("T1", "U2"),
+          getSurfaceLinkService()!.resolve("threadit", surfaceIdentity.scope, "17"),
+        ];
+        for (const target of [slackLink, connectLink, surfaceLink]) {
+          const reply = await call("POST", target, at(PUBLIC, phone), {});
+          expect([target, reply.status, reply.body]).toEqual([target, 403, { error: "computer_only" }]);
+        }
+        expect(paired()).toEqual([undefined, undefined, undefined]);
+        expect(save).not.toHaveBeenCalled();
+
+        for (const target of [slackLink, connectLink, surfaceLink]) {
+          const reply = await call("POST", target, { cookie: own, origin: `https://${PUBLIC}` });
+          expect([target, reply.status]).toEqual([target, 200]);
+        }
+        const account = gateway.accountId("alice");
+        expect(paired()).toEqual([account, account, account]);
+      } finally {
+        untrack();
+        unregister();
+        clearCredentialConnectRequests();
+        clearSlackContext();
+        setSlackPairingService(undefined);
+        pairing.close();
+      }
+    }, 30_000);
+  });
+
   describe("with a public base URL", () => {
     let alice: string;
     let bob: string;
@@ -822,16 +897,14 @@ describe("remote access on a multi-user gateway", () => {
       expect((await call("GET", "/api/auth/list-sessions", at(PUBLIC, cookies(again)))).status).toBe(200);
     }, 30_000);
 
-    it("refuses a pairing, webhook management and an impersonation from a device only", async () => {
+    it("refuses webhook management and an impersonation from a device only", async () => {
       const phone = at(PUBLIC, await device(alice));
-      const token = "a".repeat(43);
       const base = "/api/agents/pilot/webhooks";
       const hook = { name: "triage", prompt: "Sort the event.", credentialMode: "team" };
       const own = { cookie: alice, origin: "http://localhost:3000" };
       const created = await call("POST", base, own, hook);
       expect(created.status).toBe(201);
       const actions: [string, string, unknown?][] = [
-        ["POST", `/api/surface-links/pair/${token}`],
         ["GET", base], ["POST", base, { ...hook, name: "other" }], ["PATCH", `${base}/triage`, { enabled: false }],
         ["DELETE", `${base}/triage`], ["POST", `${base}/triage/rotate`], ["GET", "/api/agents/pilot/%77ebhooks"],
         ["POST", "/api/admin/impersonate/start", { targetUserId: gateway.accountId("bob") }],
@@ -844,7 +917,6 @@ describe("remote access on a multi-user gateway", () => {
       expect((await call("GET", `${base}/triage/calls`, phone)).status).toBe(200);
       expect((await call("GET", "/api/impersonation/status", { cookie: alice })).body).toEqual({ active: false });
       // The normal session reaches each route.
-      expect((await call("POST", `/api/surface-links/pair/${token}`, own, {})).body).not.toEqual({ error: "computer_only" });
       expect((await call("PATCH", `${base}/triage`, own, { enabled: false })).status).toBe(200);
       expect((await call("POST", `${base}/triage/rotate`, own)).status).toBe(200);
       expect((await call("DELETE", `${base}/triage`, own)).status).toBe(200);

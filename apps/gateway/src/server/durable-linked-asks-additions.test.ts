@@ -193,6 +193,52 @@ it("needs no card with the switch on, and turning the switch on admits an additi
   pom.close();
 }, 90_000);
 
+it("needs no card with Full access alone", async () => {
+  const gateways = await busyLode();
+  const { pom } = gateways;
+  const full = await settings(gateways, POM, { full: true });
+  expect(await full.json()).not.toHaveProperty("askAgents", true);
+  addFromPom(gateways, ADD, "Added at once.");
+  await until(async () => expect(await hubHistory(gateways)).toContain('\\"addition\\":\\"next_step\\"'));
+  expect(pom.cards()).toEqual([]);
+  await gateways.release();
+  pom.close();
+}, 90_000);
+
+/** The tool results of the asking gateway that failed, as its model got them in the last request. */
+const failedCalls = ({ hub }: Linked) => JSON.stringify((hub.requests.at(-1)!.messages as { role: string; isError?: boolean }[])
+  .filter((message) => message.role === "toolResult" && message.isError));
+
+/** The run of Lode did not end. */
+const working = async (gateways: Linked) => expect((await localRuns(gateways, "scout")).map((run) => run.status)).toEqual(["working"]);
+
+it("fails an addition of more than 20,000 characters, and the run goes on", async () => {
+  const gateways = await busyLode();
+  const { pom, runId } = gateways;
+  addFromPom(gateways, "f".repeat(20_001), "Too long then.");
+  await until(() => expect(failedCalls(gateways)).toContain(
+    "The message has 20,001 characters. The user can approve at most 20,000. Send a shorter message."));
+  expect(pom.cards()).toEqual([]);
+  expect((await there(gateways, runId)).additions).toBeUndefined();
+  await working(gateways);
+  await gateways.release();
+  pom.close();
+}, 90_000);
+
+it("fails an addition while 20 wait for the OK, and the run goes on", async () => {
+  const gateways = await busyLode();
+  const { hub, pom, runId } = gateways;
+  hub.script(...Array.from({ length: 21 }, (_, index) => steer(runId, `Addition ${index + 1}.`)), "Too many.");
+  pom.send("Add a lot.");
+  await until(() => expect(failedCalls(gateways)).toContain(
+    "Too many requests wait for alice on orchard-desktop. scout did not get the addition."));
+  await until(() => expect(pom.cards()).toHaveLength(20));
+  expect((await there(gateways, runId)).additions).toHaveLength(20);
+  await working(gateways);
+  await gateways.release();
+  pom.close();
+}, 90_000);
+
 it("names a refused addition and a late one in the report, without a wake of the asking agent", async () => {
   vi.stubEnv("MAGE_ASK_APPROVAL_MS", "6000");
   const gateways = await busyLode();
@@ -324,7 +370,8 @@ it("refuses an addition from a conversation with no chat, and the run goes on", 
   await release();
 }, 90_000);
 
-it("marks the asking run as needing the OK on both gateways while the card waits", async () => {
+it.each([["Allow", true], ["Refuse", false]] as const)(
+  "marks the asking run as needing the OK on both gateways until %s", async (_, approve) => {
   const gateways = await start();
   const { hub, desktop } = gateways;
   const iris = await page(gateways, "pilot");
@@ -340,17 +387,19 @@ it("marks the asking run as needing the OK on both gateways while the card waits
   iris.answer(first, true);
   await until(async () => expect(await desktop.callCount()).toBe(3));
   runId = (await localRuns(gateways, "scout"))[0]!.id;
+  // The run of Pom on each gateway, so that a run that is not in a list never reads as a cleared mark.
   const pomMarks = async () => [
-    (await hubRuns(gateways)).find((run) => run.agentId === "iris")?.needsOk,
-    (await localRuns(gateways)).find((run) => run.agentId === POM)?.needsOk,
-  ];
-  await until(async () => expect(await pomMarks()).toEqual([undefined, undefined]));
+    (await hubRuns(gateways)).find((run) => run.agentId === "iris"),
+    (await localRuns(gateways)).find((run) => run.agentId === POM),
+  ].map((run) => run ? run.needsOk ?? false : "no run");
+  await until(async () => expect(await pomMarks()).toEqual([false, false]));
   await desktop.script("Pom reported.", "More.");
   steered.resolve();
   const card = await iris.card(ADD);
   await until(async () => expect(await pomMarks()).toEqual([true, true]));
-  iris.answer(card, true);
-  await until(async () => expect(await pomMarks()).toEqual([undefined, undefined]));
+  iris.answer(card, approve);
+  await until(async () => expect(await pomMarks()).toEqual([false, false]));
+  await working(gateways);
   await release();
   iris.close();
 }, 90_000);

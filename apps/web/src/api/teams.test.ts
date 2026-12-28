@@ -4,7 +4,6 @@ import {
   fetchTeamAgents,
   fetchTeamMembers,
   removeForkFromTeam,
-  removeTeamMember,
   setForkTeams,
 } from "./teams";
 
@@ -61,21 +60,6 @@ describe("teams membership api client", () => {
       credentials: "include",
     });
     expect(result).toEqual({ teamId: "team-1", members: [{ id: "user-1", name: "User One", email: "u1@example.com" }] });
-  });
-
-  it("removes a member via the admin route", async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({ teamId: "team-1", members: [] }),
-    });
-
-    const result = await removeTeamMember("team-1", "user-1");
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/admin/teams/team-1/members/user-1",
-      { method: "DELETE", credentials: "include" }
-    );
-    expect(result).toEqual({ teamId: "team-1", members: [] });
   });
 
   it("lists a team's agents from the global route", async () => {

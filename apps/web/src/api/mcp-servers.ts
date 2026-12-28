@@ -1,5 +1,5 @@
 import { apiFetch as fetch, httpError } from "./core";
-import { gatewayApiPath, gatewayKey, type GatewayName } from "./gateway";
+import { gatewayApiPath, type GatewayName } from "./gateway";
 import { refusalMessage } from "./oauth";
 import { readOAuthClientRequired, type McpOAuthApp } from "./mcp-oauth-client";
 
@@ -39,19 +39,11 @@ const agentPath = (gateway: GatewayName, path: string, agentId: string, name: st
   gatewayApiPath(gateway, `${path}?agent=${encodeURIComponent(agentId)}&server=${encodeURIComponent(name)}`);
 
 export type McpServerList = { servers: McpServer[]; canConfigureTeam: boolean; canEditLabels?: boolean };
-const lastLists = new Map<string, McpServerList>();
-const statusRequests = new Map<string, object>();
-
-/** Last list fetched for an agent; lets pages render instantly while live status refreshes. */
-export function cachedMcpServers(agentId: string, gateway?: GatewayName): McpServerList | undefined {
-  return lastLists.get(gatewayKey(gateway, agentId));
-}
 
 export async function fetchMcpServers(agentId: string, gateway?: GatewayName): Promise<McpServerList> {
   const response = await fetch(endpoint(agentId, gateway), { signal: AbortSignal.timeout(35_000) });
   if (!response.ok) throw new Error("Failed to load MCP servers.");
   const list: McpServerList = await response.json();
-  lastLists.set(gatewayKey(gateway, agentId), list);
   return list;
 }
 
@@ -60,21 +52,14 @@ export async function fetchMcpServersFast(agentId: string, name?: string, gatewa
   const response = await fetch(`${endpoint(agentId, gateway)}&live=0${name === undefined ? "" : `&server=${encodeURIComponent(name)}`}`, { signal: AbortSignal.timeout(35_000) });
   if (!response.ok) throw new Error("Failed to load MCP servers.");
   const list: McpServerList = await response.json();
-  if (name === undefined) lastLists.set(gatewayKey(gateway, agentId), list);
   return list;
 }
 
-/** Live status for one details page; leave the full agent-list cache intact. */
+/** Live status of one server for its details page. */
 export async function fetchMcpServer(agentId: string, name: string, gateway?: GatewayName): Promise<McpServerList> {
-  const key = gatewayKey(gateway, agentId, name);
-  const request = {};
-  statusRequests.set(key, request);
   const response = await fetch(`${endpoint(agentId, gateway)}&server=${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(35_000) });
   if (!response.ok) throw new Error("Failed to load MCP server.");
   const list: McpServerList = await response.json();
-  const listKey = gatewayKey(gateway, agentId);
-  const cached = lastLists.get(listKey);
-  if (cached && statusRequests.get(key) === request) lastLists.set(listKey, { ...cached, servers: cached.servers.map((server) => list.servers.find((item) => item.name === server.name) ?? server) });
   return list;
 }
 
@@ -91,15 +76,9 @@ export function iconRefreshOutcome(result: { status: McpIconRefreshStatus; error
 }
 
 export async function refreshMcpServerIcon(agentId: string, name: string, gateway?: GatewayName): Promise<{ status: McpIconRefreshStatus; error?: string; server: McpServer }> {
-  const key = gatewayKey(gateway, agentId, name);
-  const request = {};
-  statusRequests.set(key, request);
   const response = await withIconDeadline((signal) => fetch(agentPath(gateway, "/api/mcp/servers/icon/refresh", agentId, name), { method: "POST", signal }));
   if (!response.ok) throw new Error((await response.text()) || "Failed to refresh MCP server icon.");
   const result: { status: McpIconRefreshStatus; error?: string; server: McpServer } = await response.json();
-  const listKey = gatewayKey(gateway, agentId);
-  const cached = lastLists.get(listKey);
-  if (cached && statusRequests.get(key) === request) lastLists.set(listKey, { ...cached, servers: cached.servers.map((server) => server.name === result.server.name ? { ...server, ...result.server } : server) });
   return result;
 }
 

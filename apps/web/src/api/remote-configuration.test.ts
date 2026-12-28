@@ -8,7 +8,7 @@ import { deleteSchedule, fetchScheduleAlerts, fetchScheduleRuns, fetchScheduleRu
 import { createWebhook, deleteWebhook, fetchWebhooks, rotateWebhook, updateWebhook } from "./webhooks";
 import { claimDashboard, deleteDashboard, fetchDashboardRecipients, fetchDashboards, saveDashboardShares, setDashboardPinned } from "./dashboards";
 import { fetchAgentDashboards } from "./agents";
-import { fetchForks, fetchTeams, setForkTeams, setForkVisibility } from "./teams";
+import { fetchForks, fetchTeams, setForkTeams } from "./teams";
 import { fetchTopExtensions } from "./top-extensions";
 
 const east = relayPrefix("east");
@@ -149,7 +149,6 @@ describe("remote configuration calls", () => {
     await fetchTeams("east");
     await fetchForks("east");
     await setForkTeams("agent-1", { mode: "list", teamIds: ["t"] }, "east");
-    await setForkVisibility("agent-1", true, "east");
     await fetchTopExtensions("east");
     await fetchScheduleAlerts("east");
     expect(urls()).toEqual([
@@ -163,7 +162,6 @@ describe("remote configuration calls", () => {
       `GET ${east}/api/teams`,
       `GET ${east}/api/admin/forks`,
       `PUT ${east}/api/admin/forks/agent-1/teams`,
-      `PATCH ${east}/api/admin/forks/agent-1/visibility`,
       `GET ${east}/api/top-extensions`,
       `GET ${east}/api/schedule-alerts`,
     ]);

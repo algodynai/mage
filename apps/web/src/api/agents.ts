@@ -1,6 +1,5 @@
 import type {
   Agent,
-  AgentStatusResponse,
   CapabilitiesResponse,
   FullHistoryMessage,
 } from "./types";
@@ -161,12 +160,6 @@ export async function fetchFullHistory(
     historyOffset: data.historyOffset,
     activeContextUsage: data.activeContextUsage,
   };
-}
-
-export async function fetchAgentStatuses(): Promise<AgentStatusResponse> {
-  const res = await fetch(`${API_BASE}/agents/status`);
-  if (!res.ok) throw new Error("Failed to fetch agent statuses");
-  return res.json();
 }
 
 export type AskableAgent = { id: string; name: string; role?: string; avatar?: string; gateway?: string; working?: true };

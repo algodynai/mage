@@ -1,4 +1,4 @@
-import type { FeedDetail, FeedHit, FeedWindow, WsFeedMessage, WsRoomFeedMessage, WsSubagentChangedEvent, WsAgentRunChangedEvent } from "@mage/shared/types";
+import type { FeedDetail, FeedWindow, WsFeedMessage, WsRoomFeedMessage, WsSubagentChangedEvent, WsAgentRunChangedEvent } from "@mage/shared/types";
 import { addGatewaySuffix } from "@mage/shared/agent-id-wire";
 import { normalizeRoomFeed, type RoomScope } from "./rooms";
 import { API_BASE, apiFetch } from "./core";
@@ -48,14 +48,6 @@ export function fetchTeamRunDetail(agentId: string, run: string, id: string, sig
 export function fetchRunDetail(agentId: string, run: string, id: string, signal: AbortSignal) {
   const query = new URLSearchParams({ run });
   return readFeed<FeedDetail>(agentId, `/messages/${encodeURIComponent(id)}?${query}`, signal);
-}
-
-/** Most hits `searchFeed` asks for per agent. A search that returns this many may have been cut. */
-export const FEED_SEARCH_LIMIT = 20;
-
-export async function searchFeed(agentId: string, text: string, signal: AbortSignal) {
-  const query = new URLSearchParams({ q: text, limit: String(FEED_SEARCH_LIMIT) });
-  return (await readFeed<{ hits: FeedHit[] }>(agentId, `/search?${query}`, signal)).hits;
 }
 
 export function subscribeToFeed(

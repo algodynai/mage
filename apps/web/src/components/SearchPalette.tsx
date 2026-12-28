@@ -15,56 +15,90 @@ import {
 } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { Modal } from "./ui/Modal";
-import { searchSessions } from "../api/chat";
+import { searchGatewayChats, searchSessions } from "../api/chat";
+import { getDurableMode } from "../api/durable-mode";
+import { fetchGatewayList, rawAgentId } from "../api/gateway";
+import { roomHref } from "../api/rooms";
 import { API_BASE, apiFetch } from "../api/core";
-import { FEED_SEARCH_LIMIT, searchFeed } from "../api/feed";
-import type { FeedHit } from "@mage/shared/types";
+import type { ChatSearchHit } from "@mage/shared/types";
 import type { Agent, SessionSearchResult } from "../api/types";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { searchTime } from "../lib/search-time";
 
-type DurableHit = FeedHit & { agentId: string; agentName: string; avatar?: string };
-type SearchHit = SessionSearchResult | DurableHit;
+/** A conversation hit, with the linked gateway that answered it. */
+type ChatHit = ChatSearchHit & { gateway?: string };
+type SearchHit = SessionSearchResult | ChatHit;
+
+// The most hits that one gateway answers.
+const CHAT_HIT_LIMIT = 50;
+// The limit that room requests of a linked gateway use.
+const LINKED_TIMEOUT_MS = 15_000;
 
 function isOlderChat(item: SearchHit): boolean {
   return "sessionId" in item && item.legacy === true && !item.agentId.includes("@");
 }
 
-/** What one Natural conversation search run reports as it goes. */
-type DurableRun = {
-  /** The agents list, read once per run. */
-  agents: (agents: Agent[]) => void;
-  /** The local agents whose search has not settled yet. */
-  pending: (ids: string[]) => void;
-  /** The agents whose search returned `FEED_SEARCH_LIMIT` hits. */
-  capped: (ids: string[]) => void;
-  hits: (hits: DurableHit[]) => void;
+/** What one conversation search run reports as it goes. `undefined` names the local gateway. */
+type ChatRun = {
+  /** The linked gateways that have not answered. */
+  pending: (names: string[]) => void;
+  /** The gateways that have more hits than they answered. */
+  capped: (gateways: (string | undefined)[]) => void;
+  /** The linked gateways that did not answer. */
+  failed: (names: string[]) => void;
+  hits: (hits: ChatHit[]) => void;
 };
 
-async function searchDurableChats(query: string, signal: AbortSignal, run: DurableRun) {
-  const response = await apiFetch(`${API_BASE}/agents`, { signal });
-  if (!response.ok) throw new Error("Unable to read agents");
-  const agents: Agent[] = await response.json();
-  run.agents(agents);
-  const local = agents.filter(({ id, gateway, durable }) => durable && !gateway && !id.includes("@"));
-  const pending = new Set(local.map(({ id }) => id));
-  const capped = new Set<string>();
-  run.pending([...pending]);
-  await Promise.allSettled(local.map(async ({ id, name, avatar }) => {
+/** One request to each gateway. It rejects only when the local gateway fails. */
+async function searchChats(query: string, signal: AbortSignal, run: ChatRun) {
+  if (!(await getDurableMode()).enabled || signal.aborted) return;
+  const pending = new Set<string>();
+  const failed: string[] = [];
+  const capped: (string | undefined)[] = [];
+  const search = async (gateway: string | undefined, limit: AbortSignal) => {
+    const result = await searchGatewayChats(gateway, query, limit);
+    if (result.capped) {
+      // The local gateway is named first, whatever answers first.
+      if (gateway === undefined) capped.unshift(gateway);
+      else capped.push(gateway);
+      run.capped([...capped]);
+    }
+    run.hits(result.items.map((hit) => ({ ...hit, gateway })));
+  };
+  const searchLinked = async (name: string) => {
+    const limit = new AbortController();
+    const stop = () => limit.abort(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(() => limit.abort(), LINKED_TIMEOUT_MS);
     try {
-      const hits = await searchFeed(id, query, signal);
-      if (hits.length === FEED_SEARCH_LIMIT) {
-        capped.add(id);
-        run.capped([...capped]);
-      }
-      run.hits(hits.map((hit) => ({
-        ...hit, agentId: id, agentName: name, avatar,
-      })));
+      await search(name, limit.signal);
+    } catch {
+      failed.push(name);
+      run.failed([...failed]);
     } finally {
-      pending.delete(id);
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      pending.delete(name);
       run.pending([...pending]);
     }
-  }));
+  };
+  // The local request does not wait for the list of links.
+  const [local] = await Promise.allSettled([
+    search(undefined, signal),
+    fetchGatewayList(signal).then((list) => {
+      if (list.state !== "ready") return;
+      for (const name of list.names) pending.add(name);
+      run.pending([...pending]);
+      return Promise.all(list.names.map(searchLinked));
+    }),
+  ]);
+  if (local.status === "rejected") throw local.reason;
+}
+
+async function readAgents(signal: AbortSignal): Promise<Agent[]> {
+  const response = await apiFetch(`${API_BASE}/agents`, { signal });
+  if (!response.ok) throw new Error("Unable to read agents");
+  return response.json();
 }
 
 export function SearchPalette(props: { onClose: () => void }) {
@@ -80,7 +114,8 @@ export function SearchPalette(props: { onClose: () => void }) {
   const [retry, setRetry] = createSignal(0);
   const [agents, setAgents] = createSignal<Agent[]>([]);
   const [pending, setPending] = createSignal<string[]>([]);
-  const [capped, setCapped] = createSignal<string[]>([]);
+  const [capped, setCapped] = createSignal<(string | undefined)[]>([]);
+  const [failed, setFailed] = createSignal<string[]>([]);
   let inputRef!: HTMLInputElement;
   let touchStart: { x: number; y: number; scrolled: boolean } | undefined;
   const touchStartAt = (event: TouchEvent & { target: Element }) => {
@@ -110,12 +145,7 @@ export function SearchPalette(props: { onClose: () => void }) {
   const agentName = (id: string) => agents().find((agent) => agent.id === id)?.name || id;
   const stillSearching = () => {
     if (!items().length || !pending().length) return "Searching…";
-    const names = pending().map(agentName);
-    return `Still searching ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)}…`;
-  };
-  const cappedName = () => {
-    const first = agents().find((agent) => capped().includes(agent.id));
-    return first && (first.name || first.id);
+    return `Still searching ${new Intl.ListFormat("en", { type: "conjunction" }).format(pending())}…`;
   };
   let movedSelection = false;
   onMount(() => {
@@ -127,13 +157,17 @@ export function SearchPalette(props: { onClose: () => void }) {
   });
   const open = (item: SearchHit) => {
     props.onClose();
-    const chat = `/chat/${encodeURIComponent(item.agentId)}`;
     if ("sessionId" in item) {
+      const chat = `/chat/${encodeURIComponent(item.agentId)}`;
       const anchor = isOlderChat(item) && item.messageIndex !== undefined
         ? `#legacy-message=${item.messageIndex}` : "";
       navigate(`${chat}?session=${encodeURIComponent(item.sessionId)}${anchor}`);
     } else {
-      navigate(`${chat}#m=${encodeURIComponent(item.id)}`, { state: { feedSearch: Date.now() } });
+      const page = item.kind === "chat" ? `/chat/${encodeURIComponent(item.agentId)}`
+        : roomHref({ id: rawAgentId(item.roomId, item.gateway), gateway: item.gateway });
+      const thread = item.threadId === undefined ? "" : `?thread=${encodeURIComponent(item.threadId)}`;
+      // The state changes on each open, so that the page goes to the same hit again.
+      navigate(`${page}${thread}#m=${encodeURIComponent(item.id)}`, { state: { feedSearch: Date.now() } });
     }
   };
   createEffect(on([() => query().trim(), retry], ([value]) => {
@@ -142,6 +176,7 @@ export function SearchPalette(props: { onClose: () => void }) {
       setStale(items().length > 0);
       setPending([]);
       setCapped([]);
+      setFailed([]);
       setError(false);
       setLoading(Boolean(value));
     });
@@ -150,13 +185,13 @@ export function SearchPalette(props: { onClose: () => void }) {
     let current = true;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      let durableHits: DurableHit[] = [];
+      let chatHits: ChatHit[] = [];
       let sessionHits: SessionSearchResult[] = [];
       const publish = () => {
         if (!current) return;
         const selectedHit = items()[selected()];
         const next = [
-          ...durableHits,
+          ...chatHits,
           ...sessionHits.filter((hit) => !isOlderChat(hit)),
           ...sessionHits.filter(isOlderChat),
         ];
@@ -172,23 +207,25 @@ export function SearchPalette(props: { onClose: () => void }) {
           sessionHits = result.items;
           publish();
         }),
-        searchDurableChats(value, controller.signal, {
-          agents: (list) => current && setAgents(list),
-          pending: (ids) => current && setPending(ids),
-          capped: (ids) => current && setCapped(ids),
+        searchChats(value, controller.signal, {
+          pending: (names) => current && setPending(names),
+          capped: (gateways) => current && setCapped(gateways),
+          failed: (names) => current && setFailed(names),
           hits: (result) => {
-            durableHits = [...durableHits, ...result].sort((a, b) => b.timestamp - a.timestamp);
+            chatHits = [...chatHits, ...result].sort((a, b) => b.timestamp - a.timestamp);
             publish();
           },
         }),
-      ]).then(([legacy, durable]) => {
+        // The rows of session hits show agent names. A failure leaves the IDs.
+        readAgents(controller.signal).then((list) => current && setAgents(list), () => {}),
+      ]).then(([legacy, chats]) => {
         if (!current) return;
         batch(() => {
           if (stale()) setItems([]);
           setStale(false);
           setLoading(false);
         });
-        if (!items().length && (legacy.status === "rejected" || durable.status === "rejected")) {
+        if (!items().length && (legacy.status === "rejected" || chats.status === "rejected")) {
           setError(true);
         }
       });
@@ -216,20 +253,29 @@ export function SearchPalette(props: { onClose: () => void }) {
         onClick={() => open(item)}
       >
         <span class="session-search-avatar" aria-hidden="true">
-          <AgentAvatarFill avatar={item.avatar} agentId={item.agentId} />
+          {"kind" in item && item.kind === "room"
+            ? "#"
+            : <AgentAvatarFill avatar={item.avatar} agentId={item.agentId} />}
         </span>
         <span class="session-search-line">
           <b class="session-search-title">
             {"sessionId" in item
               ? <Highlight text={item.title || item.firstUserMessage || item.sessionId} query={query()} />
-              : item.agentName}
+              : item.kind === "room" ? item.roomName : item.agentName}
           </b>
-          <Show when={"sessionId" in item || item.role === "user"}>
-            <span class="session-search-muted">· {"sessionId" in item ? agentName(item.agentId) : "You"}</span>
+          <Show when={"gateway" in item && item.gateway}>
+            {(gateway) => <span class="session-search-muted">@{gateway()}</span>}
+          </Show>
+          <Show when={"kind" in item && item.threadTitle}>
+            {(title) => <span class="session-search-muted session-search-thread">· {title()}</span>}
+          </Show>
+          <Show when={"sessionId" in item ? agentName(item.agentId)
+            : item.kind === "room" ? item.sender : item.role === "user" && "You"}>
+            {(who) => <span class="session-search-muted">· {who()}</span>}
           </Show>
           <time class="session-search-time" title={time.title}>{time.label}</time>
         </span>
-        <Show when={"sessionId" in item ? item.snippet : item.snippet}>
+        <Show when={item.snippet}>
           {(snippet) => (
             <span class="session-search-snippet">
               <Highlight text={snippet()} query={query()} />
@@ -318,6 +364,9 @@ export function SearchPalette(props: { onClose: () => void }) {
             </Show>
           </div>
         </Show>
+        <Show when={!items().length}>
+          <For each={failed()}>{(name) => <div class="session-search-state">Could not search {name}.</div>}</For>
+        </Show>
         <Show when={items().length}>
           <div
             class="session-search-results"
@@ -347,13 +396,16 @@ export function SearchPalette(props: { onClose: () => void }) {
               <span class="session-search-hint"><kbd class="session-search-key">↵</kbd> Open</span>
               <span class="session-search-hint"><kbd class="session-search-key">esc</kbd> Close</span>
             </Show>
-            <Show when={cappedName()}>
-              {(name) => (
+            <For each={failed()}>
+              {(name) => <span class="session-search-failed">Could not search {name}.</span>}
+            </For>
+            <For each={capped()}>
+              {(gateway) => (
                 <span class="session-search-capped">
-                  Showing {name()}’s {FEED_SEARCH_LIMIT} latest matches. Add a word to narrow them.
+                  Showing the {CHAT_HIT_LIMIT} latest matches{gateway === undefined ? "" : ` of ${gateway}`}. Add a word to narrow them.
                 </span>
               )}
-            </Show>
+            </For>
           </div>
         </Show>
       </Modal>
@@ -425,6 +477,7 @@ export function SearchPalette(props: { onClose: () => void }) {
       .session-search-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; line-height: 18px; }
       .session-search-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
       .session-search-muted { color: var(--ink-faint); white-space: nowrap; }
+      .session-search-thread { min-width: 0; flex-shrink: 100; overflow: hidden; text-overflow: ellipsis; }
       .session-search-time {
         margin-left: auto; padding-left: 12px; color: var(--ink-faint); font-size: 12px;
         font-variant-numeric: tabular-nums; white-space: nowrap;
@@ -450,7 +503,7 @@ export function SearchPalette(props: { onClose: () => void }) {
         .session-search .ui-modal { width: 100%; max-height: none; border-radius: 0; }
         .session-search-results { flex: 1; max-height: none; }
         .session-search-esc, .session-search-hint { display: none; }
-        .session-search-footer:not(:has(.session-search-capped, .session-search-progress)) { display: none; }
+        .session-search-footer:not(:has(.session-search-capped, .session-search-failed, .session-search-progress)) { display: none; }
         .session-search-capped { margin-left: 0; }
       }
       .desktop-window .session-search .ui-modal-overlay {

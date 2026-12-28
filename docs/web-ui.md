@@ -30,13 +30,18 @@ The account menu is at the bottom of the sidebar. In single-user mode, open
 Search is the first navigation item, including in the collapsed sidebar. Click it
 or press Cmd+K (Ctrl+K on Windows/Linux) on any page except login to search your
 chat titles and user/assistant message text across accessible agents and chat
-Projects. All whitespace-separated words must occur, in any order, ignoring
+Projects. For chat titles and older chats, all whitespace-separated words must occur, in any order, ignoring
 case. Archived chats and other users' chats are excluded.
+
+With Natural conversations on, search also finds a phrase in agent Main chats, agent
+threads, rooms and room threads, on this gateway and on linked gateways. Closed threads
+are included. A result opens the conversation at the message. The palette names a linked
+gateway that does not answer.
 
 The palette opens with a focused input and no recent-session list. Results show
 the chat label, agent, relative date and a highlighted content snippet. Durable
 Main results show a message snippet, agent, role and relative date, newest first.
-Session results retain title matches first. Use Up/Down and Enter, or click a result, to open the
+Message results come first. Session results retain title matches first. Use Up/Down and Enter, or click a result, to open the
 chat. Escape or clicking outside closes search.
 
 ## Theming

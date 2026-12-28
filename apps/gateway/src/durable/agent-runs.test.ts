@@ -568,6 +568,7 @@ it("titles, filters and counts the conversations of a list of runs by what the v
 
   expect([...(await service.conversationsOf("local", runs)).values()]).toMatchObject([{ id, title: "Which seed?" }]);
   expect(await service.visibleRunIds("local", id)).toEqual(new Set([shown.runId]));
+  expect((await service.conversationsWithVisibility("local", runs)).visibleRunIds).toEqual(new Map([[id, new Set([shown.runId])]]));
   expect(await service.conversationFacts("local", runs))
     .toEqual([{ id, startedAt: 1_000, endedAt: 1_000, agents: 2, working: 0, runs: 2 }]);
 

@@ -620,8 +620,7 @@ export class AgentRunStore {
   openGroups() { return this.groups("WHERE delivered = 0 ORDER BY rowid"); }
 
   workingAgentIds(actingUser: string): Set<string> {
-    // The same ID form as `askedAgentWireId`.
-    const rows = this.db.prepare(`SELECT DISTINCT CASE WHEN asked_peer IS NULL THEN asked_agent ELSE asked_agent || '@' || asked_gateway END AS id
+    const rows = this.db.prepare(`SELECT DISTINCT ${ASKED_WIRE} AS id
       FROM runs WHERE status = 'working'
       AND conversation_id IN (SELECT id FROM conversations WHERE acting_user = ? AND room_id IS NULL)`).all(actingUser) as { id: string }[];
     return new Set(rows.map((row) => row.id));
@@ -2247,9 +2246,15 @@ export class AgentRunsService {
     });
   }
 
+  /** The local agents that this viewer can use. They decide which past runs the viewer can see. */
+  private async visibleAgents(viewerOwner: string): Promise<Set<string>> {
+    // No agent has this caller ID, so no agent is left out as the caller.
+    return new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+  }
+
   /** The visible runs of a conversation, and the steps of one run without the calls that name a hidden run. */
   async visibleTree(viewerOwner: string, conversationId: string) {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return {
       runs: this.visibleRuns(conversationId, visible),
       steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => ({
@@ -2265,7 +2270,7 @@ export class AgentRunsService {
     const stored = this.store.getConversation(id);
     // A room conversation follows the access to its room: `roomConversationView`.
     if (!stored || stored.roomId !== undefined || !(await this.ownersOf(viewerOwner)).includes(stored.actingUser)) return;
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     if (!this.visibleRuns(id, visible).length) return;
     // The runs are read after the chat, so that a run that started meanwhile is not missing.
     let first = await this.firstPart(stored, this.visibleRuns(id, visible), visible);
@@ -2289,7 +2294,7 @@ export class AgentRunsService {
   /** The bars of the rows of one conversation page. Waits come from all runs, names only from the visible ones. */
   async timeline(viewerOwner: string, view: AgentConversationView): Promise<AgentConversationTimeline> {
     const { conversation, runs, first } = view;
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     const templates = await readToolLabels();
     const now = this.now();
     const live = view.endedAt === undefined;
@@ -2499,20 +2504,7 @@ export class AgentRunsService {
 
   /** The facts of the conversations of these runs, with the visibility of the page. */
   async conversationFacts(viewerOwner: string, runs: AgentRunRecord[]): Promise<AgentConversationFacts[]> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
-    return [...new Set(runs.map((run) => run.conversationId))].flatMap((id) => {
-      const shown = this.visibleRuns(id, visible);
-      if (!shown.length) return [];
-      const conversation = this.store.getConversation(id)!;
-      const origin = conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId;
-      return [{
-        id, startedAt: conversation.startedAt,
-        ...(shown.some(isLive) ? {} : { endedAt: Math.max(...shown.map((run) => run.endedAt ?? run.startedAt)) }),
-        agents: new Set([origin, ...shown.flatMap((run) => [callerAgentWireId(run), askedAgentWireId(run)])]).size,
-        working: new Set(shown.filter((run) => run.status === "working").map(askedAgentWireId)).size,
-        runs: shown.length + 1,
-      }];
-    });
+    return (await this.conversationsWithVisibility(viewerOwner, runs)).facts;
   }
 
   async stopTurn(turnKey: string, stoppedBy = "user"): Promise<void> {
@@ -2545,7 +2537,7 @@ export class AgentRunsService {
   }
 
   async listVisible(viewerOwner: string, agentId: string, options: { conversation?: string; limit: number; before?: string; rooms?: string[] }): Promise<AgentRunRecord[]> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return this.store.listForAgent(agentId, await this.ownersOf(viewerOwner), options).filter((run) => run.messageId || run.askedPeer || visible.has(run.askedAgentId));
   }
 
@@ -2558,7 +2550,7 @@ export class AgentRunsService {
   }
 
   private async pageFilter(owner: string, { agent, q, rooms = [], here }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
-    const visible = new Set((await this.askable(owner, "__none__")).map((entry) => entry.id));
+    const visible = await this.visibleAgents(owner);
     const needle = q ? fold(q) : null;
     const named = needle === null ? [] : loadConfig().agents.filter((entry) => fold(entry.name).includes(needle)).map((entry) => entry.id);
     return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), rooms: JSON.stringify(rooms), agent: agent ?? null, q: needle, named: JSON.stringify(named), here: Number(!!here) } };
@@ -2652,17 +2644,41 @@ export class AgentRunsService {
       return rooms.includes(conversation.roomId) && run.roomRole === "run" ? { run, conversation } : undefined;
     }
     if (!(await this.ownersOf(viewerOwner)).includes(conversation.actingUser)) return undefined;
-    const visible = await this.askable(viewerOwner, "__none__");
-    const ids = new Set(visible.map((agent) => agent.id));
-    return !run.asking && (run.askedPeer || ids.has(run.askedAgentId))
-      ? { run, conversation: this.titled(conversation.id, this.visibleRuns(conversation.id, ids)) } : undefined;
+    const visible = await this.visibleAgents(viewerOwner);
+    return !run.asking && (run.askedPeer || visible.has(run.askedAgentId))
+      ? { run, conversation: this.titled(conversation.id, this.visibleRuns(conversation.id, visible)) } : undefined;
   }
 
   /** The conversations of these runs by ID, each with the title that this viewer can see. */
   async conversationsOf(viewerOwner: string, runs: AgentRunRecord[]): Promise<Map<string, AgentConversationRecord>> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
-    return new Map([...new Set(runs.map((run) => run.conversationId))]
-      .map((id) => [id, this.titled(id, this.visibleRuns(id, visible))] as const));
+    return (await this.conversationsWithVisibility(viewerOwner, runs)).conversations;
+  }
+
+  /**
+   * The conversations of these runs, from one visibility sweep: each with its title and its visible run IDs.
+   * `facts` has no entry for a conversation without a visible run.
+   */
+  async conversationsWithVisibility(viewerOwner: string, runs: AgentRunRecord[]) {
+    const visible = await this.visibleAgents(viewerOwner);
+    const conversations = new Map<string, AgentConversationRecord>();
+    const visibleRunIds = new Map<string, Set<string>>();
+    const facts: AgentConversationFacts[] = [];
+    for (const id of new Set(runs.map((run) => run.conversationId))) {
+      const shown = this.visibleRuns(id, visible);
+      const conversation = this.titled(id, shown);
+      conversations.set(id, conversation);
+      visibleRunIds.set(id, new Set(shown.map((run) => run.id)));
+      if (!shown.length) continue;
+      const origin = conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId;
+      facts.push({
+        id, startedAt: conversation.startedAt,
+        ...(shown.some(isLive) ? {} : { endedAt: Math.max(...shown.map((run) => run.endedAt ?? run.startedAt)) }),
+        agents: new Set([origin, ...shown.flatMap((run) => [callerAgentWireId(run), askedAgentWireId(run)])]).size,
+        working: new Set(shown.filter((run) => run.status === "working").map(askedAgentWireId)).size,
+        runs: shown.length + 1,
+      });
+    }
+    return { conversations, visibleRunIds, facts };
   }
 
   /** The last entry that belongs to the run. Undefined for an unanswered run that is the latest in its session. */
@@ -2688,7 +2704,7 @@ export class AgentRunsService {
   /** The agents that work below the handed-off runs of a chat, each once, oldest run first. */
   async working(viewerOwner: string, agentId: string, conversation: string): Promise<AgentRunRecord[]> {
     const roots = await this.listVisible(viewerOwner, agentId, { conversation, limit: -1 });
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     const runs = roots.filter((run) => run.handedOff && isLive(run))
       .flatMap((run) => [run, ...this.store.descendantsOf(run.id)])
       .filter((run) => run.status === "working" && (run.askedPeer ? this.links?.connected(run.askedPeer) : visible.has(run.askedAgentId)))
@@ -2712,7 +2728,7 @@ export class AgentRunsService {
 
   /** The runs that this run asked for, oldest first, with the visibility rule of the run list. */
   async childrenOf(viewerOwner: string, run: AgentRunRecord): Promise<AgentRunRecord[]> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return this.store.runsInConversation(run.conversationId)
       // A request without an answer is not a run.
       .filter((child) => !child.asking && child.parentRunId === run.id &&
@@ -2720,7 +2736,7 @@ export class AgentRunsService {
   }
 
   async visibleRunIds(viewerOwner: string, conversationId: string): Promise<Set<string>> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return new Set(this.visibleRuns(conversationId, visible).map((run) => run.id));
   }
 

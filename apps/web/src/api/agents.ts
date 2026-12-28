@@ -161,13 +161,3 @@ export async function fetchFullHistory(
     activeContextUsage: data.activeContextUsage,
   };
 }
-
-export type AskableAgent = { id: string; name: string; role?: string; avatar?: string; gateway?: string; working?: true };
-
-/** The agents that this agent can ask. Empty when the gateway does not offer them. */
-export async function fetchAskableAgents(agentId: string, signal?: AbortSignal): Promise<AskableAgent[]> {
-  const response = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/askable-agents`, { signal });
-  if (!response.ok) return [];
-  const body = await response.json() as { agents?: AskableAgent[] };
-  return Array.isArray(body.agents) ? body.agents : [];
-}

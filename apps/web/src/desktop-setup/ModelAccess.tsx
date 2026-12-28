@@ -81,7 +81,9 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
   const [pollErrors, setPollErrors] = createSignal<Record<string, string>>({});
   const setRowError = (id: string, message: string) => setRowErrors((all) => ({ ...all, [id]: message }));
   const setPollError = (id: string, message: string) => setPollErrors((all) => ({ ...all, [id]: message }));
-  const clearRowErrors = (id: string) => { setRowError(id, ""); setPollError(id, ""); };
+  // Rows whose alert came from Submit code. It goes stale once the code prompt closes.
+  const codeErrors = new Set<string>();
+  const clearRowErrors = (id: string) => { codeErrors.delete(id); setRowError(id, ""); setPollError(id, ""); };
   const rowError = (id: string) => rowErrors()[id] || pollErrors()[id];
   const perform = async (action: () => Promise<void>) => {
     if (busy()) return;
@@ -97,7 +99,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
     setPollError(attempt.provider, "");
     if (attempt.state === "failed") {
       setRowError(attempt.provider, attempt.message ?? "Sign-in failed. Try again.");
-    } else if (!fromPoll || !isWaiting(attempt.state)) {
+    } else if (!fromPoll || !isWaiting(attempt.state) || (codeErrors.has(attempt.provider) && attempt.state !== "waiting-code")) {
       setRowError(attempt.provider, "");
     }
     if (attempt.state === "done") await reload();
@@ -173,6 +175,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
       await finish(await request<Attempt>(`${attemptPath(attempt)}/${suffix}`, "POST", body));
       setCodes((values) => ({ ...values, [attempt.provider]: "" }));
     } catch (cause) {
+      if (suffix === "answer") codeErrors.add(attempt.provider);
       setRowError(attempt.provider, errorText(cause));
     }
   });

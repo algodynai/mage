@@ -499,6 +499,44 @@ it("keeps a failed Submit code alert visible across a waiting poll and clears it
   }
 });
 
+it("clears a failed Submit code alert once polling closes the code prompt", async () => {
+  vi.useFakeTimers();
+  let state = "waiting-code";
+  vi.mocked(readAccess).mockResolvedValue({
+    ...noAccess,
+    attempts: [{ provider: "openai-codex", handle: "h1", state: "waiting-code" }],
+    cliRuntimes: [],
+  });
+  vi.mocked(readModels).mockResolvedValue([]);
+  vi.mocked(request).mockImplementation((path, method = "GET") => {
+    if (path === "model-access/oauth/attempts/h1/answer" && method === "POST") {
+      return Promise.reject(new SetupError("request_failed", "The request failed. Try again."));
+    }
+    if (path === "model-access/oauth/attempts/h1" && method === "GET") {
+      return Promise.resolve({ provider: "openai-codex", handle: "h1", state });
+    }
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  });
+  const { root, done } = mount(true);
+  const row = () => within(getByRole(root, "region", { name: "ChatGPT subscription" }));
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.input(row().getByLabelText("Sign-in code"), { target: { value: "123456" } });
+    fireEvent.click(row().getByRole("button", { name: "Submit code" }));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(row().getByRole("alert").textContent).toBe("The request failed. Try again.");
+
+    state = "waiting-browser";
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(row().queryByLabelText("Sign-in code")).toBeNull();
+    expect(row().queryByRole("alert")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    done();
+  }
+});
+
 it("keeps a failed Cancel alert visible across a waiting poll and clears it when the attempt resolves", async () => {
   vi.useFakeTimers();
   let owned = false;

@@ -20,9 +20,7 @@ import {
   ensureAgentImage,
   filterSecretEnvVars,
   getAgentImageHash,
-  getAgentDataDir,
   getRunIpcDir,
-  getSessionUploadsDir,
   getGatewaySocketDir,
   validateMount,
   type ContainerVolumeMount,
@@ -162,6 +160,39 @@ describe("ensureAgentImage", () => {
 });
 
 describe("buildVolumeMounts", () => {
+  function externalAgent() {
+    const root = tmpDir();
+    const workspace = path.join(root, "orchard");
+    const homeDir = path.join(root, "mage");
+    fs.mkdirSync(workspace, { recursive: true });
+    const agent = AgentConfigSchema.parse({
+      id: "orchard", name: "Orchard", workspace,
+      model: { provider: "anthropic", model: "claude" }, sandbox: { enabled: true },
+    });
+    return { root, workspace, homeDir, agent, old: path.join(homeDir, "agents", "orchard", "data") };
+  }
+
+  it("refuses to hide an old data folder that still has files, and names both folders", () => {
+    const { workspace, homeDir, agent, old } = externalAgent();
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, "a.db"), "rows");
+
+    expect(() => buildVolumeMounts(agent, {}, homeDir, undefined))
+      .toThrow(`The old data folder ${old} still has files. The data folder is now ${path.join(workspace, "data")}.`);
+
+    fs.rmSync(path.join(old, "a.db"));
+    expect(() => buildVolumeMounts(agent, {}, homeDir, undefined)).not.toThrow();
+  });
+
+  it("refuses a data folder of an external workspace that is a link", () => {
+    const { root, workspace, homeDir, agent } = externalAgent();
+    fs.mkdirSync(path.join(root, "private"));
+    fs.symlinkSync(path.join(root, "private"), path.join(workspace, "data"));
+
+    expect(() => buildVolumeMounts(agent, {}, homeDir, undefined))
+      .toThrow(`Sandbox data folder must not be a link: ${path.join(workspace, "data")}`);
+  });
+
   it("builds standard, user, onecli, env shadow, and custom mounts", () => {
     const root = tmpDir();
     const workspace = path.join(root, "agents", "cloud");
@@ -210,7 +241,7 @@ describe("buildVolumeMounts", () => {
       expect.arrayContaining<ContainerVolumeMount>([
         { source: workspace, target: "/workspace", readonly: true },
         {
-          source: getAgentDataDir(homeDir, "cloud"),
+          source: path.join(workspace, "data"),
           target: "/workspace/data",
           readonly: false,
         },
@@ -387,14 +418,14 @@ describe("buildVolumeMounts", () => {
     expect(mounts).toEqual(
       expect.arrayContaining<ContainerVolumeMount>([
         {
-          source: getSessionUploadsDir(homeDir, "agent", "session-1"),
+          source: path.join(homeDir, "uploads", "agent", "session-1"),
           target: "/workspace/uploads",
           readonly: true,
         },
       ])
     );
     expect(
-      fs.existsSync(getSessionUploadsDir(homeDir, "agent", "session-1"))
+      fs.existsSync(path.join(homeDir, "uploads", "agent", "session-1"))
     ).toBe(true);
   });
 });

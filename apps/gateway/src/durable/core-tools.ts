@@ -17,9 +17,19 @@ const sendFile = {
   },
 };
 
-export function durableCoreTools(config: GatewayConfig, legacyHistoryEnabled = false) {
+const threadClose = {
+  name: "thread_close",
+  description: "Close a thread. Default: the current one, after your reply.",
+  parameters: {
+    type: "object",
+    properties: { thread: { type: "string", description: "ID or thread:<id>" } },
+  },
+};
+
+export function durableCoreTools(config: GatewayConfig, legacyHistoryEnabled = false, mayCloseThreads = false) {
   return [
     sendFile, skillSaveTool, ...instructionTools,
+    ...(mayCloseThreads ? [threadClose] : []),
     ...(config.imageGeneration?.enabled ? [generateImageTool] : []),
     ...(legacyHistoryEnabled ? [legacyHistoryTool] : []),
   ];

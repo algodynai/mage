@@ -955,3 +955,158 @@ it("keeps the preposition of a last-day schedule", async () => {
   fireEvent.click(panel.getByRole("menuitem", { name: "Delete" }));
   expect(panel.getByText(/will stop running it on the last day of the month at (09:00 AM|09:00)\./)).toBeTruthy();
 });
+
+const soon = Date.now() + 3_600_000;
+const on = (id: string, name: string, more: object = {}) =>
+  ({ id, name, schedule: { cron: "0 7 * * *" }, payload: {}, state: { nextRunAtMs: soon }, ...more });
+const off = (id: string, name: string) => on(id, name, { enabled: false, state: {} });
+const searchBox = (panel: ReturnType<typeof within>) =>
+  panel.findByRole("searchbox", { name: "Search Ledger’s jobs by name" }) as Promise<HTMLInputElement>;
+const type = (input: HTMLInputElement, value: string) => fireEvent.input(input, { target: { value } });
+const marks = () => [...document.querySelectorAll("strong[data-job-id] mark")].map((element) => element.textContent);
+const stubJobs = (jobs: () => object[]) => vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+  String(input).startsWith("/api/schedules?agent=") ? Response.json(jobs()) : Response.json({ runs: [] })));
+
+it("filters both tabs by job name, counts the matches and marks them in the usual order", async () => {
+  const later = { state: { nextRunAtMs: soon + 3_600_000 } };
+  stubJobs(() => [on("a", "Meeting Notes to issues", later), on("b", "Release note draft"), on("c", "Bank sync"), off("d", "Old notes")]);
+  const panel = mount();
+  const input = await searchBox(panel);
+  expect(input.placeholder).toBe("Search 4 jobs");
+  type(input, "  NOTE ");
+  expect(names()).toEqual(["Release note draft", "Meeting Notes to issues"]);
+  expect(marks()).toEqual(["note", "Note"]);
+  expect(tab(panel, "Active").textContent).toBe("Active2");
+  expect(tab(panel, "Disabled").textContent).toBe("Disabled1");
+  expect(panel.getByText("2 active and 1 disabled jobs match")).toBeTruthy();
+  fireEvent.click(tab(panel, "Disabled"));
+  expect(input.value).toBe("  NOTE ");
+  expect(names()).toEqual(["Old notes"]);
+  type(input, "   ");
+  expect(names()).toEqual(["Old notes"]);
+  expect(tab(panel, "Active").textContent).toBe("Active3");
+  expect(panel.queryByText(/jobs match/)).toBeNull();
+});
+
+it("points to the other tab when only it has matches, and offers Clear search when no job matches", async () => {
+  stubJobs(() => [on("a", "Onboarding check-in"), on("b", "Bank sync"), off("c", "Old notes"), off("d", "Older notes")]);
+  const panel = mount();
+  const input = await searchBox(panel);
+  type(input, "notes");
+  expect(panel.getByRole("heading", { name: "No active job matches “notes”" })).toBeTruthy();
+  expect(panel.getByText("2 jobs match in Disabled.")).toBeTruthy();
+  fireEvent.click(panel.getByRole("button", { name: "Show them in Disabled" }));
+  expect(names().sort()).toEqual(["Old notes", "Older notes"]);
+  expect(document.activeElement).toBe(tab(panel, "Disabled"));
+  type(input, "onboarding ");
+  expect(panel.getByRole("heading", { name: "No disabled job matches “onboarding”" })).toBeTruthy();
+  expect(panel.getByText("1 job matches in Active.")).toBeTruthy();
+  fireEvent.click(panel.getByRole("button", { name: "Show it in Active" }));
+  expect(names()).toEqual(["Onboarding check-in"]);
+  expect(document.activeElement).toBe(tab(panel, "Active"));
+  type(input, "Invoice");
+  expect(panel.getByRole("heading", { name: "No job matches “Invoice”" })).toBeTruthy();
+  expect(panel.getByText("Search looks at job names, in Active and Disabled.")).toBeTruthy();
+  expect(panel.queryByRole("heading", { name: "No active jobs" })).toBeNull();
+  fireEvent.click(panel.getByText("Clear search"));
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+  expect(names()).toEqual(["Bank sync", "Onboarding check-in"]);
+});
+
+it("filters the attention section and says how many jobs it hides", async () => {
+  const failed = (id: string, name: string) => on(id, name, { state: { lastStatus: "error" } });
+  stubJobs(() => [failed("a", "Customer feedback digest"), failed("b", "Calendar sync"), on("c", "Backup check")]);
+  const panel = mount();
+  const input = await searchBox(panel);
+  type(input, "back");
+  const section = panel.getByRole("region", { name: "1 of 2 jobs that need attention" });
+  expect(section.querySelectorAll("strong[data-job-id]")).toHaveLength(1);
+  expect(tab(panel, "Active").textContent).toBe("Active2");
+  expect(names()).toEqual(["Customer feedback digest", "Backup check"]);
+  type(input, "c");
+  expect(panel.getByRole("region", { name: "2 jobs need attention" })).toBeTruthy();
+  type(input, "backup");
+  expect(panel.queryByRole("region", { name: /attention/ })).toBeNull();
+  expect(names()).toEqual(["Backup check"]);
+});
+
+it("clears the search with Escape or the x button, and keeps Escape for the panel on an empty input", async () => {
+  stubJobs(() => [on("a", "Bank sync")]);
+  const panel = mount();
+  const input = await searchBox(panel);
+  expect(input.placeholder).toBe("Search 1 job");
+  expect(panel.queryByRole("button", { name: "Clear search" })).toBeNull();
+  type(input, "x");
+  // `fireEvent` returns false when the event is handled, so the panel does not close.
+  expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+  expect(input.value).toBe("");
+  expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(true);
+  type(input, "bank");
+  fireEvent.click(panel.getByRole("button", { name: "Clear search" }));
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+});
+
+it("clears the search for a new agent and after a new job, and hides the input without a job", async () => {
+  const lists: Record<string, object[]> = { ledger: [off("a", "Bank sync")], clerk: [on("b", "Daily brief")], empty: [] };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === "POST") {
+      const created = on("new", "Sample brief");
+      lists.clerk!.push(created);
+      return Response.json(created, { status: 201 });
+    }
+    return Response.json(lists[url.split("agent=")[1]!] ?? []);
+  }));
+  const [agent, setAgent] = createSignal("ledger");
+  const panel = mount(() => local, agent);
+  type(await searchBox(panel), "bank");
+  setAgent("clerk");
+  await panel.findByText("Daily brief");
+  const input = await searchBox(panel);
+  expect(input.value).toBe("");
+  type(input, "zzz");
+  fireEvent.click(panel.getByRole("button", { name: "New job" }));
+  fireEvent.input(panel.getByLabelText("Name"), { target: { value: "Sample brief" } });
+  fireEvent.input(panel.getByLabelText("Prompt"), { target: { value: "Summarize updates" } });
+  fireEvent.click(panel.getByRole("button", { name: "Create job" }));
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Sample brief"));
+  expect((await searchBox(panel)).value).toBe("");
+  setAgent("empty");
+  await panel.findByRole("heading", { name: "No active jobs" });
+  expect(panel.queryByRole("searchbox")).toBeNull();
+});
+
+it("does not find or count a private job that the viewer cannot see", async () => {
+  stubJobs(() => [on("a", "Payroll notes", { ownerUserId: "bob", credentialMode: "owner" }), on("b", "Team notes")]);
+  const panel = mount(() => ({ ...local, multiUser: true, isStaff: true, isSuperadmin: true, user: { id: "alice", role: "superadmin" } }));
+  const input = await searchBox(panel);
+  expect(input.placeholder).toBe("Search 1 job");
+  type(input, "notes");
+  expect(names()).toEqual(["Team notes"]);
+  expect(tab(panel, "Active").textContent).toBe("Active1");
+});
+
+it("keeps the search on a list refresh, and drops the notice when the search changes", async () => {
+  let label = "Bank sync";
+  stubJobs(() => [on("a", label), on("b", "Daily brief")]);
+  const fetchFixture = vi.mocked(fetch);
+  const read = fetchFixture.getMockImplementation()!;
+  let off = false;
+  fetchFixture.mockImplementation(async (input, init) => {
+    if (init?.method !== "PATCH") return off ? Response.json([on("a", label), { ...on("b", "Daily brief"), enabled: false }]) : read(input, init);
+    off = true;
+    return Response.json({});
+  });
+  const panel = mount();
+  const input = await searchBox(panel);
+  fireEvent.click(await panel.findByRole("switch", { name: "Run Daily brief on schedule" }));
+  await panel.findByText("Daily brief moved to Disabled.");
+  type(input, "bank");
+  expect(panel.queryByText("Daily brief moved to Disabled.")).toBeNull();
+  label = "Bank export";
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(names()).toEqual(["Bank export"]));
+  expect((await searchBox(panel)).value).toBe("bank");
+});

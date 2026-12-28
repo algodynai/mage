@@ -3705,6 +3705,44 @@ describe("ChatView abort handling", () => {
     }
   });
 
+  it("keeps the Jobs dot during a search, and closes the panel only on an Escape in an empty input", async () => {
+    const caps = { version: 2, agents: ["agent-1"], multiUser: false, extensions: { scheduler: true } };
+    setCapabilitiesForTests(caps);
+    fetchCapabilitiesMock.mockResolvedValue(caps);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).startsWith("/api/schedules?agent=")
+      ? Response.json([
+        { id: "bank", name: "Bank sync", schedule: { cron: "0 7 * * *" }, payload: {}, state: { lastStatus: "error" } },
+        { id: "lane", name: "Lane gate", schedule: { cron: "0 8 * * *" }, payload: {} },
+      ])
+      : Response.json({})));
+    const { container, dispose } = renderView();
+    try {
+      const jobs = await within(container).findByRole("button", { name: /^Jobs/ });
+      jobs.click();
+      const panel = getByRole(container, "region", { name: "Jobs" });
+      const input = await within(panel).findByRole("searchbox");
+      fireEvent.input(input, { target: { value: "lane" } });
+      expect(queryByRole(panel, "region", { name: /attention/ })).toBeNull();
+      expect(getByRole(container, "button", { name: "Jobs, needs attention" })).toBeTruthy();
+      fireEvent.pointerOver(jobs);
+      expect(getByText(getByRole(document.body, "tooltip"), "Bank sync failed")).toBeTruthy();
+      fireEvent.pointerOut(jobs);
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect((input as HTMLInputElement).value).toBe("");
+      expect(getByRole(container, "region", { name: "Jobs" })).toBeTruthy();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(queryByRole(container, "region", { name: "Jobs" })).toBeNull();
+      jobs.click();
+      const reopened = await within(getByRole(container, "region", { name: "Jobs" })).findByRole<HTMLInputElement>("searchbox");
+      fireEvent.input(reopened, { target: { value: "lane" } });
+      jobs.click();
+      jobs.click();
+      expect((await within(getByRole(container, "region", { name: "Jobs" })).findByRole<HTMLInputElement>("searchbox")).value).toBe("");
+    } finally {
+      dispose();
+    }
+  });
+
   it("creates and runs a job through the linked gateway from agent chat", async () => {
     const agentId = "ledger@desk";
     const prefix = "/api/relay/gateways/desk/api";

@@ -90,7 +90,11 @@ export function createDurableTools(
   askedBy?: (id: ConversationId) => Promise<string | undefined>,
   /** Set in an agent run: `send_file` attaches to the reply of that run. */
   replyTarget?: (id: ConversationId) => Promise<ReplyTarget | undefined>,
+  closeThread?: (id: ConversationId, args: unknown) => Promise<unknown>,
 ) {
+  /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
+  const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
+
   async function authority(id: ConversationId) {
     const owner = ownerOf(id);
     const agent = getAgent(agentId);
@@ -154,7 +158,7 @@ export function createDurableTools(
           if (legacyHistoryEnabled) descriptor.description += " Older chats from before Durable are in legacy_history.";
           return descriptor;
         }),
-      ...durableCoreTools(config, legacyHistoryEnabled)
+      ...durableCoreTools(config, legacyHistoryEnabled, mayCloseThreads(id))
         .map((tool) => ({ ...tool, kind: "core" as const, extensionId: "core", core: true })),
     ];
     return all.map(({ name, description, parameters, outputSchema, extensionId, kind, core, namespace, extensionDescription, mcp }) => claimToolDescriptor(
@@ -200,6 +204,11 @@ export function createDurableTools(
     if (kind === "core") {
       if (canonicalName === "legacy_history" && !legacyHistoryEnabled) {
         return { isError: true, error: "Tool is no longer available." };
+      }
+      if (canonicalName === "thread_close") {
+        if (!closeThread || !mayCloseThreads(id)) return { isError: true, error: "Tool is no longer available." };
+        signal?.throwIfAborted();
+        return closeThread(id, args);
       }
       const instructionEdit = canonicalName === "agent_update_instructions" || canonicalName === "shared_update_system_file";
       if (instructionEdit && shared && config.extensions?.multiUser?.enabled !== true) {

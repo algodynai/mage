@@ -13,8 +13,11 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
 - A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
+- In a direct chat, you can ask your agent to close threads, also the one you are in. The agent has a `thread_close` tool in Main and in private threads. The current thread closes after the reply, and a new message from you keeps it open.
+- The Jobs panel has a search by job name. It filters the Active and Disabled tabs together, and each tab shows its number of matches.
 
 ### Changed
+- **⚠ BREAKING** The data folder of a sandboxed agent is now `<workspace>/data`, and the agent can read and write it also when the workspace is read-only. Uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. At the start, Mage moves the old folders from `$MAGE_HOME/agents/<id>`. If both data folders have files, the sandbox of that agent does not start until you keep one. A backup of `$MAGE_HOME` alone does not include the data of an external agent.
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 
 - The Jobs panel opens on an **Active** tab, and switched-off jobs are under **Disabled**. Jobs that need attention are on top, with the reason and the fix. Runs are hidden until you select **Show runs**, and rows keep their place while the panel is open. A switch off or on has an **Undo**.
@@ -26,6 +29,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
 - In a room, a file that an agent sends with `send_file` now goes to the room files and shows a card under the reply. A file type or size that the room refuses is now an error.
+- Sandboxed agents with an external workspace see their `data` folder and dashboards again, and the legacy sandbox starts on a read-only workspace without `data` or `uploads` folders.
 - Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
 - A compaction in the middle of a task no longer silently cuts the running request to 500 characters. The request stays up to 3,000 characters when the summary has the space, and a cut request says how much is missing and how to read it.
 - Agent runs and private job and webhook runs can now list, search and read their own current conversation with `session_history`.

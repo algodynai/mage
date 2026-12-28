@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { JSDOM } from "jsdom";
 import type { AgentConfig, GatewayConfig } from "@mage/shared";
-import { parseThemeCookie, resolveHomeDir } from "@mage/shared";
-import { getAgentDataDir } from "../agents/container.js";
+import { parseThemeCookie } from "@mage/shared";
 import { createInternalTools } from "../server/internal-tools.js";
 import { canvasExtension } from "./index.js";
 import {
@@ -428,10 +427,10 @@ describe("dashboard registry and tool", () => {
     expect(getDashboardRegistry(file)).toBe(getDashboardRegistry(file));
   });
 
-  it("uses the mounted data directory for sandboxed agents", () => {
+  it("uses the workspace data directory with or without a sandbox", () => {
     const sandboxed = { ...agent(), sandbox: { enabled: true } } as AgentConfig;
     expect(dashboardDirectory(sandboxed)).toBe(
-      path.join(getAgentDataDir(resolveHomeDir(), sandboxed.id), "dashboards")
+      path.join(workspace, "data", "dashboards")
     );
   });
 
@@ -452,7 +451,7 @@ describe("dashboard registry and tool", () => {
   it("links sandboxed dashboards and queries data/ from the data directory", async () => {
     vi.stubEnv("MAGE_HOME", path.join(root, "home"));
     const sandboxed = { ...agent(), sandbox: { enabled: true } } as AgentConfig;
-    const dataDir = getAgentDataDir(resolveHomeDir(), sandboxed.id);
+    const dataDir = path.join(workspace, "data");
     await fs.mkdir(path.join(dataDir, "dashboards"), { recursive: true });
     const db = new Database(path.join(dataDir, "x.db"));
     db.exec("create table items(id integer); insert into items values (7)");
@@ -474,7 +473,7 @@ describe("dashboard registry and tool", () => {
     );
     expect(queried).toEqual({ data: { items: [{ id: 7 }] }, errors: [] });
 
-    new Database(path.join(root, "home", "agents", "x.db")).close();
+    new Database(path.join(workspace, "x.db")).close();
     for (const database of ["x.db", "../x.db", "data/../../x.db", "data/"]) {
       await expect(
         resolveDashboardDatabase(sandboxed, database)

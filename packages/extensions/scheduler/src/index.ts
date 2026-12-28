@@ -118,7 +118,7 @@ async function scriptValidationError(
 ): Promise<string | undefined> {
   try {
     const ctx = getSchedulerContext();
-    await resolveScriptLaunch(ctx.resolveWorkspaceDir(agent), script, getScriptMounts(agent, ctx.getDataDir()));
+    await resolveScriptLaunch(ctx.resolveWorkspaceDir(agent), script, getScriptMounts(agent));
     return undefined;
   } catch (error) {
     return `${error instanceof Error ? error.message : String(error)}. ${SCRIPT_PATH_HINT}`;

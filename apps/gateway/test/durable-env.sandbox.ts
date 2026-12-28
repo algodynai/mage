@@ -60,8 +60,8 @@ describe("production workspace", () => {
       [join(workspace, "cron", "jobs.json"), "bob-owner-job-prompt-fixture"],
       [join(home, "agents", "pilot", "uploads", "bob-session", "secret.txt"), "legacy-private-fixture"],
       [join(workspace, "dreams", "sessions", "bob.md"), "dream-private-fixture"],
-      // The data and uploads folders of a sandboxed agent stay in the gateway home.
-      [join(home, "agents", "pilot", "data", "shared-agent.txt"), "agent-data"],
+      [join(home, "uploads", "pilot", "bob-session", "secret.txt"), "external-private-fixture"],
+      [join(workspace, "data", "shared-agent.txt"), "agent-data"],
       [join(workspace, "data", "human-chat", "long-mode.jsonl"), "bob-private-review-fixture"],
       [join(workspace, ".env"), "masked-fixture"],
       [join(home, "sessions", "users", "alice", "personal.txt"), "alice-private"],
@@ -119,6 +119,7 @@ describe("production workspace", () => {
             "test ! -e /workspace/durable/agent.sqlite",
             "test ! -e /workspace/cron/jobs.json",
             "test ! -e /workspace/uploads/bob-session/secret.txt",
+            "! rg -a --hidden --no-ignore -ql external-private-fixture /workspace || exit 1",
             "test ! -e /workspace/dreams/sessions/bob.md",
             "test ! -e /workspace/data/human-chat/long-mode.jsonl",
             "test ! -e /run/mage/gateway.sock",

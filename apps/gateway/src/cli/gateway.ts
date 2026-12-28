@@ -27,6 +27,7 @@ import {
 import { startGatewayHotReload } from "../config/hot-reload.js";
 import { acquireHomeLock, type HomeLock } from "../durable-mode/home-lock.js";
 import { assertRestoreComplete } from "../durable-mode/restore.js";
+import { moveAgentFolders } from "../agents/agent-folders.js";
 import { prepareDurableStores } from "../durable/store-path.js";
 
 export type GatewayCommandOptions = {
@@ -98,6 +99,8 @@ async function startLockedGateway(opts: GatewayCommandOptions, homeLock: HomeLoc
     gateway: { ...config.gateway, port: actualPort },
     ui: { ...config.ui, port: uiPort },
   };
+  // The dashboard registry reads the dashboard folders one time on an old home, so move them first.
+  await moveAgentFolders(CONFIG_DIR, config.agents);
   await initializeDashboardRegistry(runtimeConfig, CONFIG_DIR);
   // Move each store into its workspace before an extension can open one.
   await prepareDurableStores(CONFIG_DIR, config.agents);

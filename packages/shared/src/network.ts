@@ -1,5 +1,9 @@
 import os from "node:os";
 import { execSync } from "node:child_process";
+import { isLoopbackName } from "./browser.js";
+
+// The web app needs this one too, and it cannot load the rest of this module.
+export { isLoopbackName };
 
 export type BindHostMode = "loopback" | "lan" | "tailnet";
 
@@ -38,12 +42,6 @@ export function resolveBindHost(bind?: BindHostMode): string {
   if (!bind || bind === "loopback") return "127.0.0.1";
   if (bind === "lan") return "0.0.0.0";
   return pickTailnetIPv4() ?? getTailscaleIP() ?? "127.0.0.1";
-}
-
-/** True for a host name that only this computer resolves to itself. The name has no port. */
-export function isLoopbackName(name: string): boolean {
-  const value = name.toLowerCase().replace(/^\[|\]$/g, "");
-  return value === "localhost" || value.endsWith(".localhost") || value === "::1" || /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(value);
 }
 
 /** True for a `Host` header value, with any port, that names this computer. */

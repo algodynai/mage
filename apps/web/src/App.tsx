@@ -1,8 +1,10 @@
 import { Navigate, Router, Route, useIsRouting, useLocation, usePreloadRoute, type RouteSectionProps } from "@solidjs/router";
 import {
   ErrorBoundary,
+  Match,
   Show,
   Suspense,
+  Switch,
   createComputed,
   createEffect,
   createRenderEffect,
@@ -35,6 +37,7 @@ import {
   capabilitiesReady,
   capabilities,
   capabilitiesFailed,
+  configuredPlatformName,
   isExtensionEnabled,
   loadCapabilities,
   reloadCapabilities,
@@ -63,6 +66,10 @@ import { isDesktopWindow } from "./lib/desktop-window";
 import { SetupGate } from "./desktop-setup/SetupGate";
 import { reportPageError } from "./lib/renderer-errors";
 import { useScheduleAlerts } from "./lib/schedule-alerts";
+import { DeviceNotSignedIn } from "./components/DeviceNotSignedIn";
+import { SignIn } from "./pages/SignIn";
+import { clearCached } from "./api/cache";
+import { deviceSignedOut } from "./lib/device-sign-in";
 
 type PageComponent = Component & { preload?: () => unknown };
 
@@ -108,6 +115,7 @@ const LazyAccountSettings = lazyPage(() => import("./pages/AccountSettings"), (m
 const LazyAccountTeams = lazyPage(() => import("./pages/AccountTeams"), (m) => m.AccountTeams);
 const LazyAccountConnections = lazyPage(() => import("./pages/AccountConnections"), (m) => m.AccountConnections);
 const LazyRemoteGateways = lazyPage(() => import("./pages/RemoteGateways"), (m) => m.RemoteGateways);
+const LazyRemoteAccess = lazyPage(() => import("./pages/RemoteAccess"), (m) => m.RemoteAccess);
 const LazyGatewayLinks = lazyPage(() => import("./pages/GatewayLinks"), (m) => m.GatewayLinks);
 const LazyGatewayLink = lazyPage(() => import("./pages/GatewayLink"), (m) => m.GatewayLink);
 const LazyLocalClis = lazyPage(() => import("./pages/LocalClis"), (m) => m.LocalClis);
@@ -132,6 +140,11 @@ function Layout(props: { children?: JSX.Element }) {
   const isLoginPage = createMemo(() =>
     stripBase(location.pathname).startsWith("/login")
   );
+  // The sign-in page draws its own frames, so it comes before the signed-out page.
+  const isSignInPage = createMemo(() => stripBase(location.pathname) === "/sign-in");
+  const signedOut = () => !isSignInPage() && deviceSignedOut();
+  // The pages without the app. None of the background reads of the app runs on them.
+  const outsideApp = () => isSignInPage() || deviceSignedOut();
   const chatAgentId = createMemo(() => {
     const match = stripBase(location.pathname).match(/^\/chat\/([^/]+)/);
     return match ? decodeURIComponent(match[1]) : null;
@@ -139,6 +152,7 @@ function Layout(props: { children?: JSX.Element }) {
   const [chatAgents] = createResource(
     () =>
       chatAgentId() &&
+      !outsideApp() &&
       capabilitiesReady() &&
       (!capabilities.multiUser || Boolean(capabilities.user))
         ? chatAgentId()
@@ -151,12 +165,12 @@ function Layout(props: { children?: JSX.Element }) {
   );
   // The gateway of the chat agent comes from the resolved agent list, never from its ID suffix.
   const chatGateway = createMemo(() => chatAgents()?.find((agent) => agent.id === chatAgentId())?.gateway);
-  useScheduleAlerts(() => !isLoginPage(), chatAgentId, chatGateway);
+  useScheduleAlerts(() => !isLoginPage() && !outsideApp(), chatAgentId, chatGateway);
 
   // The first page can be a chat. Read what it needs while the page is still on its way.
   let opened = false;
   createEffect(() => {
-    if (opened || !capabilitiesReady() || (capabilities.multiUser && !capabilities.user)) return;
+    if (opened || outsideApp() || !capabilitiesReady() || (capabilities.multiUser && !capabilities.user)) return;
     opened = true;
     const agentId = untrack(chatAgentId);
     const query = new URLSearchParams(untrack(() => location.search));
@@ -167,7 +181,8 @@ function Layout(props: { children?: JSX.Element }) {
 
   onMount(() => {
     if (chatAgentId()) void LazyChatView.preload?.();
-    void loadCapabilities().catch(() => undefined);
+    // The sign-in page reads them itself. A second read would blur the answer that decides what it sends.
+    if (!isSignInPage()) void loadCapabilities().catch(() => undefined);
     // A local write carries no gateway name, which a CustomEvent holds as null. It changes the extensions
     // the gateway loaded, so the app reads the capabilities again.
     const refreshCapabilities = (event: Event) => {
@@ -193,7 +208,16 @@ function Layout(props: { children?: JSX.Element }) {
     });
   });
 
+  // Nothing of the session stays on a device that is no longer signed in.
   createEffect(() => {
+    if (signedOut()) clearCached();
+  });
+
+  createEffect(() => {
+    if (signedOut()) {
+      document.title = configuredPlatformName();
+      return;
+    }
     document.title = documentTitle({
       pathname: location.pathname,
       brandingName: capabilities.branding?.name,
@@ -202,7 +226,7 @@ function Layout(props: { children?: JSX.Element }) {
   });
 
   createEffect(() => {
-    if (isLoginPage()) return;
+    if (isLoginPage() || outsideApp()) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
@@ -222,6 +246,14 @@ function Layout(props: { children?: JSX.Element }) {
 
   return (
     <>
+      <Switch>
+      <Match when={isSignInPage()}>
+        <div class="app">{props.children}</div>
+      </Match>
+      <Match when={signedOut()}>
+        <div class="app"><DeviceNotSignedIn /></div>
+      </Match>
+      <Match when={!outsideApp()}>
       <Show when={capabilitiesReady()} fallback={<AppBootSplash />}>
         <div class="app" classList={{ "zen-mode": zenMode(), "desktop-window": desktopWindow,
           "desktop-wizard": desktopWindow && stripBase(location.pathname) === "/setup" }}>
@@ -245,6 +277,8 @@ function Layout(props: { children?: JSX.Element }) {
           <LazyUpdateCard />
         </Suspense>
       </Show>
+      </Match>
+      </Switch>
       <style>{`
         .app {
           height: 100%;
@@ -441,6 +475,7 @@ export default function App() {
     <Router root={Layout} base={import.meta.env.BASE_URL}>
       <Route path="/setup" component={SetupRoute} />
       <Route path="/login" component={LoginRoute} />
+      <Route path="/sign-in" component={SignIn} />
       <Route path="/gateway-link" component={GatewayLinkRoute} />
       <Route path="/" component={AppFrame}>
         <Route path="/" component={HomeRoute} />
@@ -471,6 +506,7 @@ export default function App() {
           <Route path="/teams" component={LazyAccountTeams} />
           <Route path="/pairings" component={LazyAccountConnections} />
           <Route path="/linked-gateways" component={LazyRemoteGateways} preload={preloadSettings("linked-gateways")} />
+          <Route path="/remote-access" component={LazyRemoteAccess} />
           <Route path="/linked-devices" component={LazyGatewayLinks} preload={preloadSettings("linked-devices")} />
           <Route path="/features" component={settingsPage(LazyConfigurationRoute, "features", LazyFeaturesPage)} preload={preloadSettings("features")} />
           <Route path="/local-clis" component={settingsPage(LazyConfigurationRoute, "local-clis", LazyLocalClis)} preload={preloadSettings("local-clis")} />

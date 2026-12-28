@@ -2,6 +2,12 @@ export const THIS_COMPUTER_GATEWAY = "_local";
 export const DEFAULT_MAIN_KEY = "main";
 export const DURABLE_MAIN_SESSION_ID = "durable-main";
 
+/** True for a host name that only this computer resolves to itself. The name has no port. */
+export function isLoopbackName(name: string): boolean {
+  const value = name.toLowerCase().replace(/^\[|\]$/g, "");
+  return value === "localhost" || value.endsWith(".localhost") || value === "::1" || /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(value);
+}
+
 export function targetsDurableMain(enabled: boolean, sessionId: unknown): boolean {
   return enabled && (sessionId === undefined || sessionId === DURABLE_MAIN_SESSION_ID);
 }

@@ -144,7 +144,9 @@ it.each(["omission", "401"])("stops setup after a capability %s", async (change)
 it("sends no setup request on the multi-user login", async () => {
   auth = true;
   boot("/login");
-  await waitFor(() => expect(location.pathname).toBe("/login"));
+  // The address is right from the start. Wait for the page, or the capability read ends inside the next test.
+  await heading("Sign in");
+  expect(location.pathname).toBe("/login");
   expect(setupReads).toBe(0);
 });
 

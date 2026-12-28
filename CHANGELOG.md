@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Remote access, the screens on the device: a one-time link signs a phone or another computer in with no button, and the web app works there, with local dashboards and their edits. A device that is not signed in says how to get a new link, and **Settings › Remote access** signs it out. A `localhost` dashboard link in a chat opens on the device.
 - Remote access, gateway part: a single-user gateway on loopback accepts one host name (`remoteAccess.hostName`). Another device signs in with a one-time link and then uses the full API and WebSocket. The device screens and the Settings page come later.
 - **⚠ BREAKING** A single-user gateway on loopback now refuses a request that does not come from the computer itself: another host name, a remote forwarded address, or a foreign `Origin`. A gateway behind your own proxy keeps working at `server.baseUrl` or `web.baseUrl` until you set the first host name. LAN, tailnet, Tailscale serve and multi-user gateways do not change.
 - An agent can add to a request while the other agent still works on it (`ask_agent` with the action `steer`). The other agent continues the same run and gives one report. The run detail shows each addition where the agent got it.

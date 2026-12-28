@@ -1,4 +1,5 @@
 import type { WebCompletion, WsAgentRunChangedEvent, WsFeedMessage, WsRoomFeedMessage, WsSubagentChangedEvent } from "@mage/shared/types";
+import { API_BASE, apiFetch } from "./core";
 import { getWsUrl, type WsStreamEvent } from "./ws";
 
 export type RealtimeInterest =
@@ -94,6 +95,15 @@ async function readSignInState(): Promise<void> {
   if (!capabilities.multiUser) await reloadCapabilities();
 }
 
+/**
+ * A browser hides why it refused an upgrade. A device whose session ended learns it from this request: the fetch
+ * helper records the refusal. A failure of the network changes nothing.
+ */
+async function askWhetherSignedIn(): Promise<void> {
+  const { capabilities } = await import("../lib/capabilities");
+  if (capabilities.remoteAccess === "device") await apiFetch(`${API_BASE}/capabilities`);
+}
+
 /** The stop function of a subscription. `send` writes one message on its socket. */
 export type RealtimeSubscription = (() => void) & { send: (message: unknown) => boolean };
 
@@ -153,8 +163,10 @@ export function subscribeToRealtime({
     if (closed) return;
     const socket = socketFactory(getWsUrl());
     ws = socket;
+    let opened = false;
 
     socket.onopen = () => {
+      opened = true;
       sendSubscriptions(socket);
       onOpen?.();
       if (connectedOnce) onReconnect?.();
@@ -174,6 +186,7 @@ export function subscribeToRealtime({
       if (ws === socket) ws = null;
       // 1008 is a refused socket. In a single-user app it means that multi-user is now on, so sign-in is necessary.
       if (event?.code === 1008) void readSignInState().catch(() => undefined);
+      else if (!opened && !closed) void askWhetherSignedIn().catch(() => undefined);
       if (!closed) onClose?.();
       scheduleReconnect();
     };

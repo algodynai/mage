@@ -528,6 +528,16 @@ sends `tool-input` once; see [ext-apps #430](https://github.com/modelcontextprot
 Payload shapes follow SDK 1.7.5. Apps must handle repeated input and result events
 to support reuse; the host currently has no per-server opt-out.
 
+## Remote access on a device
+
+A device is a browser on the configured host name of [Remote access](self-hosting.md#remote-access-single-user). `GET /api/capabilities` answers `remoteAccess: "device"` to it once it is signed in.
+
+- `/sign-in#<secret>` — signs the device in with no button, removes the secret from the address bar and opens the app. A used link and an expired or replaced link each say so, and a new link opened in the same tab signs in. On the computer and on a multi-user gateway the page goes home and leaves the link unused.
+- **This device isn’t signed in** — replaces the whole app after `401 device_sign_in_required` or `403 forbidden_host`, also while the app is open. `/login` does not show on a device.
+- `/settings/remote-access` — on a device only, **Sign out this device** ends this session and leaves the other devices signed in.
+- Local dashboards use `https://<host name>` for their content policy, edit address and list links. A `http://localhost:<port>/d/<id>` link in a chat or a room opens on the present address.
+- Linked-gateway agents and interactive MCP Apps are not available on a device. Connecting an account with OAuth usually needs the computer.
+
 ## Old bookmarks
 
 Old Board, Projects, and Slice bookmarks show a removal notice with a link home. Chat Projects open at `/p/:id`.

@@ -1,5 +1,7 @@
 import { marked, type MarkedOptions, type Tokens } from "marked";
 import DOMPurify from "dompurify";
+import { isLoopbackName } from "@mage/shared/browser";
+import { capabilities } from "./capabilities";
 
 type RenderMarkdownOptions = {
   copyCode?: boolean;
@@ -39,6 +41,17 @@ function titleAttribute(title: string | null | undefined): string {
 
 function linkHtml(escapedHref: string, title: string | null | undefined, escapedLabel: string): string {
   return `<a href="${escapedHref}"${titleAttribute(title)} target="_blank" rel="noopener noreferrer">${escapedLabel}</a>`;
+}
+
+/**
+ * An agent writes a dashboard link with the address of the computer, which a signed-in device cannot open.
+ * There the same page is on the present address.
+ */
+function onThisDevice(href: string): string | null {
+  if (capabilities.remoteAccess !== "device" || !URL.canParse(href)) return null;
+  const url = new URL(href);
+  if (!/^https?:$/.test(url.protocol) || !isLoopbackName(url.hostname) || !/^\/d\/[A-Za-z0-9_-]{32}$/.test(url.pathname)) return null;
+  return url.pathname + url.search + url.hash;
 }
 
 function getFilenameFromHref(raw: string): string {
@@ -115,7 +128,8 @@ function markedOptions(options?: RenderMarkdownOptions): MarkedOptions & { async
     const rawHref = normalizeHref(href) ?? "";
     const destination = markdownHref(rawHref);
     if (options?.filesAsText && isMediaDownload(destination)) return escapeHtml(text || getFilenameFromHref(destination));
-    const rewrittenHref = options?.rewriteHref?.(rawHref) ?? rawHref;
+    const local = onThisDevice(destination);
+    const rewrittenHref = local ?? options?.rewriteHref?.(rawHref) ?? rawHref;
     const escapedLabel = text.trim()
       ? escapeHtml(text, true)
       : escapeHtml(getFilenameFromHref(destination || rewrittenHref || ""));
@@ -175,7 +189,7 @@ let renderedSize = 0;
 
 /** Keeps the result, so that a message seen before costs nothing when its chat opens again. */
 export function renderMarkdownCached(content: string, options?: Omit<RenderMarkdownOptions, "rewriteHref">): string {
-  const key = JSON.stringify(options ?? {}) + content;
+  const key = JSON.stringify({ ...options, remoteAccess: capabilities.remoteAccess }) + content;
   const known = rendered.get(key);
   const html = known ?? renderMarkdown(content, options);
   rendered.delete(key);

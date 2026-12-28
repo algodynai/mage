@@ -686,3 +686,34 @@ it("gives a signed-in device no run that crossed to a linked gateway, and keeps 
     await hub.close();
   }
 }, 90_000);
+
+describe("local dashboards on a signed-in device", () => {
+  beforeEach(() => start());
+
+  it("use the host name in the page policy, the edit address and the list links", async () => {
+    const dashboards = path.join(gateway.home, "agents", "pilot", "data", "dashboards");
+    const page = "<!doctype html><html><head><title>Report</title></head><body>PAGE</body></html>";
+    await fs.mkdir(dashboards, { recursive: true });
+    await fs.writeFile(path.join(dashboards, "report.html"), page);
+    const { getDashboardRegistry } = await import("../canvas/store.js");
+    const { CONFIG_DIR } = await import("../config/index.js");
+    const { id } = await getDashboardRegistry(path.join(CONFIG_DIR, "canvas", "registry.json"))
+      .createOwned("pilot", "report.html", "local", page);
+    await setHost();
+    const phone = await signedIn();
+    const local = "http://localhost:3000";
+
+    for (const [headers, origin] of [[proxied(phone), `https://${HOST}`], [{}, local]] as const) {
+      const view = await call("GET", `/d/${id}`, headers);
+      expect(view.status).toBe(200);
+      const policy = String(view.headers["content-security-policy"]);
+      expect(policy).toContain(`script-src 'unsafe-inline' ${origin}/d-assets/;`);
+      expect(policy).toContain(`connect-src ${origin}/d/;`);
+      expect(view.body).toContain(`"editBase":"${origin}/d/${id}"`);
+      const all = await call("GET", "/api/dashboards", headers);
+      expect(all.body.owned.map((row: { link: string }) => row.link)).toEqual([`${origin}/d/${id}`]);
+      const ofAgent = await call("GET", "/api/agents/pilot/dashboards", headers);
+      expect(ofAgent.body.map((row: { link: string }) => row.link)).toEqual([`${origin}/d/${id}`]);
+    }
+  });
+});

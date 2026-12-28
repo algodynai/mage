@@ -199,6 +199,15 @@ describe("UI listener", () => {
     expect(seen).toBeUndefined();
   });
 
+  it("names the refusal of a foreign host on a service path, so an open app can read it", async () => {
+    for (const target of ["/api/capabilities", "/d/abc"]) {
+      const response = await rawGet(uiPort, target, "removed.example");
+      expect(response.status).toBe(403);
+      expect(JSON.parse(response.body)).toEqual({ error: "forbidden_host" });
+    }
+    expect(await rawGet(uiPort, "/chat/pilot", "removed.example")).toEqual({ status: 403, body: "Forbidden host" });
+  });
+
   it("refuses a WebSocket upgrade with a foreign Host", async () => {
     const ws = new WebSocket(`ws://127.0.0.1:${uiPort}/ws`, { headers: { Host: `evil.example:${uiPort}` } });
     const status = await new Promise<number | undefined>((resolve) => {

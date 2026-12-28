@@ -25,6 +25,8 @@ import {
   encodeDashboardEmbedMeta,
 } from "./embed-contract.js";
 import { dashboardAccessPolicy, type DashboardActor } from "./policy.js";
+import { isDeviceRequest } from "../remote-access/gate.js";
+import { configuredHostName } from "../remote-access/host-name.js";
 import { DashboardRegistry, type DashboardRegistration } from "./store.js";
 import { dashboardTitle } from "./title.js";
 import { DashboardPinStore } from "./pins.js";
@@ -118,6 +120,15 @@ export function dashboardCsp(
 }
 
 /**
+ * The address at which the sender of this request reaches the dashboards. A signed-in device uses the host name
+ * of Remote access, from the config and never from a header.
+ */
+export function dashboardOrigin(c: Context, config: GatewayConfig): string {
+  const hostName = isDeviceRequest(c) ? configuredHostName(config.remoteAccess?.hostName) : null;
+  return hostName ? `https://${hostName}` : dashboardBaseUrl(config);
+}
+
+/**
  * An embedded page runs in an opaque origin, so its module scripts and fonts
  * load in CORS mode with `Origin: null`. Only the finite public assets answer
  * that origin, and they answer without credentials. The global CORS middleware
@@ -189,6 +200,7 @@ export function createDashboardRoutes(deps: DashboardRouteDependencies): Hono {
       if (reason) c.header(DASHBOARD_EMBED_HEADERS.reason, reason);
       return c.json({ error, ...extra }, status);
     };
+    const origin = embed ? undefined : dashboardOrigin(c, config);
     const missing = (reason?: string) => (embed ? embedFailure(404, "not_found", {}, reason) : c.notFound());
     if (config.canvas?.enabled === false) return missing("canvas_disabled");
     const id = c.req.param("id");
@@ -215,7 +227,7 @@ export function createDashboardRoutes(deps: DashboardRouteDependencies): Hono {
         const owner = await deps.getOwnerName?.(entry.ownerUserId).catch(() => undefined);
         return embedFailure(403, "forbidden", owner ? { ownerName: owner.slice(0, 200) } : {});
       }
-      c.header("Content-Security-Policy", dashboardCsp(config));
+      c.header("Content-Security-Policy", dashboardCsp(config, origin));
       c.header("Cache-Control", "no-store");
       return c.html(await noAccessPage(deps, entry, theme), 403);
     }
@@ -267,13 +279,13 @@ export function createDashboardRoutes(deps: DashboardRouteDependencies): Hono {
         {
           canWrite,
           editToken,
-          editBase: embed ? "." : `${dashboardBaseUrl(config)}/d/${encodeURIComponent(entry.id)}`,
+          editBase: embed ? "." : `${origin}/d/${encodeURIComponent(entry.id)}`,
         },
         canAnnotate ? { id: entry.id, slug, agentId: entry.agentId } : null,
         noAccess,
         embed
       );
-      c.header("Content-Security-Policy", dashboardCsp(config));
+      c.header("Content-Security-Policy", dashboardCsp(config, origin));
       c.header("Cache-Control", "no-store");
       if (embed) {
         setEmbedHeaders(c);
@@ -392,7 +404,7 @@ export function createDashboardResourceRoutes(deps: DashboardRouteDependencies &
       const agent = deps.getAgent(agentId);
       if (!agent) continue;
       const agentActor = await routeActor(deps, auth, agentId);
-      const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { actor: agentActor, ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
+      const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { origin: dashboardOrigin(c, deps.getConfig()), actor: agentActor, ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
       for (const row of rows) {
         if (row.legacy) {
           const entry = entriesById.get(row.id);
@@ -451,7 +463,7 @@ export function createDashboardResourceRoutes(deps: DashboardRouteDependencies &
         await deps.registry.replaceShares(current.id, parsed.data.shares);
         const agent = deps.getAgent(current.agentId);
         if (!agent) return c.notFound();
-        const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { actor: await routeActor(deps, auth, current.agentId), ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
+        const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { origin: dashboardOrigin(c, deps.getConfig()), actor: await routeActor(deps, auth, current.agentId), ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
         return c.json({ dashboard: rows.find((row) => row.id === current.id) });
       });
     } catch (error) {
@@ -475,7 +487,7 @@ export function createDashboardResourceRoutes(deps: DashboardRouteDependencies &
         let html: string;
         try { html = await file.readFile("utf8"); } finally { await file.close(); }
         await deps.registry.claim(current.id, actor.userId, html);
-        const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { actor, ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
+        const rows = await listAgentDashboards(agent, deps.registry, deps.getConfig(), { origin: dashboardOrigin(c, deps.getConfig()), actor, ownerName: deps.getOwnerName, sessionExists: deps.sessionExists });
         return c.json({ dashboard: rows.find((row) => row.id === current.id) });
       });
     } catch (error) {

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { readFixedGatewayPort } from "./fixed-port.js";
+import { readFixedGatewayPort, readFixedUiPort } from "./fixed-port.js";
 
 // ALG-1167: files in a temporary home, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
 let home: string;
@@ -47,4 +47,25 @@ it.each<[string, unknown]>([
 
 it("leaves the port free to move without a config", () => {
   expect(readFixedGatewayPort(home)).toBeUndefined();
+});
+
+// ALG-1203: files in a temporary home, from the Testing Decisions of the issue.
+const hostName = "desk.example.ts.net";
+
+it.each<[string, unknown, number]>([
+  ["the saved UI port", { remoteAccess: { hostName, uiPort: 3007 } }, 3007],
+  ["3000 without a saved UI port", { remoteAccess: { hostName } }, 3000],
+])("fixes the UI on %s with a host name", (_name, config, port) => {
+  write(config);
+  expect(readFixedUiPort(home)).toBe(port);
+});
+
+it.each<[string, unknown]>([
+  ["no host name", { ui: { port: 3007 } }],
+  ["a removed host name", { remoteAccess: { uiPort: 3007 } }],
+  ["multi-user", { ...on, remoteAccess: { hostName, uiPort: 3007 } }],
+  ["invalid JSON", "{"],
+])("leaves the UI port free to move with %s", (_name, config) => {
+  write(config);
+  expect(readFixedUiPort(home)).toBeUndefined();
 });

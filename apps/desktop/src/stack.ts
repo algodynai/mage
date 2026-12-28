@@ -16,6 +16,8 @@ export interface StackHooks {
   log: LogBuffer;
   /** The port that the gateway cannot leave. Read on each start. */
   fixedGatewayPort?: () => number | undefined;
+  /** The port that the UI cannot leave. Read on each start. */
+  fixedUiPort?: () => number | undefined;
   /** Build the launch plan from the chosen free ports. */
   createPlan: (ports: LaunchPorts) => LaunchPlan;
   /** Called when a child exits after the stack is ready. */
@@ -44,7 +46,7 @@ export function startStack(hooks: StackHooks): StackStart {
   };
 
   const run = async (): Promise<Stack> => {
-    const plan = hooks.createPlan(await pickPorts(undefined, hooks.fixedGatewayPort?.()));
+    const plan = hooks.createPlan(await pickPorts(undefined, hooks.fixedGatewayPort?.(), hooks.fixedUiPort?.()));
     if (cancelled) throw new Error("Start cancelled");
     for (const launch of plan.children) {
       children.push(

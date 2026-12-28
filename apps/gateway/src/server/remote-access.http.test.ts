@@ -102,7 +102,7 @@ describe("a device signs in with a one-time link", () => {
 
   it("uses the API of this computer", async () => {
     const before = await call("GET", "/api/remote-access");
-    expect(before.body).toEqual({ hostName: null, uiPort: 3000, devices: 0, link: null });
+    expect(before.body).toEqual({ hostName: null, uiPort: 3000, devices: 0, link: null, reachable: null });
     expect((await call("POST", "/api/remote-access/link")).status).toBe(409);
 
     await setHost(" https://Desk.Example.ts.net/ ");
@@ -316,6 +316,47 @@ describe("one-time links and sign-out", () => {
     expect((await state()).hostName).toBe(HOST);
   });
 });
+
+describe("the address ping", () => {
+  beforeEach(() => start());
+  const ping = (query: string, headers: Headers) => call("GET", `/api/remote-access/ping${query}`, headers);
+  const remote = { host: HOST, "x-forwarded-for": DEVICE_ADDRESS };
+
+  it("answers on the host name only, with no session", async () => {
+    await setHost();
+    const first = await ping("?challenge=pear", remote);
+    expect(first.status).toBe(200);
+    expect(first.body).toEqual({ answer: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+    expect((await ping("?challenge=pear", remote)).body).toEqual(first.body);
+    expect((await ping("?challenge=plum", remote)).body).not.toEqual(first.body);
+    expect((await ping("?challenge=pear", { ...remote, host: "other.example" })).status).toBe(403);
+    expect((await ping("?challenge=pear", {})).status).toBe(404);
+    for (const query of ["", "?challenge=", `?challenge=${"a".repeat(129)}`]) expect((await ping(query, remote)).status).toBe(400);
+    expect((await ping(`?challenge=${"a".repeat(128)}`, remote)).status).toBe(200);
+  });
+});
+
+it("saves the UI port with the host name, and tells when the computer reaches it", async () => {
+  await start({ extraConfig: { ui: { port: 3111 } } });
+  // The address that an HTTPS proxy serves: it reaches the gateway with the headers of another device.
+  vi.stubGlobal("fetch", async (input: string | URL) => {
+    const url = new URL(String(input));
+    const reply = await call("GET", url.pathname + url.search, { host: url.host, "x-forwarded-for": DEVICE_ADDRESS });
+    return Response.json(reply.body, { status: reply.status });
+  });
+  try {
+    const saved = async () => JSON.parse(await fs.readFile(path.join(gateway.home, "mage.json"), "utf8")).remoteAccess;
+    const put = await call("PUT", "/api/remote-access/host", {}, { hostName: HOST });
+    expect(put.body).toEqual({ hostName: HOST, uiPort: 3111, devices: 0, link: null, reachable: null });
+    expect(await saved()).toEqual({ hostName: HOST, uiPort: 3111 });
+    await vi.waitFor(async () => expect((await call("GET", "/api/remote-access")).body.reachable).toBe(true));
+    const removed = await call("DELETE", "/api/remote-access/host");
+    expect(removed.body).toMatchObject({ hostName: null, reachable: null });
+    expect(await saved()).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 30_000);
 
 it("refuses each computer-only action on a signed-in device", async () => {
   await start();

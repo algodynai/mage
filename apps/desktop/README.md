@@ -94,6 +94,10 @@ Local feed mode verifies SHA-512, skips the macOS signature check, and relaunche
 
 The app moves the gateway to a free port when port 4000 is in use. It does not do this when the home has Google sign-in (`extensions.multiUser.oauth.google`) and no `server.baseUrl` or `web.baseUrl`. The gateway then starts on `gateway.port`, else 4000, because Google Cloud has that port in the redirect URL. If the port is in use, the app shows the port number and starts no gateway. See [Google sign-in in the Mac app](../../packages/extensions/multi-user/README.md#google-sign-in-in-the-mac-app).
 
+## Remote access and the UI port
+
+The app moves the UI to a free port when port 3000 is in use. It does not do this when the home has `remoteAccess.hostName` and multi-user is off. The UI then starts on `remoteAccess.uiPort`, else 3000, because your HTTPS proxy sends requests to that port. If the port is in use, the app shows the port number and starts no gateway. The app reads the config at each start. See [Remote access](../../docs/self-hosting.md#remote-access-single-user).
+
 ## Renderer error log
 
 The app writes renderer errors to `logs/renderer-errors.log` in its Electron `userData` folder (packaged app: `~/Library/Application Support/Mage/`). The dev app has its own `userData` folder. Nothing leaves the computer.

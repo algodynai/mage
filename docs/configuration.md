@@ -288,6 +288,7 @@ Core `mage.json` fields:
 | `canvas`                             | Dashboard serving (`enabled`, optional public `baseUrl`)            |
 | `apps`                               | Isolated MCP Apps origin and listener port                         |
 | `remoteAccess.hostName`              | DNS name at which other devices reach a single-user loopback gateway. See [Remote access](self-hosting.md#remote-access-single-user). |
+| `remoteAccess.uiPort`                | UI port that the gateway saves with the host name. The desktop app starts its UI on this port (3000 without the key) and does not move it. |
 | `rooms.lendAgents`                    | Offer eligible Pi agents to the linked account's rooms. Defaults to `false`. |
 | `sessions.idleMinutes`               | Logical-session idle rotation; default 360                          |
 | `agentConversations.enabled`         | Agents can ask each other; default `true`, applies without a restart |

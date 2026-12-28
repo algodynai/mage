@@ -52,15 +52,17 @@ The setup saves the web address as `server.baseUrl`. A web address with a new ho
 
 A single-user gateway on loopback answers only the computer itself. To use it from another device, set one host name and sign the device in with a one-time link. It applies with `gateway.bind` and `ui.bind` as `loopback`, without `ui.tailscale.mode: "serve"` and without multi-user.
 
-Put an HTTPS proxy on the computer, for example `tailscale serve --bg http://127.0.0.1:3000`. Then run these commands on the computer:
+With the desktop app, or a browser on the computer, open **Settings › Remote access**:
 
-```bash
-curl -X PUT -H 'content-type: application/json' -d '{"hostName":"mage.your-tailnet.ts.net"}' http://127.0.0.1:4000/api/remote-access/host
-curl -X POST http://127.0.0.1:4000/api/remote-access/link
-curl -X POST http://127.0.0.1:4000/api/remote-access/sign-out-all
-```
+1. Run `tailscale serve --bg http://127.0.0.1:<UI port>` on the computer. The UI port is 3000 unless you changed it. You can use a different HTTPS proxy.
+2. Add the host name, for example `mage.your-tailnet.ts.net`.
+3. Select **Show QR code**, then scan the code with the other device.
 
-The link works once, for 10 minutes. A device session stays until you sign it out.
+The page shows **No answer yet** when the gateway cannot reach its own address. Make sure that the proxy runs and sends requests to the UI port. **Sign out all devices** ends each device session.
+
+The link in the QR code works once, for 10 minutes. A device session stays until you sign it out.
+
+In the desktop app, a saved host name fixes the UI port. The app does not start if a different program uses that port.
 
 A signed-in device cannot manage webhooks on the Webhooks panel or through the settings API. It can read the call history. But a device can chat with an agent, and the agent's `webhooks.*` tools can show a webhook URL in the chat. A URL in an old chat also stays readable. **Sign out all devices** does not change webhook URLs. After you lose a phone or another device, sign out all devices and rotate each webhook URL on the computer. See [webhooks](webhooks.md#rotate-url-secret).
 

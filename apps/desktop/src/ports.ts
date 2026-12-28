@@ -35,25 +35,28 @@ export const BASE_PORTS: PickedPorts = { gatewayPort: 4000, uiPort: 3000, appsPo
 
 /**
  * Pick three different free ports. Each search skips the ports that are already picked.
- * A fixed gateway port does not move: the start fails when it is in use.
+ * A fixed gateway or UI port does not move: the start fails when it is in use.
  */
 export async function pickPorts(
   isFree: (port: number) => Promise<boolean> = isPortFree,
-  fixedGatewayPort?: number
+  fixedGatewayPort?: number,
+  fixedUiPort?: number
 ): Promise<PickedPorts> {
-  if (fixedGatewayPort !== undefined && !(await isFree(fixedGatewayPort))) {
-    throw new Error(
-      `Port ${fixedGatewayPort} is in use. Google sign-in needs this port. Quit the program that uses it, then select Restart.`
-    );
+  const picked = new Set<number>();
+  for (const [port, user] of [[fixedGatewayPort, "Google sign-in"], [fixedUiPort, "Remote access"]] as const) {
+    if (port === undefined) continue;
+    if (!(await isFree(port))) {
+      throw new Error(`Port ${port} is in use. ${user} needs this port. Quit the program that uses it, then select Restart.`);
+    }
+    picked.add(port);
   }
-  const picked = new Set<number>(fixedGatewayPort === undefined ? [] : [fixedGatewayPort]);
   const pick = async (basePort: number): Promise<number> => {
     const port = await findFreePort(basePort, { isFree: async (candidate) => !picked.has(candidate) && (await isFree(candidate)) });
     picked.add(port);
     return port;
   };
   const gatewayPort = fixedGatewayPort ?? (await pick(BASE_PORTS.gatewayPort));
-  const uiPort = await pick(BASE_PORTS.uiPort);
+  const uiPort = fixedUiPort ?? (await pick(BASE_PORTS.uiPort));
   const appsPort = await pick(BASE_PORTS.appsPort);
   return { gatewayPort, uiPort, appsPort };
 }

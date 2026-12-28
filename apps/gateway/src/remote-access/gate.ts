@@ -5,6 +5,7 @@ import { ownsLinkPath } from "@mage/shared/secret-paths";
 import { isEnvRef, resolveEnvRefSync } from "../config/secrets.js";
 import { isLoopbackAddress, isRelayEnabled } from "../relay/state.js";
 import { loopbackForwarding } from "../server/loopback-request.js";
+import { createAddressCheck } from "./address-check.js";
 import { configuredHostName } from "./host-name.js";
 import { createRemoteAccessStore, type RemoteAccessStore } from "./store.js";
 
@@ -64,11 +65,12 @@ function isOpenPath(method: string, pathname: string): boolean {
     pathname === "/api/mcp/oauth/callback" || /^\/api\/oauth\/[^/%]+\/callback$/.test(pathname);
 }
 
-/** Public on the configured host name only: what a device needs before it has a session. */
+/** Public on the configured host name only: what a device needs before it has a session, and the address ping. */
 function isSignInPath(method: string, pathname: string): boolean {
   if (method === "POST") return pathname === "/api/remote-access/sign-in";
   if (method !== "GET" && method !== "HEAD") return false;
   return pathname.startsWith("/d-assets/") || pathname === "/api/theme.css" || pathname === "/api/manifest.webmanifest" ||
+    pathname === "/api/remote-access/ping" ||
     /^\/api\/branding\/(?:logo|icon|apple-touch-icon|default\/[^/%]+)$/.test(pathname);
 }
 
@@ -162,6 +164,7 @@ export function createRemoteAccess(deps: {
 
   return {
     store,
+    addressCheck: createAddressCheck(),
     check,
     hostName,
     /** The host name while Remote access is available, for the packaged UI listener. */

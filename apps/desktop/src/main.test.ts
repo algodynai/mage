@@ -619,11 +619,14 @@ it("gives the stack the fixed port of the home, and reads it again on each start
   storage.packaged = false;
   await import("./main.js");
   await vi.waitFor(() => expect(desktop.start).toHaveBeenCalled());
-  const { fixedGatewayPort } = desktop.start.mock.calls[0][0];
+  const { fixedGatewayPort, fixedUiPort } = desktop.start.mock.calls[0][0];
   expect(fixedGatewayPort!()).toBeUndefined();
   await fs.writeFile(path.join(home, "mage.json"), JSON.stringify({
     gateway: { port: 4009 },
     extensions: { multiUser: { enabled: true, oauth: { google: { clientId: "a", clientSecret: "b" } } } },
   }));
   expect(fixedGatewayPort!()).toBe(4009);
+  expect(fixedUiPort!()).toBeUndefined();
+  await fs.writeFile(path.join(home, "mage.json"), JSON.stringify({ remoteAccess: { hostName: "desk.example.ts.net", uiPort: 3007 } }));
+  expect(fixedUiPort!()).toBe(3007);
 });

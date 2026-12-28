@@ -876,10 +876,15 @@ it("sends no label of a pending ask to a viewer who cannot use each agent", asyn
   }
 }, 90_000);
 
-it("keeps the calls to a deleted agent out of a run detail on a multi-user gateway", async () => {
-  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, owl], extraConfig: { agentManagement: "admin" } });
+it("keeps the calls to a deleted agent out of a run detail, and the label and refused call of an unrelated run", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, owl], extraConfig: { agentManagement: "admin" },
+    tokensPerSecond: 200, fauxTokenSize: { min: 4, max: 4 } });
   try {
     route(gateway, (last) => {
+      // The result of the refused call. The next call streams long enough for the checks.
+      if (last.includes("walrus")) return ["» Asking walrus about plums\n", ask("walrus", "Weigh the plums. ".repeat(400))];
+      if (last.includes("Check the plums.")) return ask("walrus", "Weigh once.");
+      if (last.includes("Sort the plums.")) return ask("scout", "Check the plums.");
       // The result of the list call. The reply of scout must not repeat it.
       if (last.includes("items")) return "Listed.";
       if (last.includes("Two kilos.")) return "Counted.";
@@ -911,6 +916,31 @@ it("keeps the calls to a deleted agent out of a run detail on a multi-user gatew
     for (const detail of await runDetails(gateway, later!.id, listing)) {
       expect(JSON.stringify(detail.steps)).not.toMatch(/owl|Weigh the pears|Two kilos/i);
     }
+
+    // bob can use each agent that is left, so an unrelated run keeps its refused call and its pending label.
+    expect((await gateway.postMessage("bob", "Sort the plums.", { clientSendId: "d-3" })).status).toBe(202);
+    let plums: typeof later;
+    await until(async () => {
+      const list = await (await gateway.request("bob", "/api/agent-conversations")).json() as Record<"running" | "items", NonNullable<typeof later>[]>;
+      plums = [...list.running, ...list.items].find((item) => item.title === "Sort the plums.");
+      return !!plums?.runs.length;
+    });
+    let details: AgentRunDetail[] = [];
+    await until(async () => {
+      details = await runDetails(gateway, plums!.id, plums!.runs[0]!.id);
+      return details.every((detail) => detail.steps.items.length > 0);
+    });
+    for (const detail of details) {
+      expect(detail.steps.items.flatMap((item) => item.toolCalls)).toMatchObject([
+        { name: "ask_agent", arguments: { agent: "walrus" }, isError: true },
+      ]);
+    }
+    await until(async () => {
+      details = await runDetails(gateway, plums!.id, plums!.runs[0]!.id);
+      return details.every((detail) => !!detail.steps.live?.activity);
+    });
+    expect(details.map((detail) => detail.steps.live!.activity)).toEqual(Array(3).fill("Asking walrus about plums"));
+    expect((await gateway.request("bob", `/api/agent-conversations/${plums!.id}/stop`, { method: "POST" })).status).toBe(200);
   } finally {
     await gateway.close();
   }

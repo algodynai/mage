@@ -399,7 +399,7 @@ function record<T>(row: unknown): T {
 type StepItem = Pick<ChatTurn["items"][number], "toolCalls" | "parts">;
 
 function visibleAskCalls<T extends StepItem>(items: T[], startedRuns: Map<string, string>,
-  visibleRun: (runId: string) => boolean): T[] {
+  visibleRun: (runId: string | undefined) => boolean): T[] {
   const parsed = (text: string | undefined) => {
     try {
       return JSON.parse(text ?? "") as { runId?: string; items?: { runId: string }[] } | null;
@@ -417,7 +417,7 @@ function visibleAskCalls<T extends StepItem>(items: T[], startedRuns: Map<string
       return { ...call, result: result?.items && { ...call.result, text: JSON.stringify({ items: result.items.filter((run) => visibleRun(run.runId)) }) } };
     }
     const runId = startedRuns.get(call.id) ?? result?.runId ?? args?.runId;
-    return runId !== undefined && visibleRun(runId) ? call : undefined;
+    return visibleRun(runId) ? call : undefined;
   };
   return items.map((item) => {
     const toolCalls = item.toolCalls.flatMap((call) => shown(call) ?? []);
@@ -878,12 +878,6 @@ export class AgentRunStore {
 
   runsInConversation(id: string): AgentRunRecord[] {
     return this.runs("WHERE conversation_id = ? ORDER BY started_at, rowid", id);
-  }
-
-  /** The agents of this gateway that have a run. */
-  localAskedAgents(): string[] {
-    return (this.db.prepare("SELECT DISTINCT asked_agent FROM runs WHERE asked_peer IS NULL").all() as { asked_agent: string }[])
-      .map((row) => row.asked_agent);
   }
 
   listForCaller(caller: string, actingUser: string, limit: number, conversationId?: string): AgentRunRecord[] {
@@ -2219,13 +2213,17 @@ export class AgentRunsService {
     };
   }
 
-  /** The steps of one agent of a conversation without the calls that name a hidden run. */
-  private visibleSteps<T extends StepItem>(items: T[], conversationId: string, parentRunId: string | null, visible: Set<string>) {
+  /**
+   * The steps of one agent of a conversation without the calls that name a hidden run. `keepUnnamed` also keeps the
+   * calls that name no run, for example a refused start.
+   */
+  private visibleSteps<T extends StepItem>(items: T[], conversationId: string, parentRunId: string | null, visible: Set<string>,
+    keepUnnamed = false) {
     const started = new Map(this.store.runsInConversation(conversationId)
       .filter((run) => run.parentRunId === parentRunId).map((run) => [run.toolCallId, run.id]));
     return visibleAskCalls(items, started, (runId) => {
-      const run = this.store.getRun(runId);
-      return !!run && (!!run.askedPeer || visible.has(run.askedAgentId));
+      const run = runId === undefined ? undefined : this.store.getRun(runId);
+      return run ? !!run.askedPeer || visible.has(run.askedAgentId) : keepUnnamed;
     });
   }
 
@@ -2242,22 +2240,21 @@ export class AgentRunsService {
   }
 
   /**
-   * The visible runs of a conversation, and the steps of one run for this viewer. When an agent can be hidden from
-   * the viewer, the steps have no call that names a hidden run, and no pending label.
+   * The visible runs of a conversation, and the steps of one run for this viewer. The steps have no call that names a
+   * hidden run, also of a deleted agent. When a configured agent can be hidden from the viewer, the steps also have no
+   * pending label and no call that names no run.
    */
   async visibleTree(viewerOwner: string, conversationId: string) {
     const visible = await this.visibleAgents(viewerOwner);
-    // A deleted agent is not in the config, but stored steps can name its runs, also those of another conversation.
-    const complete = this.canSeePendingActivity(visible) && (!loadConfig().extensions?.multiUser?.enabled ||
-      this.store.localAskedAgents().every((id) => visible.has(id)));
+    const pending = this.canSeePendingActivity(visible);
     return {
       runs: this.visibleRuns(conversationId, visible),
-      steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => complete ? trace : ({
+      steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => ({
         ...trace,
-        items: this.visibleSteps(trace.items, conversationId, runId, visible),
+        items: this.visibleSteps(trace.items, conversationId, runId, visible, pending),
         live: trace.live && {
-          ...this.visibleSteps([trace.live], conversationId, runId, visible)[0],
-          activity: undefined,
+          ...this.visibleSteps([trace.live], conversationId, runId, visible, pending)[0],
+          ...(!pending && { activity: undefined }),
         },
       }),
     };

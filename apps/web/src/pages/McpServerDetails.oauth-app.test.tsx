@@ -11,7 +11,6 @@ const { fetchMcpServersMock, fetchMcpServerConfigMock, saveMcpServerConfigMock }
 vi.mock("../api/mcp-servers", async () => ({
   iconRefreshOutcome: vi.fn(),
   refreshMcpServerIcon: vi.fn(),
-  cachedMcpServers: () => undefined,
   mcpDisplayName: (name: string, title?: string) => title || name.charAt(0).toUpperCase() + name.slice(1),
   fetchMcpServersFast: fetchMcpServersMock,
   fetchMcpServer: fetchMcpServersMock,

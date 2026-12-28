@@ -8,13 +8,12 @@ import { SidebarAccountMenu } from "./SidebarAccountMenu";
 import { setConnectPromptOpen } from "./connect-prompt-state";
 import {
   collectUnsentDrafts,
-  hasRestoredDraft,
   registerDraftSource,
   resetDesktopUpdateForTests,
   seedRestoredDrafts,
   setAccountMenuOpen,
   setNavRailMounted,
-  takeRestoredDraft,
+  takeRestoredDraftsWithPrefix,
   type DesktopUpdateBridge,
   type UpdateState,
 } from "../lib/desktop-update";
@@ -247,11 +246,9 @@ describe("UpdateCard and SidebarAccountMenu update UI", () => {
     offC();
 
     seedRestoredDrafts({ "chat:pif::draft": "saved new thread", "room::r1:room": "hello room" });
-    expect(hasRestoredDraft("chat:pif::draft")).toBe(true);
-    expect(takeRestoredDraft("chat:pif::draft")).toBe("saved new thread");
-    expect(takeRestoredDraft("chat:pif::draft")).toBeUndefined();
-    expect(hasRestoredDraft("chat:pif::draft")).toBe(false);
-    expect(takeRestoredDraft("room::r1:room")).toBe("hello room");
+    expect(takeRestoredDraftsWithPrefix("chat:")).toEqual([["chat:pif::draft", "saved new thread"]]);
+    expect(takeRestoredDraftsWithPrefix("chat:")).toEqual([]);
+    expect(takeRestoredDraftsWithPrefix("room::r1:")).toEqual([["room::r1:room", "hello room"]]);
   });
 
   function stubArrivalEnvironment(options: { reducedMotion?: boolean; webgl?: boolean; throwOnDraw?: boolean } = {}) {

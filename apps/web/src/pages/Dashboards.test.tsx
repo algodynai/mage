@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getByRole, queryAllByRole, queryByRole, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
@@ -10,6 +10,7 @@ import { PageNavigationContext } from "../api/core";
 import type { DashboardRow } from "../api/dashboards";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 import { defaultAvatarSources, defaultAvatarUrl } from "../lib/default-avatar.fixture";
+import { ownershipLabel } from "../components/DashboardListRow";
 
 let root: HTMLDivElement;
 let dispose: () => void;
@@ -959,4 +960,24 @@ it("shows the last rows, also of linked gateways, in the first frame of a return
   await vi.waitFor(() => expect(getByRole(root, "main")).toBeTruthy());
   expect(titles()).toEqual(["Local budget", "Team budget"]);
   expect(queryByRole(root, "status", { name: "Loading" })).toBeNull();
+});
+
+describe("ownershipLabel", () => {
+  const dashboard = { legacy: false, isOwner: false, shared: false, ownerName: "Alice" };
+
+  it("says Owned by you for owners", () => {
+    expect(ownershipLabel({ ...dashboard, isOwner: true })).toBe("Owned by you");
+  });
+  it("says Shared by owner for recipients the dashboard was shared to", () => {
+    expect(ownershipLabel({ ...dashboard, shared: true })).toBe("Shared by Alice");
+  });
+  it("says Owned by owner for an admin who was not shared the dashboard", () => {
+    expect(ownershipLabel(dashboard)).toBe("Owned by Alice");
+  });
+  it("says Not claimed for legacy dashboards", () => {
+    expect(ownershipLabel({ ...dashboard, legacy: true, ownerName: null })).toBe("Not claimed");
+  });
+  it("names an unknown user when the gateway sends no owner", () => {
+    expect(ownershipLabel({ ...dashboard, ownerName: null })).toBe("Owned by Unknown user");
+  });
 });

@@ -6,7 +6,7 @@ import {
   deleteRuntimeSubagent,
   fetchRuntimeSubagents,
   fetchRuntimeSubagentLogs,
-} from "./client";
+} from "./index";
 
 type FetchResponse = {
   ok: boolean;

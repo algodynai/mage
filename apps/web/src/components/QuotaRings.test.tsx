@@ -105,8 +105,8 @@ describe("QuotaRings", () => {
     respond(Response.json({ ...quota([claude]), pollingEnabled: false }), Response.json({ pollingEnabled: true }), ok([claude]));
     await mount();
     expect(rings()).toHaveLength(0);
-    const { setModelQuotaEnabled } = await import("../api/model-quota");
-    expect(await setModelQuotaEnabled(true)).toBe(true);
+    const { saveModelQuotaSettings } = await import("../api/model-quota");
+    expect((await saveModelQuotaSettings({ enabled: true })).pollingEnabled).toBe(true);
     await flush();
     expect(rings()).toHaveLength(1);
   });
@@ -115,8 +115,8 @@ describe("QuotaRings", () => {
     respond(ok([claude]), Response.json({ pollingEnabled: false }), new Error("offline"));
     await mount();
     expect(rings()).toHaveLength(1);
-    const { setModelQuotaEnabled } = await import("../api/model-quota");
-    expect(await setModelQuotaEnabled(false)).toBe(false);
+    const { saveModelQuotaSettings } = await import("../api/model-quota");
+    expect((await saveModelQuotaSettings({ enabled: false })).pollingEnabled).toBe(false);
     await flush();
     expect(rings()).toHaveLength(0);
   });

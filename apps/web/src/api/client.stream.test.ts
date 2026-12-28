@@ -4,7 +4,7 @@ import {
   subscribeToFileChanges,
   subscribeToRealtime,
   subscribeToSession,
-} from "./client";
+} from "./index";
 
 type MessageEventLike = { data: string };
 

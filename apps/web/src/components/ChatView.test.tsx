@@ -4556,6 +4556,25 @@ describe("ChatView abort handling", () => {
       expect(streamMessageMock.mock.calls[0]![1]).toBe("@lo");
     });
 
+    it.each([
+      ["has no route", () => new Response(null, { status: 404 })],
+      ["fails", () => new Response(null, { status: 500 })],
+      ["has no list", () => Response.json({})],
+      ["is not a list of agents", () => Response.json({ agents: "none" })],
+    ])("clears the choices, the button and the hint when a follow-up read of the list %s", async (_name, answer) => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@gordon ");
+      expect(hint(container)).toBe("Iris will bring in Gordon.");
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/askable-agents")
+        ? answer()
+        : Response.json({}));
+      type(composer, "@gordon @");
+      await waitFor(() => expect(hint(container)).toBe(""));
+      expect(menu(container)).toBeNull();
+      expect(queryByRole(container, "button", { name: "Mention an agent" })).toBeNull();
+    });
+
     it("does not send while an input method composes text", async () => {
       const { container, composer } = await renderMentionChat();
       await within(container).findByRole("button", { name: "Mention an agent" });

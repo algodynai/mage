@@ -41,37 +41,32 @@ describe("ScheduleAlertsBanner", () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify([alert(), { ...alert("other"), jobName: "Other digest" }])));
     await refreshScheduleAlerts();
     dispose = render(() => <ScheduleAlertsBanner agentId="scribe" />, container);
-    expect(container.textContent).toContain("Morning digest is paused: reconnect Acme Mail, then resume it.");
+    expect(container.textContent).toContain("Morning digest is paused. Once Acme Mail is reconnected, this job runs again by itself.");
+    expect(container.querySelector("button")).toBeNull();
     expect(container.textContent).not.toContain("Other digest");
     expect(container.querySelector("a")?.getAttribute("href")).toBe("/agents/scribe/extensions/acme-mail");
   });
 
-  it("resumes the job and removes the banner after refreshing alerts", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([alert()])));
-    await refreshScheduleAlerts();
-    dispose = render(() => <ScheduleAlertsBanner agentId="scribe" />, container);
-    fetchMock.mockResolvedValueOnce(new Response("{}"));
-    fetchMock.mockResolvedValueOnce(new Response("[]"));
-    const resume = container.querySelector<HTMLButtonElement>("button");
-    expect(resume?.textContent).toBe("Resume");
-    resume!.click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fetchMock).toHaveBeenCalledWith("/api/schedules/scribe/digest", expect.objectContaining({
-      method: "PATCH", credentials: "include", body: '{"enabled":true}',
-    }));
+  it("reads the alerts again every 30 s while it has one, and stops when they are gone", async () => {
+    vi.useFakeTimers();
+    setCapabilitiesForTests({ extensions: { scheduler: true } });
+    const Harness = () => {
+      useScheduleAlerts(() => true, () => "scribe");
+      return <ScheduleAlertsBanner agentId="scribe" />;
+    };
+    fetchMock.mockImplementation(async (url) => new Response(String(url).endsWith("/api/schedule-alerts") ? JSON.stringify([alert()]) : "{}"));
+    dispose = render(Harness, container);
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/schedule-alerts")).length;
+    const first = reads();
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(reads()).toBe(first);
+    fetchMock.mockImplementation(async (url) => new Response(String(url).endsWith("/api/schedule-alerts") ? "[]" : "{}"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads()).toBe(first + 1);
     expect(container.querySelector('[aria-label="Paused scheduled jobs"]')).toBeNull();
-  });
-
-  it("shows a failed resume inline and leaves the job available to retry", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([alert()])));
-    await refreshScheduleAlerts();
-    dispose = render(() => <ScheduleAlertsBanner agentId="scribe" />, container);
-    fetchMock.mockResolvedValueOnce(new Response('{"error":"team_requires_admin"}', { status: 403 }));
-    container.querySelector<HTMLButtonElement>("button")!.click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Only admins can pause or resume Team jobs.");
-    expect(container.querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
-    expect(container.textContent).toContain("Morning digest is paused");
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads()).toBe(first + 1);
   });
 
   it("falls back to the Connections panel when the connect path is missing or cannot be qualified", async () => {
@@ -97,7 +92,7 @@ describe("ScheduleAlertsBanner", () => {
     ])));
     await refreshScheduleAlerts();
     dispose = render(() => <ScheduleAlertsBanner agentId="scribe" schedulesAgentId="pool-scribe" />, container);
-    expect(container.querySelectorAll("button")).toHaveLength(3);
+    expect(container.querySelectorAll(".schedule-alert-row")).toHaveLength(3);
     const more = Array.from(container.querySelectorAll("a")).find((link) => link.textContent === "+2 more, open Jobs");
     expect(more?.getAttribute("href")).toBe("/chat/pool-scribe?panel=jobs");
   });
@@ -181,25 +176,6 @@ describe("ScheduleAlertsBanner", () => {
     dispose = render(() => <ScheduleAlertsBanner agentId="scribe" />, container);
     fetchMock.mockResolvedValueOnce(new Response("{}", { status: 401 }));
     await refreshScheduleAlerts();
-    expect(container.querySelector('[aria-label="Paused scheduled jobs"]')).toBeNull();
-  });
-
-  it("lets the owner retry a resume that times out", async () => {
-    vi.useFakeTimers();
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([alert()])));
-    await refreshScheduleAlerts();
-    dispose = render(() => <ScheduleAlertsBanner agentId="scribe" />, container);
-    fetchMock.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
-    }));
-    container.querySelector<HTMLButtonElement>("button")!.click();
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Updating scheduled job timed out. Try again.");
-    expect(container.querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
-    fetchMock.mockResolvedValueOnce(new Response("{}"));
-    fetchMock.mockResolvedValueOnce(new Response("[]"));
-    container.querySelector<HTMLButtonElement>("button")!.click();
-    await vi.advanceTimersByTimeAsync(0);
     expect(container.querySelector('[aria-label="Paused scheduled jobs"]')).toBeNull();
   });
 });

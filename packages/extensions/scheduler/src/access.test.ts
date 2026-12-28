@@ -313,6 +313,24 @@ describe("scheduled-job agent access", () => {
     expect((await app.request(`/api/schedules/alpha/${restJob.id}`, { method: "DELETE" })).status).toBe(allowed ? 200 : 403);
   });
 
+  it.each([["member", "user", false], ["manager", "admin", true]] as const)("treats a paused Team job as on for %s through REST and tools", async (id, role, allowed) => {
+    getMultiUserRuntime()!.forks.setPublic("alpha", true, "root");
+    actor = { user: { id, role, approved: true }, session: { id: "test", userId: id } };
+    const ctx = getSchedulerContext();
+    const agent = ctx.getAgent("alpha")!;
+    const update = (await schedulerExtension.getAgentTools!(agent)).find((tool) => tool.name === "scheduler.update_job")!;
+    const pause = async () => Object.assign((await getScheduler().list("alpha"))[0]!, {
+      enabled: false, pausedReason: { kind: "credentials", integration: "Example Mail", at: "2026-11-01T08:00:00.000Z" },
+    });
+    for (const enabled of [false, true]) {
+      await pause();
+      const res = await app.request(`/api/schedules/alpha/${jobId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+      expect(res.status).toBe(allowed ? 200 : 403);
+      await pause();
+      expect(await update.execute({ jobId, enabled }, { agent, config: ctx.getConfig(), userId: id })).toMatchObject({ ok: allowed });
+    }
+  });
+
   it("lets a teamless Public user create and edit Team jobs and manage only their own Mine jobs", async () => {
     getMultiUserRuntime()!.forks.setPublic("alpha", true, "root");
     actor = { user: { id: "member", role: "user", approved: true }, session: { id: "test", userId: "member" } };

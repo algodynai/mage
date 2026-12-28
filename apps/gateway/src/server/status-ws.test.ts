@@ -498,6 +498,7 @@ describe("gateway status websocket in multi-user mode", () => {
       };
     });
     vi.doMock("@mage/extension-multi-user", () => ({
+      onLinkSessionsEnded: () => () => undefined,
       createAuthMiddleware:
         () => async (_c: unknown, next: () => Promise<void>) => {
           await next();

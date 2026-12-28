@@ -21,6 +21,7 @@ export type MultiUserRuntime = {
   connectPrompt: ConnectPromptStore;
   access: AccessResolver;
   /** Set after crash recovery ran. Absent in a runtime that never started the link service. */
+  linkSessions?: import("./link-sessions.js").LinkSessions;
   gatewayLinks?: GatewayLinkService;
   getAgent: ExtensionContext["getAgent"];
   getAgentOwner?: ExtensionContext["getAgentOwner"];

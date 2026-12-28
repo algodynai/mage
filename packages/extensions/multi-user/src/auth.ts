@@ -5,8 +5,10 @@ import { admin } from "better-auth/plugins/admin";
 import { defaultAc, userAc } from "better-auth/plugins/admin/access";
 import { apiKey } from "@better-auth/api-key";
 import type Database from "better-sqlite3";
-import type { GatewayConfig, MultiUserConfig } from "@mage/shared";
+import { configuredHostName, type GatewayConfig, type MultiUserConfig } from "@mage/shared";
+import { randomUUID } from "node:crypto";
 import { USER_ROLES } from "./users.js";
+import { linkSignInPlugin, reportEndedLinkSessions } from "./link-sessions.js";
 
 const [superadminRole, adminRole, userRole] = USER_ROLES;
 
@@ -31,7 +33,9 @@ function getAuthBaseUrl(config: GatewayConfig): string {
 
 export function getTrustedOrigins(config: GatewayConfig): string[] {
   const uiPort = config.ui?.port ?? 3000;
+  const hostName = configuredHostName(config.remoteAccess?.hostName);
   const candidates = [
+    hostName ? `https://${hostName}` : undefined,
     nonEmpty(config.server?.baseUrl),
     nonEmpty(config.web?.baseUrl),
     getAuthBaseUrl(config),
@@ -88,6 +92,11 @@ export type MultiUserAuth = {
       key?: Record<string, unknown> | null;
       error?: { message?: string; code?: string } | null;
     }>;
+    signInWithLink(args: {
+      body: { userId: string; secure: boolean };
+      headers: Headers;
+      returnHeaders: true;
+    }): Promise<{ headers: Headers }>;
     createApiKey(args: {
       body: { userId: string; name?: string; prefix?: string; expiresIn?: number };
     }): Promise<Record<string, unknown>>;
@@ -105,7 +114,8 @@ export type MultiUserAuth = {
 function buildMultiUserAuth(
   config: GatewayConfig,
   multiUserConfig: Extract<MultiUserConfig, { enabled: true }>,
-  db: Database.Database
+  db: Database.Database,
+  getConfig: () => GatewayConfig
 ) {
   const google = multiUserConfig.oauth?.google;
   return betterAuth({
@@ -114,7 +124,8 @@ function buildMultiUserAuth(
     basePath: "/api/auth",
     secret: multiUserConfig.sessionSecret,
     database: db,
-    trustedOrigins: getTrustedOrigins(config),
+    // Read on each request: the saved host name of Remote access changes while the gateway runs.
+    trustedOrigins: async () => getTrustedOrigins(getConfig()),
     socialProviders: google
       ? {
           google: {
@@ -140,12 +151,19 @@ function buildMultiUserAuth(
       },
     },
     session: {
+      additionalFields: {
+        // A device signed in with a one-time link.
+        viaLink: { type: "boolean", required: false, input: false },
+      },
       cookieCache: {
         enabled: true,
         maxAge: 300,
+        // A link session never matches, so it reads the database and a sign-out works at once.
+        version: (session) => session.viaLink ? randomUUID() : "1",
       },
     },
     plugins: [
+      linkSignInPlugin,
       admin({
         defaultRole: userRole,
         // Both staff roles must be declared in the access-control map.
@@ -177,6 +195,14 @@ function buildMultiUserAuth(
       }),
     ],
     databaseHooks: {
+      session: {
+        delete: {
+          // A sign-out of the device, or a removed user. Its sockets close at once.
+          after: async (session) => {
+            if (session.viaLink) reportEndedLinkSessions([session.id]);
+          },
+        },
+      },
       user: {
         update: {
           before: async (user, context) => {
@@ -218,9 +244,10 @@ function buildMultiUserAuth(
 export async function createMultiUserAuth(
   config: GatewayConfig,
   multiUserConfig: Extract<MultiUserConfig, { enabled: true }>,
-  db: Database.Database
+  db: Database.Database,
+  getConfig: () => GatewayConfig = () => config
 ): Promise<MultiUserAuth> {
-  const auth = buildMultiUserAuth(config, multiUserConfig, db);
+  const auth = buildMultiUserAuth(config, multiUserConfig, db, getConfig);
 
   const migrations = await getMigrations(auth.options);
   await migrations.runMigrations();

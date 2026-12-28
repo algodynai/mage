@@ -20,6 +20,8 @@ export type RequestAuthContext = {
     id: string;
     userId: string;
     expiresAt?: string;
+    /** A device signed in with a one-time link. */
+    viaLink?: true;
   };
   impersonator?: {
     id: string;
@@ -64,6 +66,7 @@ function normalizeAuthContext(session: {
     session: {
       id: String(session.session.id),
       userId: String(session.session.userId),
+      ...(session.session.viaLink === true && { viaLink: true as const }),
       expiresAt:
         session.session.expiresAt instanceof Date
           ? session.session.expiresAt.toISOString()

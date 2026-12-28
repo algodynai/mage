@@ -36,7 +36,8 @@ export function projectRoomMessage(row: RoomMessage): FeedItem {
   if (row.authorKind === "subagent" && row.completion) {
     return { id, role: "event", kind: "subagent-completion", text, timestamp, ...row.completion };
   }
-  if (row.authorKind === "agent") {
+  // A "user" row with an agent ID is a post that an agent made for a user.
+  if (row.authorKind === "agent" || (row.authorKind === "user" && row.agentId)) {
     const toolCallCount = row.ref?.toolCalls ?? 0;
     return { id, role: "assistant", text, timestamp, sender: row.authorName, toolCallCount,
       ...((row.ref?.hasTrace || toolCallCount > 0) && { hasTrace: true }),

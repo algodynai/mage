@@ -23,7 +23,7 @@ export function createDurableFaux(
   tokensPerSecond?: number,
   fixture?: { provider: string; model: string; observeKey: (key?: string) => void },
   onRequest?: (request: TranscriptContext) => Promise<void>,
-  limits?: Partial<{ contextWindow: number; maxTokens: number }>,
+  limits?: Partial<{ contextWindow: number; maxTokens: number; alternateContextWindow: number }>,
   api?: string,
   tokenSize?: { min: number; max: number },
 ) {
@@ -35,7 +35,7 @@ export function createDurableFaux(
     provider: fixture?.provider,
     models: [
       { id: fixture?.model ?? "fixture", contextWindow: 8000, maxTokens: 1000, ...limits },
-      { id: "fixture-alternate", contextWindow: 6100, maxTokens: 1000 },
+      { id: "fixture-alternate", contextWindow: limits?.alternateContextWindow ?? 6100, maxTokens: 1000 },
     ],
     tokensPerSecond, tokenSize,
   });

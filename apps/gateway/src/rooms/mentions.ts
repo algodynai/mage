@@ -211,7 +211,7 @@ export class RoomMentions {
     // The run of the author: a stored run when an agent mention started it.
     const parent = anchor.authorKind === "agent" ? this.runs.runById(roomRunRowId(roomId, threadId, anchor.id, author)) : undefined;
     if (!this.runs.runById(id)) {
-      const request = this.shownText(roomId, anchor.text, false).text;
+      const request = this.shownText(roomId, anchor.text, !!anchor.agentId).text;
       const conversation = parent ? this.runs.conversationById(parent.conversationId)! : this.runs.roomConversation({
         key: JSON.stringify(["room", roomId, threadId ?? null, anchor.id, author]), actingUser: starter.id, firstAgentId: author,
         roomId, threadId, request, requestId: anchor.id, requestedAt: anchor.timestamp, userName: starter.name, userSurface: starter.surface,
@@ -478,7 +478,7 @@ export class RoomMentions {
     if (mention.notStarted) return mention;
     const agentRunId = this.agentRunOf(roomId, threadId, messageId, mention.agentId);
     const starterOfRequest = mention.state === "received" && !this.rooms.room(roomId)?.hostPeer &&
-      log.message(roomId, threadId, messageId)?.authorKind === "agent" ? log.starterOf(roomId, threadId, messageId) : undefined;
+      log.message(roomId, threadId, messageId)?.agentId ? log.starterOf(roomId, threadId, messageId) : undefined;
     const linked = {
       ...(agentRunId && { agentRunId }),
       ...(starterOfRequest && !starterOfRequest.surface && { cancelBy: starterOfRequest.id }),

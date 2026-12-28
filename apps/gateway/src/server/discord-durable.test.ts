@@ -26,6 +26,8 @@ async function startDiscordGateway(multiUser: boolean, dmSettings = "", onDelive
     typeof input === "string" && input.startsWith(scope + "/api/v10/") ? discord.fetch(input, init) : fetch(input, init));
   return startDurableTestGateway({
     multiUser, legacyAnswer: "Legacy greenhouse answer.",
+    // Room for the tools that Main offers, so that these turns do not compact.
+    fauxLimits: { contextWindow: 8600 },
     extraYaml: agents + dmSettings,
     deliveryFixture: onDelivery ? { async beforeSend() { onDelivery(); } } : undefined,
     async startChannels(ctx) {

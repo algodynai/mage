@@ -914,7 +914,7 @@ it("keeps only the latest turn plan on the grouped answer across a restart", asy
 
 it("reminds the model every five calls while keeping the feed and session history clear", async () => {
   const gateway = await startDurableTestGateway({
-    extraYaml: "toolDeferral: { enabled: false }", fixtureExtensions: [sessionHistoryExtension],
+    extraYaml: "toolDeferral: { enabled: false }", fixtureExtensions: [sessionHistoryExtension], fauxLimits: { contextWindow: 8600 },
   });
   try {
     const path = await gateway.seedConversationFile("local", "packets.txt", "Six packets");

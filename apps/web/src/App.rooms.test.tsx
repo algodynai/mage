@@ -262,6 +262,28 @@ it("opens a working agent's run from Room and goes back", async () => {
   expect(await page.findByRole("complementary", { name: "Room" })).toBeTruthy();
 });
 
+it("shows an agent post with its author, the run link of the answer, and Cancel request for the asking user", async () => {
+  const post = { id: "r_7", role: "assistant", sender: "Scout", agentId: "scout", timestamp: Date.now(), toolCallCount: 0,
+    text: "@pilot check the ledger" };
+  routes();
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await page.findByRole("heading", { name: /Orchard/, level: 1 });
+  const expected = { type: "subscribeRoomFeed", roomId: "orchard", limit: 50 };
+  const socket = () => Socket.sockets.find((socket) => socket.requests.some((request) => JSON.stringify(request) === JSON.stringify(expected)));
+  await waitFor(() => expect(socket()).toBeTruthy());
+  socket()!.frame({ ...feed, type: "feed_snapshot", roomId: "orchard", seq: 1,
+    items: [{ ...post, mentions: [{ agentId: "pilot", state: "received", cancelBy: "local" }] }] });
+  const pill = await page.findByRole("button", { name: /^@pilot, Received$/i });
+  expect(page.getByText("Scout")).toBeTruthy();
+  pill.focus();
+  expect(await page.findByRole("button", { name: "Cancel request" })).toBeTruthy();
+  socket()!.frame({ ...feed, type: "feed_delta", roomId: "orchard", seq: 2,
+    upsert: [{ ...post, mentions: [{ agentId: "pilot", state: "replied", replyId: "r_8" }] },
+      { id: "r_8", role: "assistant", sender: "Pilot", timestamp: Date.now(), text: "Ledger checked.", toolCallCount: 0 }] });
+  expect(await page.findByRole("button", { name: "View run" })).toBeTruthy();
+});
+
 it("tracks a mention through receipt, work, and reply and reads message sequence numbers", async () => {
   const request = { id: "r_7", role: "user", sender: "Morgan", senderId: "local", timestamp: Date.now(),
     text: "@pilot\n\n> Check the ledger\n\n```text\n@pilot\n```\n\n- Review with @pilot" };

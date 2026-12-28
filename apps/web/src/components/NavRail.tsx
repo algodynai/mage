@@ -92,6 +92,14 @@ export function NavRail(props: {
           </a>
         </Tooltip>
       )}</Show>
+      <Show when={durable()}>
+        <Tooltip label="Open loops" placement="right">
+          <a link href={withBase(sectionHome("open-loops"))} class="nav-rail-button"
+            aria-current={section() === "open-loops" ? "page" : undefined} aria-label="Open loops">
+            <Icon name="inbox" size={18} aria-hidden="true" />
+          </a>
+        </Tooltip>
+      </Show>
       <Tooltip label="Chats" placement="right" disabled={() => props.peekedSection === "chats"}>
         <a link href={onChat() ? withBase(path()) + activeLocation().search : withBase(sectionHome("chats"))} class="nav-rail-button"
           aria-current={section() === "chats" ? "page" : undefined}

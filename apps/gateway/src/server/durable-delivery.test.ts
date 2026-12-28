@@ -863,7 +863,7 @@ it("recovers the pending fallback after restarting between the primary failure a
 
 it("publishes failure notices and posts the rewrite of a rejected draft, never the draft", async () => {
   const gateway = await startDeliveryFixture({
-    extraYaml: "retryMaxAttempts: 1",
+    extraYaml: "retryMaxAttempts: 1", fauxLimits: { contextWindow: 8600 },
     reviewer: { begin() {}, end() {}, async review() { return { ok: false, rewriteHint: "" }; } },
   });
   try {

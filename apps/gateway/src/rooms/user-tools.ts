@@ -12,37 +12,20 @@ import type { RoomStore } from "./store.js";
 export const userRoomToolGroup = { extensionId: "rooms", extensionDescription: "Find, read, post to, create and archive the user's rooms." };
 
 const text = { type: "string" };
+const flag = { type: "boolean" };
+const count = { type: "number" };
 const tool = (name: string, description: string, properties: Record<string, object>, required: string[] = []) =>
   ({ name, description, parameters: { type: "object", properties, required } });
 
 export const userRoomTools = [
-  tool("room_list", "List the rooms that the user can access: ID, name, the user's role, archived flag and agents.", {
-    name: { ...text, description: "Only rooms whose name contains this text. Case is ignored." },
-    archived: { type: "boolean", description: "List the archived rooms instead of the live ones." },
-  }),
-  tool("room_read", "Read one room and its threads (read-only). action=list: the room and its threads. action=search: a case-insensitive substring. action=read: messages of the room, or of thread_id. Messages have r_<n> IDs in the room and t_<n> IDs in a thread. Follow more: lines to continue.", {
-    room_id: text,
-    thread_id: { ...text, description: "Only this thread of the room." },
-    action: { type: "string", enum: ["list", "search", "read"] },
-    query: { ...text, description: "search: REQUIRED substring to find" },
-    session: { ...text, description: "room:<roomId> or thread:<threadId>. read defaults to the room." },
-    role: { type: "string", enum: ["user", "assistant", "system"] },
-    since: { ...text, description: "ISO date lower bound" },
-    until: { ...text, description: "list/search: ISO date upper bound" },
-    limit: { type: "number", description: "list default 10, search default 15" },
-    cursor: { ...text, description: "list: continuation cursor" },
-    from: { ...text, description: "read: first message ID, inclusive" },
-    to: { ...text, description: "read: last message ID, inclusive" },
-    around: { ...text, description: "read: center message ID" },
-    n: { type: "number", description: "read: messages each side of around (default 5)" },
-    full: { ...text, description: "read: expand one message ID" },
+  tool("room_list", "List the user's rooms with role and agents.", { name: { ...text, description: "Part of the name" }, archived: flag }),
+  tool("room_read", "Read a room and its threads. Same actions and arguments as session_history.", {
+    room_id: text, thread_id: text, action: { type: "string", enum: ["list", "search", "read"] }, query: text, session: text,
+    role: text, since: text, until: text, limit: count, cursor: text, from: text, to: text, around: text, n: count, full: text,
   }, ["room_id", "action"]),
-  tool("room_post", "Post a text message to a room, not to a thread. An @mention of a room agent starts that agent.",
-    { room_id: text, text }, ["room_id", "text"]),
-  tool("room_create", "Create a room for the user. This agent joins only if agent_ids names it.", {
-    name: text, agent_ids: { type: "array", items: text },
-  }, ["name"]),
-  tool("room_archive", "Archive a room. Only the room owner can do this.", { room_id: text }, ["room_id"]),
+  tool("room_post", "Post to a room. An @mention starts that room agent.", { room_id: text, text }, ["room_id", "text"]),
+  tool("room_create", "Create a room. You join only if agent_ids names you.", { name: text, agent_ids: { type: "array", items: text } }, ["name"]),
+  tool("room_archive", "Archive a room of the user.", { room_id: text }, ["room_id"]),
 ];
 
 const roomId = z.object({ room_id: z.string().min(1) });

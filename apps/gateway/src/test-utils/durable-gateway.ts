@@ -17,7 +17,7 @@ type TestUser = "local" | "alice" | "bob" | "carol" | "dave";
 type SendOptions = Pick<WsSendMessage, "clientSendId" | "sessionKey" | "sessionId" | "projectId" | "turnId" | "attachments"> & { deviceTurnToken?: string };
 type CustomModel = { provider: string; model: string; baseUrl: string; apiKey: string; headers?: Record<string, string> };
 
-type ModelLimits = Partial<{ contextWindow: number; maxTokens: number }>;
+type ModelLimits = Partial<{ contextWindow: number; maxTokens: number; alternateContextWindow: number }>;
 export type RealTestModel = { provider: string; model: string; limits?: ModelLimits; apiKey?: string };
 
 export async function startDurableTestGateway({

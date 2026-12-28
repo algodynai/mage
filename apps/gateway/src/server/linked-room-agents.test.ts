@@ -379,7 +379,8 @@ it("attaches GIF, HTML and a full-size MP4 from the borrowed agent's gateway", a
     expect(creation.status).toBe(201);
     const { id } = await creation.json() as { id: string };
     const room = "/api/rooms/" + id;
-    hub.script(...Object.keys(fixtures).map((path) => ({ tool: "room_file_attach", args: { path } })), "Shared orchard files.");
+    // send_file and room_file_attach both put the borrowed agent's file in the host room.
+    hub.script(...Object.keys(fixtures).map((path) => ({ tool: path.endsWith(".gif") ? "send_file" : "room_file_attach", args: { path } })), "Shared orchard files.");
     expect((await desktop.request(room + "/messages", json("POST", {
       clientSendId: "attach", message: "@iris please share the orchard files.",
     }))).status).toBe(200);

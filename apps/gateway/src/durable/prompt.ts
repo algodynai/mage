@@ -100,7 +100,9 @@ export async function durableInstructions(
     firstRun && FIRST_RUN_BOOTSTRAP_PROMPT,
     ...contributions,
     selfImprovementPrompt(agent),
-    `Conversation files: ${principal.conversationFiles.runtimePath}. Download and edit files here; use send_file to share the result with the user.`,
+    `Conversation files: ${principal.conversationFiles.runtimePath}. Download and edit files here; ` + (room
+      ? "Share results with room_file_create or room_file_attach. send_file also adds the file to the room files."
+      : "use send_file to share the result with the user."),
     room?.instructions && `## Room instructions\n${room.instructions}`,
     room?.notes && `## Room notes\n${room.notes}`,
     room?.files && `## Room files\n${room.files}`,

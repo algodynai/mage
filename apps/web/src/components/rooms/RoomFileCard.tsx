@@ -8,7 +8,7 @@ import { fileTypeLabel, roomFileIcon } from "./roomFiles";
 export function replyRoomFileIds(detail: FeedDetail | undefined): string[] {
   const ids = new Set<string>();
   for (const call of detail?.toolCalls ?? []) {
-    if (call.name !== "room_file_create" && call.name !== "room_file_attach" && call.name !== "room_file_update") continue;
+    if (call.name !== "room_file_create" && call.name !== "room_file_attach" && call.name !== "room_file_update" && call.name !== "send_file") continue;
     if (call.status !== "done" || call.isError || !call.result?.text) continue;
     try {
       const result: unknown = JSON.parse(call.result.text);

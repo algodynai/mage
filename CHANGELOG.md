@@ -25,6 +25,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
+- In a room, a file that an agent sends with `send_file` now goes to the room files and shows a card under the reply. A file type or size that the room refuses is now an error.
 - Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
 - A compaction in the middle of a task no longer silently cuts the running request to 500 characters. The request stays up to 3,000 characters when the summary has the space, and a cut request says how much is missing and how to read it.
 - Agent runs and private job and webhook runs can now list, search and read their own current conversation with `session_history`.

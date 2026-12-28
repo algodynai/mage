@@ -2210,6 +2210,39 @@ it.each(["sequential", "parallel"])("shows and opens both files from %s runtime 
   }
 });
 
+it("adds a runtime agent's send_file in a room to the room files", async () => {
+  let result: unknown;
+  const runtime = runtimeFixture(async ({ host, workspaceDir }) => {
+    const mcp = await host.mcp?.();
+    if (!mcp) throw new Error("Runtime has no MCP endpoint");
+    const filename = path.join(workspaceDir, "orchard.txt");
+    await fs.writeFile(filename, "Seven pear trees.");
+    result = await (await runtimeMcpRequest(mcp, "tools/call", { name: "send_file", arguments: { path: filename } })).json();
+    return { text: "Orchard sent." };
+  });
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtime] });
+  try {
+    const project = await post(gateway, "/api/chat-projects", { name: "Orchard" });
+    const { id } = await project.json() as { id: string };
+    const room = "/api/rooms/" + id;
+    expect((await post(gateway, room + "/agents", { agentId: "pilot" })).ok).toBe(true);
+    expect((await post(gateway, room + "/messages", { message: "@pilot Send the count", clientSendId: "room-count" })).ok).toBe(true);
+    await vi.waitFor(async () => {
+      const window = await (await gateway.request("local", room + "/feed")).json() as FeedWindow;
+      expect(window.items.at(-1)).toMatchObject({ role: "assistant", text: "Orchard sent." });
+      const trace = await (await gateway.request("local", room + "/feed/messages/" + window.items.at(-1)!.id)).json() as FeedDetail;
+      const { items } = await (await gateway.request("local", room + "/files")).json() as { items: { id: string; name: string }[] };
+      expect(items).toMatchObject([{ name: "orchard.txt" }]);
+      // The reply card reads the file ID from this result.
+      expect(trace.toolCalls).toMatchObject([{ name: "send_file", status: "done", isError: false }]);
+      expect(JSON.parse(trace.toolCalls[0]!.result!.text!)).toEqual({ id: items[0]!.id, name: "orchard.txt", status: "added" });
+    });
+    expect(result).toMatchObject({ result: { content: [{ type: "text", text: expect.stringContaining('"status":"added"') }] } });
+  } finally {
+    await gateway.close();
+  }
+});
+
 it("shows failed activity without cards for invalid arguments and missing runtime files", async () => {
   const runtime = runtimeFixture(async ({ host }) => {
     const mcp = await host.mcp?.();

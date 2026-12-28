@@ -29,10 +29,11 @@ export type QuestionReply = Pick<Question, "agentId" | "agentName" | "replyKey" 
 const writes = new Map<string, Promise<void>>();
 const same = (a: QuestionPlace, b: QuestionPlace) => a.every((part, index) => part === b[index]);
 const normal = (text: string) => text.trim().toLowerCase();
+export const isUserId = (userId: string) => /^[a-zA-Z0-9_-]{1,100}$/.test(userId);
 
 /** The open questions of one person, in a file beside the agent read marks. `change` returns the new list. */
 function withQuestions(dataDir: string, userId: string | undefined, change?: (questions: Question[]) => Question[] | undefined) {
-  if (userId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(userId)) throw new Error("Invalid user id");
+  if (userId !== undefined && !isUserId(userId)) throw new Error("Invalid user id");
   const file = path.join(path.dirname(getUserSessionsPath(userId, dataDir)), "agent-questions.json");
   return serializeByKey(writes, file, async () => {
     const saved = await fs.readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {

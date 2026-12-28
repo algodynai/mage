@@ -11,7 +11,7 @@ import type { RoomStore } from "../rooms/store.js";
 import { serializeByKey } from "../util/serialize.js";
 import type { OpenLoopExchange } from "./open-loops.js";
 import { checkQuestions } from "./question-check.js";
-import { applyQuestionCheck, dropQuestions, openQuestionsAt, type QuestionPlace, type QuestionReply } from "./question-store.js";
+import { applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, type QuestionPlace, type QuestionReply } from "./question-store.js";
 
 /** What a settled reply answered, and the reply itself. */
 export type PrivateTurn = {
@@ -106,6 +106,8 @@ export class Questions {
   private async judge({ userId, where, before, reply, answersOnly }: Judgement): Promise<boolean> {
     const user = account(userId);
     const open = await openQuestionsAt(this.dataDir, user, where);
+    // A queued check must not fall back to the agent's model.
+    if (!questionCheckOn()) return false;
     const result = await checkQuestions({
       agentId: reply.agentId,
       agentName: reply.agentName,
@@ -199,7 +201,8 @@ export class Questions {
   }
 
   async dropRoom(roomId: string) {
-    const users = await fs.readdir(path.dirname(getUserDataDir("any", this.dataDir))).catch(() => []);
+    const entries = await fs.readdir(path.dirname(getUserDataDir("any", this.dataDir)), { withFileTypes: true }).catch(() => []);
+    const users = entries.flatMap((entry) => entry.isDirectory() && isUserId(entry.name) ? [entry.name] : []);
     for (const userId of ["local", ...users]) {
       await this.drop(userId, Infinity, ([kind, id]) => kind === "r" && id === roomId);
     }

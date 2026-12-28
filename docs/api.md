@@ -527,13 +527,18 @@ Items are grouped and ordered:
 - `waiting`: one item for each agent question that the caller did not answer yet.
   `id` is the ID of the question, `text` the question, and `at` the time of the reply
   that first asked it. Items with a due date come first, earliest first. Then the
-  others, oldest first. A reply that asks a question is also `new` while it is unread.
+  others, oldest first.
 - `new`: one item for each Main, private thread, room or room thread with an unread
   agent reply. Newest first.
 - `working`: one item for each agent and conversation with a live run. `text` and
   `at` come from the request. Newest first. A room can also be `new`.
 - `quiet`: open threads with a message, no unread reply and no live run. `text` is
   the thread title. Oldest first. A room thread only between people is not listed.
+
+A listed question changes two of these rules for its conversation. There is no `new`
+item while the newest finished agent reply is the reply that asked it. A later reply
+that asks nothing gives a `new` item beside the question. A thread with a listed
+question has no `quiet` item.
 
 Closed and deleted threads, archived rooms, rooms of a linked gateway, and job and
 webhook runs are not listed. The list is empty when continuous-session mode is off.

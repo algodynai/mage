@@ -209,11 +209,14 @@ In a Natural conversations chat, type `@` or press the @ button. The picker list
 
 In Natural conversations, the rail item **Open loops** is above **Chats**. It opens `/open-loops`. The page covers the agents of this gateway only, not the agents of linked gateways.
 
+- **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies** or **Still open**.
 - **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
 - The working row names the agents with a live run. Open it to see where each agent works and on what.
 - **Still open** holds the quiet open threads.
 
-A row opens in place with the last exchange and a link to its chat, thread or room. An open row marks only its conversation read, and leaves **New replies** when you close it. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
+A row opens in place with the last exchange and a link to its chat, thread or room. A question row shows the exchange that asked it, then the question. An open row marks only its conversation read. A reply row leaves **New replies** when you close it. A question row stays until the question has its answer.
+
+The header counts the questions that wait. A dot on the **Open loops** rail icon shows on every page while a question waits. Without a `maintenance` model, the page says that question detection is off. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
 
 ### Agent Conversations
 

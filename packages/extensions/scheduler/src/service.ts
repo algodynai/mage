@@ -232,6 +232,7 @@ export class SchedulerService {
   private stopped = false;
   /** The switch at the last load. */
   private on?: boolean;
+  private skipOneShotsBefore?: number;
   private agentSaveChains = new Map<string, Promise<void>>();
   private executingJobs = new Set<string>();
   private runningJobStartedAtMs = new Map<string, number>();
@@ -253,8 +254,7 @@ export class SchedulerService {
   async start() {
     this.stopped = false;
     const ctx = getSchedulerContext();
-    const config = ctx.getConfig();
-    if (config.extensions?.scheduler?.enabled !== false) await applyFirstStartRule(ctx);
+    this.skipOneShotsBefore = isSwitchedOn(ctx) ? await applyFirstStartRule(ctx) : undefined;
     await this.load();
     await this.jobStore.reconcileRunningRuns();
     this.on = isSwitchedOn(ctx);
@@ -298,7 +298,7 @@ export class SchedulerService {
     // A failure here keeps the scheduler off.
     if (on && this.on === false) {
       await turnOffPastOneShots(ctx, "the scheduler was turned on");
-      await applyFirstStartRule(ctx);
+      this.skipOneShotsBefore = await applyFirstStartRule(ctx);
     }
     this.on = on;
     this.jobStore = new PerAgentScheduleStore(
@@ -442,7 +442,7 @@ export class SchedulerService {
 
     if (job.enabled) {
       job.state = job.state ?? {};
-      job.state.nextRunAtMs = computeNextRunAtMs(job.schedule, Date.now());
+      job.state.nextRunAtMs = this.nextScheduledRun(job, Date.now());
     }
 
     await this.saveAgent(agentId);
@@ -586,8 +586,16 @@ export class SchedulerService {
     for (const job of this.store.jobs as JobWithState[]) {
       if (!job.enabled) continue;
       job.state = job.state ?? {};
-      job.state.nextRunAtMs = computeNextRunAtMs(job.schedule, now);
+      job.state.nextRunAtMs = this.nextScheduledRun(job, now);
     }
+  }
+
+  private nextScheduledRun(job: ScheduleJob, now: number): number | undefined {
+    const runAt = job.schedule.runAt;
+    if (runAt !== undefined && this.skipOneShotsBefore !== undefined && Date.parse(runAt) < this.skipOneShotsBefore) {
+      return undefined;
+    }
+    return computeNextRunAtMs(job.schedule, now);
   }
 
   private async saveAgent(agentId: string) {

@@ -2826,18 +2826,18 @@ describe("SchedulerService first start", () => {
     expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringMatching(/Failed to write .*scheduler-state\.json/));
   });
 
-  it("still starts when it cannot save a turned-off job", async () => {
+  it("starts without firing an old one-shot or marking cleanup complete when its write fails", async () => {
     const { ctx, agents: [alpha] } = await setup();
-    const cronDir = path.join(alpha!.workspace, "cron");
-    await fs.chmod(cronDir, 0o500);
-    try {
-      const scheduler = createScheduler();
-      await expect(scheduler.start()).resolves.toBeUndefined();
-      expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining("turn off old one-shot jobs of agent alpha"));
-      await scheduler.stop();
-    } finally {
-      await fs.chmod(cronDir, 0o700);
-    }
+    vi.spyOn(fs, "writeFile").mockRejectedValueOnce(Object.assign(new Error("Read-only file system"), { code: "EROFS" }));
+    const scheduler = createScheduler();
+    await scheduler.start();
+    expect.soft((await scheduler.list("alpha"))[0]).not.toHaveProperty("state.nextRunAtMs", expect.any(Number));
+    await scheduler.runDueJobs();
+
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining("turn off old one-shot jobs of agent alpha"));
+    await expect.soft(fs.access(path.join(ctx.getDataDir(), "scheduler-state.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect.soft(readMarker(alpha!)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await readJob(alpha!)).enabled).toBe(true);
   });
 
   it("runs no job when disabled, and still lists and adds jobs", async () => {

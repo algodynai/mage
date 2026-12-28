@@ -119,7 +119,7 @@ async function saveFeature(c: Context) {
     // Agent Conversations is a core extension, so its setting is a root key.
     if (id === "agentConversations") config.agentConversations = { ...config.agentConversations, enabled };
     else config.extensions = { ...config.extensions, [id]: { ...config.extensions?.[id], enabled } };
-  }, () => [{ field: "enabled", before, after: enabled }], () => readFeature(id));
+  }, () => diffSettings({ enabled: before }, { enabled }), () => readFeature(id));
 }
 
 export function createFeaturesRoutes(deps: {

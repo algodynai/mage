@@ -163,3 +163,11 @@ it("says that it asked to add when the link did not confirm the addition", () =>
     expect(queryByText(root, "Added to Pom's request")).toBeNull();
   });
 });
+
+it("says that it asked to add while the addition waits for the OK", () => {
+  withActivity([ask({ id: "add", arguments: { action: "steer", runId: "run-pom", message: "Also check the budget" },
+    result: { text: JSON.stringify({ runId: "run-pom", agent: "pom@ridge", addition: "waiting_for_ok" }) } })], maps(run()), (root) => {
+    expect(getByText(root, "Asked to add to Pom's request")).toBeTruthy();
+    expect(queryByText(root, "Added to Pom's request")).toBeNull();
+  });
+});

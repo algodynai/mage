@@ -75,7 +75,7 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
       <Show when={yourTeams.eligible()}>{accountItem("teams", "users", "Your teams", yourTeams.count)}</Show>
       <Show when={pairings()}>{accountItem("pairings", "handshake", "Pairings")}</Show>
       <Show when={!capabilities.multiUser && capabilities.relayLink?.available === true}>{accountItem("linked-gateways", "link", "Linked gateways")}</Show>
-      <Show when={capabilities.remoteAccess === "device"}>{accountItem("remote-access", "globe", "Remote access")}</Show>
+      <Show when={capabilities.remoteAccess}>{accountItem("remote-access", "globe", "Remote access")}</Show>
       <Show when={capabilities.multiUser}>{accountItem("linked-devices", "laptop", "Linked devices")}</Show>
     </SidebarGroup>
     <Show when={!capabilities.multiUser}>

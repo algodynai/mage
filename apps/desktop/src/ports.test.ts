@@ -47,3 +47,17 @@ describe("pickPorts with a fixed gateway port", () => {
     );
   });
 });
+
+// ALG-1203: the ports seam, from the Testing Decisions of the issue.
+describe("pickPorts with a fixed UI port", () => {
+  it("keeps the fixed port and moves the other ports away from it", async () => {
+    expect(await pickPorts(async () => true, undefined, 4000)).toEqual({ gatewayPort: 4001, uiPort: 4000, appsPort: 4002 });
+    expect(await pickPorts(async (p) => p !== 3000, undefined, 3007)).toEqual({ gatewayPort: 4000, uiPort: 3007, appsPort: 4001 });
+  });
+
+  it("fails with the port when it is in use", async () => {
+    await expect(pickPorts(async (p) => p !== 3000, undefined, 3000)).rejects.toThrow(
+      "Port 3000 is in use. Remote access needs this port. Quit the program that uses it, then select Restart."
+    );
+  });
+});

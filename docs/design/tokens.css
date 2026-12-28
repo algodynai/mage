@@ -70,6 +70,9 @@
   --on-ink: var(--surface);
   --on-danger: var(--surface);
   --on-danger-solid: #ffffff;
+  /* A QR code is black on white in both themes, so that each camera reads it. */
+  --qr-paper: #ffffff;
+  --qr-ink: #000000;
   --primary: var(--ink);
   --primary-solid: var(--primary);
   --primary-text: oklch(from var(--primary) min(l, .5) c h);

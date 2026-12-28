@@ -7,18 +7,21 @@ type Env = { Variables: { remoteAccess: RemoteAccess } };
 
 function status(c: Context<Env>) {
   const remoteAccess = c.get("remoteAccess");
+  const hostName = remoteAccess.hostName();
   return c.json({
-    hostName: remoteAccess.hostName(),
+    hostName,
     uiPort: remoteAccess.uiPort(),
     devices: remoteAccess.store.devices(),
     link: remoteAccess.store.link(),
+    reachable: remoteAccess.addressCheck.read(hostName),
   });
 }
 
 async function saveHostName(c: Context<Env>, hostName: string | undefined) {
   await writeConfig((config) => {
     if (hostName === undefined) delete config.remoteAccess;
-    else config.remoteAccess = { ...config.remoteAccess, hostName };
+    // The desktop app starts on this UI port, so the HTTPS proxy of the user keeps its target.
+    else config.remoteAccess = { ...config.remoteAccess, hostName, uiPort: c.get("remoteAccess").uiPort() };
   });
   // Reading the new name ends the sessions of the old one, and that closes their sockets now.
   return status(c);
@@ -59,6 +62,14 @@ export function createRemoteAccessRoutes(): Hono<Env> {
     c.get("remoteAccess").store.signOut(access.sessionId);
     c.header("set-cookie", clearedDeviceCookie);
     return c.body(null, 204);
+  });
+
+  // Public on the host name: the address check of this gateway asks itself.
+  routes.get("/ping", (c) => {
+    if (requestAccess(c)!.class !== "public") return c.notFound();
+    const challenge = c.req.query("challenge");
+    if (!challenge || challenge.length > 128) return c.json({ error: "invalid_challenge" }, 400);
+    return c.json({ answer: c.get("remoteAccess").addressCheck.answer(challenge) });
   });
 
   // Each route below changes who gets in.

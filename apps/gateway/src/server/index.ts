@@ -517,6 +517,7 @@ function startLockedServer(
   if (server.listening) recordListener();
   else server.once("listening", recordListener);
   server.once("close", () => setGatewayListener(undefined));
+  server.once("close", remoteAccess.addressCheck.stop);
 
   // The packaged app has no Vite. With a built UI directory, a second loopback listener serves it on the UI port.
   const webDist = readEnv("WEB_DIST");
@@ -545,6 +546,7 @@ function startLockedServer(
     shuttingDown = true;
     console.log("[gateway] Graceful shutdown initiated");
     stopApps();
+    remoteAccess.addressCheck.stop();
     try {
       cleanupOrphanContainers();
     } catch (error) {

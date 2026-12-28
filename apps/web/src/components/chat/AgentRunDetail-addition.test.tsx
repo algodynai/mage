@@ -55,6 +55,13 @@ it.each([["working", "Not read yet"], ["stopped", "Not read"]] as const)(
     });
   });
 
+it("says that an addition of a live run waits for your OK", () => {
+  withRun(detail({ additions: [{ id: "a1", text: "Also update the changelog.", sentAt: 3_000, waitsForOk: true }] }), (root) => {
+    order(root, "Writing the changelog.", "Added by Pom", "Waiting for your OK", "Also update the changelog.");
+    expect(root.textContent).not.toContain("Not read yet");
+  });
+});
+
 it("says why an addition was not delivered", () => {
   withRun(detail({ status: "done", additions: [{ id: "a1", text: "Also update the changelog.", sentAt: 3_000,
     error: "Grug had already finished." }] }), (root) => {

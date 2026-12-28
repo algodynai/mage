@@ -257,7 +257,7 @@ While a job runs, its run page has **Stop** in place of **Run now**. Stop ends t
 - `?run=<run ID>` selects a run. `?run=first` selects the first agent. Without `run`, the page selects the run that needs your OK, else the first working run, else the first agent.
 - In a wide layout, the run detail opens beside the outline and the selection replaces the history entry. When the page without the 420 px panel is 760 px wide or less, the page only highlights the default run. A tap opens a bottom sheet and Back closes it.
 - The page updates while a run or the first agent is live. **Stop conversation** asks for confirmation, then stops all runs.
-- A request that needs your OK shows its card in the detail of the run that asks.
+- A request that needs your OK shows its card in the detail of the run that asks. A card for an addition to a request also shows in the run that asks.
 - A conversation that a job or a webhook started names the schedule or webhook in place of a person, with a link to its run page. **Stop conversation** also ends that job or webhook run.
 - A conversation that started on a linked gateway reads from that gateway, the home gateway. It shows the request, the place, the first agent and the summary. **Stop conversation** stops the runs on both gateways, and the approval card works there.
 - The run of an agent on this computer is read and stopped on this computer. Its path and hop line use the names of the header.
@@ -538,6 +538,10 @@ reuse repeats `tool-input`/`tool-result` during one view lifetime (the stable sp
 sends `tool-input` once; see [ext-apps #430](https://github.com/modelcontextprotocol/ext-apps/issues/430)).
 Payload shapes follow SDK 1.7.5. Apps must handle repeated input and result events
 to support reuse; the host currently has no per-server opt-out.
+
+## Remote access on the computer
+
+**Settings › Remote access** saves the host name, shows the QR code of a one-time link and signs out all devices. **No answer yet** shows when the gateway cannot reach its own address. See [Remote access](self-hosting.md#remote-access-single-user).
 
 ## Remote access on a device
 

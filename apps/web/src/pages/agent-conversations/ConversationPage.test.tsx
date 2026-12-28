@@ -59,6 +59,10 @@ const emit = (event: object) => { for (const socket of sockets) socket.onmessage
 const ask = (approvalId: string, parentRunId: string | undefined, conversationId = "c1") => ({ type: "device_approval_request", approvalId, chat: "session:main", agentId: "iris",
   ask: { asking: { id: "pom@studio", name: "Pom" }, asked: { id: "lode", name: "Lode" }, message: `Run ${approvalId}`,
     runId: "r", conversationId, parentRunId, requestedAt: NOW, endsAt: NOW + 60_000, connected: true } });
+const addition = (runId: string) => {
+  const request = ask("more", undefined);
+  return { ...request, ask: { ...request.ask, runId, addsTo: "Clear the blockers" } };
+};
 const changed = () => {
   for (const socket of sockets) socket.onmessage?.({ data: JSON.stringify({ type: "agent_run_changed", runId: "x", status: "done" }) });
 };
@@ -388,6 +392,29 @@ describe("approval card", () => {
     for (const socket of sockets) socket.onclose?.();
     await waitFor(() => expect(card.textContent).toContain("The connection is lost."));
   });
+
+  it("shows the card of an addition in the parent of the run that gets it", async () => {
+    const base = detail();
+    conversation = detail({ runs: [{ ...base.runs[0]!, needsOk: true }, base.runs[1]!] });
+    mount();
+    await waitFor(() => expect(run()).toEqual(["Pom’s run"]));
+    await waitFor(() => expect(sockets.length).toBeGreaterThan(1));
+    await Promise.resolve();
+    emit(addition("lode1"));
+    await waitFor(() => getByRole(container, "group", { name: "Pom wants to add to its request to Lode on this Mac" }));
+  });
+
+  it.each([["has no parent", "pom1"], ["is not in the outline", "gone"]])(
+    "shows the card of an addition in the first agent when the run that gets it %s", async (_, runId) => {
+      const base = detail();
+      conversation = detail({ first: { ...base.first, needsOk: true } });
+      mount("/agent-conversations/c1?run=first");
+      await waitFor(() => expect(run()).toEqual(["Iris’s run"]));
+      await waitFor(() => expect(sockets.length).toBeGreaterThan(1));
+      await Promise.resolve();
+      emit(addition(runId));
+      await waitFor(() => getByRole(container, "group", { name: "Pom wants to add to its request to Lode on this Mac" }));
+    });
 
   it("opens a sheet, without the phone presentation, when a side panel would leave 760 px or less", async () => {
     width = 1100;

@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Remote access, the computer side: **Settings › Remote access** replaces the `curl` commands. The gateway checks that it can reach its own host name, and the desktop app keeps its UI port while a host name is set.
 - Remote access: a signed-in device has the agents of linked gateways, as the computer does: chats, rooms, files, dashboards, extension pages and device-tool approvals. Sign-out ends the open views of the device. Only the computer links a gateway.
 - An agent of a linked gateway can add to a request that an agent on your computer still works on (`ask_agent` `steer`). You get a card for each addition, and the agent gets it only after you allow it.
 - Remote access, the screens on the device: a one-time link signs a phone or another computer in with no button, and the web app works there, with local dashboards and their edits. A device that is not signed in says how to get a new link, and **Settings › Remote access** signs it out. A `localhost` dashboard link in a chat opens on the device.
@@ -31,6 +32,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 - **⚠ BREAKING** The data folder of a sandboxed agent is now `<workspace>/data`, and the agent can read and write it also when the workspace is read-only. Uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. At the start, Mage moves the old folders from `$MAGE_HOME/agents/<id>`. If both data folders have files, the sandbox of that agent does not start until you keep one. A backup of `$MAGE_HOME` alone does not include the data of an external agent.
+- While an addition to a request waits for your OK, the chat, the conversation page and the run detail now say that it is an addition. The run detail and the steps of the asking agent do not show it as arrived.
 - Room names in the sidebar start closer to the `#`, so long names show more text.
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 
@@ -41,6 +43,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Chat: a jump to a message no longer leaves a large blank area below the last message.
 - HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
 - In a room, a file that an agent sends with `send_file` now goes to the room files and shows a card under the reply. A file type or size that the room refuses is now an error.
 - Sandboxed agents with an external workspace see their `data` folder and dashboards again, and the legacy sandbox starts on a read-only workspace without `data` or `uploads` folders.

@@ -291,8 +291,8 @@ describe("Remote access in Settings", () => {
     expect(item.getAttribute("href")).toBe("/settings/remote-access");
   });
 
-  it.each(["computer", "plain"] as const)("is not there and its page goes to General (%s)", async (answer) => {
-    gateway = answer;
+  it("is not there and its page goes to General without the capability", async () => {
+    gateway = "plain";
     open("/settings/remote-access");
 
     await waitFor(() => expect(location.pathname).toBe("/settings/general"));

@@ -16,7 +16,7 @@ import { cutTimelineBars, type TimelineSpan, type TimelineStep, type TimelineWai
 import { requireActorExecution, userMayReadTeamRuns } from "../extensions/runtime.js";
 import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
 import { agentConversationsOn, hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
-import { deliverRunFiles, discardRunFiles, parseRunFiles, removeRunFiles, runFileList, snapshotRunFiles, type RunFile, type RunFileSource } from "./run-files.js";
+import { deliverRunFiles, discardRunFiles, parseRunFiles, removeRunFiles, runFileList, snapshotRunFiles, toPublicRunFiles, type RunFile, type RunFileSource } from "./run-files.js";
 
 export type AgentRunStatus = "working" | "waiting" | "done" | "failed" | "stopped";
 
@@ -1628,12 +1628,7 @@ export class AgentRunsService {
     const host = await this.opts.hostFor(run.askedAgentId);
     const trace = await host.agentRunTrace(run.sessionKey, run.firstEntry, this.lastEntryOf(run), run.requestId);
     const tree = await this.visibleTree(viewerOwner, run.conversationId);
-    const { files, replyFiles } = this.filesOf(run);
-    const shown = (list: RunFile[]) => list.map(({ fileId, name, size, mimeType }) => ({ ...(fileId && { fileId }), name, size, mimeType }));
-    return {
-      steps: tree.steps(trace, run.id),
-      ...(files.length && { files: shown(files) }), ...(replyFiles.length && { replyFiles: shown(replyFiles) }),
-    };
+    return { steps: tree.steps(trace, run.id), ...toPublicRunFiles(this.filesOf(run)) };
   }
 
   keptSteps(runId: string): KeptSteps | undefined {

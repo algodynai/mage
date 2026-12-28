@@ -153,6 +153,12 @@ function formatFileSize(size: number) {
   return size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** The files of a run as a client gets them: without paths and errors. */
+export function toPublicRunFiles({ files, replyFiles }: { files: RunFile[]; replyFiles: RunFile[] }) {
+  const shown = (list: RunFile[]) => list.map(({ fileId, name, size, mimeType }) => ({ ...(fileId && { fileId }), name, size, mimeType }));
+  return { ...(files.length && { files: shown(files) }), ...(replyFiles.length && { replyFiles: shown(replyFiles) }) };
+}
+
 /** The list that an agent reads. */
 export function runFileList(files: readonly RunFile[]) {
   if (!files.length) return "";

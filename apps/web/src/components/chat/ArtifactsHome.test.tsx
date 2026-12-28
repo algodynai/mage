@@ -221,17 +221,21 @@ test("copying a link shows Copied in the row for a moment, and nothing when the 
   const { screen } = mount();
   await openDashboards(screen);
   const row = () => screen.getByRole("button", { name: "Open Spending by month" }).closest("li")!;
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: dashboardsNow });
   menuOf(screen, "Spending by month");
   fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" }));
-  await vi.waitFor(() => expect(within(row()).getByRole("status").textContent).toBe("Copied"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(within(row()).getByRole("status").textContent).toBe("Copied");
   expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/d/spending`);
   expect(screen.queryByRole("menu")).toBeNull();
-  await new Promise((resolve) => setTimeout(resolve, 1600));
+  await vi.advanceTimersByTimeAsync(1500);
   expect(within(row()).getByRole("status").textContent).toBe("4:10 PM");
 
   menuOf(screen, "Spending by month");
   fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" }));
-  await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(writeText).toHaveBeenCalledTimes(2);
   expect(within(row()).getByRole("status").textContent).toBe("4:10 PM");
 });
 

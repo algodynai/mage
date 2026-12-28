@@ -113,11 +113,17 @@ test("Copy link copies the dashboard URL and shows Copied for a moment", async (
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   mount();
   const copy = await vi.waitFor(() => getByRole(document.body, "button", { name: "Copy link" }));
-  fireEvent.click(copy);
-  await vi.waitFor(() => expect(copy.querySelector(".lucide-check")).not.toBeNull());
-  expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/d/${spending.id}`);
-  await new Promise((resolve) => setTimeout(resolve, 1600));
-  expect(copy.querySelector(".lucide-check")).toBeNull();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(copy);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(copy.querySelector(".lucide-check")).not.toBeNull();
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/d/${spending.id}`);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(copy.querySelector(".lucide-check")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("Annotate appears when the framed page announces itself, and toggles through the header", async () => {

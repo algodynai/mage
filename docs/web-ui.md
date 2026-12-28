@@ -560,7 +560,8 @@ A device is a browser on the configured host name of [Remote access](self-hostin
 - **This device isn’t signed in** — replaces the whole app after `401 device_sign_in_required` or `403 forbidden_host`, also while the app is open. `/login` does not show on a device.
 - `/settings/remote-access` — on a device only, **Sign out this device** ends this session and leaves the other devices signed in.
 - Local dashboards use `https://<host name>` for their content policy, edit address and list links. A `http://localhost:<port>/d/<id>` link in a chat or a room opens on the present address.
-- Linked-gateway agents and interactive MCP Apps are not available on a device. Connecting an account with OAuth usually needs the computer.
+- Agents of linked gateways work on a device as on the computer: the list, chats, rooms, files, dashboards, extension pages and device-tool approvals. Only the computer links a gateway, so `/settings/linked-gateways` (and `/remote-gateways`) leads to `/settings/remote-access`.
+- Interactive MCP Apps are not available on a device. Connecting an account with OAuth usually needs the computer.
 
 ## Old bookmarks
 

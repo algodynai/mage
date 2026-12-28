@@ -56,6 +56,13 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** Paths that sandboxed frames call. They send `Origin: null`. */
 const SANDBOX_PATH = /^\/(?:d|d-assets|x)\/|^\/api\/relay\/(?:dashboard-views|extension-views)(?:\/|$)/;
 
+/**
+ * The requests of an open linked view that carry no cookie. The view handlers check the handle and the device
+ * session that made the view.
+ */
+const VIEW_WRITE = /^\/api\/relay\/(?:dashboard-views\/[A-Za-z0-9_-]{43}\/(?:edit|add)|extension-views\/[A-Za-z0-9_-]{43}\/x\/.+\/[A-Za-z0-9_-]{1,64})$/;
+const VIEW_PAGE = /^\/api\/relay\/extension-views\/[A-Za-z0-9_-]{43}\/x\//;
+
 /** Public at any host: each has its own secret, or holds nothing private. */
 function isOpenPath(method: string, pathname: string): boolean {
   if (pathname.startsWith("/hooks/") || pathname.startsWith("/internal/")) return true;
@@ -165,10 +172,15 @@ export function createRemoteAccess(deps: {
         if (method === "POST" && origin !== null && origin !== ownOrigin) return refuse(403, "untrusted_origin");
         return { class: "public", token };
       }
-      if (!upgrade && origin === "null" && isSignedPageWrite(method, pathname) && store.devices() > 0) return { class: "public" };
+      const opaqueWrite = origin === "null" && (isSignedPageWrite(method, pathname) || (method === "POST" && VIEW_WRITE.test(pathname)));
+      if (!upgrade && opaqueWrite && store.devices() > 0) return { class: "public" };
       if (origin === "null" && !sandboxed) return refuse(403, "untrusted_origin");
       const sessionId = token && store.session(token);
-      if (!token || !sessionId) return refuse(401, "device_sign_in_required");
+      if (!token || !sessionId) {
+        // An extension page that reloads itself sends no cookie and no `Origin`.
+        if (!upgrade && method === "GET" && origin === null && VIEW_PAGE.test(pathname) && store.devices() > 0) return { class: "public" };
+        return refuse(401, "device_sign_in_required");
+      }
       if ((upgrade || !READ_METHODS.has(method)) && origin !== ownOrigin) return refuse(403, "untrusted_origin");
       return { class: "device", sessionId, token };
     }
@@ -218,7 +230,7 @@ export function requestAccess(c: Context): Access | undefined {
   return (c.env as RemoteAccessBindings | undefined)?.access;
 }
 
-/** A signed-in device. It gets no linked-gateway data and it cannot make a new way in. */
+/** A signed-in device. It cannot make a new way in. */
 export function isDeviceRequest(c: Context): boolean {
   return requestAccess(c)?.class === "device";
 }

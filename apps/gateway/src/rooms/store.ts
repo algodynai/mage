@@ -874,11 +874,6 @@ export class RoomStore {
     return membership?.peer ? undefined : membership;
   }
 
-  /** True when the room has, or had, an agent of a linked gateway. */
-  hasBorrowedAgent(roomId: string): boolean {
-    return this.memberships(roomId).some((member) => member.peer);
-  }
-
   memberships(roomId: string): RoomMembership[] {
     return this.open().prepare(`
       SELECT room_agents.*, rooms.ownerUserId FROM room_agents JOIN rooms ON rooms.id = roomId

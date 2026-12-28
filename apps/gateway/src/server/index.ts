@@ -9,7 +9,7 @@ import { desktopSetupGuard } from "../desktop/guard.js";
 import { createDesktopSetupRoutes } from "../desktop/setup.js";
 import { serve } from "@hono/node-server";
 import path from "node:path";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono } from "hono";
 import { startAppsListener } from "../mcp-apps/views.js";
 import { closeRuntimeToolServer } from "../runtime-tools/server.js";
 import { startUiListener } from "./ui-listener.js";
@@ -37,6 +37,8 @@ import { accessLogger } from "./access-log.js";
 import { compressJson } from "./compress-json.js";
 import { allowedCorsOrigins } from "./origins.js";
 import { relayConfigurationHttp, relayHttp } from "../relay/http.js";
+import { endDashboardViewsOfSessions } from "../relay/dashboard-view-snapshots.js";
+import { endExtensionViewsOfSessions } from "../relay/extension-views.js";
 import { GATEWAY_LIST_PATH } from "../relay/configuration.js";
 import { relayDeviceApi } from "../relay/device-routes.js";
 import { dashboardViewHttp, ownsDashboardViewPath } from "../relay/dashboard-views.js";
@@ -51,7 +53,7 @@ import { createDashboardAssetRoutes, createDashboardRoutes } from "../canvas/rou
 import { getDashboardRegistry } from "../canvas/store.js";
 import { resolveDashboardHttpActor, listDashboardRecipients, dashboardOwnerName, authenticateDashboardRequest } from "../canvas/http-auth.js";
 import { createExtensionPageRoutes, isExtensionTokenRoute } from "../extensions/page-routes.js";
-import { createRemoteAccess, isDeviceRequest, remoteAccessCheck, requestAccess } from "../remote-access/gate.js";
+import { createRemoteAccess, remoteAccessCheck, requestAccess } from "../remote-access/gate.js";
 import { createRemoteAccessRoutes } from "../remote-access/routes.js";
 import { createUserRemoteAccessRoutes, createUserSignIn } from "../remote-access/user-routes.js";
 import { allowsCatalogWriteOrigin } from "./extension-catalog-policy.js";
@@ -111,11 +113,9 @@ app.use("*", (c, next) => {
 });
 app.use("*", accessLogger());
 app.use("/api/*", compressJson());
-// A signed-in device gets no linked-gateway data, so each linked-gateway handler lets its requests pass.
-const linked = (handler: MiddlewareHandler): MiddlewareHandler => (c, next) => isDeviceRequest(c) ? next() : handler(c, next);
 // The mounts match every path so encoded and mixed-case viewer targets get local refusals.
-app.use("*", linked(dashboardViewHttp()));
-app.use("*", linked(extensionViewHttp()));
+app.use("*", dashboardViewHttp());
+app.use("*", extensionViewHttp());
 app.route("/internal", internalTools);
 app.route("/x", createExtensionPageRoutes({
   getRuntime: currentExtensionRuntime,
@@ -162,7 +162,7 @@ app.use("/api/model-access/*", setupGuard);
 app.route("/api/model-access", modelAccess.routes);
 app.on("POST", "/api/agents", setupGuard);
 app.route("/api/agents", createAgentRoutes(CONFIG_DIR, modelAccess.listModels, createInstructionWriter(modelAccess.getAuth)));
-const configurationRelay = linked(relayConfigurationHttp());
+const configurationRelay = relayConfigurationHttp();
 app.use("/api/*", (c, next) => {
   // Local multi-user mode keeps the relay off. Only the gateway list answers there, with an explicit refusal.
   if (currentExtensionRuntime().isEnabled("multiUser") && c.req.path !== GATEWAY_LIST_PATH) return next();
@@ -317,8 +317,8 @@ if (readEnv("DEV")) {
   );
 }
 
-app.use("/api/*", linked(relayDeviceApi()));
-app.use("/api/*", linked(relayHttp()));
+app.use("/api/*", relayDeviceApi());
+app.use("/api/*", relayHttp());
 
 app.all("/api/*", async (c) => {
   const url = new URL(c.req.url);
@@ -495,8 +495,7 @@ function startLockedServer(
         status: run.status,
         // The broker checks it for a team run and does not send it.
         askedAgent: run.askedAgentId,
-        crossedLink: durableWeb.agentRuns.crossedLink(run.conversationId) || (roomId !== undefined && rooms.hasBorrowedAgent(roomId)),
-      } as WsAgentRunChangedEvent & { askedAgent: string; crossedLink: boolean });
+              } as WsAgentRunChangedEvent & { askedAgent: string });
     }
   };
   // The link sessions of a multi-user gateway live in its extension. Settings can turn it on while the gateway runs.
@@ -508,6 +507,11 @@ function startLockedServer(
     isExtensionTokenRoute: (method, pathname) => isExtensionTokenRoute(currentExtensionRuntime(), method, pathname),
     isMultiUser: () => currentExtensionRuntime().isEnabled("multiUser"),
     onHostNameChanged: () => multiUser?.getLinkSessions()?.endAll(),
+  });
+  // The linked views of a session end with it. The store lives as long as this server.
+  remoteAccess.store.onSessionsEnded((ended) => {
+    endDashboardViewsOfSessions(ended);
+    endExtensionViewsOfSessions(ended);
   });
   const server = serve({
     fetch: (request, env) => app.fetch(request, { ...env, durableWeb, opsMetrics, rooms, remoteAccess }),

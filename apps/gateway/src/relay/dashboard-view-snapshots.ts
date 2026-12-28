@@ -29,6 +29,8 @@ type Snapshot = {
   /** Hash of the link that issued the snapshot. Unlink, relink, and a new link generation change it. */
   link: string;
   origin: string;
+  /** The device session that made the snapshot. Undefined: this computer made it. */
+  session?: string;
   instance: string;
   dashboardId: string;
   query: string;
@@ -105,6 +107,7 @@ export type NewSnapshot = {
   meta: DashboardEmbedMeta;
   bytes: Buffer;
   pageUrl: string;
+  session?: string;
 };
 
 export type StoredSnapshot = { handle: string; instance: string; expiresAt: number };
@@ -139,6 +142,7 @@ export function storeDashboardViewSnapshot(
 export type ResolvedSnapshot = {
   gateway: RemoteGateway;
   origin: string;
+  session?: string;
   instance: string;
   dashboardId: string;
   meta: DashboardEmbedMeta;
@@ -158,6 +162,7 @@ export function resolveDashboardViewSnapshot(handle: string, now = Date.now()): 
   return {
     gateway,
     origin: snapshot.origin,
+    session: snapshot.session,
     instance: snapshot.instance,
     dashboardId: snapshot.dashboardId,
     meta: snapshot.meta,
@@ -165,6 +170,13 @@ export function resolveDashboardViewSnapshot(handle: string, now = Date.now()): 
     expiresAt: snapshot.expiresAt,
     state: snapshot.bytes ? "ready" : "delivered",
   };
+}
+
+export function endDashboardViewsOfSessions(sessionIds: string[]): void {
+  for (const [handle, snapshot] of snapshots) {
+    if (snapshot.session !== undefined && sessionIds.includes(snapshot.session)) snapshots.delete(handle);
+  }
+  scheduleCleanup();
 }
 
 /** The shell of a snapshot loads once. A second request gets a refusal. */

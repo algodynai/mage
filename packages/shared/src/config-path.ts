@@ -13,9 +13,9 @@ export function sanitizePathSegment(segment: string): string {
   return segment.replace(/[^a-zA-Z0-9._-]/g, "_") || "default";
 }
 
-export function getAgentDataDir(homeDir: string, agentId: string): string {
-  const root = homeDir === "~" || homeDir.startsWith("~/") ? expandPath(homeDir) : path.resolve(homeDir);
-  return path.join(root, "agents", sanitizePathSegment(agentId), "data");
+/** The data folder of an agent, with or without a sandbox. */
+export function getAgentDataDir(workspaceDir: string): string {
+  return path.join(expandPath(workspaceDir), "data");
 }
 
 function trimValue(value: string | undefined): string | undefined {

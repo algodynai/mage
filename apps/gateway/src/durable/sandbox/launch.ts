@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { AgentConfig, GatewayConfig } from "@mage/shared";
+import { sanitizePathSegment, type AgentConfig, type GatewayConfig } from "@mage/shared";
 import {
-  buildContainerArgs, buildVolumeMounts, CONTAINER_DATA_DIR, CONTAINER_PROJECT_FILES_DIR, getAgentDataDir, getDurableMaskDir, getDurableSandboxSnapshotsDir, getSessionUploadsDir, maskedDurableDirs,
+  buildContainerArgs, buildVolumeMounts, CONTAINER_PROJECT_FILES_DIR, getAgentDataDir, getDurableMaskDir, getDurableSandboxSnapshotsDir, maskedDurableDirs,
   type ContainerVolumeMount,
 } from "../../agents/container.js";
 import { resolveWorkspaceDir } from "../../config/index.js";
@@ -37,11 +37,11 @@ export function buildDurableSandboxMounts(agent: AgentConfig, config: SandboxCon
   const conversationFiles = scopedPath(scope.conversationFiles);
   const roomFiles = scope.roomFiles && scopedPath(scope.roomFiles);
   const agentsDir = path.join(home, "agents");
-  const agentDir = path.dirname(getAgentDataDir(home, agent.id));
+  const agentDir = path.join(agentsDir, sanitizePathSegment(agent.id));
   const stateDir = fs.existsSync(agentDir) ? fs.realpathSync(agentDir) : agentDir;
-  const data = path.join(stateDir, "data");
+  const data = getAgentDataDir(workspace);
   const reviewLogs = path.join(data, "human-chat");
-  const gatewayDirs = ["sessions", "users", "conversation-files", "media", "ipc", "run", "trash", "backups"];
+  const gatewayDirs = ["sessions", "users", "conversation-files", "media", "ipc", "run", "trash", "backups", "uploads"];
   if (relativeWithin(workspace, home) !== undefined || relativeWithin(workspace, agentsDir) !== undefined ||
       (relativeWithin(agentsDir, workspace) !== undefined && relativeWithin(stateDir, workspace) === undefined) ||
       gatewayDirs.some((name) => relativeWithin(path.join(home, name), workspace) !== undefined)) {
@@ -50,20 +50,17 @@ export function buildDurableSandboxMounts(agent: AgentConfig, config: SandboxCon
   const mask = getDurableMaskDir(home);
   const masks = [
     path.join(stateDir, path.basename(path.dirname(legacyDurableStorePath(home, agent.id)))),
-    path.join(stateDir, path.basename(path.dirname(getSessionUploadsDir(home, agent.id, "session")))),
+    path.join(stateDir, "uploads"),
     path.join(workspace, "cron"),
     path.join(workspace, "dreams"),
     reviewLogs,
   ];
-  const directories = new Set([data, reviewLogs, mask, conversationFiles, path.join(workspace, "data"), path.join(workspace, "files")]);
+  const directories = new Set([data, reviewLogs, mask, conversationFiles, path.join(workspace, "files")]);
   if (masks.some((dir) => relativeWithin(dir, workspace) !== undefined)) {
     throw new Error("Sandbox workspace is inside a masked directory.");
   }
   const mounts = buildVolumeMounts({ ...agent, workspace }, config.sandbox ?? {}, home, undefined, scope.userId, config.onecli, undefined, "durable", config.agents);
   for (const relative of maskedDurableDirs(workspace, config.agents)) directories.add(path.join(workspace, relative));
-  for (const mount of mounts) {
-    if (mount.target === CONTAINER_DATA_DIR && mount.source === getAgentDataDir(home, agent.id)) mount.source = data;
-  }
   mounts.push(
     { source: conversationFiles, target: CONTAINER_FILES_DIR, readonly: false },
     { source: mask, target: "/workspace/data/human-chat", readonly: true },

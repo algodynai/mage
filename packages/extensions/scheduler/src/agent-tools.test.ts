@@ -432,7 +432,7 @@ describe("scheduler agent tools", () => {
     setSchedulerContext(ctx);
     await writeScript(alpha.workspace, "scripts/gate.sh");
     await writeScript(mounted, "gate.sh");
-    await writeScript(path.join(tmpDir, "agents", "alpha", "data"), "gate.sh");
+    await writeScript(path.join(alpha.workspace, "data"), "gate.sh");
     const tools = await schedulerExtension.getAgentTools!(alpha, { config });
     const create = tools.find((tool) => tool.name === "scheduler.create_job")!;
     const update = tools.find((tool) => tool.name === "scheduler.update_job")!;

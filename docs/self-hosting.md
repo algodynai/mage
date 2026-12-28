@@ -84,7 +84,10 @@ Back up:
 - `$MAGE_HOME/mage.json`, `.env`, agent workspaces, auth/OAuth stores
 - canonical `history/` and session maps
 - scheduler outputs and board content roots
+- `uploads/`, the attachment copies of sandboxed agents with external workspaces
 - `auth.db` when multi-user mode is enabled
+
+Agent data is in `<workspace>/data`. A backup of `$MAGE_HOME` alone does not include the data of an external agent, so back up its workspace too. The Durable backup did not include `data` before, and does not include it now. A sandboxed agent can read and write `<workspace>/data`, also when the workspace is read-only. On the first start after the upgrade, Mage moves the old data and upload folders of sandboxed external agents. See [Data and upload folders](data-layout.md#data-and-upload-folders).
 
 The agent stores are in the agent workspaces (`<workspace>/durable/`), and a plain file copy of a live store is not a safe backup. Use [Durable backup and restore](durable-operations.md#back-up-durable) for the agent stores, room log, media, conversation files and chat projects. Protect backups as secrets. Stop the gateway or use storage-aware snapshots for the additional data listed above.
 

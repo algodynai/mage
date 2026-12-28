@@ -1,12 +1,10 @@
-import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_AGENT_DISCOVERY, getConfigPath, hasGlobMagic, loadConfig, resolvePathFromConfig } from "../config/index.js";
 import { DurableStoreConflictError, legacyDurableStorePath, prepareDurableStore } from "../durable/store-path.js";
-import { logError } from "../logging.js";
 import { writeJsonAtomic } from "../util/atomic-write.js";
-import { verifyCopy } from "../util/verify-copy.js";
+import { moveDirectory } from "../util/move-directory.js";
 import { AgentManagementError, withAgentsLock } from "./files.js";
 
 const activeYaml = "agent.yaml";
@@ -71,44 +69,12 @@ export async function listAgentTrash(home: string) {
   return result.sort((left, right) => right.deletedAt.localeCompare(left.deletedAt));
 }
 
-async function moveDirectory(source: string, destination: string) {
-  await fs.mkdir(path.dirname(destination), { recursive: true });
-  if (await exists(destination)) throw new Error(`The destination is already in use: ${destination}`);
-  try {
-    await fs.rename(source, destination);
-    return;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-  }
-
-  const staging = await fs.mkdtemp(path.join(path.dirname(destination), ".mage-copy-"));
-  const copy = path.join(staging, "workspace");
-  const retired = path.join(path.dirname(source), `.mage-moved-${randomUUID()}`);
-  try {
-    await fs.cp(source, copy, {
-      recursive: true, force: false, errorOnExist: true, preserveTimestamps: true, verbatimSymlinks: true,
-    });
-    await verifyCopy(source, copy);
-    if (await exists(destination)) throw new Error(`The destination is already in use: ${destination}`);
-    // Retire the original path atomically once the other file system has a verified copy.
-    await fs.rename(source, retired);
-    try {
-      await fs.rename(copy, destination);
-    } catch (error) {
-      await fs.rename(retired, source);
-      throw error;
-    }
-  } finally {
-    await fs.rm(staging, { recursive: true, force: true }).catch((error) =>
-      logError("Could not remove agent copy staging", error));
-  }
-  try {
+/** A trashed workspace must not keep an agent.yaml that discovery can find, also at its previous path. */
+async function moveWorkspace(source: string, destination: string) {
+  await moveDirectory(source, destination, async (retired) => {
     const yaml = path.join(retired, activeYaml);
     if (await exists(yaml)) await fs.rename(yaml, path.join(retired, trashedYaml));
-    await fs.rm(retired, { recursive: true, force: true });
-  } catch (error) {
-    logError("Could not remove the verified copy's previous location", error);
-  }
+  });
 }
 
 type DiscoveryConfig = { agents?: string | string[] };
@@ -182,11 +148,11 @@ export async function moveAgentToTrash(
     await writeJsonAtomic(path.join(directory, "manifest.json"), manifest, 0o600);
     if (externalDurable) {
       const saved = path.join(directory, "data", "durable");
-      await moveDirectory(data, saved);
-      undo.push(() => moveDirectory(saved, data));
+      await moveWorkspace(data, saved);
+      undo.push(() => moveWorkspace(saved, data));
     }
-    await moveDirectory(workspace, trashedWorkspace);
-    undo.push(() => moveDirectory(trashedWorkspace, workspace));
+    await moveWorkspace(workspace, trashedWorkspace);
+    undo.push(() => moveWorkspace(trashedWorkspace, workspace));
     const yaml = path.join(trashedWorkspace, activeYaml);
     const hiddenYaml = path.join(trashedWorkspace, trashedYaml);
     await fs.rename(yaml, hiddenYaml);
@@ -211,12 +177,12 @@ export async function restoreTrashedAgent(home: string, entry: string): Promise<
     const directory = path.join(trashRoot(home), entry);
     const saved = path.join(directory, "workspace");
     return transaction(async (undo) => {
-      await moveDirectory(saved, originalWorkspace);
-      undo.push(() => moveDirectory(originalWorkspace, saved));
+      await moveWorkspace(saved, originalWorkspace);
+      undo.push(() => moveWorkspace(originalWorkspace, saved));
       if (externalDurable) {
         const savedData = path.join(directory, "data", "durable");
-        await moveDirectory(savedData, data);
-        undo.push(() => moveDirectory(data, savedData));
+        await moveWorkspace(savedData, data);
+        undo.push(() => moveWorkspace(data, savedData));
       }
       const active = path.join(originalWorkspace, activeYaml);
       const inactive = path.join(originalWorkspace, trashedYaml);

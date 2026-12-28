@@ -61,10 +61,10 @@ export type ScriptMounts = {
   shadowedPaths?: readonly string[];
 };
 
-export function getScriptMounts(agent: AgentConfig, homeDir: string): ScriptMounts | undefined {
+export function getScriptMounts(agent: AgentConfig): ScriptMounts | undefined {
   if (!agent.sandbox?.enabled) return undefined;
   return {
-    dataDir: getAgentDataDir(homeDir, agent.id),
+    dataDir: getAgentDataDir(agent.workspace),
     shadowedPaths: agent.sandbox.mounts?.map((mount) => mount.container),
   };
 }

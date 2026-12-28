@@ -204,7 +204,7 @@ async function runWebhookAgent(params: {
     let gateContext: string | undefined;
     if (options.script) {
       try {
-        await resolveScriptPath(workspaceDir, options.script, getScriptMounts(params.agent, params.ctx.getDataDir()));
+        await resolveScriptPath(workspaceDir, options.script, getScriptMounts(params.agent));
       } catch (err) {
         if (err instanceof ScriptPathError)
           throw new WebhookPromptError(params.prompt, err);

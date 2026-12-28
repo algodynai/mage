@@ -11,8 +11,9 @@ import {
   CONTAINER_PROJECT_FILES_DIR,
   getAgentDataDir,
   getRunIpcDir,
-  getSessionUploadsDir,
 } from "../../agents/container.js";
+import { getSessionUploadsDir } from "../../agents/agent-folders.js";
+import { resolveWorkspaceDir } from "../../config/index.js";
 import { getMediaInboundDir } from "../../media/metadata.js";
 import { getConversationFiles, CONTAINER_FILES_DIR } from "../../media/conversation-files.js";
 
@@ -51,7 +52,7 @@ export function buildContainerLaunchSpec(
   );
   const conversationFiles = getConversationFiles(params.agentId, params.sessionId, params.userId, true, homeDir);
   // Docker cannot create a nested bind target beneath a read-only workspace.
-  for (const directory of ["files", "ipc"]) {
+  for (const directory of ["files", "ipc", "data", "uploads"]) {
     fs.mkdirSync(path.join(params.workspaceDir, directory), { recursive: true });
   }
   mounts.push({ source: conversationFiles.hostPath, target: CONTAINER_FILES_DIR, readonly: false });
@@ -106,10 +107,10 @@ export function buildContainerLaunchSpec(
     homeDir,
     ipcDir,
     ipcInputDir: path.join(ipcDir, "input"),
-    hostDataDir: getAgentDataDir(homeDir, params.agentId),
+    hostDataDir: getAgentDataDir(resolveWorkspaceDir(params.agent.workspace)),
     hostUploadsDir: getSessionUploadsDir(
       homeDir,
-      params.agentId,
+      params.agent,
       params.sessionId
     ),
     conversationFiles,

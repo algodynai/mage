@@ -16,6 +16,7 @@ import type {
 import { resolveWorkspaceDir } from "../config/index.js";
 import { createDurableMaskTarget, durableStorePath, preparedDurableDirs, realPath } from "../durable/store-path.js";
 import { logWarn } from "../logging.js";
+import { assertDataDirReady, getSessionUploadsDir } from "./agent-folders.js";
 
 export type ContainerVolumeMount = {
   source: string;
@@ -140,20 +141,6 @@ export function getRunIpcDir(
   );
 }
 
-export function getSessionUploadsDir(
-  homeDir: string,
-  agentId: string,
-  sessionId: string
-): string {
-  return path.join(
-    resolveHostPath(homeDir),
-    "agents",
-    sanitizePathSegment(agentId),
-    "uploads",
-    sanitizePathSegment(sessionId)
-  );
-}
-
 export function validateMount(
   mount: SandboxMount,
   allowlist: MountAllowlist
@@ -263,12 +250,13 @@ export function buildVolumeMounts(
     }
   }
 
-  const dataDir = getAgentDataDir(homeDir, agent.id);
+  const dataDir = getAgentDataDir(workspace);
+  assertDataDirReady(homeDir, agent);
   if (mode !== "durable") fs.mkdirSync(dataDir, { recursive: true });
   addMount(mounts, dataDir, CONTAINER_DATA_DIR, false);
 
   if (sessionId) {
-    const uploadsDir = getSessionUploadsDir(homeDir, agent.id, sessionId);
+    const uploadsDir = getSessionUploadsDir(homeDir, agent, sessionId);
     fs.mkdirSync(uploadsDir, { recursive: true });
     addMount(mounts, uploadsDir, CONTAINER_UPLOADS_DIR, true);
   }

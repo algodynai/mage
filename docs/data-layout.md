@@ -16,6 +16,8 @@
 | `<workspace>/durable/agent.sqlite` | Pi Durable transcript, Main identity map, submissions and review decisions. See [Durable store location](#durable-store-location) |
 | `durable-mode.json` | Single-user Durable mode preference, `{ enabled: boolean, updatedAt?: string }`. The ISO timestamp is optional for older files. Multi-user preferences have the same shape at `sessions/users/<userId>/durable-mode.json`. |
 | `agents/<id>/dreams/`        | Dream journals/state/staged sessions            |
+| `<workspace>/data/`          | Agent data: dashboards, databases and scripts. See [Data and upload folders](#data-and-upload-folders) |
+| `uploads/<id>/<session>/`    | Chat attachment copies of a sandboxed agent with an external workspace |
 | `history/*.jsonl`            | Canonical single-user chat transcripts          |
 | `sessions/*.jsonl`           | Pi SDK runtime resume state                     |
 | `sessions.json`              | Logical session key mappings                    |
@@ -53,6 +55,24 @@ To change the workspace of an agent:
 4. Start the gateway.
 
 Mage does not move a store from one workspace to another. After a restart, Mage does not hide a store that stays in the old workspace from sandboxes.
+
+## Data and upload folders
+
+The data folder of an agent is always `<workspace>/data`, with or without a sandbox. A sandbox shows it at `/workspace/data`. A sandboxed agent can read and write it, also when the workspace is read-only.
+
+Uploads are copies of chat attachments for the legacy sandbox, which shows them at `/workspace/uploads`.
+
+| Agent | Uploads folder |
+| --- | --- |
+| `agents/<id>/` is the workspace (also through a symlink) | `agents/<id>/uploads/<session>/` |
+| External workspace | `uploads/<id>/<session>/` |
+
+At each start, Mage moves `agents/<id>/data` of each sandboxed external agent to `<workspace>/data`. It moves `agents/<id>/uploads` to `uploads/<id>`. Then it removes `agents/<id>` if it is empty.
+
+- A folder that has only empty folders counts as empty.
+- If both data folders have files, Mage changes neither. The log shows both paths, and the sandbox of that agent does not start until you keep one folder. Other agents work.
+- Mage does not move a folder through a link.
+- A sandbox does not start when the `data` folder of an external workspace is a link.
 
 ## Canonical history vs runtime sessions
 
@@ -116,7 +136,7 @@ Upgrades leave old project folders, worktrees, `projects.json`, `SCRATCHPAD.md`,
 
 Treat these as secrets: `.env`, agent `.env`, `auth.json`, `oauth/`, `webhook-secrets.json`, `auth.db`, bot tokens, conversation history. OAuth token persistence requires encryption key and connection files are mode-restricted, but backup still sensitive.
 
-Back up config, agent workspaces, canonical history, and databases. Decide whether large media/output/runtime session data needs retention. For consistent snapshots, stop gateway or use storage-aware snapshot methods.
+Back up config, agent workspaces, canonical history, and databases. A backup of `$MAGE_HOME` alone does not include the data of an external agent, so back up its workspace too. The Durable backup does not include `data`. Decide whether large media/output/runtime session data needs retention. For consistent snapshots, stop gateway or use storage-aware snapshot methods.
 
 ## Repo-local development data
 

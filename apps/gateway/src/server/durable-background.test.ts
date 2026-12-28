@@ -1055,7 +1055,7 @@ it("keeps a short older request ahead of a digest when a newer request cannot fi
     const shortRequest = "Send the north orchard inventory to Morgan.";
     const longRequests = Array.from({ length: 70 }, (_, index) =>
       `Inventory revision ${index + 1}: ` + "crates ".repeat(32));
-    const lastRevision = "Final inventory revision: " + "crates ".repeat(13);
+    const lastRevision = "Final inventory revision: " + "crates ".repeat(2);
     gateway.script(
       { content: "Morgan can review it.", usage: { input: 180 } },
       "Inventory ready.",

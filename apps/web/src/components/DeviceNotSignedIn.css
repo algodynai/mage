@@ -1,0 +1,37 @@
+/* "This device isn't signed in" and its two dead-link variants, on the access page shell. */
+.device-sign-in__lead { margin: -12px 0 24px; font: 400 16px/24px var(--font); color: var(--ink-muted); }
+.device-sign-in__steps {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  font: 400 16px/24px var(--font);
+}
+.device-sign-in__steps li {
+  position: relative;
+  padding-left: 36px;
+  counter-increment: step;
+}
+.device-sign-in__steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--selected);
+  font: 600 12px/1 var(--font);
+}
+.device-sign-in__steps b { font-weight: 600; }
+.device-sign-in__note {
+  margin: 28px 0 0;
+  padding-top: 16px;
+  box-shadow: 0 -1px 0 var(--line);
+  font: 400 14px/20px var(--font);
+  color: var(--ink-muted);
+}

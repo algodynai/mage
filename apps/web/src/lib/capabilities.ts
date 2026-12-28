@@ -45,6 +45,7 @@ export async function loadCapabilities(): Promise<CapabilitiesResponse> {
         enableCronMonitoring: data.enableCronMonitoring ?? false,
         relayLink: data.relayLink ?? { available: false },
         gatewayLink: data.gatewayLink,
+        remoteAccess: data.remoteAccess,
       });
       batch(() => {
         setCapabilitiesFailed(false);
@@ -60,11 +61,13 @@ export async function loadCapabilities(): Promise<CapabilitiesResponse> {
         typeof error.status === "number"
           ? error.status
           : undefined;
+      // A device that is not signed in is no multi-user gateway. The app shows its own page for it.
+      if ((error as { notSignedIn?: boolean }).notSignedIn) throw error;
       const refused = status === 401 || status === 403;
       // A refusal means a multi-user gateway. Any other failure keeps the last known capabilities and is
       // reported as a failed read, never as a single-user gateway.
       batch(() => {
-        if (refused) setCapabilities({ ...defaultCapabilities, multiUser: true, gatewayLink: undefined });
+        if (refused) setCapabilities({ ...defaultCapabilities, multiUser: true, gatewayLink: undefined, remoteAccess: undefined });
         setCapabilitiesFailed(!refused);
         setCapabilitiesReady(true);
       });
@@ -93,7 +96,7 @@ export function reloadCapabilities(): Promise<CapabilitiesResponse> {
 }
 
 export function resetCapabilitiesForTests(): void {
-  setCapabilities({ ...defaultCapabilities, gatewayLink: undefined });
+  setCapabilities({ ...defaultCapabilities, gatewayLink: undefined, remoteAccess: undefined });
   setCapabilitiesReady(false);
   setCapabilitiesFailed(false);
   clearCached();
@@ -118,6 +121,7 @@ export function setCapabilitiesForTests(
     enableCronMonitoring: value.enableCronMonitoring ?? defaultCapabilities.enableCronMonitoring,
     relayLink: value.relayLink ?? defaultCapabilities.relayLink,
     gatewayLink: value.gatewayLink,
+    remoteAccess: value.remoteAccess,
     user: value.user,
   });
   setCapabilitiesReady(true);

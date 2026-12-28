@@ -137,7 +137,7 @@ import { readToolLabels } from "../maintenance/tool-labels.js";
 import { loadSuggestions } from "../suggestions/loader.js";
 import { listAgentDashboards } from "../canvas/list.js";
 import { getDashboardRegistry } from "../canvas/store.js";
-import { createDashboardResourceRoutes } from "../canvas/routes.js";
+import { createDashboardResourceRoutes, dashboardOrigin } from "../canvas/routes.js";
 import { DashboardPinStore } from "../canvas/pins.js";
 import { resolveDashboardHttpActor, listDashboardRecipients, dashboardOwnerName } from "../canvas/http-auth.js";
 import { DASHBOARD_EMBED_ASSET_VERSION, DASHBOARD_EMBED_POLICY_VERSION, DASHBOARD_EMBED_VERSION } from "../canvas/embed-contract.js";
@@ -1388,7 +1388,7 @@ api.get("/agents/:id/dashboards", async (c) => {
   const registry = getDashboardRegistry(path.join(CONFIG_DIR, "canvas", "registry.json"));
   const auth = await getRequestAuthContext(c);
   const actor = await resolveDashboardHttpActor(auth, agentId);
-  return c.json(await listAgentDashboards(agent, registry, config, { actor, ownerName: dashboardOwnerName, sessionExists: dashboardSessionExists }));
+  return c.json(await listAgentDashboards(agent, registry, config, { actor, origin: dashboardOrigin(c, config), ownerName: dashboardOwnerName, sessionExists: dashboardSessionExists }));
 });
 
 // GET /api/agents/:id/suggestions - workspace-authored starting prompts.

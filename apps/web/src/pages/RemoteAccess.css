@@ -1,0 +1,7 @@
+/* Remote access on a signed-in device: one fact and one action. */
+.remote-access-device { margin-top: 34px; }
+.remote-access-device h2 { margin: 0; font: 500 16px/24px var(--font); }
+.remote-access-device p { max-width: 60ch; margin: 2px 0 10px; color: var(--ink-muted); font: 400 14px/20px var(--font); }
+.remote-access-device p.remote-access-device__error { margin: 8px 0 0; color: var(--danger); }
+.remote-access-device p.remote-access-device__elsewhere { margin: 26px 0 0; color: var(--ink-faint); }
+.remote-access-device .ui-button--xl { padding: 0 16px; }

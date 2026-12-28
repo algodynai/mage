@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import DOMPurify from "dompurify";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "./capabilities";
 import { renderMarkdown, renderMarkdownBlocks, renderMarkdownCached } from "./markdown";
 
 describe("renderMarkdown", () => {
@@ -197,5 +198,44 @@ describe("rendered markdown cache", () => {
     expect(renderMarkdownBlocks("One\n\nTwo\n", undefined, blocks).map(({ html }) => html)).toEqual(blocks.map(({ html }) => html));
     expect(sanitize).not.toHaveBeenCalled();
     sanitize.mockRestore();
+  });
+});
+
+describe("dashboard links in chat text", () => {
+  const id = "AbCdEfGhIjKlMnOpQrStUvWxYz01-_45";
+  const links = (markdown: string) => {
+    const container = document.createElement("div");
+    container.innerHTML = renderMarkdownCached(markdown);
+    return Array.from(container.querySelectorAll("a"), (link) => [link.getAttribute("href"), link.textContent]);
+  };
+
+  afterEach(() => resetCapabilitiesForTests());
+
+  it("open on the present address on a device, with the same label", () => {
+    setCapabilitiesForTests({ remoteAccess: "device" });
+
+    expect(links(`[Report](http://localhost:3000/d/${id}?region=eu&year=2026#totals)`))
+      .toEqual([[`/d/${id}?region=eu&year=2026#totals`, "Report"]]);
+    for (const host of ["127.0.0.1:4000", "[::1]:5173", "localhost"]) {
+      expect(links(`<http://${host}/d/${id}>`)).toEqual([[`/d/${id}`, `http://${host}/d/${id}`]]);
+    }
+  });
+
+  it.each([
+    `http://localhost:3000/d/${id}/embed`,
+    `http://localhost:3000/d/${id.slice(1)}`,
+    `http://localhost:5173/app`,
+    `https://example.test/d/${id}`,
+    `http://localhost.example.test/d/${id}`,
+  ])("leave another link as it is on a device: %s", (href) => {
+    setCapabilitiesForTests({ remoteAccess: "device" });
+
+    expect(links(`[x](${href})`)).toEqual([[href, "x"]]);
+  });
+
+  it.each(["computer", undefined] as const)("stay as written away from a device (%s)", (remoteAccess) => {
+    setCapabilitiesForTests({ remoteAccess });
+
+    expect(links(`[x](http://localhost:3000/d/${id})`)).toEqual([[`http://localhost:3000/d/${id}`, "x"]]);
   });
 });

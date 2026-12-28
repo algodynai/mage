@@ -8,6 +8,8 @@ import { dashboardTitle } from "./title.js";
 export type DashboardListContext = {
   actor: DashboardActor;
   ownerName?(id: string): Promise<string>;
+  /** Where the reader reaches the pages, in place of the configured base URL. */
+  origin?: string;
   sessionExists(userId: string, agentId: string, sessionId: string): Promise<boolean>;
 };
 
@@ -101,7 +103,7 @@ export async function listAgentDashboards(
     dashboards.push({
       id: entry.id, agentId: agent.id, agentName: agent.name,
       title, slug: entry.slug, params, linksTo: [...linksTo], updatedAt,
-      link: `${dashboardBaseUrl(config)}/d/${entry.id}`,
+      link: `${context.origin ?? dashboardBaseUrl(config)}/d/${entry.id}`,
       chatHref: await dashboardChatHref(entry, context.actor, context.sessionExists),
       publishedAt: entry.publishedAt ?? null, legacy: !entry.ownerUserId, isOwner,
       shared: !!entry.ownerUserId && !isOwner && !!context.actor.userId &&

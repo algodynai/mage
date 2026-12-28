@@ -236,8 +236,10 @@ export function startUiListener(options: UiListenerOptions): http.Server {
   const boundPort = () => (server.address() as net.AddressInfo | null)?.port ?? options.port;
   const server = http.createServer((request, response) => {
     if (!isAllowedHost(request.headers.host, boundPort(), options.remoteHostName?.() ?? null)) {
-      response.writeHead(403, { "Content-Type": "text/plain" });
-      response.end("Forbidden host");
+      // An open app reads this answer to a request of its own. A page load gets plain text.
+      const service = isForwardedPath(pathnameOf(request.url));
+      response.writeHead(403, { "Content-Type": service ? "application/json" : "text/plain" });
+      response.end(service ? JSON.stringify({ error: "forbidden_host" }) : "Forbidden host");
       return;
     }
     if (isForwardedPath(pathnameOf(request.url))) return forwardRequest(request, response, options);

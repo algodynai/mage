@@ -2430,6 +2430,8 @@ export const CapabilitiesResponseSchema = z.object({
   gatewayLink: z.object({ version: z.literal(1), method: z.literal("loopback-pkce") }).optional(),
   /** Present on a local gateway. `available` is true only when the browser link can reach this gateway at `127.0.0.1`. */
   relayLink: z.object({ available: z.boolean() }).optional(),
+  /** Who sends this request where Remote access is available. */
+  remoteAccess: z.enum(["computer", "device"]).optional(),
   home: z.string().optional(),
   user: CapabilitiesUserSchema.optional(),
   branding: z

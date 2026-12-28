@@ -1,3 +1,4 @@
+import { noteDeviceRefusal } from "../lib/device-sign-in";
 import type {
   Agent,
   CapabilitiesResponse,
@@ -91,8 +92,11 @@ export async function fetchCapabilities(): Promise<CapabilitiesResponse> {
   if (!res.ok) {
     const error = new Error("Failed to fetch capabilities") as Error & {
       status?: number;
+      notSignedIn?: boolean;
     };
     error.status = res.status;
+    // This answer alone decides between a signed-out device and a multi-user gateway.
+    error.notSignedIn = await noteDeviceRefusal(res);
     throw error;
   }
   return res.json();

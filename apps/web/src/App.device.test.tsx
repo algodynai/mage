@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import App from "./App";
 import { apiFetch } from "./api/core";
 import { resetCapabilitiesForTests, reloadCapabilities } from "./lib/capabilities";
-import { deviceSignedOut, resetDeviceSignInForTests } from "./lib/device-sign-in";
+import { resetDeviceSignInForTests } from "./lib/device-sign-in";
 
 /** What `GET /api/capabilities` answers: a signed-in device, the computer, a multi-user gateway, or a refusal. */
 type Gateway = "device" | "computer" | "plain" | "multiUser" | "signedOut" | "otherHost" | "down";
@@ -99,12 +99,15 @@ describe("a device that is not signed in", () => {
   });
 
   it("is found also when the caller reads the body of the refusal at once", async () => {
-    gateway = "signedOut";
+    agents = [agent];
+    open("/agents");
+    await findByText(root, "Demo agent");
 
+    gateway = "signedOut";
     const response = await apiFetch("/api/capabilities");
 
     expect(await response.json()).toEqual({ error: "device_sign_in_required" });
-    await waitFor(() => expect(deviceSignedOut()).toBe(true));
+    await heading("This device isn’t signed in");
   });
 
   it("replaces an open app when the session ends", async () => {

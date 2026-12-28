@@ -27,11 +27,11 @@
   background: var(--selected);
   font: 600 12px/1 var(--font);
 }
-.device-sign-in__steps b, .device-sign-in__note b { font-weight: 600; }
+.device-sign-in__steps b { font-weight: 600; }
 .device-sign-in__note {
-  margin: 26px 0 0;
+  margin: 28px 0 0;
   padding-top: 16px;
-  border-top: 1px solid var(--line);
+  box-shadow: 0 -1px 0 var(--line);
   font: 400 14px/20px var(--font);
   color: var(--ink-muted);
 }

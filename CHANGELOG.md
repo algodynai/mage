@@ -41,6 +41,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Chat: a jump to a message no longer leaves a large blank area below the last message.
 - HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
 - In a room, a file that an agent sends with `send_file` now goes to the room files and shows a card under the reply. A file type or size that the room refuses is now an error.
 - Sandboxed agents with an external workspace see their `data` folder and dashboards again, and the legacy sandbox starts on a read-only workspace without `data` or `uploads` folders.

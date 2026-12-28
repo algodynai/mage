@@ -160,6 +160,7 @@ it.each([
   dispose = render(() => <Card agentId="probe" provider="google" label="Google" scopes={["read", "write"]} popup onConnected={onConnected} />, document.body);
   (await waitFor(() => getByRole(document.body, "button", { name: "Grant Google access" }))).click();
   await waitFor(() => expect(poll).toHaveBeenCalled());
+  await flush();
 
   if (connectedAt === 100) {
     expect(getByRole(document.body, "button", { name: "Cancel" })).toBeTruthy();

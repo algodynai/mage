@@ -11,6 +11,7 @@ import { ThreadWorking } from "./ThreadWorking";
 import { AssistantText } from "./ChatBlocks";
 import { firstLine } from "./subagent-gist";
 import { agentRunNeedsOk, agentRunShownStatus, agentRunStates as runStates, agentRunStatusText } from "./agent-run-status";
+import { needsOkWords } from "./AskApprovalCard";
 import { escapeHidden } from "./escape-hidden";
 import "./AgentConversations.css";
 
@@ -151,7 +152,7 @@ export function AskReviewLine(props: { ask: DeviceAskDetails; avatar?: string; o
     <span class="agents-working-avatars" aria-hidden="true">
       <span class="feed-agent-avatar"><AgentAvatarFill agentId={props.ask.asking.id} avatar={props.avatar} /></span>
     </span>
-    <span class="agents-working-text"><b>{escapeHidden(props.ask.asking.name)}</b> needs your OK to ask {escapeHidden(props.ask.asked.name)}</span>{" "}
+    <span class="agents-working-text"><b>{escapeHidden(props.ask.asking.name)}</b> {needsOkWords(props.ask)}</span>{" "}
     <span class="ask-review-go">Review<Icon name="chevron-right" aria-hidden="true" /></span>
   </button>;
 }

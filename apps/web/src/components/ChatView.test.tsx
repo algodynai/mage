@@ -2038,13 +2038,13 @@ describe("ChatView abort handling", () => {
 
     const runningAsk = (id: string, agent: string, message: string) => ({ id, name: "ask_agent", status: "running" as const,
       isError: false, arguments: { action: "start", agent, message } });
-    async function renderLivePom(toolCalls: FeedToolCall[], runs: unknown[] = []) {
+    async function renderLivePom(toolCalls: FeedToolCall[], runs: unknown[] = [], conversations: unknown[] = []) {
       await seedDurableMode(true);
       const feed = { ...feedWindow([feedMessage(1)]), live: { runId: "r", text: "", reasoning: [], toolCalls } };
       const relayFetch = fetch;
       vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
         String(input).includes("/feed?") ? Response.json(feed)
-          : String(input).includes("/agent-runs") ? Response.json({ items: runs, working: [] }) : relayFetch(input, init)));
+          : String(input).includes("/agent-runs") ? Response.json({ items: runs, working: [], conversations }) : relayFetch(input, init)));
       return renderRemote("Pom", true);
     }
     const activityLine = (container: HTMLElement) => container.querySelector(".yp-activity__label")?.textContent;
@@ -2127,6 +2127,50 @@ describe("ChatView abort handling", () => {
       await waitFor(() => expect(activityLine(container)).toContain("1 agent asked"));
       subscription.onDeviceApprovalRequest?.(card("Fix it."));
       await waitFor(() => expect(activityLine(container)).toBe("Worked · 1 step"));
+      dispose();
+    });
+
+    it("says in the line of a conversation that an agent wants to add to its request", async () => {
+      const run = { id: "r1", conversationId: "c1", agentId: "lode", name: "Lode", status: "working", toolCallId: "t1",
+        task: "Count the crates.", startedAt: Date.now() - 60_000, handedOff: true };
+      const { container, dispose } = await renderLivePom([{ ...runningAsk("t1", "lode@Thinhs-MacBook", "Count the crates."), status: "done",
+        arguments: { action: "start", agent: "lode@Thinhs-MacBook", message: "Count the crates.", mode: "async" } }],
+        [run], [{ id: "c1", agents: 2, runs: 1, working: 1, startedAt: run.startedAt }]);
+      const line = () => container.querySelector(".feed-asked-conversation")?.textContent;
+      await waitFor(() => expect(line()).toContain("2 agents · 1 working"));
+      // The first agent asked, so the card names no run that asks.
+      const addition = (conversationId: string) => ask("run-1", { conversationId, addsTo: "Count the crates.", message: "Also the figs.",
+        asking: { id: "pom@ams", name: "P\u202Eom" } }, "pom@ams", "session:durable-main");
+      subscription.onDeviceApprovalRequest?.(addition("c2"));
+      await waitFor(() => expect(getByText(container, "Waiting for your OK…")).toBeTruthy());
+      expect(line()).toContain("2 agents · 1 working");
+      subscription.onDeviceApprovalRequest?.(addition("c1"));
+      await waitFor(() => expect(line()).toContain("2 agents · P\\u202Eom needs your OK to add to its request to Lode"));
+      dispose();
+    });
+
+    it("says that an addition got no answer in time", async () => {
+      const { container, dispose } = await renderRemote("Pom");
+      subscription.onDeviceApprovalRequest?.(ask("run-1", { addsTo: "Count the crates.", asking: { id: "pom@ams", name: "P\u202Eom" } }));
+      await waitFor(() => expect(queryByRole(container, "group", { name: /add to its request/ })).not.toBeNull());
+      subscription.onDeviceApprovalResolved?.({ type: "device_approval_resolved", approvalId: "run-1", agentId: "pom@ams", chat: "key:main", outcome: "timeout" });
+      await waitFor(() => expect(getByText(container, "P\\u202Eom's addition to its request to Lode got no answer in time.")).toBeTruthy());
+      dispose();
+    });
+
+    it.each([
+      ["start", { agent: "lode@Thinhs-MacBook" }, "Waiting for lode@Thinhs-MacBook · 1 agent asked"],
+      ["resume", { runId: "r1" }, "Waiting for Lode · 1 agent asked"],
+      ["steer", { runId: "r1", agent: "lode@Thinhs-MacBook" }, "Ask agent · steer…"],
+    ])("keeps the %s step visible while an addition with the same text waits", async (action, target, line) => {
+      const earlier = { id: "r1", agentId: "lode", name: "Lode", status: "done", toolCallId: "t0", task: "Count.", startedAt: 1, endedAt: 2 };
+      const { container, dispose } = await renderLivePom([{ id: "t1", name: "ask_agent", status: "running", isError: false,
+        arguments: { action, message: "Also the figs.", ...target } }], [earlier]);
+      await waitFor(() => expect(activityLine(container)).toBe(line));
+      subscription.onDeviceApprovalRequest?.(ask("run-1", { message: "Also the figs.", addsTo: "Count." }, "pom@ams", "session:durable-main"));
+      await waitFor(() => expect(getByText(container, "Waiting for your OK…")).toBeTruthy());
+      await tick();
+      expect(activityLine(container)).toBe(line);
       dispose();
     });
 
@@ -2232,6 +2276,13 @@ describe("ChatView abort handling", () => {
       subscription.onDeviceApprovalRequest?.(irisAsk());
       await waitFor(() => expect(queryByRole(container, "button", { name: "Pom needs your OK to ask Lode Review" })).not.toBeNull());
       expect(queryByRole(container, "button", { name: /Grug needs your OK/ })).toBeNull();
+      dispose();
+    });
+
+    it("says above the message box that an agent wants to add to its request", async () => {
+      const { container, dispose } = await renderIris();
+      subscription.onDeviceApprovalRequest?.(irisAsk({ addsTo: "Count the crates.", asked: { id: "lode", name: "Lo\u202Ede" } }));
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Pom needs your OK to add to its request to Lo\\u202Ede Review" })).not.toBeNull());
       dispose();
     });
 

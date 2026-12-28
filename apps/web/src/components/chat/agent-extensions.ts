@@ -1,8 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { releaseCatalogChanged } from "../../api/release-catalog";
-import { fetchMcpStatus } from "../../api/connections";
-import { oauthAuthorizeUrl, readOAuthStatus, startRemoteOAuth, type OAuthStatus } from "../../api/oauth";
-import { createOAuthPopupFlow, type OAuthFlowState } from "../../lib/oauth-popup-flow";
+import { coreOAuthPopupRequest, createOAuthPopupFlow, mcpOAuthPopupRequest, type OAuthFlowState } from "../../lib/oauth-popup-flow";
 import { onOAuthReturn } from "../../lib/oauth-popup";
 import { normalizeMcpServerUrl } from "@mage/shared/mcp-url";
 import { fetchAgentExtensions, patchAgentExtension, type ExtensionCatalogEntry } from "../../api/extensions";
@@ -290,45 +288,23 @@ export function createAgentExtensions(
     if (!current || !canConnect() || connecting() || !model()?.notices.some((item) => item.key === notice.key)) return;
     const { id: agent, gateway: host } = current;
     const scope = requester().multiUser ? "personal" : "team";
-    const absolute = (path: string) => new URL(path, window.location.origin).href;
     setNoticeFailures((failures) => {
       const remaining = new Map(failures);
       remaining.delete(notice.key);
       return remaining;
     });
     setNoticeKey(notice.key);
+    const onConnected = async () => { await refresh(); };
     if (notice.kind === "mcp") {
-      const server = notice.id;
-      const read = async (signal: AbortSignal) =>
-        (await fetchMcpStatus(agent, scope, host, signal)).find((item) => item.name === server)?.state;
-      void flow.begin({
-        read,
-        start: async (signal) => host === undefined
-          ? absolute(`/api/mcp/oauth/authorize?${new URLSearchParams({ agent, server, scope })}`)
-          : startRemoteOAuth(host, agent, scope, { kind: "mcp", server }, signal),
-        verdict: (before, now) => before !== "connected" && now === "connected" ? "connected" : "pending",
-        canProve: (before) => before !== "connected",
-        onConnected: async () => { await refresh(); },
-      });
+      void flow.begin(mcpOAuthPopupRequest(host, agent, notice.id, scope, onConnected, { selectOnRead: true }));
       return;
     }
     const oauth = currentSnapshot()?.catalog.find((entry) => entry.id === notice.id)?.oauth;
     if (!oauth) return;
-    const { provider } = oauth;
     const scopes = scope === "personal" ? oauth.personalScopes ?? oauth.scopes : oauth.scopes;
-    const connected = (status: OAuthStatus) => status.state === undefined ? status.connected : status.state === "connected";
-    void flow.begin({
-      read: (signal) => readOAuthStatus(agent, provider, scope, host, signal),
-      start: async (signal) => host === undefined
-        ? absolute(oauthAuthorizeUrl(agent, provider, scope, scopes))
-        : startRemoteOAuth(host, agent, scope, { kind: "core", provider, scopes }, signal),
-      verdict: (before, now) => {
-        if (!connected(now) || (connected(before) && (before.connectedAt === undefined || before.connectedAt === now.connectedAt))) return "pending";
-        return scopes.every((scopeName) => now.scopes?.includes(scopeName)) ? "connected" : "denied";
-      },
-      canProve: (before) => !connected(before) || before.connectedAt !== undefined,
-      onConnected: async () => { await refresh(); },
-    });
+    void flow.begin(coreOAuthPopupRequest(agent, oauth.provider, scope, host,
+      async (authorize) => authorize(scopes), onConnected,
+    ));
   }
 
   function toggle(row: ExtensionRow, next: boolean) {

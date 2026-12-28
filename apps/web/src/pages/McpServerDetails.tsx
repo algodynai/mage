@@ -18,9 +18,7 @@ import { EXTENSION_DETAILS_STYLES } from "./ExtensionDetails";
 import { onOAuthReturn } from "../lib/oauth-popup";
 import { showToast } from "../lib/toast";
 import { isSingleUser, type Requester } from "../lib/requester";
-import { createOAuthPopupFlow, type OAuthVerdict } from "../lib/oauth-popup-flow";
-import { fetchMcpStatus, type McpServerStatus } from "../api/connections";
-import { startRemoteOAuth } from "../api/oauth";
+import { createOAuthPopupFlow, mcpOAuthPopupRequest } from "../lib/oauth-popup-flow";
 import { gatewayKey, type GatewayName } from "../api/gateway";
 import { ActionMenu, type ActionMenuItem } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui/Button";
@@ -181,21 +179,10 @@ export function McpServerDetails(props: {
   const flowBusy = () => flow.state().phase === "preparing" || flow.state().phase === "waiting";
   /** Sign-in in the panel never leaves the chat: a popup, for local and linked agents. */
   const connect = () => {
-    const host = gateway();
-    const agent = params.agentId;
-    const name = params.serverName;
-    const credentialScope = scope();
+    const request = mcpOAuthPopupRequest(gateway(), params.agentId, params.serverName, scope(),
+      async () => { await refetch(); props.panel.onChanged(); });
     setError(undefined);
-    const stateOf = (statuses: McpServerStatus[]) => statuses.find((item) => item.name === name)?.state;
-    void flow.begin<McpServerStatus[]>({
-      read: (signal) => fetchMcpStatus(agent, credentialScope, host, signal),
-      start: async (signal) => host === undefined
-        ? new URL(`/api/mcp/oauth/authorize?${new URLSearchParams({ agent, server: name, scope: credentialScope })}`, window.location.origin).href
-        : startRemoteOAuth(host, agent, credentialScope, { kind: "mcp", server: name }, signal),
-      verdict: (before, now): OAuthVerdict => stateOf(now) === "connected" && stateOf(before) !== "connected" ? "connected" : "pending",
-      canProve: (before) => stateOf(before) !== "connected",
-      onConnected: async () => { await refetch(); props.panel.onChanged(); },
-    });
+    void flow.begin(request);
   };
 
   const disconnect = async () => {

@@ -20,6 +20,8 @@ type Settings = { enabled?: boolean; builtinModels?: boolean; profiles?: Profile
 type RawConfig = {
   agentConversations?: { enabled?: boolean; hopLimit?: number };
   server?: { baseUrl?: string };
+  web?: { baseUrl?: string };
+  gateway?: { port?: number };
   extensions?: {
     multiUser?: Record<string, unknown>;
     subagents?: Settings;

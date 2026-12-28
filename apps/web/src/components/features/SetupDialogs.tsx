@@ -157,6 +157,8 @@ export function MultiUserDialog(props: { place: string; feature: Extract<MultiUs
   const feature = untrack(() => props.feature);
   const desktop = isDesktopWindow();
   const here = `${location.origin}${withBase("")}`;
+  // The Mac app offers Google only when the gateway gives the address that Google returns to.
+  const offersGoogle = !desktop || Boolean(feature.googleRedirectUrl);
   const firstAddress = feature.webAddress ?? here;
   const [address, setAddress] = createSignal(firstAddress);
   const [email, setEmail] = createSignal(true);
@@ -173,7 +175,7 @@ export function MultiUserDialog(props: { place: string; feature: Extract<MultiUs
 
   const none = () => !email() && !google();
   const webAddress = () => address().trim().replace(/\/+$/, "");
-  const redirect = () => `${URL.canParse(webAddress()) ? new URL(webAddress()).origin : webAddress()}/api/auth/callback/google`;
+  const redirect = () => (desktop && feature.googleRedirectUrl) || `${URL.canParse(webAddress()) ? new URL(webAddress()).origin : webAddress()}/api/auth/callback/google`;
 
   function read(): MultiUserSetup | undefined {
     const missing = {
@@ -235,7 +237,7 @@ export function MultiUserDialog(props: { place: string; feature: Extract<MultiUs
     <div class="features-ways" role="group" aria-labelledby={waysId} ref={ways}>
       <span class="features-label" id={waysId}>Ways to sign in</span>
       {way("Email and password", email(), setEmail)}
-      <Show when={!desktop}>{way("Google", google(), setGoogle)}</Show>
+      <Show when={offersGoogle}>{way("Google", google(), setGoogle)}</Show>
       <Show when={google()}>
         <div class="features-google">
           <TextField variant="access" label="Client ID" autocomplete="off" spellcheck={false} ref={(element) => inputs.clientId = element}

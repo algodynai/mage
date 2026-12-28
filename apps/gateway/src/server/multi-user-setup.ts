@@ -6,20 +6,32 @@ import { isCliRuntimeAgent, readCliRuntimesMode } from "../agent-management/cli-
 import { recordSettingsChange } from "../audit/store.js";
 import { CONFIG_DIR, loadConfig } from "../config/index.js";
 import { isEnvRef, resolveEnvRefSync } from "../config/secrets.js";
-import { getLinkedGateways } from "../relay/state.js";
+import { desktopEnabled } from "../desktop/guard.js";
+import { getGatewayListener, getLinkedGateways } from "../relay/state.js";
 import { writeConfig } from "./subagents-settings.js";
 
 const SESSION_SECRET = "MAGE_SESSION_SECRET";
 /** Not `GOOGLE_CLIENT_SECRET`: the Google connections of agents use that name. */
 const GOOGLE_SECRET = "MAGE_GOOGLE_CLIENT_SECRET";
 
+/**
+ * The port that Google returns to in the Mac app. None in a browser setup, or with a web address,
+ * because the callback then goes to that address and not to the app.
+ */
+function appCallbackPort(config: { server?: { baseUrl?: string }; web?: { baseUrl?: string } }): number | undefined {
+  if (!desktopEnabled() || config.server?.baseUrl || config.web?.baseUrl) return undefined;
+  return getGatewayListener()?.port;
+}
+
 /** The `multiUser` value of the Features answer. */
 export async function readMultiUserFeature() {
   const config = loadConfig();
   if (config.extensions?.multiUser?.enabled) return { state: "on" as const };
   const { hasSuperadmin } = await import("@mage/extension-multi-user");
+  const port = appCallbackPort(config);
   return {
     state: "off" as const,
+    ...(port ? { googleRedirectUrl: `http://127.0.0.1:${port}/api/auth/callback/google` } : {}),
     webAddress: config.server?.baseUrl ?? config.web?.baseUrl,
     hasSuperadmin: hasSuperadmin(CONFIG_DIR),
     linkedGateways: getLinkedGateways().map((gateway) => gateway.name),
@@ -93,6 +105,9 @@ async function setUp(c: Context) {
       }
       if (google) vars[GOOGLE_SECRET] = google.clientSecret;
       if (webAddress) config.server = { ...config.server, baseUrl: webAddress };
+      // The Mac app starts on this port again, so the redirect URL in Google Cloud stays correct.
+      const port = google ? appCallbackPort(config) : undefined;
+      if (port) config.gateway = { ...config.gateway, port };
       // Without a key, multi-user turns subagents off.
       const keepSubagents = !config.extensions?.subagents && current?.subagents?.enabled !== false;
       config.extensions = {

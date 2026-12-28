@@ -3,8 +3,8 @@ const POPUP_FEATURES = "width=520,height=640";
 const OAUTH_MESSAGE_TYPES = ["mage-oauth", "yoplai-oauth"];
 
 /** Opens the OAuth popup at `url`. Call synchronously from a click handler or browsers block it. */
-export function openOAuthPopup(url: string): Window | null {
-  return window.open(url, POPUP_NAME, POPUP_FEATURES);
+export function openOAuthPopup(url: string, name = POPUP_NAME): Window | null {
+  return window.open(url, name, POPUP_FEATURES);
 }
 
 /**

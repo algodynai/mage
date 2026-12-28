@@ -114,7 +114,7 @@ it("lists each feature with the enabled jobs and their agents", async () => {
     agentConversations: { state: "on" },
     orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } },
     langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: { secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] } },
-    multiUser: { state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false } });
+    multiUser: { state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false, googleRedirectUrl: redirectUrl() } });
 }, 30_000);
 
 it("saves each switch, applies it without a restart and keeps it after one", async () => {
@@ -820,7 +820,7 @@ it("sets up multi-user without a restart, keeps subagents and jobs on, and keeps
   const runs = await scriptJobs([{ id: "tick", schedule: everySecond }]);
   const logged = gatewayLog();
   await startGateway();
-  expect((await get(features)).multiUser).toEqual({ state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false });
+  expect((await get(features)).multiUser).toEqual({ state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false, googleRedirectUrl: redirectUrl() });
   expect(await socketState()).toBe("open");
 
   const response = await setUp({ webAddress: "http://127.0.0.1:3000/mage/", ...email,
@@ -878,6 +878,44 @@ it("sets up multi-user without a restart, keeps subagents and jobs on, and keeps
   await vi.waitFor(async () => expect(await runs("tick")).toBeGreaterThan(before), { timeout: 6000 });
   const returning = await account("sign-in", "iman");
   expect(await listed(returning)).toEqual(expect.arrayContaining(["multiUser", "scheduler", "subagents"]));
+}, 60_000);
+
+// ALG-1167: the same seam, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
+const google = { clientId: "client-one", clientSecret: "google-fixture-secret" };
+const redirectUrl = () => `${origin}/api/auth/callback/google`;
+
+it("gives the Mac app its redirect URL, and saves the running port with Google", async () => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await startGateway();
+  expect((await get(features)).multiUser.googleRedirectUrl).toBe(redirectUrl());
+  const port = Number(new URL(origin).port);
+  expect((await setUp({ emailAndPassword: false, google })).status).toBe(200);
+  expect((await readConfig()).gateway.port).toBe(port);
+}, 60_000);
+
+it("does not save the port with email only", async () => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  const before = (await readConfig()).gateway;
+  await startGateway();
+  expect((await setUp(email)).status).toBe(200);
+  expect((await readConfig()).gateway).toEqual(before);
+}, 60_000);
+
+it.each<[string, Record<string, unknown>, string | undefined]>([
+  ["a server.baseUrl", { server: { baseUrl: "https://mage.example.test" } }, "1"],
+  ["a web.baseUrl", { web: { baseUrl: "https://mage.example.test" } }, "1"],
+  ["no Mac app", {}, undefined],
+])("has no redirect URL and saves no port with %s", async (_name, extraConfig, desktop) => {
+  freshSecrets();
+  vi.stubEnv("MAGE_DESKTOP", desktop);
+  await writeTestV3Config(home, { extraConfig });
+  const before = (await readConfig()).gateway;
+  await startGateway();
+  expect((await get(features)).multiUser).not.toHaveProperty("googleRedirectUrl");
+  expect((await setUp({ emailAndPassword: false, google })).status).toBe(200);
+  expect((await readConfig()).gateway).toEqual(before);
 }, 60_000);
 
 it("signs in with Google after a setup with Google only", async () => {

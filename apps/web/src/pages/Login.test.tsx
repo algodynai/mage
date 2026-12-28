@@ -34,6 +34,8 @@ afterEach(() => {
   root.remove();
   resetCapabilitiesForTests();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  document.documentElement.removeAttribute("data-mage-desktop");
 });
 
 function mount() {
@@ -168,4 +170,34 @@ it("renames the Google button only while Google sign-in runs, and disables both 
   expect(google.textContent).not.toContain("Redirecting");
   finishPassword();
   await waitFor(() => expect(google.disabled).toBe(false));
+});
+
+// ALG-1167: the sign-in page seam, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
+const authUrl = "https://accounts.google.test/o/oauth2/auth?state=one";
+
+it("opens Google in a window of the Mac app, stays usable", async () => {
+  document.documentElement.setAttribute("data-mage-desktop", "");
+  setCapabilitiesForTests({ multiUser: true, authMethods: { google: true, emailAndPassword: true } });
+  auth.social.mockResolvedValue({ data: { url: authUrl, redirect: false } });
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  mount();
+  const google = getByRole(root, "button", { name: "Continue with Google" }) as HTMLButtonElement;
+  google.click();
+  await waitFor(() => expect(open).toHaveBeenCalledWith(authUrl, "mage-oauth-sign-in", expect.any(String)));
+  expect(auth.social).toHaveBeenCalledWith(expect.objectContaining({ provider: "google", disableRedirect: true }));
+  await waitFor(() => expect(google.disabled).toBe(false));
+
+  // A closed or failed window leaves the page ready for another try.
+  google.click();
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+});
+
+it("keeps the full-page redirect to Google in a browser", async () => {
+  setCapabilitiesForTests({ multiUser: true, authMethods: { google: true, emailAndPassword: true } });
+  auth.social.mockResolvedValue({ data: { url: authUrl, redirect: true } });
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  mount();
+  fireEvent.click(getByRole(root, "button", { name: "Continue with Google" }));
+  await waitFor(() => expect(auth.social).toHaveBeenCalledWith({ provider: "google", callbackURL: `${window.location.origin}/` }));
+  expect(open).not.toHaveBeenCalled();
 });

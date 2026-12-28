@@ -7,6 +7,8 @@ import { TextField } from "../components/ui/Field";
 import { Icon } from "../components/ui/Icon";
 import { Notice } from "../components/ui/Notice";
 import { capabilities } from "../lib/capabilities";
+import { isDesktopWindow } from "../lib/desktop-window";
+import { openOAuthPopup } from "../lib/oauth-popup";
 import { usePendingApprovalRefresh } from "../auth/approval";
 import { signIn, signUp, useSession } from "../auth/client";
 import { safeReturnTo } from "../auth/return-to";
@@ -17,6 +19,8 @@ type SessionUser = {
 };
 
 const INVALID_CREDENTIALS = "INVALID_EMAIL_OR_PASSWORD";
+/** The Mac app closes the window with this name after the sign-in. */
+const SIGN_IN_WINDOW = "mage-oauth-sign-in";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -58,6 +62,8 @@ export default function LoginPage() {
     }
   });
 
+  const desktop = isDesktopWindow();
+
   function clearError() {
     setError(null);
     setInvalidCredentials(false);
@@ -70,9 +76,13 @@ export default function LoginPage() {
       const result = await signIn.social({
         provider: "google",
         callbackURL,
+        // In the Mac app, a redirect of this window opens the system browser, which cannot finish the sign-in.
+        ...(desktop ? { disableRedirect: true } : {}),
       });
       if (result?.error) {
         setError(result.error.message ?? "Sign-in failed.");
+      } else if (desktop && result?.data?.url) {
+        openOAuthPopup(result.data.url, SIGN_IN_WINDOW)?.focus();
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Sign-in failed.");

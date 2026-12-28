@@ -33,15 +33,26 @@ export interface PickedPorts {
 /** Base ports of the gateway, the UI, and the MCP Apps listener. */
 export const BASE_PORTS: PickedPorts = { gatewayPort: 4000, uiPort: 3000, appsPort: 4001 };
 
-/** Pick three different free ports. Each search skips the ports that are already picked. */
-export async function pickPorts(isFree: (port: number) => Promise<boolean> = isPortFree): Promise<PickedPorts> {
-  const picked = new Set<number>();
+/**
+ * Pick three different free ports. Each search skips the ports that are already picked.
+ * A fixed gateway port does not move: the start fails when it is in use.
+ */
+export async function pickPorts(
+  isFree: (port: number) => Promise<boolean> = isPortFree,
+  fixedGatewayPort?: number
+): Promise<PickedPorts> {
+  if (fixedGatewayPort !== undefined && !(await isFree(fixedGatewayPort))) {
+    throw new Error(
+      `Port ${fixedGatewayPort} is in use. Google sign-in needs this port. Quit the program that uses it, then select Restart.`
+    );
+  }
+  const picked = new Set<number>(fixedGatewayPort === undefined ? [] : [fixedGatewayPort]);
   const pick = async (basePort: number): Promise<number> => {
     const port = await findFreePort(basePort, { isFree: async (candidate) => !picked.has(candidate) && (await isFree(candidate)) });
     picked.add(port);
     return port;
   };
-  const gatewayPort = await pick(BASE_PORTS.gatewayPort);
+  const gatewayPort = fixedGatewayPort ?? (await pick(BASE_PORTS.gatewayPort));
   const uiPort = await pick(BASE_PORTS.uiPort);
   const appsPort = await pick(BASE_PORTS.appsPort);
   return { gatewayPort, uiPort, appsPort };

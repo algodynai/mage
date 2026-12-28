@@ -9,7 +9,8 @@ import { attachDesktopExtensionUpdates } from "./desktop-extension-updates.js";
 import { createDesktopUpdateBridge } from "./desktop-update.js";
 import { createDevHome, seedDevHome } from "./dev-home.js";
 import { errorPageUrl } from "./error-page.js";
-import { chromeUserAgent, decideNavigation, decideWindowOpen, isOAuthFrame, isPermissionAllowed } from "./links.js";
+import { readFixedGatewayPort } from "./fixed-port.js";
+import { chromeUserAgent, decideNavigation, decideWindowOpen, isOAuthFrame, isPermissionAllowed, SIGN_IN_FRAME } from "./links.js";
 import { LogBuffer } from "./log-buffer.js";
 import { createDevLaunchPlan, createPackagedLaunchPlan, type LaunchPlan, type LaunchPorts } from "./launch-plan.js";
 import { preparePackagedHome } from "./packaged-env.js";
@@ -33,7 +34,12 @@ if (devHome) {
 }
 
 const stackController = createStackController(() =>
-  startStack({ log, createPlan: (ports) => createPlan!(ports), onCrash: (reason) => !quitting && showError(reason) })
+  startStack({
+    log,
+    fixedGatewayPort: () => readFixedGatewayPort(devHome?.home ?? packagedHome!),
+    createPlan: (ports) => createPlan!(ports),
+    onCrash: (reason) => !quitting && showError(reason),
+  })
 );
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
@@ -194,6 +200,15 @@ app.on("web-contents-created", (_event, contents) => {
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.on("did-create-window", (child, { frameName }) => {
     if (isOAuthFrame(frameName)) oauthWindows.add(child.webContents);
+    if (frameName !== SIGN_IN_FRAME) return;
+    // The callback redirects to the UI after it saves the session. The page cannot close the window itself,
+    // because some Google pages cut the link between the two windows.
+    // The window that opened it reloads to read the session: it gets no focus when the app is not in front.
+    child.webContents.on("will-redirect", ({ url, isMainFrame }) => {
+      if (!isMainFrame || decideNavigation({ url, uiOrigin: stackController.current()?.uiOrigin ?? "" }) !== "allow") return;
+      child.close();
+      contents.reload();
+    });
   });
   contents.setWindowOpenHandler(({ url, frameName }) => {
     const decision = decideWindowOpen({ url, frameName });

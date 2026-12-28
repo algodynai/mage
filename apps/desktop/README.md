@@ -90,6 +90,10 @@ Use a persistent `MAGE_HOME` rather than `--fresh`: `--fresh` creates a new `use
 
 Local feed mode verifies SHA-512, skips the macOS signature check, and relaunches the source app instead of swapping bundles. Because the old version still runs on the next start, Mage shows the "didn't install" card with the previous page and unsent drafts restored. Packaged builds ignore `MAGE_DESKTOP_UPDATE_FEED`.
 
+## Google sign-in and the gateway port
+
+The app moves the gateway to a free port when port 4000 is in use. It does not do this when the home has Google sign-in (`extensions.multiUser.oauth.google`) and no `server.baseUrl` or `web.baseUrl`. The gateway then starts on `gateway.port`, else 4000, because Google Cloud has that port in the redirect URL. If the port is in use, the app shows the port number and starts no gateway. See [Google sign-in in the Mac app](../../packages/extensions/multi-user/README.md#google-sign-in-in-the-mac-app).
+
 ## Renderer error log
 
 The app writes renderer errors to `logs/renderer-errors.log` in its Electron `userData` folder (packaged app: `~/Library/Application Support/Mage/`). The dev app has its own `userData` folder. Nothing leaves the computer.

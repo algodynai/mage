@@ -33,3 +33,17 @@ describe("pickPorts", () => {
     expect(ports.appsPort).toBe(4002);
   });
 });
+
+// ALG-1167: the ports seam, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
+describe("pickPorts with a fixed gateway port", () => {
+  it("keeps the fixed port and moves the other ports away from it", async () => {
+    expect(await pickPorts(async () => true, 3000)).toEqual({ gatewayPort: 3000, uiPort: 3001, appsPort: 4001 });
+    expect(await pickPorts(async (p) => p !== 3000, 4500)).toEqual({ gatewayPort: 4500, uiPort: 3001, appsPort: 4001 });
+  });
+
+  it("fails with the port when it is in use", async () => {
+    await expect(pickPorts(async (p) => p !== 4000, 4000)).rejects.toThrow(
+      "Port 4000 is in use. Google sign-in needs this port. Quit the program that uses it, then select Restart."
+    );
+  });
+});

@@ -738,7 +738,7 @@ it("has no hop limit on the Subagents page or in Agent management", async () => 
 });
 
 // ALG-1156: the whole app with HTTP fixtures, the web seam of its Testing Decisions (approved by Pom on the issue).
-type MultiUser = { state: "on" | "off"; webAddress?: string; hasSuperadmin?: boolean; linkedGateways?: string[]; cliAgents?: boolean };
+type MultiUser = { state: "on" | "off"; webAddress?: string; hasSuperadmin?: boolean; linkedGateways?: string[]; cliAgents?: boolean; googleRedirectUrl?: string };
 const off = (value: Partial<MultiUser> = {}): MultiUser => ({ state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false, ...value });
 const withAccess = (multiUser: MultiUser) => gateway((state) => { Object.assign(state, { multiUser }); });
 const access = async () => within(await main()).queryByRole("region", { name: "Access" });
@@ -855,6 +855,25 @@ it("sets up in the Mac app with email only, without a web address or Google", as
   turnOn(dialog).click();
   await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
   expect(sent).toEqual([{ emailAndPassword: true }]);
+});
+
+// ALG-1167: the same web seam, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
+it("sets up in the Mac app with Google, with the redirect URL of the gateway", async () => {
+  const assign = pageLoads();
+  const redirect = "http://127.0.0.1:4003/api/auth/callback/google";
+  const { dialog, sent } = await openSetup(off({ googleRedirectUrl: redirect }), { desktop: true });
+  expect(dialog.queryByLabelText("Web address")).toBeNull();
+  dialog.getByRole("switch", { name: "Google" }).click();
+  expect((await findByRole(document.body, "dialog")).textContent).toContain(redirect);
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  dialog.getByRole("button", { name: "Copy the redirect URL" }).click();
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(redirect));
+  enter(dialog, "Client ID", "client-one");
+  enter(dialog, "Client secret", "secret-one");
+  turnOn(dialog).click();
+  await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+  expect(sent).toEqual([{ emailAndPassword: true, google: { clientId: "client-one", clientSecret: "secret-one" } }]);
 });
 
 it("needs a way to sign in and the required fields", async () => {

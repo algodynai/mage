@@ -9,6 +9,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET    | `/health`                  | Process health                         |
 | GET    | `/api/ops/metrics`         | Per-agent gateway process counters     |
 | GET    | `/api/admin/durable/delivery` | Durable channel queue and uncertain deliveries |
+| GET    | `/api/html-preview`        | Fixed sandboxed page for HTML previews |
 | GET    | `/api/capabilities`        | Enabled UI/runtime capabilities        |
 | GET    | `/api/runtimes/status`     | Local CLI status (single-user, or multi-user superadmin with CLI runtimes on) |
 | GET/PUT | `/api/admin/cli-runtimes` | Who may use CLI runtimes on a multi-user gateway (superadmin) |
@@ -1043,6 +1044,8 @@ and stores one model-visible note per generation, using only
 the thread's own turns for its conclusion. Main shows only the latest close
 row for that thread. Reopening finishes pending close effects and preserves
 the digest. Reopening an already open thread returns its current generation.
+Each close of a private thread, by this route or by the agent's `thread_close`
+tool, publishes `history_updated` with `sessionId: "thread:<id>"` to the owner.
 
 Delete requires a closed thread and returns 409 `Close the thread before deleting it`
 for an open thread. Deleting `main` or `durable-main` returns 400

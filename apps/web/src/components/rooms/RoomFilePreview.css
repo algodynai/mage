@@ -1,29 +1,3 @@
-/* Preview modal chrome (backdrop, toolbar, buttons). Images and PDFs use the shared Viewer instead. */
-.room-file-backdrop {
-
-  --drop-surface: var(--accent-wash);
-  --drop-border: var(--accent);
-  --surface-0: var(--surface);
-  --surface-1: color-mix(in srgb, var(--surface) 88%, var(--canvas));
-  --surface-2: var(--line-control);
-
-  --radius-sm: 10px;
-  --radius-md: 18px;
-  position: fixed;
-  inset: 0;
-  z-index: 1300;
-  padding: 24px;
-  background: var(--scrim);
-}
-.room-file-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 16px; height: 100%; color: var(--ink); }
-.room-file-toolbar {
-  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px;
-  border-radius: var(--radius-sm); background: var(--surface);
-}
-.room-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
-.room-file-dialog .file-download, .room-file-dialog .ui-button { min-height: 44px; }
-.room-file-dialog .file-download { display: flex; align-items: center; }
-.room-file-dialog .file-download:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .room-file-frame, .room-file-document, .room-file-text, .room-file-pane, .room-file-sheet {
   min-width: 0; min-height: 0; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink);
 }
@@ -94,3 +68,36 @@
 .room-file-sheet thead td { z-index: 3; }
 .room-file-sheet tbody th { z-index: 1; }
 .room-file-sheet tbody td { min-width: 6rem; max-width: 24rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* The preview laid out in its container: the file panel of a room and the Artifacts page. */
+.room-file-inline { display: flex; flex-direction: column; height: 100%; }
+.room-file-inline > .ui-button { align-self: flex-end; margin: 8px; }
+.room-file-inline :is(.room-file-frame, .room-file-document, .room-file-text, .room-file-sheet) { flex: 1; }
+.room-file-inline-image {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 24px;
+  border: 0;
+  background: var(--sunken);
+  cursor: zoom-in;
+}
+.room-file-inline-image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--r-sm); }
+.room-file-inline :is(.room-file-frame, .room-file-document, .room-file-text, .room-file-pane, .room-file-sheet) {
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+}
+.room-file-inline :is(.room-file-pane-icon, .room-file-pane dt) { color: var(--ink-muted); }
+
+.room-file-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; }
+.room-file-panel-head { justify-content: flex-start; gap: 6px; height: 40px; padding-left: 12px; }
+.room-file-panel-head h2 { flex: 1; min-width: 0; }
+.room-file-panel-head .ui-button { flex: none; }
+.panel-surface-body.room-file-panel-body { padding: 0; }
+@media (max-width: 768px) {
+  .room-file-panel-head { padding-inline: 8px; }
+  .room-view .room-file-panel-head .room-panel-icon-btn { width: 44px; height: 44px; }
+}

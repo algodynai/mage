@@ -62,7 +62,7 @@ import { durableHistoryIds, durableSessionHistory, type ReadableConversation } f
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied } from "./tools.js";
 import { inputsFromRequester, isHumanInput, requesterOwner } from "./requester.js";
-import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
+import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, closeRequested, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
 import { describeThread, firstLine, SURFACE_THREAD_IDLE_MS, threadMessages, threadOrder, threadRef } from "./threads.js";
 import { ignoreDurableStore, prepareDurableStore } from "./store-path.js";
 import { DeliveryQueue, type DeliveryFixture } from "./outbox.js";
@@ -133,11 +133,11 @@ function findSurfaceThread(threads: Record<string, ThreadRecord>, owner: string,
     thread.roomId === room?.roomId && thread.membershipGeneration === room?.generation && thread.parent?.id === parent?.id);
 }
 
-function surfaceThreadDue(thread: ThreadRecord, now: number) {
-  if (!thread.surfaceKey || thread.deletedAt !== undefined) return false;
-  return thread.closed
-    ? thread.digestedGeneration !== thread.generation
-    : thread.lastActivityAt !== undefined && now - thread.lastActivityAt >= SURFACE_THREAD_IDLE_MS;
+function threadCloseDue(thread: ThreadRecord, now: number) {
+  const requested = closeRequested(thread);
+  if ((!thread.surfaceKey && !requested) || thread.deletedAt !== undefined) return false;
+  if (thread.closed) return thread.digestedGeneration !== thread.generation;
+  return requested || (thread.lastActivityAt !== undefined && now - thread.lastActivityAt >= SURFACE_THREAD_IDLE_MS);
 }
 
 function nextThreadOrder(threads: Record<string, ThreadRecord>, owner: string, now: number) {
@@ -461,6 +461,9 @@ export class DurableHost {
       }, async (id) => host?.askableAgents(id), async (id) => host?.askedBy(id), async (id) => {
         const sessionKey = host?.agentRunSessionKeyOf(id);
         return sessionKey === undefined ? undefined : options.agentRuns?.replyTarget(sessionKey, agent.id);
+      }, async (id, args) => {
+        if (!host) throw new Error("Durable host is not open.");
+        return host.threadCloseTool(id, args);
       });
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
@@ -1836,8 +1839,46 @@ export class DurableHost {
       const thread = await this.requireThread(owner, id);
       if (thread.generation !== generation) throw new ThreadError(409, "Stale generation");
       if (!thread.closed) await this.archiveThread(conversation, id, false);
-      return this.finishThreadClose(id, { ...thread, closed: true }, conversation, true);
+      const closed = await this.finishThreadClose(id, { ...thread, closed: true }, conversation, true);
+      await this.publishThreadUpdate(owner, id);
+      return closed;
     });
+  }
+
+  private async publishThreadUpdate(owner: string, id: string) {
+    if (this.listeners.has(owner) && await this.mayReadFeed(owner, owner)) {
+      this.publish(owner, { type: "history_updated", agentId: this.agent.id, sessionId: threadRef(id) });
+    }
+  }
+
+  private async threadCloseTool(caller: ConversationId, args: unknown) {
+    const owner = this.owners.get(caller)!;
+    const input = (args as { thread?: unknown } | undefined)?.thread;
+    // Only an omitted input means the current thread. An empty reference names no thread.
+    const id = typeof input === "string" ? input.trim().replace(/^thread:/, "") : this.threadIds.get(caller) ?? DURABLE_MAIN_SESSION_ID;
+    try {
+      if (id === DURABLE_MAIN_SESSION_ID || id === "main") throw new ThreadError(400, "Main cannot be closed");
+      const thread = await this.requireThread(owner, id);
+      const { title } = await this.describeThread(id, thread);
+      if (thread.closed) {
+        // A close that stopped half way has no note yet. The same steps complete it.
+        if (thread.digestedGeneration !== thread.generation) await this.closeThread(owner, id, thread.generation);
+        return `Thread ${JSON.stringify(title)} is already closed.`;
+      }
+      if (id === this.threadIds.get(caller)) {
+        // A plain commit: a Stop holds this conversation's lane while it aborts the run.
+        await this.harness.commit(async (tx) => {
+          const stored = (await tx.doc(ThreadMap)).threads[id]!;
+          stored.closeRequest = stored.generation;
+        }, context);
+        return "This thread closes after your reply.";
+      }
+      await this.closeThread(owner, id, thread.generation);
+      return `Closed thread ${JSON.stringify(title)}.`;
+    } catch (error) {
+      if (error instanceof ThreadError) return { isError: true, error: error.message };
+      throw error;
+    }
   }
 
   async renameThread(owner: string, id: string, title: string) {
@@ -1855,9 +1896,7 @@ export class DurableHost {
         return { ...thread };
       }, context);
       this.options.agentRuns?.setThreadTitle(owner, this.agent.id, threadRef(id), clean);
-      if (this.listeners.has(owner) && await this.mayReadFeed(owner, owner)) {
-        this.publish(owner, { type: "history_updated", agentId: this.agent.id, sessionId: threadRef(id) });
-      }
+      await this.publishThreadUpdate(owner, id);
       return this.describeThread(id, stored);
     });
   }
@@ -1943,23 +1982,14 @@ export class DurableHost {
     const map = await this.harness.snapshot(ThreadMap, context);
     const now = this.now();
     for (const [id, candidate] of Object.entries(map?.threads ?? {})) {
-      if (!surfaceThreadDue(candidate, now) || this.conversationMutations.has(candidate.conversationId)) continue;
+      if (!threadCloseDue(candidate, now) || this.conversationMutations.has(candidate.conversationId)) continue;
       // A room thread close updates both stores. Channel input holds the ingress
       // fence while recovering a close, but the idle sweep enters on its own.
       const maintenance = candidate.roomId ? this.options.maintenance : undefined;
       const release = maintenance?.tryEnter();
       if (maintenance && !release) continue;
       try {
-        await this.mutateConversation(candidate.conversationId, async () => {
-          const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[id];
-          if (!thread || !surfaceThreadDue(thread, this.now())) return;
-          const conversation = await this.threadConversation(thread);
-          if (thread.closed || await this.archiveThread(conversation, id, true)) {
-            await this.finishThreadClose(id, { ...thread, closed: true }, conversation);
-          }
-        });
-      } catch (error) {
-        logError("Could not close Durable channel thread", error, { agentId: this.agent.id, threadId: id });
+        await this.closeDueThread(id, candidate);
       } finally {
         release?.();
       }
@@ -1972,6 +2002,25 @@ export class DurableHost {
       } catch (error) {
         logError("Could not link Durable group thread digest", error, { agentId: this.agent.id, threadId: link.threadId });
       }
+    }
+  }
+
+  /** Closes an idle channel thread, or a thread that its agent asked to close. A busy thread stays open. */
+  private async closeDueThread(id: string, candidate: ThreadRecord) {
+    try {
+      await this.mutateConversation(candidate.conversationId, async () => {
+        const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[id];
+        if (!thread || !threadCloseDue(thread, this.now())) return;
+        const requested = closeRequested(thread);
+        // A message that waits for admission must reach an open thread.
+        if (requested && this.admissions.has(thread.conversationId)) return;
+        const conversation = await this.threadConversation(thread);
+        if (!thread.closed && !await this.archiveThread(conversation, id, true)) return;
+        await this.finishThreadClose(id, { ...thread, closed: true }, conversation, requested);
+        if (requested) await this.publishThreadUpdate(thread.owner, id);
+      });
+    } catch (error) {
+      logError("Could not close Durable thread", error, { agentId: this.agent.id, threadId: id });
     }
   }
 
@@ -2226,6 +2275,8 @@ export class DurableHost {
           const agent = getAgent(this.agent.id) ?? this.agent;
           const mode = resolveQueueMode(agent, { durable: true });
           const background = !isHumanInput(source);
+          // A new message from the user cancels a close that the agent asked for.
+          if (!background) delete thread?.closeRequest;
           const interruptRunId = mode === "interrupt" && !background && live.run &&
             await inputsFromRequester(tx, id, live.run.inputs, source)
             ? await runIdFor(this.harness, conversation, live.run, tx)
@@ -2731,6 +2782,9 @@ export class DurableHost {
     if (this.listeners.has(user) && await this.mayReadFeed(user, user)) {
       this.publish(user, { type: "history_updated", agentId: this.agent.id, sessionId: this.sessionRef(conversation.id) });
     }
+    if (threadId === undefined) return;
+    const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
+    if (thread && closeRequested(thread)) await this.closeDueThread(threadId, thread);
   }
 
   private async titleThread(conversation: Conversation, id: string) {

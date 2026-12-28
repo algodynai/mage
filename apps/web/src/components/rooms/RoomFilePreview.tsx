@@ -1,6 +1,5 @@
 import { Icon } from "../ui/Icon";
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
 import type { ChatProjectFile } from "../../api/chat-projects";
 import { roomFileHref, type RoomRef } from "../../api/rooms";
 import { apiFetch } from "../../api/core";
@@ -8,6 +7,8 @@ import { formatFileSize } from "../../lib/attachments";
 import { renderMarkdown } from "../../lib/markdown";
 import { Button } from "../ui/Button";
 import { Viewer } from "../viewer/Viewer";
+import { Tooltip } from "../ui/Tooltip";
+import { useIsPhone } from "../../lib/viewport";
 import { formatFeedDay } from "../chat/FeedTranscript";
 import "./RoomFilePreview.css";
 import { fileTypeLabel, roomFileBlobType, roomFileIcon, roomFileKind, type RoomFileKind } from "./roomFiles";
@@ -22,15 +23,8 @@ export const PREVIEW_LIMITS: Record<Exclude<RoomFileKind, "other">, number> = {
 };
 
 type Loaded = { kind: "image" | "pdf"; url: string } | { kind: "markdown" | "docx"; html: string } | { kind: "text"; text: string }
-  | { kind: "html"; html: string; text: string }
+  | { kind: "html"; text: string }
   | { kind: "xlsx" | "csv"; sheets: Awaited<ReturnType<typeof readRoomSpreadsheet>> };
-
-function htmlPreviewDocument(source: string): string {
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
-  // Keep the doctype first, followed by the policy before any source elements.
-  const doctype = /^[\t\n\f\r ]*<!doctype[\t\n\f\r ][^>]*>/i.exec(source)?.[0] ?? "";
-  return doctype + policy + source.slice(doctype.length);
-}
 
 async function load(room: RoomRef, file: ChatProjectFile, kind: Exclude<RoomFileKind, "other">, signal: AbortSignal): Promise<Loaded> {
   const response = await apiFetch(roomFileHref(room, file.id), { signal });
@@ -38,7 +32,7 @@ async function load(room: RoomRef, file: ChatProjectFile, kind: Exclude<RoomFile
   if (kind === "html") {
     const text = await response.text();
     signal.throwIfAborted();
-    return { kind, html: htmlPreviewDocument(text), text };
+    return { kind, text };
   }
   if (kind === "text") return { kind, text: await response.text() };
   if (kind === "markdown") return { kind, html: renderMarkdown(await response.text(), { filesAsText: true }) };
@@ -79,64 +73,19 @@ function Pane(props: { file: ChatProjectFile; note?: string; children?: JSX.Elem
   </div>;
 }
 
-/** The modal chrome around a preview body: focus, Tab and Esc handling, and Download. */
-function PreviewDialog(props: { name: string; href: string; onClose: () => void; toolbar?: JSX.Element; children: JSX.Element }) {
-  let dialog!: HTMLElement;
-  let closeButton!: HTMLButtonElement;
-  // A selection drag that ends on the backdrop sends its click there too; only a press that started there closes.
-  let pressedBackdrop = false;
-  onMount(() => {
-    const previousFocus = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        props.onClose();
-      } else if (event.key === "Tab") {
-        event.preventDefault();
-        const controls = Array.from(dialog.querySelectorAll<HTMLElement>("button:not([disabled]), a[href]"))
-          .filter((control) => control.tabIndex >= 0);
-        const index = controls.findIndex((control) => control === document.activeElement);
-        const next = event.shiftKey
-          ? (index <= 0 ? controls.length - 1 : index - 1)
-          : (index + 1) % controls.length;
-        controls[next]?.focus();
-      }
-    };
-    // A click into the HTML preview frame would send every key, Escape included, to the frame. Take focus back
-    // so Escape keeps closing the dialog; the mouse still scrolls and zooms the frame.
-    const reclaimFocus = () => setTimeout(() => {
-      if (document.activeElement instanceof HTMLIFrameElement) closeButton.focus();
-    });
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", reclaimFocus);
-    closeButton.focus();
-    onCleanup(() => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", reclaimFocus);
-      document.body.style.overflow = previousOverflow;
-      if (previousFocus instanceof HTMLElement) previousFocus.focus();
-    });
-  });
-  return <Portal>
-    <div class="room-file-backdrop" onMouseDown={(event) => { pressedBackdrop = event.target === event.currentTarget; }}
-      onClick={(event) => { if (pressedBackdrop && event.target === event.currentTarget) props.onClose(); }}>
-      <section ref={dialog} class="room-file-dialog" role="dialog" aria-modal="true" aria-label={props.name}>
-        <header class="room-file-toolbar">
-          <span class="room-file-name" title={props.name}>{props.name}</span>
-          {props.toolbar}
-          <a class="file-download" href={props.href} download={props.name}>Download</a>
-          <Button ref={closeButton} onClick={props.onClose}>Close</Button>
-        </header>
-        {props.children}
-      </section>
-    </div>
-  </Portal>;
+/** The gateway's preview page has its own policy, so CDN resources load. The page waits for the source. */
+function HtmlFrame(props: { name: string; source: string }) {
+  let sent = false;
+  return <iframe class="room-file-frame" sandbox="allow-scripts" title={"Preview of " + props.name} src="/api/html-preview"
+    onLoad={(event) => {
+      if (sent) return;
+      sent = true;
+      // The sandboxed frame has an opaque origin, which only "*" matches.
+      event.currentTarget.contentWindow?.postMessage(props.source, "*");
+    }} />;
 }
 
-function createRoomFileContent(props: { room: RoomRef; file: ChatProjectFile; inline?: boolean }) {
+function createRoomFileContent(props: { room: RoomRef; file: ChatProjectFile }) {
   const href = () => roomFileHref(props.room, props.file.id);
   const kind = roomFileKind(props.file);
   const tooLarge = kind !== "other" && props.file.size > PREVIEW_LIMITS[kind];
@@ -149,17 +98,17 @@ function createRoomFileContent(props: { room: RoomRef; file: ChatProjectFile; in
     const state = content();
     return typeof state === "object" && state.kind === "html";
   };
-  const signal = props.inline ? AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) : abort.signal;
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]);
   const fail = (error: unknown) => {
     if (abort.signal.aborted) return;
-    setContent(props.inline && (error as { status?: number })?.status === 404 ? "missing" : "failed");
+    setContent((error as { status?: number })?.status === 404 ? "missing" : "failed");
   };
   if (fetchable) {
     void load(props.room, props.file, kind, signal).then((loaded) => {
       if (!abort.signal.aborted) setContent(loaded);
       else if ("url" in loaded) URL.revokeObjectURL(loaded.url);
     }, fail);
-  } else if (props.inline) {
+  } else {
     void apiFetch(href(), { signal }).then((response) => {
       void response.body?.cancel().catch(() => undefined);
       if (response.status === 404) fail({ status: 404 });
@@ -181,7 +130,7 @@ function createRoomFileContent(props: { room: RoomRef; file: ChatProjectFile; in
       case "text": return <pre class="room-file-text">{state.text}</pre>;
       case "markdown": case "docx": return <div class="room-file-document" innerHTML={state.html} />;
       case "html": return showSource() ? <pre class="room-file-text">{state.text}</pre>
-        : <iframe class="room-file-frame" sandbox="allow-scripts" title={"Preview of " + props.file.name} srcdoc={state.html} />;
+        : <HtmlFrame name={props.file.name} source={state.text} />;
       case "xlsx": case "csv": return <RoomSpreadsheetPreview sheets={state.sheets} />;
     }
   };
@@ -195,15 +144,23 @@ function createRoomFileContent(props: { room: RoomRef; file: ChatProjectFile; in
   return { href, body, source, viewable, ready: () => !!content() || checked(), missing: () => content() === "missing" };
 }
 
-export function RoomFilePreview(props: { room: RoomRef; file: ChatProjectFile; onClose: () => void }) {
-  const preview = createRoomFileContent(props);
-  return <Show when={preview.viewable()} fallback={
-    <PreviewDialog name={props.file.name} href={preview.href()} onClose={props.onClose} toolbar={preview.source()}>
-      {preview.body()}
-    </PreviewDialog>
-  }>
-    {(loaded) => <Viewer items={[{ url: loaded().url, name: props.file.name, kind: loaded().kind, downloadUrl: preview.href() }]} onClose={props.onClose} />}
-  </Show>;
+type Preview = ReturnType<typeof createRoomFileContent>;
+
+/** A preview laid out in its container: images zoom in the Viewer, PDFs open there, all other kinds show in place. */
+function InlinePreview(props: { preview: Preview; file: ChatProjectFile }) {
+  const [zoom, setZoom] = createSignal(false);
+  return <Show when={props.preview.viewable()} fallback={props.preview.body()}>{(loaded) => <>
+    <Show when={loaded().kind === "image"} fallback={
+      <Pane file={props.file}><Button onClick={() => setZoom(true)}>Open</Button></Pane>
+    }>
+      <button type="button" class="room-file-inline-image" onClick={() => setZoom(true)} aria-label={`Open ${props.file.name}`}>
+        <img src={loaded().url} alt={props.file.name} />
+      </button>
+    </Show>
+    <Show when={zoom()}>
+      <Viewer items={[{ url: loaded().url, name: props.file.name, kind: loaded().kind, downloadUrl: props.preview.href() }]} onClose={() => setZoom(false)} />
+    </Show>
+  </>}</Show>;
 }
 
 export function RoomFilePreviewBody(props: {
@@ -211,8 +168,7 @@ export function RoomFilePreviewBody(props: {
   file: ChatProjectFile;
   onReady: (result: { missing: boolean; open?: () => void }) => void;
 }) {
-  const preview = createRoomFileContent({ room: props.room, file: props.file, inline: true });
-  const [zoom, setZoom] = createSignal(false);
+  const preview = createRoomFileContent(props);
   createEffect(() => {
     if (!preview.ready()) return;
     const url = preview.viewable()?.url;
@@ -220,17 +176,43 @@ export function RoomFilePreviewBody(props: {
   });
   return <div class="room-file-inline">
     {preview.source()}
-    <Show when={preview.viewable()} fallback={preview.body()}>{(loaded) => <>
-      <Show when={loaded().kind === "image"} fallback={
-        <Pane file={props.file}><Button onClick={() => setZoom(true)}>Open</Button></Pane>
-      }>
-        <button type="button" class="room-file-inline-image" onClick={() => setZoom(true)} aria-label={`Open ${props.file.name}`}>
-          <img src={loaded().url} alt={props.file.name} />
-        </button>
+    <InlinePreview preview={preview} file={props.file} />
+  </div>;
+}
+
+/** A room file beside the conversation. It is not modal, so the member can keep typing. */
+export function RoomFilePanel(props: { room: RoomRef; file: ChatProjectFile; onClose: () => void; onBack?: () => void }) {
+  const preview = createRoomFileContent(props);
+  const isPhone = useIsPhone();
+  let close!: HTMLButtonElement;
+  let back: HTMLButtonElement | undefined;
+  onMount(() => { if (isPhone() || props.onBack) (back ?? close).focus({ preventScroll: true }); });
+  return <div class="room-file-panel">
+    <header class="panel-surface-header room-file-panel-head">
+      <Show when={props.onBack}>
+        <Tooltip label="Back to room">
+          <button ref={back} type="button" class="chat-toolbar-button room-panel-icon-btn" aria-label="Back to room" onClick={() => props.onBack?.()}>
+            <Icon name="arrow-left" aria-hidden="true" />
+          </button>
+        </Tooltip>
       </Show>
-      <Show when={zoom()}>
-        <Viewer items={[{ url: loaded().url, name: props.file.name, kind: loaded().kind, downloadUrl: preview.href() }]} onClose={() => setZoom(false)} />
-      </Show>
-    </>}</Show>
+      <h2 title={props.file.name}>{props.file.name}</h2>
+      {preview.source()}
+      <Tooltip label="Download">
+        <a class="chat-toolbar-button room-panel-icon-btn" aria-label="Download" href={preview.href()} download={props.file.name}>
+          <Icon name="download" aria-hidden="true" />
+        </a>
+      </Tooltip>
+      <button ref={close} type="button" class="chat-toolbar-button room-panel-icon-btn" aria-label="Close file preview" onClick={props.onClose}>
+        <Icon name="x" aria-hidden="true" />
+      </button>
+    </header>
+    <div class="panel-surface-body room-file-panel-body">
+      <div class="room-file-inline">
+        <Show when={!preview.missing()} fallback={<p class="room-file-status" role="status">This file is no longer available</p>}>
+          <InlinePreview preview={preview} file={props.file} />
+        </Show>
+      </div>
+    </div>
   </div>;
 }

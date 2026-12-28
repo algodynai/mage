@@ -14,16 +14,19 @@ Breaking changes are marked **⚠ BREAKING**.
 - An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
 - A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
 - In Main and private threads, agents can now list, read, post to, create and archive your rooms (`room_list`, `room_read`, `room_post`, `room_create`, `room_archive`). The tools follow your room access. A post shows the agent as author, and an `@` mention in it starts that room agent.
+- In a direct chat, you can ask your agent to close threads, also the one you are in. The agent has a `thread_close` tool in Main and in private threads. The current thread closes after the reply, and a new message from you keeps it open.
 
 ### Changed
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 
 - The Jobs panel opens on an **Active** tab, and switched-off jobs are under **Disabled**. Jobs that need attention are on top, with the reason and the fix. Runs are hidden until you select **Show runs**, and rows keep their place while the panel is open. A switch off or on has an **Undo**.
 - The Jobs dot now also shows a job that is paused for a reconnect, and ignores jobs that you switched off.
+- In a Room, a click on a file card or a listed file now opens the file in the side panel, beside the conversation.
 - A scheduled job that paused to reconnect an account now runs again by itself after the reconnect, or after a successful **Run now**. The chat banner has no **Resume** button.
 
 ### Fixed
 
+- HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
 - Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
 - A compaction in the middle of a task no longer silently cuts the running request to 500 characters. The request stays up to 3,000 characters when the summary has the space, and a cut request says how much is missing and how to read it.
 - Agent runs and private job and webhook runs can now list, search and read their own current conversation with `session_history`.

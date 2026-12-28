@@ -1134,13 +1134,14 @@ it("can send room context while every borrowed agent is away", async () => {
   expect(await panel.findByText("check the draft", { exact: false })).toHaveProperty("textContent", expect.stringContaining("@iris check the draft"));
 });
 
-it("shows attached and agent-created files as cards and opens Room files", async () => {
+it("shows attached and agent-created files as cards and opens them beside the chat", async () => {
   vi.stubGlobal("IntersectionObserver", VisibleFeedRows);
   const timestamp = Date.now();
   const attached = { id: "f1", name: "orchard.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 46080 };
-  const first = { id: "f2", name: "notes.md", mimeType: "text/markdown", size: 200 };
+  const first_ = { id: "f2", name: "notes.md", mimeType: "text/markdown", size: 200 };
   const second = { id: "f3", name: "summary.md", mimeType: "text/markdown", size: 300 };
   let listed = [attached];
+  let summary = "# First draft";
   const answer = (id: string, text: string) => ({ id, text, role: "assistant", sender: "Pilot", timestamp, toolCallCount: 1 });
   const reply1 = answer("r_2", "I wrote the notes.");
   const reply2 = answer("r_3", "I wrote the summary.");
@@ -1150,9 +1151,12 @@ it("shows attached and agent-created files as cards and opens Room files", async
       attachments: [{ filename: attached.name, mimeType: attached.mimeType, fileId: attached.id }],
     }] });
     if (url === path + "/files") return Response.json({ items: listed });
+    if (url === path + "/files/f3") return new Response(summary);
+    if (url === path + "/files/f2") return new Response("# Notes body");
+    if (url === path + "/files/f1") return new Response("", { status: 404 });
     if (url === path + "/instructions" || url === path + "/notes") return Response.json({ text: "" });
     if (url === path + "/feed/messages/r_2" || url === path + "/feed/messages/r_3") {
-      const [reply, file] = url.endsWith("r_2") ? [reply1, first] : [reply2, second];
+      const [reply, file] = url.endsWith("r_2") ? [reply1, first_] : [reply2, second];
       return Response.json({ ...reply, reasoning: [], toolCalls: [{
         id: "c1", name: "room_file_create", arguments: {}, status: "done", isError: false,
         result: { text: JSON.stringify({ id: file.id, name: file.name }) },
@@ -1167,32 +1171,57 @@ it("shows attached and agent-created files as cards and opens Room files", async
   const socket = () => Socket.sockets.find(({ requests }) =>
     requests.some((frame) => (frame as { type?: string }).type === "subscribeRoomFeed"));
   await waitFor(() => expect(socket()).toBeTruthy());
-  listed = [attached, first];
+  listed = [attached, first_];
   socket()!.frame({ ...feed, type: "feed_delta", roomId: "orchard", seq: 1, upsert: [reply1] });
   await page.findByRole("button", { name: "notes.md, in room files" });
-  listed = [attached, first, second];
+  listed = [attached, first_, second];
   socket()!.frame({ ...feed, type: "feed_delta", roomId: "orchard", seq: 2, upsert: [reply2] });
   const output = await page.findByRole("button", { name: "summary.md, in room files" });
-  fireEvent.click(page.getByRole("button", { name: "Room: agents and files" }));
-  const panel = within(await page.findByRole("complementary", { name: "Room" }));
-  expect(await panel.findByRole("button", { name: "summary.md" })).toBeTruthy();
-  const filesHeading = panel.getByRole("heading", { name: "Files" });
+  const preview = async () => within(await page.findByRole("complementary", { name: "File preview" }));
+
+  fireEvent.click(output);
+  const first = await preview();
+  expect(first.getByRole("heading", { level: 2, name: "summary.md" })).toBeTruthy();
+  expect(await first.findByRole("heading", { name: "First draft" })).toBeTruthy();
+  expect(first.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(path + "/files/f3");
+  expect(first.queryByRole("button", { name: "Back to room" })).toBeNull();
+  expect(within(document.body).queryByRole("dialog")).toBeNull();
+  expect(page.getByRole("combobox", { name: "Message" })).toBeTruthy();
+
+  fireEvent.click(page.getByRole("button", { name: "notes.md, in room files" }));
+  expect(await (await preview()).findByRole("heading", { name: "Notes body" })).toBeTruthy();
+  expect(page.queryByRole("heading", { name: "First draft" })).toBeNull();
+
+  fireEvent.click(output);
+  expect(await (await preview()).findByRole("heading", { name: "First draft" })).toBeTruthy();
+  summary = "# Second draft";
+  fireEvent.click(output);
+  expect(await (await preview()).findByRole("heading", { name: "Second draft" })).toBeTruthy();
+
+  // A deleted file is still listed until the next read, and says that it is gone.
+  fireEvent.click(card);
+  expect(await (await preview()).findByText("This file is no longer available")).toBeTruthy();
+
+  listed = [first_, second];
+  fireEvent.click(output);
+  await waitFor(() => expect(page.queryByText("Document · 45 KB")).toBeNull());
   const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
-  const scrollToFiles = vi.fn(function (this: HTMLElement) { return this.contains(filesHeading); });
-  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollToFiles });
+  const scrolled: string[] = [];
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: function (this: HTMLElement) { scrolled.push(this.textContent ?? ""); } });
   try {
-    fireEvent.click(output);
-    await waitFor(() => expect(scrollToFiles).toHaveReturnedWith(true));
-    scrollToFiles.mockClear();
+    listed = [first_, second, { id: "f4", name: "late.md", mimeType: "text/markdown", size: 10 }];
     fireEvent.click(card);
-    await waitFor(() => expect(scrollToFiles).toHaveReturnedWith(true));
+    const panel = within(await page.findByRole("complementary", { name: "Room" }));
+    expect(await panel.findByRole("button", { name: "late.md" })).toBeTruthy();
+    expect(await panel.findByRole("button", { name: "summary.md" })).toBeTruthy();
+    await waitFor(() => expect(scrolled.some((text) => text.startsWith("Files"))).toBe(true));
   } finally {
     if (scrollDescriptor) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollDescriptor);
     else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   }
 });
 
-it("previews a file from the room panel's Files list and returns to the panel on Escape", async () => {
+it("previews a file from the Files list beside the chat, with Back, Close and Escape", async () => {
   const created: Blob[] = [];
   URL.createObjectURL = (blob: Blob | MediaSource) => { created.push(blob as Blob); return "blob:room-file"; };
   URL.revokeObjectURL = () => {};
@@ -1210,23 +1239,43 @@ it("previews a file from the room panel's Files list and returns to the panel on
   fireEvent.click(page.getByRole("button", { name: "Room: agents and files" }));
   const panel = within(await page.findByRole("complementary", { name: "Room" }));
   const screen = within(document.body);
+  const preview = async () => within(await page.findByRole("complementary", { name: "File preview" }));
 
-  const open = await panel.findByRole("button", { name: "orchard.png" });
-  open.focus();
-  fireEvent.click(open);
-  const dialog = within(await screen.findByRole("dialog", { name: "orchard.png" }));
-  await waitFor(() => expect(document.querySelector(".viewer-image")?.getAttribute("src")).toBe("blob:room-file"));
+  fireEvent.click(await panel.findByRole("button", { name: "orchard.png" }));
+  const image = await preview();
+  const zoom = await image.findByRole("button", { name: "Open orchard.png" });
   expect(created[0]!.type).toBe("image/png");
-  expect(dialog.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(path + "/files/f1");
+  expect(image.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(path + "/files/f1");
+
+  // Escape closes the viewer only.
+  fireEvent.click(zoom);
+  await screen.findByRole("dialog", { name: "orchard.png" });
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "orchard.png" })).toBeNull());
-  expect(document.activeElement).toBe(open);
+  expect(page.getByRole("complementary", { name: "File preview" })).toBeTruthy();
 
-  fireEvent.click(panel.getByRole("button", { name: "budget.xlsx" }));
-  const other = within(await screen.findByRole("dialog", { name: "budget.xlsx" }));
+  const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  const scrolled: string[] = [];
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: function (this: HTMLElement) { scrolled.push(this.textContent ?? ""); } });
+  try {
+    fireEvent.click(image.getByRole("button", { name: "Back to room" }));
+    const list = within(await page.findByRole("complementary", { name: "Room" }));
+    await waitFor(() => expect(scrolled.some((text) => text.startsWith("Files"))).toBe(true));
+    fireEvent.click(await list.findByRole("button", { name: "orchard.png" }));
+  } finally {
+    if (scrollDescriptor) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollDescriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  }
+  await preview();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(page.queryByRole("complementary", { name: "File preview" })).toBeNull();
+
+  fireEvent.click(page.getByRole("button", { name: "Room: agents and files" }));
+  fireEvent.click(await within(await page.findByRole("complementary", { name: "Room" })).findByRole("button", { name: "budget.xlsx" }));
+  const other = await preview();
   expect(other.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(path + "/files/f2");
-  fireEvent.click(other.getByRole("button", { name: "Close" }));
-  expect(screen.queryByRole("dialog", { name: "budget.xlsx" })).toBeNull();
+  fireEvent.click(other.getByRole("button", { name: "Close file preview" }));
+  expect(page.queryByRole("complementary", { name: "File preview" })).toBeNull();
 });
 
 const roomActions = () => within(document.body);

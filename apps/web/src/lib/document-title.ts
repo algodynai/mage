@@ -2,6 +2,7 @@ import { platformName } from "@mage/shared/branding";
 import { stripBase } from "./path";
 
 const sectionRoutes: Array<[RegExp, string]> = [
+  [/^\/open-loops$/, "Open loops"],
   [/^\/agents$/, "Agents"],
   [/^\/agent-conversations(?:\/[^/]+)?$/, "Agent Conversations"],
   [/^\/rooms\/[^/]+(?:\/[^/]+)?$/, "Rooms"],

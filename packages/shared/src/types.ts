@@ -2908,6 +2908,12 @@ export type FeedPart =
 
 export type FeedDetail = FeedMessage & { reasoning: string[]; toolCalls: FeedToolCall[]; parts?: FeedPart[] };
 export type FeedHit = Pick<FeedMessage, "id" | "timestamp"> & { role: "user" | "assistant"; snippet: string };
+/** A hit of `GET /api/chat-search`: a message of a Main chat, an agent thread, a room or a room thread. */
+export type ChatSearchHit = FeedHit & { threadId?: string; threadTitle?: string } & (
+  | { kind: "chat"; agentId: string; agentName: string; avatar?: string }
+  | { kind: "room"; roomId: string; roomName: string; sender: string }
+);
+export type ChatSearchResult = { items: ChatSearchHit[]; capped: boolean };
 export type FeedLive = Pick<FeedDetail, "text" | "reasoning" | "toolCalls"> & { runId?: string; plan?: TurnPlan; activity?: string; /** Thinking, text and calls in the order they happened. */ parts?: FeedPart[] };
 
 export type RoomRunStatus = { agentId: string; messageId: string; runId: string; startedBy: { id: string; name: string } };

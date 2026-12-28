@@ -1,10 +1,11 @@
-import type { InTurnMode, McpAppView, McpAppViewReference } from "@mage/shared/types";
+import type { ChatSearchResult, InTurnMode, McpAppView, McpAppViewReference } from "@mage/shared/types";
 import type {
   FileAttachment,
   SessionSummary,
   SessionSearchResult,
 } from "./types";
 import { API_BASE, apiFetch as fetch } from "./core";
+import { gatewayApiPath } from "./gateway";
 import { dispatchWsEvent, getWsUrl, type WsStreamEvent } from "./ws";
 import type { DurableStopResult, WsDeviceApprovalRequest, WsDeviceApprovalResolved } from "@mage/shared";
 import { readMigratedLocal } from "../lib/local-storage";
@@ -356,4 +357,11 @@ export function streamMessage(
     terminated = true;
     if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close();
   };
+}
+
+/** The conversation hits of one gateway. `gateway` is absent for the local one. */
+export async function searchGatewayChats(gateway: string | undefined, query: string, signal: AbortSignal): Promise<ChatSearchResult> {
+  const response = await fetch(gatewayApiPath(gateway, `${API_BASE}/chat-search?${new URLSearchParams({ q: query })}`), { signal });
+  if (!response.ok) throw new Error("Chat search failed");
+  return response.json();
 }

@@ -1,6 +1,6 @@
 import { useIsPhone } from "../lib/viewport";
 import { Icon, type IconName } from "../components/ui/Icon";
-import { Navigate, useNavigate, useParams, useSearchParams } from "@solidjs/router";
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import type { FeedItem, FeedWindow } from "@mage/shared/types";
 import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
@@ -111,6 +111,9 @@ function RoomView(props: { room: RoomRef }) {
   const [attempt, setAttempt] = createSignal(1);
   const [searchParams] = useSearchParams();
   const threadParam = createMemo(() => typeof searchParams.thread === "string" && searchParams.thread ? searchParams.thread : undefined);
+  const route = useLocation<{ feedSearch?: number }>();
+  /** The message of a `#m=` link, as a search hit gives it. */
+  const linkedMessage = () => new URLSearchParams(route.hash.slice(1)).get("m") || undefined;
   function switchThread(id?: string) {
     if (id === threadParam()) return;
     const query = new URLSearchParams(location.search);
@@ -125,9 +128,10 @@ function RoomView(props: { room: RoomRef }) {
   /** Which feed the view shows: the room, a thread, or the draft of a thread not started yet. */
   const pane = createMemo(() => threads.draftActive() ? "draft" : threadParam() ?? "room");
   // A thread link waits for the list: an unknown or closed thread sends the view back to the room instead of loading a feed.
+  // A link to a message shows a closed thread too, and does not reopen it.
   const paneKey = () => {
     const id = threadParam();
-    if (id && (!threads.settled() || (threads.known() && !threads.items().some((thread) => thread.id === id && !thread.closed)))) return undefined;
+    if (id && (!threads.settled() || (threads.known() && !threads.items().some((thread) => thread.id === id && (!thread.closed || linkedMessage()))))) return undefined;
     return attempt() + "|" + pane();
   };
   // The thread opened from each message, to show its link there and to offer no second thread.
@@ -181,7 +185,7 @@ function RoomView(props: { room: RoomRef }) {
     const id = threadParam();
     if (!id || !threads.known()) return;
     const thread = threads.items().find((item) => item.id === id);
-    if (thread && !thread.closed) return;
+    if (thread && (!thread.closed || linkedMessage())) return;
     if (thread && !closedHere.has(id)) showToast("That thread was closed. Find it under Threads.");
     switchThread();
   });
@@ -521,9 +525,9 @@ function RoomView(props: { room: RoomRef }) {
             let flashTimer: ReturnType<typeof setTimeout> | undefined;
             const sourceId = paneName === "room" ? roomAnchor : undefined;
             if (paneName === "room") roomAnchor = undefined;
-            let openingSource = !!sourceId;
+            let openingSource = !!(sourceId || untrack(linkedMessage));
             const [centeredAt, setCenteredAt] = createSignal<number>();
-            const [following, setFollowing] = createSignal(!sourceId);
+            const [following, setFollowing] = createSignal(!openingSource);
             const [flashing, setFlashing] = createSignal<string>();
             const [inForeground, setInForeground] = createSignal(!document.hidden);
             const [readRetry, setReadRetry] = createSignal(0);
@@ -640,9 +644,20 @@ function RoomView(props: { room: RoomRef }) {
                 } : current);
               }
             });
-            onMount(() => {
-              if (sourceId) void feed.openAround(sourceId);
+            createEffect(on([linkedMessage, () => route.state?.feedSearch], ([id], previous) => {
+              // The router can go to another thread before this pane leaves.
+              if (untrack(threadParam) !== threadId) return;
+              const target = id ?? (previous ? undefined : sourceId);
+              // Without a link, only the first run and the end of a link open the newest page.
+              if (!target && previous && !previous[0]) return;
+              clearFeedCentering(scroller);
+              setCenteredAt(undefined);
+              openingSource = !!target;
+              setFollowing(!target);
+              if (target) void feed.openAround(target);
               else void feed.openTail();
+            }));
+            onMount(() => {
               const stop = subscribeToRoomFeed(scope, FEED_PAGE_SIZE, (frame) => {
                 connected = frame.type !== "feed_end";
                 feed.onFrame(frame);

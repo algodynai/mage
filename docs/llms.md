@@ -187,8 +187,12 @@ The palette debounces 200 ms, aborts on
 each input change, guards all async state against stale responses, and highlights
 query words using text nodes. Arrows/Enter open an encoded chat URL; Escape is
 captured so it cannot abort a chat underneath. Empty input shows no sessions.
-Cmd/Ctrl+K also reads the caller-specific Durable flag from local agent details,
-searches each eligible agent's Main, and opens message hits using `#m=<id>`.
+With Natural conversations on, the palette also sends one `GET /api/chat-search` to the
+local gateway and one to each linked gateway (15 s limit). `server/chat-search.ts` searches
+Main chats, private agent threads, rooms and room threads. Hits of all gateways are one list,
+newest first, above session hits. A hit opens `/chat/<agent>[?thread=<id>]#m=<id>` or
+`/rooms/[<gateway>/]<room>[?thread=<id>]#m=<id>`. A `#m=` link shows a closed room thread
+and does not reopen it.
 Local Durable legacy hits appear below current results under **Older chats**.
 Real message hits use `?session=<id>#legacy-message=<index>` to highlight the
 matching row, with title and multi-message hits opening at the top. An old

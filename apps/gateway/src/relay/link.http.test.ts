@@ -444,6 +444,45 @@ describe("browser link between two real gateways", () => {
     }
   }, 20_000);
 
+  it("searches the chats and shared rooms of a linked gateway with the linked account", async () => {
+    const guestCookie = await signUp("search-guest@example.test");
+    const { user: guest } = await json<{ user: { id: string } }>(await fetch(remoteBase + "/api/auth/get-session", {
+      headers: { Cookie: guestCookie },
+    }));
+    expect((await fetch(remoteBase + "/api/admin/users/" + guest.id, {
+      method: "PATCH", headers: { Cookie: cookie, "content-type": "application/json" },
+      body: JSON.stringify({ approved: true }),
+    })).status).toBe(200);
+    const attempt = await json<Attempt>(await startLink("search-guest"));
+    expect(await browser(attempt.consentUrl, "approve", guestCookie)).toMatchObject({ body: { status: "linked" } });
+    expect((await toggleDurable(remoteBase, true, guestCookie)).status).toBe(200);
+    const remotePost = (pathname: string, sessionCookie: string, body: object, method = "POST") =>
+      fetch(remoteBase + pathname, {
+        method, headers: { Cookie: sessionCookie, "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+    // The fixture has no model key, so the turn fails. The message of the user stays in the Main chat.
+    expect((await remotePost("/api/agents/pom/messages", guestCookie, { message: "Find the kumquat crate.", clientSendId: "k1" })).status).toBe(202);
+    const { id } = await json<{ id: string }>(await remotePost("/api/rooms", cookie, { name: "Kumquat room" }));
+    expect((await remotePost("/api/rooms/" + id + "/sharing", cookie, { shares: [{ kind: "user", id: guest.id, mode: "read" }] }, "PATCH")).status).toBe(200);
+    expect((await remotePost("/api/rooms/" + id + "/messages", cookie, { clientSendId: "r1", message: "Sell every kumquat." })).status).toBe(200);
+    const search = async () => {
+      const response = await fetch(localBase + "/api/relay/gateways/search-guest/api/chat-search?q=kumquat");
+      expect(response.status).toBe(200);
+      return json(response);
+    };
+    try {
+      await vi.waitFor(async () => expect(await search()).toMatchObject({ capped: false, items: [
+        { kind: "room", roomId: id + "@search-guest", roomName: "Kumquat room", snippet: "Sell every kumquat." },
+        { kind: "chat", agentId: "pom@search-guest", agentName: "pom", snippet: "Find the kumquat crate." },
+      ] }), { timeout: 5000 });
+      expect((await remotePost("/api/rooms/" + id + "/sharing", cookie, { shares: [] }, "PATCH")).status).toBe(200);
+      expect((await search()).items).toEqual([expect.objectContaining({ kind: "chat" })]);
+    } finally {
+      await fetch(remoteBase + "/api/rooms/" + id, { method: "DELETE", headers: { Cookie: cookie } });
+      createFileRemoteGatewayStore(localStorePath).remove("search-guest");
+    }
+  }, 20_000);
+
   it("advertises the link on both sides", async () => {
     expect(await json(await fetch(`${remoteBase}/api/capabilities`))).toMatchObject({ multiUser: true, gatewayLink: { version: 1, method: "loopback-pkce" } });
     expect(await json(await fetch(`${localBase}/api/capabilities`))).toMatchObject({ multiUser: false, relayLink: { available: true } });

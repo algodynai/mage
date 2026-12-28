@@ -21,7 +21,6 @@ import { envRefName, isEnvRef } from "./secrets.js";
 import { retiredExtensionIds } from "./retired-extensions.js";
 
 export const CONFIG_DIR = resolveHomeDir();
-export const SCHEDULES_PATH = path.join(CONFIG_DIR, "schedules.json");
 
 let cachedConfig: GatewayConfig | null = null;
 const configListeners = new Set<(config: GatewayConfig) => void>();

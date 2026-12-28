@@ -579,5 +579,3 @@ export class ExtensionRuntime {
     this.#routeMatchers.push(...this.#buildRouteMatchers(newMetadata));
   }
 }
-
-export const emptyExtensionRuntime = new ExtensionRuntime();

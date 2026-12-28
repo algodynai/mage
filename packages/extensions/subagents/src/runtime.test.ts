@@ -489,6 +489,9 @@ exec sleep 4
     await expect(steerSubagentRun(runtimeOptions(), "sar_reported", {
       owner: "reader", agentId: "scout", message: "Check the draft.",
     })).rejects.toThrow("Only the report owner can steer this subagent.");
+    await expect(steerSubagentRun(runtimeOptions(), "sar_reported", {
+      owner: "reader", agentId: "other", message: "Check the draft.",
+    })).rejects.toThrow("Subagent not found");
   });
 
   it("lets only the run owner enable reporting during concurrent resumes", async () => {

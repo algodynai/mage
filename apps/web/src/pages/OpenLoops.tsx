@@ -1,0 +1,252 @@
+import { A } from "@solidjs/router";
+import { createSignal, For, Show } from "solid-js";
+import type { OpenLoop } from "../api/open-loops";
+import { useDurableMode, durableModeSettled } from "../api/durable-mode";
+import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import { ThreadWorking } from "../components/chat/ThreadWorking";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Icon } from "../components/ui/Icon";
+import { Button } from "../components/ui/Button";
+import { renderMarkdownCached } from "../lib/markdown";
+import { createOpenLoops } from "./open-loops/list-state";
+import "../components/chat/styles/durable-thread-tabs.css";
+import "./OpenLoops.css";
+
+type State = ReturnType<typeof createOpenLoops>;
+
+export function OpenLoops() {
+  const durable = useDurableMode();
+  return <Show when={durable() || !durableModeSettled()} fallback={
+    <EmptyState variant="page" icon="inbox" title="Open loops isn’t available"
+      actions={[{ label: "Open Settings", href: "/settings/general" }]}>
+      Turn on Natural conversations in Settings to use it.
+    </EmptyState>
+  }>
+    <Show when={durable()} fallback={<div class="open-loops"><Skeleton /></div>}>
+      <Page />
+    </Show>
+  </Show>;
+}
+
+function age(at: number, now: number) {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h`;
+  return `${Math.floor(minutes / (24 * 60))} d`;
+}
+
+/** "Jony is working", "Jony, Pom and Iris are working". */
+function workingSentence(names: string[]) {
+  const all = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return `${all} ${names.length > 1 ? "are" : "is"} working`;
+}
+
+function Avatar(props: { agent: OpenLoop["agent"]; size: number }) {
+  return <span class="open-loops-avatar" style={{ "--size": props.size + "px" }} aria-hidden="true">
+    <AgentAvatarFill agentId={props.agent.id} avatar={props.agent.avatar} />
+  </span>;
+}
+
+/** `# room` and `⑂ thread title`, or "Main". With a name, the name comes first. */
+function Place(props: { item: OpenLoop; name?: string; separator?: string }) {
+  const place = () => props.item.place;
+  return <span class="open-loops-place">
+    <Show when={props.name}>{(name) =>
+      <span>{name()}{place().room ? " in" : ""}{props.separator}</span>
+    }</Show>
+    <Show when={place().kind === "main" && (!props.name || props.separator)}><span>Main</span></Show>
+    <Show when={place().room}>{(room) => <>
+      <Icon name="hash" size={13} aria-hidden="true" /><span class="open-loops-loc">{room().name}</span>
+    </>}</Show>
+    <Show when={place().thread}>{(thread) => <>
+      <Icon name="git-branch" size={13} aria-hidden="true" /><span class="open-loops-loc">{thread().title}</span>
+    </>}</Show>
+  </span>;
+}
+
+function Chevron() {
+  return <Icon name="chevron-right" size={16} class="open-loops-chevron" aria-hidden="true" />;
+}
+
+function Skeleton() {
+  return <section class="open-loops-skeleton" aria-busy="true" aria-label="Loading">
+    <For each={[62, 48, 70, 54, 40]}>{(width) => <div><i /><i style={{ width: width + "%" }} /></div>}</For>
+  </section>;
+}
+
+function Page() {
+  const state = createOpenLoops();
+  const lead = () => {
+    if (!state.loaded()) return "Reading your agents’ chats";
+    const count = state.replyIds().length;
+    return count ? `${count} new ${count === 1 ? "reply" : "replies"}.` : "No new replies.";
+  };
+  return <Show when={state.loaded() || !state.failed()} fallback={
+    <EmptyState variant="page" icon="inbox" title="Couldn’t load open loops" alert
+      actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void state.refresh() }]} />
+  }>
+    <div class="open-loops">
+      <div class="open-loops-column">
+        <header class="open-loops-head">
+          <h1>Open loops</h1>
+          <p>{lead()}</p>
+        </header>
+        <Show when={state.loaded()} fallback={<Skeleton />}>
+          <Replies state={state} />
+          <Working state={state} />
+          <StillOpen state={state} />
+        </Show>
+      </div>
+    </div>
+  </Show>;
+}
+
+function linkLabel(kind: OpenLoop["place"]["kind"]) {
+  return kind === "main" ? "Open chat" : kind === "room" ? "Open room" : "Open thread";
+}
+
+function markdown(text: string) {
+  return renderMarkdownCached(text, { filesAsText: true });
+}
+
+function Exchange(props: { state: State; item: OpenLoop }) {
+  return <div class="open-loops-detail">
+    <Show when={props.state.exchange().data} fallback={
+      <Show when={props.state.exchange().failed} fallback={
+        <div class="open-loops-loading" aria-busy="true" aria-label="Loading"><i /><i /></div>
+      }>
+        <p class="open-loops-error" role="alert">
+          Couldn’t load this exchange. <Button size="sm" onClick={props.state.retry}>Try again</Button>
+        </p>
+      </Show>
+    }>
+      {(data) => <>
+        <Show when={data().request}>{(request) => <div class="open-loops-request">
+          <b>{request().self ? "You" : request().author}</b>
+          <div class="open-loops-markdown" innerHTML={markdown(request().text)} />
+        </div>}</Show>
+        <Show when={data().reply}>{(reply) =>
+          <div class="open-loops-markdown open-loops-reply" innerHTML={markdown(reply().text)} />
+        }</Show>
+      </>}
+    </Show>
+    <A class="open-loops-link" href={props.item.href}>
+      {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
+    </A>
+  </div>;
+}
+
+/** Press a row. When the open row leaves the list and had the focus, the focus goes to the next row. */
+function press(state: State, item: OpenLoop, button: HTMLButtonElement) {
+  const page = button.closest(".open-loops")!;
+  const all = () => [...page.querySelectorAll<HTMLButtonElement>(".open-loops-row, .open-loops-group")];
+  const before = all();
+  const focused = document.activeElement === button;
+  state.toggle(item);
+  if (!focused || button.isConnected) return;
+  // The next row that stayed, else a group that just appeared, else the row above.
+  const at = before.indexOf(button);
+  const next = before.slice(at + 1).find((other) => other.isConnected)
+    ?? all().find((other) => !before.includes(other))
+    ?? before.slice(0, at).reverse().find((other) => other.isConnected);
+  next?.focus();
+}
+
+function Row(props: { state: State; id: string; quiet?: boolean }) {
+  return <Show when={props.state.item(props.id)}>{(item) => {
+    const expanded = () => props.state.isOpen(props.id);
+    const when = () => age(item().at, props.state.now());
+    return <li class="open-loops-item" classList={{ open: expanded() }}>
+      <button type="button" class="open-loops-row" classList={{ "open-loops-quiet": props.quiet }}
+        aria-expanded={expanded()} onClick={(event) => press(props.state, item(), event.currentTarget)}>
+        <Show when={!props.quiet} fallback={<>
+          <span class="open-loops-say">{item().text}</span>
+          <span class="open-loops-when">
+            <span>thread</span>
+            <Avatar agent={item().agent} size={18} />
+            <span class="open-loops-sr">{item().agent.name}</span>
+            <span>{when()}</span>
+          </span>
+        </>}>
+          <Avatar agent={item().agent} size={28} />
+          <span class="open-loops-what">
+            <Show when={expanded()} fallback={<>
+              <span class="open-loops-say">{item().text}</span>
+              <Place item={item()} name={item().agent.name} />
+            </>}>
+              <span class="open-loops-name">{item().agent.name}</span>
+              <Place item={item()} />
+            </Show>
+          </span>
+          <span class="open-loops-when">{when()}</span>
+        </Show>
+      </button>
+      <Show when={expanded()}><Exchange state={props.state} item={item()} /></Show>
+    </li>;
+  }}</Show>;
+}
+
+function Replies(props: { state: State }) {
+  const count = () => props.state.replyIds().length;
+  return <Show when={count()}>
+    <section aria-labelledby="open-loops-replies">
+      <div class="open-loops-section-head">
+        <h2 id="open-loops-replies">New replies <span>{count()}</span></h2>
+      </div>
+      <ul>
+        <For each={props.state.replyIds()}>{(id) => <Row state={props.state} id={id} />}</For>
+      </ul>
+    </section>
+  </Show>;
+}
+
+function Working(props: { state: State }) {
+  const [open, setOpen] = createSignal(false);
+  const agents = () => [...new Map(props.state.working().map((item) => [item.agent.id, item.agent])).values()];
+  return <Show when={agents().length}>
+    <section>
+      <button type="button" class="open-loops-group" aria-expanded={open()} onClick={() => setOpen(!open())}>
+        <span class="open-loops-stack"><For each={agents()}>{(agent) => <Avatar agent={agent} size={24} />}</For></span>
+        <span>{workingSentence(agents().map((agent) => agent.name))}</span>
+        <ThreadWorking decorative />
+        <Chevron />
+      </button>
+      <Show when={open()}>
+        <ul>
+          <For each={props.state.working()}>{(item) => <li class="open-loops-line">
+            <Avatar agent={item.agent} size={24} />
+            <div>
+              <p>{item.text}</p>
+              <p><Place item={item} name={item.agent.name} separator="," /></p>
+            </div>
+            <span class="open-loops-when">{age(item.at, props.state.now())}</span>
+          </li>}</For>
+        </ul>
+      </Show>
+    </section>
+  </Show>;
+}
+
+function StillOpen(props: { state: State }) {
+  const [open, setOpen] = createSignal(false);
+  const count = () => props.state.quietIds().length;
+  return <Show when={count()}>
+    <section>
+      <button type="button" class="open-loops-group" aria-expanded={open()} onClick={() => {
+        if (open()) props.state.closeQuiet();
+        setOpen(!open());
+      }}>
+        <b>Still open</b>
+        <span class="open-loops-count">{count()}</span>
+        <span class="open-loops-note">{count()} quiet {count() === 1 ? "thread" : "threads"}</span>
+        <Chevron />
+      </button>
+      <Show when={open()}>
+        <ul>
+          <For each={props.state.quietIds()}>{(id) => <Row state={props.state} id={id} quiet />}</For>
+        </ul>
+      </Show>
+    </section>
+  </Show>;
+}

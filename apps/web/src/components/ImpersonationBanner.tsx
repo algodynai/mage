@@ -12,7 +12,8 @@ export async function refetchImpersonationStatus(): Promise<void> {
   try {
     setImpersonationStatus(await fetchImpersonationStatus());
   } catch {
-    setImpersonationStatus({ active: false });
+    // Unknown, not inactive: a read mark waits for a real answer.
+    setImpersonationStatus(null);
   }
 }
 
@@ -30,7 +31,7 @@ export function ImpersonationBanner() {
 
   async function handleExit() {
     await endImpersonation();
-    await refetchImpersonationStatus();
+    // The status stays active until the next page: nothing on this one may act as the administrator.
     location.assign("/settings/admin/users");
   }
 

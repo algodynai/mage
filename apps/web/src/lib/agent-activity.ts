@@ -36,7 +36,8 @@ let snapshotReadAt = 0;
 /** When the read behind the current snapshot started. A change after that moment is not in it. */
 export const agentActivityReadAt = () => snapshotReadAt;
 let saveRead: ((id: string, entry: Activity) => void) | undefined;
-let saveConversationRead: ((id: string, thread: string | null, seenAt: number) => void) | undefined;
+let saveConversationRead: ((id: string, thread: string | null, seenAt: number) => Promise<boolean>) | undefined;
+let saveFinishedRead: typeof saveConversationRead;
 
 /**
  * Mark the displayed conversation read up to its reply, when the feed shows that reply.
@@ -50,6 +51,14 @@ export function markAgentRead(id: string, items: readonly FeedItem[], thread?: s
   const startedAt = thread ? entry.replyStarts?.threads[thread] : entry.replyStarts?.main;
   if (replyAt && startedAt && shown(startedAt)) saveConversationRead?.(id, thread ?? null, replyAt);
   if (entry.unread && entry.lastResponseThread === (thread ?? null) && shown(entry.lastResponseAt)) saveRead?.(id, entry);
+}
+
+/**
+ * Mark a conversation read up to the reply that finished at `finishedAt`, without its feed.
+ * The agent mark follows when a snapshot shows that reply as the newest of the agent.
+ */
+export function markAgentReadAt(id: string, thread: string | null, finishedAt: number): Promise<boolean> {
+  return saveFinishedRead?.(id, thread, finishedAt) ?? Promise.resolve(false);
 }
 
 export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
@@ -118,6 +127,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
         setSnapshot(next);
         if (finished.length) setFinishedAgentTurns(finished);
       });
+      markFinished();
     } catch {
       // Keep the last snapshot until a refresh succeeds.
     } finally {
@@ -156,26 +166,47 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
     })();
   };
   const conversationMarks = new Map<string, number>();
-  const markConversation = (id: string, thread: string | null, seenAt: number) => {
+  const markConversation = async (id: string, thread: string | null, seenAt: number) => {
     const key = JSON.stringify([id, thread]);
     const sent = conversationMarks.get(key) ?? 0;
-    if (seenAt <= sent) return;
+    if (seenAt <= sent) return true;
     conversationMarks.set(key, seenAt);
-    void (async () => {
-      try {
-        const result = await apiFetch(API_BASE + "/me/agent-read", {
-          method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ agentId: id, thread, seenAt }), signal: signal(),
-        });
-        if (result.ok) return;
-      } catch {
-        // A later snapshot or visibility change can retry the mark.
-      }
-      if (conversationMarks.get(key) === seenAt) conversationMarks.set(key, sent);
-    })();
+    try {
+      const result = await apiFetch(API_BASE + "/me/agent-read", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: id, thread, seenAt }), signal: signal(),
+      });
+      if (result.ok) return true;
+    } catch {
+      // A later snapshot or visibility change can retry the mark.
+    }
+    if (conversationMarks.get(key) === seenAt) conversationMarks.set(key, sent);
+    return false;
   };
+  // Replies that were read without their feed, until the agent mark is settled.
+  const finishedReads = new Map<string, { id: string; thread: string | null; finishedAt: number }>();
+  function markFinished() {
+    for (const [key, { id, thread, finishedAt }] of finishedReads) {
+      const entry = agentActivity(id);
+      const replyAt = thread ? entry?.replies?.threads[thread] : entry?.replies?.main;
+      // The snapshot does not have the reply yet.
+      if (!entry || !replyAt || replyAt < finishedAt) continue;
+      if (replyAt === finishedAt && entry.unread && entry.lastResponseThread === thread) mark(id, entry);
+      else finishedReads.delete(key);
+    }
+  }
   saveRead = mark;
   saveConversationRead = markConversation;
+  saveFinishedRead = async (id, thread, finishedAt) => {
+    const saved = await markConversation(id, thread, finishedAt);
+    if (saved) {
+      // An older save can end last: the newest reply of the conversation wins.
+      const key = JSON.stringify([id, thread]);
+      if (finishedAt > (finishedReads.get(key)?.finishedAt ?? 0)) finishedReads.set(key, { id, thread, finishedAt });
+      markFinished();
+    }
+    return saved;
+  };
   const update = () => { void refresh(); };
   const poll = window.setInterval(update, 60_000);
   window.addEventListener("focus", update);
@@ -211,6 +242,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
       if (saveRead === mark) {
         saveRead = undefined;
         saveConversationRead = undefined;
+        saveFinishedRead = undefined;
         batch(() => {
           setSnapshot({});
           setExits(new Map());

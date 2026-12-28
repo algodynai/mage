@@ -80,16 +80,6 @@ export type Message = {
   timestamp: number;
 };
 
-export type SendMessageResponse = {
-  payloads: Array<{ text?: string; mediaUrls?: string[] }>;
-  meta: {
-    durationMs: number;
-    sessionId: string;
-    aborted?: boolean;
-    queued?: boolean;
-  };
-};
-
 export type SessionSummary = {
   agentId: string;
   sessionId: string;
@@ -118,11 +108,6 @@ export type SessionSearchResult = SessionSummary & {
 // History view mode
 export type HistoryViewMode = "simple" | "full";
 
-export type FullUserMessage = Extract<FullHistoryMessage, { role: "user" }>;
-export type FullAssistantMessage = Extract<
-  FullHistoryMessage,
-  { role: "assistant" }
->;
 export type FullToolResultMessage = Extract<
   FullHistoryMessage,
   { role: "toolResult" }
@@ -140,10 +125,6 @@ export type RuntimeSubagentListResponse = {
 };
 
 export type SubagentLogEvent = SharedSubagentLogEvent;
-
-export type AgentStatusResponse = {
-  statuses: Record<string, "streaming" | "idle">;
-};
 
 export type SubagentLogsResponse = {
   cursor: number;

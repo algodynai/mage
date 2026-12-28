@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   streamMessage,
-  subscribeToFileChanges,
   subscribeToRealtime,
   subscribeToSession,
-} from "./client";
+} from "./index";
 
 type MessageEventLike = { data: string };
 
@@ -302,62 +301,6 @@ describe("subscribeToSession", () => {
     expect(onHistoryUpdated).toHaveBeenCalledTimes(1);
 
     cleanup();
-  });
-});
-
-describe("subscribeToFileChanges", () => {
-  const cleanups: Array<() => void> = [];
-
-  beforeEach(() => {
-    MockWebSocket.instances = [];
-    vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
-    vi.stubGlobal("window", {
-      location: { protocol: "http:", host: "localhost:5173" },
-      setTimeout,
-      clearTimeout,
-    });
-  });
-
-  afterEach(() => {
-    while (cleanups.length > 0) {
-      const cleanup = cleanups.pop();
-      cleanup?.();
-    }
-    vi.unstubAllGlobals();
-  });
-
-  it("delivers agent events and cleans up shared socket", () => {
-    const onAgentChanged = vi.fn();
-
-    const cleanup = subscribeToFileChanges({ onAgentChanged });
-    cleanups.push(cleanup);
-    const ws = MockWebSocket.instances[0];
-
-    expect(ws).toBeTruthy();
-    ws.open();
-    expect(ws.sent).toEqual([]);
-
-    ws.receive({ type: "agent_changed", projectId: "PRO-1" });
-
-    expect(onAgentChanged).toHaveBeenCalledWith("PRO-1");
-
-    cleanup();
-    expect(ws.readyState).toBe(MockWebSocket.CLOSED);
-  });
-
-  it("shares one socket across subscribers", () => {
-    const first = subscribeToFileChanges({ onAgentChanged: vi.fn() });
-    const second = subscribeToFileChanges({ onAgentChanged: vi.fn() });
-    cleanups.push(second, first);
-
-    expect(MockWebSocket.instances.length).toBe(1);
-    const ws = MockWebSocket.instances[0];
-    ws.open();
-
-    first();
-    expect(ws.readyState).not.toBe(MockWebSocket.CLOSED);
-    second();
-    expect(ws.readyState).toBe(MockWebSocket.CLOSED);
   });
 });
 

@@ -7,8 +7,6 @@ import { onOAuthReturn } from "./oauth-popup";
 
 /** Alerts per gateway. The local gateway uses the empty name. Rows of one gateway never reach another. */
 const [alertsByGateway, setAlertsByGateway] = createSignal<Record<string, ScheduleAlert[]>>({});
-/** Gateways whose last read failed. A failed read keeps the known alerts and is not an empty list. */
-const [failedGateways, setFailedGateways] = createSignal<Record<string, boolean>>({});
 /** The configured gateway names, also a link with no visible agent or a gateway that is offline. */
 const [configured, setConfigured] = createSignal<string[]>([]);
 const revisions = new Map<string, number>();
@@ -23,25 +21,15 @@ const bump = (gateway: string) => {
 };
 const store = (gateway: string, alerts: ScheduleAlert[]) =>
   setAlertsByGateway((current) => ({ ...current, [gateway]: alerts }));
-const markFailed = (gateway: string, failed: boolean) =>
-  setFailedGateways((current) => (current[gateway] === failed ? current : { ...current, [gateway]: failed }));
 
 /** Alerts of one gateway. Omit the name for the local gateway. */
 export function scheduleAlertsFor(gateway?: string): ScheduleAlert[] {
   return alertsByGateway()[gateway ?? LOCAL] ?? [];
 }
 
-/** Alerts of the local gateway. */
-export const scheduleAlerts = () => scheduleAlertsFor();
-
 /** True when any alert exists on the local gateway or on a configured gateway. */
 export function anyScheduleAlert(): boolean {
   return scheduleAlertsFor().length > 0 || configured().some((name) => scheduleAlertsFor(name).length > 0);
-}
-
-/** True when the last read of this gateway failed. The shown alerts are then the last known ones. */
-export function scheduleAlertReadFailed(gateway?: string): boolean {
-  return failedGateways()[gateway ?? LOCAL] === true;
 }
 
 export async function refreshScheduleAlerts(gateway?: string): Promise<void> {
@@ -49,17 +37,14 @@ export async function refreshScheduleAlerts(gateway?: string): Promise<void> {
   const request = bump(key);
   try {
     const alerts = await fetchScheduleAlerts(gateway);
-    if (request === revisions.get(key)) { store(key, alerts); markFailed(key, false); }
+    if (request === revisions.get(key)) store(key, alerts);
   } catch (error) {
     if (request !== revisions.get(key)) return;
     if (error instanceof Error && "status" in error && (error.status === 401 || error.status === 403)) {
-      // A denied scope shows no alert and no failure.
+      // A denied scope shows no alert.
       store(key, []);
-      markFailed(key, false);
-      return;
     }
-    // Keep the current alerts during a transient outage, and record that the read failed.
-    markFailed(key, true);
+    // Keep the current alerts during a transient outage.
   }
 }
 
@@ -68,7 +53,6 @@ function forget(gateway: string) {
   bump(gateway);
   const without = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([name]) => name !== gateway));
   setAlertsByGateway(without);
-  setFailedGateways(without);
 }
 
 /**
@@ -86,7 +70,6 @@ export function useScheduleAlerts(enabled: Accessor<boolean>, chatAgentId: Acces
     if (owner !== active) {
       bump(LOCAL);
       store(LOCAL, []);
-      markFailed(LOCAL, false);
       owner = active;
     }
     if (!active) return;
@@ -122,7 +105,6 @@ export function useScheduleAlerts(enabled: Accessor<boolean>, chatAgentId: Acces
   onCleanup(() => {
     for (const key of [...revisions.keys()]) bump(key);
     setAlertsByGateway({});
-    setFailedGateways({});
     setConfigured([]);
   });
 }

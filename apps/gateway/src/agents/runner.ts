@@ -60,11 +60,9 @@ import { maybeGenerateToolLabel } from "../maintenance/tool-labels.js";
 import { notifyProviderQuota } from "./quota-notification.js";
 import { deleteSession, getAllSessionsForAgent, getSession, isLiveSessionHiddenFrom } from "./sessions.js";
 import { HeldReply, hasHeldReply } from "./reply-review.js";
-import { nextTurnBypassTarget, routeSession, shouldDeferRouting, type SessionRoutingDependencies } from "../model-routing/session-router.js";
+import { canBypassToOtherPool, routeSession, shouldDeferRouting, type SessionRoutingDependencies } from "../model-routing/session-router.js";
 
 import { refreshProviderQuota } from "../model-quota/runtime.js";
-import { isPoolExhausted, providerPool } from "../model-routing/pool.js";
-import { readRoutingQuota } from "../model-routing/quota-reader.js";
 
 const QUOTA_REFRESH_WAIT_MS = 2_000;
 
@@ -84,7 +82,7 @@ export type InternalRunAgentParams = SharedRunAgentParams & {
 
 async function canRetryQuotaFailure(
   provider: string | undefined,
-  context: () => Parameters<typeof nextTurnBypassTarget>[0],
+  context: () => Parameters<typeof canBypassToOtherPool>[1],
   deps: SessionRoutingDependencies | undefined,
   refresh: typeof refreshProviderQuota,
 ): Promise<boolean> {
@@ -101,17 +99,7 @@ async function canRetryQuotaFailure(
   }
 
   try {
-    const readQuota = deps?.readQuota ?? readRoutingQuota;
-    let quota: Awaited<ReturnType<typeof readQuota>> | undefined;
-    const target = await nextTurnBypassTarget(context(), {
-      readQuota: async (input) => {
-        quota = await readQuota(input);
-        return quota;
-      },
-    });
-    const failedPool = providerPool(provider);
-    const targetPool = providerPool(target?.provider);
-    return !!quota && !!failedPool && !!targetPool && targetPool !== failedPool && !isPoolExhausted(quota[targetPool]);
+    return await canBypassToOtherPool(provider, context(), deps);
   } catch {
     return false;
   }

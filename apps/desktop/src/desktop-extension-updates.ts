@@ -1,5 +1,5 @@
 import type { BrowserWindow } from "electron";
-import { isCurrentFrame } from "./desktop-theme.js";
+import { isCurrentFrame, trackNavigation } from "./desktop-theme.js";
 import {
   readDismissedExtensionUpdates,
   sanitizeDismissedExtensionUpdates,
@@ -12,16 +12,9 @@ export function attachDesktopExtensionUpdates(
   activeOrigin: () => string | undefined,
 ): void {
   const contents = win.webContents;
-  let navigating = false;
-  contents.on("did-start-navigation", (event) => {
-    if (event.isMainFrame && !event.isSameDocument) navigating = true;
-  });
-  contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame) => {
-    if (isMainFrame) navigating = false;
-  });
-  contents.on("did-stop-loading", () => { navigating = false; });
+  const isNavigating = trackNavigation(contents);
   contents.ipc.handle("desktop-extension-updates", (event, action: unknown, value: unknown) => {
-    if (navigating || !isCurrentFrame(contents, event.senderFrame, activeOrigin())) return undefined;
+    if (isNavigating() || !isCurrentFrame(contents, event.senderFrame, activeOrigin())) return undefined;
     if (action === "get") return readDismissedExtensionUpdates(userData);
     if (action === "set") {
       const next = sanitizeDismissedExtensionUpdates(value);

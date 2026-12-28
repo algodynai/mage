@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 import { getByRole, queryByRole, waitFor } from "@testing-library/dom";
 import { render } from "solid-js/web";
-import type { JSX } from "solid-js";
+import type { ComponentProps } from "solid-js";
 import { OAuthConnectCard } from "./OAuthConnectCard";
 import { useRequester } from "../lib/requester";
 import { activeScope, scopeTabLabels, selectScope } from "./CredentialScopeTabs.testing";
@@ -13,7 +13,7 @@ vi.mock("../auth/client", () => ({
 }));
 
 // The page owns the requester and hands it to the card.
-function Card(props: { agentId: string; provider: string; label: string; gateway?: string; popup?: boolean; children?: JSX.Element }) {
+function Card(props: Omit<ComponentProps<typeof OAuthConnectCard>, "requester">) {
   const requester = useRequester(() => props.gateway);
   return <OAuthConnectCard {...props} requester={requester} />;
 }
@@ -140,4 +140,70 @@ it("opens local popup mode without a returnTo and leaves the current page in pla
   getByRole(document.body, "button", { name: "Connect Google" }).click();
   await waitFor(() => expect(popup.location.href).toBe("http://localhost/api/oauth/google/authorize?agent=probe&scope=team"));
   expect(assign).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["keeps waiting for an unchanged grant", 100],
+  ["denies a changed grant missing required access", 200],
+] as const)("%s", async (_outcome, connectedAt) => {
+  setCapabilitiesForTests({ multiUser: false });
+  const popup = { location: { href: "" }, closed: false, close: vi.fn() };
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  const onConnected = vi.fn();
+  const poll = vi.fn();
+  vi.stubGlobal("fetch", async () => {
+    if (popup.location.href) poll();
+    return Response.json({
+      connected: true, provider: "google", scopes: ["read"], connectedAt: popup.location.href ? connectedAt : 100,
+    });
+  });
+  dispose = render(() => <Card agentId="probe" provider="google" label="Google" scopes={["read", "write"]} popup onConnected={onConnected} />, document.body);
+  (await waitFor(() => getByRole(document.body, "button", { name: "Grant Google access" }))).click();
+  await waitFor(() => expect(poll).toHaveBeenCalled());
+  await flush();
+
+  if (connectedAt === 100) {
+    expect(getByRole(document.body, "button", { name: "Cancel" })).toBeTruthy();
+    expect(queryByRole(document.body, "alert")).toBeNull();
+    expect(popup.close).not.toHaveBeenCalled();
+  } else {
+    await waitFor(() => expect(getByRole(document.body, "alert").textContent).toBe("The provider did not grant the required access."));
+    expect(queryByRole(document.body, "button", { name: "Cancel" })).toBeNull();
+    expect(popup.close).toHaveBeenCalledOnce();
+  }
+  expect(onConnected).not.toHaveBeenCalled();
+});
+
+it("opens the popup before reading the baseline and uses the scopes returned by Save", async () => {
+  setCapabilitiesForTests({ multiUser: false });
+  const popup = { location: { href: "" }, closed: false, close: vi.fn() };
+  const open = vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  const saveSettings = vi.fn(async () => ["write"]);
+  const onConnected = vi.fn();
+  let holdBaseline = false;
+  const disconnected = { connected: false, provider: "google" };
+  let finishBaseline: (() => void) | undefined;
+  vi.stubGlobal("fetch", async () => {
+    if (holdBaseline) {
+      expect(open).toHaveBeenCalledOnce();
+      holdBaseline = false;
+      return new Promise<Response>((resolve) => { finishBaseline = () => resolve(Response.json(disconnected)); });
+    }
+    return Response.json(popup.location.href ? { connected: true, provider: "google", scopes: ["write"] } : disconnected);
+  });
+  dispose = render(() => <Card agentId="probe" provider="google" label="Google" scopes={["read"]} popup
+    hasUnsavedSettings={() => true} saveSettings={saveSettings} onConnected={onConnected} />, document.body);
+  const connect = await waitFor(() => getByRole(document.body, "button", { name: "Connect Google" }));
+  holdBaseline = true;
+  connect.click();
+  expect(open).toHaveBeenCalledOnce();
+  expect(finishBaseline).toBeTypeOf("function");
+  expect(saveSettings).not.toHaveBeenCalled();
+  expect(popup.location.href).toBe("");
+  finishBaseline?.();
+
+  await waitFor(() => expect(onConnected).toHaveBeenCalledOnce());
+  expect(saveSettings).toHaveBeenCalledOnce();
+  expect(popup.location.href).toBe(window.location.origin + "/api/oauth/google/authorize?agent=probe&scopes=write&scope=team");
+  expect(popup.close).toHaveBeenCalledOnce();
 });

@@ -12,6 +12,7 @@ import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { knownAgents } from "../lib/agent-list";
 import { capabilities, capabilitiesFailed, capabilitiesReady, isExtensionEnabled } from "../lib/capabilities";
+import { createLiveClock } from "../lib/live-clock";
 import { isSuperadmin } from "../lib/roles";
 import { ConversationList } from "./agent-conversations/ConversationList";
 import { createAgentConversationsPage, type AgentConversationsPageState, type AgentConversationsView } from "./agent-conversations/page-state";
@@ -41,13 +42,7 @@ export function AgentConversations() {
 function AgentConversationsContent(props: { page: AgentConversationsPageState }) {
   const page = props.page;
 
-  const [now, setNow] = createSignal(Date.now());
-  createEffect(() => {
-    if (!page.live()) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
+  const now = createLiveClock(page.live);
 
   let root!: HTMLDivElement;
   /** The title of the entry that holds the element. A tree row goes away with its last live run. */

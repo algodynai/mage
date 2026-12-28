@@ -66,15 +66,14 @@ export function createMemoryTools(
   audienceOf: (id: ConversationId) => string | undefined,
   keeperRun?: (id: ConversationId, args: Required<KeeperRunArgs>) => Promise<unknown>,
 ) {
-  async function read(api: ToolExecutionApi, context: Context) {
-    const key = audienceOf(api.conversationId);
+  async function read(api: ToolExecutionApi, context: Context, key: string | undefined) {
     return (key === undefined ? undefined : await api.snapshot(MemoryDoc, key, context)) ?? emptyMemory();
   }
 
   function accessFor(api: ToolExecutionApi, context: Context): MemoryAccess {
     return {
       audienceOf,
-      read: async (key) => (await api.snapshot(MemoryDoc, key, context)) ?? emptyMemory(),
+      read: (key) => read(api, context, key),
       edit: async (key, input, at) => api.commit(async (tx) => editTopic(await tx.doc(MemoryDoc, key, null), input, at), context),
       keeperRun: async (id, args) => {
         if (!keeperRun) throw new Error("Memory keeper is unavailable.");
@@ -84,40 +83,20 @@ export function createMemoryTools(
     };
   }
 
-  async function run(api: ToolExecutionApi, context: Context, name: string, args: unknown) {
-    return memoryResult(await runMemoryTool(accessFor(api, context), api.conversationId, name, args) as object);
-  }
-
   return defineExtension({
     name: "mage-memory",
     tools: [
-      defineTool({
-        name: "topics_get", description: "Read the remembered open loops, decisions, and digests for this audience.",
-        parameters: noParameters,
-        async execute(_args, api, context) {
-          return run(api, context, "topics_get", _args);
+      ...memoryToolDefinitions.map((definition) => defineTool({
+        ...definition,
+        async execute(args, api, context) {
+          return memoryResult(await runMemoryTool(accessFor(api, context), api.conversationId, definition.name, args) as object);
         },
-      }),
-      defineTool({
-        name: "topics_update", description: "Resolve an open loop into a decision or drop any remembered topic by id.",
-        parameters: topicEditParameters,
-        async execute(input, api, context) {
-          return run(api, context, "topics_update", input);
-        },
-      }),
-      defineTool({
-        name: "memory_keeper_run",
-        description: "Run the memory keeper for this audience now. A dry run (the default) proposes changes without saving. Set dryRun to false to apply them. lookbackHours (0 to 24) replays recent main turns. Set hygiene to force the staleness pass.",
-        parameters: keeperRunParameters,
-        async execute(input, api, context) {
-          return run(api, context, "memory_keeper_run", input);
-        },
-      }),
+      })),
       defineTool({
         name: "plan_get", description: "Read the current plan and drift notes for this audience.",
         parameters: noParameters,
         async execute(_args, api, context) {
-          const { plan, drift } = await read(api, context);
+          const { plan, drift } = await read(api, context, audienceOf(api.conversationId));
           return memoryResult({ plan, drift });
         },
       }),

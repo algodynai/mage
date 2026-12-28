@@ -5,18 +5,18 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { activityLiveLabel, stepLabel, type ActivityStep } from "@mage/shared/activity-summary";
 import type { ToolLabelTemplates } from "@mage/shared/tool-labels";
-import { isPiSdk, type AgentConversationTimeline, type AgentConversationTimelineBar, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace, type AgentRunFile } from "@mage/shared";
+import { isPiSdk, type AgentConversationTimeline, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace, type AgentRunFile } from "@mage/shared";
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { ATTACHMENTS_ONLY } from "./feed-projection.js";
 import { readToolLabels } from "../maintenance/tool-labels.js";
-import { cutTimelineBars, type TimelineSpan, type TimelineStep, type TimelineWait } from "./timeline-bars.js";
+import { allItems, cutTimelineBars, firstAgentTimes, isLive, roomFirstTimes, unknownBars, type TimelineSpan, type TimelineStep, type TimelineWait } from "./timeline-bars.js";
 import { requireActorExecution, userMayReadTeamRuns } from "../extensions/runtime.js";
 import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
 import { agentConversationsOn, hopLines, hopLimitOf, type AgentHops } from "./hop-limit.js";
-import { deliverRunFiles, discardRunFiles, parseRunFiles, removeRunFiles, runFileList, snapshotRunFiles, type RunFile, type RunFileSource } from "./run-files.js";
+import { deliverRunFiles, discardRunFiles, parseRunFiles, removeRunFiles, runFileList, snapshotRunFiles, toPublicRunFiles, type RunFile, type RunFileSource } from "./run-files.js";
 
 export type AgentRunStatus = "working" | "waiting" | "done" | "failed" | "stopped";
 
@@ -330,10 +330,6 @@ const DELIVERY_ERROR_LIMIT = 240;
 
 const wireWait = ({ startedAt, endedAt, runIds, handed_off }: RunWait): RunWait => ({ startedAt, endedAt, runIds, handed_off });
 
-function isLive(run: AgentRunRecord): boolean {
-  return run.status === "working" || run.status === "waiting";
-}
-
 const RUN_COLUMNS: Record<keyof AgentRunRecord, string> = {
   id: "id", conversationId: "conversation_id", parentRunId: "parent_run_id", resumes: "resumes",
   callerAgentId: "caller_agent", callerGateway: "caller_gateway", askedAgentId: "asked_agent", askedGateway: "asked_gateway",
@@ -363,8 +359,10 @@ const select = (columns: Record<string, string>, table: string) =>
 /** Wire IDs, as `askedAgentWireId` and `callerAgentWireId` give them. */
 const ASKED_WIRE = "CASE WHEN runs.asked_peer IS NULL THEN runs.asked_agent ELSE runs.asked_agent || '@' || runs.asked_gateway END";
 const CALLER_WIRE = "CASE WHEN runs.caller_peer IS NULL THEN runs.caller_agent ELSE runs.caller_agent || '@' || runs.caller_gateway END";
-/** A run that the viewer can see: the asked agent is linked, or the viewer can use it. A request is not a run. */
-/** A room run is visible with its room: `VISIBLE_RUNS` selects the rooms of the viewer. */
+/**
+ * A run that the viewer can see: the asked agent is linked, or the viewer can use it. A request is not a run.
+ * A room run is visible with its room: `VISIBLE_RUNS` selects the rooms of the viewer.
+ */
 const VISIBLE = "(runs.asking IS NOT 1 AND CASE WHEN runs.message_id IS NULL THEN runs.asked_peer IS NOT NULL OR runs.asked_agent IN (SELECT value FROM json_each(@visible)) ELSE runs.room_role IS 'run' END)";
 /** A chat conversation belongs to its user, or to its team. A room conversation belongs to who can open the room now. */
 const OWNED = "CASE WHEN conversations.room_id IS NULL THEN conversations.acting_user IN (SELECT value FROM json_each(@users)) ELSE conversations.room_id IN (SELECT value FROM json_each(@rooms)) END";
@@ -457,20 +455,6 @@ function timelineLiveLabel(live: StepItem & { activity?: string } | undefined, t
   const parts = live?.parts ?? live?.toolCalls.map((call) => ({ type: "tool" as const, call })) ?? [];
   return activityLiveLabel(parts.flatMap((part, index): ActivityStep[] => part.type === "tool" ? [{ ...part.call, type: "tool" }]
     : part.type === "thinking" ? [{ type: "thinking", content: part.thinking, active: index === parts.length - 1 }] : []), pending ? live?.activity : undefined, { templates });
-}
-
-/** The run that an `ask_agent` call waits for in its turn. Undefined: the call does not wait. */
-function syncWaitRunId(call: ChatTurn["items"][number]["toolCalls"][number], started: Map<string, string>): string | undefined {
-  if (!call.name.endsWith("ask_agent")) return;
-  const args = call.arguments as { action?: string; mode?: string; wait?: boolean; runId?: string } | undefined;
-  const waits = args?.action === "status" ? args.wait === true
-    : (args?.action === "start" || args?.action === "resume") && args.mode !== "async";
-  if (!waits) return;
-  try {
-    return started.get(call.id) ?? (JSON.parse(call.result?.text ?? "") as { runId?: string } | null)?.runId ?? args?.runId;
-  } catch {
-    return args?.runId;
-  }
 }
 
 export class AgentRunStore {
@@ -618,8 +602,7 @@ export class AgentRunStore {
   openGroups() { return this.groups("WHERE delivered = 0 ORDER BY rowid"); }
 
   workingAgentIds(actingUser: string): Set<string> {
-    // The same ID form as `askedAgentWireId`.
-    const rows = this.db.prepare(`SELECT DISTINCT CASE WHEN asked_peer IS NULL THEN asked_agent ELSE asked_agent || '@' || asked_gateway END AS id
+    const rows = this.db.prepare(`SELECT DISTINCT ${ASKED_WIRE} AS id
       FROM runs WHERE status = 'working'
       AND conversation_id IN (SELECT id FROM conversations WHERE acting_user = ? AND room_id IS NULL)`).all(actingUser) as { id: string }[];
     return new Set(rows.map((row) => row.id));
@@ -746,7 +729,6 @@ export class AgentRunStore {
 
   insertRun(run: AgentRunRecord): void { this.insert("runs", RUN_COLUMNS, run); }
 
-  /** Only for a run that the linked gateway refused: it must use no hop. */
   keptSteps(runId: string): { answer: string; final: number } | undefined {
     return this.db.prepare("SELECT answer, final FROM run_steps WHERE run_id = ?").get(runId) as { answer: string; final: number } | undefined;
   }
@@ -773,6 +755,7 @@ export class AgentRunStore {
       { startedAt: number; endedAt: number | null }[]).map(({ startedAt, endedAt }) => ({ startedAt, ...(endedAt !== null && { endedAt }) }));
   }
 
+  /** Only for a run that the linked gateway refused: it must use no hop. */
   deleteRun(id: string): void { this.db.prepare("DELETE FROM runs WHERE id = ?").run(id); }
 
   replaceWaits(runId: string, waits: RemoteRun["waits"]): void {
@@ -846,10 +829,6 @@ export class AgentRunStore {
 
   liveRunInSession(sessionKey: string, askedAgentId: string): AgentRunRecord | undefined {
     return this.runs(`WHERE session_key = ? AND asked_agent = ? AND ${LIVE} ORDER BY started_at DESC, rowid DESC LIMIT 1`, sessionKey, askedAgentId)[0];
-  }
-
-  latestSessionRun(sessionKey: string, askedAgentId: string): AgentRunRecord | undefined {
-    return this.runs("WHERE session_key = ? AND asked_agent = ? ORDER BY started_at DESC, rowid DESC LIMIT 1", sessionKey, askedAgentId)[0];
   }
 
   /** The first entry of the run that comes after this one in the same session. */
@@ -1380,17 +1359,11 @@ export class AgentRunsService {
 
     if (remoteStart) {
       const answer = await this.links!.start(linked!.peer, { ...remoteStart, hop: inserted.hop });
-      if (answer.state === "refused") {
+      if (answer.state === "refused" || answer.state === "denied") {
         this.pending.delete(runId);
         this.store.deleteRun(runId);
         this.changed(parentRun?.id ?? runId);
-        return refuse(unknown());
-      }
-      if (answer.state === "denied") {
-        this.pending.delete(runId);
-        this.store.deleteRun(runId);
-        this.changed(parentRun?.id ?? runId);
-        return refuse(failure(answer.error));
+        return refuse(answer.state === "denied" ? failure(answer.error) : unknown());
       }
       if (answer.state === "failed") {
         this.settleRun(runId, { state: "failed", error: answer.error });
@@ -1637,12 +1610,7 @@ export class AgentRunsService {
     const host = await this.opts.hostFor(run.askedAgentId);
     const trace = await host.agentRunTrace(run.sessionKey, run.firstEntry, this.lastEntryOf(run), run.requestId);
     const tree = await this.visibleTree(viewerOwner, run.conversationId);
-    const { files, replyFiles } = this.filesOf(run);
-    const shown = (list: RunFile[]) => list.map(({ fileId, name, size, mimeType }) => ({ ...(fileId && { fileId }), name, size, mimeType }));
-    return {
-      steps: tree.steps(trace, run.id),
-      ...(files.length && { files: shown(files) }), ...(replyFiles.length && { replyFiles: shown(replyFiles) }),
-    };
+    return { steps: tree.steps(trace, run.id), ...toPublicRunFiles(this.filesOf(run)) };
   }
 
   keptSteps(runId: string): KeptSteps | undefined {
@@ -1763,13 +1731,13 @@ export class AgentRunsService {
     return this.store.descendantsOf(runId).some((run) => run.asking && !run.copying && isLive(run)) || !!this.links?.needsOk(runId);
   }
 
-  /** True when the agent asked for a run, so it can still read and stop it. */
   /** True while a request that the first agent itself made waits for the OK of the user. */
   firstNeedsOk(conversationId: string): boolean {
     return this.store.runsInConversation(conversationId)
       .some((run) => run.parentRunId === null && run.asking && !run.copying && isLive(run));
   }
 
+  /** True when the agent asked for a run, so it can still read and stop it. */
   hasRuns(input: Pick<AskToolInput, "caller" | "callerAgentId" | "owner">): boolean {
     return this.store.listForCaller(input.callerAgentId, input.owner, 1, this.teamConversationId(input)).length > 0;
   }
@@ -2255,9 +2223,15 @@ export class AgentRunsService {
     });
   }
 
+  /** The local agents that this viewer can use. They decide which past runs the viewer can see. */
+  private async visibleAgents(viewerOwner: string): Promise<Set<string>> {
+    // No agent has this caller ID, so no agent is left out as the caller.
+    return new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+  }
+
   /** The visible runs of a conversation, and the steps of one run without the calls that name a hidden run. */
   async visibleTree(viewerOwner: string, conversationId: string) {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return {
       runs: this.visibleRuns(conversationId, visible),
       steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => ({
@@ -2273,7 +2247,7 @@ export class AgentRunsService {
     const stored = this.store.getConversation(id);
     // A room conversation follows the access to its room: `roomConversationView`.
     if (!stored || stored.roomId !== undefined || !(await this.ownersOf(viewerOwner)).includes(stored.actingUser)) return;
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     if (!this.visibleRuns(id, visible).length) return;
     // The runs are read after the chat, so that a run that started meanwhile is not missing.
     let first = await this.firstPart(stored, this.visibleRuns(id, visible), visible);
@@ -2297,7 +2271,7 @@ export class AgentRunsService {
   /** The bars of the rows of one conversation page. Waits come from all runs, names only from the visible ones. */
   async timeline(viewerOwner: string, view: AgentConversationView): Promise<AgentConversationTimeline> {
     const { conversation, runs, first } = view;
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     const templates = await readToolLabels();
     const now = this.now();
     const live = view.endedAt === undefined;
@@ -2311,8 +2285,6 @@ export class AgentRunsService {
       const run = byId.get(runId);
       return run && !run.asking ? { name: askedAgentName(run), startedAt: run.startedAt, live: isLive(run), shown: shown.has(runId) } : undefined;
     };
-    const unknown = (startedAt: number, endedAt: number, running: boolean): AgentConversationTimelineBar[] =>
-      [{ kind: "unknown", startedAt: Math.max(from, startedAt), ...(!running && { endedAt: Math.min(to, endedAt) }) }];
     const groups = this.store.conversationGroups(conversation.id);
     const bars: AgentConversationTimeline["bars"] = {};
 
@@ -2323,11 +2295,11 @@ export class AgentRunsService {
       const unrecorded = !waits.some((wait) => wait.handed_off) && groups.some((group) => group.parentRunId === run.id && group.turnOver &&
         this.store.groupRuns(group.turnKey).some((child) => child.handedOff && !child.collected));
       if (unrecorded) {
-        bars[run.id] = unknown(run.startedAt, run.endedAt ?? now, running);
+        bars[run.id] = unknownBars(from, to, run.startedAt, run.endedAt ?? now, running);
         continue;
       }
       const trace = await this.timelineTrace(run);
-      const steps = trace && this.visibleSteps([...trace.items, ...(trace.live ? [trace.live] : [])], conversation.id, run.id, visible);
+      const steps = trace && this.visibleSteps(allItems(trace), conversation.id, run.id, visible);
       bars[run.id] = cutTimelineBars({
         from, to, live: running,
         turns: [{ startedAt: run.startedAt, endedAt: run.endedAt }],
@@ -2337,41 +2309,15 @@ export class AgentRunsService {
       });
     }
 
-    if (!first.readable) return { now, bars: { ...bars, first: unknown(from, to, live) } };
-    const rootRuns = all.filter((run) => run.parentRunId === null);
+    if (!first.readable) return { now, bars: { ...bars, first: unknownBars(from, to, from, to, live) } };
     const turns = first.turns;
-    const items = turns.flatMap((turn) => [...turn.items, ...(turn.live ? [turn.live] : [])]);
-    const steps = this.visibleSteps(items, conversation.id, null, visible);
+    const steps = this.visibleSteps(turns.flatMap(allItems), conversation.id, null, visible);
     const background = !!conversation.source;
-    const started = new Map(rootRuns.map((run) => [run.toolCallId, run.id]));
-    const spans = turns.map((turn) => ({ startedAt: turn.startedAt, endedAt: turn.state === "live" ? undefined : turn.endedAt ?? turn.startedAt }));
-    const waits: TimelineWait[] = turns.flatMap((turn, index) => [...turn.items, ...(turn.live ? [turn.live] : [])]
-      .flatMap((item) => item.toolCalls).flatMap((call) => {
-        const runId = syncWaitRunId(call, started);
-        const startedAt = call.startedAt;
-        return runId === undefined || startedAt === undefined ? [] : [{ startedAt, endedAt: call.endedAt ?? spans[index]!.endedAt, runIds: [runId] }];
-      }));
-    // The turn that took the reports of each group of the first agent.
-    const delivery = new Map(groups.filter((group) => !group.parentRunId).map((group) => {
-      const index = turns.findIndex((turn) => turn.requestId.replace(/:main$/, "").endsWith("agent-report:" + group.turnKey));
-      return [group.turnKey, index < 0 ? turns.length : index];
-    }));
-    // The turn that made each call. A request gets its start time at the OK, which can be after that turn ended.
-    const calledIn = new Map(turns.flatMap((turn, index) => [...turn.items, ...(turn.live ? [turn.live] : [])]
-      .flatMap((item) => item.toolCalls.map((call) => [call.id, index] as const))));
-    // Between two turns, and after the last one, the first agent waits for the runs that it handed off.
-    const gaps = spans.flatMap((span, index) => {
-      const startedAt = span.endedAt;
-      if (startedAt === undefined) return [];
-      const runIds = rootRuns.filter((run) => !run.collected && (calledIn.get(run.toolCallId) ?? (run.startedAt <= startedAt ? index : turns.length)) <= index && (delivery.get(run.turnKey!) ?? -1) > index)
-        .map((run) => run.id);
-      return runIds.length ? [{ startedAt, endedAt: spans[index + 1]?.startedAt, runIds, ...(!background && { chatFree: true as const }) }] : [];
-    });
     const liveTurn = turns.find((turn) => turn.state === "live");
     bars.first = cutTimelineBars({
       from, to, live: first.status === "working" || first.status === "waiting",
-      turns: [...spans, ...gaps].sort((a, b) => a.startedAt - b.startedAt),
-      waits: [...waits, ...gaps], run: awaited, steps: timelineSteps(steps, templates),
+      ...firstAgentTimes(turns, all.filter((run) => run.parentRunId === null), groups, background),
+      run: awaited, steps: timelineSteps(steps, templates),
       // The run detail of the first agent has no live part, so it never shows the label of a pending call.
       ...(liveTurn && { liveLabel: timelineLiveLabel(liveTurn.live ? steps.at(-1) : undefined, templates, false) }),
     });
@@ -2405,10 +2351,8 @@ export class AgentRunsService {
       const run = byId.get(runId);
       return run && { name: askedAgentName(run), startedAt: run.startedAt, live: isLive(run), shown: true };
     };
-    const unknown = (startedAt: number, end: number, running: boolean): AgentConversationTimelineBar[] =>
-      [{ kind: "unknown", startedAt: Math.max(from, startedAt), ...(!running && { endedAt: Math.min(to, end) }) }];
     const cut = (running: boolean, turns: TimelineSpan[], waits: TimelineWait[], trace?: Pick<RoomRunTrace, "items" | "live">) => {
-      const steps = trace ? [...trace.items, ...(trace.live ? [trace.live] : [])] : [];
+      const steps = trace ? allItems(trace) : [];
       return cutTimelineBars({
         from, to, live: running, turns, waits, run: awaited, steps: timelineSteps(steps, templates),
         ...(running && trace && { liveLabel: timelineLiveLabel(trace.live ?? undefined, templates, true) }),
@@ -2423,26 +2367,10 @@ export class AgentRunsService {
       const trace = unrecorded ? undefined : await this.keptTrace(run, () => stepsOf(run));
       bars[run.id] = trace
         ? cut(running, [{ startedAt: run.startedAt, endedAt: run.endedAt }], waits, trace)
-        : unknown(run.startedAt, run.endedAt ?? now, running);
+        : unknownBars(from, to, run.startedAt, run.endedAt ?? now, running);
     }
-    const waits = first.items.flatMap((item): TimelineWait[] => {
-      const asked = runs.filter((run) => run.parentRunId === null && run.messageId === item.id);
-      if (!asked.length || item.timestamp === undefined) return [];
-      const endedAt = asked.some(isLive) ? undefined : Math.max(...asked.map((run) => run.endedAt ?? run.startedAt));
-      return [{ startedAt: item.timestamp, endedAt, runIds: asked.map((run) => run.id) }];
-    });
-    const running = first.status === "working" || first.status === "waiting";
-    let firstEndedAt = running ? undefined : first.items.at(-1)?.timestamp;
-    // A stopped agent can have the asking message as its last one. The runs that stopped with it have the time of the stop.
-    if (firstEndedAt !== undefined && waits.some((wait) => wait.endedAt! > firstEndedAt!)) {
-      const stops = first.status !== "stopped" ? [] : runs.filter((run) => run.parentRunId === null && run.status === "stopped" &&
-        run.stoppedByLabel === first.stoppedByLabel).flatMap((run) => run.endedAt ?? []);
-      // A stop before the last wait ended is another stop, not the stop of the first agent.
-      const lastWait = Math.max(...waits.map((wait) => wait.endedAt ?? 0));
-      const stoppedAt = Math.max(0, ...stops);
-      firstEndedAt = stoppedAt >= lastWait ? stoppedAt : undefined;
-    }
-    bars.first = !first.complete || (!running && firstEndedAt === undefined) ? unknown(from, to, running)
+    const { running, waits, endedAt: firstEndedAt } = roomFirstTimes(first, runs);
+    bars.first = !first.complete || (!running && firstEndedAt === undefined) ? unknownBars(from, to, from, to, running)
       : cut(running, [{ startedAt: from, endedAt: firstEndedAt }], waits, first);
     return { now, bars };
   }
@@ -2505,24 +2433,6 @@ export class AgentRunsService {
     if (last) this.changed(last.id);
   }
 
-  /** The facts of the conversations of these runs, with the visibility of the page. */
-  async conversationFacts(viewerOwner: string, runs: AgentRunRecord[]): Promise<AgentConversationFacts[]> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
-    return [...new Set(runs.map((run) => run.conversationId))].flatMap((id) => {
-      const shown = this.visibleRuns(id, visible);
-      if (!shown.length) return [];
-      const conversation = this.store.getConversation(id)!;
-      const origin = conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId;
-      return [{
-        id, startedAt: conversation.startedAt,
-        ...(shown.some(isLive) ? {} : { endedAt: Math.max(...shown.map((run) => run.endedAt ?? run.startedAt)) }),
-        agents: new Set([origin, ...shown.flatMap((run) => [callerAgentWireId(run), askedAgentWireId(run)])]).size,
-        working: new Set(shown.filter((run) => run.status === "working").map(askedAgentWireId)).size,
-        runs: shown.length + 1,
-      }];
-    });
-  }
-
   async stopTurn(turnKey: string, stoppedBy = "user"): Promise<void> {
     this.stoppedTurns.add(turnKey);
     this.store.closeGroup(turnKey);
@@ -2553,7 +2463,7 @@ export class AgentRunsService {
   }
 
   async listVisible(viewerOwner: string, agentId: string, options: { conversation?: string; limit: number; before?: string; rooms?: string[] }): Promise<AgentRunRecord[]> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return this.store.listForAgent(agentId, await this.ownersOf(viewerOwner), options).filter((run) => run.messageId || run.askedPeer || visible.has(run.askedAgentId));
   }
 
@@ -2566,7 +2476,7 @@ export class AgentRunsService {
   }
 
   private async pageFilter(owner: string, { agent, q, rooms = [], here }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
-    const visible = new Set((await this.askable(owner, "__none__")).map((entry) => entry.id));
+    const visible = await this.visibleAgents(owner);
     const needle = q ? fold(q) : null;
     const named = needle === null ? [] : loadConfig().agents.filter((entry) => fold(entry.name).includes(needle)).map((entry) => entry.id);
     return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), rooms: JSON.stringify(rooms), agent: agent ?? null, q: needle, named: JSON.stringify(named), here: Number(!!here) } };
@@ -2660,17 +2570,38 @@ export class AgentRunsService {
       return rooms.includes(conversation.roomId) && run.roomRole === "run" ? { run, conversation } : undefined;
     }
     if (!(await this.ownersOf(viewerOwner)).includes(conversation.actingUser)) return undefined;
-    const visible = await this.askable(viewerOwner, "__none__");
-    const ids = new Set(visible.map((agent) => agent.id));
-    return !run.asking && (run.askedPeer || ids.has(run.askedAgentId))
-      ? { run, conversation: this.titled(conversation.id, this.visibleRuns(conversation.id, ids)) } : undefined;
+    const visible = await this.visibleAgents(viewerOwner);
+    return !run.asking && (run.askedPeer || visible.has(run.askedAgentId))
+      ? { run, conversation: this.titled(conversation.id, this.visibleRuns(conversation.id, visible)) } : undefined;
   }
 
-  /** The conversations of these runs by ID, each with the title that this viewer can see. */
-  async conversationsOf(viewerOwner: string, runs: AgentRunRecord[]): Promise<Map<string, AgentConversationRecord>> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
-    return new Map([...new Set(runs.map((run) => run.conversationId))]
-      .map((id) => [id, this.titled(id, this.visibleRuns(id, visible))] as const));
+  /**
+   * The conversations of these runs, from one visibility sweep: each with its title and its visible run IDs.
+   * `facts` has no entry for a conversation without a visible run.
+   */
+  async conversationsWithVisibility(viewerOwner: string, runs: AgentRunRecord[]) {
+    const visible = await this.visibleAgents(viewerOwner);
+    const conversations = new Map<string, AgentConversationRecord>();
+    const visibleRunIds = new Map<string, Set<string>>();
+    const facts: AgentConversationFacts[] = [];
+    for (const id of new Set(runs.map((run) => run.conversationId))) {
+      const shown = this.visibleRuns(id, visible);
+      // The rows of the caller can belong to a room that was deleted since.
+      if (!shown.length && !this.store.getConversation(id)) continue;
+      const conversation = this.titled(id, shown);
+      conversations.set(id, conversation);
+      visibleRunIds.set(id, new Set(shown.map((run) => run.id)));
+      if (!shown.length) continue;
+      const origin = conversation.originGateway ? `${conversation.originAgentId}@${conversation.originGateway}` : conversation.originAgentId;
+      facts.push({
+        id, startedAt: conversation.startedAt,
+        ...(shown.some(isLive) ? {} : { endedAt: Math.max(...shown.map((run) => run.endedAt ?? run.startedAt)) }),
+        agents: new Set([origin, ...shown.flatMap((run) => [callerAgentWireId(run), askedAgentWireId(run)])]).size,
+        working: new Set(shown.filter((run) => run.status === "working").map(askedAgentWireId)).size,
+        runs: shown.length + 1,
+      });
+    }
+    return { conversations, visibleRunIds, facts };
   }
 
   /** The last entry that belongs to the run. Undefined for an unanswered run that is the latest in its session. */
@@ -2696,7 +2627,7 @@ export class AgentRunsService {
   /** The agents that work below the handed-off runs of a chat, each once, oldest run first. */
   async working(viewerOwner: string, agentId: string, conversation: string): Promise<AgentRunRecord[]> {
     const roots = await this.listVisible(viewerOwner, agentId, { conversation, limit: -1 });
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     const runs = roots.filter((run) => run.handedOff && isLive(run))
       .flatMap((run) => [run, ...this.store.descendantsOf(run.id)])
       .filter((run) => run.status === "working" && (run.askedPeer ? this.links?.connected(run.askedPeer) : visible.has(run.askedAgentId)))
@@ -2720,7 +2651,7 @@ export class AgentRunsService {
 
   /** The runs that this run asked for, oldest first, with the visibility rule of the run list. */
   async childrenOf(viewerOwner: string, run: AgentRunRecord): Promise<AgentRunRecord[]> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return this.store.runsInConversation(run.conversationId)
       // A request without an answer is not a run.
       .filter((child) => !child.asking && child.parentRunId === run.id &&
@@ -2728,7 +2659,7 @@ export class AgentRunsService {
   }
 
   async visibleRunIds(viewerOwner: string, conversationId: string): Promise<Set<string>> {
-    const visible = new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
+    const visible = await this.visibleAgents(viewerOwner);
     return new Set(this.visibleRuns(conversationId, visible).map((run) => run.id));
   }
 

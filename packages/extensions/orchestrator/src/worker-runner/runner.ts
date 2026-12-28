@@ -41,18 +41,6 @@ export interface WorkerRunner {
   shutdown?(): Promise<void>;
 }
 
-export function terminalWorkerStatus(status: unknown): WorkerRunnerStatus | undefined {
-  if (!status || typeof status !== "object") return undefined;
-  const record = status as Record<string, unknown>;
-  const value = record.status;
-  if (value !== "done" && value !== "error" && value !== "interrupted") return undefined;
-  return {
-    status: value,
-    exitCode: typeof record.exitCode === "number" ? record.exitCode : undefined,
-    raw: status,
-  };
-}
-
 export class FakeWorkerRunner implements WorkerRunner {
   async start(input: WorkerRunnerStartInput): Promise<WorkerRunnerHandle> {
     return { id: `fake:${input.runId}`, kind: "fake", raw: { status: "done" } };

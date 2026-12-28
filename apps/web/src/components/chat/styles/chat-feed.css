@@ -191,15 +191,6 @@
           pointer-events: auto;
         }
 
-        .messages.drop-target {
-          background:
-            linear-gradient(180deg, var(--drop-surface), transparent 28%),
-            var(--surface-0);
-          outline: 1px dashed var(--drop-border);
-          outline-offset: -10px;
-          border-radius: 18px;
-        }
-
         .messages::-webkit-scrollbar {
           width: 6px;
         }
@@ -495,19 +486,6 @@
         @keyframes thinking {
           0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
           40% { opacity: 1; transform: scale(1); }
-        }
-
-        .collapse-icon {
-          flex-shrink: 0;
-          font-size: 9px;
-          width: 10px;
-          text-align: center;
-          transition: transform var(--dur-2) var(--ease);
-          color: var(--ink-faint);
-        }
-
-        .collapse-icon.expanded {
-          transform: rotate(90deg);
         }
 
         .content-blocks {

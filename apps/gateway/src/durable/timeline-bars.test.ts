@@ -42,3 +42,21 @@ it("shows no wait that starts while the gateway is offline", () => {
   // Also when the link drops in the moment that the wait starts.
   expect(times({ waits, offline: [{ startedAt: 100_000 }] })).toEqual([["work", 0, 100_000], ["offline", 100_000, undefined]]);
 });
+
+it("does not put the label of a call on the work that starts where the call ends", () => {
+  const bars = cutTimelineBars(row({
+    live: false, turns: [{ startedAt: 0, endedAt: 30_000 }], waits: [{ startedAt: 0, endedAt: 20_000, runIds: [] }],
+    steps: [{ startedAt: 0, endedAt: 20_000, ask: true, label: "Asking Gordon" }],
+  }));
+  expect(bars.map((bar) => [bar.kind, bar.label])).toEqual([["wait", undefined], ["work", undefined]]);
+});
+
+it("clips a wait to the time of its run", () => {
+  const ended = { to: 100_000, live: false, turns: [{ startedAt: 10_000, endedAt: 20_000 }] };
+  expect(times({ ...ended, waits: [{ startedAt: 5_000, endedAt: 25_000, runIds: [] }] })).toEqual([["wait", 10_000, 20_000]]);
+});
+
+it("drops a wait that starts after now, from a clock that differs", () => {
+  const waits = [{ startedAt: 105_000, endedAt: 110_000, runIds: [] }];
+  expect(times({ waits })).toEqual([["work", 0, undefined]]);
+});

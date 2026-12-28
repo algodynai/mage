@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow } from "electron";
-import { isCurrentFrame } from "./desktop-theme.js";
+import { isCurrentFrame, trackNavigation } from "./desktop-theme.js";
 import type { DesktopUpdater } from "./updater.js";
 
 export interface DesktopUpdateBridgeHost {
@@ -27,18 +27,7 @@ export function createDesktopUpdateBridge(): DesktopUpdateBridgeHost {
       activeWindow = win;
       activeOriginFn = activeOrigin;
       const contents = win.webContents;
-      let navigating = false;
-
-      contents.on("did-start-navigation", (event) => {
-        if (event.isMainFrame && !event.isSameDocument) {
-          navigating = true;
-          clearPending();
-        }
-      });
-      contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame) => {
-        if (isMainFrame) navigating = false;
-      });
-      contents.on("did-stop-loading", () => { navigating = false; });
+      const isNavigating = trackNavigation(contents, clearPending);
 
       unsubscribe = updater.subscribe((state) => {
         if (win.isDestroyed() || contents.isDestroyed()) return;
@@ -53,7 +42,7 @@ export function createDesktopUpdateBridge(): DesktopUpdateBridgeHost {
       });
 
       contents.ipc.handle("desktop-update", async (event, action: unknown) => {
-        if (navigating || !isCurrentFrame(contents, event.senderFrame, activeOrigin())) return null;
+        if (isNavigating() || !isCurrentFrame(contents, event.senderFrame, activeOrigin())) return null;
         switch (action) {
           case "state": return updater.getState();
           case "check": await updater.check(); return updater.getState();

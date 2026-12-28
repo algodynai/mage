@@ -3,12 +3,12 @@ import { createFakeGateways, relayPrefix } from "../remote-gateway.fixture";
 import { disconnectOAuth, fetchOAuthStatus, readOAuthStatus, startRemoteOAuth } from "./oauth";
 import { fetchAgentExtensions, patchAgentExtension, removeTeamExtensionCredentials, fetchOAuthScopeState } from "./extensions";
 import { disconnectAgentConnection, disconnectMcpConnection, fetchAgentConnections, fetchAgentMcpConnections } from "./connections";
-import { addMcpServer, cachedMcpServers, disconnectMcpServer, fetchMcpServer, fetchMcpServerConfig, fetchMcpServers, fetchMcpServersFast, refreshMcpServerIcon, removeMcpServer, saveMcpServerConfig, saveMcpServerLabel, setSharedMcpServer } from "./mcp-servers";
+import { addMcpServer, disconnectMcpServer, fetchMcpServer, fetchMcpServerConfig, fetchMcpServers, fetchMcpServersFast, refreshMcpServerIcon, removeMcpServer, saveMcpServerConfig, saveMcpServerLabel, setSharedMcpServer } from "./mcp-servers";
 import { deleteSchedule, fetchScheduleAlerts, fetchScheduleRuns, fetchScheduleRunTrace, fetchSchedules, updateSchedule } from "./schedules";
 import { createWebhook, deleteWebhook, fetchWebhooks, rotateWebhook, updateWebhook } from "./webhooks";
 import { claimDashboard, deleteDashboard, fetchDashboardRecipients, fetchDashboards, saveDashboardShares, setDashboardPinned } from "./dashboards";
 import { fetchAgentDashboards } from "./agents";
-import { fetchForks, fetchTeams, setForkTeams, setForkVisibility } from "./teams";
+import { fetchForks, fetchTeams, setForkTeams } from "./teams";
 import { fetchTopExtensions } from "./top-extensions";
 
 const east = relayPrefix("east");
@@ -121,24 +121,22 @@ describe("remote configuration calls", () => {
     expect(gateways.requests.every((request) => request.url.startsWith(`${east}/api/mcp/`))).toBe(true);
   });
 
-  it("keeps the MCP list of equal agent IDs on two gateways apart", async () => {
+  it("reads the MCP list of equal agent IDs from the named gateway", async () => {
     gateways.on("GET", `${east}/api/mcp/servers?agent=assistant`, { json: { servers: [{ name: "east-only" }], canConfigureTeam: true } });
     gateways.on("GET", `${relayPrefix("west")}/api/mcp/servers?agent=assistant`, { json: { servers: [{ name: "west-only" }], canConfigureTeam: false } });
     gateways.on("GET", "/api/mcp/servers?agent=assistant", { json: { servers: [{ name: "local-only" }], canConfigureTeam: true } });
-    await fetchMcpServers("assistant", "east");
-    await fetchMcpServers("assistant", "west");
-    await fetchMcpServers("assistant");
-    expect(cachedMcpServers("assistant", "east")?.servers[0].name).toBe("east-only");
-    expect(cachedMcpServers("assistant", "west")?.servers[0].name).toBe("west-only");
-    expect(cachedMcpServers("assistant")?.servers[0].name).toBe("local-only");
+    expect((await fetchMcpServers("assistant", "east")).servers[0].name).toBe("east-only");
+    expect((await fetchMcpServers("assistant", "west")).servers[0].name).toBe("west-only");
+    expect((await fetchMcpServers("assistant")).servers[0].name).toBe("local-only");
   });
 
-  it("sends no return path with a remote MCP add and keeps it for a local add", async () => {
-    await addMcpServer("assistant@east", "https://docs.test/mcp", "team", "/chat/assistant%40east?panel=extensions", "east");
-    await addMcpServer("assistant", "https://docs.test/mcp", "personal", "/chat/assistant?panel=extensions");
+  it("sends an MCP add through the relay prefix of a remote agent, and sends no return path for any add", async () => {
+    await addMcpServer("assistant@east", "https://docs.test/mcp", "team", "east");
+    await addMcpServer("assistant", "https://docs.test/mcp", "personal");
     expect(gateways.requests[0]).toMatchObject({ method: "POST", url: `${east}/api/mcp/servers?agent=assistant%40east`, body: { url: "https://docs.test/mcp", credentialScope: "team" } });
     expect(gateways.requests[0].body).not.toHaveProperty("returnTo");
-    expect(gateways.requests[1].body).toMatchObject({ returnTo: "/chat/assistant?panel=extensions" });
+    expect(gateways.requests[1]).toMatchObject({ method: "POST", url: "/api/mcp/servers?agent=assistant", body: { url: "https://docs.test/mcp", credentialScope: "personal" } });
+    expect(gateways.requests[1].body).not.toHaveProperty("returnTo");
   });
 
   it("sends the global dashboard, team, and top-extension calls through the named gateway", async () => {
@@ -152,7 +150,6 @@ describe("remote configuration calls", () => {
     await fetchTeams("east");
     await fetchForks("east");
     await setForkTeams("agent-1", { mode: "list", teamIds: ["t"] }, "east");
-    await setForkVisibility("agent-1", true, "east");
     await fetchTopExtensions("east");
     await fetchScheduleAlerts("east");
     expect(urls()).toEqual([
@@ -166,7 +163,6 @@ describe("remote configuration calls", () => {
       `GET ${east}/api/teams`,
       `GET ${east}/api/admin/forks`,
       `PUT ${east}/api/admin/forks/agent-1/teams`,
-      `PATCH ${east}/api/admin/forks/agent-1/visibility`,
       `GET ${east}/api/top-extensions`,
       `GET ${east}/api/schedule-alerts`,
     ]);

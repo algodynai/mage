@@ -5,16 +5,7 @@
   padding: 16px 18px 0;
 }
 
-.settings-frame:has(> .admin-page) {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-.settings-frame:has(> .admin-page) > .admin-page { flex: 1; min-height: 0; }
-.settings-frame-head + .account-page,
 .settings-frame-head + .account-teams { padding-top: 8px; }
-.settings-frame-head + .admin-page { padding-top: 8px; padding-inline: 18px; }
 
 @media (max-width: 768px) {
   .settings-frame:has(> .settings-list-page) {

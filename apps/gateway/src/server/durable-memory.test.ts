@@ -1481,6 +1481,9 @@ it("manual keeper run: a run inside a turn does not read that turn and empty run
   try {
     gateway.script({ tool: "memory_keeper_run", id: "keeper-empty", args: {} }, "Nothing to run.");
     expect((await gateway.send("local", "Run the keeper.", { clientSendId: "empty" })).status).toBe(202);
+    expect(gateway.offeredTools(0).filter((name) => /^(topics_|memory_|plan_)/.test(name))).toEqual([
+      "topics_get", "topics_update", "memory_keeper_run", "plan_get", "plan_update",
+    ]);
     expect(toolValue(gateway, "keeper-empty")).toMatchObject({ status: "no_work", dryRun: true, batches: [], changes: { added: [], resolved: [], dropped: [], edited: [] } });
 
     gateway.script("Lantern noted.");

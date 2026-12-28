@@ -5,7 +5,6 @@ import { gatewayKey, type GatewayName } from "../api/gateway";
 import { OAuthClientRequiredError, fetchMcpOAuthStatus, type McpOAuthStatus } from "../api/mcp-oauth-client";
 import { addMcpServer, mcpDisplayName, type McpScope, type McpServerList } from "../api/mcp-servers";
 import { createOAuthPopupFlow, type OAuthVerdict } from "../lib/oauth-popup-flow";
-import { readOAuthResult } from "../lib/oauth-return";
 import { McpOAuthStep } from "./McpOAuthApp";
 import { Button } from "./ui/Button";
 import { WarningBox } from "./ui/Notice";
@@ -41,7 +40,6 @@ export function AddCustomExtension(props: {
   onDirtyChange: (dirty: boolean) => void;
   reload: () => Promise<boolean>;
   onConnected?: (name: string) => void;
-  popup?: boolean;
 }) {
   const urlId = createUniqueId();
   const urlErrorId = createUniqueId();
@@ -49,14 +47,11 @@ export function AddCustomExtension(props: {
   const closeView = () => props.onClose();
   const [mcpUrl, setMcpUrl] = createSignal("");
   const [pickedScope, setMcpScope] = createSignal<McpScope>();
-  const mcpScope = (): McpScope => !props.user || (props.popup && props.singleUser) ? "team" : pickedScope() ?? "personal";
+  const mcpScope = (): McpScope => !props.user || props.singleUser ? "team" : pickedScope() ?? "personal";
   const [mcpError, setMcpError] = createSignal<string>();
   const mcpOutdated = () => mcpError()?.startsWith(OUTDATED_MCP_PREFIX) ?? false;
   const gatewayLabel = () => props.gateway ?? "this gateway";
-  const oauthResult = props.popup ? undefined : readOAuthResult();
-  const [mcpAddedToast, setMcpAddedToast] = createSignal<{ message: string; variant: ToastVariant } | undefined>(oauthResult
-    ? { message: oauthResult.status === "connected" ? "Connected" : oauthResult.error ?? "Connection failed.", variant: oauthResult.status === "connected" ? "success" : "error" }
-    : undefined);
+  const [mcpAddedToast, setMcpAddedToast] = createSignal<{ message: string; variant: ToastVariant } | undefined>();
   const [mcpBusy, setMcpBusy] = createSignal(false);
   // After an uncertain add error the list read failed too. Another add stays off until a read works.
   const [mcpListUnknown, setMcpListUnknown] = createSignal(false);
@@ -217,7 +212,7 @@ export function AddCustomExtension(props: {
       start: async () => {
         attempt.submitted = true;
         try {
-          const result = await addMcpServer(targetId, href, scope, undefined, host);
+          const result = await addMcpServer(targetId, href, scope, host);
           if (!attemptLive(attempt)) { lateAnswer(attempt); return undefined; }
           addedName = result.server.name;
           run.onAdded(result);
@@ -265,7 +260,7 @@ export function AddCustomExtension(props: {
       start: async () => {
         attempt.submitted = true;
         try {
-          const result = await addMcpServer(targetId, step.url, scope, undefined, host, { clientId, ...(secret === "" ? {} : { clientSecret: secret }) });
+          const result = await addMcpServer(targetId, step.url, scope, host, { clientId, ...(secret === "" ? {} : { clientSecret: secret }) });
           if (!attemptLive(attempt)) { lateAnswer(attempt); return undefined; }
           addedName = result.server.name;
           return result.authorizationUrl;
@@ -360,22 +355,7 @@ export function AddCustomExtension(props: {
         if (attempt.state !== "added") release(attempt);
       },
     };
-    if (props.popup || host !== undefined) {
-      addWithPopup(attempt, targetId, host, url.href, run);
-      return;
-    }
-    try {
-      attempt.submitted = true;
-      const result = await addMcpServer(targetId, url.href, mcpScope(), window.location.pathname + window.location.search + window.location.hash);
-      if (attemptLive(attempt)) {
-        run.onAdded(result);
-        if (result.authorizationUrl) window.location.assign(result.authorizationUrl);
-      } else lateAnswer(attempt);
-    } catch (cause) {
-      if (attemptLive(attempt)) run.onFailed(cause);
-      else lateAnswer(attempt);
-    }
-    await run.done();
+    addWithPopup(attempt, targetId, host, url.href, run);
   };
 
   const listUnread = () => (

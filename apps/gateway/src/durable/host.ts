@@ -1091,10 +1091,7 @@ export class DurableHost {
   private async reportTarget(ref: string, owner: string) {
     if (ref === "main") return { conversation: await this.openMain(owner) };
     if (ref.startsWith("thread:")) {
-      const thread = await this.requireThread(owner, ref.slice("thread:".length)).catch((error: unknown) => {
-        if (error instanceof ThreadError && (error.status === 404 || error.status === 409)) return undefined;
-        throw error;
-      });
+      const thread = await this.threadOrGone(owner, ref);
       if (!thread || thread.closed) return { conversation: await this.openMain(owner), threadGone: true };
       return { conversation: await this.threadConversation(thread) };
     }
@@ -1106,10 +1103,7 @@ export class DurableHost {
   private async readableChat(ref: string, owner: string) {
     if (!await this.mayReadFeed(owner, owner)) return;
     if (ref === "main") return this.mainFor(owner);
-    const thread = await this.requireThread(owner, ref.slice("thread:".length)).catch((error: unknown) => {
-      if (error instanceof ThreadError && (error.status === 404 || error.status === 409)) return undefined;
-      throw error;
-    });
+    const thread = await this.threadOrGone(owner, ref);
     return thread && this.threadConversation(thread);
   }
 
@@ -1128,8 +1122,7 @@ export class DurableHost {
         if (turn) turns.push({ requestId, ...turn });
         continue;
       }
-      const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
-      const submission = record && await this.harness.submission(record.id, context);
+      const submission = await this.submissionOf(conversation, requestId);
       if (!submission) continue;
       const status = await this.agentRunStatus(conversation, submission);
       const state = status.status === "done" ? "done" as const
@@ -1173,8 +1166,7 @@ export class DurableHost {
     const counted = new Set<EntryId>();
     for (const requestId of requestIds) {
       if (requestId.startsWith("turn:")) counted.add(Number.parseInt(requestId.split(":")[3] ?? "", 10) as EntryId);
-      const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
-      const submission = record && await this.harness.submission(record.id, context);
+      const submission = await this.submissionOf(conversation, requestId);
       const entry = (await submission?.status(context))?.entry as EntryId | undefined;
       if (entry !== undefined) counted.add(entry);
     }
@@ -1284,8 +1276,7 @@ export class DurableHost {
   }
 
   async agentTurnLive(ref: string, owner: string, turnKey: string) {
-    const conversation = ref.startsWith("thread:") || ref === "main"
-      ? (await this.reportTarget(ref, owner))?.conversation : await this.reportingChild(ref);
+    const conversation = (await this.reportTarget(ref, owner))?.conversation;
     if (!conversation) return false;
     const live = await this.harness.snapshot(LiveDoc, conversation.id, context);
     return !!live?.run && turnKey === `${this.agent.id}:${conversation.id}:${await runIdFor(this.harness, conversation, live.run)}`;
@@ -1440,9 +1431,7 @@ export class DurableHost {
   private async agentRunSubmission(sessionKey: string, requestId: string) {
     const conversation = await this.agentRunChild(sessionKey);
     if (!conversation) return;
-    const record = await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
-    if (!record) return;
-    const submission = await this.harness.submission(record.id, context);
+    const submission = await this.submissionOf(conversation, requestId);
     return submission ? { conversation, submission } : undefined;
   }
 
@@ -1716,6 +1705,12 @@ export class DurableHost {
       throw new ThreadError(404, "Thread not found");
     }
     return thread;
+  }
+
+  private threadOrGone(owner: string, ref: string) {
+    return this.requireThread(owner, ref.slice("thread:".length)).catch((error: unknown) => {
+      if (!(error instanceof ThreadError) || (error.status !== 404 && error.status !== 409)) throw error;
+    });
   }
 
   private async reportConversationRef(conversationId: ConversationId) {

@@ -8,7 +8,7 @@ import { loadCapabilities, resetCapabilitiesForTests, setCapabilitiesForTests } 
 import { resetDesktopUpdateForTests, setNavRailMounted, updateState } from "../lib/desktop-update";
 import { releaseCatalogChanged } from "../api/release-catalog";
 import { ExtensionUpdatesList } from "./ExtensionUpdatesList";
-import { resetExtensionUpdatesForTests } from "../lib/extension-updates";
+import { BUSY_RETRY_MS, MAX_BUSY_RETRIES, resetExtensionUpdatesForTests } from "../lib/extension-updates";
 import { setToastBottomForTests } from "../lib/toast";
 
 vi.mock("../api/core", () => ({ apiFetch: vi.fn() }));
@@ -604,4 +604,40 @@ it("transitions a visible updated row back to available when a newer sha256 arri
     expect(within(visible).getByText("0.3.5")).toBeTruthy();
     expect(within(visible).getByRole("button", { name: "Update MCP" })).toBeTruthy();
   });
+});
+
+it("retries a busy head of queue, then fails it, undismisses it and drops the dismissed row behind it", async () => {
+  vi.useFakeTimers();
+  const posts: string[] = [];
+
+  request.mockImplementation(async (url, init) => {
+    if (url === "/api/admin/extension-catalog" && init?.method === "GET") {
+      return catalogResponse([mcp(), claude()]);
+    }
+    if (url === "/api/admin/extension-catalog/mcp/install" && init?.method === "POST") {
+      posts.push("mcp");
+      return Response.json({ error: "busy", code: "busy" }, { status: 409 });
+    }
+    if (url === "/api/admin/extension-catalog/claude-code/install" && init?.method === "POST") {
+      posts.push("claude-code");
+      return Response.json({ ...claude(), state: "installed", installedVersion: "0.1.11" });
+    }
+    throw new Error(`Unexpected ${url}`);
+  });
+
+  dispose = render(() => <ExtensionUpdatesList />, document.body);
+  const card = await vi.waitFor(() => getByRole(document.body, "status", { name: "Extension updates" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Update all" }));
+  await vi.waitFor(() => expect(within(card).getAllByText("Next")).toHaveLength(2));
+  fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+  await vi.waitFor(() => expect(queryByRole(document.body, "status", { name: "Extension updates" })).toBeNull());
+  expect(dismissedStore).toEqual({ mcp: "a".repeat(64), "claude-code": "b".repeat(64) });
+
+  await vi.advanceTimersByTimeAsync(BUSY_RETRY_MS * MAX_BUSY_RETRIES + 100);
+
+  expect(posts).toEqual([...Array<string>(MAX_BUSY_RETRIES + 1).fill("mcp"), "claude-code"]);
+  const returned = getByRole(document.body, "status", { name: "Extension updates" });
+  expect(within(returned).getByRole("alert").textContent).toBe("The update failed. 0.3.2 still works.");
+  expect(within(returned).getAllByRole("listitem")).toHaveLength(1);
+  expect(dismissedStore).toEqual({ "claude-code": "b".repeat(64) });
 });

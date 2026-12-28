@@ -9,6 +9,7 @@ import { FEED_PAGE_SIZE } from "../../components/chat/feed-window";
 import { Notice } from "../../components/ui/Notice";
 import { formatRunStart } from "../../components/chat/agent-jobs";
 import { useAgentTarget } from "../../lib/agent-target";
+import { createLiveClock } from "../../lib/live-clock";
 import { useRequester } from "../../lib/requester";
 import { elapsedTime } from "../../lib/schedule-format";
 import { webhookNameFromRunKey, webhookRunsPath } from "../../lib/webhook-runs";
@@ -89,7 +90,6 @@ function FeedRun(props: { agentId: string; run: string; job: boolean; agentName:
   const [phase, setPhase] = createSignal<"loading" | "ready" | "missing" | "error">("loading");
   const [meta, setMeta] = createSignal<RunFeedWindow["run"]>();
   const [pollError, setPollError] = createSignal<string>();
-  const [now, setNow] = createSignal(Date.now());
   const [calls] = createResource(
     () => {
       const name = props.job ? undefined : webhookNameFromRunKey(props.run);
@@ -168,12 +168,7 @@ function FeedRun(props: { agentId: string; run: string; job: boolean; agentName:
   }
   onMount(() => void load());
 
-  createEffect(() => {
-    if (!running()) return;
-    setNow(Date.now());
-    const clock = setInterval(() => setNow(Date.now()), 1_000);
-    onCleanup(() => clearInterval(clock));
-  });
+  const now = createLiveClock(running);
 
   const head = () => <header class="run-head">
     <RunCrumbs items={crumbs(props.agentId, props.agentName, props.job, props.run)} />

@@ -1,46 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OAuthClientRequiredError, fetchMcpOAuthStatus } from "./mcp-oauth-client";
-import { addMcpServer, cachedMcpServers, fetchMcpServer, fetchMcpServers, fetchMcpServersFast, removeMcpServer, refreshMcpServerIcon, refreshMcpCatalogIcon } from "./mcp-servers";
+import { addMcpServer, fetchMcpServer, fetchMcpServersFast, removeMcpServer, refreshMcpServerIcon, refreshMcpCatalogIcon } from "./mcp-servers";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("loads configuration without live checks and merges a later status into the full cached list", async () => {
+it("loads configuration without live checks, then the live status of one server", async () => {
   const fetch = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ servers: [{ name: "docs", title: "Docs", status: "pending" }, { name: "notes" }], canConfigureTeam: false })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ servers: [{ name: "docs", title: "Live Docs", state: "connected" }], canConfigureTeam: false })));
   vi.stubGlobal("fetch", fetch);
   expect((await fetchMcpServersFast("fast agent")).servers[0]?.title).toBe("Docs");
   expect(fetch.mock.calls[0]?.[0]).toBe("/api/mcp/servers?agent=fast%20agent&live=0");
-  await fetchMcpServer("fast agent", "docs");
-  expect(cachedMcpServers("fast agent")?.servers).toEqual([{ name: "docs", title: "Live Docs", state: "connected" }, { name: "notes" }]);
+  expect(await fetchMcpServer("fast agent", "docs")).toEqual({ servers: [{ name: "docs", title: "Live Docs", state: "connected" }], canConfigureTeam: false });
+  expect(fetch.mock.calls[1]?.[0]).toBe("/api/mcp/servers?agent=fast%20agent&server=docs");
 });
 
-it("keeps the newest status in the cache when an older request finishes later", async () => {
-  const old = Promise.withResolvers<Response>();
-  const recent = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", vi.fn()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ servers: [{ name: "docs" }], canConfigureTeam: true })))
-    .mockReturnValueOnce(old.promise).mockReturnValueOnce(recent.promise));
-  await fetchMcpServersFast("overlap");
-  const first = fetchMcpServer("overlap", "docs");
-  const second = fetchMcpServer("overlap", "docs");
-  recent.resolve(new Response(JSON.stringify({ servers: [{ name: "docs", state: "connected" }] })));
-  await second;
-  old.resolve(new Response(JSON.stringify({ servers: [{ name: "docs", state: "unreachable" }] })));
-  await first;
-  expect(cachedMcpServers("overlap")?.servers).toEqual([{ name: "docs", state: "connected" }]);
-});
-
-it("fetches only the requested server without replacing the agent's cached list", async () => {
-  const all = { servers: [{ name: "webflow" }, { name: "docs" }], canConfigureTeam: true };
+it("fetches only the requested server", async () => {
   const one = { servers: [{ name: "webflow" }], canConfigureTeam: true };
-  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(all))).mockResolvedValueOnce(new Response(JSON.stringify(one)));
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(one)));
   vi.stubGlobal("fetch", fetch);
-  await fetchMcpServers("cache-isolation");
-
-  expect(await fetchMcpServer("cache-isolation", "webflow")).toEqual(one);
-  expect(fetch.mock.calls[1]?.[0]).toBe("/api/mcp/servers?agent=cache-isolation&server=webflow");
-  expect(cachedMcpServers("cache-isolation")?.servers.map((server) => server.name)).toEqual(["webflow", "docs"]);
+  expect(await fetchMcpServer("one-server", "webflow")).toEqual(one);
+  expect(fetch.mock.calls[0]?.[0]).toBe("/api/mcp/servers?agent=one-server&server=webflow");
 });
 
 describe("removeMcpServer", () => {
@@ -56,16 +36,12 @@ describe("removeMcpServer", () => {
 });
 
 
-it("refreshes a user server icon and updates its cached card without losing the list", async () => {
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ servers: [{ name: "docs", iconUrl: "https://old.test/icon.png" }, { name: "notes" }], canConfigureTeam: false })))
-    .mockResolvedValueOnce(new Response(JSON.stringify({ status: "updated", server: { name: "docs", iconUrl: "https://new.test/icon.png" } })));
+it("refreshes a user server icon with an encoded name", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "updated", server: { name: "docs", iconUrl: "https://new.test/icon.png" } })));
   vi.stubGlobal("fetch", fetch);
-  await fetchMcpServersFast("refresh agent");
   expect(await refreshMcpServerIcon("refresh agent", "docs / notes")).toEqual({ status: "updated", server: { name: "docs", iconUrl: "https://new.test/icon.png" } });
-  expect(fetch.mock.calls[1]?.[0]).toBe("/api/mcp/servers/icon/refresh?agent=refresh%20agent&server=docs%20%2F%20notes");
-  expect(fetch.mock.calls[1]?.[1]).toMatchObject({ method: "POST" });
-  expect(cachedMcpServers("refresh agent")?.servers).toEqual([{ name: "docs", iconUrl: "https://new.test/icon.png" }, { name: "notes" }]);
+  expect(fetch.mock.calls[0]?.[0]).toBe("/api/mcp/servers/icon/refresh?agent=refresh%20agent&server=docs%20%2F%20notes");
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
 });
 
 
@@ -84,20 +60,6 @@ it.each([
 ])("reports the response text for a failed %s icon refresh", async (_kind, refresh) => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Refresh denied", { status: 403 })));
   await expect(refresh()).rejects.toThrow("Refresh denied");
-});
-
-it("keeps a refreshed icon in the cache when an earlier live check finishes later", async () => {
-  const old = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", vi.fn()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ servers: [{ name: "docs", iconUrl: "https://old.test/icon.png" }], canConfigureTeam: false })))
-    .mockReturnValueOnce(old.promise)
-    .mockResolvedValueOnce(new Response(JSON.stringify({ status: "updated", server: { name: "docs", iconUrl: "https://new.test/icon.png" } }))));
-  await fetchMcpServersFast("icon-race");
-  const checking = fetchMcpServer("icon-race", "docs");
-  await refreshMcpServerIcon("icon-race", "docs");
-  old.resolve(new Response(JSON.stringify({ servers: [{ name: "docs", iconUrl: "https://old.test/icon.png" }] })));
-  await checking;
-  expect(cachedMcpServers("icon-race")?.servers[0]?.iconUrl).toBe("https://new.test/icon.png");
 });
 
 describe("addMcpServer with a non-DCR server", () => {
@@ -120,7 +82,7 @@ describe("addMcpServer with a non-DCR server", () => {
   it("sends the OAuth app and no return path on request", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ server: { name: "slack" }, authorizationUrl: "https://p.test/a" })));
     vi.stubGlobal("fetch", fetch);
-    await addMcpServer("a", "https://slack.test/mcp", "team", undefined, undefined, { clientId: "cid-1", clientSecret: "shh-1" });
+    await addMcpServer("a", "https://slack.test/mcp", "team", undefined, { clientId: "cid-1", clientSecret: "shh-1" });
     expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toEqual({ url: "https://slack.test/mcp", credentialScope: "team", oauth: { clientId: "cid-1", clientSecret: "shh-1" } });
   });
 });

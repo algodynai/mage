@@ -356,3 +356,42 @@ it("titles and searches an attachment-only conversation by its first visible run
     await gateway.close();
   }
 }, 90_000);
+
+it("drops the runs of an agent from the panel list of several conversations once its access goes", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, bird] });
+  const release = latch();
+  const show = async (visible: boolean) => expect((await gateway.request("alice", "/api/admin/forks/bird/visibility", {
+    method: "PATCH", headers: json, body: JSON.stringify({ public: visible }),
+  })).status).toBe(200);
+  try {
+    route(gateway, async (last) => {
+      if (last.includes("Count the sheds.") || last.includes("Watch the nest.")) { await release.promise; return "Done."; }
+      if (last.includes("Plan the sheds.")) return ask("scout", "Count the sheds.", "async");
+      if (last.includes("Plan the nests.")) return ask("bird", "Watch the nest.", "async");
+      return "Noted.";
+    });
+    for (const [index, message] of ["Plan the sheds.", "Plan the nests."].entries()) {
+      expect((await gateway.send("bob", message, { clientSendId: `n-${index}` })).status).toBe(202);
+      await gateway.waitForIdle("bob");
+    }
+    const panel = async () => {
+      const response = await gateway.request("bob", "/api/agents/pilot/agent-runs?conversation=main");
+      expect(response.status).toBe(200);
+      return await response.json() as { items: { task: string }[]; working: { agentId: string }[]; conversations: { agents: number; runs: number }[] };
+    };
+    const before = await panel();
+    expect(before.items.map((run) => run.task).sort()).toEqual(["Count the sheds.", "Watch the nest."]);
+    expect(before.working.map((agent) => agent.agentId).sort()).toEqual(["bird", "scout"]);
+    expect(before.conversations).toMatchObject([{ agents: 2, runs: 2 }, { agents: 2, runs: 2 }]);
+
+    await show(false);
+    const after = await panel();
+    expect(after.items.map((run) => run.task)).toEqual(["Count the sheds."]);
+    expect(after.working.map((agent) => agent.agentId)).toEqual(["scout"]);
+    expect(after.conversations).toMatchObject([{ agents: 2, runs: 2 }]);
+    expect(after.conversations).toHaveLength(1);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 90_000);

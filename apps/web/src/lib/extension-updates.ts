@@ -133,15 +133,14 @@ export function formatFailureMessage(row: Pick<ExtensionUpdateRow, "name" | "ver
   }
 }
 
-export function extensionUpdateRows(gateway: GatewayName, options?: { includeHidden?: boolean }): ExtensionUpdateRow[] {
+export function extensionUpdateRows(gateway: GatewayName): ExtensionUpdateRow[] {
   void revision();
   const state = states.get(gatewayKey(gateway));
   if (!state) return [];
   const rows: ExtensionUpdateRow[] = [];
   for (const id of state.rowOrder) {
     const row = state.rows[id];
-    if (!row) continue;
-    if (!options?.includeHidden && row.hiddenByDismiss) continue;
+    if (!row || row.hiddenByDismiss) continue;
     rows.push(row);
   }
   return rows;
@@ -150,11 +149,6 @@ export function extensionUpdateRows(gateway: GatewayName, options?: { includeHid
 export function extensionUpdateRow(gateway: GatewayName, id: string): ExtensionUpdateRow | undefined {
   void revision();
   return states.get(gatewayKey(gateway))?.rows[id];
-}
-
-export function hasRunningExtensionUpdate(gateway: GatewayName): boolean {
-  void revision();
-  return Boolean(states.get(gatewayKey(gateway))?.running);
 }
 
 function rowFromCatalog(entry: ReleaseCatalogRow, existing?: ExtensionUpdateRow): ExtensionUpdateRow {
@@ -175,6 +169,11 @@ function rowFromCatalog(entry: ReleaseCatalogRow, existing?: ExtensionUpdateRow)
 
 function ensureOrder(state: GatewayState, id: string): void {
   if (!state.rowOrder.includes(id)) state.rowOrder.push(id);
+}
+
+function dropRow(state: GatewayState, id: string): void {
+  delete state.rows[id];
+  state.rowOrder = state.rowOrder.filter((key) => key !== id);
 }
 
 function emitLocalCatalogChanged(gateway: GatewayName): void {
@@ -238,33 +237,21 @@ function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void 
 
   for (const [id, existing] of Object.entries({ ...state.rows })) {
     const entry = byId.get(id);
-    if (existing.status === "failed" || existing.status === "unknown") {
-      // Failed and unknown-outcome rows stay until a retry, status check, or dismiss.
-      if (entry?.iconDataUri && !existing.iconDataUri) {
-        state.rows[id] = { ...existing, iconDataUri: entry.iconDataUri };
-        changed = true;
-      }
+    if (
+      existing.status === "updated" &&
+      entry?.state === "update" &&
+      entry.version &&
+      entry.sha256 &&
+      entry.sha256 !== existing.sha256 &&
+      !(local && dismissedMap[id] === entry.sha256)
+    ) {
+      state.rows[id] = { ...rowFromCatalog(entry), status: "available" };
+      changed = true;
       continue;
     }
-    if (existing.status === "updated") {
-      if (
-        entry?.state === "update" &&
-        entry.version &&
-        entry.sha256 &&
-        entry.sha256 !== existing.sha256 &&
-        !(local && dismissedMap[id] === entry.sha256)
-      ) {
-        state.rows[id] = { ...rowFromCatalog(entry), status: "available" };
-        changed = true;
-        continue;
-      }
-      if (entry?.iconDataUri && !existing.iconDataUri) {
-        state.rows[id] = { ...existing, iconDataUri: entry.iconDataUri };
-        changed = true;
-      }
-      continue;
-    }
-    if (existing.status === "queued" || existing.status === "updating") {
+    // Failed and unknown-outcome rows stay until a retry, status check, or dismiss.
+    // Like queued, updating and updated rows, they only pick up a missing icon here.
+    if (existing.status !== "waiting" && existing.status !== "available") {
       if (entry?.iconDataUri && !existing.iconDataUri) {
         state.rows[id] = { ...existing, iconDataUri: entry.iconDataUri };
         changed = true;
@@ -273,8 +260,7 @@ function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void 
     }
     if (existing.status === "waiting") {
       if (!entry || entry.state !== "update") {
-        delete state.rows[id];
-        state.rowOrder = state.rowOrder.filter((key) => key !== id);
+        dropRow(state, id);
         changed = true;
         continue;
       }
@@ -292,8 +278,7 @@ function reconcileCatalog(gateway: GatewayName, view: ReleaseCatalogView): void 
     }
     // available: remove if no longer an update, or if dismissed for this sha256.
     if (!entry || entry.state !== "update" || (local && entry.sha256 && dismissedMap[id] === entry.sha256)) {
-      delete state.rows[id];
-      state.rowOrder = state.rowOrder.filter((key) => key !== id);
+      dropRow(state, id);
       changed = true;
       continue;
     }
@@ -343,8 +328,7 @@ function finishUpdatedRow(
   const current = state.rows[id];
   if (!current) return;
   if (current.hiddenByDismiss) {
-    delete state.rows[id];
-    state.rowOrder = state.rowOrder.filter((key) => key !== id);
+    dropRow(state, id);
     return;
   }
   state.rows[id] = {
@@ -356,6 +340,15 @@ function finishUpdatedRow(
     failureCode: undefined,
     failureMessage: undefined,
   };
+}
+
+function markFailed(state: GatewayState, id: string, code?: ReleaseCatalogErrorCode): void {
+  const current = state.rows[id];
+  if (!current) return;
+  const failure: ExtensionUpdateRow = { ...current, status: "failed", failureCode: code, hiddenByDismiss: false };
+  failure.failureMessage = formatFailureMessage(failure);
+  state.rows[id] = failure;
+  if (state.gateway === undefined) unDismiss(id);
 }
 
 function drainQueue(state: GatewayState): void {
@@ -409,12 +402,7 @@ function drainQueue(state: GatewayState): void {
           }
           return;
         }
-        if (current) {
-          const failure: ExtensionUpdateRow = { ...current, status: "failed", failureCode: undefined, hiddenByDismiss: false };
-          failure.failureMessage = formatFailureMessage(failure);
-          state.rows[nextItem.id] = failure;
-          if (gateway === undefined) unDismiss(nextItem.id);
-        }
+        markFailed(state, nextItem.id);
         bump();
         drainQueue(state);
         return;
@@ -451,44 +439,23 @@ function drainQueue(state: GatewayState): void {
           // Fall through to unknown (linked) or generic failure (local).
         }
         const latest = state.rows[nextItem.id];
-        if (latest) {
-          if (gateway !== undefined) {
-            state.rows[nextItem.id] = {
-              ...latest,
-              status: "unknown",
-              failureCode: undefined,
-              failureMessage: undefined,
-              hiddenByDismiss: false,
-            };
-          } else {
-            const failure: ExtensionUpdateRow = {
-              ...latest,
-              status: "failed",
-              failureCode: undefined,
-              hiddenByDismiss: false,
-            };
-            failure.failureMessage = formatFailureMessage(failure);
-            state.rows[nextItem.id] = failure;
-            unDismiss(nextItem.id);
-          }
+        if (gateway === undefined) {
+          markFailed(state, nextItem.id);
+        } else if (latest) {
+          state.rows[nextItem.id] = {
+            ...latest,
+            status: "unknown",
+            failureCode: undefined,
+            failureMessage: undefined,
+            hiddenByDismiss: false,
+          };
         }
         bump();
         drainQueue(state);
         return;
       }
 
-      if (current) {
-        const code = error instanceof ReleaseCatalogError ? error.code : undefined;
-        const failure: ExtensionUpdateRow = {
-          ...current,
-          status: "failed",
-          failureCode: code,
-          hiddenByDismiss: false,
-        };
-        failure.failureMessage = formatFailureMessage(failure);
-        state.rows[nextItem.id] = failure;
-        if (gateway === undefined) unDismiss(nextItem.id);
-      }
+      markFailed(state, nextItem.id, error instanceof ReleaseCatalogError ? error.code : undefined);
       bump();
       drainQueue(state);
     }
@@ -565,8 +532,7 @@ export function dismissLocalExtensionUpdates(): void {
       // Keep running, queued, and waiting work alive; reopen only if one fails.
       state.rows[id] = { ...row, hiddenByDismiss: true };
     } else {
-      delete state.rows[id];
-      state.rowOrder = state.rowOrder.filter((key) => key !== id);
+      dropRow(state, id);
     }
   }
   persistDismissed(nextDismissed);
@@ -579,8 +545,7 @@ export function clearCompletedExtensionUpdates(gateway: GatewayName): void {
   for (const id of [...state.rowOrder]) {
     const row = state.rows[id];
     if (row && !row.hiddenByDismiss && row.status === "updated") {
-      delete state.rows[id];
-      state.rowOrder = state.rowOrder.filter((key) => key !== id);
+      dropRow(state, id);
     }
   }
   bump();
@@ -589,8 +554,7 @@ export function clearCompletedExtensionUpdates(gateway: GatewayName): void {
 export function clearUnknownExtensionUpdate(gateway: GatewayName, id: string): void {
   const state = states.get(gatewayKey(gateway));
   if (!state || state.rows[id]?.status !== "unknown") return;
-  delete state.rows[id];
-  state.rowOrder = state.rowOrder.filter((key) => key !== id);
+  dropRow(state, id);
   bump();
 }
 

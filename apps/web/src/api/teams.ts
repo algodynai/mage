@@ -173,19 +173,6 @@ export async function addTeamMember(teamId: string, userId: string, gateway?: Ga
   );
 }
 
-// Admin-only: remove a user from a team.
-export async function removeTeamMember(
-  teamId: string,
-  userId: string,
-  gateway?: GatewayName
-): Promise<TeamMembersResponse> {
-  return request<TeamMembersResponse>(
-    `/api/admin/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`,
-    { method: "DELETE" },
-    gateway
-  );
-}
-
 // Admin-only: agent access records.
 export async function fetchForks(gateway?: GatewayName): Promise<AgentFork[]> {
   const data = await request<{ forks: AgentFork[] }>("/api/admin/forks", undefined, gateway);
@@ -209,15 +196,6 @@ export async function setForkTeams(
   const data = await request<{ fork: AgentFork | null }>(
     `/api/admin/forks/${encodeURIComponent(agentId)}/teams`,
     { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(assignment) },
-    gateway
-  );
-  return data.fork;
-}
-
-export async function setForkVisibility(agentId: string, isPublic: boolean, gateway?: GatewayName): Promise<AgentFork> {
-  const data = await request<{ fork: AgentFork }>(
-    `/api/admin/forks/${encodeURIComponent(agentId)}/visibility`,
-    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ public: isPublic }) },
     gateway
   );
   return data.fork;

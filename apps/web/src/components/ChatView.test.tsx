@@ -17,8 +17,7 @@ import { PageNavigationContext } from "../api/core";
 import { setDetailLevel } from "../lib/detail-level";
 import { startAgentActivity } from "../lib/agent-activity";
 import type { FullHistoryMessage } from "../api/types";
-import type { AskableAgent } from "../api/agents";
-import type { FeedDetail, FeedItem, FeedWindow, McpAppFile, WsFeedMessage } from "@mage/shared/types";
+import type { AskableAgentsResponse, FeedDetail, FeedItem, FeedWindow, McpAppFile, WsFeedMessage } from "@mage/shared/types";
 import type { DeviceAskDetails, WsDeviceApprovalRequest, WsSubagentChangedEvent } from "@mage/shared";
 import { ToastHost } from "../lib/toast";
 import { formatFeedDay } from "./chat/FeedTranscript";
@@ -54,7 +53,6 @@ const {
   fetchAgentSuggestionsMock,
   fetchSimpleHistoryMock,
   fetchFullHistoryMock,
-  fetchAgentStatusesMock,
   fetchCapabilitiesMock,
   fetchAgentSessionsMock,
   getSessionKeyMock,
@@ -76,7 +74,6 @@ const {
   fetchAgentSuggestionsMock: vi.fn(),
   fetchSimpleHistoryMock: vi.fn(),
   fetchFullHistoryMock: vi.fn(),
-  fetchAgentStatusesMock: vi.fn(),
   fetchCapabilitiesMock: vi.fn(),
   fetchAgentSessionsMock: vi.fn(),
   getSessionKeyMock: vi.fn(),
@@ -140,7 +137,6 @@ vi.mock("../api", async () => ({
   fetchAgentSuggestions: fetchAgentSuggestionsMock,
   fetchSimpleHistory: fetchSimpleHistoryMock,
   fetchFullHistory: fetchFullHistoryMock,
-  fetchAgentStatuses: fetchAgentStatusesMock,
   fetchCapabilities: fetchCapabilitiesMock,
   fetchAgentSessions: fetchAgentSessionsMock,
   getSessionKey: getSessionKeyMock,
@@ -348,9 +344,6 @@ describe("ChatView abort handling", () => {
       sessionId: "session-main",
       isStreaming: false,
       activeTurn: null,
-    });
-    fetchAgentStatusesMock.mockResolvedValue({
-      statuses: { "agent-1": "idle" },
     });
     fetchCapabilitiesMock.mockResolvedValue({
       version: 2,
@@ -4314,7 +4307,7 @@ describe("ChatView abort handling", () => {
   });
 
   describe("agent mentions in a direct chat", () => {
-    const askable: AskableAgent[] = [
+    const askable: AskableAgentsResponse["agents"] = [
       { id: "gordon", name: "Gordon", role: "Researcher" },
       { id: "lode", name: "Lode", role: "Dev", working: true },
       { id: "lode-two", name: "Lode" },
@@ -4501,7 +4494,7 @@ describe("ChatView abort handling", () => {
 
     it.each([
       ["the route is missing", null],
-      ["no agent can be asked", [] as AskableAgent[]],
+      ["no agent can be asked", [] as AskableAgentsResponse["agents"]],
     ])("offers no picker when %s", async (_name, agents) => {
       const { container, composer } = await renderMentionChat({ agents });
       await tick();
@@ -4554,6 +4547,25 @@ describe("ChatView abort handling", () => {
       key(composer, "Enter");
       await waitFor(() => expect(streamMessageMock).toHaveBeenCalled());
       expect(streamMessageMock.mock.calls[0]![1]).toBe("@lo");
+    });
+
+    it.each([
+      ["has no route", () => new Response(null, { status: 404 })],
+      ["fails", () => new Response(null, { status: 500 })],
+      ["has no list", () => Response.json({})],
+      ["is not a list of agents", () => Response.json({ agents: "none" })],
+    ])("clears the choices, the button and the hint when a follow-up read of the list %s", async (_name, answer) => {
+      const { container, composer } = await renderMentionChat();
+      await within(container).findByRole("button", { name: "Mention an agent" });
+      type(composer, "@gordon ");
+      expect(hint(container)).toBe("Iris will bring in Gordon.");
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/askable-agents")
+        ? answer()
+        : Response.json({}));
+      type(composer, "@gordon @");
+      await waitFor(() => expect(hint(container)).toBe(""));
+      expect(menu(container)).toBeNull();
+      expect(queryByRole(container, "button", { name: "Mention an agent" })).toBeNull();
     });
 
     it("does not send while an input method composes text", async () => {
@@ -10385,9 +10397,6 @@ describe("ChatView stale-thinking reconciliation", () => {
 
   it("clears stale thinking state via subscription history_updated when no direct stream is active", async () => {
     // Simulate backend still appearing as streaming on initial load
-    fetchAgentStatusesMock.mockResolvedValue({
-      statuses: { "agent-1": "streaming" },
-    });
     fetchFullHistoryMock.mockResolvedValue({
       messages: [],
       isStreaming: true,
@@ -10453,9 +10462,6 @@ describe("ChatView stale-thinking reconciliation", () => {
   });
 
   it("clears stale thinking state via status idle event when no direct stream is active", async () => {
-    fetchAgentStatusesMock.mockResolvedValue({
-      statuses: { "agent-1": "idle" },
-    });
     fetchFullHistoryMock.mockResolvedValue({
       messages: [],
       sessionId: "session-main",
@@ -10526,9 +10532,6 @@ describe("ChatView stale-thinking reconciliation", () => {
   });
 
   it("ignores status events from background sessions (ALG-278)", async () => {
-    fetchAgentStatusesMock.mockResolvedValue({
-      statuses: { "agent-1": "idle" },
-    });
     fetchFullHistoryMock.mockResolvedValue({
       messages: [],
       sessionId: "session-main",

@@ -38,7 +38,6 @@ export function getMetadataPath(): string {
   return path.join(getMediaDir(), "metadata.json");
 }
 
-export const MEDIA_DIR = getMediaDir();
 export const MEDIA_INBOUND_DIR = getMediaInboundDir();
 export const MEDIA_OUTBOUND_DIR = getMediaOutboundDir();
 export const MEDIA_METADATA_PATH = getMetadataPath();

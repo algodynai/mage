@@ -325,7 +325,6 @@ export class RoomMentions {
         return `- ${name}: did not start. You used all ${limit} hops with ${name}. Answer with what you have and say what is missing.`;
       }
       if (mention.outcome === "offline") return `- ${name}: ${gatewayOf(mention.agentId)} is offline`;
-      if (mention.outcome?.startsWith("stopped by ")) return `- ${name}: ${mention.outcome}`;
       if (mention.outcome) return `- ${name}: ${mention.outcome}`;
       return `- ${name}: answered`;
     });

@@ -37,11 +37,6 @@ export interface ActiveWorkEntry {
   resumable?: boolean;
 }
 
-export interface SavedPageState {
-  path: string;
-  drafts: Record<string, string>;
-}
-
 export interface UpdateDriverEvents {
   progress?: (info: { transferred: number; total: number }) => void;
   downloaded?: (info: { version: string }) => void;
@@ -160,12 +155,7 @@ function writeMeta(userData: string, meta: PersistedUpdateMeta): void {
 function readDrafts(userData: string): Record<string, string> {
   try {
     const value = JSON.parse(fs.readFileSync(path.join(userData, DRAFTS_FILE), "utf8")) as unknown;
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
-    const drafts: Record<string, string> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      if (typeof entry === "string" && entry.length > 0) drafts[key] = entry;
-    }
-    return drafts;
+    return normalizeDrafts(value);
   } catch {
     return {};
   }
@@ -173,10 +163,7 @@ function readDrafts(userData: string): Record<string, string> {
 
 function writeDrafts(userData: string, drafts: Record<string, string>): void {
   const file = path.join(userData, DRAFTS_FILE);
-  const clean: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(drafts)) {
-    if (typeof entry === "string" && entry.length > 0) clean[key] = entry;
-  }
+  const clean = normalizeDrafts(drafts);
   if (Object.keys(clean).length === 0) {
     fs.rmSync(file, { force: true });
     return;
@@ -492,10 +479,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
   async function runCheck(manual: boolean): Promise<void> {
     if (!enabled || checking || restarting) return;
     // Do not interrupt an in-flight download, verification, or wait.
-    if (!manual && (state.phase === "downloading" || state.phase === "verifying" || state.phase === "waiting" || state.phase === "ready")) {
-      return;
-    }
-    if (manual && (state.phase === "downloading" || state.phase === "verifying" || state.phase === "waiting" || state.phase === "ready")) {
+    if (state.phase === "downloading" || state.phase === "verifying" || state.phase === "waiting" || state.phase === "ready") {
       return;
     }
     checking = true;

@@ -1,7 +1,5 @@
 import type { IconName } from "../ui/Icon";
 import type { ChatProjectFile } from "../../api/chat-projects";
-import { formatFileSize } from "../../lib/attachments";
-import { formatFeedDay } from "../chat/FeedTranscript";
 
 export const fileIcons: Partial<Record<string, IconName>> = {
   pdf: "file-type", xlsx: "file-spreadsheet", xls: "file-spreadsheet", csv: "file-spreadsheet", md: "file-text", txt: "file-text",
@@ -30,10 +28,6 @@ const fileKinds: Record<string, string> = {
 export function fileTypeLabel(file: FileType) {
   const ext = fileExtension(file);
   return Object.hasOwn(fileKinds, ext) ? fileKinds[ext]! : (ext && ext.length <= 5 ? ext.toUpperCase() : "");
-}
-
-export function fileMeta(file: ChatProjectFile) {
-  return [fileTypeLabel(file), formatFileSize(file.size), file.createdAt ? formatFeedDay(file.createdAt) : ""].filter(Boolean).join(" · ");
 }
 
 export type RoomFileKind = "image" | "markdown" | "text" | "pdf" | "docx" | "xlsx" | "html" | "csv" | "other";

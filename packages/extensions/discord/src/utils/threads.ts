@@ -70,14 +70,3 @@ export async function getThreadStarter(
     return null;
   }
 }
-
-/**
- * Clear cached thread starter info
- */
-export function clearThreadStarterCache(channelId?: string): void {
-  if (channelId) {
-    threadStarterCache.delete(channelId);
-  } else {
-    threadStarterCache.clear();
-  }
-}

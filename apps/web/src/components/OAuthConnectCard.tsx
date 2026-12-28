@@ -11,10 +11,10 @@ import {
   Switch,
   type JSX,
 } from "solid-js";
-import { disconnectOAuth, fetchOAuthStatus, oauthAuthorizeUrl, readOAuthStatus, startRemoteOAuth, type OAuthConnectionState, type OAuthStatus } from "../api/oauth";
+import { disconnectOAuth, fetchOAuthStatus, oauthAuthorizeUrl, readOAuthStatus, type OAuthConnectionState, type OAuthStatus } from "../api/oauth";
 import { RequesterFailure } from "../lib/page-visit";
 import { isSingleUser, type Requester } from "../lib/requester";
-import { createOAuthPopupFlow, type OAuthVerdict } from "../lib/oauth-popup-flow";
+import { coreOAuthPopupRequest, createOAuthPopupFlow } from "../lib/oauth-popup-flow";
 import { CredentialScopeTabs, preferredScope, STATUS_CONNECTED, STATUS_NOT_SET_UP, STATUS_RECONNECT, type CredentialScope, type ScopeStatus } from "./CredentialScopeTabs";
 import { onOAuthReturn } from "../lib/oauth-popup";
 import { readOAuthResult, type OAuthResult } from "../lib/oauth-return";
@@ -178,34 +178,22 @@ export function OAuthConnectCard(props: {
   const authorizeUrl = (target: CredentialScope, scopes: string[]) =>
     oauthAuthorizeUrl(props.agentId, props.provider, target, scopes, window.location.pathname + window.location.search + window.location.hash);
 
-  const requiredScopes = (target: CredentialScope, saved?: string[]) => saved ?? scopesFor(target);
-
   const connectPopup = () => {
     const gateway = props.gateway;
     const { agentId, provider } = props;
     const target = scope();
-    let required: string[] = [];
     setError(undefined);
-    void flow.begin<OAuthStatus>({
-      read: (signal) => readOAuthStatus(agentId, provider, target, gateway, signal),
-      start: async (signal) => {
+    void flow.begin(coreOAuthPopupRequest(agentId, provider, target, gateway,
+      async (authorize) => {
         const saved = props.hasUnsavedSettings?.() ? await props.saveSettings?.() : undefined;
-        required = requiredScopes(target, saved);
-        return gateway === undefined
-          ? new URL(oauthAuthorizeUrl(agentId, provider, target, required), window.location.origin).href
-          : startRemoteOAuth(gateway, agentId, target, { kind: "core", provider, scopes: required }, signal);
+        return authorize(saved ?? scopesFor(target));
       },
-      verdict: (before, now): OAuthVerdict => {
-        if (stateOf(now) !== "connected") return "pending";
-        if (stateOf(before) === "connected" && (before.connectedAt === undefined || now.connectedAt === before.connectedAt)) return "pending";
-        return required.every((scopeName) => now.scopes?.includes(scopeName)) ? "connected" : "denied";
-      },
-      canProve: (before) => stateOf(before) !== "connected" || before.connectedAt !== undefined,
-      onConnected: async () => {
+      async () => {
         await refreshStatus();
         await props.onConnected?.();
       },
-    });
+      (status) => stateOf(status) === "connected",
+    ));
   };
 
   const flowBusy = () => flow.state().phase === "preparing" || flow.state().phase === "waiting";

@@ -668,3 +668,101 @@ it("shows a free chat between handoffs, an aside, and the live label of the woke
     await gateway.close();
   }
 }, 90_000);
+
+it("answers 404 for a run of another conversation and for a hidden run, and lets both go on", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, bird] });
+  const hold = latch();
+  const show = async (visible: boolean) => expect((await gateway.request("alice", "/api/admin/forks/bird/visibility", {
+    method: "PATCH", headers: json, body: JSON.stringify({ public: visible }),
+  })).status).toBe(200);
+  try {
+    route(gateway, async (last) => {
+      if (last.includes("Count the crates.") || last.includes("Count the tiles.")) { await hold.promise; return "Done."; }
+      if (last.includes("Plan the harvest.")) return ask("scout", "Count the crates.", "async");
+      if (last.includes("Plan the roof.")) return ask("bird", "Count the tiles.", "async");
+      return "I asked.";
+    });
+    for (const [index, message] of ["Plan the harvest.", "Plan the roof."].entries()) {
+      expect((await gateway.send("bob", message, { clientSendId: `w-${index}` })).status).toBe(202);
+      await gateway.waitForIdle("bob");
+    }
+    const rows = async () => (await (await gateway.request("bob", "/api/agent-conversations")).json() as
+      { running: { id: string; title: string; runs: { id: string; status: string }[] }[] }).running;
+    const all = await rows();
+    const harvest = all.find((row) => row.title === "Plan the harvest.")!;
+    const roof = all.find((row) => row.title === "Plan the roof.")!;
+    const tiles = roof.runs[0]!.id;
+    const answers = async (conversation: string, run: string) => Promise.all(([["", "GET"], ["/stop", "POST"]] as const)
+      .map(async ([suffix, method]) => {
+        const response = await gateway.request("bob", `/api/agent-conversations/${conversation}/runs/${run}${suffix}`, { method });
+        return [response.status, await response.json()];
+      }));
+    const notFound = [[404, { error: "Not found" }], [404, { error: "Not found" }]];
+
+    expect(await answers(harvest.id, tiles)).toEqual(notFound);
+    expect(await answers(harvest.id, "00000000-0000-4000-8000-000000000000")).toEqual(notFound);
+    expect((await answers(roof.id, harvest.runs[0]!.id))).toEqual(notFound);
+    expect((await gateway.request("bob", `/api/agent-conversations/${roof.id}/runs/${tiles}`)).status).toBe(200);
+
+    await show(false);
+    expect(await answers(roof.id, tiles)).toEqual(notFound);
+    expect(await answers(harvest.id, tiles)).toEqual(notFound);
+    await show(true);
+    expect((await rows()).flatMap((row) => row.runs.map((run) => run.status))).toEqual(["working", "working"]);
+  } finally {
+    hold.resolve();
+    await gateway.close();
+  }
+}, 90_000);
+
+it("gives the same row of a run below a hidden agent in the outline, the first agent and the run detail", async () => {
+  const owl = { id: "owl", model: { provider: "faux", model: "fixture" } };
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, bird, owl] });
+  try {
+    // pilot asks scout, scout asks owl, owl asks bird.
+    let owlAsked = false;
+    route(gateway, (last) => {
+      if (last.includes("Watch the sky.")) return "Clear.";
+      if (last.includes("Weigh the pears.")) { if (!owlAsked) { owlAsked = true; return ask("bird", "Watch the sky."); } return "Two kilos."; }
+      if (last.includes("Clear.")) return "Two kilos.";
+      if (last.includes("Count the crates.")) return ask("owl", "Weigh the pears.");
+      if (last.includes("Two kilos.")) return "Seven.";
+      if (last.includes("Plan the harvest.")) return ask("scout", "Count the crates.");
+      return "Noted.";
+    });
+    expect((await gateway.send("bob", "Plan the harvest.", { clientSendId: "r-1" })).status).toBe(202);
+    const id = await conversationId(gateway, "bob");
+    await until(async () => (await read(gateway, id, "bob")).first.status === "done");
+    expect((await gateway.request("alice", "/api/admin/forks/owl/visibility", {
+      method: "PATCH", headers: json, body: JSON.stringify({ public: false }),
+    })).status).toBe(200);
+    const get = async <T>(at: string) => {
+      const response = await gateway.request("bob", "/api/agent-conversations" + at);
+      expect(response.status).toBe(200);
+      return await response.json() as T;
+    };
+
+    const outline = await read(gateway, id, "bob");
+    const [asked, below] = outline.runs;
+    const listed = (await get<{ items: { runs: AgentConversationDetail["runs"] }[] }>("")).items[0]!.runs;
+    const flat = (await get<{ items: AgentConversationDetail["runs"] }>("/runs")).items;
+    // Only the outline and the run detail move the run to the caller that the viewer can see.
+    expect([asked!.callerAgentId, below!.callerAgentId, below!.parentRunId]).toEqual(["pilot", "scout", asked!.id]);
+    for (const rows of [listed, flat]) {
+      expect(rows.map((run) => [run.id, run.callerAgentId, run.parentRunId]).sort())
+        .toEqual([[asked!.id, "pilot", null], [below!.id, "owl", asked!.id]].sort());
+    }
+    const first = await get<AgentRunDetail>(`/${id}/first`);
+    expect(first.children).toEqual([asked]);
+    for (const { replyPreview, ...row } of [asked!, below!]) {
+      expect(replyPreview).toBeDefined();
+      expect(await get<AgentRunDetail>(`/${id}/runs/${row.id}`)).toMatchObject(row);
+    }
+    const detail = await get<AgentRunDetail>(`/${id}/runs/${below!.id}`);
+    expect(detail.path!.map((step) => step.agentId)).toEqual(["pilot", "scout", "bird"]);
+    expect(detail.origin).toEqual(below!.origin);
+    expect(JSON.stringify([outline, first, detail])).not.toMatch(/owl/i);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

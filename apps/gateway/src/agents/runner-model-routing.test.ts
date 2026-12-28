@@ -709,11 +709,14 @@ it("refreshes quota before advising a retry that switches the next turn to Claud
   }
 });
 
-it.each(["both exhausted", "unrouted", "hung refresh"] as const)(
+it.each(["both exhausted", "unrouted", "hung refresh", "the alternative model is missing and the usual model is in the failed pool"] as const)(
   "persists the generic quota notice when %s",
   async (scenario) => {
     agent.model = { provider: "openai-codex", model: "fixture-usual" };
-    setLoadedConfig(GatewayConfigSchema.parse({ agents: [agent], extensions: {}, modelRouting: quotaRoutingConfig }));
+    const missingAlternative = scenario === "the alternative model is missing and the usual model is in the failed pool";
+    setLoadedConfig(GatewayConfigSchema.parse({ agents: [agent], extensions: {},
+      modelRouting: missingAlternative ? { ...quotaRoutingConfig, table: [] } : quotaRoutingConfig,
+    }));
     if (scenario === "unrouted") {
       classifier.checkWorkRequest.mockResolvedValueOnce({ status: "ok", latencyMs: 1, isWorkRequest: false, probability: 0.01 });
     } else {
@@ -735,13 +738,14 @@ it.each(["both exhausted", "unrouted", "hung refresh"] as const)(
     });
     try {
       if (hung) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      const failure = expect(send("Build a report", {
+      const params: Partial<InternalRunAgentParams> = {
         refreshProviderQuota,
         routingDependencies: { classifier, readQuota: async () => ({
           claude: { status: "known", exhausted: both && exhausted },
           chatgpt: { status: "known", exhausted },
         }) },
-      })).rejects.toThrow(failed.message);
+      };
+      const failure = expect(send("Build a report", params)).rejects.toThrow(failed.message);
 
       if (hung) {
         await refresh.entered;
@@ -759,6 +763,11 @@ it.each(["both exhausted", "unrouted", "hung refresh"] as const)(
           meta: expect.objectContaining({ failure: { kind: "quota" } }),
         }),
       ]));
+      if (missingAlternative) {
+        adapter.mockResolvedValueOnce({ text: "usual answer" });
+        await expect(send("Build a report", params)).resolves.toMatchObject({ payloads: [{ text: "usual answer" }] });
+        expect(adapter).toHaveBeenLastCalledWith(expect.objectContaining({ agent: expect.objectContaining({ model: agent.model }), model: undefined }));
+      }
     } finally {
       refresh.release();
       vi.useRealTimers();

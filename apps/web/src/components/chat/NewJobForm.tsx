@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { Schedule } from "@mage/shared/types";
+import { createLiveClock } from "../../lib/live-clock";
 import { MODES, unconfirmedOwnerTitle } from "../../lib/schedule-actions";
 import { describeSchedule } from "../../lib/schedule-format";
 import { Button } from "../ui/Button";
@@ -38,7 +39,6 @@ export function NewJobForm(props: {
   const [time, setTime] = createSignal("09:00");
   const [cron, setCron] = createSignal("");
   const [mode, setMode] = createSignal<"owner" | "team">(props.state.actions.canOwn() ? "owner" : "team");
-  const [now, setNow] = createSignal(Date.now());
   const [error, setError] = createSignal<string>();
   let nameInput!: HTMLInputElement;
   let disposed = false;
@@ -62,16 +62,13 @@ export function NewJobForm(props: {
     const dayPattern = repeat() === "week" ? day() : repeat() === "weekday" ? "1-5" : "*";
     return { cron: `${minute} ${hour} ${datePattern} * ${dayPattern}`, tz };
   });
+  const clock = createLiveClock(() => repeat() === "once");
+  const [submittedAt, setSubmittedAt] = createSignal(0);
+  const now = () => Math.max(clock(), submittedAt());
   const isPast = () => {
     const runAt = schedule()?.runAt;
     return runAt !== undefined && Date.parse(runAt) <= now();
   };
-  createEffect(() => {
-    if (repeat() !== "once") return;
-    setNow(Date.now());
-    const clock = setInterval(() => setNow(Date.now()), 1_000);
-    onCleanup(() => clearInterval(clock));
-  });
   const valid = () => !!(name().trim() && prompt().trim() && schedule()) && !isPast();
   const preview = createMemo(() => {
     const value = schedule();
@@ -89,7 +86,7 @@ export function NewJobForm(props: {
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    setNow(Date.now());
+    setSubmittedAt(Date.now());
     const value = schedule();
     if (!value || !valid() || props.state.creating()) return;
     setError(undefined);

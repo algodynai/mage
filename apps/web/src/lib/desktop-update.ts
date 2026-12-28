@@ -107,16 +107,6 @@ export function seedRestoredDrafts(drafts: Record<string, string>): void {
   setRestoredDraftRevision((n) => n + 1);
 }
 
-export function hasRestoredDraft(key: string): boolean {
-  return restoredDrafts.has(key);
-}
-
-export function takeRestoredDraft(key: string): string | undefined {
-  const value = restoredDrafts.get(key);
-  if (value !== undefined) restoredDrafts.delete(key);
-  return value;
-}
-
 export function takeRestoredDraftsWithPrefix(prefix: string): Array<[string, string]> {
   const matched: Array<[string, string]> = [];
   for (const [key, value] of restoredDrafts) {

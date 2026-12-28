@@ -1,9 +1,11 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDesktopUpdater,
+  createElectronUpdateDriver,
   createLazyUpdateDriver,
   isSafeReturnPath,
   readActiveTurnsFile,
@@ -12,6 +14,16 @@ import {
   type UpdateDriverEvents,
   type UpdateState,
 } from "./updater.js";
+
+const jsAutoUpdater = Object.assign(new EventEmitter(), {
+  checkForUpdates: async () => ({ updateInfo: { version: "0.31.2" } }),
+  downloadUpdate: vi.fn(async () => {}),
+  quitAndInstall: vi.fn(),
+});
+vi.mock("electron-updater", () => ({
+  autoUpdater: jsAutoUpdater,
+  CancellationToken: class { cancel() {} },
+}));
 
 function createFakeDriver() {
   let handlers: UpdateDriverEvents = {};
@@ -251,6 +263,94 @@ describe("createDesktopUpdater", () => {
     });
     await updater.update();
     await vi.waitFor(() => expect(fake.quitAndInstall).toHaveBeenCalledTimes(1));
+  });
+
+  describe("packaged Electron driver", () => {
+    afterEach(() => {
+      jsAutoUpdater.removeAllListeners();
+      jsAutoUpdater.downloadUpdate.mockClear();
+      jsAutoUpdater.quitAndInstall.mockClear();
+    });
+
+    async function download() {
+      const nativeAutoUpdater = new EventEmitter();
+      const relaunchAndQuit = vi.fn();
+      const driver = await createElectronUpdateDriver({ nativeAutoUpdater, relaunchAndQuit });
+      const { updater, activeWork, stopStack } = makeUpdater({ driver });
+      await updater.check();
+      await updater.update();
+      expect(jsAutoUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
+      jsAutoUpdater.emit("update-downloaded", { version: "0.31.2" });
+      expect(updater.getState()).toMatchObject({ phase: "verifying", version: "0.31.2" });
+      expect(jsAutoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      return { updater, activeWork, stopStack, nativeAutoUpdater, relaunchAndQuit };
+    }
+
+    it("waits for native verification and active work before installing", async () => {
+      const { updater, activeWork, stopStack, nativeAutoUpdater, relaunchAndQuit } = await download();
+      activeWork.items = [{ kind: "turn", agentId: "sample", startedAt: "2026-01-01T00:00:00.000Z" }];
+      nativeAutoUpdater.emit("update-downloaded");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(updater.getState()).toMatchObject({
+        phase: "waiting", version: "0.31.2", waitingFor: { agentIds: ["sample"], losesReply: true },
+      });
+      expect(stopStack).not.toHaveBeenCalled();
+      expect(jsAutoUpdater.quitAndInstall).not.toHaveBeenCalled();
+
+      activeWork.items = [];
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(updater.getState()).toMatchObject({ phase: "ready", version: "0.31.2" });
+      expect(stopStack).toHaveBeenCalledTimes(1);
+      expect(jsAutoUpdater.quitAndInstall.mock.calls).toEqual([[false, true]]);
+      expect(relaunchAndQuit).not.toHaveBeenCalled();
+    });
+
+    it("reports native verification errors as a damaged update", async () => {
+      const { updater, stopStack, nativeAutoUpdater } = await download();
+      nativeAutoUpdater.emit("error", new Error("native verification failed"));
+      expect(updater.getState()).toMatchObject({ phase: "damaged", version: "0.31.2", card: true });
+      expect(stopStack).not.toHaveBeenCalled();
+      expect(jsAutoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ["{bad json", {}],
+    ['["draft"]', {}],
+    ["null", {}],
+    ['{"sample::":" draft ","spaces::":"  ","empty":"","number":7,"nested":{}}', { "sample::": " draft ", "spaces::": "  " }],
+  ] as const)("consumes saved drafts with disk contents %s", (raw, expected) => {
+    const { updater } = makeUpdater();
+    const file = path.join(userData, "desktop-update-drafts.json");
+    fs.writeFileSync(file, raw);
+    expect(updater.takeDrafts()).toEqual(expected);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it.each([
+    [{ "sample::": " draft ", "spaces::": "  ", empty: "", number: 7 }, { "sample::": " draft ", "spaces::": "  " }],
+    [["draft"], null],
+    [{ empty: "", nested: {} }, null],
+  ] as const)("persists only nonempty string drafts from capture %j", async (drafts, expected) => {
+    const { updater, fake } = makeUpdater({
+      localFeed: true,
+      capturePageState: async () => ({ path: "/chat", drafts }),
+    });
+    const file = path.join(userData, "desktop-update-drafts.json");
+    fs.writeFileSync(file, '{"stale":"draft"}');
+    fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await updater.check();
+    fake.download.mockImplementationOnce(async () => {
+      fake.handlers().downloaded?.({ version: "0.31.2" });
+    });
+    await updater.update();
+    await vi.waitFor(() => expect(fake.quitAndInstall).toHaveBeenCalledTimes(1));
+    if (expected) {
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    } else {
+      expect(fs.existsSync(file)).toBe(false);
+    }
+    expect(updater.takeDrafts()).toEqual(expected ?? {});
   });
 
   it("distinguishes downloadFailed from damaged and retries cleanly", async () => {

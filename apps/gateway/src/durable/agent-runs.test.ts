@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentRunStore, AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput, type AgentReportDelivery } from "./agent-runs.js";
+import { AgentRunStore, AgentRunsService, localGatewayName, type AgentChildOutcome, type AgentRunRecord, type AgentRunTargetHost, type AskToolInput, type AgentReportDelivery, type LinkedAgentLinks } from "./agent-runs.js";
 
 const agents = vi.hoisted(() => [{ id: "pilot", name: "Pilot" }, { id: "pom", name: "Pom" }, { id: "zed", name: "Zed" }]);
 vi.mock("../config/index.js", async (original) => ({
@@ -51,6 +51,22 @@ class FakeHost implements AgentRunTargetHost {
   agentTurnLive: AgentRunTargetHost["agentTurnLive"] = async () => true;
   deliverAgentReport: AgentRunTargetHost["deliverAgentReport"] = async () => ({ state: "busy" });
 }
+
+/** A link to another gateway, whose user must allow each request. */
+const linkToRidge = (): LinkedAgentLinks => ({
+  list: async () => [{ id: "mill@ridge", name: "Mill", gateway: "ridge", rawId: "mill", peer: "peer-ridge", needsApproval: true }],
+  gatewayOf: () => ({ gateway: "ridge", connected: true }),
+  start: async () => ({ state: "pending" }),
+  fits: () => true,
+  connected: () => true,
+  offlineSince: () => undefined,
+  needsOk: () => false,
+  chat: () => {},
+  changed: () => {},
+  ended: () => {},
+  readSteps: async () => {},
+  sync: async () => {},
+});
 
 type Result = { runId: string; status: string; reply?: string; error?: string; hint?: string; isError?: boolean };
 
@@ -423,6 +439,56 @@ describe("handoff reports", () => {
     await vi.waitFor(async () => expect((await ask({ action: "status", runId: manager.runId })).reply).toBe("Final."));
   });
 
+  it("finishes a woken run from the report turn after a restart that follows the delivery", async () => {
+    idle();
+    await start("pom", { waitLimitMs: 1 });
+    const pom = hosts.pom!.messages[0]!;
+    await ask({ action: "start", agent: "zed", message: "Dig." }, { callerAgentId: "pom", waitLimitMs: 1,
+      caller: { kind: "agent-run", sessionKey: pom.sessionKey, turnKey: "pom-turn" } });
+    const woken: AgentReportDelivery[] = [];
+    hosts.pom!.agentTurnLive = async () => false;
+    hosts.pom!.deliverAgentReport = async (delivery) => {
+      woken.push(delivery);
+      return { state: "admitted", settled: new Promise<AgentChildOutcome>(() => {}) };
+    };
+    hosts.pom!.settle({ state: "done", reply: "Interim." });
+    hosts.zed!.settle({ state: "done", reply: "Dug." });
+    await vi.waitFor(() => expect(woken).toHaveLength(1), { timeout: 3000 });
+    service.close();
+
+    // The host knows the turn of the report, not the first request.
+    hosts.pom!.agentSessionOutcome = async (_session, requestId) =>
+      requestId === woken[0]!.requestId ? { state: "done", reply: "Final." } : undefined;
+    service = new AgentRunsService({ home, hostFor: async (id) => hosts[id]! });
+    await service.reconcile();
+
+    expect(await ask({ action: "status", runId: pom.requestId })).toMatchObject({ status: "done", reply: "Final." });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(woken).toHaveLength(1);
+  });
+
+  it("holds a done run only for its own runs that it did not get", async () => {
+    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
+    const pom = hosts.pom!.messages[0]!;
+    // Another run with its own open group.
+    await ask({ action: "start", agent: "zed", message: "Water?", mode: "async" });
+    const zed = hosts.zed!.messages[0]!;
+    await ask({ action: "start", agent: "pilot", message: "Rake?", mode: "async" },
+      { callerAgentId: "zed", caller: { kind: "agent-run", sessionKey: zed.sessionKey, turnKey: "zed-turn" } });
+
+    const below = { callerAgentId: "pom", caller: { kind: "agent-run", sessionKey: pom.sessionKey, turnKey: "pom-turn" } } as const;
+    hosts.pilot!.answer = "Sand.";
+    expect(await ask({ action: "start", agent: "pilot", message: "Sand?" }, below)).toMatchObject({ reply: "Sand." });
+    const { runId } = await ask({ action: "start", agent: "zed", message: "Dig.", mode: "async" }, below);
+
+    service.settleRun(pom.requestId, { state: "done", reply: "Interim." });
+
+    expect(service.runById(pom.requestId)!.status).toBe("waiting");
+    expect(service.waitsFor(pom.requestId)).toMatchObject([{ runIds: [runId], handed_off: true }]);
+    expect(service.owedTo(pom.requestId)).toEqual([runId]);
+    expect(service.owedTo(zed.requestId)).toHaveLength(1);
+  });
+
   it("wakes once when one run settles before the turn ends and another after it", async () => {
     const delivered = idle();
     let turnLive = true;
@@ -486,6 +552,43 @@ it("moves a run under its nearest visible parent, and drops waits on hidden runs
 
   const [entry] = (await service.conversationPage("local", { limit: 30 })).running;
   expect(entry!.runs.map((run) => [run.task, run.parentRunId])).toEqual([["Which seed?", null]]);
+});
+
+it("titles, filters and counts the conversations of a list of runs by what the viewer can see", async () => {
+  const clocked = new AgentRunsService({ home, hostFor: async (id) => hosts[id]!, now: () => 1_000 });
+  service.close();
+  service = clocked;
+  hosts.pom!.answer = "Loam.";
+  hosts.zed!.answer = "Sand.";
+  const hidden = await ask({ action: "start", agent: "pom", message: "Which soil?" }, { caller: { ...chat, requestText: "" } });
+  const shown = await ask({ action: "start", agent: "zed", message: "Which seed?" }, { caller: { ...chat, requestText: "" } });
+  const runs = [service.runById(hidden.runId)!, service.runById(shown.runId)!];
+  const id = runs[0]!.conversationId;
+  access.removed.add("pom");
+
+  const seen = await service.conversationsWithVisibility("local", runs);
+  expect([...seen.conversations.values()]).toMatchObject([{ id, title: "Which seed?" }]);
+  expect(await service.visibleRunIds("local", id)).toEqual(new Set([shown.runId]));
+  expect(seen.visibleRunIds).toEqual(new Map([[id, new Set([shown.runId])]]));
+  expect(seen.facts).toEqual([{ id, startedAt: 1_000, endedAt: 1_000, agents: 2, working: 0, runs: 2 }]);
+
+  access.removed.add("zed");
+  const unseen = await service.conversationsWithVisibility("local", runs);
+  expect([...unseen.conversations.values()]).toMatchObject([{ id, title: "" }]);
+  expect(unseen.facts).toEqual([]);
+});
+
+it("has no facts for the rows of a deleted room", async () => {
+  const { id: conversationId } = service.roomConversation({ key: "room-turn", actingUser: "local", firstAgentId: "pom", roomId: "room-1",
+    request: "Which seed?", requestId: "room-turn", requestedAt: 1_000, userName: "Sam" });
+  service.insertRoomRun({ id: "room-run", conversationId, parentRunId: null, callerAgentId: "pom", askedAgentId: "zed",
+    askedName: "Zed", toolCallId: "", sessionKey: "room:room-1", requestId: "room-run", task: "Which seed?",
+    roomRole: "run", messageId: "r_1" });
+  const rows = service.roomRuns("room-1");
+  expect(rows).toHaveLength(1);
+  service.deleteRoom("room-1");
+
+  expect((await service.conversationsWithVisibility("local", rows)).facts).toEqual([]);
 });
 
 describe("Stop conversation and the page of a conversation", () => {
@@ -778,45 +881,6 @@ describe("timeline", () => {
     expect((await rowOf("pom"))[0]).toMatchObject({ kind: "work", label: "Asking Zed" });
   });
 
-  const insertWait = (runId: string, startedAt: number, endedAt: number, runIds: string[]) => {
-    const db = new Database(path.join(home, "agent-runs.sqlite"));
-    db.prepare("INSERT INTO waits (run_id, started_at, ended_at, run_ids) VALUES (?,?,?,?)").run(runId, startedAt, endedAt, JSON.stringify(runIds));
-    db.close();
-  };
-
-  it("does not put the label of a call on the work that starts where the call ends", async () => {
-    const startedAt = await labelled([]);
-    insertWait(hosts.pom!.messages[0]!.requestId, startedAt, startedAt + 20 * second, []);
-    await finish();
-
-    expect((await rowOf("pom")).slice(0, 2).map((bar) => [bar.kind, bar.label])).toEqual([["wait", undefined], ["work", undefined]]);
-  });
-
-  it("clips a wait to the time of its run", async () => {
-    const startedAt = clock;
-    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
-    clock += 10 * second;
-    await askBelow("zed");
-    clock += 10 * second;
-    hosts.zed!.settle({ state: "done", reply: "Sand." });
-    await vi.waitFor(async () => expect((await rowOf("zed"))[0]!.endedAt).toBeDefined());
-    clock += 10 * second;
-    insertWait(hosts.zed!.messages[0]!.requestId, startedAt + 5 * second, startedAt + 25 * second, []);
-
-    expect(await rowOf("zed")).toEqual([{ kind: "wait", startedAt: startedAt + 10 * second, endedAt: startedAt + 20 * second }]);
-  });
-
-  it("drops a wait that starts after now, from a clock that differs", async () => {
-    const startedAt = clock;
-    await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
-    clock += 10 * second;
-    await askBelow("zed");
-    clock += 10 * second;
-    insertWait(hosts.zed!.messages[0]!.requestId, startedAt + 25 * second, startedAt + 30 * second, []);
-
-    expect((await rowOf("zed")).map((bar) => bar.kind)).toEqual(["work"]);
-  });
-
   const pendingCall = async () => ({ items: [], live: {
     id: "1", role: "assistant" as const, text: "", timestamp: clock, reasoning: [], toolCalls: [], toolCallCount: 0, activity: "Asking Zed about pears",
   } });
@@ -878,11 +942,9 @@ describe("timeline", () => {
       items: [{ id: "1", role: "assistant", text: "", timestamp: startedAt, reasoning: [], toolCalls: [call], toolCallCount: 1 }] }];
     hosts.zed!.answer = "Sand.";
     await ask({ action: "start", agent: "zed", message: "Soil?" }, { toolCallId: "call-0" });
-    const { runId } = await ask({ action: "start", agent: "pom", message: "Soil?", mode: "async" });
-    const { conversation } = (await service.detailVisible("local", runId))!;
-    const db = new Database(path.join(home, "agent-runs.sqlite"));
-    db.prepare("UPDATE runs SET asking = 1 WHERE id = ?").run(runId);
-    db.close();
+    service.links = linkToRidge();
+    const { runId } = await ask({ action: "start", agent: "mill@ridge", message: "Soil?", mode: "async" });
+    const conversation = { id: service.runById(runId)!.conversationId };
     clock += 20 * second;
     const first = async () => (await service.timeline("local", (await service.conversationView("local", conversation.id))!)).bars.first;
     expect((await first()).at(-1)).toEqual({ kind: "wait", startedAt: startedAt + 5 * second, chatFree: true });
@@ -892,7 +954,7 @@ describe("timeline", () => {
 
     expect((await first()).slice(1)).toMatchObject([
       { kind: "wait", startedAt: startedAt + 5 * second, endedAt: startedAt + 20 * second, beforeStart: true },
-      { kind: "wait", startedAt: startedAt + 20 * second, runs: [{ runId, name: "Pom" }] },
+      { kind: "wait", startedAt: startedAt + 20 * second, runs: [{ runId, name: "Mill" }] },
     ]);
   });
 

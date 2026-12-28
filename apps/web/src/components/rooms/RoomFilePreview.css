@@ -6,11 +6,9 @@
   --surface-0: var(--surface);
   --surface-1: color-mix(in srgb, var(--surface) 88%, var(--canvas));
   --surface-2: var(--line-control);
-  --surface-3: color-mix(in srgb, var(--hover) 72%, var(--canvas));
 
   --radius-sm: 10px;
   --radius-md: 18px;
-  --radius-lg: 28px;
   position: fixed;
   inset: 0;
   z-index: 1300;

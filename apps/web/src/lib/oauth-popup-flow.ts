@@ -1,4 +1,7 @@
 import { createSignal, getOwner, onCleanup } from "solid-js";
+import { fetchMcpStatus, type McpServerStatus } from "../api/connections";
+import type { GatewayName } from "../api/gateway";
+import { oauthAuthorizeUrl, readOAuthStatus, startRemoteOAuth, type OAuthScope, type OAuthStatus } from "../api/oauth";
 
 const POPUP_FEATURES = "width=520,height=640";
 /** Total time of one flow, from the click to the verdict. */
@@ -34,6 +37,50 @@ export type OAuthFlowRequest<Snapshot> = {
   /** Runs once after a proven success. */
   onConnected: () => void | Promise<void>;
 };
+
+export function coreOAuthPopupRequest(
+  agent: string, provider: string, scope: OAuthScope, gateway: GatewayName,
+  withScopes: (authorize: (scopes: string[]) => string | Promise<string>) => Promise<string>,
+  onConnected: OAuthFlowRequest<OAuthStatus>["onConnected"],
+  connected = (status: OAuthStatus) => status.state === undefined ? status.connected : status.state === "connected",
+): OAuthFlowRequest<OAuthStatus> {
+  let required: string[] = [];
+  return {
+    read: (signal) => readOAuthStatus(agent, provider, scope, gateway, signal),
+    start: (signal) => withScopes((scopes) => {
+      required = scopes;
+      return gateway === undefined
+        ? new URL(oauthAuthorizeUrl(agent, provider, scope, scopes), window.location.origin).href
+        : startRemoteOAuth(gateway, agent, scope, { kind: "core", provider, scopes }, signal);
+    }),
+    verdict: (before, now) => {
+      if (!connected(now) || (connected(before) && (before.connectedAt === undefined || before.connectedAt === now.connectedAt))) return "pending";
+      return required.every((scopeName) => now.scopes?.includes(scopeName)) ? "connected" : "denied";
+    },
+    canProve: (before) => !connected(before) || before.connectedAt !== undefined,
+    onConnected,
+  };
+}
+
+export function mcpOAuthPopupRequest(
+  gateway: GatewayName, agent: string, server: string, scope: OAuthScope,
+  onConnected: OAuthFlowRequest<McpServerStatus[]>["onConnected"], { selectOnRead = false } = {},
+): OAuthFlowRequest<McpServerStatus[]> {
+  const findServer = (statuses: McpServerStatus[]) => statuses.find((item) => item.name === server);
+  const read = (signal: AbortSignal) => fetchMcpStatus(agent, scope, gateway, signal);
+  return {
+    read: selectOnRead ? async (signal) => {
+      const selected = findServer(await read(signal));
+      return selected ? [selected] : [];
+    } : read,
+    start: async (signal) => gateway === undefined
+      ? new URL(`/api/mcp/oauth/authorize?${new URLSearchParams({ agent, server, scope })}`, window.location.origin).href
+      : startRemoteOAuth(gateway, agent, scope, { kind: "mcp", server }, signal),
+    verdict: (before, now) => findServer(now)?.state === "connected" && findServer(before)?.state !== "connected" ? "connected" : "pending",
+    canProve: (before) => findServer(before)?.state !== "connected",
+    onConnected,
+  };
+}
 
 const MESSAGES: Record<OAuthFlowFailure, string> = {
   popup_blocked: "The browser blocked the sign-in window. Allow pop-ups for this page and try again.",

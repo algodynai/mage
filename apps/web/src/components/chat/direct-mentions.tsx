@@ -1,12 +1,14 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { listedMentions } from "@mage/shared/room-mentions";
-import { fetchAskableAgents, type AskableAgent } from "../../api/agents";
+import type { AskableAgentsResponse } from "@mage/shared/types";
+import { fetchAskableAgents } from "../../api/agent-runs";
 import { rawAgentId } from "../../api/gateway";
 import { createMentionPicker } from "../rooms/mention-picker";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import type { MentionAgent } from "./mention-tags";
 
+type AskableAgent = AskableAgentsResponse["agents"][number];
 const joinNames = (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
 
 /** Mentions of other agents in a direct chat: the agent list, the picker, the button and the hint. */
@@ -38,7 +40,7 @@ export function createDirectMentions(props: {
       setReading(false);
     };
     void fetchAskableAgents(agentId, AbortSignal.any([current.signal, AbortSignal.timeout(10_000)])).then(
-      done,
+      (response) => done(Array.isArray(response?.agents) ? response.agents : []),
       () => done([]),
     );
   }

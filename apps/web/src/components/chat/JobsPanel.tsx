@@ -1,5 +1,6 @@
 import { A, useNavigate } from "@solidjs/router";
-import { createComputed, createEffect, createSignal, For, Show, onCleanup } from "solid-js";
+import { createComputed, createSignal, For, Show, onCleanup } from "solid-js";
+import { createLiveClock } from "../../lib/live-clock";
 import { MODES } from "../../lib/schedule-actions";
 import { describeSchedule, elapsedTime, jobSummary, scheduleDeleteDescription } from "../../lib/schedule-format";
 import { ActionMenu } from "../ui/ActionMenu";
@@ -15,7 +16,6 @@ import "./JobsPanel.css";
 export function JobsPanel(props: { agentName: string; state: ReturnType<typeof createAgentJobs> }) {
   const actions = props.state.actions;
   const navigate = useNavigate();
-  const [now, setNow] = createSignal(Date.now());
   const [formOpen, setFormOpen] = createSignal(false);
   let panel!: HTMLDivElement;
   const closeForm = (jobId?: string) => {
@@ -32,12 +32,7 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
     void props.state.identity();
     setFormOpen(false);
   });
-  createEffect(() => {
-    if (!props.state.jobs().some((job) => props.state.runs(job.id)?.some((run) => run.status === "running"))) return;
-    setNow(Date.now());
-    const clock = setInterval(() => setNow(Date.now()), 1_000);
-    onCleanup(() => clearInterval(clock));
-  });
+  const now = createLiveClock(() => props.state.jobs().some((job) => props.state.runs(job.id)?.some((run) => run.status === "running")));
   onCleanup(actions.closeDelete);
   const list = () => <>
     <Show when={actions.error()}>{(error) => <p role="alert">{error()}</p>}</Show>

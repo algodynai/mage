@@ -1,5 +1,3 @@
-import type { ContentBlock } from "../api/types";
-
 export function extractBlockText(text: unknown): string {
   if (typeof text === "string") return text;
   if (text && typeof text === "object") {
@@ -12,11 +10,4 @@ export function extractBlockText(text: unknown): string {
     }
   }
   return "";
-}
-
-export function getTextBlocks(blocks: ContentBlock[]): string {
-  return blocks
-    .filter((block) => block.type === "text")
-    .map((block) => extractBlockText((block as { text: unknown }).text))
-    .join("\n");
 }

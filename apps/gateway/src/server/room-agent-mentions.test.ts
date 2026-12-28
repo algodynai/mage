@@ -5,6 +5,7 @@ import type { AgentConversationDetail, AgentConversationsResponse, AgentRun, Age
 import type { ScriptedFunction } from "../durable/faux.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
+import { linkedGateways, threadRoom } from "../test-utils/linked-rooms.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 type User = Parameters<Gateway["request"]>[0];
@@ -1089,5 +1090,79 @@ it("adds a CLI agent that is accepted after the wait began to that wait", async 
     authorize.resolve();
     release.resolve();
     await gateway.close();
+  }
+}, 60_000);
+
+it("answers 404 for a run of another room conversation and to a non-member, and lets the run go on", async () => {
+  const gateway = await startGateway({ multiUser: true, enableDurableMode: true });
+  const release = latch();
+  try {
+    await gateway.setDurableMode("carol", true);
+    const held = async (signal?: AbortSignal) => {
+      await Promise.race([release.promise, new Promise((resolve) => signal?.addEventListener("abort", resolve))]);
+      return "Late.";
+    };
+    // The fake model tells the agents apart only in a room that has all three.
+    const first = await room(gateway, "alice");
+    const second = await room(gateway, "alice");
+    play(gateway, { pom: ["@jony check the picker.", "@lode check the jobs."], jony: [held], lode: [held] });
+    await say(gateway, "alice", first.path, "@pom check the launch.");
+    await vi.waitFor(async () => expect(await agentRuns(gateway, "alice", first.path)).toMatchObject([{ status: "working" }]), { timeout: 15_000 });
+    await say(gateway, "alice", second.path, "@pom check the jobs.");
+    await vi.waitFor(async () => expect(await agentRuns(gateway, "alice", second.path)).toMatchObject([{ status: "working" }]), { timeout: 15_000 });
+    const [mine] = await agentRuns(gateway, "alice", first.path);
+    const [other] = await agentRuns(gateway, "alice", second.path);
+    const answers = async (user: User, conversationId: string, runId: string) => Promise.all(([["", "GET"], ["/stop", "POST"]] as const)
+      .map(async ([suffix, method]) => {
+        const response = await gateway.request(user, `/api/agent-conversations/${conversationId}/runs/${runId}${suffix}`, { method });
+        return [response.status, await response.json()];
+      }));
+    const notFound = [[404, { error: "Not found" }], [404, { error: "Not found" }]];
+    expect(await answers("alice", mine!.conversationId, other!.id)).toEqual(notFound);
+    expect(await answers("carol", other!.conversationId, other!.id)).toEqual(notFound);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await agentRuns(gateway, "alice", second.path)).toMatchObject([{ status: "working" }]);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("shows a borrowed agent the same in the list, the outline, the first agent and the run detail of a thread", async () => {
+  const { hub, desktop } = await linkedGateways();
+  try {
+    expect((await desktop.request("/api/me/durable-mode", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200);
+    const thread = await threadRoom(desktop, ["pilot", "iris@ridge"]);
+    await desktop.script("@iris count the crates.", "Three, as said.");
+    hub.script("There are three.");
+    await thread.post("first", "@pilot check the crates.");
+    await thread.answered("Three, as said.");
+    await vi.waitFor(async () => expect((await (await desktop.request(thread.room + "/agent-runs")).json() as { items: AgentRun[] }).items
+      .map((run) => run.status)).toEqual(["done"]), { timeout: 15_000 });
+    const get = async <T>(at = "") => {
+      const response = await desktop.request("/api/agent-conversations" + at);
+      expect(response.status).toBe(200);
+      return await response.json() as T;
+    };
+
+    const [listed] = (await get<AgentConversationsResponse>()).items;
+    const [run] = listed!.runs;
+    expect(run).toMatchObject({ agentId: "iris@ridge", name: "Iris", callerAgentId: "pilot",
+      origin: { kind: "room", thread: expect.any(String), threadId: thread.thread } });
+    expect((await get<{ items: AgentRun[] }>("/runs")).items).toEqual([run]);
+    const outline = await get<AgentConversationDetail>(`/${listed!.id}`);
+    const { replyPreview, ...row } = outline.runs[0]!;
+    expect(replyPreview).toBe("There are three.");
+    expect(row).toEqual(run);
+    const first = await get<AgentRunDetail>(`/${listed!.id}/first`);
+    expect(first.children).toEqual([{ ...run, turnId: expect.any(String) }]);
+    const detail = await get<AgentRunDetail>(`/${listed!.id}/runs/${run!.id}`);
+    expect(detail).toMatchObject({ ...run, reply: "There are three." });
+    expect(detail.path!.map((step) => step.agentId)).toEqual(["pilot", "iris@ridge"]);
+  } finally {
+    await desktop.close();
+    await hub.close();
   }
 }, 60_000);

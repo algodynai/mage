@@ -350,12 +350,19 @@ test.each([false, true])("uses a popup for a local custom MCP server in multi-us
   }
 });
 
-test("reconnects an expired MCP account on a single-user gateway and refreshes the notice", async () => {
+test.each([undefined, "studio"])("reconnects an expired MCP account and refreshes the notice on gateway %s", async (gateway) => {
+  const agentId = gateway ? "pif@studio" : "pif";
   const popup = { location: { href: "" }, closed: false, close: vi.fn() };
   const open = vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);
   const read = vi.fn();
+  const remoteStart = vi.fn();
+  const providerUrl = "https://accounts.example/mcp";
   let connected = false;
-  vi.stubGlobal("fetch", async (path: string) => {
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === "/api/relay/oauth/start") {
+      remoteStart(JSON.parse(String(init?.body)));
+      return Response.json({ authorizationUrl: providerUrl });
+    }
     if (path.includes("/api/mcp/oauth/status")) {
       read(path);
       if (popup.location.href) connected = true;
@@ -374,15 +381,23 @@ test("reconnects an expired MCP account on a single-user gateway and refreshes t
   document.body.append(root);
   try {
     dispose = render(() => <MemoryRouter><Route path="/" component={() => {
-      const state = createAgentExtensions(() => "pif", () => undefined, () => ({
-        ...requester, gateway: undefined, isExtensionEnabled: (id) => id === "mcp",
+      const state = createAgentExtensions(() => agentId, () => gateway, () => ({
+        ...requester, gateway, isExtensionEnabled: (id) => id === "mcp",
       }));
       return <ExtensionsPanel agentName="Pif" extensions={state} openPanel={() => undefined} />;
     }} /></MemoryRouter>, root);
     fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Reconnect" })));
     await waitFor(() => expect(getByRole(root, "button", { name: "Configure Cedar MCP" })).toBeTruthy());
-    expect(read).toHaveBeenCalledWith("/api/mcp/oauth/status?agent=pif&scope=team");
-    expect(popup.location.href).toBe(window.location.origin + "/api/mcp/oauth/authorize?agent=pif&server=cedar&scope=team");
+    if (gateway) {
+      expect(read).toHaveBeenCalledWith("/api/relay/gateways/studio/api/mcp/oauth/status?agent=pif%40studio&scope=team");
+      expect(remoteStart).toHaveBeenCalledOnce();
+      expect(remoteStart).toHaveBeenCalledWith({ gateway: "studio", agentId: "pif@studio", scope: "team", kind: "mcp", server: "cedar" });
+      expect(popup.location.href).toBe(providerUrl);
+    } else {
+      expect(read).toHaveBeenCalledWith("/api/mcp/oauth/status?agent=pif&scope=team");
+      expect(popup.location.href).toBe(window.location.origin + "/api/mcp/oauth/authorize?agent=pif&server=cedar&scope=team");
+    }
+    expect(popup.close).toHaveBeenCalledOnce();
     expect(queryByRole(root, "button", { name: "Reconnect" })).toBeNull();
   } finally {
     open.mockRestore();

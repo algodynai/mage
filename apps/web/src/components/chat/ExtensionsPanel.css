@@ -251,29 +251,7 @@
   gap: 4px;
 }
 
-.extensions-panel .extensions-icon-button {
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  display: grid;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  place-items: center;
-  border-radius: var(--r-md);
-  color: var(--ink-muted);
-}
-
-.extensions-panel .extensions-icon-button:hover {
-  background: var(--hover);
-}
-
-.extensions-icon-button svg {
-  width: 16px;
-  height: 16px;
-}
-
-.extensions-panel :is(.extensions-icon-button, .extensions-connect, .extensions-switch):focus-visible {
+.extensions-panel :is(.extensions-connect, .extensions-switch):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

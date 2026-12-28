@@ -63,7 +63,3 @@ export async function saveModelQuotaSettings(change: { enabled?: boolean; displa
   setSavedSetting((previous) => ({ version: previous.version + 1, ...saved }));
   return saved;
 }
-
-export async function setModelQuotaEnabled(enabled: boolean): Promise<boolean> {
-  return (await saveModelQuotaSettings({ enabled })).pollingEnabled;
-}

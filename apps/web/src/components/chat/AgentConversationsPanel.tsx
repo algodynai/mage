@@ -1,6 +1,7 @@
 import { A } from "@solidjs/router";
-import { createEffect, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
+import { For, Index, onCleanup, onMount, Show } from "solid-js";
 import type { AgentRun } from "@mage/shared/types";
+import { createLiveClock } from "../../lib/live-clock";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -24,13 +25,7 @@ export function AgentConversationsPanel(props: {
   runsHref?: string;
 }) {
   let root!: HTMLDivElement;
-  const [now, setNow] = createSignal(Date.now());
-  createEffect(() => {
-    if (!props.state.workingCount()) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
+  const now = createLiveClock(() => !!props.state.workingCount());
   const asked = () => props.state.listed().filter((run) => run.callerAgentId === props.state.agentId);
   const askedOf = () => props.state.listed().filter((run) => run.agentId === props.state.agentId);
   onMount(() => {

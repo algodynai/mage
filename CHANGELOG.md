@@ -12,6 +12,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - Remote access: a signed-in device has the agents of linked gateways, as the computer does: chats, rooms, files, dashboards, extension pages and device-tool approvals. Sign-out ends the open views of the device. Only the computer links a gateway.
+- An agent of a linked gateway can add to a request that an agent on your computer still works on (`ask_agent` `steer`). You get a card for each addition, and the agent gets it only after you allow it.
 - Remote access, the screens on the device: a one-time link signs a phone or another computer in with no button, and the web app works there, with local dashboards and their edits. A device that is not signed in says how to get a new link, and **Settings › Remote access** signs it out. A `localhost` dashboard link in a chat opens on the device.
 - Open loops, gateway part: `GET /api/me/open-loops` lists your new replies, working agents and quiet open threads, and gives the last exchange of an item. Each conversation now has its own read mark: a read in a chat, thread or room clears only that conversation. The page comes later.
 - Remote access, gateway part: a single-user gateway on loopback accepts one host name (`remoteAccess.hostName`). Another device signs in with a one-time link and then uses the API and WebSocket, except the actions that stay on the computer.

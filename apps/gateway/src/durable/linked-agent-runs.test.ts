@@ -291,7 +291,7 @@ it("reads a status with a lower run of an agent ID that the relay does not carry
 const CHAT = "session:durable-main";
 
 /** A run that this computer asked on the link: its conversation is kept here, in the Main of the pilot. */
-async function keptHere(gate: { approvals?: DeviceApprovals } = {}) {
+async function keptHere(gate: { approvals?: DeviceApprovals; host?: Partial<AgentRunTargetHost> } = {}) {
   const gateway = await linkedService({ ...gate, answer: (frame) => frame.op === "ask_list" ? [{ id: "iris", name: "Iris" }]
     : frame.op === "ask_start" ? { ok: true } : frame.op === "ask_status" ? { runs: [remoteTop(String(frame.runId))] } : {} });
   const { runId } = await gateway.ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }) as { runId: string };
@@ -667,13 +667,6 @@ it("refuses an addition from another link, from another agent, and for a run tha
   expect(session.added).toEqual([]);
 });
 
-it("takes no addition on a computer that opened the link", async () => {
-  const session = sessions();
-  const { request } = await linkedService({ host: session.host });
-  expect(await request(addTo(randomUUID()))).toEqual({ error: expect.stringContaining("can't receive additions. Nothing was sent.") });
-  expect(session.added).toEqual([]);
-});
-
 it.each([["admits the repeat once while the run is live", false], ["answers ended when the run settled first", true]])(
   "after a restart between the store write and the admission, %s", async (_name, settled) => {
     const session = sessions();
@@ -798,4 +791,98 @@ it("gives an ID to only one of two runs that use it at the same time", async () 
   expect(answers).toContainEqual({ addition: "next_step" });
   expect(answers).toContainEqual({ refused: true });
   expect(session.added).toEqual([frame.additionId]);
+});
+
+/** A run that the linked gateway asked for on this computer and that the user allowed. */
+async function allowedHere() {
+  const session = sessions();
+  const gateway = await keptHere({ host: session.host });
+  const frame = gateway.back();
+  await gateway.request(frame);
+  gateway.approvals.answer(gateway.cards()[0]!.approvalId, true);
+  await vi.waitFor(() => expect(session.inputs.has(frame.runId)).toBe(true));
+  const add = (patch: Record<string, unknown> = {}) => addTo(frame.runId, { callerId: "iris", ...patch });
+  return { ...gateway, session, runId: frame.runId, add };
+}
+
+it("makes one card for a repeated addition, and answers the repeat after a refusal", async () => {
+  const gateway = await allowedHere();
+  const frame = gateway.add();
+  expect(await gateway.request(frame)).toEqual({ waiting: true });
+  expect(await gateway.request(frame)).toEqual({ waiting: true });
+  expect(gateway.cards()).toHaveLength(1);
+  gateway.approvals.answer(gateway.cards()[0]!.approvalId, false);
+  await vi.waitFor(async () => expect(await gateway.request(frame)).toEqual({ denied: "refused" }));
+  expect(gateway.cards()).toEqual([]);
+  expect(gateway.session.added).toEqual([]);
+});
+
+it("counts additions and requests in the limit of 20, and refuses a text that no card can show", async () => {
+  const gateway = await allowedHere();
+  expect(await gateway.request(gateway.add({ message: "x".repeat(20_001) }))).toEqual({ denied: "too_long" });
+  for (let count = 0; count < 19; count++) expect(await gateway.request(gateway.add())).toEqual({ waiting: true });
+  expect(await gateway.request(gateway.back())).toEqual({ pending: true });
+  expect(await gateway.request(gateway.add())).toEqual({ denied: "busy" });
+  expect(await gateway.request(gateway.back())).toEqual({ denied: "busy" });
+});
+
+it("removes the card when a status comes after a reconnection with no repeat", async () => {
+  const gateway = await allowedHere();
+  const frame = gateway.add();
+  await gateway.request(frame);
+  const [card] = gateway.cards();
+  gateway.connect(linkedRoomPeerKey(ridge)).close();
+  const link = gateway.connect(linkedRoomPeerKey(ridge));
+  await link.request({ op: "ask_status", runId: gateway.runId });
+  expect(gateway.cards()).toEqual([]);
+  expect(gateway.approvals.answer(card!.approvalId, true)).toBe(false);
+  expect(gateway.session.added).toEqual([]);
+});
+
+it("says that the run ended, not that it did not arrive for another reason, when the status ends it", async () => {
+  let ended = false;
+  const gateway = await linkedService({ linked: false });
+  const link = gateway.connect(linkedRoomPeerKey(ridge), { agentAdditions: true, answer: (frame) => {
+    if (frame.op === "ask_list") return [{ id: "iris", name: "Iris" }];
+    if (frame.op === "ask_add") return { waiting: true };
+    if (frame.op !== "ask_status") return { ok: true };
+    return ended ? { runs: [{ ...remoteTop(String(frame.runId)), status: "done", reply: "Nine.", endedAt: Date.now() }] } : {
+      runs: [remoteTop(String(frame.runId))] };
+  } });
+  const { runId } = await gateway.ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }) as { runId: string };
+  expect(await gateway.ask({ action: "steer", runId, message: "Also the figs." })).toMatchObject({ addition: "waiting_for_ok" });
+  ended = true;
+  link.send({ op: "ask_changed", runId });
+  await vi.waitFor(() => expect(gateway.service.runById(runId)!.status).toBe("done"));
+  expect(await gateway.ask({ action: "status", runId })).toMatchObject({
+    additionsNotDelivered: ["“Also the figs.”: The run ended before Iris got it."] });
+});
+
+it("refuses a steer for a run on a computer that opened the link and takes no additions with an OK", async () => {
+  const sent: string[] = [];
+  const { ask, service } = await linkedService({ key: "alice", userId: "alice", answer: (frame) => {
+    sent.push(frame.op);
+    return frame.op === "ask_list" ? [{ id: "iris", name: "Iris" }] : frame.op === "ask_start" ? { ok: true } : {};
+  } });
+  const { runId } = await ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }, "alice") as { runId: string };
+  expect(await ask({ action: "steer", runId, message: "Also the figs." }, "alice")).toMatchObject({
+    isError: true, error: expect.stringContaining("ridge can't receive additions. Nothing was sent.") });
+  expect(sent).not.toContain("ask_add");
+  expect(service.runById(runId)).toMatchObject({ status: "working" });
+});
+
+it("makes one card when two runs use one addition ID at the same time", async () => {
+  const gateway = await allowedHere();
+  const other = gateway.back();
+  await gateway.request(other);
+  await vi.waitFor(() => expect(gateway.cards()).toHaveLength(1));
+  gateway.approvals.answer(gateway.cards()[0]!.approvalId, true);
+  await vi.waitFor(() => expect(gateway.session.inputs.has(other.runId)).toBe(true));
+  const frame = gateway.add();
+  const answers = await Promise.all([gateway.request(frame), gateway.request({ ...frame, runId: other.runId })]);
+  expect(answers).toContainEqual({ waiting: true });
+  expect(answers).toContainEqual({ refused: true });
+  expect(gateway.cards()).toHaveLength(1);
+  gateway.approvals.answer(gateway.cards()[0]!.approvalId, true);
+  await vi.waitFor(() => expect(gateway.session.added).toEqual([frame.additionId]));
 });

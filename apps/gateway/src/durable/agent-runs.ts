@@ -143,6 +143,8 @@ export type AgentRunAddition = {
   previousRequestId: string;
   /** 1: no final answer yet. */
   open?: number | null;
+  /** 1: the user of the linked computer did not answer yet. */
+  waits?: number | null;
   place?: AdditionPlace | null;
   /** Why it did not arrive on a linked gateway. */
   error?: string | null;
@@ -281,6 +283,8 @@ export interface LinkedAgentLinks {
   chat(owner: string, conversationId: string, turnToken: string): void;
   /** True while a request below the run waits for the answer of the user of this computer. */
   needsOk(runId: string): boolean;
+  /** True while an addition to this run waits for the answer of the user of this computer. */
+  additionWaits(runId: string): boolean;
   /** A run reached its end. */
   ended(runId: string): void;
   connected(peer: string): boolean;
@@ -305,7 +309,10 @@ export type RemoteAddition = { runId: string; additionId: string; callerId: stri
 
 /** `no-answer`: the link gave none, so the addition stays open. */
 export type AdditionAnswer = { state: "accepted"; addition: AdditionPlace } | { state: "ended" } | { state: "refused" } | { state: "no-answer" } |
-  { state: "failed"; error: string };
+  { state: "waiting" } | { state: "failed"; error: string };
+
+/** The answer to an addition that this gateway takes. */
+export type PeerAdditionAnswer = { addition: AdditionPlace } | { ended: true } | { refused: true } | { error: string };
 
 export type AgentChildOutcome =
   | { state: "done"; reply: string; answerEntry?: number }
@@ -552,7 +559,7 @@ export class AgentRunStore {
       );
     `);
     // `open`: no final answer yet. Here: the host did not admit it. On the asking gateway: the linked gateway did not answer.
-    for (const column of ["open INTEGER", "place TEXT", "error TEXT", "read_at INTEGER"]) {
+    for (const column of ["open INTEGER", "place TEXT", "error TEXT", "read_at INTEGER", "waits INTEGER"]) {
       this.addColumn("additions", ...column.split(" ") as [string, string]);
     }
     this.addColumn("runs", "asking", "INTEGER");
@@ -790,15 +797,15 @@ export class AgentRunStore {
     this.db.prepare("INSERT OR REPLACE INTO additions (id, run_id, text, sent_at, previous_request_id, open) VALUES (?,?,?,?,?,1)")
       .run(id, runId, text, sentAt, previousRequestId);
   }
-  updateAddition(id: string, { open, place, error, readAt }: Pick<AgentRunAddition, "open" | "place" | "error" | "readAt">): void {
-    this.db.prepare(`UPDATE additions SET open = ?, place = COALESCE(?, place), error = ?, read_at = COALESCE(?, read_at)
-      WHERE id = ?`).run(open ?? null, place ?? null, error ?? null, readAt ?? null, id);
+  updateAddition(id: string, { open, place, error, readAt, waits }: Pick<AgentRunAddition, "open" | "place" | "error" | "readAt" | "waits">): void {
+    this.db.prepare(`UPDATE additions SET open = ?, place = COALESCE(?, place), error = ?, read_at = COALESCE(?, read_at), waits = ?
+      WHERE id = ?`).run(open ?? null, place ?? null, error ?? null, readAt ?? null, waits ?? null, id);
   }
   removeAddition(id: string): void { this.db.prepare("DELETE FROM additions WHERE id = ?").run(id); }
 
   private additions(where: string, value: string): AgentRunAddition[] {
     return this.db.prepare(`SELECT id, run_id AS runId, text, sent_at AS sentAt, previous_request_id AS previousRequestId,
-      open, place, error, read_at AS readAt FROM additions WHERE ${where} = ? ORDER BY sent_at, rowid`).all(value) as AgentRunAddition[];
+      open, place, error, read_at AS readAt, waits FROM additions WHERE ${where} = ? ORDER BY sent_at, rowid`).all(value) as AgentRunAddition[];
   }
   addition(id: string) { return this.additions("id", id)[0]; }
   additionsOf(runId: string) { return this.additions("run_id", runId); }
@@ -1048,6 +1055,8 @@ const HANDED_OFF_HINT = "Tell the user who you asked, then end your turn. Do not
 const COPYING_HINT = "The files are still being copied. Call ask_agent with action status and wait true to wait, or end your turn and get the report later.";
 const BACKGROUND_HANDED_OFF_HINT = "End your turn. Do not poll: one message will bring all reports. Then write the final answer of this run. To add to the request while it runs, call ask_agent with action steer.";
 const STILL_WORKING_HINT = "Still working. Call ask_agent with action status and wait true to wait again, or end your turn and get the report later. To add to the request, call ask_agent with action steer.";
+const ADDITION_WAITS_HINT = "An addition waits for the OK of the user. The agent does not have it yet. " +
+  "End your turn: the report says if it did not arrive. Do not send it again.";
 const ADDITION_HINTS: Record<AdditionPlace, string> = {
   next_step: "The agent gets the addition at its next step. One report will cover the request and the addition.",
   after_turn: "The agent handles the addition after its current turn. One report will cover the request and the addition.",
@@ -1126,6 +1135,10 @@ function notDelivered(run: AgentRunRecord, additions: AgentRunAddition[]): strin
   });
 }
 
+/** True while an addition to this live run of a linked gateway waits for the user there. */
+const additionWaits = (run: AgentRunRecord, additions: AgentRunAddition[]) =>
+  !!run.askedPeer && isLive(run) && additions.some(({ open, waits }) => open && waits);
+
 function snapshot(run: AgentRunRecord, hopLimit: number, additions: AgentRunAddition[]) {
   const undelivered = notDelivered(run, additions);
   const files = replyFilesOf(run);
@@ -1134,6 +1147,7 @@ function snapshot(run: AgentRunRecord, hopLimit: number, additions: AgentRunAddi
     ...(files.length && { files: files.flatMap(({ name, size, path }) => path ? [{ name, size, path }] : []) }),
     ...(failed.length && { filesNotCopied: failed.map(({ name, error }) => `“${name}” could not be copied: ${error}`) }),
     ...(undelivered.length && { additionsNotDelivered: undelivered }),
+    ...(additionWaits(run, additions) && { hint: ADDITION_WAITS_HINT }),
     runId: run.id, agent: askedAgentWireId(run), status: run.status, hop: run.hop, hopLimit,
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     ...(run.error === undefined ? {} : { error: run.error }),
@@ -1617,6 +1631,10 @@ export class AgentRunsService {
       return { ...run(), addition: "not_confirmed", hint: `The link to ${gateway} gave no answer. The addition goes out ` +
         "again when the link is back. It cannot arrive twice. Do not send it again." };
     }
+    if (answer.state === "waiting") {
+      this.addAnswered(own.id, id, answer);
+      return { ...run(), addition: "waiting_for_ok", hint: ADDITION_WAITS_HINT };
+    }
     if (answer.state === "accepted") {
       this.store.updateAddition(id, { place: answer.addition });
       this.changed(own.id);
@@ -1635,20 +1653,30 @@ export class AgentRunsService {
       .map(({ id, text }) => ({ runId, additionId: id, callerId: run.callerAgentId, message: text }));
   }
 
-  /** The final answer of the linked gateway to an addition that was sent again. */
+  /** The answer of the linked gateway to an addition. Only "waiting" is not final. */
   addAnswered(runId: string, additionId: string, answer: Exclude<AdditionAnswer, { state: "no-answer" }>): void {
     const run = this.store.getRun(runId)!;
-    if (answer.state === "accepted") this.store.updateAddition(additionId, { place: answer.addition });
+    const waited = !!this.store.addition(additionId)?.waits;
+    if (answer.state === "waiting") {
+      if (waited) return;
+      this.store.updateAddition(additionId, { open: 1, waits: 1 });
+    } else if (answer.state === "accepted") this.store.updateAddition(additionId, { place: answer.addition });
     else {
       this.store.updateAddition(additionId, { error: answer.state === "ended" ? `${askedAgentName(run)} had already finished.`
         : answer.state === "refused" ? `${run.askedGateway} refused it.` : answer.error });
     }
     this.changed(runId);
+    // The runs above need the OK, or no longer need it.
+    if (waited || answer.state === "waiting") this.changedAbove(runId);
   }
 
-  /** An addition that this link sends for a run that it asked for. It is safe to repeat. */
-  async addForPeer(peer: string, { runId, additionId, callerId, message }: RemoteAddition):
-    Promise<{ addition: AdditionPlace } | { ended: true } | { refused: true } | { error: string }> {
+  /**
+   * An addition that this link sends for a run that it asked for. It is safe to repeat.
+   * `gate` can hold it back for the user. `known` gives the state of an addition that it has, and `admit`
+   * runs right before the run gets the addition. An answer of one of them ends the call.
+   */
+  async addForPeer<Held = never>(peer: string, { runId, additionId, callerId, message }: RemoteAddition,
+    gate?: { known: () => Held | undefined; admit: (run: AgentRunRecord) => Held | undefined }): Promise<PeerAdditionAnswer | Held> {
     const asked = this.store.getRun(runId);
     if (asked?.callerPeer !== peer || asked.askedPeer || asked.callerAgentId !== callerId) return { refused: true };
     // An ID names one addition of one run.
@@ -1664,6 +1692,8 @@ export class AgentRunsService {
     };
     const known = await accepted();
     if (known) return known;
+    const held = gate?.known();
+    if (held) return held;
     if (!agentConversationsOn()) return { error: CONVERSATIONS_OFF_ELSEWHERE };
     const askable = await this.askable(this.store.getConversation(asked.conversationId)!.actingUser, "");
     if (!askable.some((agent) => agent.id === asked.askedAgentId)) return { refused: true };
@@ -1674,6 +1704,8 @@ export class AgentRunsService {
       // Checked again with no await before the insert: the switch and the ID can change during the waits above.
       if (!agentConversationsOn()) return { error: CONVERSATIONS_OFF_ELSEWHERE };
       if ((this.store.addition(additionId)?.runId ?? runId) !== runId) return { refused: true as const };
+      const waiting = gate?.admit(run);
+      if (waiting) return waiting;
       const name = callerAgentName(run);
       const addition = await this.addToRun(host, run, { id: additionId, message, name, from: `${name} (agent) on ${run.callerGateway}` });
       return addition ? { addition } : { ended: true as const };
@@ -1685,9 +1717,10 @@ export class AgentRunsService {
     const stored = this.store.additionsOf(run.id);
     if (!stored.length) return [];
     if (run.askedPeer) {
-      return stored.map(({ id, text, sentAt, readAt, open, error }) => {
+      return stored.map(({ id, text, sentAt, readAt, open, error, waits }) => {
         const failed = error ?? (open && !isLive(run) ? UNCONFIRMED : undefined);
-        return { id, text, sentAt, ...(readAt != null && { readAt }), ...(failed && { error: failed }) };
+        return { id, text, sentAt, ...(readAt != null && { readAt }), ...(failed && { error: failed }),
+          ...(open && waits && !failed && { waitsForOk: true as const }) };
       });
     }
     const host = await this.opts.hostFor(run.askedAgentId);
@@ -2036,13 +2069,20 @@ export class AgentRunsService {
 
   /** True while a request below the run waits for the answer of the user. */
   needsOk(runId: string): boolean {
-    return this.store.descendantsOf(runId).some((run) => run.asking && !run.copying && isLive(run)) || !!this.links?.needsOk(runId);
+    return this.store.descendantsOf(runId).some((run) => this.runNeedsOk(run)) || !!this.links?.needsOk(runId);
   }
 
   /** True while a request that the first agent itself made waits for the OK of the user. */
   firstNeedsOk(conversationId: string): boolean {
-    return this.store.runsInConversation(conversationId)
-      .some((run) => run.parentRunId === null && run.asking && !run.copying && isLive(run));
+    const origin = this.store.getConversation(conversationId)?.originAgentId;
+    return this.store.runsInConversation(conversationId).some((run) => run.parentRunId === null &&
+      (this.runNeedsOk(run) || (run.callerAgentId === origin && !!this.links?.additionWaits(run.id))));
+  }
+
+  /** The request of the run, or an addition to it, waits for the user of the linked computer. */
+  private runNeedsOk(run: AgentRunRecord): boolean {
+    if (run.asking) return !run.copying && isLive(run);
+    return !!run.askedPeer && isLive(run) && additionWaits(run, this.store.additionsOf(run.id));
   }
 
   /** True when the agent asked for a run, so it can still read and stop it. */
@@ -2102,6 +2142,14 @@ export class AgentRunsService {
       this.applyState(run, remote);
     }
     if (!top.acked) this.store.updateRun(runId, { acked: 1 });
+    // Before the run settles, so that its report names them. The status lists each addition that arrived.
+    if (remoteTop.status !== "working" && remoteTop.status !== "waiting") {
+      for (const { id, open, waits } of this.store.additionsOf(runId)) {
+        if (!open || !waits || remoteTop.additions?.some((addition) => addition.id === id)) continue;
+        this.store.updateAddition(id, { error: `The run ended before ${askedAgentName(top)} got it.` });
+        this.changedAbove(runId);
+      }
+    }
     this.applyState(this.store.getRun(runId)!, remoteTop);
     if (remoteTop.status !== "working" && remoteTop.status !== "waiting") this.store.updateRun(runId, { openRemote: 0 });
   }
@@ -2119,6 +2167,7 @@ export class AgentRunsService {
         stored = this.store.addition(id)!;
       } else if (!stored.open && !stored.error && (readAt === undefined || stored.readAt === readAt)) continue;
       this.store.updateAddition(id, { readAt });
+      if (stored.waits) this.changedAbove(runId);
       changed = true;
     }
     return changed;
@@ -2260,7 +2309,9 @@ export class AgentRunsService {
       this.resumeCaller(parentRun!.id);
     }
     const current = this.store.getRun(run.id)!;
-    return isLive(current) ? { ...this.snapshot(current), hint: current.asking ? waitingHint(current) : STILL_WORKING_HINT } : this.give(input, run.id);
+    if (!isLive(current)) return this.give(input, run.id);
+    const { hint, ...state } = { hint: undefined, ...this.snapshot(current) };
+    return { ...state, hint: current.asking ? waitingHint(current) : [hint, STILL_WORKING_HINT].filter(Boolean).join(" ") };
   }
 
   /** Asks the host about a run that no host promise follows. */
@@ -2304,6 +2355,8 @@ export class AgentRunsService {
   private finished(runId: string): void {
     this.pending.delete(runId);
     this.store.closeHandoffWait(runId, this.now());
+    // A run that ends takes the mark of a waiting addition with it.
+    if (this.store.additionsOf(runId).some((addition) => addition.waits)) this.changedAbove(runId);
     for (const wait of this.store.openWaitsContaining(runId)) {
       this.store.closeWait(wait.id, this.now());
       this.resumeCaller(wait.runId);

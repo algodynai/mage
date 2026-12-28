@@ -68,6 +68,7 @@ const linkToRidge = (): LinkedAgentLinks => ({
   connected: () => true,
   offlineSince: () => undefined,
   needsOk: () => false,
+  additionWaits: () => false,
   chat: () => {},
   changed: () => {},
   ended: () => {},

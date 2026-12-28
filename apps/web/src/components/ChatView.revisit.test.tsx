@@ -120,3 +120,22 @@ it.each([
   expect(peekCached(chatFeedKey("medlar", "t_2"))).toBeDefined();
   vi.restoreAllMocks();
 });
+
+it("does not bring back the cached messages of a thread that is gone", async () => {
+  clearCached();
+  const key = chatFeedKey("quince", "t_1");
+  putCached(key, {
+    items: [{ id: "m_1", role: "assistant", text: "Deleted notes", timestamp: 1, toolCallCount: 0 }],
+    hasBefore: false, hasAfter: false, live: null,
+  });
+  // An old answer: the chat must read again.
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  refusal = 404;
+  open("/chat/quince?thread=t_1");
+  await waitFor(() => expect(requests).toContain("/api/agents/quince/feed"));
+  await waitFor(() => expect(peekCached(key)).toBeUndefined());
+  dispose?.();
+  dispose = undefined;
+  expect(peekCached(key)).toBeUndefined();
+  vi.restoreAllMocks();
+});

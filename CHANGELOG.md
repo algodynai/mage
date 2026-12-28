@@ -93,6 +93,8 @@ Agents can now ask other agents for help, on the same gateway or a linked one, a
 
 ### Fixed
 
+- Unsent messages in other Durable chats and threads are no longer lost on a desktop update restart after you visit a run page.
+- A deleted or missing thread no longer shows its old messages for a moment when you open it again.
 - The desktop app keeps HTML files and dashboards visible when their code opens a blank window. The app now refuses that window, so `window.open` returns `null`.
 - In dark mode, dark logos on the Settings pages are visible again: they use a light tile. A logo that does not load shows the line icon of its row.
 - When you turn on multi-user on a running gateway, `/ws` and `/ws/device` now need a sign-in without a restart. Mage closes the open sockets that have no account, and an open tab goes to the sign-in page. Link your devices again after you turn on multi-user.

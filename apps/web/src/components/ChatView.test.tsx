@@ -27,7 +27,7 @@ import {
   resetCapabilitiesForTests,
   setCapabilitiesForTests,
 } from "../lib/capabilities";
-import { initDesktopUpdate, resetDesktopUpdateForTests, type DesktopUpdateBridge } from "../lib/desktop-update";
+import { collectUnsentDrafts, initDesktopUpdate, resetDesktopUpdateForTests, type DesktopUpdateBridge } from "../lib/desktop-update";
 
 const { loadMcpAppViewMock, loadMcpAppDataMock, relayMcpAppRequestMock } = vi.hoisted(() => ({ loadMcpAppViewMock: vi.fn(), loadMcpAppDataMock: vi.fn(), relayMcpAppRequestMock: vi.fn() }));
 function clickNewChat(container: HTMLElement) {
@@ -5419,6 +5419,50 @@ describe("ChatView abort handling", () => {
       dispose();
     }
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
+  it("keeps every unsent Durable draft ready for a desktop update restart through a run visit", async () => {
+    resetDesktopUpdateForTests();
+    fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
+    const thread = { id: "glaze", title: "Glaze", closed: false, generation: 1, createdAt: 1, order: 1, lastActivityAt: 1 };
+    const run = { name: "Orchard inventory", surface: "job", startedAt: 1, status: "done" };
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith("/threads")) return Response.json([thread]);
+      if (String(url).includes("/feed?")) {
+        return Response.json(window.location.search.includes("run=") ? { ...feedWindow([]), run } : feedWindow([]));
+      }
+      return Response.json({});
+    }));
+    await seedDurableMode(true);
+    routeState.session = undefined;
+    history.replaceState(null, "", "/chat/agent-1");
+    const { container, dispose } = renderView();
+    const visit = (path: string, threadId?: string) => {
+      routeState.thread = threadId;
+      history.replaceState(null, "", path);
+      setRouteVersion((value) => value + 1);
+    };
+    const drafts = { "chat:agent-1:main:": "Main draft", "chat:agent-1:main:thread:glaze": "Glaze draft" };
+    try {
+      await tick();
+      const textbox = () => getByRole(container, "textbox") as HTMLTextAreaElement;
+      fireEvent.input(textbox(), { target: { value: "Main draft" } });
+      visit("/chat/agent-1?thread=glaze", "glaze");
+      await waitFor(() => expect(textbox().value).toBe(""));
+      fireEvent.input(textbox(), { target: { value: "Glaze draft" } });
+
+      visit("/chat/agent-1?run=job%3Aorchard%3A1");
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull());
+      expect(collectUnsentDrafts()).toEqual(drafts);
+
+      visit("/chat/agent-1");
+      await waitFor(() => expect(queryByRole(container, "textbox")).not.toBeNull());
+      expect(collectUnsentDrafts()).toEqual(drafts);
+    } finally {
+      routeState.thread = undefined;
+      dispose();
+    }
+    expect(collectUnsentDrafts()).toEqual({});
   });
 
   it("releases an unsent Draft tab composer when the Draft is gone after a run visit", async () => {

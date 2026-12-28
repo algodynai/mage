@@ -617,6 +617,28 @@ export class RoomStore {
     return row && decode(row);
   }
 
+  /**
+   * The messages from the previous message of the agent of `reply`, at most the last 20, and the messages
+   * that `reply` answers. Oldest first.
+   */
+  messagesBeforeReply(roomId: string, reply: RoomMessage, threadId?: string): RoomMessage[] {
+    const scope = scopeOf(threadId);
+    const rows = (this.open().prepare(projectedLog(scope) + ` WHERE ${scope.key} = ? AND seq < ? AND seq >= COALESCE((
+        SELECT MAX(seq) FROM ${scope.log} WHERE ${scope.key} = ? AND agentId = ? AND authorKind != 'subagent' AND seq < ?
+      ), 0) ORDER BY seq DESC LIMIT 20`)
+      .all(threadId ?? roomId, reply.seq, threadId ?? roomId, reply.agentId, reply.seq) as StoredMessage[]).map(decode).reverse();
+    const answered = (reply.replyTo ?? []).filter((id) => !rows.some((row) => row.id === id))
+      .flatMap((id) => this.message(roomId, id, threadId) ?? []);
+    return [...answered, ...rows].sort((a, b) => a.seq - b.seq);
+  }
+
+  /** The accounts that wrote in a room or thread. */
+  writers(roomId: string, threadId?: string): string[] {
+    const { log, key } = scopeOf(threadId);
+    return this.open().prepare(`SELECT DISTINCT authorId FROM ${log} WHERE ${key} = ? AND authorKind = 'user' AND agentId IS NULL`)
+      .pluck().all(threadId ?? roomId) as string[];
+  }
+
   message(roomId: string, id: string, threadId?: string): RoomMessage | undefined {
     const scope = scopeOf(threadId);
     const row = this.open().prepare(projectedLog(scope) + ` WHERE ${scope.key} = ? AND id = ?`)

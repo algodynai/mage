@@ -350,6 +350,8 @@ Gateway-owned work such as core session titles uses `maintenance` when set:
 
 Both fields are required. The Pi model runtime resolves its credentials from an existing OAuth login, a stored API key, or the provider's host environment key; OneCLI is not used. When omitted, maintenance work uses the session agent's configured model.
 
+`maintenance` also turns on the question check of the [open loops](api.md#open-loops) list: one call for each agent reply, and more only in rooms with several people on a multi-user gateway. Without `maintenance`, no check runs.
+
 ### Image generation
 
 Set `imageGeneration` at the top level of `mage.json` to enable the `generate_image` tool for every agent, including sandboxed, scheduled, and background runs. Omit the setting or set `enabled: false` to hide the tool. A configured entry defaults to `enabled: true`.

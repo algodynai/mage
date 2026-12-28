@@ -1,3 +1,4 @@
+import type { PrivateTurn } from "../durable-mode/questions.js";
 import { platformName } from "@mage/shared/branding";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
 import { randomUUID } from "node:crypto";
@@ -165,6 +166,8 @@ export type DurableHostOptions = {
   fixture?: { extension: Extension; invisibleTools?: readonly string[] };
   wakeDelivery?: () => void;
   onActivity?: (owner: string) => void;
+  /** A reply of Main or of a private thread settled. */
+  onPrivateReply?: (reply: { userId: string; threadId: string | null; replyKey: string; read(): Promise<PrivateTurn | undefined> }) => void;
   deliveryFixture?: DeliveryFixture;
   receipts?: ReceiptLedger;
   maintenance?: MaintenancePause;
@@ -2792,9 +2795,11 @@ export class DurableHost {
     }
     return async () => {
       let answeredBy: TaskId | undefined;
+      let answer: EntryId | undefined;
       try {
         const { response, answerTask, inputEntry, answerEntry } = await this.settle(conversation, submission);
         answeredBy = answerTask;
+        answer = answerEntry;
         acceptingPartials = false;
         await watch?.stop();
         // A watch can coalesce commits or stop before it delivers the last change.
@@ -2822,7 +2827,7 @@ export class DurableHost {
       } finally {
         await watch?.stop();
         this.options.wakeDelivery?.();
-        if (notify) void this.publishSettlement(conversation, user, answeredBy).catch(() => { /* The harness may be closing. */ });
+        if (notify) void this.publishSettlement(conversation, user, answeredBy, answer).catch(() => { /* The harness may be closing. */ });
       }
     };
   }
@@ -2843,7 +2848,7 @@ export class DurableHost {
     });
   }
 
-  private async publishSettlement(conversation: Conversation, user: string, answeredBy?: TaskId) {
+  private async publishSettlement(conversation: Conversation, user: string, answeredBy?: TaskId, answer?: EntryId) {
     if (answeredBy !== undefined) {
       const run = (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run;
       // The answer is available before after-run tasks release the live turn.
@@ -2851,6 +2856,7 @@ export class DurableHost {
     }
     const threadId = this.threadIds.get(conversation.id);
     if (answeredBy !== undefined && threadId !== undefined) void this.titleThread(conversation, threadId);
+    if (answer !== undefined) await this.reportPrivateReply(conversation, user, answer);
     this.nudgeActivity(conversation.id, user);
     if (this.listeners.has(user) && await this.mayReadFeed(user, user)) {
       this.publish(user, { type: "history_updated", agentId: this.agent.id, sessionId: this.sessionRef(conversation.id) });
@@ -2858,6 +2864,20 @@ export class DurableHost {
     if (threadId === undefined) return;
     const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
     if (thread && closeRequested(thread)) await this.closeDueThread(threadId, thread);
+  }
+
+  /** Job, webhook, agent-run and shared channel conversations are not private conversations. */
+  private async reportPrivateReply(conversation: Conversation, userId: string, answer: EntryId) {
+    const notify = this.options.onPrivateReply;
+    if (!notify) return;
+    const threadId = this.threadIds.get(conversation.id) ?? null;
+    const thread = threadId === null ? undefined : (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
+    if (threadId === null ? (await this.mainFor(userId))?.id !== conversation.id : !isPrivateThread(thread, userId)) return;
+    notify({
+      userId, threadId,
+      replyKey: JSON.stringify([this.agent.id, conversation.id, answer]),
+      read: () => this.feed.replyTurn(conversation, answer, thread?.forkedAt),
+    });
   }
 
   private async titleThread(conversation: Conversation, id: string) {
@@ -3333,6 +3353,12 @@ export class DurableHost {
   async conversationReplies(owner: string) {
     const activity = await this.conversationActivity(owner);
     return activity && responseTimes(activity);
+  }
+
+  /** The titles of the private threads of `owner`, also of the closed ones. A deleted thread has none. */
+  async loopThreadTitles(owner: string) {
+    if (!await this.mayReadFeed(owner, owner)) return new Map<string, string>();
+    return new Map(Object.entries(await this.threadsFor(owner)).map(([id, thread]) => [id, thread.title ?? "New thread"]));
   }
 
   /** The conversations of the open-loops list. A thread that does not exist gives no conversation. */

@@ -137,6 +137,8 @@ it("shows a running private conversation as working with its request", async () 
       return items;
     });
     expect(run!.at).toBeGreaterThan(0);
+    // A run has no exchange, also while its conversation holds an older reply.
+    expect((await exchange(gateway, run!.id)).status).toBe(404);
     // The reply before the live run is still unread, so it is the exchange.
     expect(await (await exchange(gateway, jars!.id)).json()).toMatchObject({
       request: { text: "Count the jars." }, reply: { text: "Nine jars." },

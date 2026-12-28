@@ -44,7 +44,7 @@ export type OpenLoopsInput = {
 };
 
 const textLength = 240;
-/** `["a", agent, thread]` or `["r", room, thread]`. A run in a room adds its agent. */
+/** `["a", agent, thread]` or `["r", room, thread]`. A run adds its agent, so it has no exchange. */
 const loopId = (...parts: (string | null)[]) => Buffer.from(JSON.stringify(parts)).toString("base64url");
 const href = (base: string, thread?: string) => base + (thread ? "?thread=" + encodeURIComponent(thread) : "");
 
@@ -72,21 +72,20 @@ async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput): P
       const { thread, running, finishedReply, lastRequest, lastMessageAt } = conversation;
       const threadId = thread?.id ?? null;
       const item = {
-        id: loopId("a", agent.id, threadId),
         agent: localAgent(agent),
         place: thread ? { kind: "thread" as const, thread } : { kind: "main" as const },
         href: href("/chat/" + encodeURIComponent(agent.id), thread?.id),
       };
       if (running) {
-        return [{ ...item, type: "run", status: "working",
+        return [{ ...item, id: loopId("a", agent.id, threadId, agent.id), type: "run", status: "working",
           text: activityExcerpt(lastRequest?.text ?? "", textLength), at: lastRequest?.timestamp ?? lastMessageAt ?? 0 }];
       }
       if (finishedReply && finishedReply.at > conversationSeenAt(read, agent.id, threadId)) {
-        return [{ ...item, type: "reply", status: "new",
+        return [{ ...item, id: loopId("a", agent.id, threadId), type: "reply", status: "new",
           text: activityExcerpt(finishedReply.text, textLength), at: finishedReply.at }];
       }
       if (!thread || lastMessageAt === undefined) return [];
-      return [{ ...item, type: "thread", status: "quiet", text: activityExcerpt(thread.title, textLength), at: lastMessageAt }];
+      return [{ ...item, id: loopId("a", agent.id, threadId), type: "thread", status: "quiet", text: activityExcerpt(thread.title, textLength), at: lastMessageAt }];
     });
   }));
   return loops.flat();

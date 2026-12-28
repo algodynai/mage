@@ -11,6 +11,7 @@ import { renderMarkdownCached } from "../../lib/markdown";
 import { renderUserMarkdown } from "../chat/ChatBlocks";
 import { RoomAgentAvatar } from "./RoomAgentAvatar";
 import { activityLiveLabel } from "@mage/shared/activity-summary";
+import { createLiveClock } from "../../lib/live-clock";
 import { feedActivityRows, markActive } from "../chat/FeedTranscript";
 import { toolLabelTemplates } from "../../lib/tool-labels";
 import { roomRunParts } from "./room-run-activity";
@@ -109,7 +110,6 @@ function MentionPill(props: {
   const [step, setStep] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
-  const [now, setNow] = createSignal(Date.now());
   const [repliedAt, setRepliedAt] = createSignal<number>();
   const state = () => pillState(props.mention);
   const live = () => props.mention.live;
@@ -200,13 +200,8 @@ function MentionPill(props: {
   // timestamp; a joined request counts from when this client first saw the run working.
   let seenWorking: number | undefined;
   createEffect(() => { if (state() === "working") seenWorking ??= Date.now(); });
+  const now = createLiveClock(() => open() && state() === "working");
   const elapsed = () => now() - (props.run?.messageId === props.messageId ? props.requestedAt : seenWorking ?? now());
-  createEffect(() => {
-    if (!open() || state() !== "working") return;
-    setNow(Date.now());
-    const tick = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(tick));
-  });
   createEffect(() => {
     const reply = props.mention.replyId;
     if (!open() || state() !== "replied" || !reply) return;

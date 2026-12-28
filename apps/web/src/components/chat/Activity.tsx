@@ -3,6 +3,7 @@ import type { AskedConversation } from "./AgentHandoff";
 import { activityCallState, toolResultSummary, formatStepDuration, formatElapsedTimer, stepLabel, summarizeActivity, thoughtLabel, activityLiveLabel, type ActivityStep } from "@mage/shared/activity-summary";
 import { normalizeToolName, toolTarget } from "@mage/shared/tool-labels";
 import type { AgentRun } from "@mage/shared/types";
+import { createLiveClock } from "../../lib/live-clock";
 import { toolLabelTemplates } from "../../lib/tool-labels";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Icon } from "../ui/Icon";
@@ -368,14 +369,8 @@ export function Activity(props: ActivityProps) {
     const timer = setInterval(() => setNow(Date.now()), 100);
     onCleanup(() => clearInterval(timer));
   });
-  const [askNow, setAskNow] = createSignal(Date.now());
   const askWorking = createMemo(() => historyViewed() && visible().some((step) => askOf(step)?.status === "working"));
-  createEffect(() => {
-    if (!askWorking()) return;
-    setAskNow(Date.now());
-    const timer = setInterval(() => setAskNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
+  const askNow = createLiveClock(askWorking);
   /** The line waits: for the OK of the user, or for runs that the answer handed off. */
   const held = () => !!props.saysNeedsOk || !!props.waitingFor?.length;
   const label = createMemo(() => {

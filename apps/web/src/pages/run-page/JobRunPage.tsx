@@ -1,5 +1,5 @@
 import { useParams } from "@solidjs/router";
-import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch, type Accessor } from "solid-js";
+import { createSignal, Match, onCleanup, onMount, Show, Switch, type Accessor } from "solid-js";
 import type { ScheduleRun } from "@mage/shared/types";
 import { fetchRunDetail, fetchRunWindow, fetchTeamRunDetail, fetchTeamRunWindow } from "../../api/feed";
 import { gatewayKey, type GatewayName } from "../../api/gateway";
@@ -12,6 +12,7 @@ import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { useAgentTarget } from "../../lib/agent-target";
+import { createLiveClock } from "../../lib/live-clock";
 import { decodeRouteParam } from "../../lib/path";
 import { isSingleUser, useRequester, type Requester } from "../../lib/requester";
 import { OlderConversation, NaturalConversation, type RunConversation } from "./RunConversation";
@@ -77,7 +78,6 @@ function JobRun(props: {
   const [messages, setMessages] = createSignal<FullHistoryMessage[]>([]);
   const [natural, setNatural] = createSignal<RunConversation>();
   const [pollError, setPollError] = createSignal<string>();
-  const [now, setNow] = createSignal(Date.now());
   const agentRuns = createBackgroundAgentRuns(props.agentId, () => { const run = record(); return run && naturalConversationKey(run); });
   const [stopping, setStopping] = createSignal(false);
   const [stopFailed, setStopFailed] = createSignal(false);
@@ -192,12 +192,7 @@ function JobRun(props: {
   }
   onMount(() => void load());
 
-  createEffect(() => {
-    if (record()?.status !== "running") return;
-    setNow(Date.now());
-    const clock = setInterval(() => setNow(Date.now()), 1_000);
-    onCleanup(() => clearInterval(clock));
-  });
+  const now = createLiveClock(() => record()?.status === "running");
 
   return <Switch>
     <Match when={!monitoring()}>

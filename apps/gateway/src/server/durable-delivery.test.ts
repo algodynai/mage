@@ -1313,7 +1313,7 @@ it("scopes DM threads and Stop to the linked owner and resumes an interrupted th
     },
   };
   const gateway = await startDeliveryFixture({
-    multiUser: true, fixtureExtensions: [privateReports],
+    multiUser: true, fixtureExtensions: [privateReports], fauxLimits: { contextWindow: 8600 },
     extraYaml: "toolDeferral: { enabled: false }\nextensions: { private-reports: { enabled: true } }",
   }, () => owner);
   try {

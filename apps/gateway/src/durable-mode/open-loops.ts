@@ -39,8 +39,6 @@ export type OpenLoopsInput = {
   web: DurableWeb;
   /** Absent when the user cannot use rooms. */
   rooms?: RoomStore;
-  /** A signed-in device cannot open a room with a borrowed agent. */
-  mayOpenRoom(roomId: string): boolean;
 };
 
 const textLength = 240;
@@ -136,7 +134,7 @@ export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> 
   const [loops, rooms] = await Promise.all([privateLoops(input), input.rooms?.listAccessibleRooms(user) ?? []]);
   for (const room of rooms) {
     // The private reads take time: check the access again, without a gap before the room reads.
-    if (input.rooms!.mayAccess(room.id, user) && input.mayOpenRoom(room.id)) loops.push(...roomLoops(input.rooms!, room, user));
+    if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user));
   }
   return loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
     (a.status === "quiet" ? a.at - b.at : b.at - a.at));
@@ -166,11 +164,11 @@ async function privateExchange(
 }
 
 async function roomExchange(
-  { rooms, userId, mayOpenRoom }: OpenLoopsInput, roomId: string, threadId: string | undefined,
+  { rooms, userId }: OpenLoopsInput, roomId: string, threadId: string | undefined,
 ): Promise<OpenLoopExchange | undefined> {
   const user = userId ?? "local";
   const room = await rooms?.resolve(roomId, user);
-  if (!rooms || !room || !mayOpenRoom(room.id) || (threadId !== undefined && !rooms.thread(room.id, threadId))) return;
+  if (!rooms || !room || (threadId !== undefined && !rooms.thread(room.id, threadId))) return;
   const state = rooms.listedState(room.id, user);
   const newest = rooms.newestMessage(room.id, threadId, "agent");
   const unread = !!newest && (threadId === undefined ? newest.seq > state.readSeq

@@ -24,7 +24,8 @@ import {
   type ResolvedSnapshot,
 } from "./dashboard-view-snapshots.js";
 import { fetchRemoteExact } from "./remote.js";
-import { getLinkedGateways, isLoopbackForwardedFor, isRelayEnabled } from "./state.js";
+import { getLinkedGateways, isRelayEnabled } from "./state.js";
+import { viewCaller, type ViewCaller } from "./link-trust.js";
 import type { RemoteGateway } from "./store.js";
 
 /**
@@ -421,7 +422,7 @@ const EditRequestSchema = z.object({ token: z.string().min(1).max(4096) }).passt
 const WRITE_STATUSES = new Set([200, 400, 401, 403, 404, 503]);
 
 /** The write route holds no dashboard ID. The snapshot names the one dashboard that its frame shows. */
-async function writeDashboard(request: Request, op: "edit" | "add", resolved: ResolvedSnapshot): Promise<Response> {
+async function writeDashboard(request: Request, op: "edit" | "add", resolved: ResolvedSnapshot, caller: ViewCaller): Promise<Response> {
   const { gateway, dashboardId: id } = resolved;
   const fail: Fail = (status, error, extra = {}, headers = {}) => localJson(status, { error, ...extra }, headers);
   if (request.headers.get("origin") !== "null") return fail(403, "opaque_origin_required");
@@ -448,6 +449,7 @@ async function writeDashboard(request: Request, op: "edit" | "add", resolved: Re
       let valid = false;
       try { valid = EditRequestSchema.safeParse(JSON.parse(bytes.toString("utf8"))).success; } catch { /* Invalid JSON is refused below. */ }
       if (!valid) return fail(400, "invalid_edit_request");
+      if (caller.ended(resolved.session)) return expired();
       const response = await fetchRemoteExact({ ...gateway, url: resolved.pageUrl }, `/d/${id}/${op}`, {
         method: "POST",
         headers: { "content-type": "text/plain;charset=UTF-8", accept: "application/json" },
@@ -519,7 +521,7 @@ const expired = () => localJson(410, { state: "expired", error: "dashboard_view_
  * Makes one snapshot: one checked remote read, stored as bytes plus metadata.
  * A remote failure is a typed error of this request, and no snapshot exists.
  */
-async function prepareView(request: Request): Promise<Response> {
+async function prepareView(request: Request, caller: ViewCaller): Promise<Response> {
   const origin = trustedUiRequest(request);
   if (typeof origin !== "string") return origin;
   const body = await readSmallBody(request);
@@ -547,7 +549,9 @@ async function prepareView(request: Request): Promise<Response> {
     release();
   }
   if (!("meta" in page)) return page;
-  const stored = storeDashboardViewSnapshot(gateway, origin, { dashboardId: input.dashboardId, query, theme, meta: page.meta, bytes: page.bytes, pageUrl: page.pageUrl });
+  const { session } = caller;
+  if (caller.ended(session)) return expired();
+  const stored = storeDashboardViewSnapshot(gateway, origin, { dashboardId: input.dashboardId, query, theme, meta: page.meta, bytes: page.bytes, pageUrl: page.pageUrl, session });
   if (stored === "count") return fail(429, "too_many_dashboard_views", {}, { "Retry-After": "60" });
   if (stored === "bytes") return fail(429, "dashboard_view_storage_full", {}, { "Retry-After": "60" });
   return localJson(201, {
@@ -564,7 +568,7 @@ async function prepareView(request: Request): Promise<Response> {
  * Gives the trusted host the checked metadata of one snapshot. The handle is
  * in the JSON body, never in a URL. Only the issuer origin can read it.
  */
-async function readView(request: Request): Promise<Response> {
+async function readView(request: Request, caller: ViewCaller): Promise<Response> {
   const origin = trustedUiRequest(request);
   if (typeof origin !== "string") return origin;
   const body = await readSmallBody(request);
@@ -576,7 +580,7 @@ async function readView(request: Request): Promise<Response> {
     return localJson(400, { error: "invalid_dashboard_view_request" });
   }
   const resolved = /^[A-Za-z0-9_-]{43}$/.test(handle) ? resolveDashboardViewSnapshot(handle) : undefined;
-  if (!resolved) return expired();
+  if (!resolved || !caller.mayUse(resolved.session)) return expired();
   if (resolved.origin !== origin) return localJson(403, { error: "untrusted_origin" });
   return localJson(200, {
     expiresAt: new Date(resolved.expiresAt).toISOString(),
@@ -638,18 +642,29 @@ function deliverFrame(request: Request, handle: string, resolved: ResolvedSnapsh
   });
 }
 
-async function dispatch(request: Request, route: Route): Promise<Response> {
+async function dispatch(request: Request, route: Route, caller: ViewCaller): Promise<Response> {
   if (request.method !== METHODS[route.kind]) return localJson(405, { error: "method_not_allowed" }, { Allow: METHODS[route.kind] });
-  if (!isRelayEnabled() || !isLoopbackForwardedFor(request.headers.get("x-forwarded-for"))) return localJson(403, { error: "relay_unavailable" });
-  if (route.kind === "prepare") return prepareView(request);
-  if (route.kind === "read") return readView(request);
+  if (!isRelayEnabled() || !caller.reaches) return localJson(403, { error: "relay_unavailable" });
+  if (route.kind === "prepare") return prepareView(request, caller);
+  if (route.kind === "read") return readView(request, caller);
   if (route.kind === "release") return releaseView(request);
   const resolved = resolveDashboardViewSnapshot(route.handle);
-  if (!resolved) return expired();
+  if (!resolved || !caller.mayUse(resolved.session)) return expired();
   if (route.kind === "shell") return deliverShell(request, route.handle, resolved);
   if (route.kind === "frame") return deliverFrame(request, route.handle, resolved);
   if (resolved.state !== "delivered") return localJson(409, { error: "dashboard_view_not_delivered" });
-  return writeDashboard(request, route.kind, resolved);
+  return writeDashboard(request, route.kind, resolved, caller);
+}
+
+/**
+ * The same answer, readable by the sandboxed page. It is a new response: a header that is set on the old one
+ * gets lost when a later middleware reads the body of an answer for another computer.
+ */
+export function withOpaqueCors(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("Access-Control-Allow-Origin", "null");
+  headers.set("Vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
 }
 
 /**
@@ -669,11 +684,8 @@ export function dashboardViewHttp(): MiddlewareHandler {
     const request = c.req.raw;
     const route = parseRoute(url.pathname);
     if (!route || request.url.includes("?")) return localJson(404, { error: "invalid_dashboard_view_route" });
-    const response = await dispatch(request, route);
-    if ((route.kind === "edit" || route.kind === "add") && request.headers.get("origin") === "null") {
-      response.headers.set("Access-Control-Allow-Origin", "null");
-      response.headers.set("Vary", "Origin");
-    }
-    return response;
+    const response = await dispatch(request, route, viewCaller(c));
+    const opaqueWrite = (route.kind === "edit" || route.kind === "add") && request.headers.get("origin") === "null";
+    return opaqueWrite ? withOpaqueCors(response) : response;
   };
 }

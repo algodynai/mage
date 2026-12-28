@@ -4,6 +4,8 @@
 
 Run `mage connect https://remote.example.com --name ams` on your local gateway, or open the page `/settings/linked-gateways`. Your browser opens the remote gateway. Sign in there and approve this computer. Your local gateway then stores its own key, so you copy no token. The agents of the remote gateway show in the agent list as `<agentId>@ams`, with a small `@ams` mark, and you chat with them on the local page. The remote gateway must run in multi-user mode with email or Google sign-in. A remote gateway with no sign-in links at once with no page and no key.
 
+A device that is signed in with [Remote access](self-hosting.md#remote-access-single-user) has the linked agents as the computer does. Only the computer links a gateway.
+
 Use `--no-browser` to print the sign-in address and open it yourself. The browser must run on the same computer as the local gateway. The address of the remote must be `https://` and an origin only (no path). Use `--token <user token>` (create one with `mage user token create` there) only for an older remote that has no browser sign-in.
 
 A browser link has its own key. It expires after 90 days, and you link again to renew it. A link shows its account, device, key state, and connection state on `/settings/linked-gateways`. `mage remotes` lists links. `mage disconnect ams` revokes the key on the remote gateway and removes the link. If the remote is offline, the link stays. Use `mage disconnect ams --local-only` (or **Remove locally**) to remove it from this computer only. The remote key then stays valid until you revoke it or it expires. You see and revoke your linked devices on the remote gateway at `/account/gateway-links`. If a link attempt ends with "uncertain", revoke the key there first, then link again.

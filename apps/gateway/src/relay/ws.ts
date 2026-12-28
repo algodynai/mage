@@ -6,9 +6,11 @@ import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { getAgent } from "../config/index.js";
 import { addGatewaySuffix } from "./agent-id.js";
 import { getDeviceApprovals, type ApprovalEvent } from "./device-approvals.js";
+import type { Access } from "../remote-access/gate.js";
+import { linkTrust } from "./link-trust.js";
 import { getDeviceTurns, issueDeviceTurn, localChatName } from "./device-turns.js";
 import { remoteWsHeaders, remoteWsUrl, suffixRoomFields } from "./remote.js";
-import { getLinkedGateways, isRelayEnabled, isTrustedRequest, resolveRemoteAgent } from "./state.js";
+import { getLinkedGateways, isRelayEnabled, resolveRemoteAgent } from "./state.js";
 import type { RemoteGateway } from "./store.js";
 
 type PageMessage = { type?: string; agentId?: string } & Record<string, unknown>;
@@ -50,10 +52,10 @@ export class RelayWsBridge {
     private readonly dropLocalSubscription: () => void,
     private readonly connectTimeoutMs = CONNECT_TIMEOUT_MS,
     private readonly statusRetryBaseMs = STATUS_RETRY_BASE_MS,
-    /** The socket of a signed-in device. It gets no linked-gateway data. */
-    fromDevice = false
+    /** Who the request check saw on the upgrade request. */
+    access?: Access
   ) {
-    this.trusted = !fromDevice && isTrustedRequest(headers?.origin, [headers?.["x-forwarded-for"] ?? []].flat().join(","));
+    this.trusted = linkTrust(access, headers?.origin, [headers?.["x-forwarded-for"] ?? []].flat().join(",")) === "full";
     // A page that is not trusted gets no approval request.
     this.stopApprovals = this.trusted ? getDeviceApprovals().subscribe((event) => this.sendApproval(event)) : undefined;
   }

@@ -1,7 +1,6 @@
 import { Hono, type Context } from "hono";
 import { getAgent } from "../config/index.js";
 import type { DurableWeb } from "../durable/web.js";
-import { isDeviceRequest } from "../remote-access/gate.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
 import { listOpenLoops, openLoopExchange, type OpenLoopsInput } from "./open-loops.js";
@@ -27,7 +26,6 @@ export function createOpenLoopRoutes(deps: {
       agents: (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible),
       web,
       ...(canUseRooms(userId, deps.isMultiUser()) && { rooms }),
-      mayOpenRoom: (roomId) => !isDeviceRequest(c) || !rooms.hasBorrowedAgent(roomId),
     } };
   }
 

@@ -7,7 +7,8 @@ import { getAgent } from "../config/index.js";
 import { MAX_UPLOAD_SIZE_BYTES } from "../media/upload.js";
 import { conversationAgentFilter } from "./agent-conversations.js";
 import { allowedCorsOrigins } from "../server/origins.js";
-import { isLoopbackForwardedFor, isRelayEnabled, isTrustedRequest, resolveRemoteAgent } from "./state.js";
+import { isRelayEnabled, resolveRemoteAgent } from "./state.js";
+import { linkTrust, type LinkTrust } from "./link-trust.js";
 import { fetchRemote, isSafeRemotePath, remoteHttpUrl } from "./remote.js";
 import type { RemoteGateway } from "./store.js";
 
@@ -408,9 +409,9 @@ export const GATEWAY_LIST_PATH = "/api/relay/gateways";
  * also a link with no visible agent or a gateway that is offline. It never returns a URL, a token,
  * or any other field of the store. A disabled relay is an explicit refusal, not an empty list.
  */
-function gatewayList(request: Request, gateways: RemoteGateway[]): Response {
+function gatewayList(request: Request, gateways: RemoteGateway[], trust: LinkTrust): Response {
   if (request.method !== "GET") return Response.json({ error: "method_not_allowed" }, { status: 405, headers: { allow: "GET", "cache-control": "no-store" } });
-  if (!isTrustedRequest(request.headers.get("origin"), request.headers.get("x-forwarded-for"))) return fail("untrusted_origin", 403);
+  if (trust !== "full") return fail("untrusted_origin", 403);
   if (!isRelayEnabled()) return fail("relay_unavailable", 403);
   return Response.json({ gateways: gateways.map((gateway) => ({ name: gateway.name })) }, { headers: { "cache-control": "no-store" } });
 }
@@ -419,9 +420,13 @@ function gatewayList(request: Request, gateways: RemoteGateway[]): Response {
  * Only this table adds configuration routes to the relay. Object IDs stay unchanged.
  * A returned Request holds the rebuilt body for a local handler.
  */
-export async function relayConfiguration(request: Request, gateways: RemoteGateway[], forward: ConfigurationForward): Promise<Response | Request | null> {
+export async function relayConfiguration(
+  request: Request, gateways: RemoteGateway[], forward: ConfigurationForward,
+  /** A call without a request check keeps the header test. */
+  trust: LinkTrust = linkTrust(undefined, request.headers.get("origin"), request.headers.get("x-forwarded-for")),
+): Promise<Response | Request | null> {
   const url = new URL(request.url);
-  if (url.pathname === GATEWAY_LIST_PATH) return gatewayList(request, gateways);
+  if (url.pathname === GATEWAY_LIST_PATH) return gatewayList(request, gateways, trust);
   const prefix = /^\/api\/relay\/gateways\/([^/]+)(\/.*)?$/.exec(url.pathname);
   const isStart = url.pathname === "/api/relay/oauth/start";
   const path = prefix ? prefix[2] ?? "" : url.pathname;
@@ -434,11 +439,9 @@ export async function relayConfiguration(request: Request, gateways: RemoteGatew
   // resolves to a remote agent below, and the same check then runs before any forward.
   const unsafePath = !isSafeRemotePath(url.pathname);
   if (unsafePath && (prefix || isStart || authorize)) return fail("invalid_remote_path");
-  const origin = request.headers.get("origin");
-  const forwardedFor = request.headers.get("x-forwarded-for");
   const trusted = ownsExtensionCatalogPath(path) && request.method !== "GET"
-    ? allowsCatalogWriteOrigin(origin) && isLoopbackForwardedFor(forwardedFor)
-    : isTrustedRequest(origin, forwardedFor);
+    ? allowsCatalogWriteOrigin(request.headers.get("origin")) && trust !== "none"
+    : trust === "full";
   if (prefix || isStart) {
     if (!trusted || gateways.length === 0) return fail("relay_unavailable", 403);
     if (isStart) return startOAuth(request, gateways);

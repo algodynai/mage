@@ -34,6 +34,7 @@ vi.mock("../durable-mode/resolve.js", () => ({
 vi.mock("../relay/state.js", () => ({
   isRelayEnabled: () => true,
   isTrustedRequest: (origin?: string) => origin === undefined,
+  isLoopbackForwardedFor: () => true,
   getLinkedGateways: () => [{ name: "ridge", url: "http://127.0.0.1:1", token: "key" }],
   resolveRemoteAgent: (agentId: string) => ({ agentId }),
 }));

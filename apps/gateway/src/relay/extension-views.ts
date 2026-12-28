@@ -7,10 +7,11 @@ import { originalRequestPath } from "../server/request-target.js";
 import { linkFingerprint } from "./dashboard-view-snapshots.js";
 import {
   acquire, BodyTooLargeError, dashboardViewLimits, declaredLength, discard, LOCAL_HEADERS, localJson,
-  mediaType, readBounded, readSmallBody, trustedUiRequest, withDeadline, type Fail,
+  mediaType, readBounded, readSmallBody, trustedUiRequest, withDeadline, withOpaqueCors, type Fail,
 } from "./dashboard-views.js";
 import { fetchRemoteExact, isSafeRemotePath } from "./remote.js";
-import { getLinkedGateways, isLoopbackForwardedFor, isRelayEnabled } from "./state.js";
+import { getLinkedGateways, isRelayEnabled } from "./state.js";
+import { viewCaller, type ViewCaller } from "./link-trust.js";
 import type { RemoteGateway } from "./store.js";
 
 const TTL_MS = 8 * 60 * 60 * 1000;
@@ -20,7 +21,6 @@ const OPERATION_BYTES = 512 * 1024;
 const JSON_BYTES = 1024 * 1024;
 const PAGE_ROUTE = new RegExp(`^${NS}/([A-Za-z0-9_-]{43})(/x/.*)$`);
 const OPERATION = /^[A-Za-z0-9_-]{1,64}$/;
-const OPAQUE_CORS = { "Access-Control-Allow-Origin": "null", Vary: "Origin" };
 const Prepare = z.object({ gateway: z.string(), extensionId: z.string().min(1), url: z.string().max(2048) }).strict();
 const Release = z.object({ handle: z.string() }).strict();
 
@@ -28,6 +28,8 @@ type View = {
   gateway: string;
   link: string;
   origin: string;
+  /** The device session that made the view. Undefined: this computer made it. */
+  session?: string;
   extensionId: string;
   pagePath: string;
   expiresAt: number;
@@ -90,7 +92,7 @@ function pageFailure(headers: Record<string, string>): Fail {
   );
 }
 
-async function prepare(request: Request): Promise<Response> {
+async function prepare(request: Request, caller: ViewCaller): Promise<Response> {
   const origin = trustedUiRequest(request);
   if (typeof origin !== "string") return origin;
   const body = await readSmallBody(request, "too_many_extension_view_requests");
@@ -104,6 +106,8 @@ async function prepare(request: Request): Promise<Response> {
   } catch {
     return failJson(400, "invalid_extension_view_request");
   }
+  const { session } = caller;
+  if (caller.ended(session)) return failJson(410, "extension_view_expired");
   const gateways = getLinkedGateways();
   const gateway = gateways.find((item) => item.name === input.gateway);
   if (!gateway) return failJson(404, "unknown_gateway");
@@ -111,7 +115,7 @@ async function prepare(request: Request): Promise<Response> {
   if (views.size >= VIEW_LIMIT) return failJson(429, "too_many_extension_views");
   const handle = randomBytes(32).toString("base64url");
   const expiresAt = Date.now() + TTL_MS;
-  views.set(handle, { gateway: gateway.name, link: linkFingerprint(gateway), origin, extensionId: input.extensionId,
+  views.set(handle, { gateway: gateway.name, link: linkFingerprint(gateway), origin, session, extensionId: input.extensionId,
     pagePath: new URL(input.url, origin).pathname, expiresAt });
   if (!cleanupTimer) sweep(gateways);
   return localJson(201, { handle, pageUrl: `${NS}/${handle}${input.url}`, expiresAt: new Date(expiresAt).toISOString(), gateway: gateway.name });
@@ -154,7 +158,9 @@ function remoteRefusal(response: Response, fail: Fail): Response | undefined {
   return undefined;
 }
 
-async function forwardView(request: Request, gateway: RemoteGateway, path: string, htmlHeaders?: Record<string, string>): Promise<Response> {
+async function forwardView(
+  request: Request, gateway: RemoteGateway, path: string, ended: () => boolean, htmlHeaders?: Record<string, string>,
+): Promise<Response> {
   const method = htmlHeaders ? "GET" : "POST";
   const fail = htmlHeaders ? pageFailure(htmlHeaders) : failJson;
   if (method === "POST" && (declaredLength(request.headers) ?? 0) > OPERATION_BYTES) {
@@ -177,6 +183,7 @@ async function forwardView(request: Request, gateway: RemoteGateway, path: strin
           throw error;
         }
       }
+      if (ended()) return fail(410, "extension_view_expired");
       const accept = method === "GET" ? "text/html" : "application/json";
       const response = await fetchRemoteExact(gateway, path, {
         method, headers: method === "GET" ? { accept } : { accept, "content-type": "text/plain;charset=UTF-8" },
@@ -211,7 +218,7 @@ function isNavigation(request: Request): boolean {
   return dest === "iframe" || (dest === "document" && request.headers.get("sec-fetch-mode") === "navigate");
 }
 
-async function dispatchView(request: Request, handle: string, path: string): Promise<Response> {
+async function dispatchView(request: Request, handle: string, path: string, caller: ViewCaller): Promise<Response> {
   const method = request.method;
   if (method === "GET") {
     if (!isNavigation(request)) return failJson(403, "navigation_required");
@@ -221,22 +228,31 @@ async function dispatchView(request: Request, handle: string, path: string): Pro
   } else {
     return failJson(405, "method_not_allowed", {}, { Allow: "GET, POST" });
   }
-  const view = views.get(handle);
+  const found = views.get(handle);
+  // A view that this caller cannot use answers as an unknown one, and it stays for its owner.
+  const view = found && caller.mayUse(found.session) ? found : undefined;
   const gateway = view && getLinkedGateways().find((item) => item.name === view.gateway);
   if (!view || !gateway || view.expiresAt <= Date.now() || view.link !== linkFingerprint(gateway)) {
-    views.delete(handle);
+    if (view) views.delete(handle);
     const fail = method === "GET" ? pageFailure(pageHeaders(view?.origin, handle)) : failJson;
     return fail(410, "extension_view_expired");
   }
-  if (method === "GET" && path === view.pagePath) return forwardView(request, gateway, view.pagePath, pageHeaders(view.origin, handle));
+  const ended = () => caller.ended(view.session);
+  if (method === "GET" && path === view.pagePath) return forwardView(request, gateway, view.pagePath, ended, pageHeaders(view.origin, handle));
   if (method === "POST") {
     const prefix = `${view.pagePath.replace(/\/$/, "")}/`;
     if (path.startsWith(prefix)) {
       const operation = path.slice(prefix.length);
-      if (OPERATION.test(operation)) return forwardView(request, gateway, prefix + operation);
+      if (OPERATION.test(operation)) return forwardView(request, gateway, prefix + operation, ended);
     }
   }
   return failJson(404, "invalid_extension_view_route");
+}
+
+export function endExtensionViewsOfSessions(sessionIds: string[]): void {
+  for (const [handle, view] of views) {
+    if (view.session !== undefined && sessionIds.includes(view.session)) views.delete(handle);
+  }
 }
 
 /** Check the original target too, so normalization cannot move a capability URL into another route. */
@@ -250,24 +266,25 @@ export function extensionViewHttp(): MiddlewareHandler {
     const request = c.req.raw;
     const { pathname } = new URL(request.url);
     if (!ownsExtensionViewRequest(c, pathname)) return next();
+    const caller = viewCaller(c);
     const hasQueryOrFragment = /[?#]/.test(request.url);
     const route = hasQueryOrFragment ? null : PAGE_ROUTE.exec(pathname);
     const opaquePost = route && request.method === "POST" && request.headers.get("origin") === "null";
-    if (!isRelayEnabled() || !isLoopbackForwardedFor(request.headers.get("x-forwarded-for"))) {
+    if (!isRelayEnabled() || !caller.reaches) {
       if (route && request.method === "GET" && isNavigation(request)) {
         const view = views.get(route[1]);
         if (view?.pagePath === route[2]) return pageFailure(pageHeaders(view.origin, route[1]))(403, "relay_unavailable");
       }
-      return failJson(403, "relay_unavailable", {}, opaquePost ? OPAQUE_CORS : undefined);
+      const refusal = failJson(403, "relay_unavailable");
+      return opaquePost ? withOpaqueCors(refusal) : refusal;
     }
     if (hasQueryOrFragment) return failJson(404, "invalid_extension_view_route");
     if (pathname === NS || pathname === `${NS}/release`) {
       if (request.method !== "POST") return failJson(405, "method_not_allowed", {}, { Allow: "POST" });
-      return pathname === NS ? prepare(request) : releaseView(request);
+      return pathname === NS ? prepare(request, caller) : releaseView(request);
     }
     if (!route) return failJson(404, "invalid_extension_view_route");
-    const response = await dispatchView(request, route[1], route[2]);
-    if (opaquePost) for (const [name, value] of Object.entries(OPAQUE_CORS)) response.headers.set(name, value);
-    return response;
+    const response = await dispatchView(request, route[1], route[2], caller);
+    return opaquePost ? withOpaqueCors(response) : response;
   };
 }

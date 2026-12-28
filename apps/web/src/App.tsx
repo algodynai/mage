@@ -116,6 +116,9 @@ const LazyAccountTeams = lazyPage(() => import("./pages/AccountTeams"), (m) => m
 const LazyAccountConnections = lazyPage(() => import("./pages/AccountConnections"), (m) => m.AccountConnections);
 const LazyRemoteGateways = lazyPage(() => import("./pages/RemoteGateways"), (m) => m.RemoteGateways);
 const LazyRemoteAccess = lazyPage(() => import("./pages/RemoteAccess"), (m) => m.RemoteAccess);
+/** A signed-in device cannot link a gateway. The Remote access page says where to do it. */
+const LinkedGatewaysRoute = () =>
+  capabilities.remoteAccess === "device" ? <Navigate href="/settings/remote-access" /> : <LazyRemoteGateways />;
 const LazyGatewayLinks = lazyPage(() => import("./pages/GatewayLinks"), (m) => m.GatewayLinks);
 const LazyGatewayLink = lazyPage(() => import("./pages/GatewayLink"), (m) => m.GatewayLink);
 const LazyLocalClis = lazyPage(() => import("./pages/LocalClis"), (m) => m.LocalClis);
@@ -505,7 +508,7 @@ export default function App() {
           <Route path="/general" component={LazyAccountSettings} preload={preloadSettings("general")} />
           <Route path="/teams" component={LazyAccountTeams} />
           <Route path="/pairings" component={LazyAccountConnections} />
-          <Route path="/linked-gateways" component={LazyRemoteGateways} preload={preloadSettings("linked-gateways")} />
+          <Route path="/linked-gateways" component={LinkedGatewaysRoute} preload={preloadSettings("linked-gateways")} />
           <Route path="/remote-access" component={LazyRemoteAccess} />
           <Route path="/linked-devices" component={LazyGatewayLinks} preload={preloadSettings("linked-devices")} />
           <Route path="/features" component={settingsPage(LazyConfigurationRoute, "features", LazyFeaturesPage)} preload={preloadSettings("features")} />

@@ -25,13 +25,14 @@ export function WebhookRuns() {
   const agent = () => agents.data()?.find((item) => item.id === params.agentId);
   const agentName = () => agent()?.name ?? params.agentId;
   const chatHref = () => `/chat/${encodeURIComponent(params.agentId)}`;
+  const webhooksHref = () => `${chatHref()}?panel=webhooks`;
 
   return (
     <main class="schedule-runs-page">
       <div class="schedule-runs">
         <RunHistoryToolbar agentId={params.agentId} agentName={agentName()} agent={agent()} backHref={chatHref()} />
         <RunHistoryHeader
-          agentName={agentName()} agentHref={chatHref()} sectionLabel="Webhooks" sectionHref={chatHref()}
+          agentName={agentName()} agentHref={chatHref()} sectionLabel="Webhooks" sectionHref={webhooksHref()}
           title={params.name} lead={`Webhook · each call starts a run of ${agentName()}`}
         />
         <Show when={target().state === "missing"}>

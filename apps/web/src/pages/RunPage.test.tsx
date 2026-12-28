@@ -114,7 +114,13 @@ describe("job run page", () => {
     await waitFor(() => expect(heading().textContent).toBe("Bank sync"));
     const meta = root.querySelector(".run-meta")!;
     expect(meta.textContent).toMatch(/^Done.*Mon 5 Oct, \d\d:\d\d.*1m 4s$/);
-    expect(getByRole(root, "navigation", { name: "Breadcrumb" }).textContent).toBe("PifJobsRun history");
+    const nav = getByRole(root, "navigation", { name: "Breadcrumb" });
+    expect(nav.textContent).toBe("PifJobsRun history");
+    expect(within(nav).getByRole("link", { name: "Pif" }).getAttribute("href")).toBe("/chat/agent%2Fa");
+    expect(within(nav).getByRole("link", { name: "Jobs" }).getAttribute("href")).toBe("/chat/agent%2Fa?panel=jobs");
+    expect(within(nav).getByRole("link", { name: "Run history" }).getAttribute("href")).toBe(
+      "/agents/agent%2Fa/schedules/job%2Fb/runs",
+    );
     const prompt = getByText(root, "Prompt").closest("details")!;
     expect(prompt.open).toBe(false);
     expect(within(prompt).getByText("sent to Pif")).toBeTruthy();
@@ -178,6 +184,9 @@ it.each([403, 404])("shows the unavailable state when the job trace returns %s",
   mocks.trace.mockRejectedValue(Object.assign(new Error("unavailable"), { status }));
   show(JOB_URL);
   await waitFor(() => getByRole(root, "heading", { name: "This run isn’t available" }));
+  expect(within(getByRole(root, "navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Jobs" }).getAttribute("href")).toBe(
+    "/chat/agent%2Fa?panel=jobs",
+  );
   expect(queryByRole(root, "button", { name: "Try again" })).toBeNull();
 });
 
@@ -240,6 +249,9 @@ it("shows the feed-only job bookmark and keeps its input inline when the record 
   mocks.window.mockResolvedValue(windowFor("done", "job"));
   show("/chat/agent%2Fa?run=job%3Ajob%2Fb%3A1");
   await waitFor(() => getByRole(root, "heading", { name: "Bank notification" }));
+  expect(within(getByRole(root, "navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Jobs" }).getAttribute("href")).toBe(
+    "/chat/agent%2Fa?panel=jobs",
+  );
   expect(getByText(root, /Run input/)).toBeTruthy();
   expect(queryByText(root, "Prompt")).toBeNull();
   expect(queryByRole(root, "button", { name: /Run .* now/ })).toBeNull();
@@ -266,6 +278,8 @@ it("shows the webhook Run history crumb while the run loads, decoding the name f
   show(`/chat/agent%2Fa?run=${encodeURIComponent("webhook:build%2Fmain:x")}`);
   await waitFor(() => expect(getByRole(root, "navigation", { name: "Breadcrumb" }).textContent).toBe("PifWebhooksRun history"));
   const nav = getByRole(root, "navigation", { name: "Breadcrumb" });
+  expect(within(nav).getByRole("link", { name: "Pif" }).getAttribute("href")).toBe("/chat/agent%2Fa");
+  expect(within(nav).getByRole("link", { name: "Webhooks" }).getAttribute("href")).toBe("/chat/agent%2Fa?panel=webhooks");
   expect(within(nav).getByRole("link", { name: "Run history" }).getAttribute("href")).toBe(
     "/agents/agent%2Fa/webhooks/build%2Fmain/runs",
   );

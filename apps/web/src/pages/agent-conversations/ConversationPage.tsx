@@ -26,6 +26,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { detailLevel } from "../../lib/detail-level";
 import { createLiveClock } from "../../lib/live-clock";
 import { describeSchedule } from "../../lib/schedule-format";
+import { copyTranscriptCode } from "../run-page/copy-code";
 import { createConversationApprovals } from "./conversation-approvals";
 import { roomOriginText } from "./conversation-facts";
 import { conversationSummary, conversationWorking, defaultRunId, firstName, outlineRows } from "./conversation-outline";
@@ -85,7 +86,8 @@ function Conversation(props: { id: string }) {
     measure();
     onCleanup(() => { observer.disconnect(); window.removeEventListener("resize", measure); });
   });
-  return <div ref={root} class="conversation-page agent-conversations-page" data-phone={narrow() ? "" : undefined}>
+  return <div ref={root} class="conversation-page agent-conversations-page" data-phone={narrow() ? "" : undefined}
+    onClick={(event) => void copyTranscriptCode(event)}>
     <style>{chatViewStyles}</style>
     <Show when={!state.absent()} fallback={
       <div class="conversation-column">

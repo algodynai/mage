@@ -311,3 +311,138 @@ it("disables Continue with a hint when no model source is on yet, and hides the 
     second.done();
   }
 });
+
+it("aborts a stalled sign-in poll on cancel and resumes polling a new sign-in attempt", async () => {
+  vi.useFakeTimers();
+  let owned = false;
+  let pollSignal: AbortSignal | undefined;
+  vi.mocked(readAccess).mockImplementation(async () => ({
+    ...noAccess,
+    owned: owned ? [{ providerId: "openai-codex", type: "oauth" }] : [],
+    cliRuntimes: [],
+  }));
+  vi.mocked(readModels).mockImplementation(async () => owned
+    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false }]
+    : []);
+  vi.mocked(request).mockImplementation((path, method = "GET", _body?: unknown, signal?: AbortSignal) => {
+    if (path === "model-access/oauth/openai-codex" && method === "POST") {
+      const handle = pollSignal ? "h2" : "h1";
+      return Promise.resolve({ provider: "openai-codex", handle, state: "waiting-browser" });
+    }
+    if (path === "model-access/oauth/attempts/h1" && method === "GET") {
+      pollSignal = signal;
+      return new Promise(() => {});
+    }
+    if (path === "model-access/oauth/attempts/h1/cancel" && method === "POST") {
+      return Promise.resolve({ provider: "openai-codex", handle: "h1", state: "cancelled" });
+    }
+    if (path === "model-access/oauth/attempts/h2" && method === "GET") {
+      owned = true;
+      return Promise.resolve({ provider: "openai-codex", handle: "h2", state: "done" });
+    }
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  });
+  const { root, done } = mount(true);
+  const row = () => within(getByRole(root, "region", { name: "ChatGPT subscription" }));
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(row().getByRole("button", { name: "Sign in" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(row().getByRole("button", { name: "Cancel" })).toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(request).toHaveBeenCalledWith("model-access/oauth/attempts/h1", "GET", undefined, expect.any(AbortSignal));
+    expect(pollSignal?.aborted).toBe(false);
+
+    fireEvent.click(row().getByRole("button", { name: "Cancel" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pollSignal?.aborted).toBe(true);
+
+    fireEvent.click(row().getByRole("button", { name: "Sign in" }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(request).toHaveBeenCalledWith("model-access/oauth/attempts/h2", "GET", undefined, expect.any(AbortSignal));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(row().getByText("Ready")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+    done();
+  }
+});
+
+it("times out a stalled sign-in status GET and resumes polling on the next tick", async () => {
+  vi.useFakeTimers();
+  let owned = false;
+  let polls = 0;
+  let firstSignal: AbortSignal | undefined;
+  vi.mocked(readAccess).mockImplementation(async () => ({
+    ...noAccess,
+    owned: owned ? [{ providerId: "openai-codex", type: "oauth" }] : [],
+    cliRuntimes: [],
+  }));
+  vi.mocked(readModels).mockImplementation(async () => owned
+    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false }]
+    : []);
+  vi.mocked(request).mockImplementation((path, method = "GET", _body?: unknown, signal?: AbortSignal) => {
+    if (path === "model-access/oauth/openai-codex" && method === "POST") {
+      return Promise.resolve({ provider: "openai-codex", handle: "h1", state: "waiting-browser" });
+    }
+    if (path === "model-access/oauth/attempts/h1" && method === "GET") {
+      polls += 1;
+      if (polls === 1) {
+        firstSignal = signal;
+        return new Promise(() => {});
+      }
+      owned = true;
+      return Promise.resolve({ provider: "openai-codex", handle: "h1", state: "done" });
+    }
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  });
+  const { root, done } = mount(true);
+  const row = () => within(getByRole(root, "region", { name: "ChatGPT subscription" }));
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(row().getByRole("button", { name: "Sign in" }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(polls).toBe(1);
+    expect(firstSignal?.aborted).toBe(false);
+
+    // Advance past the per-request timeout and onto the next 1-second poll tick.
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(firstSignal?.aborted).toBe(true);
+    expect(polls).toBe(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(row().getByText("Ready")).toBeTruthy();
+    expect(row().queryByRole("alert")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    done();
+  }
+});
+
+it("aborts an in-flight sign-in status poll on unmount", async () => {
+  vi.useFakeTimers();
+  let pollSignal: AbortSignal | undefined;
+  vi.mocked(readAccess).mockResolvedValue({
+    ...noAccess,
+    attempts: [{ provider: "openai-codex", handle: "h1", state: "waiting-browser" }],
+    cliRuntimes: [],
+  });
+  vi.mocked(readModels).mockResolvedValue([]);
+  vi.mocked(request).mockImplementation((_path, _method, _body, signal?: AbortSignal) => {
+    pollSignal = signal;
+    return new Promise(() => {});
+  });
+  const { done } = mount(true);
+  try {
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(pollSignal?.aborted).toBe(false);
+  } finally {
+    done();
+    expect(pollSignal?.aborted).toBe(true);
+    vi.useRealTimers();
+  }
+});

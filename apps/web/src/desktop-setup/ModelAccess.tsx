@@ -21,6 +21,16 @@ const cliOrder = ["codex", "claude-code", "opencode", "pi-cli", "grok", "antigra
 const shortList = ["anthropic", "openai", "google", "openrouter", "zai", "opencode", "deepseek"];
 const cliRuntimePath = (id: string) => `model-access/cli-runtimes/${encodeURIComponent(id)}`;
 const attemptPath = (attempt: Attempt) => `model-access/oauth/attempts/${encodeURIComponent(attempt.handle)}`;
+const POLL_TIMEOUT_MS = 8_000;
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.finally(() => signal.removeEventListener("abort", onAbort)).then(resolve, reject);
+  });
+}
 
 export function ReadyMark() { return <span class="setup-ready">Ready</span>; }
 
@@ -80,34 +90,58 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
     updateAttempt(attempt);
     if (attempt.state === "failed") {
       setRowError(attempt.provider, attempt.message ?? "Sign-in failed. Try again.");
+    } else {
+      setRowError(attempt.provider, "");
     }
     if (attempt.state === "done") await reload();
   };
-  let polling = false;
-  const timer = setInterval(async () => {
-    if (polling || busy() || !attempts().length) return;
-    polling = true;
+  const activePolls = new Map<string, AbortController>();
+  const abortPoll = (provider?: string) => {
+    if (provider === undefined) {
+      for (const controller of activePolls.values()) controller.abort();
+      activePolls.clear();
+      return;
+    }
+    const controller = activePolls.get(provider);
+    if (controller) {
+      controller.abort();
+      activePolls.delete(provider);
+    }
+  };
+  const pollAttempt = async (current: Attempt) => {
+    if (activePolls.has(current.provider)) return;
+    const controller = new AbortController();
+    activePolls.set(current.provider, controller);
+    const timeoutId = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
+    const isCurrent = () => !disposed && !controller.signal.aborted && activePolls.get(current.provider) === controller
+      && !busy() && attempts().some((row) => row.handle === current.handle);
     try {
-      await Promise.all(attempts().map(async (current) => {
-        try {
-          const next = await request<Attempt>(attemptPath(current));
-          if (!disposed && !busy() && attempts().includes(current)) await finish(next);
-        } catch (cause) {
-          if (!disposed && !busy() && attempts().includes(current)) {
-            setRowError(current.provider, errorText(cause));
-            if (cause instanceof SetupError && cause.code === "attempt_not_found") updateAttempt({ ...current, state: "failed" });
-          }
-        }
-      }));
-    } finally { polling = false; }
+      const next = await raceAbort(
+        request<Attempt>(attemptPath(current), "GET", undefined, controller.signal),
+        controller.signal,
+      );
+      if (isCurrent()) await finish(next);
+    } catch (cause) {
+      if (!isCurrent()) return;
+      setRowError(current.provider, errorText(cause));
+      if (cause instanceof SetupError && cause.code === "attempt_not_found") updateAttempt({ ...current, state: "failed" });
+    } finally {
+      clearTimeout(timeoutId);
+      if (activePolls.get(current.provider) === controller) activePolls.delete(current.provider);
+    }
+  };
+  const timer = setInterval(() => {
+    if (disposed || busy() || !attempts().length) return;
+    for (const current of attempts()) void pollAttempt(current);
   }, 1000);
-  onCleanup(() => clearInterval(timer));
+  onCleanup(() => { clearInterval(timer); abortPoll(); });
 
   const confirmError = (row: string, cause: unknown, code: string, fallback: string, accept: () => Promise<void>) => {
     if (!(cause instanceof SetupError) || cause.code !== code) throw cause;
     setConfirm({ message: code === "replacement_required" ? fallback : cause.message, accept, row });
   };
   const signIn = async (id: string, warningAccepted = false, replace = false): Promise<void> => {
+    abortPoll(id);
     try { await finish(await request<Attempt>(`model-access/oauth/${id}`, "POST", { warningAccepted, replace })); }
     catch (cause) {
       if (cause instanceof SetupError && cause.code === "warning_required") {
@@ -281,6 +315,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
             <form onSubmit={(event) => {
               event.preventDefault();
               void perform(async () => {
+                abortPoll(active().provider);
                 try {
                   await finish(await request<Attempt>(`${attemptPath(active())}/answer`, "POST", { code: codes()[row.id] }));
                   setCodes((values) => ({ ...values, [row.id]: "" }));
@@ -295,6 +330,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
             </form>
           </Show>
           <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void perform(async () => {
+            abortPoll(active().provider);
             try {
               await finish(await request<Attempt>(`${attemptPath(active())}/cancel`, "POST"));
               setCodes((values) => ({ ...values, [row.id]: "" }));

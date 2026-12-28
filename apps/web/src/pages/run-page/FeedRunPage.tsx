@@ -73,10 +73,11 @@ function JobEventLookup(props: { agentId: string; run: string; jobId: string; ag
 }
 
 const crumbs = (agentId: string, agentName: string, job: boolean, runKey: string): Crumb[] => {
+  const chatHref = `/chat/${encodeURIComponent(agentId)}`;
   const items: Crumb[] = [
-    { label: agentName, href: `/chat/${encodeURIComponent(agentId)}` },
-    job ? { label: "Jobs", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Jobs panel" }
-      : { label: "Webhooks", href: `/chat/${encodeURIComponent(agentId)}`, tip: "Opens the Webhooks panel" },
+    { label: agentName, href: chatHref },
+    job ? { label: "Jobs", href: `${chatHref}?panel=jobs`, tip: "Opens the Jobs panel" }
+      : { label: "Webhooks", href: `${chatHref}?panel=webhooks`, tip: "Opens the Webhooks panel" },
   ];
   if (!job) {
     const name = webhookNameFromRunKey(runKey);

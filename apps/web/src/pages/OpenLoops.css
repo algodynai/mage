@@ -84,7 +84,8 @@
 .open-loops-skeleton i:first-child { flex: none; width: 28px; height: 28px; border-radius: 50%; }
 
 @media (max-width: 768px) {
-  .open-loops-column { padding: 8px 16px 72px; }
+  /* 4px plus the 12px of each row: text starts 16px from the screen edge. */
+  .open-loops-column { padding: 8px 4px 72px; }
   /* The top bar of the shell names the page. */
   .open-loops-head h1 { display: none; }
   .open-loops-head p { font-size: 15px; line-height: 21px; }

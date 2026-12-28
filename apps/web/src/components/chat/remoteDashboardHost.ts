@@ -346,8 +346,6 @@ export function createRemoteDashboardHost(options: RemoteDashboardHostOptions) {
   };
 }
 
-export type RemoteDashboardHost = ReturnType<typeof createRemoteDashboardHost>;
-
 /** Visible text for each failure. The text never includes a remote value except an owner name. */
 export function hostErrorText(error: HostError): string {
   switch (error.code) {

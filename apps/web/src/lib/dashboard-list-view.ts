@@ -3,7 +3,6 @@ import type { DashboardRow } from "../api/dashboards";
 import type { IconName } from "../components/ui/Icon";
 import type { LocatedDashboard } from "./dashboard-list";
 
-export type DashboardChip = { agentId: string; name: string; count: number; pressed: boolean };
 /** One row of a group. `date` reads "Today, 9:12 AM" or "Dec 17, 8:30 AM"; it is absent when the dashboard has no date. */
 export type DashboardEntry = { row: LocatedDashboard; date?: string };
 export type DashboardGroup = { label: string; rows: DashboardEntry[] };

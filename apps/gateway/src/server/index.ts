@@ -172,6 +172,7 @@ const localProfilePaths = new Set(["/api/me/profile", "/api/me/profile/photo"]);
 const singleUserCorePaths = new Set([
   ...localProfilePaths,
   "/api/me/main-agent", "/api/me/durable-mode", "/api/me/sidebar-order", "/api/me/agent-activity", "/api/me/agent-read", "/api/me/agent-focus",
+  "/api/me/open-loops", "/api/me/open-loops/exchange",
   "/api/admin/top-extensions", "/api/admin/model-quota", "/api/admin/agent-management", "/api/admin/cli-runtimes",
   "/api/admin/subagents", "/api/admin/subagents/models", "/api/admin/subagents/builtin-models", "/api/admin/subagents/profiles",
   "/api/admin/agent-conversations",

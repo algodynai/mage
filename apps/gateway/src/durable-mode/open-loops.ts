@@ -1,0 +1,208 @@
+import type { AgentConfig } from "@mage/shared";
+import { getAgent } from "../config/index.js";
+import { activityExcerpt } from "../durable/feed.js";
+import type { DurableWeb } from "../durable/web.js";
+import { roomPerson } from "../rooms/access.js";
+import { lentAvatar } from "../rooms/peer-hub.js";
+import type { RoomMessage } from "../rooms/projection.js";
+import type { RoomStore, RoomSummary } from "../rooms/store.js";
+import { resolveAvatarForApi } from "../server/agent-avatar.js";
+import { agentReadState, conversationSeenAt } from "./agent-read-store.js";
+
+export type OpenLoop = {
+  id: string;
+  type: "reply" | "run" | "thread";
+  status: "new" | "working" | "quiet";
+  agent: { id: string; name: string; avatar?: string };
+  place: {
+    kind: "main" | "thread" | "room" | "room-thread";
+    room?: { id: string; name: string };
+    thread?: { id: string; title: string };
+  };
+  text: string;
+  at: number;
+  href: string;
+};
+
+export type OpenLoopExchange = {
+  request?: { author: string; self: boolean; text: string; at: number };
+  reply?: { text: string; at: number };
+  mark?: number;
+};
+
+export type OpenLoopsInput = {
+  dataDir: string;
+  /** Absent for the owner of a single-user gateway. */
+  userId?: string;
+  /** The Durable agents that the user can see. */
+  agents: AgentConfig[];
+  web: DurableWeb;
+  /** Absent when the user cannot use rooms. */
+  rooms?: RoomStore;
+  /** A signed-in device cannot open a room with a borrowed agent. */
+  mayOpenRoom(roomId: string): boolean;
+};
+
+const textLength = 240;
+/** `["a", agent, thread]` or `["r", room, thread]`. A run adds its agent, so it has no exchange. */
+const loopId = (...parts: (string | null)[]) => Buffer.from(JSON.stringify(parts)).toString("base64url");
+const href = (base: string, thread?: string) => base + (thread ? "?thread=" + encodeURIComponent(thread) : "");
+
+function localAgent(agent: AgentConfig): OpenLoop["agent"] {
+  const avatar = resolveAvatarForApi(agent);
+  return { id: agent.id, name: agent.name, ...(avatar && { avatar }) };
+}
+
+function roomAgent(rooms: RoomStore, roomId: string, agentId: string, authorName?: string): OpenLoop["agent"] {
+  const member = rooms.membership(roomId, agentId);
+  if (member?.peer) {
+    const { name = authorName ?? agentId, avatar, avatarVersion } = rooms.linked?.advertised(member) ?? {};
+    return { id: agentId, name, ...lentAvatar({ avatar }, avatarVersion, agentId, `/api/rooms/${roomId}/agent-avatar`) };
+  }
+  const agent = getAgent(agentId);
+  return agent ? localAgent(agent) : { id: agentId, name: authorName ?? agentId };
+}
+
+async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput): Promise<OpenLoop[]> {
+  // The first list read sets the baseline, also when there is no conversation yet.
+  const read = await agentReadState(dataDir, userId, undefined, true);
+  const loops = await Promise.all(agents.map(async (agent) => {
+    const conversations = await web.loopConversations(agent, userId ?? "local");
+    return conversations.flatMap((conversation): OpenLoop[] => {
+      const { thread, running, finishedReply, lastRequest, lastMessageAt } = conversation;
+      const threadId = thread?.id ?? null;
+      const item = {
+        agent: localAgent(agent),
+        place: thread ? { kind: "thread" as const, thread } : { kind: "main" as const },
+        href: href("/chat/" + encodeURIComponent(agent.id), thread?.id),
+      };
+      if (running) {
+        return [{ ...item, id: loopId("a", agent.id, threadId, agent.id), type: "run", status: "working",
+          text: activityExcerpt(lastRequest?.text ?? "", textLength), at: lastRequest?.timestamp ?? lastMessageAt ?? 0 }];
+      }
+      if (finishedReply && finishedReply.at > conversationSeenAt(read, agent.id, threadId)) {
+        return [{ ...item, id: loopId("a", agent.id, threadId), type: "reply", status: "new",
+          text: activityExcerpt(finishedReply.text, textLength), at: finishedReply.at }];
+      }
+      if (!thread || lastMessageAt === undefined) return [];
+      return [{ ...item, id: loopId("a", agent.id, threadId), type: "thread", status: "quiet", text: activityExcerpt(thread.title, textLength), at: lastMessageAt }];
+    });
+  }));
+  return loops.flat();
+}
+
+function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string): OpenLoop[] {
+  const state = rooms.listedState(room.id, userId);
+  const threads = rooms.threads(room.id).filter((thread) => !thread.closed);
+  return [undefined, ...threads].flatMap((thread): OpenLoop[] => {
+    const place: OpenLoop["place"] = {
+      kind: thread ? "room-thread" : "room",
+      room: { id: room.id, name: room.name },
+      ...(thread && { thread: { id: thread.id, title: thread.title } }),
+    };
+    const link = href("/rooms/" + encodeURIComponent(room.id), thread?.id);
+    const loops: OpenLoop[] = rooms.liveRuns(room.id, thread?.id).map((run) => {
+      const request = rooms.message(room.id, run.messageId, thread?.id);
+      return { id: loopId("r", room.id, thread?.id ?? null, run.agentId), type: "run", status: "working",
+        agent: roomAgent(rooms, room.id, run.agentId), place, href: link,
+        text: activityExcerpt(request?.text ?? "", textLength), at: request?.timestamp ?? 0 };
+    });
+    const id = loopId("r", room.id, thread?.id ?? null);
+    const reply = rooms.newestMessage(room.id, thread?.id, "agent");
+    const unread = !!reply && (thread
+      ? reply.seq > rooms.threadReadSeq(thread.id, userId) && reply.timestamp > state.threadBaselineAt
+      : reply.seq > state.readSeq);
+    if (unread) {
+      loops.push({ id, type: "reply", status: "new", agent: roomAgent(rooms, room.id, reply.agentId!, reply.authorName), place,
+        href: link, text: activityExcerpt(reply.text, textLength), at: reply.timestamp });
+    } else if (thread && !loops.length) {
+      const last = rooms.newestMessage(room.id, thread.id, "any");
+      const agentId = reply?.agentId ?? rooms.lastMentionedAgent(thread.id);
+      // A thread with no agent message and no mention is only between people.
+      if (last && agentId) {
+        loops.push({ id, type: "thread", status: "quiet", agent: roomAgent(rooms, room.id, agentId, reply?.authorName), place,
+          href: link, text: activityExcerpt(thread.title, textLength), at: last.timestamp });
+      }
+    }
+    return loops;
+  });
+}
+
+const statusOrder = { new: 0, working: 1, quiet: 2 };
+
+/** The open loops of one user, grouped by status and in display order. */
+export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
+  const user = input.userId ?? "local";
+  const [loops, rooms] = await Promise.all([privateLoops(input), input.rooms?.listAccessibleRooms(user) ?? []]);
+  for (const room of rooms) {
+    // The private reads take time: check the access again, without a gap before the room reads.
+    if (input.rooms!.mayAccess(room.id, user) && input.mayOpenRoom(room.id)) loops.push(...roomLoops(input.rooms!, room, user));
+  }
+  return loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
+    (a.status === "quiet" ? a.at - b.at : b.at - a.at));
+}
+
+async function privateExchange(
+  { agents, web, userId, dataDir }: OpenLoopsInput, agentId: string, threadId: string | null,
+): Promise<OpenLoopExchange | undefined> {
+  const agent = agents.find(({ id }) => id === agentId);
+  if (!agent) return;
+  const user = userId ?? "local";
+  const [conversation] = await web.loopConversations(agent, user, threadId);
+  if (!conversation) return;
+  const read = await agentReadState(dataDir, userId, undefined, true);
+  const { finishedReply, latest, lastRequest } = conversation;
+  const unread = !!finishedReply && finishedReply.at > conversationSeenAt(read, agentId, threadId);
+  const reply = unread || latest?.role !== "user" ? finishedReply : undefined;
+  const request = reply ? conversation.request : lastRequest;
+  return {
+    ...(request && { request: {
+      author: request.sender || roomPerson(user).name,
+      self: !request.senderId || request.senderId === user,
+      text: request.text, at: request.timestamp,
+    } }),
+    ...(reply && { reply: { text: reply.text, at: reply.at }, mark: reply.at }),
+  };
+}
+
+async function roomExchange(
+  { rooms, userId, mayOpenRoom }: OpenLoopsInput, roomId: string, threadId: string | undefined,
+): Promise<OpenLoopExchange | undefined> {
+  const user = userId ?? "local";
+  const room = await rooms?.resolve(roomId, user);
+  if (!rooms || !room || !mayOpenRoom(room.id) || (threadId !== undefined && !rooms.thread(room.id, threadId))) return;
+  const state = rooms.listedState(room.id, user);
+  const newest = rooms.newestMessage(room.id, threadId, "agent");
+  const unread = !!newest && (threadId === undefined ? newest.seq > state.readSeq
+    : newest.seq > rooms.threadReadSeq(threadId, user) && newest.timestamp > state.threadBaselineAt);
+  const last = rooms.newestMessage(room.id, threadId, "any");
+  const asked = !unread && !!last && last.authorKind === "user" && !last.agentId;
+  const reply = asked ? undefined : newest;
+  const answered = reply?.replyTo?.at(-1);
+  const request: RoomMessage | undefined = !reply ? (asked ? last : undefined)
+    : (answered ? rooms.message(room.id, answered, threadId) : undefined) ??
+      rooms.newestMessage(room.id, threadId, "person", reply.seq);
+  return {
+    ...(request && { request: {
+      author: request.authorName,
+      self: !request.agentId && request.authorId === user,
+      text: request.text, at: request.timestamp,
+    } }),
+    ...(reply && { reply: { text: reply.text, at: reply.timestamp }, mark: reply.seq }),
+  };
+}
+
+/** The last exchange of a reply or thread item. Undefined for an unknown ID and for a forbidden one. */
+export async function openLoopExchange(input: OpenLoopsInput, id: string): Promise<OpenLoopExchange | undefined> {
+  let parts: unknown;
+  try {
+    parts = JSON.parse(Buffer.from(id, "base64url").toString("utf8"));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(parts) || parts.length !== 3) return;
+  const [kind, owner, thread] = parts as unknown[];
+  if (typeof owner !== "string" || (thread !== null && (typeof thread !== "string" || !thread))) return;
+  if (kind === "a") return privateExchange(input, owner, thread);
+  if (kind === "r") return roomExchange(input, owner, thread ?? undefined);
+}

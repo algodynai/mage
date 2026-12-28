@@ -9,6 +9,8 @@ type Activity = {
   lastResponseThread?: string | null;
   /** When Main's and each open thread's newest reply finished; 0 while it runs or has no reply. */
   replies?: { main: number; threads: Record<string, number> };
+  /** When the replies of `replies` started: the time of their feed items. */
+  replyStarts?: { main: number; threads: Record<string, number> };
   excerpt: string;
   unread: boolean;
   workingThread?: string;
@@ -34,12 +36,20 @@ let snapshotReadAt = 0;
 /** When the read behind the current snapshot started. A change after that moment is not in it. */
 export const agentActivityReadAt = () => snapshotReadAt;
 let saveRead: ((id: string, entry: Activity) => void) | undefined;
+let saveConversationRead: ((id: string, thread: string | null, seenAt: number) => void) | undefined;
 
-/** Acknowledge the newest reply only when the displayed conversation owns and shows it. */
+/**
+ * Mark the displayed conversation read up to its reply, when the feed shows that reply.
+ * The agent mark moves only when this conversation owns the agent's newest reply.
+ */
 export function markAgentRead(id: string, items: readonly FeedItem[], thread?: string) {
   const entry = agentActivity(id);
-  if (!entry?.unread || entry.lastResponseThread !== (thread ?? null)) return;
-  if (items.some((item) => item.role === "assistant" && item.timestamp === entry.lastResponseAt)) saveRead?.(id, entry);
+  if (!entry) return;
+  const shown = (at: number) => items.some((item) => item.role === "assistant" && item.timestamp === at);
+  const replyAt = thread ? entry.replies?.threads[thread] : entry.replies?.main;
+  const startedAt = thread ? entry.replyStarts?.threads[thread] : entry.replyStarts?.main;
+  if (replyAt && startedAt && shown(startedAt)) saveConversationRead?.(id, thread ?? null, replyAt);
+  if (entry.unread && entry.lastResponseThread === (thread ?? null) && shown(entry.lastResponseAt)) saveRead?.(id, entry);
 }
 
 export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
@@ -145,7 +155,27 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
       }
     })();
   };
+  const conversationMarks = new Map<string, number>();
+  const markConversation = (id: string, thread: string | null, seenAt: number) => {
+    const key = JSON.stringify([id, thread]);
+    const sent = conversationMarks.get(key) ?? 0;
+    if (seenAt <= sent) return;
+    conversationMarks.set(key, seenAt);
+    void (async () => {
+      try {
+        const result = await apiFetch(API_BASE + "/me/agent-read", {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agentId: id, thread, seenAt }), signal: signal(),
+        });
+        if (result.ok) return;
+      } catch {
+        // A later snapshot or visibility change can retry the mark.
+      }
+      if (conversationMarks.get(key) === seenAt) conversationMarks.set(key, sent);
+    })();
+  };
   saveRead = mark;
+  saveConversationRead = markConversation;
   const update = () => { void refresh(); };
   const poll = window.setInterval(update, 60_000);
   window.addEventListener("focus", update);
@@ -180,6 +210,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
       document.removeEventListener("visibilitychange", update);
       if (saveRead === mark) {
         saveRead = undefined;
+        saveConversationRead = undefined;
         batch(() => {
           setSnapshot({});
           setExits(new Map());

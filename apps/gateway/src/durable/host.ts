@@ -3314,10 +3314,12 @@ export class DurableHost {
     return !busy && await this.deliveries.settledFor(owner);
   }
 
-  private async conversationActivity(owner: string) {
+  /** Main and each open private thread. With `only`, that one conversation, also when it is a closed thread. */
+  private async conversationActivity(owner: string, only?: string | null) {
     if (!await this.mayReadFeed(owner, owner)) return;
-    const main = await this.mainFor(owner);
-    const threads = Object.entries(await this.threadsFor(owner)).filter(([, thread]) => !thread.closed);
+    const main = only ? undefined : await this.mainFor(owner);
+    const threads = only === null ? [] : Object.entries(await this.threadsFor(owner))
+      .filter(([id, thread]) => only === undefined ? !thread.closed : id === only);
     const [mainActivity, threadActivities] = await Promise.all([
       this.feed.activity(main),
       Promise.all(threads.map(async ([id, thread]) => ({
@@ -3330,6 +3332,18 @@ export class DurableHost {
   async conversationReplies(owner: string) {
     const activity = await this.conversationActivity(owner);
     return activity && responseTimes(activity);
+  }
+
+  /** The conversations of the open-loops list. A thread that does not exist gives no conversation. */
+  async loopConversations(owner: string, only?: string | null) {
+    const conversations = await this.conversationActivity(owner, only);
+    if (!conversations) return [];
+    const { mainActivity, threadActivities } = conversations;
+    return [
+      ...(only ? [] : [{ thread: null, ...mainActivity }]),
+      ...threadActivities.map(({ id, thread, activity }) =>
+        ({ thread: { id, title: thread.title ?? "New thread" }, ...activity })),
+    ];
   }
 
   async activity(owner: string) {
@@ -3369,7 +3383,8 @@ export class DurableHost {
         main: mainActivity.replyDoneAt ?? 0,
         threads: Object.fromEntries(threadActivities.map(({ id, activity }) => [id, activity.replyDoneAt ?? 0])),
       },
-      responses: responseTimes(conversations),
+      // When each newest reply started: the time of its feed item. "replies" has the finish times.
+      replyStarts: responseTimes(conversations),
       excerpt: mainActivity.excerpt,
       ...(mainActivity.ownExcerpt && { ownExcerpt: true as const }),
       ...(workingThread !== undefined && { workingThread }),

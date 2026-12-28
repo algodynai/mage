@@ -55,6 +55,7 @@ const activitySchema = z.object({
   lastResponseAt: timestamp,
   lastResponseThread: z.string().nullable().optional(),
   replies: z.object({ main: timestamp, threads: z.record(z.string(), timestamp) }).optional(),
+  replyStarts: z.object({ main: timestamp, threads: z.record(z.string(), timestamp) }).optional(),
   excerpt: z.string(),
   workingThread: z.string().optional(),
   working: z.object({ main: z.boolean(), threads: z.array(z.string()) }).optional(),
@@ -131,9 +132,9 @@ export function createAgentActivityRoutes(deps: {
       Promise.all(local.map(async (agent) => {
         const activity = await web.activity(agent, userId ?? "local");
         if (!activity) return [agent.id, undefined] as const;
-        const { responses, ...entry } = activity;
+        const responses = activity.replyStarts;
         const thread = Object.hasOwn(saved, agent.id) ? saved[agent.id].thread : null;
-        return [agent.id, { ...entry, focus: { thread: openSavedThread(responses, thread), replies: responses } }] as const;
+        return [agent.id, { ...activity, focus: { thread: openSavedThread(responses, thread), replies: responses } }] as const;
       })),
       trusted && !forLink ? remoteActivity() : [],
     ]);

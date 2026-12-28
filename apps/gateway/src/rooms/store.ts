@@ -189,6 +189,10 @@ function migrate(db: Database.Database) {
     const roomColumns = db.pragma("table_info(rooms)") as { name: string }[];
     if (!roomColumns.some(({ name }) => name === "hostPeer")) db.exec("ALTER TABLE rooms ADD COLUMN hostPeer TEXT");
     if (!roomColumns.some(({ name }) => name === "archivedAt")) db.exec("ALTER TABLE rooms ADD COLUMN archivedAt INTEGER");
+    const userStateColumns = db.pragma("table_info(room_user_state)") as { name: string }[];
+    if (!userStateColumns.some(({ name }) => name === "threadBaselineAt")) {
+      db.exec("ALTER TABLE room_user_state ADD COLUMN threadBaselineAt INTEGER");
+    }
     migrateMentionLog(db);
   }).immediate();
 }
@@ -245,6 +249,12 @@ export class RoomStore {
           pinned INTEGER NOT NULL DEFAULT 0,
           readSeq INTEGER,
           PRIMARY KEY (roomId, userId)
+        );
+        CREATE TABLE IF NOT EXISTS room_thread_user_state (
+          threadId TEXT NOT NULL REFERENCES room_threads(id) ON DELETE CASCADE,
+          userId TEXT NOT NULL,
+          readSeq INTEGER NOT NULL,
+          PRIMARY KEY (threadId, userId)
         );
         CREATE TABLE IF NOT EXISTS room_agents (
           roomId TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -547,12 +557,7 @@ export class RoomStore {
       if (!room || !this.mayAccess(room.id, userId)) return [];
       const { id } = room;
       const db = this.open();
-      db.prepare(`
-        INSERT INTO room_user_state (roomId, userId, readSeq) VALUES (?, ?, ?)
-        ON CONFLICT (roomId, userId) DO UPDATE SET readSeq = excluded.readSeq WHERE readSeq IS NULL
-      `).run(id, userId, this.lastSeq(id));
-      const state = db.prepare("SELECT pinned, readSeq FROM room_user_state WHERE roomId = ? AND userId = ?")
-        .get(id, userId) as { pinned: number; readSeq: number };
+      const state = this.listedState(id, userId);
       // Thread runs make the room busy, but a thread reply never lights the room's unread mark.
       const unread = !this.runs.has(id) && !!db.prepare(`
         SELECT 1 FROM room_log WHERE roomId = ? AND seq > ?
@@ -562,6 +567,65 @@ export class RoomStore {
       return [{ ...metadata, pinned: !!state.pinned, unread, working: this.runs.has(id) || this.threadWorking(id),
         ...(archivedAt != null && { archivedAt }) }];
     });
+  }
+
+  /** The room state of a user who lists the room. The first listing sets the read position and the thread baseline. */
+  listedState(roomId: string, userId: string) {
+    const db = this.open();
+    db.prepare(`
+      INSERT INTO room_user_state (roomId, userId, readSeq, threadBaselineAt) VALUES (?, ?, ?, ?)
+      ON CONFLICT (roomId, userId) DO UPDATE SET readSeq = COALESCE(readSeq, excluded.readSeq),
+        threadBaselineAt = COALESCE(threadBaselineAt, excluded.threadBaselineAt)
+      WHERE readSeq IS NULL OR threadBaselineAt IS NULL
+    `).run(roomId, userId, this.lastSeq(roomId), this.clock());
+    return db.prepare("SELECT pinned, readSeq, threadBaselineAt FROM room_user_state WHERE roomId = ? AND userId = ?")
+      .get(roomId, userId) as { pinned: number; readSeq: number; threadBaselineAt: number };
+  }
+
+  threadReadSeq(threadId: string, userId: string): number {
+    return this.open().prepare("SELECT readSeq FROM room_thread_user_state WHERE threadId = ? AND userId = ?")
+      .pluck().get(threadId, userId) as number | undefined ?? 0;
+  }
+
+  markThreadRead(roomId: string, threadId: string, userId: string, seq: number) {
+    this.open().prepare(`
+      INSERT INTO room_thread_user_state (threadId, userId, readSeq) VALUES (?, ?, ?)
+      ON CONFLICT (threadId, userId) DO UPDATE SET readSeq = MAX(readSeq, excluded.readSeq)
+    `).run(threadId, userId, Math.min(seq, this.lastSeq(roomId, threadId)));
+  }
+
+  /**
+   * The newest message of a room or thread from a person, from an agent, or from either. An agent message is one
+   * that the feed shows as an agent message, which includes a post that an agent made for a user.
+   */
+  newestMessage(roomId: string, threadId: string | undefined, from: "agent" | "person" | "any", before?: number): RoomMessage | undefined {
+    const scope = scopeOf(threadId);
+    const agent = "(authorKind = 'agent' OR (authorKind = 'user' AND agentId IS NOT NULL))";
+    const person = "(authorKind = 'user' AND agentId IS NULL)";
+    const filter = from === "agent" ? agent : from === "person" ? person : `(${agent} OR ${person})`;
+    const row = this.open().prepare(projectedLog(scope) + ` WHERE ${scope.key} = ? AND ${filter} AND seq < ? ORDER BY seq DESC LIMIT 1`)
+      .get(threadId ?? roomId, before ?? Number.MAX_SAFE_INTEGER) as StoredMessage | undefined;
+    return row && decode(row);
+  }
+
+  message(roomId: string, id: string, threadId?: string): RoomMessage | undefined {
+    const scope = scopeOf(threadId);
+    const row = this.open().prepare(projectedLog(scope) + ` WHERE ${scope.key} = ? AND id = ?`)
+      .get(threadId ?? roomId, id) as StoredMessage | undefined;
+    return row && decode(row);
+  }
+
+  /** The agent that a person mentioned last in a thread. */
+  lastMentionedAgent(threadId: string): string | undefined {
+    const mentions = this.open().prepare(`
+      SELECT mentions FROM room_thread_log WHERE threadId = ? AND authorKind = 'user' AND agentId IS NULL AND mentions != '[]'
+      ORDER BY seq DESC LIMIT 1
+    `).pluck().get(threadId) as string | undefined;
+    return mentions === undefined ? undefined : (JSON.parse(mentions) as string[]).at(-1);
+  }
+
+  liveRuns(roomId: string, threadId?: string): RoomRunStatus[] {
+    return [...this.runs.get(threadId === undefined ? roomId : "thread:" + threadId)?.values() ?? []];
   }
 
   isArchived(roomId: string): boolean {

@@ -570,12 +570,17 @@ export class DurableWeb {
 
   async activity(agent: AgentConfig, owner: string) {
     const host = await this.listedHost(agent);
-    return host ? host.activity(owner) : { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, responses: { main: 0, threads: {} as Record<string, number> }, excerpt: "" };
+    return host ? host.activity(owner) : { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} as Record<string, number> }, excerpt: "" };
   }
 
   async conversationReplies(agent: AgentConfig, owner: string) {
     const host = await this.listedHost(agent);
     return host ? host.conversationReplies(owner) : { main: 0, threads: {} as Record<string, number> };
+  }
+
+  async loopConversations(agent: AgentConfig, owner: string, only?: string | null) {
+    const host = await this.listedHost(agent);
+    return host ? host.loopConversations(owner, only) : [];
   }
 
   resumeExisting(agents: readonly AgentConfig[]) {

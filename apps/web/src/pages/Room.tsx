@@ -30,6 +30,8 @@ import { impersonationStatus } from "../components/ImpersonationBanner";
 import { namesSentence } from "../lib/names-sentence";
 import { copyTranscriptCode } from "./run-page/copy-code";
 import { RoomDocsPanel, RoomPanel } from "../components/rooms/RoomPanel";
+import { RoomFilePanel } from "../components/rooms/RoomFilePreview";
+import type { ChatProjectFile } from "../api/chat-projects";
 import { replyRoomFileIds, RoomFileCard } from "../components/rooms/RoomFileCard";
 import { createRoomDraft, RoomComposer } from "../components/rooms/RoomComposer";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
@@ -84,6 +86,7 @@ type RoomPanelState =
   | { kind: "room"; section?: "files" }
   | { kind: "docs"; edit?: "instructions" }
   | { kind: "runs" }
+  | { kind: "file"; file: ChatProjectFile; back?: "room" }
   | { kind: "run"; selection: RoomTurnSelection; disclosures: RoomRunDisclosures; back?: "room" };
 
 function RoomView(props: { room: RoomRef }) {
@@ -203,6 +206,16 @@ function RoomView(props: { room: RoomRef }) {
     setFilesRequest((request) => request + 1);
     setPanel({ kind: "room", section: "files" });
   };
+  const showFile = (file: ChatProjectFile, back?: "room") => setPanel({ kind: "file", file, back });
+  /** A card whose file is not listed (not loaded yet, or deleted) opens the Files list. */
+  function openFileCard(fileId?: string) {
+    const file = filesById().get(fileId ?? "");
+    if (file) showFile(file);
+    else openFiles();
+    // An agent can update a file under the same ID, so the next preview needs the new metadata.
+    void refreshFiles();
+  }
+  const fileState = () => { const current = panel(); return current?.kind === "file" ? current : undefined; };
   const selectedRun = createMemo(() => {
     const selected = panel();
     return selected?.kind === "run" ? selected.selection : undefined;
@@ -256,6 +269,10 @@ function RoomView(props: { room: RoomRef }) {
   const docsVisited = createMemo((visited: boolean) => !!panel() && (visited || instructionsPressed()), false);
   function backToRoom() {
     openRoom();
+    if (!isPhone()) roomButton.focus();
+  }
+  function backToFiles() {
+    openFiles();
     if (!isPhone()) roomButton.focus();
   }
   const openShare = () => setSharing(true);
@@ -711,7 +728,7 @@ function RoomView(props: { room: RoomRef }) {
                       status={feed.roomStatus()} viewerId={viewerId()} owner={context().role === "owner"} onOpenRun={openRun} />}
                     showAttachmentCards resolveUserAttachmentUrl={(file) => roomFileHref(room, file.fileId!)}
                     roomReplyFiles={(reply) => <For each={fileIdsByReply().get(reply.id)}>{(id) =>
-                      <Show when={filesById().get(id)}>{(file) => <RoomFileCard file={file()} onOpen={openFiles} />}</Show>
+                      <Show when={filesById().get(id)}>{(file) => <RoomFileCard file={file()} onOpen={() => openFileCard(id)} />}</Show>
                     }</For>}
                     userContent={(item, images) => <>
                       <UserImageThumbnails images={images.thumbs()} onError={images.fail} resolveUrl={images.resolveUrl} />
@@ -722,7 +739,7 @@ function RoomView(props: { room: RoomRef }) {
                       </Show>
                       <For each={item().attachments?.filter((file) => !images.thumbs().includes(file))}>{(attachment) =>
                         <RoomFileCard file={{ name: attachment.filename, mimeType: attachment.mimeType,
-                          size: filesById().get(attachment.fileId ?? "")?.size }} onOpen={openFiles} />
+                          size: filesById().get(attachment.fileId ?? "")?.size }} onOpen={() => openFileCard(attachment.fileId)} />
                       }</For>
                     </>} />
                   <Show when={feed.status() === "error"}>
@@ -799,7 +816,7 @@ function RoomView(props: { room: RoomRef }) {
           if (selected.length) void upload(selected);
         }} />
         <Show when={!!panel()}>
-          <ChatSidePanel label={instructionsPressed() ? "Instructions and notes" : facesPressed() ? "Room" : runsPressed() ? "Agent Conversations" : "Run"}
+          <ChatSidePanel label={instructionsPressed() ? "Instructions and notes" : facesPressed() ? "Room" : runsPressed() ? "Agent Conversations" : fileState() ? "File preview" : "Run"}
             durableShell={!isPhone()} phoneStage={isPhone()}>
             <div class="panel-surface" onClick={(event) => void copyTranscriptCode(event)}>
               <Show when={roomState()}>
@@ -809,7 +826,7 @@ function RoomView(props: { room: RoomRef }) {
                   files={files.error ? undefined : files.latest} filesLoading={files.loading} filesError={!!files.error}
                   onRefresh={loadDetail} onRefreshFiles={() => void refreshFiles()} onUpload={() => input.click()}
                   onDropFiles={(dropped) => void upload(dropped)} uploading={uploading()} onShare={openShare}
-                  onOpenRun={(selection) => openRun(selection, "room")}
+                  onOpenRun={(selection) => openRun(selection, "room")} onOpenFile={(file) => showFile(file, "room")}
                   onClose={closePanel} onExit={leaveView} />
               </Show>
               <Show when={docsVisited()}>
@@ -824,6 +841,10 @@ function RoomView(props: { room: RoomRef }) {
                     canStop={!impersonationStatus()?.active} onClose={closePanel} />}
                 </Show>
               </Show>
+              <Show when={fileState()} keyed>{(state) =>
+                <RoomFilePanel room={room} file={state.file} onClose={closePanel}
+                  onBack={state.back === "room" ? backToFiles : undefined} />
+              }</Show>
               <Show when={selectedRun()} keyed>{(selection) =>
                 <RoomRunPanel room={{ ...room, threadId: threadParam() }} selection={selection} onClose={closePanel}
                   onBack={canGoBack() ? backToRoom : undefined}

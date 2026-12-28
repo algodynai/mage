@@ -115,7 +115,7 @@ it("still opens the file dialog from the Files Upload button", () => {
   const detail = { id: "r1", name: "Harvest", role: "owner", ownerUserId: "u1", owner: person, people: [person], agents: [], shares: [] } as unknown as RoomDetail;
   const directory = { available: () => [], profile: () => undefined, loading: () => false, refresh: () => undefined } as unknown as ReturnType<typeof createRoomDirectory>;
   const stop = render(() => <RoomPanel room={{ id: "r1" }} detail={detail} agents={[]} directory={directory} multiUser={false}
-    status={{}} filesRequest={1} onOpenRun={() => undefined} files={{ items: [] }} filesLoading={false} filesError={false}
+    status={{}} filesRequest={1} onOpenRun={() => undefined} onOpenFile={() => undefined} files={{ items: [] }} filesLoading={false} filesError={false}
     onRefresh={async () => true} onRefreshFiles={() => undefined} onUpload={onUpload} onDropFiles={() => undefined}
     uploading={false} onShare={() => undefined} onClose={() => undefined} onExit={() => undefined} />, host);
   fireEvent.click(within(host).getByRole("button", { name: "Upload" }));
@@ -162,7 +162,7 @@ it("shows live room agent status and counts elapsed time from the request", asyn
     }}
     filesLoading={false} filesError={false} onRefresh={async () => true} onRefreshFiles={() => undefined}
     onUpload={() => undefined} onDropFiles={() => undefined} uploading={false} onShare={() => undefined}
-    onOpenRun={onOpenRun} onClose={() => undefined} onExit={() => undefined} />, root);
+    onOpenRun={onOpenRun} onOpenFile={() => undefined} onClose={() => undefined} onExit={() => undefined} />, root);
   try {
     await vi.advanceTimersByTimeAsync(0);
     const working = q().getByRole("button", { name: "Pilot is working. Open the run" });

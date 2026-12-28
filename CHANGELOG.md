@@ -19,10 +19,12 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - The Jobs panel opens on an **Active** tab, and switched-off jobs are under **Disabled**. Jobs that need attention are on top, with the reason and the fix. Runs are hidden until you select **Show runs**, and rows keep their place while the panel is open. A switch off or on has an **Undo**.
 - The Jobs dot now also shows a job that is paused for a reconnect, and ignores jobs that you switched off.
+- In a Room, a click on a file card or a listed file now opens the file in the side panel, beside the conversation.
 - A scheduled job that paused to reconnect an account now runs again by itself after the reconnect, or after a successful **Run now**. The chat banner has no **Resume** button.
 
 ### Fixed
 
+- HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
 - Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
 - A compaction in the middle of a task no longer silently cuts the running request to 500 characters. The request stays up to 3,000 characters when the summary has the space, and a cut request says how much is missing and how to read it.
 - Agent runs and private job and webhook runs can now list, search and read their own current conversation with `session_history`.

@@ -26,7 +26,6 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { RoomAgentAvatar, RoomPersonAvatar } from "./RoomAgentAvatar";
 import { Tooltip } from "../ui/Tooltip";
 import { formatElapsed, type RoomRunSelection } from "./MentionPill";
-import { RoomFilePreview } from "./RoomFilePreview";
 import { fileExtension, fileTypeLabel, roomFileIcon } from "./roomFiles";
 import "./RoomPanel.css";
 
@@ -296,6 +295,7 @@ export function RoomPanel(props: {
   /** The status follows a thread feed, not the room. */
   threadId?: string;
   onOpenRun: (selection: RoomRunSelection) => void;
+  onOpenFile: (file: ChatProjectFile) => void;
   filesRequest?: number;
   files?: RoomFileData;
   filesLoading: boolean;
@@ -315,7 +315,6 @@ export function RoomPanel(props: {
   const [fileError, setFileError] = createSignal("");
   const [confirm, setConfirm] = createSignal(false);
   const [confirmError, setConfirmError] = createSignal("");
-  const [previewing, setPreviewing] = createSignal<ChatProjectFile>();
   const owner = () => props.detail.role === "owner";
   const personal = () => props.detail.shares.some((share) => share.kind === "user" && share.id === props.viewerId);
   const allShare = () => props.detail.shares.find((share) => share.kind === "all");
@@ -471,7 +470,7 @@ export function RoomPanel(props: {
                 <For each={props.files?.items} fallback={<li class="room-panel-empty">No files yet.</li>}>{(file) => <li class="room-panel-file">
                   <span class="room-panel-fi"><Icon name={roomPanelFileIcon(file)} aria-hidden="true" /></span>
                   <span class="room-panel-copy">
-                    <button type="button" class="room-panel-nm room-panel-file-open" onClick={() => setPreviewing(file)}>{file.name}</button>
+                    <button type="button" class="room-panel-nm room-panel-file-open" onClick={() => props.onOpenFile(file)}>{file.name}</button>
                     <span class="room-panel-desc">{[fileTypeLabel(file), formatFileSize(file.size)].filter(Boolean).join(" · ")}</span>
                   </span>
                   <button type="button" class="room-panel-icon-btn room-panel-rm" aria-label={"Delete " + file.name} title="Delete" onClick={async (event) => {
@@ -495,7 +494,6 @@ export function RoomPanel(props: {
         </footer>
       </Show>
     </div>
-    <Show when={previewing()} keyed>{(file) => <RoomFilePreview room={props.room} file={file} onClose={() => setPreviewing(undefined)} />}</Show>
     <Show when={confirm()}>
       <ConfirmDialog title={owner() ? "Delete room?" : "Leave room?"}
         description={owner() ? "This deletes the room and its shared history." : general()

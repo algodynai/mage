@@ -202,6 +202,19 @@ beforeEach(async ({ onTestFinished }) => {
   onTestFinished(() => fs.rm(directory, { recursive: true, force: true }));
 });
 
+describe("HTML preview page", () => {
+  it("carries its own policy, so previewed HTML can load CDN resources and stays isolated", async () => {
+    const { api } = await import("./api.core.js");
+    const response = await api.request("/html-preview");
+    const domains = "https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com";
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toMatch(/^text\/html/);
+    expect(response.headers.get("content-security-policy")).toBe(
+      `default-src 'none'; script-src 'unsafe-inline' ${domains}; style-src 'unsafe-inline' ${domains}; img-src data: ${domains}; font-src data: ${domains}; media-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts`,
+    );
+  });
+});
+
 describe("api core session resolution", () => {
   beforeEach(async () => {
     vi.resetModules();

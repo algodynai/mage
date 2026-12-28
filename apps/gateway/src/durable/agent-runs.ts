@@ -164,6 +164,8 @@ export type ConversationPageQuery = {
   rooms?: string[];
   /** Only conversations that started on this gateway. */
   here?: boolean;
+  /** No conversation that crossed to or from a linked gateway. */
+  local?: boolean;
 };
 
 export type PagePosition = { time: number; id: string };
@@ -369,8 +371,11 @@ const OWNED = "CASE WHEN conversations.room_id IS NULL THEN conversations.acting
 /** The stored title, or else the title from the first visible run. A hidden task must not show or match. */
 const SHOWN_TITLE = `COALESCE(NULLIF(conversations.title, ''), title_of((SELECT runs.task FROM runs
   WHERE runs.conversation_id = conversations.id AND ${VISIBLE} ORDER BY runs.started_at, runs.rowid LIMIT 1)))`;
+/** A conversation that crossed to or from a linked gateway: one of its runs, or requests, did. */
+const CROSSED = "SELECT conversation_id FROM runs WHERE asked_peer IS NOT NULL OR caller_peer IS NOT NULL";
 const VISIBLE_RUNS = `FROM runs JOIN conversations ON conversations.id = runs.conversation_id
-  WHERE ${OWNED} AND ${VISIBLE} AND (@here = 0 OR conversations.origin_gateway IS NULL)`;
+  WHERE ${OWNED} AND ${VISIBLE} AND (@here = 0 OR conversations.origin_gateway IS NULL)
+  AND (@local = 0 OR runs.conversation_id NOT IN (${CROSSED}))`;
 const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = @agent) AND (@q IS NULL
   OR instr(fold(runs.task), @q) OR instr(fold(${SHOWN_TITLE}), @q)
   OR (runs.asked_peer IS NULL AND runs.asked_agent IN (SELECT value FROM json_each(@named)))
@@ -378,7 +383,7 @@ const MATCHES = `((@agent IS NULL OR ${ASKED_WIRE} = @agent OR ${CALLER_WIRE} = 
   OR instr(fold(runs.asked_name), @q) OR instr(fold(runs.caller_name), @q)))`;
 
 /** `named` are the local agents whose name contains `q`. Their names are in the config, not here. */
-type PageFilter = { users: string; visible: string; rooms: string; agent: string | null; q: string | null; named: string; here: number };
+type PageFilter = { users: string; visible: string; rooms: string; agent: string | null; q: string | null; named: string; here: number; local: number };
 
 const fold = (text: string) => text.toLocaleLowerCase();
 
@@ -876,6 +881,10 @@ export class AgentRunStore {
     ) AS tree ON tree.id = runs.id ORDER BY tree.depth DESC`, runId);
   }
 
+  crossedLink(conversationId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM (${CROSSED}) WHERE conversation_id = ?`).get(conversationId);
+  }
+
   runsInConversation(id: string): AgentRunRecord[] {
     return this.runs("WHERE conversation_id = ? ORDER BY started_at, rowid", id);
   }
@@ -888,13 +897,14 @@ export class AgentRunStore {
   }
 
   /** `conversation` selects only the runs that the agent asked directly from that chat. */
-  listForAgent(agentId: string, actingUsers: string[], options: { conversation?: string; limit: number; before?: string; rooms?: string[] }): AgentRunRecord[] {
+  listForAgent(agentId: string, actingUsers: string[], options: { conversation?: string; limit: number; before?: string; rooms?: string[]; local?: boolean }): AgentRunRecord[] {
     // The rows of a direct chat never list room runs.
     const rooms = options.conversation === undefined ? options.rooms ?? [] : [];
     const where = ["((runs.asked_agent = ? AND runs.asked_peer IS NULL) OR (runs.caller_agent = ? AND runs.caller_peer IS NULL))",
       `CASE WHEN conversations.room_id IS NULL THEN conversations.acting_user IN (SELECT value FROM json_each(?))
         ELSE runs.room_role IS 'run' AND conversations.room_id IN (SELECT value FROM json_each(?)) END`,
       "runs.asking IS NOT 1"];
+    if (options.local) where.push(`runs.conversation_id NOT IN (${CROSSED})`);
     const args: unknown[] = [agentId, agentId, JSON.stringify(actingUsers), JSON.stringify(rooms)];
     if (options.conversation !== undefined) {
       // A wake-up turn in Main can continue a thread request. Its runs belong to the chat of the call.
@@ -2479,7 +2489,7 @@ export class AgentRunsService {
     })();
   }
 
-  async listVisible(viewerOwner: string, agentId: string, options: { conversation?: string; limit: number; before?: string; rooms?: string[] }): Promise<AgentRunRecord[]> {
+  async listVisible(viewerOwner: string, agentId: string, options: { conversation?: string; limit: number; before?: string; rooms?: string[]; local?: boolean }): Promise<AgentRunRecord[]> {
     const visible = await this.visibleAgents(viewerOwner);
     return this.store.listForAgent(agentId, await this.ownersOf(viewerOwner), options).filter((run) => run.messageId || run.askedPeer || visible.has(run.askedAgentId));
   }
@@ -2492,11 +2502,11 @@ export class AgentRunsService {
     }
   }
 
-  private async pageFilter(owner: string, { agent, q, rooms = [], here }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
+  private async pageFilter(owner: string, { agent, q, rooms = [], here, local }: ConversationPageQuery): Promise<{ filter: PageFilter; visible: Set<string> }> {
     const visible = await this.visibleAgents(owner);
     const needle = q ? fold(q) : null;
     const named = needle === null ? [] : loadConfig().agents.filter((entry) => fold(entry.name).includes(needle)).map((entry) => entry.id);
-    return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), rooms: JSON.stringify(rooms), agent: agent ?? null, q: needle, named: JSON.stringify(named), here: Number(!!here) } };
+    return { visible, filter: { users: JSON.stringify(await this.ownersOf(owner)), visible: JSON.stringify([...visible]), rooms: JSON.stringify(rooms), agent: agent ?? null, q: needle, named: JSON.stringify(named), here: Number(!!here), local: Number(!!local) } };
   }
 
   /** The counts and the agent filter of the pages. Both ignore the filter and the search. */
@@ -2619,6 +2629,11 @@ export class AgentRunsService {
       });
     }
     return { conversations, visibleRunIds, facts };
+  }
+
+  /** A signed-in device gets no such conversation. */
+  crossedLink(conversationId: string): boolean {
+    return this.store.crossedLink(conversationId);
   }
 
   /** The last entry that belongs to the run. Undefined for an unanswered run that is the latest in its session. */

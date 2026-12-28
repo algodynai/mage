@@ -390,38 +390,47 @@ const pageExtension: Extension = {
 describe("paths with no device session", () => {
   beforeEach(() => start({ fixtureExtensions: [pageExtension] }));
 
-  const status = async (method: string, target: string, headers: Headers = {}) => (await call(method, target, headers)).status;
   const remote = { host: "elsewhere.example", "x-forwarded-for": DEVICE_ADDRESS };
 
-  /** A request that the check lets in gets the answer of its handler, never the answers of the check. */
-  const refusals = ["forbidden_host", "device_sign_in_required", "untrusted_origin"];
-  const passes = async (method: string, target: string, headers: Headers) => {
-    const reply = await call(method, target, headers);
-    return !refusals.includes(reply.body?.error);
+  /** Status and body of one request. The bodies of a handler are short, so a test names all of them. */
+  const answer = async (method: string, target: string, headers: Headers = {}, body?: unknown) => {
+    const reply = await call(method, target, headers, body);
+    return [reply.status, reply.body] as const;
   };
+  const forbidden = [403, { error: "forbidden_host" }];
+  const signInFirst = [401, { error: "device_sign_in_required" }];
 
   it("answers the paths with their own secret at any host, with and without a host name", async () => {
     for (const hostName of [null, HOST]) {
       if (hostName) await setHost(hostName);
-      for (const [method, target] of [
-        ["GET", "/health"], ["POST", "/hooks/pilot/build/synthetic"], ["POST", "/internal/tools"],
-        ["GET", "/api/oauth/google/callback"], ["GET", "/api/mcp/oauth/callback"], ["GET", "/api/mcp/oauth/client-metadata.json"],
-      ]) {
-        expect([target, await passes(method, target, remote)]).toEqual([target, true]);
-        expect([target, await passes(method, target, { ...remote, origin: "https://elsewhere.example" })]).toEqual([target, true]);
+      /** Each request gets the answer of its own handler. This gateway loads no webhooks and no MCP extension. */
+      const open: [string, string, number, unknown, unknown?][] = [
+        ["GET", "/health", 200, { ok: true }],
+        ["POST", "/hooks/pilot/build/synthetic", 404, { error: "extension_disabled", extension: "webhooks" }],
+        ["POST", "/internal/tools", 403, { error: "Invalid agent token" }, { tool: "none", args: {}, agentId: "pilot", agentToken: "wrong" }],
+        ["GET", "/api/oauth/google/callback", 400, expect.stringContaining("Connection failed")],
+        ["GET", "/api/mcp/oauth/callback", 404, "404 Not Found"],
+        ["GET", "/api/mcp/oauth/client-metadata.json", 404, "404 Not Found"],
+      ];
+      for (const [method, target, code, expected, body] of open) {
+        for (const headers of [remote, { ...remote, origin: "https://elsewhere.example" }]) {
+          expect([target, ...await answer(method, target, headers, body)]).toEqual([target, code, expected]);
+        }
       }
       // The exact path is public. An encoded alias is not.
       for (const [method, target] of [["GET", "/api/oauth/google%2Fx/callback"], ["GET", "/%68ealth"], ["POST", "/api/oauth/google/callback"]]) {
-        expect([target, await passes(method, target, remote)]).toEqual([target, false]);
+        expect([target, ...await answer(method, target, remote)]).toEqual([target, ...forbidden]);
       }
     }
   });
 
   it("answers the sign-in page files on the host name only", async () => {
     await setHost();
-    for (const target of ["/api/theme.css", "/api/manifest.webmanifest", "/api/branding/default/favicon.png", "/d-assets/theme.css"]) {
-      expect([target, await passes("GET", target, proxied())]).toEqual([target, true]);
-      expect([target, await passes("GET", target, remote)]).toEqual([target, false]);
+    const files: [string, number][] = [["/api/theme.css", 204], ["/api/manifest.webmanifest", 200], ["/d-assets/theme.css", 200],
+      ["/api/branding/default/favicon.png", 404]];
+    for (const [target, code] of files) {
+      expect([target, (await call("GET", target, proxied())).status]).toEqual([target, code]);
+      expect([target, ...await answer("GET", target, remote)]).toEqual([target, ...forbidden]);
     }
     expect((await call("GET", "/api/capabilities", proxied())).status).toBe(401);
   });
@@ -430,25 +439,27 @@ describe("paths with no device session", () => {
     await setHost();
     const sandbox = proxied(undefined, { origin: "null" });
     const writes = ["/d/board/edit", "/d/board/add", "/x/fixture-pages/signed/7"];
-    for (const target of writes) expect([target, await passes("POST", target, sandbox)]).toEqual([target, false]);
+    for (const target of writes) expect([target, ...await answer("POST", target, sandbox)]).toEqual([target, ...signInFirst]);
 
     const cookie = await signedIn();
-    for (const target of writes) expect([target, await passes("POST", target, sandbox)]).toEqual([target, true]);
-    expect((await call("POST", "/x/fixture-pages/signed/7", sandbox)).body).toBe("signed page");
-    expect((await call("POST", "/x/fixture-pages/plain", sandbox)).status).toBe(401);
-    expect((await call("POST", "/d/board/share", sandbox)).status).toBe(401);
+    // The dashboard handler answers: an empty write is invalid.
+    const invalid = [400, { ok: false, error: "Invalid request" }];
+    for (const target of writes.slice(0, 2)) expect([target, ...await answer("POST", target, sandbox)]).toEqual([target, ...invalid]);
+    expect(await answer("POST", "/x/fixture-pages/signed/7", sandbox)).toEqual([200, "signed page"]);
+    expect(await answer("POST", "/x/fixture-pages/plain", sandbox)).toEqual(signInFirst);
+    expect(await answer("POST", "/d/board/share", sandbox)).toEqual(signInFirst);
 
     await call("POST", "/api/remote-access/sign-out-all");
-    for (const target of writes) expect([target, await passes("POST", target, sandbox)]).toEqual([target, false]);
-    expect(await status("GET", "/api/agents", proxied(cookie))).toBe(401);
+    for (const target of writes) expect([target, ...await answer("POST", target, sandbox)]).toEqual([target, ...signInFirst]);
+    expect((await call("GET", "/api/agents", proxied(cookie))).status).toBe(401);
   });
 
   it("keeps sandboxed frames of this computer working", async () => {
     for (const hostName of [null, HOST]) {
       if (hostName) await setHost(hostName);
       expect((await call("POST", "/x/fixture-pages/plain", { origin: "null" })).body).toBe("plain page");
-      expect(await passes("GET", "/d-assets/theme.css", { origin: "null" })).toBe(true);
-      expect(await passes("GET", "/api/relay/dashboard-views/abc", { origin: "null" })).toBe(true);
+      expect((await call("GET", "/d-assets/theme.css", { origin: "null" })).status).toBe(200);
+      expect(await answer("GET", "/api/relay/dashboard-views/abc", { origin: "null" })).toEqual([404, { error: "invalid_dashboard_view_route" }]);
       expect(await upgrade({ origin: "null" })).toMatchObject({ status: 403, error: "untrusted_origin" });
     }
   });
@@ -494,6 +505,20 @@ it.each([
   expect((await call("GET", "/api/capabilities")).body.remoteAccess).toBeUndefined();
 }, 30_000);
 
+it("leaves a gateway with a tailnet-bound UI as before", async () => {
+  // The address that `ui.bind: tailnet` gives. CI has no tailnet interface, so the test names it.
+  vi.stubEnv("MAGE_UI_HOST", "100.101.102.103");
+  try {
+    await start({ extraConfig: { ui: { bind: "tailnet" } } });
+    const remote = { host: "desk.tailnet.example", "x-forwarded-for": DEVICE_ADDRESS };
+    expect((await call("GET", "/api/agents", remote)).status).toBe(200);
+    expect((await call("GET", "/api/remote-access")).status).toBe(404);
+    expect((await call("GET", "/api/capabilities")).body.remoteAccess).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 30_000);
+
 it("leaves a multi-user gateway as before", async () => {
   await start({ multiUser: true });
   const remote = { host: "elsewhere.example", "x-forwarded-for": DEVICE_ADDRESS };
@@ -518,7 +543,7 @@ it("does not let a public prefix carry a request to a private route", async () =
 }, 30_000);
 
 it("gives a signed-in device no agent of a linked gateway in rooms or in the agents that it can ask", async () => {
-  const { linkedGateways } = await import("../test-utils/linked-rooms.js");
+  const { linkedGateways, json, threadRoom } = await import("../test-utils/linked-rooms.js");
   const { hub, desktop } = await linkedGateways();
   try {
     port = Number(new URL((await desktop.request("/health")).url).port);
@@ -550,6 +575,31 @@ it("gives a signed-in device no agent of a linked gateway in rooms or in the age
     await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ message: "Room not found" })));
     expect((await call("POST", "/api/rooms", proxied(cookie), { name: "Seeds", agentIds: ["iris@ridge"] })).status).toBe(400);
 
+    // A mention of the borrowed agent makes a run of the room. The device gets none of it.
+    expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
+    const computerSocket = await openSocket({});
+    const deviceSocket = await openSocket(proxied(cookie));
+    const seen = (socket: WebSocket) => {
+      const changed: unknown[] = [];
+      socket.on("message", (data) => {
+        const event = JSON.parse(data.toString());
+        if (event.type === "agent_run_changed") changed.push(event);
+      });
+      return changed;
+    };
+    const [computerRuns, deviceRuns] = [seen(computerSocket), seen(deviceSocket)];
+    const shared = await threadRoom(desktop, ["pilot", "iris@ridge"]);
+    await desktop.script("@iris weigh the beans.", "Nine, as said.");
+    hub.script("Nine kilos.");
+    await shared.post("from-computer", "@pilot check the beans.");
+    const roomLists = ["/api/agent-conversations", "/api/agent-conversations/runs"];
+    await vi.waitFor(async () => expect(await text(roomLists[0]!)).toContain("Weigh the beans."), { timeout: 12_000, interval: 200 });
+    for (const target of roomLists) {
+      expect([target, await text(target, proxied(cookie))]).toEqual([target, expect.not.stringContaining("beans")]);
+    }
+    expect(computerRuns).not.toEqual([]);
+    expect(deviceRuns).toEqual([]);
+
     // The computer borrows an agent while the message of a device is still on its way.
     let local = await call("POST", "/api/rooms", {}, { name: "Local", agentIds: ["pilot"] });
     const body = JSON.stringify({ message: "@iris check the crop", clientSendId: "slow" });
@@ -573,3 +623,66 @@ it("gives a signed-in device no agent of a linked gateway in rooms or in the age
     await hub.close();
   }
 }, 60_000);
+
+it("gives a signed-in device no run that crossed to a linked gateway, and keeps the local runs", async () => {
+  const { linkedGateways, json } = await import("../test-utils/linked-rooms.js");
+  const { hub, desktop } = await linkedGateways({ lends: false });
+  try {
+    port = Number(new URL((await desktop.request("/health")).url).port);
+    expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
+    await vi.waitFor(async () => expect((await call("GET", "/api/agents/pilot/askable-agents")).body.agents)
+      .toContainEqual(expect.objectContaining({ id: "iris@ridge" })), { timeout: 15_000, interval: 200 });
+    await setHost();
+    const cookie = cookieOf(await signIn());
+    const events = async (headers: Headers) => {
+      const socket = await openSocket(headers);
+      const runIds: string[] = [];
+      socket.on("message", (data) => {
+        const event = JSON.parse(data.toString());
+        if (event.type === "agent_run_changed") runIds.push(event.runId);
+      });
+      return runIds;
+    };
+    const computerEvents = await events({});
+    const deviceEvents = await events(proxied(cookie));
+
+    const runs = async () => (await call("GET", "/api/agents/pilot/agent-runs")).body.items as { id: string; conversationId: string; agentId: string; status: string }[];
+    const delegate = async (agent: string, task: string, reply: string, count: number) => {
+      await desktop.script({ tool: "ask_agent", args: { action: "start", agent, message: task } },
+        ...(agent.includes("@") ? [] : [reply]), "Done.");
+      expect((await call("POST", "/api/agents/pilot/messages", {}, { message: task, clientSendId: `send-${count}` })).status).toBe(202);
+      await vi.waitFor(async () => expect((await runs()).filter((run) => run.status === "done")).toHaveLength(count),
+        { timeout: 20_000, interval: 150 });
+      return (await runs()).find((run) => run.agentId === agent)!;
+    };
+    hub.script("Twelve pear crates.");
+    const linkedRun = await delegate("iris@ridge", "Count the pear crates.", "Twelve pear crates.", 1);
+    const localRun = await delegate("scout", "Count the nets.", "Five nets.", 2);
+
+    const details = (run: typeof linkedRun) => [
+      `/api/agents/pilot/agent-runs/${run.id}`, `/api/agent-conversations/${run.conversationId}/runs/${run.id}`,
+      `/api/agent-conversations/${run.conversationId}`, `/api/agent-conversations/${run.conversationId}/first`,
+    ];
+    const lists = ["/api/agents/pilot/agent-runs", "/api/agents/pilot/agent-runs?conversation=main",
+      "/api/agent-conversations", "/api/agent-conversations/runs"];
+    for (const target of details(linkedRun)) {
+      // A direct request on the gateway port, with no Origin and no X-Forwarded-For.
+      expect([target, (await call("GET", target, { host: HOST, cookie })).status]).toEqual([target, 404]);
+      expect([target, (await call("GET", target)).status]).toEqual([target, 200]);
+    }
+    expect((await call("POST", `/api/agents/pilot/agent-runs/${linkedRun.id}/stop`, proxied(cookie))).status).toBe(404);
+    for (const target of details(localRun)) expect([target, (await call("GET", target, proxied(cookie))).status]).toEqual([target, 200]);
+    for (const target of lists) {
+      const text = JSON.stringify((await call("GET", target, proxied(cookie))).body);
+      expect([target, text]).toEqual([target, expect.stringContaining("Count the nets.")]);
+      for (const word of ["ridge", "pear", linkedRun.id]) expect([target, text]).toEqual([target, expect.not.stringContaining(word)]);
+      expect(JSON.stringify((await call("GET", target)).body)).toContain(linkedRun.id);
+    }
+    expect(computerEvents).toContain(linkedRun.id);
+    expect(deviceEvents).toContain(localRun.id);
+    expect(deviceEvents).not.toContain(linkedRun.id);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 90_000);

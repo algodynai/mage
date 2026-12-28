@@ -489,7 +489,8 @@ function startLockedServer(
         status: run.status,
         // The broker checks it for a team run and does not send it.
         askedAgent: run.askedAgentId,
-      } as WsAgentRunChangedEvent & { askedAgent: string });
+        crossedLink: durableWeb.agentRuns.crossedLink(run.conversationId) || (roomId !== undefined && rooms.hasBorrowedAgent(roomId)),
+      } as WsAgentRunChangedEvent & { askedAgent: string; crossedLink: boolean });
     }
   };
   const remoteAccess = createRemoteAccess({

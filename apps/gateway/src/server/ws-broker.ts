@@ -665,10 +665,12 @@ export class WsBroker {
     this.disposers.push(() =>
       agentEventBus.off("subagent.changed", onSubagentChanged)
     );
-    const onAgentRunChanged = (changed: WsAgentRunChangedEvent & { askedAgent?: string; canRead?: (userId: string) => boolean }) => {
-      const { askedAgent, canRead, ...event } = changed;
+    const onAgentRunChanged = (changed: WsAgentRunChangedEvent & { askedAgent?: string; crossedLink?: boolean; canRead?: (userId: string) => boolean }) => {
+      const { askedAgent, canRead, crossedLink, ...event } = changed;
       const teamAgent = event.owner === undefined ? undefined : teamRunAgent(event.owner);
       for (const ws of this.connectedClients) {
+        // A signed-in device gets no linked-gateway data.
+        if (crossedLink && (this.sessionSockets.get(ws) ?? LEGACY_SESSION) !== LEGACY_SESSION) continue;
         const userId = this.authContexts.get(ws)?.session.userId;
         if (teamAgent !== undefined) {
           // Only the viewers who can read the team run and use the asked agent. The wire event names no owner.

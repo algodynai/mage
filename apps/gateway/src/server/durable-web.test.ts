@@ -518,8 +518,7 @@ describe("Durable web Main", () => {
   });
 
   it("records one model note and warning for a failed send, even when retried across a restart", async () => {
-    // The tools alone nearly fill the default fixture window, and this test is not about compaction.
-    const gateway = await startDurableTestGateway({ fauxLimits: { contextWindow: 16_000 } });
+    const gateway = await startDurableTestGateway();
     const warn = vi.spyOn(console, "warn");
     try {
       gateway.script(

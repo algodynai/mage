@@ -19,10 +19,10 @@ const sendFile = {
 
 const threadClose = {
   name: "thread_close",
-  description: "Close one thread of this chat with the user, as a close in the app does. With no input, the current thread closes after your reply.",
+  description: "Close a thread. Default: the current one, after your reply.",
   parameters: {
     type: "object",
-    properties: { thread: { type: "string", description: "Thread ID or thread:<id> reference. Defaults to the current thread." } },
+    properties: { thread: { type: "string", description: "ID or thread:<id>" } },
   },
 };
 

@@ -1481,3 +1481,286 @@ it("rejects HTTP room report targets outside the authenticated user's local memb
     }
   } finally { await gateway.close(); }
 }, 15_000);
+
+type Gateway = Awaited<ReturnType<typeof startGateway>>;
+type ScriptedChild = Awaited<ReturnType<typeof startScriptedChild>>;
+type RunRow = { id: string; startedAt: string; status: string; output?: string };
+type LogEvent = { type: string; text?: string };
+
+/** A gateway whose Pi SDK subagent answers from `reply`. */
+async function withChild(
+  reply: Parameters<typeof startScriptedChild>[0],
+  test: (gateway: Gateway, child: ScriptedChild) => Promise<void>,
+  options?: Parameters<typeof startGateway>[0],
+) {
+  const child = await startScriptedChild(reply);
+  try {
+    const gateway = await startGateway(options);
+    try {
+      await child.configure(gateway.home);
+      await test(gateway, child);
+    } finally {
+      await gateway.close();
+    }
+  } finally {
+    await child.close();
+  }
+}
+
+const surveyStart = { action: "start", profile: "Researcher", label: "Survey", prompt: "Count the trees." };
+const runs = async (gateway: Gateway) =>
+  (await (await gateway.request("local", "/api/subagents")).json() as { items: RunRow[] }).items;
+const runLog = async (gateway: Gateway, runId: string) =>
+  (await (await gateway.request("local", `/api/subagents/${runId}/logs`)).json() as { events: LogEvent[] }).events;
+const reports = async (gateway: Gateway) =>
+  (await gateway.waitForIdle("local")).items.filter((item) => item.role === "event" && item.kind === "subagent");
+const userTexts = (call: ModelCall | undefined) =>
+  call?.messages.filter(({ role }) => role === "user").map(({ content }) => JSON.stringify(content)) ?? [];
+
+let sends = 0;
+/** One parent turn that calls the subagent tool; returns what the model got back. */
+async function callSubagent(gateway: Gateway, args: Record<string, string>, ...replies: string[]) {
+  const id = `subagent-call-${++sends}`;
+  gateway.script({ tool: "subagent", args, id }, ...(replies.length ? replies : ["Noted."]));
+  expect((await gateway.send("local", "Use the subagent.", { clientSendId: id })).status).toBe(202);
+  const messages = (await gateway.history("local", "?view=full")).messages as
+    { role: string; toolCallId?: string; isError?: boolean; content: { text: string }[] }[];
+  const result = messages.find((message) => message.role === "toolResult" && message.toolCallId === id)!;
+  return { isError: result.isError, value: JSON.parse(result.content[0]?.text ?? "null") as Record<string, unknown> };
+}
+
+/** A tool call of the subagent that stays open until the file exists. */
+const waitForFile = (file: string): ModelToolCall => ({
+  tool: "bash", args: { command: `while [ ! -f "${file}" ]; do sleep 0.05; done; printf checked` },
+});
+
+it("steers a running async Pi SDK subagent after its tool call, in the same run", async () => {
+  let release = "";
+  await withChild((_call, index) => index === 0 ? waitForFile(release) : "Three pears and two plums.", async (gateway, child) => {
+    release = path.join(gateway.home, "release");
+    try {
+      await callSubagent(gateway, { ...surveyStart, mode: "async" });
+      await vi.waitFor(() => expect(child.calls).toHaveLength(1));
+      const [before] = await runs(gateway);
+      const steered = await callSubagent(gateway, { action: "steer", runId: before.id, message: "Count plums too." },
+        "Steered.", "Report recorded.");
+      expect(steered.value).toEqual({
+        runId: before.id, label: "Survey", status: "running",
+        note: "The subagent reads the message at its next step. The run still gives one result. A run that fails or stops first does not read it.",
+      });
+      await fs.writeFile(release, "");
+      await vi.waitFor(async () => expect(await reports(gateway)).toEqual([
+        expect.objectContaining({ run: before.id, status: "done", text: "Three pears and two plums.", attempt: before.startedAt }),
+      ]), { timeout: 5000 });
+      expect(await runs(gateway)).toEqual([expect.objectContaining({ id: before.id, startedAt: before.startedAt, status: "done" })]);
+      expect(child.calls).toHaveLength(2);
+      expect(child.calls[1].messages.slice(-2)).toEqual([
+        expect.objectContaining({ role: "tool", content: "checked" }),
+        expect.objectContaining({ role: "user", content: [{ type: "text", text: "Count plums too." }] }),
+      ]);
+      const log = await runLog(gateway, before.id);
+      expect(log.filter(({ type }) => type === "user").map(({ text }) => text)).toEqual(["Count the trees.", "Count plums too."]);
+      const at = log.findIndex(({ text }) => text === "Count plums too.");
+      expect(log.findIndex(({ type }) => type === "tool_output")).toBeLessThan(at);
+      expect(log.findIndex(({ text }) => text === "Three pears and two plums.")).toBeGreaterThan(at);
+      expect(JSON.stringify(log)).not.toContain("queue_update");
+    } finally {
+      await fs.writeFile(release, "");
+    }
+  });
+});
+
+/** The files of a run, to show that a refused action leaves them alone. */
+const runFiles = async (gateway: Gateway, runId: string) => {
+  const dir = path.join(gateway.home, "sessions", "subagents", "runs", runId);
+  return Object.fromEntries(await Promise.all((await fs.readdir(dir)).sort()
+    .map(async (name) => [name, await fs.readFile(path.join(dir, name), "utf8")])));
+};
+
+it("handles a steer that waits while the model gives its last answer in the same run", async () => {
+  const release = latch();
+  await withChild(async (_call, index) => {
+    if (index) return "Five trees, two of them plums.";
+    await release.promise;
+    return "Three pears.";
+  }, async (gateway, child) => {
+    try {
+      await callSubagent(gateway, { ...surveyStart, mode: "async" });
+      await vi.waitFor(() => expect(child.calls).toHaveLength(1));
+      const [{ id }] = await runs(gateway);
+      const steered = await callSubagent(gateway, { action: "steer", runId: id, message: "Count plums too." },
+        "Steered.", "Report recorded.");
+      expect(steered.isError).toBe(false);
+      release.resolve();
+      await vi.waitFor(async () => expect(await reports(gateway)).toEqual([
+        expect.objectContaining({ run: id, status: "done", text: "Five trees, two of them plums." }),
+      ]), { timeout: 5000 });
+      expect(child.calls).toHaveLength(2);
+      expect(userTexts(child.calls[1])).toEqual([
+        expect.stringContaining("Count the trees."), expect.stringContaining("Count plums too."),
+      ]);
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
+it("handles or refuses a steer that arrives as the run ends", async () => {
+  const release = latch();
+  await withChild(async (_call, index) => {
+    if (index === 0) await release.promise;
+    return "Three pears.";
+  }, async (gateway, child) => {
+    try {
+      await callSubagent(gateway, { ...surveyStart, mode: "async" });
+      await vi.waitFor(() => expect(child.calls).toHaveLength(1));
+      const [{ id }] = await runs(gateway);
+      // Parallel steers in one parent turn, around the release of the last answer.
+      const messages = ["First pass.", "Second pass.", "Third pass.", "Fourth pass.", "Fifth pass.", "Sixth pass."];
+      gateway.script(messages.map((message, index) => ({
+        tool: "subagent", id: `steer-${index}`, args: { action: "steer", runId: id, message },
+      })), "Steered.", "Report recorded.");
+      const sent = gateway.send("local", "Steer the survey.", { clientSendId: "race" });
+      release.resolve();
+      expect((await sent).status).toBe(202);
+      await vi.waitFor(async () => expect(await reports(gateway)).toEqual([
+        expect.objectContaining({ run: id, status: "done" }),
+      ]), { timeout: 10_000 });
+      const history = (await gateway.history("local", "?view=full")).messages as
+        { role: string; toolCallId?: string; isError?: boolean; content: { text: string }[] }[];
+      const seen = JSON.stringify(userTexts(child.calls.at(-1)));
+      messages.forEach((message, index) => {
+        const result = history.find((entry) => entry.role === "toolResult" && entry.toolCallId === `steer-${index}`)!;
+        expect([message, seen.includes(message)]).toEqual([message, !result.isError]);
+        if (result.isError) expect(result.content[0].text).toContain(`Use action \\"resume\\" with runId \\"${id}\\".`);
+      });
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
+it("refuses a steer on a CLI run and on a finished run and leaves the run alone", async () => {
+  await withChild(() => "Three pears.", async (gateway) => {
+    const release = path.join(gateway.home, "release");
+    await installCodex(gateway, `#!/bin/sh\nwhile [ ! -f "${release}" ]; do sleep 0.05; done\n`);
+    try {
+      await callSubagent(gateway, { action: "start", profile: "Counter", label: "Inventory", prompt: "Count.", mode: "async" });
+      const [{ id: cli }] = await runs(gateway);
+      const running = await runFiles(gateway, cli);
+      expect((await callSubagent(gateway, { action: "steer", runId: cli, message: "Faster." }, "Noted.", "Report recorded.")).value)
+        .toEqual({ isError: true, error: 'Cannot steer a CLI run, so nothing was sent. Wait for the run to end and use "resume", or use "stop" and then "resume".' });
+      expect(await runFiles(gateway, cli)).toEqual(running);
+      await fs.writeFile(release, "");
+      await vi.waitFor(async () => expect(await reports(gateway)).toHaveLength(1), { timeout: 5000 });
+
+      await callSubagent(gateway, surveyStart);
+      const finished = (await runs(gateway)).find(({ id }) => id !== cli)!.id;
+      const before = await runFiles(gateway, finished);
+      expect((await callSubagent(gateway, { action: "steer", runId: finished, message: "Count again." })).value)
+        .toEqual({ isError: true, error: `Cannot steer: the run is not active (status done). Use action "resume" with runId "${finished}".` });
+      expect(await runFiles(gateway, finished)).toEqual(before);
+    } finally {
+      await fs.writeFile(release, "");
+    }
+  });
+});
+
+it("drops a waiting steer when the run stops during a tool call", async () => {
+  let release = "";
+  await withChild((_call, index) => index === 0 ? waitForFile(release) : "Three pears.", async (gateway, child) => {
+    release = path.join(gateway.home, "release");
+    try {
+      await callSubagent(gateway, { ...surveyStart, mode: "async" });
+      await vi.waitFor(() => expect(child.calls).toHaveLength(1));
+      const [{ id }] = await runs(gateway);
+      await vi.waitFor(async () => expect(await runLog(gateway, id)).toContainEqual(expect.objectContaining({ type: "tool_call" })));
+      expect((await callSubagent(gateway, { action: "steer", runId: id, message: "Count plums too." })).isError).toBe(false);
+      await callSubagent(gateway, { action: "stop", runId: id }, "Stopped.", "Report recorded.");
+      expect(await runs(gateway)).toEqual([expect.objectContaining({ id, status: "interrupted" })]);
+      await callSubagent(gateway, { action: "resume", runId: id, prompt: "Count again." });
+      expect(userTexts(child.calls.at(-1))).toEqual([
+        expect.stringContaining("Count the trees."), expect.stringContaining("Count again."),
+      ]);
+      expect((await runFiles(gateway, id))["logs.jsonl"]).not.toContain("Count plums too.");
+    } finally {
+      await fs.writeFile(release, "");
+    }
+  });
+});
+
+it.each(["sync", "async"])("answers, through resume, a question that ends a %s run", async (mode) => {
+  await withChild((_call, index) => index ? "Three pears." : "Which orchard do you mean?", async (gateway, child) => {
+    const report = mode === "async" ? ["Delegated.", "Report recorded."] : [];
+    const asked = await callSubagent(gateway, { ...surveyStart, mode }, ...report);
+    const [{ id }] = await runs(gateway);
+    if (mode === "sync") expect(asked.value).toMatchObject({ output: "Which orchard do you mean?" });
+    else await vi.waitFor(async () => expect(await reports(gateway)).toEqual([
+      expect.objectContaining({ text: "Which orchard do you mean?" }),
+    ]), { timeout: 5000 });
+    const answered = await callSubagent(gateway, { action: "resume", runId: id, prompt: "The north one.", mode }, ...report);
+    if (mode === "sync") expect(answered.value).toMatchObject({ output: "Three pears." });
+    else await vi.waitFor(async () => expect((await reports(gateway)).at(-1)).toMatchObject({ text: "Three pears." }), { timeout: 5000 });
+    expect(userTexts(child.calls.at(-1))).toEqual([
+      expect.stringContaining("Count the trees."), expect.stringContaining("The north one."),
+    ]);
+    const system = String(child.calls[0].messages.find(({ role }) => role === "system")?.content);
+    expect(system).toContain("end your run with one short question. Do not guess.");
+    expect(system).toContain("must cover the task and those messages");
+    expect(gateway.prompt(0)).toContain("When a run ends with a question, answer it with `resume` and the same run ID.");
+    expect(gateway.prompt(0)).toContain("Use `steer` with a `message` to change the course of a running Pi SDK subagent.");
+  });
+});
+
+it("lets only the owner's room steer a room run on a multi-user gateway", async () => {
+  const release = latch();
+  await withChild(async (_call, index) => {
+    if (index === 0) await release.promise;
+    return "Three pears.";
+  }, async (gateway, child) => {
+    const post = (route: string, body: object) => gateway.request("alice", route, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const room = async (name: string) => {
+      const route = "/api/rooms/" + (await (await post("/api/chat-projects", { name })).json() as { id: string }).id;
+      expect((await post(route + "/agents", { agentId: "pilot" })).ok).toBe(true);
+      return route;
+    };
+    let turns = 0;
+    const say = async (route: string, args: Record<string, string>, ...after: string[]) => {
+      const reply = `Turn ${++turns}.`;
+      gateway.script({ tool: "subagent", args }, reply, ...after);
+      expect((await post(route + "/messages", { message: "@pilot Survey.", clientSendId: `say-${turns}` })).ok).toBe(true);
+      await vi.waitFor(async () => {
+        const feed = await (await gateway.request("alice", route + "/feed")).json();
+        expect(feed.items).toContainEqual(expect.objectContaining({ role: "assistant", text: reply }));
+      }, { timeout: 5000 });
+      return JSON.stringify(gateway.requests.flatMap(({ messages }) => messages).filter(({ role }) => role === "toolResult").at(-1)?.content);
+    };
+    try {
+      const orchard = await room("Orchard");
+      const meadow = await room("Meadow");
+      await say(orchard, { ...surveyStart, mode: "async" }, "Report recorded.");
+      await vi.waitFor(() => expect(child.calls).toHaveLength(1));
+      const runId = /sar_[a-z0-9]+/.exec(JSON.stringify(gateway.requests))![0];
+      const steer = { action: "steer", runId, message: "Count plums too." };
+
+      expect(await say(meadow, steer)).toContain("Subagent not found");
+      gateway.script({ tool: "subagent", args: steer }, "Bob checked.");
+      expect((await gateway.send("bob", "Steer it.", { clientSendId: "bob" })).status).toBe(202);
+      expect((await gateway.history("bob", "?view=full")).messages).toContainEqual(expect.objectContaining({
+        role: "toolResult", isError: true,
+        content: [{ type: "text", text: '{"isError":true,"error":"Subagent not found"}' }],
+      }));
+
+      const feed = await (await gateway.request("alice", orchard + "/feed")).json() as { items: { id: string; role: string }[] };
+      const thread = await post(orchard + "/threads", { messageId: feed.items.find(({ role }) => role === "user")?.id });
+      const threadRoute = orchard + "/threads/" + (await thread.json() as { id: string }).id;
+      expect(await say(threadRoute, steer, "Report recorded.")).toContain("reads the message at its next step");
+    } finally {
+      release.resolve();
+    }
+    await vi.waitFor(() => expect(child.calls).toHaveLength(2), { timeout: 5000 });
+    expect(userTexts(child.calls[1]).join()).toContain("Count plums too.");
+  }, { multiUser: true });
+});

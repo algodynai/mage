@@ -15,7 +15,7 @@ Durable Web chat shows live progress for native starts and resumes in Main and p
 
 - Pi SDK sessions and CLI process lifecycle for `codex`, `claude`, and `pi`
 - Run metadata, state, progress, raw logs, and normalized log reads
-- Resume, interrupt, archive, unarchive, and delete actions
+- Resume, steer, interrupt, archive, unarchive, and delete actions
 - Realtime `subagent_changed` websocket broadcasts
 - Parent-scoped run filtering for chat sessions and other callers
 
@@ -133,6 +133,16 @@ extension tools, including MCP connectors, under the same conversation identity.
 Each attempt defaults to workspace tools. Inheritance excludes gateway core
 tools and delegation tools. Async inheritance also excludes device tools and
 uses background authorization.
+
+`steer` takes a `runId` and a text `message` for a running Pi SDK run. The
+subagent reads it after its current tool calls, and the same run continues with
+one result. The tool returns at once. A run that fails or stops first does not
+read the message. CLI runs refuse it: wait and `resume`, or `stop` and then
+`resume`. Finished runs refuse it and point to `resume`. `steer` follows the
+access rules of `resume`. The run log shows the message where the subagent read it.
+
+A blocked Pi SDK subagent ends its run with a short question. Answer it with
+`resume` and the same `runId`. This also works for a CLI run.
 
 `status`, `logs`, and `stop` take a `runId`. Pass the previous `cursor` as
 `since` to read the next page of logs. `list` takes an optional `status`

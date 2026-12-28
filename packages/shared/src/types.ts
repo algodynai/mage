@@ -1826,6 +1826,8 @@ export type PreparePiSubagent = (model: {
   prompt: string;
   signal: AbortSignal;
   onEvent(event: Record<string, unknown>): void;
+  /** Called once the session takes messages. `steer` resolves false when the run is closed to them. */
+  onSteerable(steer: (message: string) => Promise<boolean>): void;
 }) => Promise<{ status: "done" | "error"; error?: string }>>;
 
 export interface SubagentModelInfo {

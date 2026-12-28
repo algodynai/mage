@@ -800,7 +800,9 @@ The gateway ignores retired Board, Projects, and Threadit blocks before environm
 
 ### Runtime subagents
 
-The `subagent` tool is available to host agents through Pi, Durable, and the CLI runtime MCP bridge. Use `start` with a named profile or with a gateway `provider` and `model`, then `status`, `logs`, `resume`, `stop` or `list`. Sync calls can run in parallel and stop with the calling turn. Async calls report into Durable Main or a private thread, including eligible paired DMs. The gateway runs Pi SDK children with `read`, `bash`, `edit` and `write`. Child shell variables follow the agent's environment with conversation routing variables removed.
+The `subagent` tool is available to host agents through Pi, Durable, and the CLI runtime MCP bridge. Use `start` with a named profile or with a gateway `provider` and `model`, then `status`, `logs`, `resume`, `steer`, `stop` or `list`. Sync calls can run in parallel and stop with the calling turn. Async calls report into Durable Main or a private thread, including eligible paired DMs. The gateway runs Pi SDK children with `read`, `bash`, `edit` and `write`. Child shell variables follow the agent's environment with conversation routing variables removed.
+
+`steer` (`runId`, `message`) puts a text message into a running Pi SDK subagent at its next step. The same run continues and gives one result. CLI and finished runs refuse it. The access rules are those of `resume`. The harness (`apps/gateway/src/sdk/pi/subagent.ts`) runs a message that arrives as Pi ends, or closes the run to messages, and a stop drops unread messages. A blocked Pi SDK subagent ends with a question, which the caller answers with `resume`.
 
 The prompt lists configured profiles first, followed by fast and strong selections from gateway providers with configured credentials. Sandboxed callers see the same models and Pi SDK profiles. Pi agents can reuse their current model. Ad hoc calls from CLI agents use gateway credentials. Unknown targets return suggestions for recovery.
 

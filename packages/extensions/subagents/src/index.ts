@@ -29,6 +29,7 @@ import {
   resumeSubagentRun,
   setSubagentArchived,
   startSubagentRun,
+  steerSubagentRun,
   interruptSubagentRun,
   SubagentReportOwnerError,
 } from "./runtime.js";
@@ -405,6 +406,7 @@ const resumeRequest = z.object({
   mode: modeSchema,
   inheritTools: z.boolean().optional(),
 }).strict();
+const steerRequest = z.object({ action: z.literal("steer"), runId: nonempty, message: nonempty }).strict();
 const modelsRequest = z.object({
   action: z.literal("models"),
   provider: z.string().optional(),
@@ -442,6 +444,7 @@ const requestSchema = z.union([
   startRequest.extend({ profile: nonempty }).strict(),
   startRequest.extend({ provider: nonempty, model: nonempty, reasoningEffort: nonempty.optional() }).strict(),
   resumeRequest,
+  steerRequest,
   z.object({ action: z.enum(["status", "stop"]), runId: nonempty }).strict(),
   z.object({
     action: z.literal("logs"), runId: nonempty,
@@ -469,12 +472,12 @@ function reportDestination(context: ExtensionAgentToolContext, instruction?: str
 
 const subagentTool: ExtensionAgentTool = {
   name: "subagent",
-  description: "Start or resume a subagent with a prompt, or inspect and stop its runs. Start requires a label and either a profile or a provider and model. Resume, status, logs, and stop require a runId. Logs accept a since cursor from the previous result. List optionally filters by status. Use models to find gateway targets by provider or query.",
+  description: "Start or resume a subagent with a prompt, steer it, or inspect and stop its runs. Start requires a label and either a profile or a provider and model. Steer sends a message to a running Pi SDK subagent, which continues the same run. Resume continues a finished run of any subagent, and is the only way to send more to a CLI run. When a run ends with a question, answer it with resume and the same runId. Resume, steer, status, logs, and stop require a runId. Logs accept a since cursor from the previous result. List optionally filters by status. Use models to find gateway targets by provider or query.",
   core: true,
   parameters: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["start", "resume", "status", "logs", "stop", "list", "models"] },
+      action: { type: "string", enum: ["start", "resume", "steer", "status", "logs", "stop", "list", "models"] },
       runId: { type: "string" },
       label: { type: "string" },
       profile: { type: "string" },
@@ -483,6 +486,7 @@ const subagentTool: ExtensionAgentTool = {
       query: { type: "string" },
       reasoningEffort: { type: "string" },
       prompt: { type: "string" },
+      message: { type: "string" },
       cwd: { type: "string" },
       mode: { type: "string", enum: ["sync", "async"] },
       reportInstruction: { type: "string" },
@@ -496,6 +500,7 @@ const subagentTool: ExtensionAgentTool = {
       { properties: { action: { const: "start" } }, required: ["label", "prompt", "profile"] },
       { properties: { action: { const: "start" } }, required: ["label", "prompt", "provider", "model"] },
       { properties: { action: { const: "resume" } }, required: ["runId", "prompt"] },
+      { properties: { action: { const: "steer" } }, required: ["runId", "message"] },
       { properties: { action: { enum: ["status", "logs", "stop"] } }, required: ["runId"] },
       { properties: { action: { const: "list" } } },
       { properties: { action: { const: "models" } } },
@@ -531,6 +536,9 @@ async function executeSubagent(args: unknown, context: ExtensionAgentToolContext
     const runs = await listSubagentRuns(options, { scope, status: request.status });
     return { items: runs.map(({ id, label, runtime, cli, provider, model, status, startedAt, finishedAt }) =>
       ({ id, label, runtime, cli, provider, model, status, startedAt, finishedAt })) };
+  }
+  if (request.action === "steer") {
+    return steerSubagentRun(options, request.runId, { ...scope, message: request.message });
   }
   if (request.action !== "start" && request.action !== "resume") {
     const run = await getSubagentRun(options, request.runId, scope);
@@ -645,7 +653,9 @@ const subagentsExtension: Extension = {
       ...(isPiSdk(agent.sdk)
         ? (agent.model.provider ? [`- Your current model is ${agent.model.provider}/${agent.model.model}.`] : [])
         : ["- Ad-hoc `provider`/`model` targets run on gateway models with gateway credentials, not your CLI runtime or login. Use a profile or a listed model."]),
-      "- Use `status`, `logs`, `resume` or `stop` with the run ID. Use `list` to see your runs.",
+      "- Use `status`, `logs`, `resume`, `steer` or `stop` with the run ID. Use `list` to see your runs.",
+      "- Use `steer` with a `message` to change the course of a running Pi SDK subagent. Use `resume` for a finished run, or for any CLI run.",
+      "- When a run ends with a question, answer it with `resume` and the same run ID.",
       "- Sync is the default and returns the answer. You can start several sync calls in parallel.",
       ...(!isPiSdk(agent.sdk) ? ["- CLI runtimes can time out tool calls. Keep sync work short and use async when the conversation supports report-back."] : []),
       "- Async reports back to the Durable Main, private thread, room, or room thread that started the run.",

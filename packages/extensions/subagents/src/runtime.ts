@@ -150,7 +150,13 @@ type RunPaths = {
 };
 
 const activeChildren = new Map<string, ChildProcess>();
-const activePiRuns = new Map<string, { controller: AbortController; completion: Promise<void> }>();
+type PiSteer = (message: string) => Promise<boolean>;
+const activePiRuns = new Map<string, {
+  controller: AbortController;
+  completion: Promise<void>;
+  /** Resolves when the session takes messages, or with nothing when the run ends first. */
+  steer: Promise<PiSteer | undefined>;
+}>();
 const liveRunsById = new Map<string, Omit<LiveSubagentRunSummary, "cli"> & RunScope & { cli?: SubagentRuntimeCli; dataDir: string }>();
 // One cohesive keyed serializer for every mutation. Reservation keys
 // (`start:…`, config paths) and per-run mutation keys (`run:…`) share this
@@ -1132,17 +1138,32 @@ async function launchPiAttempt(
     reportActiveWork(options);
     await notifyChanged(options, runId, "running");
   })();
+  let steerable!: (steer?: PiSteer) => void;
+  const steer = new Promise<PiSteer | undefined>((resolve) => { steerable = resolve; });
   const completion = trackWork(initialized.then(async () => {
     let writing = Promise.resolve();
+    // The prompt already has its log line. Each later user message is one the subagent just read.
+    let prompted = false;
     let outcome: Awaited<ReturnType<typeof executePi>>;
     try {
       outcome = await executePi({
         cwd: config.cwd, sessionFile: paths.piSession, prompt, signal: controller.signal,
+        onSteerable: steerable,
         onEvent(event) {
+          // It holds the text of messages that the subagent did not read, and may never read.
+          if (event.type === "queue_update") return;
           const ts = new Date().toISOString();
+          let read: string | undefined;
+          const message = event.type === "message_start" ? getRecord(event.message) : undefined;
+          if (message?.role === "user") {
+            if (prompted) read = extractTextFromContentBlocks(message.content);
+            prompted = true;
+          }
           writing = writing.then(async () => {
             const line = JSON.stringify({ ...event, ts });
             await fs.appendFile(paths.logs, `${line}\n`);
+            // Kept out of the progress below, which shows the subagent's own work.
+            if (read) await appendJsonl(paths.logs, { type: "event_msg", ts, payload: { type: "user_message", message: read } });
             await writeProgress(paths, runId, [line], [event]);
             await progress.changed();
           });
@@ -1165,12 +1186,60 @@ async function launchPiAttempt(
       lastError: interrupted ? undefined : outcome.error,
     }, state.startedAt);
   }).finally(() => {
+    steerable();
     options.signal?.removeEventListener("abort", abort);
     if (activePiRuns.get(runId)?.controller === controller) activePiRuns.delete(runId);
   }));
-  activePiRuns.set(runId, { controller, completion });
+  activePiRuns.set(runId, { controller, completion, steer });
   await initialized;
   return { settled };
+}
+
+function assertReportOwner(config: StoredConfig, owner: string | undefined, action: "resume" | "steer"): void {
+  if (owner !== undefined && config.reportBack && config.reportBack.owner !== owner &&
+      (config.reportBack.target === "main" || !("roomId" in config.reportBack.target))) {
+    throw new SubagentReportOwnerError(`Only the report owner can ${action} this subagent.`);
+  }
+}
+
+/** Put a message into a running Pi SDK attempt. It starts no run and changes no stored field. */
+export async function steerSubagentRun(
+  options: RuntimeOptions,
+  runId: string,
+  input: RunScope & { message: string }
+): Promise<{ runId: string; label: string; status: "running"; note: string }> {
+  const scope = { owner: input.owner, agentId: input.agentId };
+  if (!await getSubagentRun(options, runId, scope)) throw new Error("Subagent not found");
+  const paths = runPaths(options.dataDir, runId);
+  return withReservation(path.resolve(paths.config), async () => {
+    const config = await readJson<StoredConfig>(paths.config);
+    if (!config) throw new Error("Subagent not found");
+    assertReportOwner(config, input.owner, "steer");
+    const pi = activePiRuns.get(runId);
+    if (pi) {
+      const steer = await pi.steer;
+      if (await steer?.(input.message)) {
+        return {
+          runId,
+          label: config.label,
+          status: "running" as const,
+          note: "The subagent reads the message at its next step. The run still gives one result. A run that fails or stops first does not read it.",
+        };
+      }
+      // The run is closing. Refuse once it is finished, so that `resume` works at once.
+      await pi.completion;
+    }
+    const run = await toRun(options.dataDir, runId, scope);
+    if (!run) throw new Error("Subagent not found");
+    if (run.status !== "running" && run.status !== "starting") {
+      throw new Error(
+        `Cannot steer: the run is not active (status ${run.status}). Use action "resume" with runId "${runId}".`
+      );
+    }
+    throw new Error(
+      `Cannot steer a CLI run, so nothing was sent. Wait for the run to end and use "resume", or use "stop" and then "resume".`
+    );
+  });
 }
 
 export async function resumeSubagentRun(
@@ -1187,10 +1256,7 @@ export async function resumeSubagentRun(
     withReservation(path.resolve(paths.config), async () => {
       const config = await readJson<StoredConfig>(paths.config);
       if (!config) throw new Error(`Subagent not found: ${runId}`);
-      if (input.owner !== undefined && config.reportBack && config.reportBack.owner !== input.owner &&
-          (config.reportBack.target === "main" || !("roomId" in config.reportBack.target))) {
-        throw new SubagentReportOwnerError("Only the report owner can resume this subagent.");
-      }
+      assertReportOwner(config, input.owner, "resume");
       const run = await toRun(options.dataDir, runId, scope);
       if (!run) throw new Error(`Subagent not found: ${runId}`);
       // A child can exit before its output and report have been collected.

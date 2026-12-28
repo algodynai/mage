@@ -4,6 +4,7 @@ import { getAgent } from "../config/index.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
 import type { AgentConversation, AgentConversationDetail, AgentConversationRow, StopAgentConversationResponse, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun, AgentRunDetail, RoomRunTrace } from "@mage/shared";
 import { stoppedByName } from "../durable/agent-runs.js";
+import { isLive } from "../durable/timeline-bars.js";
 import { accountName } from "../durable/host.js";
 import { localUserName } from "../local-user/profile.js";
 import type { DurableHost } from "../durable/host.js";
@@ -28,6 +29,10 @@ export type AgentConversationRouteDeps = {
   isSuperadmin: (c: Context) => Promise<boolean>;
 };
 
+function askedAvatar(run: AgentRunRecord) {
+  return run.askedPeer ? run.askedAvatar : resolveAvatarForApi(getAgent(run.askedAgentId));
+}
+
 /** The name of the user behind a conversation. */
 async function agentRunUserName(owner: string) {
   return (owner === "local" ? localUserName() : await accountName(owner)) || undefined;
@@ -39,9 +44,9 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
   const stoppedBy = stored === "user" ? userName
     : run.stoppedByLabel ?? (run.stoppedBy === undefined ? undefined : stoppedByName(run.stoppedBy));
   const asked = run.askedPeer ? undefined : getAgent(run.askedAgentId);
-  const avatar = run.askedPeer ? run.askedAvatar : resolveAvatarForApi(asked);
+  const avatar = askedAvatar(run);
   const role = run.askedPeer ? run.askedRole : asked?.role;
-  const offlineSince = run.askedPeer && (run.status === "working" || run.status === "waiting")
+  const offlineSince = run.askedPeer && isLive(run)
     ? service.links?.offlineSince(run.askedPeer) : undefined;
   const offline = service.offlineDuring(run);
   // A request that the user did not allow is not a run.
@@ -49,13 +54,13 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
   // A handoff wait is for the timeline and the link. `owedTo` gives its runs for the status.
   const waits = service.waitsFor(run.id).filter((wait) => !wait.handed_off).map(({ startedAt, endedAt, runIds }) =>
     ({ startedAt, ...(endedAt === undefined ? {} : { endedAt }), runIds: runIds.filter(isRun) }));
-  const openRunIds = run.status === "working" || run.status === "waiting"
+  const openRunIds = isLive(run)
     ? new Set([...waits.filter((wait) => wait.endedAt === undefined).flatMap((wait) => wait.runIds), ...service.owedTo(run.id)])
     : new Set<string>();
   const waitingFor = [...openRunIds].filter(isRun).flatMap((runId) => {
     const target = service.runById(runId);
     // A handoff wait keeps the runs that already ended.
-    return target && (target.status === "working" || target.status === "waiting")
+    return target && isLive(target)
       ? [{ runId, agentId: askedAgentWireId(target), name: askedAgentName(target) }] : [];
   });
   return {
@@ -85,7 +90,7 @@ function toAgentRun(service: AgentRunsService, run: AgentRunRecord, conversation
     ...(run.error === undefined ? {} : { error: run.error }),
     ...(stoppedBy === undefined ? {} : { stoppedBy }),
     ...(run.handedOff ? { handedOff: true } : {}),
-    ...((run.status === "working" || run.status === "waiting") && service.needsOk(run.id) ? { needsOk: true as const } : {}),
+    ...(isLive(run) && service.needsOk(run.id) ? { needsOk: true as const } : {}),
   };
 }
 
@@ -133,11 +138,11 @@ function toRoomAgentRun(viewer: RoomRunViewer, service: AgentRunsService, run: A
   delete item.waitingFor;
   delete item.avatar;
   delete item.callerAvatar;
-  const waitingFor = run.status === "waiting" || run.status === "working"
+  const waitingFor = isLive(run)
     ? viewer.durableWeb.roomMentions?.storedWaitingFor(run, roomId, conversation.threadId) : undefined;
   const avatar = roomAgentAvatar(viewer, roomId, run.askedAgentId);
   const callerAvatar = roomAgentAvatar(viewer, roomId, run.callerAgentId);
-  const offlineSince = run.status === "working" || run.status === "waiting"
+  const offlineSince = isLive(run)
     ? viewer.durableWeb.roomMentions?.offlineSince(roomId, run.askedAgentId) : undefined;
   const mentionAt = viewer.durableWeb.roomMentions?.taskMentionAt(run, roomId, conversation.threadId);
   return {
@@ -218,7 +223,7 @@ async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, convers
   return {
     ...toRoomAgentRun(viewer, service, run, conversation),
     ...(offlineSince !== undefined && { offlineSince }),
-    ...(messages.length && run.status !== "working" && run.status !== "waiting" ? { reply: messages.at(-1)!.text } : {}),
+    ...(messages.length && !isLive(run) ? { reply: messages.at(-1)!.text } : {}),
     steps,
     hopLimit: Math.max(hopLimitOf(conversation), run.hop),
     user: { name: conversation.userName ?? "Someone" },
@@ -240,7 +245,7 @@ async function stopRoomRun(viewer: RoomRunViewer, run: AgentRunRecord, conversat
   const { durableWeb, userId } = viewer;
   const mentions = durableWeb.roomMentions;
   if (!mentions?.mayStop(conversation.roomId!, conversation.threadId, run.messageId!, userId)) return;
-  if (run.status !== "working" && run.status !== "waiting") return "already_finished" as const;
+  if (!isLive(run)) return "already_finished" as const;
   await mentions.stop(conversation.roomId!, conversation.threadId, run.askedAgentId, run.messageId!, await agentRunUserName(userId) ?? "the user");
   return "stopped" as const;
 }
@@ -335,17 +340,15 @@ function conversationPageQuery(c: AgentContext, defaultLimit: number): Conversat
 }
 
 /**
- * A run of the visible tree. When the agent that asked for it is hidden, the run names the nearest visible run
- * above it as its caller, and the first agent when there is none.
+ * A row of the visible tree. When the agent that asked for it is hidden, the run names the nearest visible run
+ * above it as its caller, and the first agent when there is none. `byId` holds the runs of the tree.
  */
-function toTreeAgentRun(service: AgentRunsService, run: AgentRunRecord, runs: AgentRunRecord[], conversation: AgentConversationRecord,
-  first: AgentRef, userName?: string): AgentRun {
-  const item = toVisibleAgentRun(service, run, conversation, new Set(runs.map(({ id }) => id)), userName);
-  if (service.runById(run.id)!.parentRunId === run.parentRunId) return item;
-  const parent = runs.find(({ id }) => id === run.parentRunId);
+function toTreeAgentRun(service: AgentRunsService, item: AgentRun, byId: Map<string, AgentRunRecord>, first: AgentRef): AgentRun {
+  if (service.runById(item.id)!.parentRunId === item.parentRunId) return item;
+  const parent = item.parentRunId === null ? undefined : byId.get(item.parentRunId);
   const rest: AgentRun = { ...item };
   delete rest.callerAvatar;
-  const avatar = parent ? (parent.askedPeer ? parent.askedAvatar : resolveAvatarForApi(getAgent(parent.askedAgentId))) : first.avatar;
+  const avatar = parent ? askedAvatar(parent) : first.avatar;
   return {
     ...rest,
     callerAgentId: parent ? askedAgentWireId(parent) : first.agentId,
@@ -407,9 +410,12 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
   }
   const shownPath = tree ? runPath : runPath.filter((step) => visibleRunIds.has(step.id));
   const origin = toAgentConversation(service, { conversation, runs: [] }, userName).origin;
-  const item = (entry: AgentRunRecord) => tree
-    ? toTreeAgentRun(service, entry, tree.runs, conversation, origin, userName)
-    : toVisibleAgentRun(service, entry, conversation, visibleRunIds, userName);
+  const byId = new Map(tree?.runs.map((entry) => [entry.id, entry]));
+  const rowIds = tree ? new Set(byId.keys()) : visibleRunIds;
+  const item = (entry: AgentRunRecord) => {
+    const row = toVisibleAgentRun(service, entry, conversation, rowIds, userName);
+    return tree ? toTreeAgentRun(service, row, byId, origin) : row;
+  };
   const children = tree ? tree.runs.filter((child) => child.parentRunId === run.id) : await service.childrenOf(owner, run);
   const body: AgentRunDetail = {
     ...item(shown ?? run),
@@ -427,7 +433,7 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
         agentId: callerAgentWireId(runPath[0]), name: callerAgentName(runPath[0]),
         avatar: runPath[0].callerPeer ? undefined : resolveAvatarForApi(getAgent(runPath[0].callerAgentId)) },
       ...shownPath.map((step) => ({ agentId: askedAgentWireId(step), name: askedAgentName(step),
-        avatar: step.askedPeer ? step.askedAvatar : resolveAvatarForApi(getAgent(step.askedAgentId)) })),
+        avatar: askedAvatar(step) })),
     ].map(({ avatar, ...step }) => ({ ...step, ...(avatar ? { avatar } : {}) })),
     children: children.map(item),
   };
@@ -551,7 +557,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const { conversation, runs } = entry;
     const facts = toRoomConversation(roomViewer, service, entry);
     const { room, user, thread } = roomOrigin(roomViewer, conversation);
-    const liveStatus = state.status === "working" || state.status === "waiting";
+    const liveStatus = isLive(state);
     const firstEndedAt = liveStatus ? undefined : items.at(-1)?.timestamp;
     const endedAt = liveStatus || entry.endedAt === undefined ? undefined : Math.max(entry.endedAt, firstEndedAt ?? 0);
     const reply = state.status === "done" ? messages.at(-1)?.text : undefined;
@@ -580,7 +586,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       user: { name: user.name },
       canStop: mentions.mayStop(roomId, threadId, anchor, userId),
       first,
-      runs: runs.map((run) => ({ ...toRoomAgentRun(roomViewer, service, run, conversation), ...replyPreview(run.reply) })),
+      runs: facts.runs.map((row, index) => ({ ...row, ...replyPreview(runs[index]!.reply) })),
     };
     const firstDetail: AgentRunDetail & { canStop: boolean } = {
       ...first,
@@ -589,8 +595,8 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       hopLimit: detail.hopLimit,
       user: { name: user.name },
       path: [{ agentId, name: first.name, ...(first.avatar && { avatar: first.avatar }) }],
-      children: runs.filter((run) => run.parentRunId === null && run.callerAgentId === agentId)
-        .map((run) => ({ ...toRoomAgentRun(roomViewer, service, run, conversation), turnId: run.messageId })),
+      children: runs.flatMap((run, index) => run.parentRunId === null && run.callerAgentId === agentId
+        ? [{ ...facts.runs[index]!, turnId: run.messageId }] : []),
       // The first run stops with its conversation.
       canStop: false,
     };
@@ -637,6 +643,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       ...(service.firstNeedsOk(conversation.id) ? { needsOk: true as const } : {}),
       ...replyPreview(view.first.reply),
     };
+    const byId = new Map(view.runs.map((run) => [run.id, run]));
     const detail: AgentConversationDetail = {
       ...facts,
       ...(endedAt === undefined ? {} : { endedAt }),
@@ -647,8 +654,8 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       },
       ...(userName ? { user: { name: userName } } : {}),
       first,
-      runs: view.runs.map((run) => ({
-        ...toTreeAgentRun(service, run, view.runs, conversation, facts.origin, userName), ...replyPreview(run.reply),
+      runs: facts.runs.map((row, index) => ({
+        ...toTreeAgentRun(service, row, byId, facts.origin), ...replyPreview(view.runs[index]!.reply),
       })),
     };
     return { ...viewer, view, detail, userName };
@@ -747,7 +754,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     });
     const conversation = c.req.query("conversation");
     const working = conversation === undefined ? undefined : (await service.working(owner, agent.id, conversation)).map((run) => {
-      const avatar = run.askedPeer ? run.askedAvatar : resolveAvatarForApi(getAgent(run.askedAgentId));
+      const avatar = askedAvatar(run);
       return { agentId: askedAgentWireId(run), name: askedAgentName(run), ...(avatar ? { avatar } : {}) };
     });
     const userName = await agentRunUserName(owner);
@@ -853,7 +860,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const request = await agentConversationRunRequest(c);
     if (!request) return c.json({ error: "Not found" }, 404);
     const { service, run, owner } = request;
-    const live = run.status === "working" || run.status === "waiting";
+    const live = isLive(run);
     const userName = await agentRunUserName(owner);
     await service.stopRunTree(run.id, userName ? `user:${userName}` : "user");
     return c.json({ status: live ? "stopped" : "already_finished" });
@@ -868,7 +875,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       const status = await stopRoomRun(viewer!, run, conversation);
       return status ? c.json({ status }) : c.json({ error: "Only the run starter or room owner can stop this run" }, 403);
     }
-    const live = run.status === "working" || run.status === "waiting";
+    const live = isLive(run);
     // A finished run can still have live runs below it.
     const userName = await agentRunUserName(owner);
     await durableWeb.agentRuns.stopRunTree(run.id, userName ? `user:${userName}` : "user");

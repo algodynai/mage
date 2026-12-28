@@ -823,3 +823,74 @@ it("opens a file card of a thread beside it, and keeps the preview back in the r
   await waitFor(() => expect(location.search).toBe(""));
   expect(page.getByRole("complementary", { name: "File preview" })).toBeTruthy();
 });
+
+/** What a search hit does: the router goes to the link, with a state that changes on each open. */
+function openHit(url: string, open: number) {
+  history.pushState({ feedSearch: open }, "", url);
+  window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+}
+
+const around = (url: string) => new URL(url, "http://localhost").searchParams.get("around");
+
+it("opens a message link at its message, on a first visit, in the open room and a second time", async () => {
+  history.replaceState({}, "", "/rooms/orchard#m=r_1");
+  const reads: (string | null)[] = [];
+  routes((url) => {
+    if (url.startsWith(path + "/feed?")) {
+      reads.push(around(url));
+      return Response.json({ ...feed, items: [person, answer] });
+    }
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const row = (id: string) => root.querySelector(`[data-feed-message="${id}"]`)!;
+  await waitFor(() => expect(row("r_1")?.closest(".feed-flash")).toBeTruthy());
+  expect(reads).toEqual(["r_1"]);
+
+  openHit("/rooms/orchard#m=r_2", 2);
+  await waitFor(() => expect(row("r_2").closest(".feed-flash")).toBeTruthy());
+  openHit("/rooms/orchard#m=r_2", 3);
+  await waitFor(() => expect(reads).toEqual(["r_1", "r_2", "r_2"]));
+  expect(page.getByRole("tab", { name: "Room" }).getAttribute("aria-selected")).toBe("true");
+});
+
+it("shows a closed thread at the linked message without reopening it", async () => {
+  const reads: (string | null)[] = [];
+  const posts: string[] = [];
+  routes((url, init) => {
+    if (init?.method === "POST") posts.push(url);
+    if (url === path + "/threads") return Response.json({ items: [thread("th_1", { title: "Crate sizes", closed: true })] });
+    if (url.startsWith(th + "/feed?")) {
+      reads.push(around(url));
+      return Response.json({ ...feed, items: [{ ...person, id: "t_1", text: "Large crates only." }] });
+    }
+  });
+  history.replaceState({}, "", "/rooms/orchard?thread=th_1#m=t_1");
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await page.findByText("Large crates only.");
+  await waitFor(() => expect(root.querySelector('[data-feed-message="t_1"]')!.closest(".feed-flash")).toBeTruthy());
+  expect(reads).toEqual(["t_1"]);
+  expect(location.search).toBe("?thread=th_1");
+  expect(page.getByRole("heading", { level: 1 }).textContent).toContain("Crate sizes");
+  expect(within(document.body).queryByText(/That thread was closed/)).toBeNull();
+  expect(posts).toEqual([]);
+});
+
+it("opens the link of a thread whose tab the user closed before", async () => {
+  let closed = false;
+  routes((url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_1", { title: "Crate sizes", closed })] });
+    if (url === th + "/close") { closed = true; return Response.json(thread("th_1", { title: "Crate sizes", closed })); }
+    if (url.startsWith(th + "/feed?")) return Response.json({ ...feed, items: [{ ...person, id: "t_1", text: "Large crates only." }] });
+  });
+  history.replaceState({}, "", "/rooms/orchard?thread=th_1");
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await page.findByText("Large crates only.");
+  fireEvent.click(page.getByRole("button", { name: "Close Crate sizes" }));
+  await waitFor(() => expect(page.getByRole("tab", { name: "Room" }).getAttribute("aria-selected")).toBe("true"));
+  openHit("/rooms/orchard?thread=th_1#m=t_1", 2);
+  await page.findByText("Large crates only.");
+  expect(location.search).toBe("?thread=th_1");
+});

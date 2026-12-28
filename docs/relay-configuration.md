@@ -107,6 +107,12 @@ An agent of this computer gets its local ID and avatar, and no `gateway`.
 The caller `user` stays `user`. A room ID in `origin` gets the suffix.
 The gateway sends `agent_run_changed` of a linked gateway to a page socket after `subscribeStatus`.
 
+## Chat search on linked gateways
+
+`GET /api/relay/gateways/:name/api/chat-search?q=<text>` searches the linked gateway with the linked account.
+The relay adds the gateway suffix to `agentId`, `roomId` and `avatar` of each hit.
+Without the prefix, the route stays local. See [Chat search](api.md#chat-search).
+
 ## Rooms on linked gateways
 
 The [Rooms API](api.md#rooms) is available under

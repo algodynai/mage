@@ -774,6 +774,7 @@ assistant item. The summary stays in model context.
 | `GET /api/agents/:id/feed?after=<id>` | Items immediately after the anchor. |
 | `GET /api/agents/:id/feed?around=<id>` | Items around and including the anchor. |
 | `GET /api/agents/:id/feed/search?q=<text>&limit=20` | Case-insensitive matches in public user and assistant text, newest first. |
+| `GET /api/chat-search?q=<text>` | [Chat search](#chat-search) across all conversations of this gateway. |
 | `GET /api/agents/:id/feed/messages/:messageId` | An assistant item's ordered parts, public reasoning, tool calls and results. |
 
 Detail `parts` follow stored block order. Each part is a `thinking` block
@@ -1408,6 +1409,21 @@ Mentions in code, quotes and links ask nobody. With Agent Conversations off, a
 mention starts nobody. A post that mentions a CLI runtime agent that the user
 cannot use stores nothing.
 
+### Chat search
+
+`GET /api/chat-search?q=<text>` searches the Main chats and the private threads of the
+caller, open and closed, of each agent that the caller can use. It also searches the logs
+of the live rooms that this gateway hosts and that the caller can open, with their threads.
+Matching is the same as in agent feed search. It answers for this gateway only. On a linked
+gateway use `/api/relay/gateways/:name/api/chat-search`.
+
+The response is `{ items, capped }`. `items` holds at most 50 hits, newest first. `capped`
+is true when more hits exist. An empty query returns no items. A hit has
+`{ id, role, timestamp, snippet, threadId?, threadTitle? }` and one of
+`{ kind: "chat", agentId, agentName, avatar? }` or `{ kind: "room", roomId, roomName, sender }`.
+A message that a forked thread takes from Main is a hit of Main only. Search changes no read
+mark and creates no agent store. With Natural conversations off, the response has no hits.
+
 ### Room threads
 
 A room thread is a side conversation inside one room. Every member who can see the room
@@ -1415,7 +1431,8 @@ sees every thread, and a `read` ("Can chat") member can start, post to, close an
 one. Outsiders get 404 on every thread route. An unknown `threadId` returns 404
 `Thread not found`. A thread is a scope of the room log with its own message order, not a
 personal Durable thread: it never appears in `GET /api/agents/:id/threads`, in Main, in
-search, in agent activity or in Memory.
+session search or agent feed search, in agent activity or in Memory. [Chat search](#chat-search)
+finds its messages.
 
 `POST /api/rooms/:roomId/threads` opens an empty thread. With `{ messageId }` it opens the
 thread from that room message, and an ID that is not a message of the room log returns 404

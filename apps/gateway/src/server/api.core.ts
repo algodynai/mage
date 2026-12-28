@@ -87,6 +87,8 @@ import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableSto
 import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { resolveAvatarForApi } from "./agent-avatar.js";
+import { searchChats } from "./chat-search.js";
+import { canUseRooms } from "../rooms/access.js";
 import type { OpsMetrics } from "./ops-metrics.js";
 import { normalizeRunRequest, requestUserContext } from "./run-request.js";
 import { historyPage, activeContextUsage } from "../history/page.js";
@@ -2123,6 +2125,22 @@ api.get("/agents/:id/feed/search", (c) => durableRoute(c, async (open, principal
   const result = await (await open()).feedSearch(principal, principal, c.req.query("q") ?? "", limit, c.req.query("thread"));
   return result.forbidden ? c.json({ error: "Agent access denied" }, 403) : c.json({ hits: result.hits });
 }));
+
+api.get("/chat-search", async (c) => {
+  const userId = await getRequestUserId(c);
+  const { durableWeb, rooms } = c.env as { durableWeb: DurableWeb; rooms: RoomStore };
+  const mayUseRooms = canUseRooms(userId, isExtensionLoaded("multiUser")) && await durableModeEnabledFor(userId);
+  return c.json(await searchChats({
+    query: c.req.query("q") ?? "",
+    userId,
+    agents: await getVisibleAgents(c),
+    durableWeb,
+    ...(mayUseRooms && { rooms }),
+    // A signed-in device gets only local agents, so a room with a borrowed agent is closed to it.
+    mayOpenRoom: (roomId) => !(isDeviceRequest(c) && rooms.hasBorrowedAgent(roomId)),
+    signal: c.req.raw.signal,
+  }));
+});
 
 api.get("/agents/:id/feed/messages/:messageId", (c) => durableRoute(c, async (open, principal) => {
   const run = c.req.query("run");

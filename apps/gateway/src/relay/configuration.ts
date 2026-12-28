@@ -98,6 +98,7 @@ const rules: Rule[] = [
   // Threadit and Mattermost account links. The remote authenticates the linked bearer. The pair and redeem routes are not here.
   { methods: ["GET"], path: /^\/api\/surface-links$/ },
   { methods: ["GET"], path: /^\/api\/artifacts$/ },
+  { methods: ["GET"], path: /^\/api\/chat-search$/ },
   { methods: ["DELETE"], path: /^\/api\/surface-links\/[^/]+$/, bodyless: true },
   { methods: ["PUT", "DELETE"], path: /^\/api\/dashboards\/[^/]+\/pin$/ },
   { methods: ["PATCH"], path: /^\/api\/dashboards\/[^/]+\/sharing$/ },

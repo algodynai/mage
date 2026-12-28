@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-works/chord/context";
 import {
   AgentDoc, CompactionTask, configure, createRegistry, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc,
@@ -17,7 +18,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
-  type InTurnMode, type ExtensionInput, type ExtensionInputResult, type SubagentReportInput, type SubagentReportResult,
+  type InTurnMode, type ExtensionInput, type ExtensionInputResult, type SubagentReportInput, type SubagentReportResult, type FeedHit,
 } from "@mage/shared";
 import { getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
@@ -43,7 +44,7 @@ import { DurableAttachmentError, ThreadError, type DurableWebInput, type WebSend
 import type { GatewayExtensionContext } from "../extensions/context.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
 import { requireActorExecution, userMayReadTeamRuns, type ExtensionRuntime } from "../extensions/runtime.js";
-import { closeKey, feedDetail, feedItems, feedSearch, isFeedMessage, settledActivityText, subagentReportAsUser } from "./feed-projection.js";
+import { closeKey, feedDetail, feedItems, feedSearch, isFeedMessage, searchFeedMessages, settledActivityText, subagentReportAsUser } from "./feed-projection.js";
 import { getMcpAppView } from "../mcp-apps/capture.js";
 import { continueStoppedRun, DurableFeed, emptyFeedWindow, entryId, observeFeed, runIdFor, type FeedSelector } from "./feed.js";
 import { createReplyReview, draftDigest, WITHHELD_REPLY } from "./review.js";
@@ -3679,6 +3680,28 @@ export class DurableHost {
     if (!await this.mayReadFeed(owner, principal)) return { forbidden: true as const };
     const conversation = await this.feedConversation(owner, threadId);
     return { hits: conversation && query.trim() ? feedSearch((await this.feed.read(conversation)).records, query, limit) : [] };
+  }
+
+  /** Matches in the Main chat and in each private thread of the owner, open or closed. */
+  async chatSearch(owner: string, principal: string, query: string, limit: number, signal?: AbortSignal) {
+    if (!await this.mayReadFeed(owner, principal) || signal?.aborted) return [];
+    const main = await this.mainFor(owner);
+    const hits: (FeedHit & { threadId?: string; threadTitle?: string })[] = main
+      ? feedSearch((await this.feed.read(main)).records, query, limit) : [];
+    if (signal?.aborted) return hits;
+    for (const [threadId, thread] of Object.entries(await this.threadsFor(owner))) {
+      // The store reads are synchronous under their promises. Give an abort a turn.
+      await setImmediate();
+      if (signal?.aborted) break;
+      const { records } = await this.feed.read(await this.threadConversation(thread));
+      const items = feedItems(records);
+      // A fork also holds the earlier Main messages. They are hits of Main only.
+      const found = searchFeedMessages(threadMessages(thread, items), query, limit);
+      if (!found.length) continue;
+      const { title } = describeThread(threadId, thread, items);
+      hits.push(...found.map((hit) => ({ ...hit, threadId, threadTitle: title })));
+    }
+    return hits;
   }
 
   async feedDetail(owner: string, principal: string, id: string, threadId?: string, run?: string) {

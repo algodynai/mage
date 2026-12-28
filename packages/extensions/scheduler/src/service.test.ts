@@ -3087,18 +3087,41 @@ describe("SchedulerService last result and resume", () => {
       await expectResumed(job.id);
     });
 
-    it.each(["runNow", "runNowDetached"] as const)("resumes a paused job on a successful %s and keeps its next run", async (method) => {
-      const runAgent = await setup(vi.fn(refused));
-      const job = await add("alice");
-      await refuse(job.id);
-      // A reload drops the next run of a paused job, so there is no old time to put back.
-      await scheduler.refreshFromDisk();
-      runAgent.mockImplementation(ok);
-      await scheduler[method]("alpha", job.id);
-      await vi.waitFor(async () => expect((await read(job.id)).state).toMatchObject({ lastStatus: "ok" }));
-      await vi.waitFor(async () => expect((await read(job.id)).state).not.toHaveProperty("runningForMs"));
-      await expectResumed(job.id);
-      expect(await read(job.id)).not.toHaveProperty("credentialRefusals");
+    it.each(["runNow", "runNowDetached"] as const)("resumes a paused job on a successful %s and fires it at its next scheduled time", async (method) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(new Date("2026-11-02T07:59:00.000Z"));
+      try {
+        const runAgent = await setup(vi.fn(refused));
+        const job = await add("alice");
+        await refuse(job.id);
+        // A reload drops the next run of a paused job, so there is no old time to put back.
+        await scheduler.refreshFromDisk();
+        expect(await read(job.id)).toMatchObject(paused);
+        expect((await read(job.id)).state?.nextRunAtMs).toBeUndefined();
+        runAgent.mockClear();
+        runAgent.mockImplementation(ok);
+        const settled = () => vi.waitFor(async () => {
+          const state = (await read(job.id)).state;
+          expect(state).toMatchObject({ lastStatus: "ok" });
+          expect(state).not.toHaveProperty("runningForMs");
+        }, { interval: 0 });
+        await scheduler[method]("alpha", job.id);
+        await settled();
+        await expectResumed(job.id);
+        expect((await read(job.id)).state!.nextRunAtMs).toBe(Date.parse("2026-11-02T08:00:00.000Z"));
+        expect(await read(job.id)).not.toHaveProperty("credentialRefusals");
+        expect(runAgent).toHaveBeenCalledOnce();
+
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(runAgent).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1);
+        await vi.waitFor(() => expect(runAgent).toHaveBeenCalledTimes(2), { interval: 0 });
+        await settled();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(runAgent).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("leaves a job off that the user switches off during a successful run", async () => {

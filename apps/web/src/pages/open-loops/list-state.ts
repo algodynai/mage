@@ -6,7 +6,7 @@ import { capabilities } from "../../lib/capabilities";
 import { markAgentReadAt } from "../../lib/agent-activity";
 import { refreshRooms } from "../../lib/rooms";
 
-type Section = "replies" | "quiet";
+type Section = "waiting" | "replies" | "quiet";
 /** The open row. It stays in its section also when the server no longer lists it there. */
 type Open = { item: OpenLoop; section: Section };
 
@@ -18,6 +18,12 @@ async function sendMark({ agent, place }: OpenLoop, mark: number): Promise<boole
 }
 
 /** Only a multi-user gateway has impersonation. There, an unknown status sends no mark. */
+const sectionOf = ({ status }: OpenLoop): Section =>
+  status === "waiting" ? "waiting" : status === "new" ? "replies" : "quiet";
+
+/** The server order of questions: with a due date first, earliest first, then the longest wait. */
+const byDue = (a: OpenLoop, b: OpenLoop) => (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || a.at - b.at;
+
 const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active === false;
 
 /**
@@ -26,6 +32,7 @@ const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active =
  */
 export function createOpenLoops() {
   const [list, setList] = createSignal<OpenLoop[]>();
+  const [questionCheck, setQuestionCheck] = createSignal(true);
   const [failed, setFailed] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
   const [open, setOpen] = createSignal<Open>();
@@ -39,12 +46,17 @@ export function createOpenLoops() {
   let requestedAt = 0;
   let reading = false;
   let again = false;
+  /** The exchange request that runs, and whether the list changed since it started. */
+  let exchangeReading = 0;
+  let exchangeStale = false;
   let disposed = false;
 
   const load = async (item: OpenLoop) => {
     const current = ++request;
     const before = requestedAt;
     requestedAt = item.at;
+    exchangeReading = current;
+    exchangeStale = false;
     try {
       const data = await fetchOpenLoopExchange(item.id);
       if (current === request && !disposed) setExchange({ data });
@@ -53,18 +65,30 @@ export function createOpenLoops() {
       // A shown exchange stays, and the next list read tries again.
       requestedAt = before;
       setExchange((shown) => shown.data ? shown : { failed: true });
+    } finally {
+      if (current === request && !disposed) {
+        exchangeReading = 0;
+        if (exchangeStale) void load(item);
+      }
     }
   };
 
-  const apply = (items: OpenLoop[]) => {
+  const apply = ({ items, questionCheck }: Awaited<ReturnType<typeof fetchOpenLoops>>) => {
     const focused = document.activeElement;
     batch(() => {
       setList(items);
+      setQuestionCheck(questionCheck);
       setFailed(false);
       const row = untrack(open);
       const found = row && items.find((item) => item.id === row.item.id && item.status !== "working");
       if (!row || !found) return;
-      if (found.status === "new") {
+      if (found.status === "waiting") {
+        setOpen({ item: found, section: "waiting" });
+        // A repeated question keeps its ID, time and text: only the exchange tells.
+        if (exchangeReading === request) exchangeStale = true;
+        else void load(found);
+      }
+      else if (found.status === "new") {
         setOpen({ item: found, section: "replies" });
         if (found.at > requestedAt) void load(found);
       } else if (row.section === "quiet") setOpen({ item: found, section: "quiet" });
@@ -83,8 +107,8 @@ export function createOpenLoops() {
     reading = true;
     if (capabilities.multiUser && !impersonationStatus()) void refetchImpersonationStatus();
     try {
-      const items = await fetchOpenLoops();
-      if (!disposed) apply(items);
+      const result = await fetchOpenLoops();
+      if (!disposed) apply(result);
     } catch {
       // The next read repairs the list.
       if (!disposed) setFailed(true);
@@ -153,15 +177,18 @@ export function createOpenLoops() {
     const items = list() ?? [];
     const row = open();
     const others = items.filter((item) => item.id !== row?.item.id || item.status === "working");
+    const waiting = others.filter((item) => item.status === "waiting");
     const replies = others.filter((item) => item.status === "new" && !((read().get(item.id) ?? -1) >= item.at));
     const quiet = others.filter((item) => item.status === "quiet");
+    if (row?.section === "waiting") waiting.push(row.item);
     if (row?.section === "replies") replies.push(row.item);
     if (row?.section === "quiet") quiet.push(row.item);
+    waiting.sort(byDue);
     replies.sort((a, b) => b.at - a.at);
     quiet.sort((a, b) => a.at - b.at);
     return {
-      replies, quiet, working: items.filter((item) => item.status === "working"),
-      byId: new Map([...replies, ...quiet].map((item) => [item.id, item])),
+      waiting, replies, quiet, working: items.filter((item) => item.status === "working"),
+      byId: new Map([...waiting, ...replies, ...quiet].map((item) => [item.id, item])),
     };
   });
 
@@ -170,6 +197,8 @@ export function createOpenLoops() {
     failed,
     now,
     refresh,
+    questionCheck,
+    waitingIds: () => rows().waiting.map((item) => item.id),
     replyIds: () => rows().replies.map((item) => item.id),
     quietIds: () => rows().quiet.map((item) => item.id),
     item: (id: string) => rows().byId.get(id),
@@ -180,7 +209,7 @@ export function createOpenLoops() {
       const item = open()?.item;
       if (!item) return;
       setExchange({});
-      void load(item);
+      if (exchangeReading !== request) void load(item);
     },
     /** The quiet group closed: its open row must not load or mark from then on. */
     closeQuiet: () => {
@@ -196,7 +225,7 @@ export function createOpenLoops() {
       batch(() => {
         ++request;
         setExchange({});
-        setOpen(closing ? undefined : { item, section: item.status === "new" ? "replies" : "quiet" });
+        setOpen(closing ? undefined : { item, section: sectionOf(item) });
       });
       if (!closing) void load(item);
     },

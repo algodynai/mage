@@ -36,6 +36,35 @@ function age(at: number, now: number) {
   return `${Math.floor(minutes / (24 * 60))} d`;
 }
 
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
+
+/** "today", "tomorrow", "Thursday" for the next six days, else "Jan 12". Calendar days of the browser. */
+function dueWords(due: string, now: number) {
+  const date = new Date(due + "T00:00:00Z");
+  const today = new Date(now);
+  const days = (date.getTime() - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86_400_000;
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  return date.toLocaleDateString("en-US",
+    { timeZone: "UTC", ...(days > 1 && days < 7 ? { weekday: "long" } : { month: "short", day: "numeric" }) });
+}
+
+/** The header line when the gateway checks for questions. */
+function waitingSentence(items: OpenLoop[], now: number) {
+  if (!items.length) return "No agent is waiting for you.";
+  const lead = `${count(items.length, "item")} ${items.length === 1 ? "waits" : "wait"} for your answer`;
+  const dues = items.flatMap((item) => item.due ?? []).sort();
+  if (dues.length) {
+    const first = dues.filter((due) => due === dues[0]).length;
+    return `${lead}. ${first} ${first === 1 ? "is" : "are"} due ${dueWords(dues[0]!, now)}.`;
+  }
+  const minutes = Math.floor((now - Math.min(...items.map((item) => item.at))) / 60_000);
+  if (minutes < 1) return lead + ".";
+  const wait = minutes < 60 ? count(minutes, "minute")
+    : minutes < 24 * 60 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / (24 * 60)), "day");
+  return `${lead}, the oldest for ${wait}.`;
+}
+
 /** "Jony is working", "Jony, Pom and Iris are working". */
 function workingSentence(names: string[]) {
   const all = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
@@ -79,8 +108,9 @@ function Page() {
   const state = createOpenLoops();
   const lead = () => {
     if (!state.loaded()) return "Reading your agents’ chats";
-    const count = state.replyIds().length;
-    return count ? `${count} new ${count === 1 ? "reply" : "replies"}.` : "No new replies.";
+    if (state.questionCheck()) return waitingSentence(state.waitingIds().map((id) => state.item(id)!), state.now());
+    const replies = state.replyIds().length;
+    return replies ? `${replies} new ${replies === 1 ? "reply" : "replies"}.` : "No new replies.";
   };
   return <Show when={state.loaded() || !state.failed()} fallback={
     <EmptyState variant="page" icon="inbox" title="Couldn’t load open loops" alert
@@ -91,8 +121,12 @@ function Page() {
         <header class="open-loops-head">
           <h1>Open loops</h1>
           <p>{lead()}</p>
+          <Show when={!state.questionCheck()}>
+            <p>Question detection is off. Set a maintenance model in the gateway config to turn it on.</p>
+          </Show>
         </header>
         <Show when={state.loaded()} fallback={<Skeleton />}>
+          <Waiting state={state} />
           <Replies state={state} />
           <Working state={state} />
           <StillOpen state={state} />
@@ -131,6 +165,9 @@ function Exchange(props: { state: State; item: OpenLoop }) {
         }</Show>
       </>}
     </Show>
+    <Show when={props.item.type === "question"}>
+      <div class="open-loops-markdown open-loops-reply open-loops-question" innerHTML={markdown(props.item.text)} />
+    </Show>
     <A class="open-loops-link" href={props.item.href}>
       {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
     </A>
@@ -156,8 +193,11 @@ function press(state: State, item: OpenLoop, button: HTMLButtonElement) {
 function Row(props: { state: State; id: string; quiet?: boolean }) {
   return <Show when={props.state.item(props.id)}>{(item) => {
     const expanded = () => props.state.isOpen(props.id);
-    const when = () => age(item().at, props.state.now());
-    return <li class="open-loops-item" classList={{ open: expanded() }}>
+    const when = () => {
+      const due = item().due;
+      return due ? "Due " + dueWords(due, props.state.now()) : age(item().at, props.state.now());
+    };
+    return <li class="open-loops-item" classList={{ open: expanded(), "open-loops-question-item": item().type === "question" }}>
       <button type="button" class="open-loops-row" classList={{ "open-loops-quiet": props.quiet }}
         aria-expanded={expanded()} onClick={(event) => press(props.state, item(), event.currentTarget)}>
         <Show when={!props.quiet} fallback={<>
@@ -179,7 +219,7 @@ function Row(props: { state: State; id: string; quiet?: boolean }) {
               <Place item={item()} />
             </Show>
           </span>
-          <span class="open-loops-when">{when()}</span>
+          <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>{when()}</span>
         </Show>
       </button>
       <Show when={expanded()}><Exchange state={props.state} item={item()} /></Show>
@@ -187,12 +227,44 @@ function Row(props: { state: State; id: string; quiet?: boolean }) {
   }}</Show>;
 }
 
+/** The questions that a long list shows before "Show more". */
+const cap = 10;
+
+function Waiting(props: { state: State }) {
+  const [all, setAll] = createSignal(false);
+  const ids = () => props.state.waitingIds();
+  // An open row that moves below the cap stays in view.
+  const shown = () => all() ? ids() : ids().filter((id, index) => index < cap || props.state.isOpen(id));
+  const hidden = () => ids().length - shown().length;
+  const hasDue = () => ids().some((id) => props.state.item(id)?.due);
+  return <Show when={ids().length}>
+    <section aria-labelledby="open-loops-waiting">
+      <div class="open-loops-section-head">
+        <h2 id="open-loops-waiting">Waiting for you <span>{ids().length}</span></h2>
+        <p>{hasDue() ? "Due first, then longest wait" : "Longest wait first"}</p>
+      </div>
+      <ul>
+        <For each={shown()}>{(id) => <Row state={props.state} id={id} />}</For>
+      </ul>
+      <Show when={hidden()}>
+        <button type="button" class="open-loops-more" onClick={(event) => {
+          const section = event.currentTarget.closest("section")!;
+          const first = ids().findIndex((id) => !shown().includes(id));
+          setAll(true);
+          section.querySelectorAll<HTMLButtonElement>(".open-loops-row")[first]?.focus();
+        }}>Show {hidden()} more</button>
+      </Show>
+    </section>
+  </Show>;
+}
+
 function Replies(props: { state: State }) {
-  const count = () => props.state.replyIds().length;
-  return <Show when={count()}>
+  const total = () => props.state.replyIds().length;
+  return <Show when={total()}>
     <section aria-labelledby="open-loops-replies">
       <div class="open-loops-section-head">
-        <h2 id="open-loops-replies">New replies <span>{count()}</span></h2>
+        <h2 id="open-loops-replies">New replies <span>{total()}</span></h2>
+        <Show when={props.state.questionCheck()}><p>Nothing to answer</p></Show>
       </div>
       <ul>
         <For each={props.state.replyIds()}>{(id) => <Row state={props.state} id={id} />}</For>

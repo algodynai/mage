@@ -24,6 +24,9 @@ type Activity = {
 type Activities = Record<string, Activity>;
 
 const [snapshot, setSnapshot] = createSignal<Activities>({});
+const [hasWaitingQuestion, setWaitingQuestion] = createSignal(false);
+/** An agent question waits for the viewer. */
+export { hasWaitingQuestion };
 const [finishedAgentTurns, setFinishedAgentTurns] = createSignal<{ id: string; unread: boolean }[]>([]);
 type Exit = { closing: boolean; thread?: string };
 const [exits, setExits] = createSignal(new Map<string, Exit>());
@@ -111,8 +114,9 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
     try {
       const result = await apiFetch(API_BASE + "/me/agent-activity", { signal: signal() });
       if (!result.ok) return;
-      const { agents }: { agents: Activities } = await result.json();
+      const { agents, waiting }: { agents: Activities; waiting?: boolean } = await result.json();
       if (controller.signal.aborted) return;
+      setWaitingQuestion(!!waiting);
       onSnapshot(agents);
       const next = Object.fromEntries(Object.entries(agents).map(([id, entry]) => [
         id, entry.lastResponseAt <= (marks.get(id) ?? 0) ? { ...entry, unread: false } : entry,
@@ -245,6 +249,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
         saveFinishedRead = undefined;
         batch(() => {
           setSnapshot({});
+          setWaitingQuestion(false);
           setExits(new Map());
           setFinishedAgentTurns([]);
         });

@@ -65,7 +65,10 @@ function roomAgent(rooms: RoomStore, roomId: string, agentId: string, authorName
   return agent ? localAgent(agent) : { id: agentId, name: authorName ?? agentId };
 }
 
-async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput): Promise<OpenLoop[]> {
+/** The replies that asked a listed question, as read marks, by the item ID of their conversation. */
+type Asked = Map<string, Set<number>>;
+
+async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput, asked: Asked): Promise<OpenLoop[]> {
   // The first list read sets the baseline, also when there is no conversation yet.
   const read = await agentReadState(dataDir, userId, undefined, true);
   const loops = await Promise.all(agents.map(async (agent) => {
@@ -82,18 +85,19 @@ async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput): P
         return [{ ...item, id: loopId("a", agent.id, threadId, agent.id), type: "run", status: "working",
           text: activityExcerpt(lastRequest?.text ?? "", textLength), at: lastRequest?.timestamp ?? lastMessageAt ?? 0 }];
       }
-      if (finishedReply && finishedReply.at > conversationSeenAt(read, agent.id, threadId)) {
-        return [{ ...item, id: loopId("a", agent.id, threadId), type: "reply", status: "new",
+      const id = loopId("a", agent.id, threadId);
+      if (finishedReply && finishedReply.at > conversationSeenAt(read, agent.id, threadId) && !asked.get(id)?.has(finishedReply.at)) {
+        return [{ ...item, id, type: "reply", status: "new",
           text: activityExcerpt(finishedReply.text, textLength), at: finishedReply.at }];
       }
-      if (!thread || lastMessageAt === undefined) return [];
-      return [{ ...item, id: loopId("a", agent.id, threadId), type: "thread", status: "quiet", text: activityExcerpt(thread.title, textLength), at: lastMessageAt }];
+      if (!thread || lastMessageAt === undefined || asked.has(id)) return [];
+      return [{ ...item, id, type: "thread", status: "quiet", text: activityExcerpt(thread.title, textLength), at: lastMessageAt }];
     });
   }));
   return loops.flat();
 }
 
-function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string): OpenLoop[] {
+function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: Asked): OpenLoop[] {
   const state = rooms.listedState(room.id, userId);
   const threads = rooms.threads(room.id).filter((thread) => !thread.closed);
   return [undefined, ...threads].flatMap((thread): OpenLoop[] => {
@@ -111,13 +115,13 @@ function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string): OpenLoo
     });
     const id = loopId("r", room.id, thread?.id ?? null);
     const reply = rooms.newestMessage(room.id, thread?.id, "agent");
-    const unread = !!reply && (thread
+    const unread = !!reply && !asked.get(id)?.has(reply.seq) && (thread
       ? reply.seq > rooms.threadReadSeq(thread.id, userId) && reply.timestamp > state.threadBaselineAt
       : reply.seq > state.readSeq);
     if (unread) {
       loops.push({ id, type: "reply", status: "new", agent: roomAgent(rooms, room.id, reply.agentId!, reply.authorName), place,
         href: link, text: activityExcerpt(reply.text, textLength), at: reply.timestamp });
-    } else if (thread && !loops.length) {
+    } else if (thread && !loops.length && !asked.has(id)) {
       const last = rooms.newestMessage(room.id, thread.id, "any");
       const agentId = reply?.agentId ?? rooms.lastMentionedAgent(thread.id);
       // A thread with no agent message and no mention is only between people.
@@ -172,13 +176,24 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
   return found.filter((loop) => loop !== undefined);
 }
 
+async function waitingQuestions(input: OpenLoopsInput): Promise<{ loops: OpenLoop[]; asked: Asked }> {
+  const asked: Asked = new Map();
+  const questions = questionCheckOn() ? await readQuestions(input.dataDir, input.userId) : [];
+  if (!questions.length) return { loops: [], asked };
+  const loops = (await questionLoops(input, questions)).sort((a, b) =>
+    (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || a.at - b.at);
+  const listed = new Set(loops.map(({ id }) => id));
+  for (const { id, where, exchange } of questions) {
+    if (!listed.has(id)) continue;
+    const conversation = loopId(...where);
+    asked.set(conversation, (asked.get(conversation) ?? new Set()).add(exchange.mark!));
+  }
+  return { loops, asked };
+}
+
 /** The questions that wait for the user: with a due date first, earliest first, then the longest wait. */
 export async function listQuestionLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
-  if (!questionCheckOn()) return [];
-  const questions = await readQuestions(input.dataDir, input.userId);
-  if (!questions.length) return [];
-  return (await questionLoops(input, questions)).sort((a, b) =>
-    (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || a.at - b.at);
+  return (await waitingQuestions(input)).loops;
 }
 
 const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
@@ -186,11 +201,11 @@ const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
 /** The open loops of one user, grouped by status and in display order. */
 export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
   const user = input.userId ?? "local";
-  const questions = await listQuestionLoops(input);
-  const [loops, rooms] = await Promise.all([privateLoops(input), input.rooms?.listAccessibleRooms(user) ?? []]);
+  const { loops: questions, asked } = await waitingQuestions(input);
+  const [loops, rooms] = await Promise.all([privateLoops(input, asked), input.rooms?.listAccessibleRooms(user) ?? []]);
   for (const room of rooms) {
     // The private reads take time: check the access again, without a gap before the room reads.
-    if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user));
+    if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user, asked));
   }
   loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
     (a.status === "quiet" ? a.at - b.at : b.at - a.at));

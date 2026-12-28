@@ -27,7 +27,6 @@
 .agent-conversations-page-entries { border-top: 1px solid var(--line); }
 .agent-conversations-page-entry { padding: 14px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .agent-conversations-page-entry:hover { background: var(--hover); }
-.agent-conversations-page-entry.agent-conversations-page-open { background: var(--selected); }
 .agent-conversations-page-top { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; }
 .agent-conversations-page-glyph { display: grid; place-items: center; width: 16px; height: 16px; color: var(--ink-faint); }
 .agent-conversations-page-glyph[data-status="done"] { color: var(--success); }
@@ -59,7 +58,7 @@
   background: none; color: var(--ink); font: 400 13px/18px var(--font); text-align: left;
 }
 a.agent-conversations-page-row { cursor: pointer; }
-a.agent-conversations-page-row:hover, .agent-conversations-page-row.agent-conversations-page-open { background: var(--selected); }
+a.agent-conversations-page-row:hover { background: var(--selected); }
 .agent-conversations-page-row b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .agent-conversations-page-task { overflow: hidden; color: var(--ink-faint); text-overflow: ellipsis; white-space: nowrap; }
 .agent-conversations-page-row time { padding-left: 8px; color: var(--ink-faint); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }

@@ -1,8 +1,3 @@
-.lucide-icon {
-  flex-shrink: 0;
-  vertical-align: middle;
-}
-
 @keyframes icon-spin {
   to { transform: rotate(360deg); }
 }

@@ -155,7 +155,6 @@
   color: var(--danger);
 }
 .wizard-agent-error > .lucide { width: 15px; height: 15px; flex: none; }
-.wizard-model-state { display: flex; justify-content: center; padding: 20px 0; }
 
 /* Setup gate: waits and failures, in the wizard shell */
 .wizard-gate {

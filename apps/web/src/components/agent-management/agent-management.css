@@ -10,11 +10,8 @@
   padding: 36px 40px 120px;
   color: var(--ink);
 }
-.agent-form-back { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-muted); text-decoration: none; font-size: 14px; }
-.agent-form-back:hover { color: var(--ink); }
 .agent-edit-fields { display: grid; gap: 14px; }
 .agent-form-field { display: grid; gap: 6px; color: var(--ink-muted); font-size: 13px; font-weight: 600; min-width: 0; }
-.agent-field-hint { color: var(--ink-faint); font-weight: 400; }
 .agent-form-field input, .agent-form-field textarea {
   width: 100%;
   min-width: 0;

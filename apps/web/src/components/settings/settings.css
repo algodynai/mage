@@ -273,8 +273,6 @@
 .list-row .action-menu--room-panel button { height: 34px; gap: 10px; font: 400 14px/20px var(--font); }
 .list-row .action-menu--room-panel button .lucide { flex: none; width: 16px; height: 16px; }
 .list-row .action-menu--room-panel button:not(.action-menu-danger-item) .lucide { color: var(--ink-muted); }
-.list-row .action-menu--room-panel button:has(.action-menu-subtitle) { height: auto; padding: 7px 10px; align-items: flex-start; }
-.list-row .action-menu--room-panel button:has(.action-menu-subtitle) .lucide { margin-top: 2px; }
 .list-row .action-menu-separator { margin: 5px 4px; }
 
 .settings-page--surface .ui-notice .ui-button .lucide { color: var(--danger); }

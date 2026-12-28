@@ -15,8 +15,12 @@ const json = (method: string, body: object) => ({
 const linkedAgent = "pilot@studio";
 const linkedFocus = focus + "?agentId=pilot%40studio";
 
+// Remote access refuses a page of another origin. The base URL lets one reach the route, which has its own guard.
+const proxied = { extraConfig: { server: { baseUrl: "https://untrusted.test" } } };
+const untrustedPage = { Origin: "https://untrusted.test", "X-Forwarded-Host": "untrusted.test" };
+
 async function withFocusPeer(handler: RequestListener, run: (gateway: Awaited<ReturnType<typeof startDurableTestGateway>>) => Promise<void>) {
-  const gateway = await startDurableTestGateway();
+  const gateway = await startDurableTestGateway(proxied);
   const peer = createServer(handler);
   try {
     peer.listen(0, "127.0.0.1");
@@ -129,7 +133,7 @@ it("rejects untrusted linked focus reads and writes before contacting the peer",
     requests++;
     response.writeHead(200).end();
   }, async (gateway) => {
-    const headers = { Origin: "https://untrusted.test" };
+    const headers = untrustedPage;
     expect((await gateway.request("local", linkedFocus, { headers })).status).toBe(404);
     const save = json("PUT", { agentId: linkedAgent, thread: "orchard" });
     expect((await gateway.request("local", focus, { ...save, headers: { ...save.headers, ...headers } })).status).toBe(404);
@@ -138,7 +142,7 @@ it("rejects untrusted linked focus reads and writes before contacting the peer",
 }, 15_000);
 
 it("shares saved focus and open-thread replies only with trusted local-mode requests", async () => {
-  const gateway = await startDurableTestGateway();
+  const gateway = await startDurableTestGateway(proxied);
   const localFocus = focus + "?agentId=pilot";
   const get = async (query = "", headers?: Record<string, string>) => {
     const response = await gateway.request("local", localFocus + query, { headers });
@@ -167,8 +171,8 @@ it("shares saved focus and open-thread replies only with trusted local-mode requ
       replies: { main: 0, threads: { [orchard.id]: 0, [nursery.id]: agents.pilot.lastResponseAt } },
     });
     expect(await get()).toEqual({ thread: nursery.id });
-    expect(await get("&local=1", { Origin: "https://untrusted.test" })).toEqual({ thread: nursery.id });
-    expect(await get("&local=1", { "X-Forwarded-For": "192.0.2.1" })).toEqual({ thread: nursery.id });
+    expect(await get("&local=1", untrustedPage)).toEqual({ thread: nursery.id });
+    expect(await get("&local=1", { "X-Forwarded-For": "192.0.2.1", "X-Forwarded-Host": "untrusted.test" })).toEqual({ thread: nursery.id });
     expect((await gateway.request("local", threads + "/" + orchard.id + "/close",
       json("POST", { generation: orchard.generation }))).status).toBe(200);
     expect(await get("&local=1")).toEqual({
@@ -433,7 +437,7 @@ it("remembers a linked agent as the last focus and reads its open thread from th
     expect(await last()).toEqual({ agentId: linkedAgent, thread: "orchard" });
     peerFocus = { thread: "orchard", replies: { main: 0, threads: {} } };
     expect(await last()).toEqual({ agentId: linkedAgent, thread: null });
-    const untrusted = await gateway.request("local", focus, { headers: { Origin: "https://untrusted.test" } });
+    const untrusted = await gateway.request("local", focus, { headers: untrustedPage });
     expect(await untrusted.json()).toEqual({ agentId: null, thread: null });
   });
 }, 15_000);

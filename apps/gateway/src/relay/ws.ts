@@ -49,9 +49,11 @@ export class RelayWsBridge {
     headers: IncomingHttpHeaders | undefined,
     private readonly dropLocalSubscription: () => void,
     private readonly connectTimeoutMs = CONNECT_TIMEOUT_MS,
-    private readonly statusRetryBaseMs = STATUS_RETRY_BASE_MS
+    private readonly statusRetryBaseMs = STATUS_RETRY_BASE_MS,
+    /** The socket of a signed-in device. It gets no linked-gateway data. */
+    fromDevice = false
   ) {
-    this.trusted = isTrustedRequest(headers?.origin, [headers?.["x-forwarded-for"] ?? []].flat().join(","));
+    this.trusted = !fromDevice && isTrustedRequest(headers?.origin, [headers?.["x-forwarded-for"] ?? []].flat().join(","));
     // A page that is not trusted gets no approval request.
     this.stopApprovals = this.trusted ? getDeviceApprovals().subscribe((event) => this.sendApproval(event)) : undefined;
   }

@@ -577,6 +577,12 @@ Use schemas in `packages/shared` and broker code in `apps/gateway/src/server/ws-
 
 On a multi-user gateway, owned live turns and session-level status are scoped to the history owner. Other users with agent access receive agent-wide status. Web sends, stops, and subscriptions to another user's streaming session return `Session not found`.
 
+On a single-user loopback gateway, `/ws` and `/ws/device` pass the Remote access check at the upgrade. A socket of a signed-in device closes (1008) when its session ends.
+
+### Remote access
+
+`apps/gateway/src/remote-access/`: `gate.ts` classifies each HTTP request and upgrade as `computer`, `device`, `public`, `legacy` (the base URL of a gateway that never had a host name) or refused. It applies when the relay conditions hold (`isRelayEnabled`). The result travels in the Hono bindings (`requestAccess`, `isDeviceRequest`), never in a header. `store.ts` keeps hashed links and sessions in `$MAGE_HOME/remote-access.json` (0600). `routes.ts` serves `/api/remote-access` (`GET`, `PUT|DELETE /host`, `POST /link|/sign-out-all` for the computer, `POST /sign-in` public, `POST /sign-out` for a device). `GET /api/capabilities` reports `remoteAccess: "computer"|"device"`. A device gets `403 computer_only` for links, host name, linking a gateway, desktop setup, model access, agent creation and multi-user setup, and gets no linked-gateway data (relay, rooms with a borrowed agent, askable agents, live linked run steps; stored chat and run history of local agents stays, and a local agent can still ask a linked agent). A socket from a `legacy` base URL closes at the first host name. A new route that reads linked gateways or makes a new way in must check `isDeviceRequest`. Operator guide: [self-hosting](self-hosting.md#remote-access-single-user).
+
 ### Sandbox/container flow
 
 The image includes pinned `playwright-cli` and Chromium. Pi Bash inherits `MAGE_GATEWAY_URL`, `MAGE_AGENT_TOKEN`, and `MAGE_DASHBOARD_URL_PREFIX`; browser state/output defaults to `/tmp/playwright`. Use the dashboard skill recipe, then `read` the PNG for an image content block.

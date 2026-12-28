@@ -993,6 +993,7 @@ it("accepts a page of this gateway at an unsaved address, and refuses other page
     JSON.stringify([{ name: "studio", url: "https://studio.example.test", token: "linked-fixture-token" }]));
   await startGateway();
   expect((await get(features)).multiUser).toMatchObject({ linkedGateways: ["studio"] });
+  // A single-user gateway on loopback refuses another host name before this check (Remote access).
   const before = await fs.readFile(file, "utf8");
   const refused: Record<string, string>[] = [
     { Origin: "https://evil.example" },
@@ -1005,7 +1006,8 @@ it("accepts a page of this gateway at an unsaved address, and refuses other page
   ];
   for (const headers of refused) {
     const response = await setUp(email, headers);
-    expect([headers, response.status, await response.json()]).toEqual([headers, 403, { error: "untrusted_origin" }]);
+    const error = headers["X-Forwarded-Host"] ? "forbidden_host" : "untrusted_origin";
+    expect([headers, response.status, await response.json()]).toEqual([headers, 403, { error }]);
   }
   const relayed = await request("POST", "/api/relay/gateways/studio/api/admin/multi-user/setup", email);
   expect([relayed.status, await relayed.json()]).toMatchObject([405, { error: "relay_route_not_allowed" }]);
@@ -1014,17 +1016,18 @@ it("accepts a page of this gateway at an unsaved address, and refuses other page
     { Origin: "http://192.0.2.10:3000", "X-Forwarded-Host": "192.0.2.10:3000" })).status).toBe(403);
   expect(await fs.readFile(file, "utf8")).toBe(before);
 
-  const response = await setUp({ ...email, webAddress: "http://192.0.2.10:3000" },
-    { Origin: "http://192.0.2.10:3000", "X-Forwarded-Host": "192.0.2.10:3000" });
-  expect(response.status).toBe(200);
+  // The computer itself sets the web address.
+  expect((await setUp({ ...email, webAddress: "http://192.0.2.10:3000" })).status).toBe(200);
 }, 60_000);
 
 it.each<[string, Record<string, string>]>([
   ["an https page that the browser calls same-origin", { Origin: "https://new.example.test", "Sec-Fetch-Site": "same-origin" }],
   ["an IPv6 address that is the host", { Origin: "http://[2001:db8::1]:3000", "X-Forwarded-Host": "[2001:db8::1]:3000" }],
+  ["an IPv4 address that is the host", { Origin: "http://192.0.2.10:3000", "X-Forwarded-Host": "192.0.2.10:3000" }],
 ])("sets up from %s", async (_name, headers) => {
   freshSecrets();
-  await writeTestV3Config(home);
+  // A new server that is open at its address has a UI on the LAN, where Remote access does not apply.
+  await writeTestV3Config(home, { extraConfig: { ui: { bind: "lan" } } });
   await startGateway();
   expect((await setUp(email, headers)).status).toBe(200);
 }, 30_000);

@@ -11,6 +11,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Remote access, gateway part: a single-user gateway on loopback accepts one host name (`remoteAccess.hostName`). Another device signs in with a one-time link and then uses the full API and WebSocket. The device screens and the Settings page come later.
+- **⚠ BREAKING** A single-user gateway on loopback now refuses a request that does not come from the computer itself: another host name, a remote forwarded address, or a foreign `Origin`. A gateway behind your own proxy keeps working at `server.baseUrl` or `web.baseUrl` until you set the first host name. LAN, tailnet, Tailscale serve and multi-user gateways do not change.
 - An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
 - A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
 - In Main and private threads, agents can now list, read, post to, create and archive your rooms (`room_list`, `room_read`, `room_post`, `room_create`, `room_archive`). The tools follow your room access. A post shows the agent as author, and an `@` mention in it starts that room agent.

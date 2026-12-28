@@ -1,3 +1,4 @@
+import { isDeviceRequest } from "../remote-access/gate.js";
 import { Hono, type Context } from "hono";
 import { isNoReply } from "@mage/shared";
 import { getAgent } from "../config/index.js";
@@ -379,7 +380,7 @@ const LINKED_STEPS_WAIT_MS = 2_000;
 /** The detail of a run outside a room. It names no hidden agent above or below the run. Undefined: hidden now. */
 async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
   durableWeb: DurableWeb; owner: string; run: AgentRunRecord; conversation: AgentConversationRecord;
-}, fullView: boolean): Promise<AgentRunDetail | undefined> {
+}, fullView: boolean, readLinked: boolean): Promise<AgentRunDetail | undefined> {
   // A run of a linked gateway must never read the session of a local agent with the same ID.
   const asked = run.askedPeer ? undefined : getAgent(run.askedAgentId);
   let host: DurableHost | undefined;
@@ -391,7 +392,7 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
     }
   }
   const service = durableWeb.agentRuns;
-  if (run.askedPeer) {
+  if (run.askedPeer && readLinked) {
     // A linked gateway that answers late leaves the kept steps.
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([service.links?.readSteps(run.id), new Promise((resolve) => { timer = setTimeout(resolve, LINKED_STEPS_WAIT_MS); })]);
@@ -786,7 +787,9 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     const request = await agentRunsRequest(c);
     if (!request) return c.json({ error: "Agent not found" }, 404);
     const { durableWeb, agent, owner } = request;
-    const askable = await durableWeb.agentRuns.askableAll(owner, agent.id);
+    const all = await durableWeb.agentRuns.askableAll(owner, agent.id);
+    // A device gets no agent of a linked gateway.
+    const askable = isDeviceRequest(c) ? all.filter((entry) => !entry.gateway) : all;
     const working = durableWeb.agentRuns.workingAgentIds(owner);
     const agents = askable.map(({ needsApproval: _needsApproval, ...entry }) => {
       const avatar = entry.gateway ? entry.avatar : resolveAvatarForApi(getAgent(entry.id));
@@ -807,7 +810,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       const detail = await roomRunDetail(viewer!, run, conversation, await deps.isSuperadmin(c));
       return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
     }
-    const detail = await agentRunDetailBody(request, await deps.isSuperadmin(c));
+    const detail = await agentRunDetailBody(request, await deps.isSuperadmin(c), !isDeviceRequest(c));
     return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
   });
 
@@ -845,7 +848,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
     }
     const request = await agentConversationRunRequest(c);
-    const detail = request && await agentRunDetailBody(request, await deps.isSuperadmin(c));
+    const detail = request && await agentRunDetailBody(request, await deps.isSuperadmin(c), !isDeviceRequest(c));
     return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
   });
 

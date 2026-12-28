@@ -1,6 +1,6 @@
 import { teamRunAgent } from "../durable/team-run-owner.js";
 import { platformName } from "@mage/shared/branding";
-import type { IncomingMessage, Server } from "node:http";
+import { STATUS_CODES, type IncomingMessage, type Server } from "node:http";
 import { WebSocket, WebSocketServer, type VerifyClientCallbackAsync } from "ws";
 import { DURABLE_MAIN_SESSION_ID } from "@mage/shared";
 import type {
@@ -27,6 +27,8 @@ import { DEFAULT_FEED_LIMIT, INVALID_FEED_LIMIT, validFeedLimit } from "./feed-q
 import { WsFeed } from "./ws-feed.js";
 import { normalizeRunRequest } from "./run-request.js";
 import { RelayWsBridge } from "../relay/ws.js";
+import type { Access, Refusal } from "../remote-access/gate.js";
+import { LEGACY_SESSION, type RemoteAccessStore } from "../remote-access/store.js";
 import { DEVICE_MAX_MESSAGE_BYTES, getDeviceRegistry, LOCAL_DEVICE_USER } from "../relay/device-registry.js";
 
 type RequestAuthContext =
@@ -34,6 +36,7 @@ type RequestAuthContext =
 
 type WsRequest = IncomingMessage & {
   authContext?: RequestAuthContext | null;
+  access?: Access;
 };
 
 const CHAT_PATH = "/ws";
@@ -57,6 +60,10 @@ export type WsBrokerAuthAdapter = {
    */
   isAuthContextActive?: (authContext: RequestAuthContext) => boolean;
   recheckFeedSession?: (headers: Headers, auth: RequestAuthContext) => Promise<"active" | "invalid" | "forbidden">;
+  /** The request check of Remote access for an upgrade. Undefined where it does not apply. */
+  checkUpgrade?: (request: IncomingMessage, pathname: string) => Access | Refusal | undefined;
+  /** The sessions of signed-in devices. A socket of an ended session closes at once. */
+  deviceSessions?: Pick<RemoteAccessStore, "isActive" | "onSessionsEnded">;
 };
 
 /** A socket whose key stops is closed within this time even when it sends nothing. */
@@ -72,6 +79,8 @@ export class WsBroker {
   private readonly authContexts = new Map<WebSocket, RequestAuthContext>();
   /** Each open device socket, with the check that tells if it may stay open. */
   private readonly deviceSockets = new Map<WebSocket, () => boolean>();
+  /** The session of each open socket of a signed-in device. */
+  private readonly sessionSockets = new Map<WebSocket, string>();
   private authAdapter: WsBrokerAuthAdapter | undefined;
 
   constructor(private readonly options: { recheckMs?: number; durableWeb?: DurableWeb; rooms?: RoomStore; feedSendComplete?: () => Promise<void> } = {}) {}
@@ -104,7 +113,22 @@ export class WsBroker {
     this.wss = new WebSocketServer({ noServer: true, verifyClient });
     this.deviceWss = new WebSocketServer({ noServer: true, verifyClient, maxPayload: DEVICE_MAX_MESSAGE_BYTES });
 
+    const trackSession = (ws: WebSocket, request: WsRequest) => {
+      const sessionId = request.access?.class === "device" ? request.access.sessionId
+        : request.access?.class === "legacy" ? LEGACY_SESSION : undefined;
+      if (sessionId === undefined) return;
+      this.sessionSockets.set(ws, sessionId);
+      ws.once("close", () => this.sessionSockets.delete(ws));
+    };
+    const stopSessionEnds = authAdapter.deviceSessions?.onSessionsEnded((ended) => {
+      for (const [ws, sessionId] of this.sessionSockets) {
+        if (ended.includes(sessionId)) this.closeInvalidCredential(ws);
+      }
+    });
+    if (stopSessionEnds) this.disposers.push(stopSessionEnds);
+
     this.wss.on("connection", (ws, request) => {
+      trackSession(ws, request as WsRequest);
       this.handleConnection(ws, request as WsRequest, authAdapter);
     });
     this.deviceWss.on("connection", (ws, request) => {
@@ -115,10 +139,12 @@ export class WsBroker {
         ? () => authAdapter.isAuthContextActive?.(authContext) ?? true
         : () => !authAdapter.isMultiUserEnabled();
       // The registry checks this before each call and result. The timer in `attach` closes an idle socket.
-      this.deviceSockets.set(ws, isAuthorized);
+      trackSession(ws, request as WsRequest);
+      const mayStay = () => isAuthorized() && this.sessionActive(ws);
+      this.deviceSockets.set(ws, mayStay);
       ws.once("close", () => this.deviceSockets.delete(ws));
       const hub = this.options.durableWeb?.roomPeers;
-      getDeviceRegistry().accept(ws, userId, isAuthorized, authContext && hub && authAdapter.isMultiUserEnabled()
+      getDeviceRegistry().accept(ws, userId, mayStay, authContext && hub && authAdapter.isMultiUserEnabled()
         ? {
           hub, canAccessAgent: (id) => authAdapter.canAccessAgent(authContext, id),
           canUseRooms: () => canUseRooms(userId, true),
@@ -129,6 +155,13 @@ export class WsBroker {
       // The same rule as the `path` option of ws: the text before the first "?", with no URL parsing.
       const pathname = (request.url ?? "").split("?")[0];
       const target = pathname === CHAT_PATH ? this.wss : pathname === DEVICE_PATH ? this.deviceWss : null;
+      const access = authAdapter.checkUpgrade?.(request, pathname);
+      if (access && "status" in access) {
+        const body = JSON.stringify({ error: access.error });
+        socket.end(`HTTP/1.1 ${access.status} ${STATUS_CODES[access.status]}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+        return;
+      }
+      (request as WsRequest).access = access;
       if (!target) {
         socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
         return;
@@ -158,6 +191,9 @@ export class WsBroker {
   private recheckSockets(): void {
     for (const ws of this.connectedClients) this.socketActive(ws);
     for (const feed of this.feeds.values()) void feed.recheck();
+    for (const ws of this.sessionSockets.keys()) {
+      if (!this.sessionActive(ws)) this.closeInvalidCredential(ws);
+    }
     for (const [ws, isAuthorized] of this.deviceSockets) {
       if (!isAuthorized()) ws.close(CLOSE_CREDENTIAL_INVALID, "Credential no longer valid");
     }
@@ -170,11 +206,16 @@ export class WsBroker {
    */
   private socketActive(ws: WebSocket): boolean {
     const authContext = this.authContexts.get(ws);
-    const ok = authContext
+    const ok = this.sessionActive(ws) && (authContext
       ? this.authAdapter?.isAuthContextActive?.(authContext) ?? true
-      : !this.authAdapter?.isMultiUserEnabled();
+      : !this.authAdapter?.isMultiUserEnabled());
     if (!ok) this.closeInvalidCredential(ws);
     return ok;
+  }
+
+  private sessionActive(ws: WebSocket): boolean {
+    const sessionId = this.sessionSockets.get(ws);
+    return sessionId === undefined || (this.authAdapter?.deviceSessions?.isActive(sessionId) ?? false);
   }
 
   private closeInvalidCredential(ws: WebSocket) {
@@ -196,6 +237,7 @@ export class WsBroker {
     this.connectedClients.clear();
     this.authContexts.clear();
     this.deviceSockets.clear();
+    this.sessionSockets.clear();
     this.authAdapter = undefined;
     this.statusSubscribers.clear();
     this.wss?.close();
@@ -219,7 +261,7 @@ export class WsBroker {
     const bridge = new RelayWsBridge(ws, request?.headers, () => {
       this.supersedeSubscribe(ws);
       this.subscriptions.delete(ws);
-    });
+    }, undefined, undefined, request?.access?.class === "device");
     this.relayBridges.set(ws, bridge);
     ws.on("message", (raw) => {
       // Each client action checks the credential again, so a revoked key stops at the next message.
@@ -295,12 +337,15 @@ export class WsBroker {
         let missing = "Room not found";
         void feed.start(async () => {
           if (!rooms || typeof roomId !== "string" || !canUseRooms(userId, authAdapter.isMultiUserEnabled()) || !await rooms.resolve(roomId, principal)) return;
+          // A room with a borrowed agent is closed to a signed-in device, as on HTTP.
+          const closed = () => request?.access?.class === "device" && rooms.hasBorrowedAgent(roomId);
+          if (closed()) return;
           if (msg.threadId !== undefined && (threadId === undefined || !rooms.thread(roomId, threadId))) {
             missing = "Thread not found";
             return;
           }
           return {
-            mayRead: async () => canUseRooms(userId, authAdapter.isMultiUserEnabled()) && rooms.mayAccess(roomId, principal),
+            mayRead: async () => !closed() && canUseRooms(userId, authAdapter.isMultiUserEnabled()) && rooms.mayAccess(roomId, principal),
             watch: (signal, publish, forbid) => watchRoomFeed(rooms, roomId, threadId, principal, limit, signal, publish, forbid),
           };
         }, () => missing);

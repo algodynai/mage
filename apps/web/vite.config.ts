@@ -9,6 +9,7 @@ import {
   resolveConfigPath,
 } from "../../packages/shared/src/config-path.js";
 import { forwardedHost, isLoopbackName, resolveBindHost } from "../../packages/shared/src/network.js";
+import { configuredHostName } from "../../packages/shared/src/host-name.js";
 import { redactedTarget, redactedWebhookTarget } from "../../packages/shared/src/secret-paths.js";
 
 type BindMode = "loopback" | "lan" | "tailnet";
@@ -40,6 +41,7 @@ interface AppConfig {
   server?: BaseUrlConfig;
   web?: BaseUrlConfig;
   extensions?: { multiUser?: { enabled?: boolean } };
+  remoteAccess?: { hostName?: string };
 }
 
 function loadConfig(): AppConfig {
@@ -119,10 +121,13 @@ const host =
 
 // Get MagicDNS hostname for allowed hosts when using tailscale serve
 const tailnetHostname = tailscaleServe ? getTailnetHostname() : null;
+const multiUser = config.extensions?.multiUser?.enabled === true;
 const configuredHostnames = [
   extractHostname(config.server?.baseUrl),
   extractHostname(config.web?.baseUrl),
   tailnetHostname,
+  // The saved host name of Remote access. A new name needs a restart of the dev server.
+  multiUser ? configuredHostName(config.remoteAccess?.hostName) : null,
   "thinhs-mac-studio.catla-powan.ts.net",
 ].filter(
   (value, index, values): value is string =>
@@ -158,7 +163,7 @@ const redactProxyErrors: NonNullable<ProxyOptions["configure"]> = (proxy) => {
 // each data request of a single-user loopback setup, so Vite accepts every host there. A foreign host gets
 // the public app shell and no data.
 const gatewayChecksHosts =
-  config.extensions?.multiUser?.enabled !== true &&
+  !multiUser &&
   uiConfig.tailscale?.mode !== "serve" &&
   isLoopbackName(host) &&
   isLoopbackName(gatewayBindHost);
@@ -232,6 +237,7 @@ export default defineConfig({
     host,
     port,
     headers: webPreviewHeaders,
-    allowedHosts,
+    // Preview serves built public files only, and a multi-user gateway asks each client to sign in.
+    allowedHosts: multiUser ? true : allowedHosts,
   },
 });

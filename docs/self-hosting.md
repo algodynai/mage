@@ -70,6 +70,27 @@ The proxy must end HTTPS and add `X-Forwarded-For`. Do not forward the raw TCP p
 
 A gateway that was open at `server.baseUrl` or `web.baseUrl` through your own proxy stays open at that address, without sign-in, until you set the first host name.
 
+### Remote access (multi-user)
+
+A multi-user gateway can sign a device in with a one-time link. The device signs in as the user who made the link, with a session of its own. This version has no page for it: use the API below `/api/remote-access` with the session cookie of a normal sign-in.
+
+The link opens the public address:
+
+1. `https://<host name>`, when a superadmin saved a host name.
+2. Else `server.baseUrl`, else `web.baseUrl`, when its host is not loopback. The link keeps its scheme, port and path. Set the path to the one where the web app is served.
+
+To save a host name, send `PUT /api/remote-access/host` with `{"hostName":"mage.your-tailnet.ts.net"}` as a superadmin. Point an HTTPS proxy for that name at the UI port. The proxy must keep `Host`, or add `X-Forwarded-Host`. The gateway and `vite preview` need no restart. The Vite dev server (`pnpm dev`) needs one. Google sign-in works only at the base URL.
+
+Each user can then do this:
+
+| Request | Result |
+| --- | --- |
+| `GET /api/remote-access` | The number of signed-in devices and the state of the newest link. |
+| `POST /api/remote-access/link` | A link that works once, for 10 minutes. It replaces your old link only. |
+| `POST /api/remote-access/sign-out-all` | All your link devices are signed out. Your normal sign-ins stay. |
+
+A link device has your rights, but it cannot make a link. It also ends with a normal sign-out, and after 7 days like each sign-in. A change or removal of the host name signs out the link devices of all users.
+
 ### Tailscale Serve
 
 Set `ui.tailscale.mode: "serve"` with gateway/UI bind left as loopback. Tailscale must be installed and logged in. Remote clients use tailnet HTTPS URL; local clients can still use loopback ports.

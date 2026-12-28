@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Remote access on a multi-user gateway, API only: each user can make a one-time link that signs a device in as themselves, and sign out all such devices at once. A superadmin can set the host name, and a public `server.baseUrl` works with no setup.
 - Remote access, the computer side: **Settings › Remote access** replaces the `curl` commands. The gateway checks that it can reach its own host name, and the desktop app keeps its UI port while a host name is set.
 - ⌘K search finds messages in agent threads, rooms and room threads, also closed ones, and in the chats and rooms of linked gateways. A result opens the conversation at the message, and the palette names a linked gateway that does not answer. Linked gateways need this version too.
 - An agent of a linked gateway can add to a request that an agent on your computer still works on (`ask_agent` `steer`). You get a card for each addition, and the agent gets it only after you allow it.

@@ -1,12 +1,11 @@
 import path from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
-import { isLoopbackHostHeader, isLoopbackName, readEnv, type GatewayConfig } from "@mage/shared";
+import { configuredHostName, isLoopbackHostHeader, isLoopbackName, readEnv, type GatewayConfig } from "@mage/shared";
 import { ownsLinkPath } from "@mage/shared/secret-paths";
 import { isEnvRef, resolveEnvRefSync } from "../config/secrets.js";
 import { isLoopbackAddress, isRelayEnabled } from "../relay/state.js";
 import { loopbackForwarding } from "../server/loopback-request.js";
 import { createAddressCheck } from "./address-check.js";
-import { configuredHostName } from "./host-name.js";
 import { createRemoteAccessStore, type RemoteAccessStore } from "./store.js";
 
 /**
@@ -86,13 +85,13 @@ function isComputerOnly(method: string, route: string, pathname: string): boolea
     (route === "/api/agents" || route === "/api/agent-management/agents" || route === "/api/admin/multi-user/setup");
 }
 
-/** The non-loopback host names of the configured base URLs. */
-function baseUrlNames(config: GatewayConfig): string[] {
+/** The configured base URLs that another device can reach: `server.baseUrl` first, then `web.baseUrl`. */
+function publicBaseUrls(config: GatewayConfig): URL[] {
   return [config.server?.baseUrl, config.web?.baseUrl].flatMap((value) => {
-    const url = value && isEnvRef(value) ? resolveEnvRefSync(value, process.env) : value;
-    if (!url || !URL.canParse(url)) return [];
-    const name = new URL(url).hostname;
-    return isLoopbackName(name) ? [] : [name];
+    const resolved = value && isEnvRef(value) ? resolveEnvRefSync(value, process.env) : value;
+    if (!resolved || !URL.canParse(resolved)) return [];
+    const url = new URL(resolved);
+    return isLoopbackName(url.hostname) ? [] : [url];
   });
 }
 
@@ -109,6 +108,10 @@ export function createRemoteAccess(deps: {
   getConfig: () => GatewayConfig;
   /** True for a declared extension route that checks its own signed token. */
   isExtensionTokenRoute: (method: string, pathname: string) => boolean;
+  /** Multi-user mode has accounts, so the request check of this file does not apply there. */
+  isMultiUser: () => boolean;
+  /** The saved host name changed or was removed. */
+  onHostNameChanged: () => void;
   now?: () => number;
 }) {
   const store: RemoteAccessStore = createRemoteAccessStore(path.join(deps.dataDir, "remote-access.json"), deps.now);
@@ -116,8 +119,16 @@ export function createRemoteAccess(deps: {
   /** The configured host name. A change in the config file reaches the store here. */
   function hostName(): string | null {
     const name = configuredHostName(deps.getConfig().remoteAccess?.hostName);
-    store.useHostName(name);
+    if (store.useHostName(name)) deps.onHostNameChanged();
     return name;
+  }
+
+  /** The address that a link of a multi-user gateway opens: the saved host name, else a public base URL. */
+  function publicAddress(): { url: URL; from: "saved" | "config" } | null {
+    const name = hostName();
+    if (name) return { url: new URL(`https://${name}`), from: "saved" };
+    const url = publicBaseUrls(deps.getConfig())[0];
+    return url ? { url, from: "config" } : null;
   }
 
   function isSignedPageWrite(method: string, pathname: string): boolean {
@@ -128,6 +139,11 @@ export function createRemoteAccess(deps: {
 
   /** Undefined where Remote access is not available. The gateway then behaves as before. */
   function check(request: AccessRequest): Access | Refusal | undefined {
+    if (deps.isMultiUser()) {
+      // Each request reads the name, so a change in the config file ends the link sessions.
+      hostName();
+      return undefined;
+    }
     if (!isRelayEnabled()) return undefined;
     const { headers, method, pathname, upgrade } = request;
     const name = hostName();
@@ -158,7 +174,7 @@ export function createRemoteAccess(deps: {
     }
     if (local) return refuse(403, "untrusted_origin");
     const bare = effective.replace(/:\d+$/, "");
-    if (!store.everUsed() && baseUrlNames(deps.getConfig()).includes(bare)) return { class: "legacy" };
+    if (!store.everUsed() && publicBaseUrls(deps.getConfig()).some((url) => url.hostname === bare)) return { class: "legacy" };
     return refuse(403, "forbidden_host");
   }
 
@@ -167,8 +183,12 @@ export function createRemoteAccess(deps: {
     addressCheck: createAddressCheck(),
     check,
     hostName,
+    publicAddress,
+    isMultiUser: deps.isMultiUser,
+    /** True when the client sent its request to the saved host name. */
+    isOnHostName: (headers: Headers): boolean => effectiveHost(headers) === hostName(),
     /** The host name while Remote access is available, for the packaged UI listener. */
-    activeHostName: (): string | null => isRelayEnabled() ? hostName() : null,
+    activeHostName: (): string | null => deps.isMultiUser() || isRelayEnabled() ? hostName() : null,
     /** The effective UI port, for the command that the user runs. */
     uiPort: (): number => Number(readEnv("UI_PORT")) || deps.getConfig().ui?.port || 3000,
   };

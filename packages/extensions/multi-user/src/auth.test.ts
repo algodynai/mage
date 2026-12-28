@@ -367,3 +367,31 @@ describe("email/password auth", () => {
     db.close();
   });
 });
+
+describe("an auth.db from before link sessions", () => {
+  it("opens with no manual step and keeps its signed-in users", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mage-auth-upgrade-"));
+    tempDirs.push(dir);
+    const config = GatewayConfigSchema.parse({ agents: [] });
+    const multiUser = {
+      enabled: true as const, sessionSecret: "fixture-session-secret-for-upgrade-test", emailAndPassword: { enabled: true },
+    };
+    const db = initializeMultiUserDatabase(dir);
+    const before = await createMultiUserAuth(config, multiUser, db);
+    const signUp = await before.handler(new Request("http://127.0.0.1:4000/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+      body: JSON.stringify({ name: "Robin", email: "robin@example.test", password: "fixture-password-123" }),
+    }));
+    const cookie = signUp.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
+    // The schema of an earlier release has no such column.
+    db.exec("ALTER TABLE session DROP COLUMN viaLink");
+
+    const after = await createMultiUserAuth(config, multiUser, db);
+    for (const query of [{}, { disableCookieCache: true }]) {
+      const session = await after.api.getSession({ headers: new Headers({ cookie }), query });
+      expect(session?.user.name).toBe("Robin");
+    }
+    db.close();
+  });
+});

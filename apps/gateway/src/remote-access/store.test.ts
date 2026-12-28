@@ -48,6 +48,32 @@ it("tells a used link from a replaced one, also after a restart, for 24 hours", 
   expect(open().signIn(used.secret)).toEqual({ error: "link_expired" });
 });
 
+it("keeps one newest link for each owner", () => {
+  const store = open();
+  const first = store.createLink("alice");
+  const bob = store.createLink("bob");
+  const second = store.createLink("alice");
+  expect(store.useLink(first.secret)).toEqual({ error: "link_expired" });
+  expect(store.linkOwner(bob.secret)).toEqual({ owner: "bob" });
+  expect(store.useLink(bob.secret)).toEqual({ owner: "bob" });
+  expect(store.useLink(bob.secret)).toEqual({ error: "link_used" });
+  expect(store.link("bob")?.state).toBe("used");
+  expect(store.link("alice")?.state).toBe("open");
+  store.endLink("bob");
+  expect(store.linkOwner(second.secret)).toEqual({ owner: "alice" });
+  store.endLink("alice");
+  expect(store.link("alice")?.state).toBe("expired");
+});
+
+it("uses a link of a user only for users, and a link of this computer only for this computer", () => {
+  const store = open();
+  const user = store.createLink("alice");
+  const computer = store.createLink();
+  expect(store.signIn(user.secret)).toEqual({ error: "link_expired" });
+  expect(store.useLink(computer.secret)).toEqual({ error: "link_expired" });
+  expect(store.link()?.state).toBe("open");
+});
+
 it("keeps the sessions on disk as hashes in a private file", () => {
   const store = open();
   const link = store.createLink();

@@ -114,7 +114,8 @@ export class WsBroker {
     this.deviceWss = new WebSocketServer({ noServer: true, verifyClient, maxPayload: DEVICE_MAX_MESSAGE_BYTES });
 
     const trackSession = (ws: WebSocket, request: WsRequest) => {
-      const sessionId = request.access?.class === "device" ? request.access.sessionId
+      const sessionId = request.authContext?.session.viaLink ? request.authContext.session.id
+        : request.access?.class === "device" ? request.access.sessionId
         : request.access?.class === "legacy" ? LEGACY_SESSION : undefined;
       if (sessionId === undefined) return;
       this.sessionSockets.set(ws, sessionId);
@@ -670,7 +671,8 @@ export class WsBroker {
       const teamAgent = event.owner === undefined ? undefined : teamRunAgent(event.owner);
       for (const ws of this.connectedClients) {
         // A signed-in device gets no linked-gateway data.
-        if (crossedLink && (this.sessionSockets.get(ws) ?? LEGACY_SESSION) !== LEGACY_SESSION) continue;
+        // A link session of a multi-user gateway has the rights of its user.
+        if (crossedLink && !this.authContexts.has(ws) && (this.sessionSockets.get(ws) ?? LEGACY_SESSION) !== LEGACY_SESSION) continue;
         const userId = this.authContexts.get(ws)?.session.userId;
         if (teamAgent !== undefined) {
           // Only the viewers who can read the team run and use the asked agent. The wire event names no owner.

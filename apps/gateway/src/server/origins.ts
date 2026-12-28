@@ -1,7 +1,6 @@
-import { readEnv, type GatewayConfig } from "@mage/shared";
+import { configuredHostName, readEnv, type GatewayConfig } from "@mage/shared";
 import { loadConfig } from "../config/index.js";
 import { isRelayEnabled } from "../relay/state.js";
-import { configuredHostName } from "../remote-access/host-name.js";
 
 function toOrigin(value: string | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -32,7 +31,8 @@ export function allowedCorsOrigins(): string[] {
   const gatewayPort = portFromEnv("GATEWAY_PORT") ?? config?.gateway?.port ?? config?.server?.port ?? 4000;
   const uiPort = portFromEnv("UI_PORT") ?? config?.ui?.port ?? 3000;
 
-  const remoteName = isRelayEnabled() ? configuredHostName(config?.remoteAccess?.hostName) : null;
+  // Multi-user mode keeps the relay off and serves the host name too.
+  const remoteName = isRelayEnabled() || config?.extensions?.multiUser?.enabled ? configuredHostName(config?.remoteAccess?.hostName) : null;
 
   return [
     ...new Set(

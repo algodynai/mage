@@ -4,7 +4,7 @@ import path from "node:path";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createServer, type Logger } from "vite";
+import { createServer, preview, type Logger } from "vite";
 
 describe("vite dev proxy", () => {
   const closers: Array<() => Promise<void>> = [];
@@ -274,6 +274,51 @@ describe("vite dev proxy", () => {
     // A browser page at another name cannot pass as this computer with its own forwarded host.
     await send("/api/agents", { host: "evil.example", "x-forwarded-host": "localhost" });
     expect(seen.at(-1)).toEqual(["/api/agents", "evil.example"]);
+  });
+
+  /** A multi-user home with a saved host name, and a gateway that answers each request. */
+  async function multiUserHome() {
+    const gateway = http.createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+    closers.push(() => new Promise((resolve) => { gateway.closeAllConnections(); gateway.close(() => resolve()); }));
+    vi.stubEnv("MAGE_GATEWAY_PORT", String((gateway.address() as AddressInfo).port));
+    await fs.mkdir(path.join(home, "mage"), { recursive: true });
+    await fs.writeFile(path.join(home, "mage", "mage.json"), JSON.stringify({
+      extensions: { multiUser: { enabled: true } }, remoteAccess: { hostName: "desk.example" },
+    }));
+  }
+  const statusOf = (port: number, host: string) => new Promise<number>((resolve) => {
+    http.get({ port, host: "127.0.0.1", path: "/api/agents", headers: { host } }, (response) => {
+      response.resume();
+      resolve(response.statusCode ?? 0);
+    });
+  });
+
+  it("lets the dev server of a multi-user gateway serve the saved host name only", async () => {
+    await multiUserHome();
+    const ui = await createServer({
+      configFile: new URL("../vite.config.ts", import.meta.url).pathname,
+      logLevel: "silent",
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: { port: 0, host: "127.0.0.1" },
+    });
+    closers.push(() => ui.close());
+    await ui.listen();
+    const port = (ui.httpServer?.address() as AddressInfo).port;
+    expect(await statusOf(port, "desk.example")).toBe(200);
+    expect(await statusOf(port, "other.example")).toBe(403);
+  });
+
+  it("lets the preview of a multi-user gateway serve each host, so a new name needs no restart", async () => {
+    await multiUserHome();
+    const ui = await preview({
+      configFile: new URL("../vite.config.ts", import.meta.url).pathname,
+      logLevel: "silent",
+      preview: { port: 0, host: "127.0.0.1" },
+    });
+    closers.push(() => new Promise((resolve) => ui.httpServer.close(() => resolve())));
+    const port = (ui.httpServer.address() as AddressInfo).port;
+    expect(await statusOf(port, "new.example")).toBe(200);
   });
 
   it.each([

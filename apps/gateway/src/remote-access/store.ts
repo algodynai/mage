@@ -11,7 +11,8 @@ export const SESSION_IDLE_MS = 400 * 24 * 60 * 60_000;
 /** A session in use writes its time at most this often. */
 const TOUCH_MS = 60 * 60_000;
 
-const Link = z.object({ hash: z.string(), expiresAt: z.number(), end: z.enum(["used", "expired"]).optional(), endedAt: z.number().optional() });
+// A link with an `owner` is one of a multi-user gateway.
+const Link = z.object({ owner: z.string().optional(), hash: z.string(), expiresAt: z.number(), end: z.enum(["used", "expired"]).optional(), endedAt: z.number().optional() });
 const Session = z.object({ id: z.string(), lastUsedAt: z.number() });
 /** `used` stays true after the first host name. */
 const State = z.object({ used: z.boolean(), hostName: z.string().nullable(), links: z.array(Link), sessions: z.array(Session) })
@@ -55,10 +56,20 @@ export function createRemoteAccessStore(file: string, now: () => number = Date.n
     for (const listener of listeners) listener(sessions.map((session) => session.id));
   }
 
-  function endOpenLinks(current: State): void {
+  function endOpenLinks(current: State, match: (link: Link) => boolean = () => true): void {
     for (const link of current.links) {
-      if (!link.end) Object.assign(link, { end: "expired", endedAt: now() });
+      if (!link.end && match(link)) Object.assign(link, { end: "expired", endedAt: now() });
     }
+  }
+
+  const ownedBy = (owner: string | undefined) => (link: Link) => link.owner === owner;
+
+  /** The open link of this secret, of a user (`owned`) or of this computer. */
+  function openLink(secret: string, owned: boolean): Link | { error: "link_used" | "link_expired" } {
+    const hash = hashOf(secret);
+    const link = current().links.find((item) => item.hash === hash && (item.owner !== undefined) === owned);
+    if (!link || link.end) return { error: link?.end === "used" ? "link_used" : "link_expired" };
+    return link;
   }
 
   /** The state with expired links and idle sessions taken out. */
@@ -86,46 +97,68 @@ export function createRemoteAccessStore(file: string, now: () => number = Date.n
   }
 
   return {
-    /** Takes the configured host name. A change ends each session and the open link. */
-    useHostName(hostName: string | null): void {
+    /** Takes the configured host name. A change ends each session and open link, and gives true. */
+    useHostName(hostName: string | null): boolean {
       const value = current();
-      if (value.hostName === hostName) return;
+      if (value.hostName === hostName) return false;
       const firstName = !value.used && hostName !== null;
       value.hostName = hostName;
       value.used ||= hostName !== null;
       endOpenLinks(value);
       endSessions(() => true);
       if (firstName) ended([{ id: LEGACY_SESSION, lastUsedAt: now() }]);
+      return true;
     },
 
     everUsed: (): boolean => current().used,
 
-    /** A new link ends the old one. */
-    createLink(): { secret: string; expiresAt: string } {
+    /** A new link ends the old one of the same owner. */
+    createLink(owner?: string): { secret: string; expiresAt: string } {
       const value = current();
       const secret = randomBytes(16).toString("base64url");
       const expiresAt = now() + LINK_MS;
-      endOpenLinks(value);
-      value.links.push({ hash: hashOf(secret), expiresAt });
+      endOpenLinks(value, ownedBy(owner));
+      value.links.push({ owner, hash: hashOf(secret), expiresAt });
       save(value);
       return { secret, expiresAt: new Date(expiresAt).toISOString() };
     },
 
-    /** The newest link. */
-    link(): LinkStatus | null {
-      const link = current().links.at(-1);
+    /** The newest link of one owner. */
+    link(owner?: string): LinkStatus | null {
+      const link = current().links.filter(ownedBy(owner)).at(-1);
       return link ? { state: link.end ?? "open", expiresAt: new Date(link.expiresAt).toISOString() } : null;
     },
 
+    /** The user of an open link. It does not use the link. */
+    linkOwner(secret: string): { owner: string } | { error: "link_used" | "link_expired" } {
+      const link = openLink(secret, true);
+      return "error" in link ? link : { owner: link.owner! };
+    },
+
+    /** Uses the link of a user once. The call is synchronous, so two devices with one link get one session. */
+    useLink(secret: string): { owner: string } | { error: "link_used" | "link_expired" } {
+      const link = openLink(secret, true);
+      if ("error" in link) return link;
+      Object.assign(link, { end: "used", endedAt: now() });
+      save(current());
+      return { owner: link.owner! };
+    },
+
+    /** Ends the open link of one owner. */
+    endLink(owner: string): void {
+      const value = current();
+      endOpenLinks(value, ownedBy(owner));
+      save(value);
+    },
+
     /**
-     * Uses a link once and gives a session token. `previous` is the token that the device has now.
+     * Uses a link of this computer once and gives a session token. `previous` is the token that the device has now.
      * The call is synchronous, so two devices with one link get one session.
      */
     signIn(secret: string, previous?: string): { token: string } | { error: "link_used" | "link_expired" } {
+      const link = openLink(secret, false);
+      if ("error" in link) return link;
       const value = current();
-      const hash = hashOf(secret);
-      const link = value.links.find((item) => item.hash === hash);
-      if (!link || link.end) return { error: link?.end === "used" ? "link_used" : "link_expired" };
       Object.assign(link, { end: "used", endedAt: now() });
       const token = randomBytes(32).toString("base64url");
       value.sessions.push({ id: hashOf(token), lastUsedAt: now() });

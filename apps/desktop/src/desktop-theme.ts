@@ -18,6 +18,21 @@ export function isCurrentFrame(contents: WebContents, frame: WebFrameMain | null
   return URL.parse(frame.url)?.origin === origin && URL.parse(contents.getURL())?.origin === origin;
 }
 
+export function trackNavigation(contents: WebContents, onStart?: () => void): () => boolean {
+  let navigating = false;
+  contents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) {
+      navigating = true;
+      onStart?.();
+    }
+  });
+  contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame) => {
+    if (isMainFrame) navigating = false;
+  });
+  contents.on("did-stop-loading", () => { navigating = false; });
+  return () => navigating;
+}
+
 export function createDesktopTheme(userData: string, nativeTheme: NativeTheme) {
   let savedPreference = readThemePreference(userData);
   let preference = savedPreference;
@@ -39,16 +54,9 @@ export function createDesktopTheme(userData: string, nativeTheme: NativeTheme) {
       updateBackground = () => {};
     });
 
-    let pendingNavigation = false;
-    contents.on("did-start-navigation", (event) => {
-      if (event.isMainFrame && !event.isSameDocument) pendingNavigation = true;
-    });
-    contents.on("did-frame-navigate", (_event, _url, _code, _status, isMainFrame) => {
-      if (isMainFrame) pendingNavigation = false;
-    });
-    contents.on("did-stop-loading", () => { pendingNavigation = false; });
+    const isNavigating = trackNavigation(contents);
     contents.ipc.on("desktop-theme", (event, action: unknown, choice: unknown) => {
-      if (pendingNavigation || !isCurrentFrame(contents, event.senderFrame, activeOrigin())) {
+      if (isNavigating() || !isCurrentFrame(contents, event.senderFrame, activeOrigin())) {
         event.returnValue = null;
         return;
       }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LegacyGatewayConfigSchema } from "@mage/shared";
-import { migrateConfigV1toV2 } from "../migrate.js";
+import { LegacyGatewayConfigSchema, migrateConfigV1toV2 } from "@mage/shared";
 
 describe("migrateConfigV1toV2", () => {
   it("moves legacy config into extensions", () => {

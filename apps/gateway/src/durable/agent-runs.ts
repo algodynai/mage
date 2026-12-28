@@ -2229,15 +2229,25 @@ export class AgentRunsService {
     return new Set((await this.askable(viewerOwner, "__none__")).map((agent) => agent.id));
   }
 
+  /** A pending label can name an agent that has no call to check yet. So only a viewer of each agent reads it. */
+  private canSeePendingActivity(visible: Set<string>): boolean {
+    const config = loadConfig();
+    return !config.extensions?.multiUser?.enabled || config.agents.every((agent) => visible.has(agent.id));
+  }
+
   /** The visible runs of a conversation, and the steps of one run without the calls that name a hidden run. */
   async visibleTree(viewerOwner: string, conversationId: string) {
     const visible = await this.visibleAgents(viewerOwner);
+    const pending = this.canSeePendingActivity(visible);
     return {
       runs: this.visibleRuns(conversationId, visible),
       steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => ({
         ...trace,
         items: this.visibleSteps(trace.items, conversationId, runId, visible),
-        live: trace.live && this.visibleSteps([trace.live], conversationId, runId, visible)[0],
+        live: trace.live && {
+          ...this.visibleSteps([trace.live], conversationId, runId, visible)[0],
+          ...(!pending && { activity: undefined }),
+        },
       }),
     };
   }
@@ -2277,8 +2287,7 @@ export class AgentRunsService {
     const live = view.endedAt === undefined;
     const from = conversation.startedAt, to = view.endedAt ?? now;
     const shown = new Set(runs.map((run) => run.id));
-    const config = loadConfig();
-    const pending = !config.extensions?.multiUser?.enabled || config.agents.every((agent) => visible.has(agent.id));
+    const pending = this.canSeePendingActivity(visible);
     const all = this.store.runsInConversation(conversation.id);
     const byId = new Map(all.map((run) => [run.id, run]));
     const awaited = (runId: string) => {

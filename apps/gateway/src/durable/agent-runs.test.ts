@@ -554,6 +554,20 @@ it("moves a run under its nearest visible parent, and drops waits on hidden runs
   expect(entry!.runs.map((run) => [run.task, run.parentRunId])).toEqual([["Which seed?", null]]);
 });
 
+it("leaves the label of a pending call out of the live steps only when an agent is hidden from the viewer", async () => {
+  hosts.pom!.answer = "Loam.";
+  const { runId } = await start("pom");
+  const live = { id: "1", role: "assistant" as const, text: "", timestamp: 1, reasoning: [], toolCalls: [], toolCallCount: 0,
+    activity: "» Asking Zed..." };
+  const liveStep = async () => (await service.visibleTree("local", service.runById(runId)!.conversationId))
+    .steps({ items: [], live }, runId).live;
+  access.multiUser = true;
+
+  expect(await liveStep()).toMatchObject({ activity: "» Asking Zed..." });
+  access.removed.add("zed");
+  expect(await liveStep()).not.toHaveProperty("activity", expect.anything());
+});
+
 it("titles, filters and counts the conversations of a list of runs by what the viewer can see", async () => {
   const clocked = new AgentRunsService({ home, hostFor: async (id) => hosts[id]!, now: () => 1_000 });
   service.close();

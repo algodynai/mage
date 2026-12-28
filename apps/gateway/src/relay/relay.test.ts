@@ -2077,6 +2077,9 @@ describe("desktop relay: chat relay", () => {
       await waitFor(() => events.some(({ agentId }) => agentId === "twin@loc"));
       expect(events).toContainEqual({ type: "agent_activity", agentId: "twin@loc" });
       expect(events).not.toContainEqual({ type: "agent_activity", agentId: "pom@loc" });
+      peer.sockets[0].send(JSON.stringify({ type: "room_activity" }));
+      await waitFor(() => events.some(({ type }) => type === "room_activity"));
+      expect(events).toContainEqual({ type: "room_activity" });
       linkedReply = { ...oldReply, lastResponseAt: 4_102_444_800_000, lastResponseThread: "orchard", unread: false };
       expect((await get())["twin@loc"]).toEqual({ ...linkedReply, unread: true });
       expect((await fetch(localBase + "/api/me/agent-read", {

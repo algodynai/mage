@@ -571,6 +571,36 @@ it("posts no failure row when a person stops the mentioned run", async () => {
   }
 }, 12_000);
 
+it("pushes a room run's start and end to members, and nothing to outsiders", async () => {
+  const release = latch();
+  const tool = blockedTool(release);
+  const gateway = await startDurableTestGateway({ multiUser: true, enableDurableMode: false, fixture: tool.fixture });
+  try {
+    const room = await roomFor(gateway, "alice");
+    await post(gateway, "alice", room.path + "/agents", { agentId: "pilot" });
+    await post(gateway, "alice", room.path + "/members", { userId: gateway.accountId("bob") });
+    const [member, outsider] = [await gateway.socket("bob"), await gateway.socket("carol")];
+    for (const socket of [member, outsider]) {
+      socket.send({ type: "subscribeStatus" });
+      await socket.flush();
+    }
+    const nudges = (socket: typeof member) => socket.events.filter(({ type }) => type === "room_activity");
+    gateway.script({ tool: "hold_orchard" }, "The orchard is checked.");
+    await say(gateway, "alice", room.path, "blocked", "@pilot Wait for the orchard check.");
+    await vi.waitFor(() => expect(tool.executions()).toBe(1));
+    await vi.waitFor(() => expect(nudges(member).at(0)).toEqual({ type: "room_activity" }));
+    await member.flush();
+    const atStart = nudges(member).length;
+    release.resolve();
+    await vi.waitFor(() => expect(nudges(member).length).toBeGreaterThan(atStart));
+    await outsider.flush();
+    expect(nudges(outsider)).toEqual([]);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+}, 20_000);
+
 it("leaves kept unmentioned context idle after a tagged turn fails", async () => {
   const release = latch();
   const delivered = latch();

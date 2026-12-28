@@ -695,6 +695,27 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
   background: none;
 }
 
+/* A room has no avatar: the Nova takes the place of the unread dot, with no ring. */
+.durable-agent-energy.durable-room-energy {
+  position: static;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  padding: 0;
+  background: none;
+}
+
+/* On a tile, the Nova is centered where the unread dot is centered. */
+:is(.durable-pinned-tile, .durable-pinned-card) .durable-agent-energy.durable-room-energy {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 9px);
+  margin: 0;
+  background: var(--row-bg);
+  box-shadow: 0 0 0 2px var(--row-bg);
+}
+
 .durable-agent-drag-card .durable-agent-energy {
   display: none;
 }
@@ -729,7 +750,7 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 
 .durable-agent-list .durable-room-row:not(.durable-pinned-tile) > .durable-room-link {
   display: flex;
-  gap: 10px;
+  gap: 6px;
   min-height: 34px;
   align-items: center;
   padding: 0 8px;
@@ -762,7 +783,7 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 }
 
 .durable-room-hash {
-  width: 28px;
+  width: 16px;
   flex: none;
   text-align: center;
   color: var(--ink-faint);

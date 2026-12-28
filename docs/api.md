@@ -491,6 +491,10 @@ for old replies. In multi-user mode, both routes require authentication.
 A `subscribeStatus` socket receives `{ type: "agent_activity", agentId }` for
 its owner's changing activity and can refetch the summary.
 
+It also receives `{ type: "room_activity" }` when an agent run starts or ends in
+a room, or in a thread of a room, that the user can access. The frame names no
+room. The client reads its room lists again. Linked gateways pass the frame through.
+
 ### Last focused tab
 
 `PUT /api/me/agent-focus` accepts `{ agentId, thread }` and returns `{ ok: true }`.

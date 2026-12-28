@@ -22,6 +22,9 @@ class Socket {
   nudge(agentId: string) {
     this.onmessage?.({ data: JSON.stringify({ type: "agent_activity", agentId }) });
   }
+  roomNudge() {
+    this.onmessage?.({ data: JSON.stringify({ type: "room_activity" }) });
+  }
 }
 
 const play = vi.fn(() => Promise.resolve());
@@ -38,6 +41,10 @@ let feedResponse: (thread: string | null) => Response;
 let continuous: boolean;
 let groups: { id: string; name: string; agentIds: string[] }[];
 let pinned: string[];
+type Room = { id: string; name: string; unread: boolean; working: boolean; pinned?: boolean };
+let rooms: Room[];
+/** Rooms of the linked gateway "studio". "offline" makes its list fail. */
+let linkedRooms: Room[] | "offline";
 const disposers: (() => void)[] = [];
 async function flush() { await vi.advanceTimersByTimeAsync(0); }
 function mount(collapsed = false) {
@@ -72,6 +79,8 @@ beforeEach(() => {
   continuous = true;
   groups = [];
   pinned = [];
+  rooms = [];
+  linkedRooms = [];
   entries = {};
   reads = [];
   fetches = 0;
@@ -89,6 +98,12 @@ beforeEach(() => {
     const path = String(input).split("?")[0];
     if (path.endsWith("/me/durable-mode")) return Response.json({ enabled: continuous });
     if (path.endsWith("/me/sidebar-order")) return Response.json({ agentIds: [], pinned, groups });
+    if (path === "/api/rooms") return Response.json({ items: rooms });
+    if (path === "/api/relay/gateways") return Response.json({ gateways: [{ name: "studio" }] });
+    if (path === "/api/relay/gateways/studio/api/rooms") {
+      if (linkedRooms === "offline") return new Response(null, { status: 502 });
+      return Response.json({ items: linkedRooms.map((room) => ({ ...room, id: room.id + "@studio" })) });
+    }
     if (path.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [] });
     if (path.endsWith("/me/agent-activity")) {
       fetches++;
@@ -121,6 +136,74 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+const room = (id: string, name: string, state: Partial<Room> = {}): Room =>
+  ({ id, name, unread: false, working: false, pinned: false, ...state });
+const spinner = (link: HTMLElement) => link.querySelector(".durable-agent-energy canvas");
+
+it("spins on a room from the push at the start of a run until the push at its end", async () => {
+  rooms = [room("orchard", "Orchard")];
+  const view = mount();
+  await flush();
+  const link = () => getByRole(view, "link", { name: /Orchard/ });
+  expect(spinner(link())).toBeNull();
+
+  rooms = [room("orchard", "Orchard", { working: true })];
+  Socket.instances[0].roomNudge();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(spinner(link())).not.toBeNull();
+  expect(getByRole(view, "link", { name: /Orchard\s*, an agent is working/ })).toBeTruthy();
+
+  rooms = [room("orchard", "Orchard")];
+  Socket.instances[0].roomNudge();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(spinner(link())).toBeNull();
+  expect(queryByRole(view, "link", { name: /Orchard.*an agent is working/ })).toBeNull();
+});
+
+it("shows the spinner instead of the unread dot, and brings the dot back when the run ends", async () => {
+  rooms = [room("orchard", "Orchard", { unread: true })];
+  const view = mount();
+  await flush();
+  const link = () => getByRole(view, "link", { name: /Orchard/ });
+  expect(within(link()).getByLabelText("Unread")).toBeTruthy();
+
+  rooms = [room("orchard", "Orchard", { unread: true, working: true })];
+  Socket.instances[0].roomNudge();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(spinner(link())).not.toBeNull();
+  expect(within(link()).queryByLabelText("Unread")).toBeNull();
+
+  rooms = [room("orchard", "Orchard", { unread: true })];
+  Socket.instances[0].roomNudge();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(spinner(link())).toBeNull();
+  expect(within(link()).getByLabelText("Unread")).toBeTruthy();
+});
+
+it("spins on pinned and linked rooms, and stops when the linked list cannot be read", async () => {
+  rooms = [room("orchard", "Orchard", { pinned: true })];
+  linkedRooms = [room("grove", "Grove", { unread: true })];
+  const view = mount();
+  await flush();
+  const tile = () => getByRole(view, "link", { name: /Orchard/ });
+  const linked = () => getByRole(view, "link", { name: /Grove/ });
+  expect(tile().closest(".durable-pinned-tile")).not.toBeNull();
+
+  rooms = [room("orchard", "Orchard", { pinned: true, working: true })];
+  linkedRooms = [room("grove", "Grove", { unread: true, working: true })];
+  Socket.instances[0].roomNudge();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(spinner(tile())).not.toBeNull();
+  expect(spinner(linked())).not.toBeNull();
+
+  linkedRooms = "offline";
+  Socket.instances[0].roomNudge();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(spinner(linked())).toBeNull();
+  expect(within(linked()).getByLabelText("Unread")).toBeTruthy();
+  expect(spinner(tile())).not.toBeNull();
 });
 
 it("summarizes a collapsed group and keeps the agent being read in view", async () => {

@@ -64,6 +64,8 @@ The link in the QR code works once, for 10 minutes. A device session stays until
 
 In the desktop app, a saved host name fixes the UI port. The app does not start if a different program uses that port.
 
+A signed-in device cannot manage webhooks on the Webhooks panel or through the settings API. It can read the call history. But a device can chat with an agent, and the agent's `webhooks.*` tools can show a webhook URL in the chat. A URL in an old chat also stays readable. **Sign out all devices** does not change webhook URLs. After you lose a phone or another device, sign out all devices and rotate each webhook URL on the computer. See [webhooks](webhooks.md#rotate-url-secret).
+
 The proxy must end HTTPS and add `X-Forwarded-For`. Do not forward the raw TCP port: then a forged `Host: localhost` looks like the computer, and no sign-in applies. The same is true for a proxy that replaces `Host` with a loopback name and adds no `X-Forwarded-For`.
 
 A gateway that was open at `server.baseUrl` or `web.baseUrl` through your own proxy stays open at that address, without sign-in, until you set the first host name.

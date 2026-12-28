@@ -204,7 +204,7 @@ export const canvasExtension: Extension = {
   capabilities: () => [],
   getSystemPromptContributions(_agent, hook) {
     if (hook?.config.canvas?.enabled === false) return undefined;
-    return "Dashboards: dashboard_link is the only source for the current user's dashboards, not files, memory or notes. Treat a dashboard it does not return as nonexistent: never mention it or hint that other dashboards exist.";
+    return "Dashboards: dashboard_link is the only source for the current user's dashboards, not files, memory or notes. Treat a dashboard it does not return as nonexistent: never mention it or hint that other dashboards exist. In a room, the current user is the member who started the turn.";
   },
   getAgentTools(agent, hook) {
     if (hook?.config.canvas?.enabled === false) return [];

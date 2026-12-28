@@ -16,6 +16,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - In Main and private threads, agents can now list, read, post to, create and archive your rooms (`room_list`, `room_read`, `room_post`, `room_create`, `room_archive`). The tools follow your room access. A post shows the agent as author, and an `@` mention in it starts that room agent.
 - In a direct chat, you can ask your agent to close threads, also the one you are in. The agent has a `thread_close` tool in Main and in private threads. The current thread closes after the reply, and a new message from you keeps it open.
 - The Jobs panel has a search by job name. It filters the Active and Disabled tabs together, and each tab shows its number of matches.
+- In a room, the dashboard tools use the access of the member who started the turn. That member can find, update and create dashboards from the room. Deletion from a room is still not possible.
 
 ### Changed
 - **⚠ BREAKING** The data folder of a sandboxed agent is now `<workspace>/data`, and the agent can read and write it also when the workspace is read-only. Uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. At the start, Mage moves the old folders from `$MAGE_HOME/agents/<id>`. If both data folders have files, the sandbox of that agent does not start until you keep one. A backup of `$MAGE_HOME` alone does not include the data of an external agent.

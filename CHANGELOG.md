@@ -14,6 +14,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
 - A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
 - In a direct chat, you can ask your agent to close threads, also the one you are in. The agent has a `thread_close` tool in Main and in private threads. The current thread closes after the reply, and a new message from you keeps it open.
+- The Jobs panel has a search by job name. It filters the Active and Disabled tabs together, and each tab shows its number of matches.
 
 ### Changed
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".

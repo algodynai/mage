@@ -369,7 +369,10 @@ without `pausedReason`; a paused job stays in Active with its switch on. A job
 needs attention when it is paused, or on with `state.lastStatus` `error` (the
 newest stored run is the fallback only when the gateway sends neither
 `lastStatus` nor `lastRunAtMs`). Row order is fixed until the panel reopens or the
-tab or agent changes. Runs (five lines, only with the flag on) are hidden until
+tab or agent changes. A search input filters both tabs and the attention section
+by job name, in the panel only, so the toolbar dot and tooltip ignore it. It
+clears when the panel closes, the agent changes or a job is created; Escape
+clears it before it closes the panel. Runs (five lines, only with the flag on) are hidden until
 opened, and outcomes are read only for open runs. A quiet success gets a line
 from `state`, not from the ledger. The job list is read every two seconds while
 the panel is open or a job runs, every 30 seconds while a job needs attention, and

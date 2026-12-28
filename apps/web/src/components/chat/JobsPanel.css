@@ -357,3 +357,33 @@ a.jobs-panel-run:hover time {
 @media (max-width: 768px) {
   .jobs-panel-toggle-runs { height: 36px; margin-block: -6px; }
 }
+.jobs-panel .jobs-panel-search {
+  flex: none;
+  margin: 12px 20px 0;
+  padding: 0;
+}
+.jobs-panel-search > button { right: 2px; }
+.jobs-panel-search + .jobs-panel-list { padding-top: 8px; }
+.jobs-panel-search + .jobs-panel-list .jobs-panel-attention { margin-top: 4px; }
+.jobs-panel-search + .jobs-panel-list .jobs-panel-empty { padding-top: 28px; }
+.jobs-panel mark {
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-faint);
+  text-underline-offset: 3px;
+}
+.jobs-panel-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  .jobs-panel-search input { height: 40px; font-size: 16px; }
+}
+@container (max-width: 380px) {
+  .jobs-panel .jobs-panel-search { margin-inline: 12px; }
+}

@@ -401,6 +401,8 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
   const steps: Pick<RoomRunTrace, "items" | "live"> = host
     ? await host.agentRunTrace(run.sessionKey, run.firstEntry, service.lastEntryOf(run), run.requestId)
     : kept?.steps ?? { items: [], live: null };
+  // Read after the steps, so that an addition that a step followed has its time.
+  const additions = await service.additionsOf(run);
   const userName = await agentRunUserName(owner);
   const tree = await service.visibleTree(owner, conversation.id);
   const shown = tree.runs.find(({ id }) => id === run.id);
@@ -423,6 +425,7 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
     // The linked gateway already removed the calls that the account must not see.
     steps: run.askedPeer ? steps : tree.steps(steps, run.id),
     ...(run.askedPeer && !kept && { stepsMissing: true as const }),
+    ...(additions.length && { additions }),
     ...((run.askedPeer ? kept?.fullView === false : !fullView) && { fullView: false as const }),
     ...linkedRunFiles(toPublicRunFiles(service.filesOf(run)), kept),
     // A lower limit can leave a run with a higher hop. The detail never says "Hop 4 of 2".

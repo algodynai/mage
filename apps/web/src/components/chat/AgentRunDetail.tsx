@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
 import { createLiveClock } from "../../lib/live-clock";
 import { useViewerImage } from "../../lib/requester";
 import { A } from "@solidjs/router";
@@ -17,7 +17,33 @@ import { AgentFiles } from "./AgentFiles";
 import { SourceAvatar, SourceLink, sourceKindLabel } from "./background-run";
 import { AssistantText } from "./ChatBlocks";
 import { TraceView, type TraceDisclosures } from "./TraceView";
+import type { AnswerPart } from "./FeedTranscript";
 import "./AgentConversations.css";
+
+type Addition = NonNullable<Detail["additions"]>[number];
+
+/** The open steps of the parts of a run that follow an addition, by the open steps of its first part. */
+const laterDisclosures = new WeakMap<TraceDisclosures, TraceDisclosures[]>();
+
+function disclosuresFor(disclosures: TraceDisclosures, segment: number): TraceDisclosures {
+  if (!segment) return disclosures;
+  const later = laterDisclosures.get(disclosures) ?? [];
+  laterDisclosures.set(disclosures, later);
+  return later[segment - 1] ??= new Map();
+}
+
+/** A part without a time of its own has the time of the part before it, or of its turn. */
+function partTime(part: AnswerPart): number | undefined {
+  if (part.type === "tool") return part.call.startedAt;
+  return part.type === "thinking" ? part.startedAt : part.timestamp;
+}
+
+function AdditionBlock(props: { addition: Addition; by: string; note?: string }) {
+  return <div class="agent-run-request">
+    <span>Added by {props.by} · {agentRunMoment(props.addition.sentAt)}{props.note ? ` · ${props.note}` : ""}</span>
+    <p>{props.addition.text}</p>
+  </div>;
+}
 
 /** One agent run, live or finished. It knows nothing of a chat: the run and every action come from outside. */
 export function AgentRunDetail(props: {
@@ -73,12 +99,13 @@ export function AgentRunDetail(props: {
     if (!detail) return [];
     const { items, live: round } = detail.steps;
     const turns = (round && agentRunIsLive(detail) ? [...items, round] : items)
-      .map((turn) => ({ id: "id" in turn ? turn.id : undefined, parts: roomRunParts([turn]) }));
+      .map((turn) => ({ id: "id" in turn ? turn.id : undefined, at: "timestamp" in turn ? turn.timestamp : undefined,
+        parts: roomRunParts([turn]) }));
     // Without steps (an unread chat of the first agent, or steps that are not here), the runs below show as the calls that asked for them.
     // A run in a room keeps the "Asking" steps of rooms.
     if ((detail.stepsMissing && detail.origin.kind !== "room") || (detail.id === "first" && !turns.some((turn) => turn.parts.length))) {
       // A run that came over a link has no call ID.
-      return [{ id: undefined, parts: (detail.children ?? []).map((child) => ({ type: "tool" as const, call: {
+      return [{ id: undefined, at: undefined, parts: (detail.children ?? []).map((child) => ({ type: "tool" as const, call: {
         id: child.toolCallId || child.id, name: "ask_agent",
         arguments: { action: "start", agent: child.agentId, message: child.task }, status: "done" as const, isError: false } })) }];
     }
@@ -94,7 +121,7 @@ export function AgentRunDetail(props: {
   };
   const steps = createMemo(() => {
     const reply = replyPart();
-    return rounds().map(({ id, parts }) => ({ id, parts: parts.filter((part) => part !== reply) }));
+    return rounds().map(({ id, at, parts }) => ({ id, at, parts: parts.filter((part) => part !== reply) }));
   });
   // No tool call starts the run that a mention in a room starts, so each one gets its own "Asking" step, after
   // the turn that asked it.
@@ -115,6 +142,24 @@ export function AgentRunDetail(props: {
       ...roomChildren().filter((child) => child.turnId === undefined || !placed.has(child.turnId)).map(asking),
     ];
   });
+  /** The steps, cut where the agent got an addition. The last segment has no addition. */
+  const segments = createMemo(() => {
+    const read = (props.detail?.additions ?? []).filter((addition) => addition.readAt !== undefined)
+      .sort((a, b) => a.readAt! - b.readAt!);
+    if (!read.length) return [{ parts: parts(), addition: undefined as Addition | undefined }];
+    const times = new Map<AnswerPart, number>();
+    let time = 0;
+    for (const turn of steps()) {
+      time = turn.at ?? time;
+      for (const part of turn.parts) times.set(part, time = partTime(part) ?? time);
+    }
+    const left = [...parts()];
+    return [...read.map((addition) => {
+      const end = left.findIndex((part) => (times.get(part) ?? Infinity) >= addition.readAt!);
+      return { parts: left.splice(0, end < 0 ? left.length : end), addition: addition as Addition | undefined };
+    }), { parts: left, addition: undefined }];
+  });
+  const unreadAdditions = () => props.detail?.additions?.filter((addition) => addition.readAt === undefined) ?? [];
   const children = createMemo(() => props.detail?.origin.kind === "room"
     ? roomChildren().map((child) => ({ ...child, toolCallId: child.id })) : props.detail?.children ?? []);
   const agentRuns = {
@@ -227,11 +272,22 @@ export function AgentRunDetail(props: {
             <div class="agent-run-offline"><Icon name="wifi-off" size={16} aria-hidden="true" /><p>{offlineNote(detail())}</p></div>
           </Show>
           {props.card}
-          <TraceView parts={parts()} working={detail().status === "working"} stopped={detail().status === "stopped"}
-            failed={detail().status === "failed"} timestamp={detail().startedAt} pendingLabel={detail().steps.live?.activity}
-            disclosures={props.disclosures} mode={detail().fullView === false ? "simple" : props.mode} narrationClass="agent-run-reply markdown-content" openAtFirst
-            agentRuns={agentRuns} needsOk={agentRunNeedsOk(detail())} waitingFor={detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
-            runTimes />
+          <Index each={segments()}>{(segment, index) => {
+            const last = () => index === segments().length - 1;
+            return <>
+              <TraceView parts={segment().parts} working={last() && detail().status === "working"}
+                stopped={last() && detail().status === "stopped"} failed={last() && detail().status === "failed"}
+                timestamp={detail().startedAt} pendingLabel={last() ? detail().steps.live?.activity : undefined}
+                disclosures={disclosuresFor(props.disclosures, index)} mode={detail().fullView === false ? "simple" : props.mode}
+                narrationClass="agent-run-reply markdown-content" openAtFirst agentRuns={agentRuns}
+                needsOk={last() && agentRunNeedsOk(detail())}
+                waitingFor={last() && detail().status === "waiting" ? detail().waitingFor?.map((waited) => waited.name) : undefined}
+                runTimes />
+              <Show when={segment().addition}>{(addition) => <AdditionBlock addition={addition()} by={detail().callerName} />}</Show>
+            </>;
+          }}</Index>
+          <For each={unreadAdditions()}>{(addition) =>
+            <AdditionBlock addition={addition} by={detail().callerName} note={live() ? "Not read yet" : "Not read"} />}</For>
           <Show when={unread()}>
             <p class="agent-conversations-note">The steps and the reply of {detail().name} aren’t available here.</p>
           </Show>

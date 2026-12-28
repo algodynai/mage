@@ -238,6 +238,36 @@ function AskStep(props: { ask: Ask; now: number; runs?: AgentRunMaps }) {
   </div>;
 }
 
+type Addition = { agentId: string; name: string; avatar?: string; message?: string; startedAt?: number };
+
+/** A message that the agent added to a request that another agent still works on. */
+function AddedStep(props: { addition: Addition }) {
+  return <div class="yp-ask">
+    <div class="yp-ask__head">
+      <span class="yp-ask__title">Added to {props.addition.name}'s request</span>
+      <Show when={props.addition.startedAt}>{(at) =>
+        <time datetime={new Date(at()).toISOString()}>{clockFormatter.format(at())}</time>
+      }</Show>
+    </div>
+    <div class="yp-askbox">
+      <span class="yp-askbox__avatar" aria-hidden="true">
+        <AgentAvatarFill agentId={props.addition.agentId} avatar={props.addition.avatar} />
+      </span>
+      <span class="yp-askbox__task" title={props.addition.message}>{props.addition.message}</span>
+    </div>
+  </div>;
+}
+
+/** The agent that the result of an addition names. */
+function resultAgent(text = ""): string | undefined {
+  try {
+    const agent: unknown = JSON.parse(text)?.agent;
+    return typeof agent === "string" ? agent : undefined;
+  } catch {
+    return;
+  }
+}
+
 /** Holds the place of an activity line until its steps load. */
 export function ActivityPlaceholder(props: { stopped?: boolean }) {
   return <div class="yp-activity" data-settled="">
@@ -276,10 +306,17 @@ export function Activity(props: ActivityProps) {
       endedAt: run ? run.endedAt : step.endedAt,
     };
   };
+  const additionOf = (step: ActivityStep): Addition | undefined => {
+    const args = step.type === "tool" ? askArgs(step) : undefined;
+    if (step.type !== "tool" || args?.action !== "steer" || state(step) !== "done") return;
+    const run = args.runId ? props.agentRuns?.byId().get(args.runId) : undefined;
+    const agentId = run?.agentId ?? resultAgent(step.result?.text) ?? "agent";
+    return { agentId, name: run?.name ?? agentId, avatar: run?.avatar, message: args.message, startedAt: step.startedAt };
+  };
   /** Why a question was refused. The line under the row shows it, also when the row is closed. */
   const refusal = (step: ActivityStep) => {
     const args = step.type === "tool" ? askArgs(step) : undefined;
-    if (step.type !== "tool" || (args?.action !== "start" && args?.action !== "resume")) return;
+    if (step.type !== "tool" || (args?.action !== "start" && args?.action !== "resume" && args?.action !== "steer")) return;
     if (state(step) !== "failed" || askOf(step) || !step.result?.text) return;
     return refusalReason(step.result.text);
   };
@@ -505,9 +542,11 @@ export function Activity(props: ActivityProps) {
               : states.includes("stopped") ? "stopped" : "done";
           };
           const ask = () => askOf(keys().get(id)!);
+          const added = () => additionOf(keys().get(id)!);
           return <div class="yp-activity__step">
             <span class="yp-activity__node"><Marker state={ask() ? "done" : outcome()} nova={nova} /></span>
             <Show when={!ask()} fallback={<AskStep ask={ask()!} now={askNow()} runs={props.agentRuns} />}>
+            <Show when={!added()} fallback={<AddedStep addition={added()!} />}>
             <div>
             <div class="yp-activity__row yp-activity__plain">
               <span class="yp-activity__say">{statement(keys().get(id) as ToolStep)}</span>
@@ -520,6 +559,7 @@ export function Activity(props: ActivityProps) {
             <Refusal step={keys().get(id)!} />
             </div>
             </Show>
+            </Show>
           </div>;
         }}</For>
       }>
@@ -528,12 +568,15 @@ export function Activity(props: ActivityProps) {
           const current = () => keys().get(key)!;
           const thought = () => current().type === "thinking" ? current() as ThoughtStep : undefined;
           const ask = () => askOf(current());
+          const added = () => additionOf(current());
           return <div class="yp-activity__step" data-linked={index() < roots().length - 1 ? "" : undefined}>
             <span class="yp-activity__seg" aria-hidden="true" />
             <span class="yp-activity__node"><Marker state={thought() ? "thought" : ask() ? "done" : state(current() as ToolStep)} nova={nova} /></span>
             <div class="yp-activity__body">
               <Show when={thought()} fallback={
-                <Show when={ask()} fallback={<Tool id={key} />}><AskStep ask={ask()!} now={askNow()} runs={props.agentRuns} /></Show>
+                <Show when={ask()} fallback={<Show when={added()} fallback={<Tool id={key} />}><AddedStep addition={added()!} /></Show>}>
+                  <AskStep ask={ask()!} now={askNow()} runs={props.agentRuns} />
+                </Show>
               }>{(step) =>
                 <details class="yp-activity__tool" ref={(el) => bind(key, el, () => setThoughtViewed(true))}>
                   <summary class="yp-activity__row">

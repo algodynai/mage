@@ -19,7 +19,7 @@ import { validateAgentRuntime } from "../sdk/runtime-features.js";
 import { inputsFromRequester, isHumanInput } from "./requester.js";
 import { rememberRuntimeFailure } from "./runtime-failure.js";
 import { INPUT_CEILING_TOKENS } from "./compaction.js";
-import { FailureNoteEntry, InputEntry, isRuntimeText, ReviewDoc, RUNTIME_API, RuntimeStoppedEntry, RuntimeToolsEntry, SessionRenewedEntry, type FinishedRuntimeRound, type RuntimeRow, type RuntimeTextView, type RuntimeToolView, type StoredInput } from "./state.js";
+import { ChildInputEntry, FailureNoteEntry, InputEntry, isRuntimeText, ReviewDoc, RUNTIME_API, RuntimeStoppedEntry, RuntimeToolsEntry, SessionRenewedEntry, type FinishedRuntimeRound, type RuntimeRow, type RuntimeTextView, type RuntimeToolView, type StoredInput } from "./state.js";
 import type { createDurableTools } from "./tools.js";
 
 const alreadyDispatched = "The runtime request was already dispatched.";
@@ -173,16 +173,19 @@ function watchRuntimeInbox(
     while (!stopped.aborted) {
       // InboxDoc keeps items in ascending ID order.
       const head = (await harness.snapshot(InboxDoc, id, context))?.items[0];
-      if (head?.mode === "steer" && head.entry?.kind === InputEntry.kind) {
+      // A user message, or an addition of the asking agent to an agent run.
+      const added = head?.entry?.kind === ChildInputEntry.kind && (head.entry.data as { surface?: string }).surface === "agent";
+      if (head?.mode === "steer" && head.entry && (added || head.entry.kind === InputEntry.kind)) {
         const { entry, content } = head;
         const data = entry.data as StoredInput;
-        if (isHumanInput(data) && (typeof content === "string" ||
+        if ((added || isHumanInput(data)) && (typeof content === "string" ||
             content.every((block) => block.type === "text" || block.type === "image"))) {
           const eligible = await conversation.commit(async (tx) => {
             const { run } = await tx.doc(LiveDoc, id);
             const inbox = await tx.doc(InboxDoc, id);
             return run?.taskId === task && !run.afterRun && inbox.items[0]?.id === head.id &&
-              await inputsFromRequester(tx, id, run.inputs, data);
+              // All input of an agent run comes from one asking agent and one user.
+              (added || await inputsFromRequester(tx, id, run.inputs, data));
           }, context);
           if (stopped.aborted) return;
           if (eligible) {

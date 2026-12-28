@@ -880,6 +880,12 @@ export class AgentRunStore {
     return this.runs("WHERE conversation_id = ? ORDER BY started_at, rowid", id);
   }
 
+  /** The agents of this gateway that have a run. */
+  localAskedAgents(): string[] {
+    return (this.db.prepare("SELECT DISTINCT asked_agent FROM runs WHERE asked_peer IS NULL").all() as { asked_agent: string }[])
+      .map((row) => row.asked_agent);
+  }
+
   listForCaller(caller: string, actingUser: string, limit: number, conversationId?: string): AgentRunRecord[] {
     return this.runs(`JOIN conversations ON conversations.id = runs.conversation_id
       WHERE runs.caller_agent = ? AND runs.caller_peer IS NULL AND conversations.acting_user = ? AND conversations.room_id IS NULL
@@ -2235,18 +2241,23 @@ export class AgentRunsService {
     return !config.extensions?.multiUser?.enabled || config.agents.every((agent) => visible.has(agent.id));
   }
 
-  /** The visible runs of a conversation, and the steps of one run without the calls that name a hidden run. */
+  /**
+   * The visible runs of a conversation, and the steps of one run for this viewer. When an agent can be hidden from
+   * the viewer, the steps have no call that names a hidden run, and no pending label.
+   */
   async visibleTree(viewerOwner: string, conversationId: string) {
     const visible = await this.visibleAgents(viewerOwner);
-    const pending = this.canSeePendingActivity(visible);
+    // A deleted agent is not in the config, but stored steps can name its runs, also those of another conversation.
+    const complete = this.canSeePendingActivity(visible) && (!loadConfig().extensions?.multiUser?.enabled ||
+      this.store.localAskedAgents().every((id) => visible.has(id)));
     return {
       runs: this.visibleRuns(conversationId, visible),
-      steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => ({
+      steps: <T extends { items: StepItem[]; live: StepItem | null }>(trace: T, runId: string): T => complete ? trace : ({
         ...trace,
         items: this.visibleSteps(trace.items, conversationId, runId, visible),
         live: trace.live && {
           ...this.visibleSteps([trace.live], conversationId, runId, visible)[0],
-          ...(!pending && { activity: undefined }),
+          activity: undefined,
         },
       }),
     };
@@ -2665,11 +2676,6 @@ export class AgentRunsService {
       // A request without an answer is not a run.
       .filter((child) => !child.asking && child.parentRunId === run.id &&
         (child.messageId ? child.roomRole === "run" : child.askedPeer || visible.has(child.askedAgentId)));
-  }
-
-  async visibleRunIds(viewerOwner: string, conversationId: string): Promise<Set<string>> {
-    const visible = await this.visibleAgents(viewerOwner);
-    return new Set(this.visibleRuns(conversationId, visible).map((run) => run.id));
   }
 
   runById(runId: string) { return this.store.getRun(runId); }

@@ -1,5 +1,5 @@
 // Starts a gateway with a fake model, for the relay tests. It runs in its own process.
-// Env: FIXTURE_HOME (state dir), FIXTURE_AGENTS (comma list of agent ids), FIXTURE_LABEL (reply prefix).
+// Env: FIXTURE_HOME (state dir), FIXTURE_AGENTS (comma list of agent ids, each with an optional ":Name"), FIXTURE_LABEL (reply prefix).
 import path from "node:path";
 import os from "node:os";
 import { existsSync } from "node:fs";
@@ -16,7 +16,10 @@ const roomLending = process.env.FIXTURE_LEND_ROOMS === "1";
 if (roomLending) os.hostname = () => "orchard-desktop";
 
 await writeTestV3Config(process.env.MAGE_HOME, {
-  agents: (process.env.FIXTURE_AGENTS ?? "").split(",").map((id) => ({ id, model: { provider: "faux", model: "fixture" } })),
+  agents: (process.env.FIXTURE_AGENTS ?? "").split(",").map((entry) => {
+    const [id, name] = entry.split(":");
+    return { id, name, model: { provider: "faux", model: "fixture" } };
+  }),
   extraConfig: { ...(roomLending && { rooms: { lendAgents: true } }), ...JSON.parse(process.env.FIXTURE_CONFIG || "{}") },
 });
 

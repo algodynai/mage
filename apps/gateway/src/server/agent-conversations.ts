@@ -376,10 +376,10 @@ function linkedRunFiles(own: ReturnType<typeof toPublicRunFiles>, kept: KeptStep
 
 const LINKED_STEPS_WAIT_MS = 2_000;
 
-/** `visibleOnly` names no hidden agent above or below the run. */
+/** The detail of a run outside a room. It names no hidden agent above or below the run. Undefined: hidden now. */
 async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
   durableWeb: DurableWeb; owner: string; run: AgentRunRecord; conversation: AgentConversationRecord;
-}, visibleOnly: boolean, fullView: boolean): Promise<AgentRunDetail> {
+}, fullView: boolean): Promise<AgentRunDetail | undefined> {
   // A run of a linked gateway must never read the session of a local agent with the same ID.
   const asked = run.askedPeer ? undefined : getAgent(run.askedAgentId);
   let host: DurableHost | undefined;
@@ -402,28 +402,26 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
     ? await host.agentRunTrace(run.sessionKey, run.firstEntry, service.lastEntryOf(run), run.requestId)
     : kept?.steps ?? { items: [], live: null };
   const userName = await agentRunUserName(owner);
-  // The conversation page asks for the visible tree: it names no hidden agent above or below the run.
-  const tree = visibleOnly ? await service.visibleTree(owner, conversation.id) : undefined;
-  const shown = tree?.runs.find(({ id }) => id === run.id);
-  const visibleRunIds = await service.visibleRunIds(owner, run.conversationId);
-  const runPath = shown ? [shown] : service.pathOf(run);
-  for (let above = shown?.parentRunId; tree && above; above = runPath[0].parentRunId) {
+  const tree = await service.visibleTree(owner, conversation.id);
+  const shown = tree.runs.find(({ id }) => id === run.id);
+  // The access can change while the steps are read.
+  if (!shown) return;
+  const runPath = [shown];
+  for (let above = shown.parentRunId; above; above = runPath[0].parentRunId) {
     runPath.unshift(tree.runs.find(({ id }) => id === above)!);
   }
-  const shownPath = tree ? runPath : runPath.filter((step) => visibleRunIds.has(step.id));
-  const origin = toAgentConversation(service, { conversation, runs: [] }, userName).origin;
-  const byId = new Map(tree?.runs.map((entry) => [entry.id, entry]));
-  const rowIds = tree ? new Set(byId.keys()) : visibleRunIds;
-  const item = (entry: AgentRunRecord) => {
-    const row = toVisibleAgentRun(service, entry, conversation, rowIds, userName);
-    return tree ? toTreeAgentRun(service, row, byId, origin) : row;
-  };
-  const children = tree ? tree.runs.filter((child) => child.parentRunId === run.id) : await service.childrenOf(owner, run);
+  // A first agent on a linked gateway has its name only in the runs that it asked for, also in a hidden one.
+  const origin = toAgentConversation(service, { conversation, runs: service.pathOf(run).slice(0, 1) }, userName).origin;
+  const byId = new Map(tree.runs.map((entry) => [entry.id, entry]));
+  const rowIds = new Set(byId.keys());
+  const item = (entry: AgentRunRecord) =>
+    toTreeAgentRun(service, toVisibleAgentRun(service, entry, conversation, rowIds, userName), byId, origin);
+  const children = tree.runs.filter((child) => child.parentRunId === run.id);
   const body: AgentRunDetail = {
-    ...item(shown ?? run),
+    ...item(shown),
     ...(run.reply === undefined ? {} : { reply: run.reply }),
     // The linked gateway already removed the calls that the account must not see.
-    steps: tree && !run.askedPeer ? tree.steps(steps, run.id) : steps,
+    steps: run.askedPeer ? steps : tree.steps(steps, run.id),
     ...(run.askedPeer && !kept && { stepsMissing: true as const }),
     ...((run.askedPeer ? kept?.fullView === false : !fullView) && { fullView: false as const }),
     ...linkedRunFiles(toPublicRunFiles(service.filesOf(run)), kept),
@@ -431,10 +429,8 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
     hopLimit: Math.max(hopLimitOf(conversation), run.hop),
     ...(userName ? { user: { name: userName } } : {}),
     path: [
-      tree ? { agentId: origin.agentId, name: origin.name, avatar: origin.avatar } : {
-        agentId: callerAgentWireId(runPath[0]), name: callerAgentName(runPath[0]),
-        avatar: runPath[0].callerPeer ? undefined : resolveAvatarForApi(getAgent(runPath[0].callerAgentId)) },
-      ...shownPath.map((step) => ({ agentId: askedAgentWireId(step), name: askedAgentName(step),
+      { agentId: origin.agentId, name: origin.name, avatar: origin.avatar },
+      ...runPath.map((step) => ({ agentId: askedAgentWireId(step), name: askedAgentName(step),
         avatar: askedAvatar(step) })),
     ].map(({ avatar, ...step }) => ({ ...step, ...(avatar ? { avatar } : {}) })),
     children: children.map(item),
@@ -811,8 +807,8 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       const detail = await roomRunDetail(viewer!, run, conversation, await deps.isSuperadmin(c));
       return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
     }
-    // The conversation page asks for the visible tree.
-    return c.json(await agentRunDetailBody(request, c.req.query("tree") === "visible", await deps.isSuperadmin(c)));
+    const detail = await agentRunDetailBody(request, await deps.isSuperadmin(c));
+    return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
   });
 
   /**
@@ -849,7 +845,8 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
     }
     const request = await agentConversationRunRequest(c);
-    return request ? c.json(await agentRunDetailBody(request, true, await deps.isSuperadmin(c))) : c.json({ error: "Not found" }, 404);
+    const detail = request && await agentRunDetailBody(request, await deps.isSuperadmin(c));
+    return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
   });
 
   routes.post("/agent-conversations/:id/runs/:runId/stop", async (c) => {

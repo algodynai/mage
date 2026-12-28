@@ -459,3 +459,33 @@ it.each(["this gateway", "the other gateway"])("lists no linked agent while Agen
   await flip(true);
   await until(async () => expect(await here()).toContain("iris@ridge"));
 }, 90_000);
+
+it("keeps the display name of a first agent on a linked gateway in the path of a run", async () => {
+  const gateways = await start({ pilotName: "Orchard Pilot" });
+  const { hub, desktop } = gateways;
+  hub.script("Twelve pear crates.");
+  await desktop.script(ask({ message: "Count the pear crates." }), "Iris counted twelve.");
+  await send(gateways, "Ask Iris to count.");
+  await until(async () => expect(await feedText(gateways)).toContain("Iris counted twelve."));
+
+  const [run] = await hubRuns(gateways);
+  for (const query of ["", "?tree=visible"]) {
+    const detail = await (await hub.request("alice", `/api/agents/iris/agent-runs/${run!.id}${query}`)).json() as AgentRunDetail;
+    expect(detail.path!.map((step) => step.name)).toEqual(["Orchard Pilot", "Iris"]);
+  }
+}, 90_000);
+
+it("keeps that name when the viewer cannot use the agent that the first agent asked", async () => {
+  const gateways = await start({ user: "bob", pilotName: "Orchard Pilot", hubAgents: ["scout"] });
+  const { hub, desktop } = gateways;
+  hub.script({ tool: "ask_agent", args: { action: "start", agent: "scout", message: "Weigh the crates." } }, "Two kilos.", "Twelve.");
+  await desktop.script(ask({ message: "Count the pear crates." }), "Iris counted twelve.");
+  await send(gateways, "Ask Iris to count.");
+  await until(async () => expect(await feedText(gateways)).toContain("Iris counted twelve."));
+  const list = async () => (await (await hub.request("bob", "/api/agents/scout/agent-runs")).json() as { items: AgentRun[] }).items;
+  const [below] = await list();
+  expect((await hub.request("alice", "/api/admin/forks/iris/visibility", json("PATCH", { public: false }))).status).toBe(200);
+
+  const detail = await (await hub.request("bob", `/api/agents/scout/agent-runs/${below!.id}`)).json() as AgentRunDetail;
+  expect(detail.path!.map((step) => step.name)).toEqual(["Orchard Pilot", "scout"]);
+}, 90_000);

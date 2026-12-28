@@ -349,6 +349,8 @@ it("names no hidden agent between visible ones: not as a caller, in the path, or
     expect(body.path!.map((step) => step.agentId)).toEqual(["pilot", "scout", "bird"]);
     const above = await (await gateway.request("bob", `/api/agents/scout/agent-runs/${asked.id}?tree=visible`)).json() as AgentRunDetail;
     expect(above.children!.map((child) => child.agentId)).toEqual(["bird"]);
+    const plain = await (await gateway.request("bob", `/api/agents/bird/agent-runs/${below.id}`)).json() as AgentRunDetail;
+    expect(plain).toEqual(body);
     expect(JSON.stringify([page, body, above])).not.toMatch(/owl/i);
     const whole = await readTimeline(gateway, id, "bob");
     expect(Object.keys(whole.timeline!.bars).sort()).toEqual(["first", asked.id, below.id].sort());
@@ -762,6 +764,153 @@ it("gives the same row of a run below a hidden agent in the outline, the first a
     expect(detail.path!.map((step) => step.agentId)).toEqual(["pilot", "scout", "bird"]);
     expect(detail.origin).toEqual(below!.origin);
     expect(JSON.stringify([outline, first, detail])).not.toMatch(/owl/i);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+const owl = { id: "owl", model: { provider: "faux", model: "fixture" } };
+
+/** The three requests that give the detail of a run of `scout`. */
+async function runDetails(gateway: Gateway, id: string, runId: string) {
+  return await Promise.all([
+    `/api/agent-conversations/${id}/runs/${runId}`,
+    `/api/agents/scout/agent-runs/${runId}`,
+    `/api/agents/scout/agent-runs/${runId}?tree=visible`,
+  ].map(async (at) => {
+    const response = await gateway.request("bob", at);
+    expect(response.status).toBe(200);
+    return await response.json() as AgentRunDetail;
+  }));
+}
+
+async function hideOwl(gateway: Gateway) {
+  expect((await gateway.request("alice", "/api/admin/forks/owl/visibility", {
+    method: "PATCH", headers: json, body: JSON.stringify({ public: false }),
+  })).status).toBe(200);
+}
+
+it("gives no name, task or reply of an agent that the viewer cannot use after a finished sync ask", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, owl] });
+  try {
+    route(gateway, (last) => {
+      if (last.includes("Two kilos.")) return "Counted.";
+      if (last.includes("Weigh the pears.") && !last.includes("Count the crates.")) return "Two kilos.";
+      if (last.includes("Count the crates.")) return ask("owl", "Weigh the pears.");
+      return last.includes("Plan the harvest.") ? ask("scout", "Count the crates.") : "Noted.";
+    });
+    expect((await gateway.send("bob", "Plan the harvest.", { clientSendId: "s-1" })).status).toBe(202);
+    const id = await conversationId(gateway, "bob");
+    await until(async () => (await read(gateway, id, "bob")).first.status === "done");
+    const asked = (await read(gateway, id, "bob")).runs[0]!;
+    for (const detail of await runDetails(gateway, id, asked.id)) {
+      expect(JSON.stringify(detail.steps)).toContain("Weigh the pears.");
+      expect(JSON.stringify(detail.steps)).toContain("Two kilos.");
+      expect(detail.children!.map((child) => child.agentId)).toEqual(["owl"]);
+    }
+
+    await hideOwl(gateway);
+    for (const detail of await runDetails(gateway, id, asked.id)) {
+      expect(detail.reply).toBe("Counted.");
+      expect(JSON.stringify(detail)).not.toMatch(/owl|Weigh the pears|Two kilos/i);
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("keeps a refused ask_agent call for a viewer who can use each agent", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, owl] });
+  try {
+    route(gateway, (last) => {
+      // The result of the refused call.
+      if (last.includes("walrus")) return "Nobody to ask.";
+      if (last.includes("Count the crates.")) return ask("walrus", "Weigh the pears.");
+      return last.includes("Plan the harvest.") ? ask("scout", "Count the crates.") : "Noted.";
+    });
+    expect((await gateway.send("bob", "Plan the harvest.", { clientSendId: "u-1" })).status).toBe(202);
+    const id = await conversationId(gateway, "bob");
+    await until(async () => (await read(gateway, id, "bob")).first.status === "done");
+    const asked = (await read(gateway, id, "bob")).runs[0]!;
+    for (const detail of await runDetails(gateway, id, asked.id)) {
+      expect(detail.steps.items.flatMap((item) => item.toolCalls)).toMatchObject([
+        { name: "ask_agent", arguments: { agent: "walrus" }, isError: true },
+      ]);
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("sends no label of a pending ask to a viewer who cannot use each agent", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, owl],
+    tokensPerSecond: 200, fauxTokenSize: { min: 4, max: 4 } });
+  try {
+    route(gateway, (last) => {
+      // About 8 seconds of streamed arguments: the call is not stored before the checks end.
+      if (last.includes("Count the crates.")) return ["» Asking owl about pears\n", ask("owl", "Weigh the pears. ".repeat(400))];
+      return last.includes("Plan the harvest.") ? ask("scout", "Count the crates.") : "Noted.";
+    });
+    expect((await gateway.postMessage("bob", "Plan the harvest.", { clientSendId: "n-1" })).status).toBe(202);
+    const id = await conversationId(gateway, "bob");
+    await until(async () => (await read(gateway, id, "bob")).runs.length === 1);
+    const asked = (await read(gateway, id, "bob")).runs[0]!;
+    let details: AgentRunDetail[] = [];
+    await until(async () => {
+      details = await runDetails(gateway, id, asked.id);
+      return details.every((detail) => !!detail.steps.live?.activity);
+    });
+    expect(details.map((detail) => detail.steps.live!.activity)).toEqual(Array(3).fill("Asking owl about pears"));
+
+    await hideOwl(gateway);
+    for (const detail of await runDetails(gateway, id, asked.id)) {
+      expect(detail.status).toBe("working");
+      expect(detail.steps.live).not.toBeNull();
+      expect(detail.steps.live!.activity).toBeUndefined();
+    }
+    // The call is still not stored.
+    expect((await read(gateway, id, "bob")).runs).toHaveLength(1);
+    expect((await gateway.request("bob", `/api/agent-conversations/${id}/stop`, { method: "POST" })).status).toBe(200);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("keeps the calls to a deleted agent out of a run detail on a multi-user gateway", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, additionalAgents: [scout, owl], extraConfig: { agentManagement: "admin" } });
+  try {
+    route(gateway, (last) => {
+      // The result of the list call. The reply of scout must not repeat it.
+      if (last.includes("items")) return "Listed.";
+      if (last.includes("Two kilos.")) return "Counted.";
+      if (last.includes("List the runs.")) return { tool: "ask_agent", args: { action: "list" } };
+      if (last.includes("Review the ledger.")) return ask("scout", "List the runs.");
+      if (last.includes("Weigh the pears.") && !last.includes("Count the crates.")) return "Two kilos.";
+      if (last.includes("Count the crates.")) return ask("owl", "Weigh the pears.");
+      return last.includes("Plan the harvest.") ? ask("scout", "Count the crates.") : "Noted.";
+    });
+    expect((await gateway.send("bob", "Plan the harvest.", { clientSendId: "d-1" })).status).toBe(202);
+    const id = await conversationId(gateway, "bob");
+    await until(async () => (await read(gateway, id, "bob")).first.status === "done");
+    const asked = (await read(gateway, id, "bob")).runs[0]!;
+    // A later conversation, where scout lists the run that it asked owl for.
+    expect((await gateway.send("bob", "Review the ledger.", { clientSendId: "d-2" })).status).toBe(202);
+    let later: { id: string; title: string; runs: { id: string }[] } | undefined;
+    await until(async () => {
+      const list = await (await gateway.request("bob", "/api/agent-conversations")).json() as { items: NonNullable<typeof later>[] };
+      later = list.items.find((item) => item.title === "Review the ledger.");
+      return !!later;
+    });
+    const listing = later!.runs[0]!.id;
+    expect(JSON.stringify((await runDetails(gateway, later!.id, listing))[0]!.steps)).toContain("Weigh the pears.");
+    expect((await gateway.request("alice", "/api/agents/owl", { method: "DELETE" })).status).toBe(200);
+    for (const detail of await runDetails(gateway, id, asked.id)) {
+      expect(detail.reply).toBe("Counted.");
+      expect(JSON.stringify(detail)).not.toMatch(/owl|Weigh the pears|Two kilos/i);
+    }
+    for (const detail of await runDetails(gateway, later!.id, listing)) {
+      expect(JSON.stringify(detail.steps)).not.toMatch(/owl|Weigh the pears|Two kilos/i);
+    }
   } finally {
     await gateway.close();
   }

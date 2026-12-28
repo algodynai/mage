@@ -2596,6 +2596,8 @@ export class AgentRunsService {
     const facts: AgentConversationFacts[] = [];
     for (const id of new Set(runs.map((run) => run.conversationId))) {
       const shown = this.visibleRuns(id, visible);
+      // The rows of the caller can belong to a room that was deleted since.
+      if (!shown.length && !this.store.getConversation(id)) continue;
       const conversation = this.titled(id, shown);
       conversations.set(id, conversation);
       visibleRunIds.set(id, new Set(shown.map((run) => run.id)));

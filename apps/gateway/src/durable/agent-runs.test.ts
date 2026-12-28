@@ -577,6 +577,19 @@ it("titles, filters and counts the conversations of a list of runs by what the v
   expect(await service.conversationFacts("local", runs)).toEqual([]);
 });
 
+it("has no facts for the rows of a deleted room", async () => {
+  const { id: conversationId } = service.roomConversation({ key: "room-turn", actingUser: "local", firstAgentId: "pom", roomId: "room-1",
+    request: "Which seed?", requestId: "room-turn", requestedAt: 1_000, userName: "Sam" });
+  service.insertRoomRun({ id: "room-run", conversationId, parentRunId: null, callerAgentId: "pom", askedAgentId: "zed",
+    askedName: "Zed", toolCallId: "", sessionKey: "room:room-1", requestId: "room-run", task: "Which seed?",
+    roomRole: "run", messageId: "r_1" });
+  const rows = service.roomRuns("room-1");
+  expect(rows).toHaveLength(1);
+  service.deleteRoom("room-1");
+
+  expect(await service.conversationFacts("local", rows)).toEqual([]);
+});
+
 describe("Stop conversation and the page of a conversation", () => {
   const latch = () => {
     let resolve!: () => void;

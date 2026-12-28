@@ -8,7 +8,7 @@ import { CONFIG_DIR, loadConfig } from "../config/index.js";
 import { isEnvRef, resolveEnvRefSync } from "../config/secrets.js";
 import { desktopEnabled } from "../desktop/guard.js";
 import { getGatewayListener, getLinkedGateways } from "../relay/state.js";
-import { writeConfig } from "./subagents-settings.js";
+import { writeConfig } from "./config-writer.js";
 
 const SESSION_SECRET = "MAGE_SESSION_SECRET";
 /** Not `GOOGLE_CLIENT_SECRET`: the Google connections of agents use that name. */

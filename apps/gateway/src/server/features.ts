@@ -9,7 +9,7 @@ import { CONFIG_DIR, loadConfig } from "../config/index.js";
 import { agentConversationsOn } from "../durable/hop-limit.js";
 import { readLangfuse, saveLangfuse } from "./features-langfuse.js";
 import { readMultiUserFeature } from "./multi-user-setup.js";
-import { writeConfig } from "./subagents-settings.js";
+import { writeConfig } from "./config-writer.js";
 
 /** A feature of this gateway that an owner can turn on or off. The state comes from the config. */
 const features = {

@@ -7,6 +7,7 @@ Gateway starts Solid.js UI by default. UI discovers enabled features from `/api/
 - `/` — main agent home or agent list
 - `/agents` — agent catalog/list
 - `/chat/:agentId` — direct agent chat
+- `/open-loops` — new replies, running work and quiet threads of all your agents on this gateway (Natural conversations only)
 - `/agent-conversations` — all Agent Conversations of the signed-in user (Natural conversations only)
 - `/agent-conversations/:id` — one agent conversation (Natural conversations only)
 - `/shared/:token` — login-required, read-only shared chat (multi-user only)
@@ -198,6 +199,16 @@ All previews and downloads use the existing authenticated media route.
 ### Mention an agent in a direct chat
 
 In a Natural conversations chat, type `@` or press the @ button. The picker lists the agents that the current agent can ask. A hint names who the agent will bring in. In the sent message, the mention shows as a pill with the name of the agent. There is no picker when the list is empty or the gateway does not offer it.
+
+### Open loops
+
+In Natural conversations, the rail item **Open loops** is above **Chats**. It opens `/open-loops`. The page covers the agents of this gateway only, not the agents of linked gateways.
+
+- **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
+- The working row names the agents with a live run. Open it to see where each agent works and on what.
+- **Still open** holds the quiet open threads.
+
+A row opens in place with the last exchange and a link to its chat, thread or room. An open row marks only its conversation read, and leaves **New replies** when you close it. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
 
 ### Agent Conversations
 

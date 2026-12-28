@@ -1,5 +1,12 @@
 .ask-approval:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
+.ask-approval-task {
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+  font: 400 13px/19px var(--font);
+  overflow-wrap: anywhere;
+}
+
 .ask-approval-request {
   max-height: 168px;
   overflow: auto;

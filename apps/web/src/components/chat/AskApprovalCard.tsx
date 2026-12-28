@@ -6,7 +6,8 @@ import { escapeHidden } from "./escape-hidden";
 import "./AskApprovalCard.css";
 
 export function askTitle(ask: DeviceAskDetails): string {
-  return `${escapeHidden(ask.asking.name)} wants to ask ${escapeHidden(ask.asked.name)} on this Mac`;
+  const wants = ask.addsTo === undefined ? "ask" : "add to its request to";
+  return `${escapeHidden(ask.asking.name)} wants to ${wants} ${escapeHidden(ask.asked.name)} on this Mac`;
 }
 
 /** One request of a linked agent to ask an agent of this computer. It needs no chat, so a run detail can show it too. */
@@ -29,6 +30,7 @@ export function AskApprovalCard(props: {
         <Icon name="bot-message-square" aria-hidden="true" />
         <span>{askTitle(props.ask)}</span>
       </div>
+      {props.ask.addsTo !== undefined && <p class="ask-approval-task">Request: {escapeHidden(props.ask.addsTo)}</p>}
       <div class="ask-approval-request" role="region" aria-label="Request" tabIndex={0}>{escapeHidden(props.ask.message)}</div>
       <AgentFiles files={props.ask.files} form="text" />
       <p class="ask-approval-note">{escapeHidden(props.ask.asked.name)} uses its own tools and the files on this Mac, without asking you about each command.</p>

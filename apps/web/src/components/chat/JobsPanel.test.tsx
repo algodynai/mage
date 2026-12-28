@@ -951,4 +951,7 @@ it("keeps the preposition of a last-day schedule", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ ...job, schedule: { cron: "0 9 L * *" } }])));
   const panel = mount();
   expect(await panel.findByText(/^On the last day of the month at (09:00 AM|09:00)$/)).toBeTruthy();
+  fireEvent.click(panel.getByRole("button", { name: "More for Bank sync" }));
+  fireEvent.click(panel.getByRole("menuitem", { name: "Delete" }));
+  expect(panel.getByText(/will stop running it on the last day of the month at (09:00 AM|09:00)\./)).toBeTruthy();
 });

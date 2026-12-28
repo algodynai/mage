@@ -40,7 +40,7 @@ function partTime(part: AnswerPart): number | undefined {
 
 function AdditionBlock(props: { addition: Addition; by: string; note?: string }) {
   return <div class="agent-run-request">
-    <span>Added by {props.by} · {agentRunMoment(props.addition.sentAt)}{props.note ? ` · ${props.note}` : ""}</span>
+    <span>Added by {props.by} · {agentRunMoment(props.addition.readAt ?? props.addition.sentAt)}{props.note ? ` · ${props.note}` : ""}</span>
     <p>{props.addition.text}</p>
   </div>;
 }

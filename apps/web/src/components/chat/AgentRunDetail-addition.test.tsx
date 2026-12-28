@@ -62,3 +62,14 @@ it("says why an addition was not delivered", () => {
     expect(root.textContent).not.toContain("Not read");
   });
 });
+
+it("shows the time when the agent read an addition, not the time when it was sent", () => {
+  const sentAt = new Date(2026, 0, 1, 10, 40).getTime();
+  const readAt = new Date(2026, 0, 1, 10, 41).getTime();
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  withRun(detail({ additions: [{ id: "a1", text: "Also update the changelog.", sentAt, readAt }] }), (root) => {
+    const header = [...root.querySelectorAll("span")].find((span) => span.textContent?.startsWith("Added by"));
+    expect(header?.textContent).toContain(clock.format(readAt));
+    expect(header?.textContent).not.toContain(clock.format(sentAt));
+  });
+});

@@ -34,8 +34,10 @@ const idle: { running: boolean; lastResponseAt: number; lastResponseThread?: str
 let entries: Record<string, typeof idle & {
   focusThread?: string | null; workingThread?: string; threadReply?: { thread: string; text: string; at: number };
   lastMessageAt?: number; ownExcerpt?: true;
+  replies?: { main: number; threads: Record<string, number> };
+  replyStarts?: { main: number; threads: Record<string, number> };
 }>;
-let reads: { agentId: string; seenAt: number }[];
+let reads: { agentId: string; seenAt: number; thread?: string | null }[];
 let fetches: number;
 let feedResponse: (thread: string | null) => Response;
 let continuous: boolean;
@@ -474,6 +476,29 @@ it("marks a thread's agent read when its tab becomes visible", async () => {
   document.dispatchEvent(new Event("visibilitychange"));
   await flush();
   expect(reads).toEqual([{ agentId: "linked@studio", seenAt: responseAt }]);
+});
+
+it.each([
+  ["an older thread", "/chat/local?thread=orchard", "orchard"],
+  ["Main", "/chat/local", null],
+])("marks %s as read by itself when a newer reply waits elsewhere, after the tab is visible", async (_name, shown, thread) => {
+  window.history.replaceState(null, "", shown);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  // The reply had tool calls: it finished 10 seconds after the time of its feed item.
+  const at = responseAt - 60_000;
+  const done = at + 10_000;
+  entries = { local: { ...idle, lastResponseAt: responseAt, lastResponseThread: "newest", unread: true,
+    replies: { main: thread ? 0 : done, threads: { newest: responseAt, ...(thread ? { [thread]: done } : {}) } },
+    replyStarts: { main: thread ? 0 : at, threads: { newest: responseAt, ...(thread ? { [thread]: at } : {}) } } } };
+  feedResponse = () => Response.json({ items: [{ id: "reply", role: "assistant", text: "Done.", timestamp: at, toolCallCount: 0 }],
+    hasBefore: false, hasAfter: false, live: null });
+  await mountChat();
+  await flush();
+  expect(reads).toEqual([]);
+  visibility.mockReturnValue("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(300);
+  expect(reads).toEqual([{ agentId: "local", thread, seenAt: done }]);
 });
 
 async function navigate(url: string) {

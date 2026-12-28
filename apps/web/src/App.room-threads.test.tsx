@@ -265,7 +265,31 @@ it("runs a mention in a thread through the thread's feed, run, stop and cancel r
     .getByRole("button", { name: "@pilot, Ended" }));
   expect(inlinePill.closest("p")?.textContent).toBe("See @Pilot for details.");
   expect(inlinePill.closest(".message.user")?.querySelector("a")).toBeNull();
-  expect(calls.filter((call) => call.includes("/read"))).toEqual([]);
+  // The thread moves its own mark. The mark of the room log stays.
+  expect(calls.filter((call) => call.startsWith("PUT " + path + "/read "))).toEqual([]);
+});
+
+it("marks the open thread read up to its newest message, only in the foreground, and ignores an older gateway", async () => {
+  history.replaceState({}, "", "/rooms/orchard?thread=th_1");
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const marks: unknown[] = [];
+  routes((url, init) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_1", { title: "Crate sizes" })] });
+    if (url.startsWith(th + "/feed?")) return Response.json({ ...feed, items: [{ ...person, id: "t_1" }, { ...answer, id: "t_2" }] });
+    if (init?.method === "PUT" && url.endsWith("/read")) {
+      marks.push({ url, body: body(init) });
+      return Response.json({ error: "Not found" }, { status: 404 });
+    }
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await page.findByText("Twelve crates.");
+  expect(marks).toEqual([]);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(marks).toEqual([{ url: th + "/read", body: { seq: 2 } }]));
+  expect(page.getByText("Twelve crates.")).toBeTruthy();
+  hidden.mockRestore();
 });
 
 it("ignores a late frame of another feed after switching from the room to thread A to thread B", async () => {

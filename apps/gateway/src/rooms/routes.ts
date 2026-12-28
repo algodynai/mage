@@ -237,6 +237,14 @@ export function createRoomRoutes(deps: {
     return c.json({ ok: true });
   }));
 
+  routes.put("/rooms/:roomId/threads/:threadId/read", threadRoute(async (c, rooms, room, userId, threadId) => {
+    const body = await c.req.json().catch(() => null);
+    if (!Number.isSafeInteger(body?.seq) || body.seq < 0) return c.json({ error: "Invalid room sequence" }, 400);
+    if (!rooms.mayAccess(room.id, userId)) return notFound(c);
+    rooms.markThreadRead(room.id, threadId, userId, body.seq);
+    return c.json({ ok: true });
+  }));
+
   routes.get("/rooms/:roomId/channels", roomRoute((c, rooms, room) =>
     c.json({ items: rooms.channelBindings(room.id) })));
 

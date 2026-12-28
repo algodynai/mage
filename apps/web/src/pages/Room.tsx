@@ -663,14 +663,15 @@ function RoomView(props: { room: RoomRef }) {
             });
             createEffect(() => {
               readRetry();
-              // Threads have no read marks: the room's unread stays about the room log.
-              if (threadId || feed.status() !== "ready" || feed.hasAfter() || !following() || !inForeground()) return;
-              const seq = Number(feed.items().at(-1)?.id.match(/^r_(\d+)$/)?.[1]);
+              // A thread has its own read mark: the room's unread stays about the room log.
+              if (feed.status() !== "ready" || feed.hasAfter() || !following() || !inForeground()) return;
+              const seq = Number(feed.items().at(-1)?.id.match(threadId ? /^t_(\d+)$/ : /^r_(\d+)$/)?.[1]);
               if (!seq || seq <= Math.max(acknowledged, pending)) return;
               pending = seq;
-              void markRoomRead(room, seq).then(() => {
+              // An older linked gateway has no thread mark route: ignore the failure.
+              void markRoomRead(scope, seq).then(() => {
                 acknowledged = Math.max(acknowledged, seq);
-                void refreshRooms();
+                if (!threadId) void refreshRooms();
               }, () => {}).finally(() => { if (pending === seq) pending = 0; });
             });
             // Reply in thread: on a message of the room log that has no thread yet. Not in a thread, not on digest rows.

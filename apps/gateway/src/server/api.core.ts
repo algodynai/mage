@@ -19,6 +19,7 @@ import { cliRuntimeAllowed, cliRuntimesBody, isCliRuntimeAgent, readCliRuntimesM
 import { agentManagementRequest } from "../agent-management/request.js";
 import { desktopSetupAllowed } from "../desktop/guard.js";
 import { createMcpAppRoutes, appsAvailable } from "../mcp-apps/views.js";
+import { htmlPreviewPage } from "./html-preview.js";
 import { DEFAULT_BRAND_ICONS, defaultBrandIconPath, isDefaultBrandIcon, type DefaultBrandIcon } from "./default-brand-icons.js";
 import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
@@ -928,6 +929,8 @@ api.get("/audit/settings", async (c) => {
     return c.json({ error: "Unable to read settings audit" }, 500);
   }
 });
+
+api.get("/html-preview", (c) => c.html(htmlPreviewPage.body, 200, htmlPreviewPage.headers));
 
 api.get("/capabilities", async (c) => {
   const extensions = Object.fromEntries(

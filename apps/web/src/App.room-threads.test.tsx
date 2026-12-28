@@ -776,3 +776,26 @@ it("restores and captures unsent text in the room, an open thread, and the Draft
     delete window.mageDesktopUpdate;
   }
 });
+
+it("opens a file card of a thread beside it, and keeps the preview back in the room", async () => {
+  history.replaceState({}, "", "/rooms/orchard?thread=th_1");
+  const attachment = { filename: "crates.txt", mimeType: "text/plain", fileId: "f1" };
+  routes((url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_1", { title: "Crate sizes" })] });
+    if (url.startsWith(path + "/threads/th_1/feed?")) return Response.json({ ...feed, items: [
+      { id: "t_1", role: "user", sender: "Morgan", timestamp: now, text: "The crate list.", attachments: [attachment] },
+    ] });
+    if (url === path + "/files") return Response.json({ items: [{ id: "f1", name: "crates.txt", size: 9, mimeType: "text/plain" }] });
+    if (url === path + "/files/f1") return new Response("12 crates");
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const card = await page.findByRole("button", { name: "crates.txt, in room files" });
+  await waitFor(() => expect(card.textContent).toContain("9 B"));
+  fireEvent.click(card);
+  const preview = within(await page.findByRole("complementary", { name: "File preview" }));
+  expect(await preview.findByText("12 crates")).toBeTruthy();
+  fireEvent.click(page.getByRole("tab", { name: /Room/ }));
+  await waitFor(() => expect(location.search).toBe(""));
+  expect(page.getByRole("complementary", { name: "File preview" })).toBeTruthy();
+});

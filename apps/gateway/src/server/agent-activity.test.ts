@@ -161,13 +161,13 @@ it("shows live Main and its reply to the owner, and keeps the read mark across r
   try {
     expect((await gateway.request("local", route)).status).toBe(401);
     expect((await mark(0)).status).toBe(200);
-    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, excerpt: "", unread: false, focusThread: null });
+    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} }, excerpt: "", unread: false, focusThread: null });
     gateway.script({ tool: "bash", id: "count", args: { command: "sleep 0.8; echo 2" } }, "Two   basil plants.\nWater daily.");
     const send = gateway.send("alice", "Count the basil plants", { clientSendId: "count-basil" });
     await vi.waitFor(async () => expect(await activity()).toMatchObject({ running: true, working: { main: true, threads: [] } }));
     expect((await send).status).toBe(202);
     const result = await activity();
-    expect(result).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: expect.any(Number), lastResponseThread: null, replies: { main: expect.any(Number), threads: {} }, lastMessageAt: expect.any(Number), excerpt: "Two basil plants. Water daily.", unread: true, focusThread: null });
+    expect(result).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: expect.any(Number), lastResponseThread: null, replies: { main: expect.any(Number), threads: {} }, replyStarts: { main: expect.any(Number), threads: {} }, lastMessageAt: expect.any(Number), excerpt: "Two basil plants. Water daily.", unread: true, focusThread: null });
     expect(result.lastResponseAt).toBeGreaterThan(0);
     expect(result.replies.main).toBeGreaterThanOrEqual(result.lastResponseAt);
     expect((await mark(result.lastResponseAt)).status).toBe(200);
@@ -175,7 +175,7 @@ it("shows live Main and its reply to the owner, and keeps the read mark across r
     await gateway.restart();
     expect(await activity()).toEqual({ ...result, unread: false });
     expect(await (await gateway.request("bob", route)).json()).toEqual({
-      agents: { pilot: { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, excerpt: "", unread: false, focusThread: null } },
+      agents: { pilot: { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} }, excerpt: "", unread: false, focusThread: null } },
     });
   } finally {
     await gateway.close();
@@ -361,6 +361,7 @@ it("finds the last reply behind unanswered inputs and leaves pre-upgrade replies
       lastResponseAt: initial.lastResponseAt,
       lastResponseThread: null,
       replies: { main: initial.replies.main, threads: {} },
+      replyStarts: { main: initial.replyStarts.main, threads: {} },
       lastMessageAt: expect.any(Number),
       unread: false,
       focusThread: null,
@@ -397,7 +398,7 @@ it("keeps background jobs out of sidebar activity even past the message budget",
   const answer = new Promise<string>((resolve) => { release = resolve; });
   try {
     const activity = async () => (await (await gateway.request("local", route)).json()).agents.pilot;
-    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, excerpt: "", lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, unread: false, focusThread: null });
+    expect(await activity()).toEqual({ running: false, working: { main: false, threads: [] }, excerpt: "", lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} }, unread: false, focusThread: null });
     gateway.script("The green crates are empty.", () => answer, ...Array<string>(200).fill("Three pear crates."));
     expect((await gateway.send("local", "Check the green crates.", { clientSendId: "green-crates" })).status).toBe(202);
     const before = await activity();

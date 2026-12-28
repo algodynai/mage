@@ -147,8 +147,8 @@ export async function fetchRoomMessage(room: RoomScope, id: string, signal: Abor
   const item = await roomRequest<FeedDetail & FeedItem>(scopedPath(room, "/feed/messages/" + encodeURIComponent(id)), { signal });
   return normalizeRoomMessage(item, room.gateway);
 }
-export const markRoomRead = (room: RoomRef, seq: number) =>
-  roomRequest<{ ok: true }>(roomPath(room, "/read"), json("PUT", { seq }));
+export const markRoomRead = (room: RoomScope, seq: number) =>
+  roomRequest<{ ok: true }>(scopedPath(room, "/read"), json("PUT", { seq }));
 export const postRoomMessage = (room: RoomScope, clientSendId: string, message: string, attachments?: { fileId: string }[]) =>
   roomRequest<{ id: string; seq: number; duplicate: boolean }>(scopedPath(room, "/messages"), json("POST", { clientSendId, message, attachments }));
 export const fetchRoomRun = (room: RoomScope, agentId: string, runId: string, signal: AbortSignal) =>

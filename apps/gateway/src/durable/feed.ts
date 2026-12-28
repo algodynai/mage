@@ -9,15 +9,15 @@ import type { DeliveryQueue } from "./outbox.js";
 
 export const emptyFeedWindow: FeedWindow = { items: [], hasBefore: false, hasAfter: false, live: null };
 
-function activityExcerpt(text: string) {
+export function activityExcerpt(text: string, length = 120) {
   const attachment = ATTACHMENTS_ONLY.exec(text.trim());
-  if (attachment) return ("Sent " + attachment[1]).replace(/\s+/g, " ").slice(0, 120);
+  if (attachment) return ("Sent " + attachment[1]).replace(/\s+/g, " ").slice(0, length);
   return text.replace(/`([^`]*)`/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\*([^*]+)\*/g, "$1")
     .replace(/\[([^[\]\r\n]+)\]\([^()\r\n]*\)/g, "$1")
     .replace(/^#+\s*/gm, "")
-    .replace(/\s+/g, " ").trim().slice(0, 120);
+    .replace(/\s+/g, " ").trim().slice(0, length);
 }
 
 type MemorySourceLabel = { source: ConversationId; sourceName: string };
@@ -385,6 +385,9 @@ export class DurableFeed {
     const running = Boolean(observation.live?.run);
     let latest: Extract<FeedItem, { role: "user" | "assistant" }> | undefined;
     let reply: Extract<FeedItem, { role: "assistant" }> | undefined;
+    let done: typeof reply;
+    let request: Extract<FeedItem, { role: "user" }> | undefined;
+    const read: NonNullable<typeof latest>[] = [];
     let selector: FeedSelector | undefined;
     for (let remaining = 200; remaining > 0;) {
       const page = await this.itemPage(conversation, Math.min(remaining, 20), {
@@ -393,10 +396,15 @@ export class DurableFeed {
       if (!page?.items.length) break;
       const newestFirst = page.items.slice().reverse().filter(isFeedMessage);
       const own = forkedAt === undefined ? newestFirst : newestFirst.filter((item) => (entryId(item.id) ?? 0) > forkedAt);
-      latest ??= own[0];
-      reply = own.find((item) => item.role === "assistant");
+      read.push(...own);
+      latest = read[0];
+      reply = read.find((item) => item.role === "assistant");
+      // A live run can still add to the replies after the newest request, so the finished reply is older than it.
+      const asked = read.findIndex((item) => item.role === "user");
+      done = !running ? reply : asked < 0 ? undefined : read.slice(asked + 1).find((item) => item.role === "assistant");
+      request = done && read.slice(read.indexOf(done) + 1).find((item) => item.role === "user");
       // Once the page reaches inherited history, older pages cannot have an own reply.
-      if (reply || !page.hasBefore || own.length < newestFirst.length) break;
+      if (request || !page.hasBefore || own.length < newestFirst.length) break;
       remaining -= newestFirst.length;
       selector = { direction: "before", id: page.items[0].id };
     }
@@ -409,6 +417,10 @@ export class DurableFeed {
       excerpt,
       ownExcerpt: latest?.role === "user",
       lastMessageAt: latest?.timestamp,
+      latest,
+      lastRequest: read.find((item) => item.role === "user"),
+      request,
+      finishedReply: done && { text: done.text, at: answerEndedAt.get(done) ?? done.timestamp },
       replyExcerpt: reply && (reply === latest ? excerpt : activityExcerpt(reply.text)),
     };
   }

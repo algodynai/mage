@@ -30,7 +30,9 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET/PUT | `/api/me/durable-mode`  | Read or set the caller's Durable mode   |
 | GET/PUT | `/api/me/sidebar-order` | Read or set the caller's sidebar agent order, pins, and groups |
 | GET | `/api/me/agent-activity` | Read the caller's continuous-session sidebar activity |
-| PUT | `/api/me/agent-read` | Mark an agent's latest response as seen |
+| PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
+| GET | `/api/me/open-loops` | List new replies, working agents and quiet open threads |
+| GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item |
 | GET | `/api/me/agent-focus?agentId=<id>` | Resolve the tab to open on an agent switch |
 | GET | `/api/me/agent-focus` | Resolve the last focused agent and its tab (no `agentId`) |
 | PUT | `/api/me/agent-focus` | Save the caller's last focused tab |
@@ -480,6 +482,10 @@ Entries also include these optional fields when applicable:
   It is absent if a linked gateway does not send `focus`.
 - `focus: { thread, replies }` replaces `focusThread` with `?local=1`. The gateway that asks applies its own read marks.
 
+`replies: { main, threads }` has the finish time of the newest reply of Main and of
+each open thread, or `0`. `replyStarts` has the same shape, with the start time of
+that reply, which is the time of its feed item.
+
 Trusted requests include linked agents with qualified IDs. Older peers may omit
 the optional fields. Peers can request `?local=1` to limit the result to their own agents.
 
@@ -487,6 +493,57 @@ the optional fields. Peers can request `?local=1` to limit the result to their o
 Seen timestamps are in milliseconds and only move forward. The serving gateway
 keeps marks per account and uses the first activity read or mark as a baseline
 for old replies. In multi-user mode, both routes require authentication.
+
+`PUT /api/me/agent-read` also accepts an optional `thread`: a thread ID, or `null`
+for Main. With `thread`, the call moves only the read mark of that conversation,
+which only the open-loops list uses. Without it, the call moves only the agent mark.
+
+### Open loops
+
+`GET /api/me/open-loops` returns `{ items }` for the caller: all visible
+continuous-session agents and all rooms that the caller can open. Each item is:
+
+```ts
+type OpenLoop = {
+  id: string; // stable for the conversation, opaque
+  type: "reply" | "run" | "thread";
+  status: "new" | "working" | "quiet";
+  agent: { id: string; name: string; avatar?: string };
+  place: {
+    kind: "main" | "thread" | "room" | "room-thread";
+    room?: { id: string; name: string };
+    thread?: { id: string; title: string };
+  };
+  text: string; // plain text, at most 240 characters
+  at: number; // epoch milliseconds
+  href: string; // app path without the base path
+};
+```
+
+Items are grouped and ordered:
+
+- `new`: one item for each Main, private thread, room or room thread with an unread
+  agent reply. Newest first.
+- `working`: one item for each agent and conversation with a live run. `text` and
+  `at` come from the request. Newest first. A room can also be `new`.
+- `quiet`: open threads with a message, no unread reply and no live run. `text` is
+  the thread title. Oldest first. A room thread only between people is not listed.
+
+Closed and deleted threads, archived rooms, rooms of a linked gateway, and job and
+webhook runs are not listed. The list is empty when continuous-session mode is off.
+In multi-user mode, a request without an account gets 401.
+
+Read marks are kept per conversation. Main and private threads use
+`PUT /api/me/agent-read` with `thread`. Rooms use `PUT /api/rooms/:roomId/read`,
+and room threads use `PUT /api/rooms/:roomId/threads/:threadId/read`. On first use,
+older replies in Main, private threads and room threads are not `new`.
+
+`GET /api/me/open-loops/exchange?id=<id>` takes the ID of a `reply` or `thread`
+item and returns `{ request?: { author, self, text, at }, reply?: { text, at }, mark? }`.
+`text` is the full Markdown. With an unread reply, `reply` is the newest agent
+message. Else, a request with no answer comes back alone. `mark` is the read mark of
+the reply: its finish time for Main and private threads, its sequence for rooms and
+room threads. An unknown ID and a forbidden ID both give 404.
 
 A `subscribeStatus` socket receives `{ type: "agent_activity", agentId }` for
 its owner's changing activity and can refetch the summary.
@@ -1125,6 +1182,7 @@ available independently of the Durable mode preference.
 | `PUT\|DELETE /api/rooms/:roomId/pin` | | `{ ok: true, pinned }` |
 | `PUT\|DELETE /api/rooms/:roomId/archive` | | `{ ok: true, archived }`. Owner only. The archive is shared by all members: the room leaves every member's list but keeps its history, pins and read marks. |
 | `PUT /api/rooms/:roomId/read` | `{ seq }` | `{ ok: true }` |
+| `PUT /api/rooms/:roomId/threads/:threadId/read` | `{ seq }` | `{ ok: true }`. Marks only advance, and never past the last thread message. |
 | `GET /api/rooms/:roomId/files` | | `{ items: [...] }` with file metadata and an `extracted` boolean |
 | `GET /api/rooms/:roomId/files/:fileId` | | Original file bytes as an attachment |
 | `POST /api/rooms/:roomId/files` | Multipart `file` | File metadata (201) |

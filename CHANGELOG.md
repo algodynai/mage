@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
 - A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
+- In Main and private threads, agents can now list, read, post to, create and archive your rooms (`room_list`, `room_read`, `room_post`, `room_create`, `room_archive`). The tools follow your room access. A post shows the agent as author, and an `@` mention in it starts that room agent.
 
 ### Changed
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".

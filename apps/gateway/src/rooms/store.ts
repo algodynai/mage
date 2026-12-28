@@ -81,7 +81,9 @@ function checkAgentNames(agents: ReturnType<typeof agentInput>[]) {
 type ChannelMention = { agentId: string; delivery: RoomDeliveryRoute; message: ChannelMessage; history?: string };
 
 type RoomAuthor =
-  | { kind: "user"; attachments?: RoomMessageAttachment[]; mentions?: string[]; surface?: ChannelSurface; channel?: ChannelMention }
+  | { kind: "user"; attachments?: RoomMessageAttachment[]; mentions?: string[]; surface?: ChannelSurface; channel?: ChannelMention;
+    /** An agent posted this for a user. The message shows the agent, and the user started its mentions. */
+    agentPost?: { agentId: string; starter: WebSender } }
   | { kind: "agent"; agentId: string; ref?: NonNullable<RoomMessage["ref"]>; replyTo?: string[]; report?: true;
     /** The mention messages whose resume input this turn answered. */
     resumed?: string[];
@@ -1091,7 +1093,8 @@ export class RoomStore {
         audience: "room:" + roomId, text, timestamp,
         authorKind: metadata.kind,
         surface: metadata.kind === "user" ? metadata.surface ?? null : null,
-        agentId: metadata.kind === "agent" || metadata.kind === "subagent" ? metadata.agentId : null,
+        agentId: metadata.kind === "agent" || metadata.kind === "subagent" ? metadata.agentId
+          : metadata.kind === "user" ? metadata.agentPost?.agentId ?? null : null,
         attachments: metadata.kind === "user" && metadata.attachments?.length ? JSON.stringify(metadata.attachments) : null,
         completion: metadata.kind === "subagent" ? JSON.stringify(metadata.completion) : null,
         ref: metadata.kind === "agent" && metadata.ref ? JSON.stringify(metadata.ref) : null,
@@ -1100,6 +1103,10 @@ export class RoomStore {
               (member.peer || !member.agentId.includes("@"))).map(({ agentId }) => agentId)) : agentTurn?.mentions ?? []),
       };
       this.insertLog(row, threadId);
+      if (metadata.kind === "user" && metadata.agentPost) {
+        db.prepare(`UPDATE ${log} SET starter = ? WHERE ${key} = ? AND id = ?`)
+          .run(JSON.stringify(metadata.agentPost.starter), scopeId, row.id);
+      }
       if (agentTurn?.anchor !== undefined) {
         // A turn that only had refused mentions to read about must not start another such turn. A turn that also
         // answered a mention did not start from the notice alone.

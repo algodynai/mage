@@ -273,7 +273,7 @@ function WorkingAgent(props: {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => { controller.abort(); clearInterval(timer); });
     void fetchRoomMessage(props.room, props.run.messageId, controller.signal).then((message) => {
-      if (!controller.signal.aborted && message.role === "user") setStarted(message.timestamp);
+      if (!controller.signal.aborted && (message.role === "user" || message.role === "assistant")) setStarted(message.timestamp);
     }, () => {});
   }));
   return <Tooltip label="Open run">

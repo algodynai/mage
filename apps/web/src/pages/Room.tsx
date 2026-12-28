@@ -590,10 +590,10 @@ function RoomView(props: { room: RoomRef }) {
             });
             const appViews = createAppViews(() => null, () => []);
             // Agent answers carry only a display name. Their requests name the agent by ID.
-            const repliers = createMemo(() => new Map(feed.items().flatMap((item) => item.role === "user"
+            const repliers = createMemo(() => new Map(feed.items().flatMap((item) => item.role === "user" || item.role === "assistant"
               ? (item.mentions ?? []).flatMap(({ agentId, replyId }) => replyId ? [[replyId, agentId] as const] : []) : [])));
             // The request each reply answers, so a reply can open its own run like the pill does.
-            const requests = createMemo(() => new Map(feed.items().flatMap((item) => item.role === "user"
+            const requests = createMemo(() => new Map(feed.items().flatMap((item) => item.role === "user" || item.role === "assistant"
               ? (item.mentions ?? []).flatMap(({ agentId, replyId }) => replyId
                 ? [[replyId, { agentId, messageId: item.id }] as const] : []) : [])));
             const answerAgent = (item: Extract<FeedItem, { role: "assistant" }>) => {
@@ -614,7 +614,7 @@ function RoomView(props: { room: RoomRef }) {
               const selection = selectedRun();
               if (!selection?.runId) return;
               const request = feed.items().find((item) => item.id === selection.messageId);
-              if (request?.role !== "user") return;
+              if (request?.role !== "user" && request?.role !== "assistant") return;
               const mention = request.mentions?.find(({ agentId }) => agentId === selection.agentId);
               const replyId = mention?.state === "replied" ? mention.replyId : undefined;
               if (replyId) {

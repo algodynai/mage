@@ -1317,6 +1317,28 @@ steer begins a new answer group, matching the Main feed. Member messages,
 thread digests, and answers whose Durable trace is unavailable return empty
 trace arrays.
 
+### Room tools for direct chats
+
+Main and the user's own private threads have these tools. Each tool acts as the
+chat's user with the access rules of the routes above. Room conversations, room
+threads, channel places, group DMs, jobs, webhooks, team runs, `ask_agent` runs
+and subagents do not have them. The tools are deferred: an agent loads them when
+it needs them.
+
+| Tool | Result |
+| --- | --- |
+| `room_list(name?, archived?)` | ID, name, role, archived flag and agents of each room. The name filter ignores case. |
+| `room_read(room_id, thread_id?, action, ...)` | List, search or read the room and its threads, with the arguments of `session_history`. Read marks do not change. |
+| `room_post(room_id, text)` | `message_id`. Posts to the room, not to a thread. Any room role can post. An archived room refuses the post. |
+| `room_create(name, agent_ids?)` | `room_id` and `name`. The calling agent joins only if `agent_ids` names it. |
+| `room_archive(room_id)` | Archives the room. Only the owner can do this. There is no delete tool. |
+
+The feed shows a post as a message of the agent, with `agentId` and no trace.
+The user is the starter of its mentions, so that user can stop or cancel them.
+Mentions in code, quotes and links ask nobody. With Agent Conversations off, a
+mention starts nobody. A post that mentions a CLI runtime agent that the user
+cannot use stores nothing.
+
 ### Room threads
 
 A room thread is a side conversation inside one room. Every member who can see the room

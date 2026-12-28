@@ -839,3 +839,54 @@ it("keeps activity visible while Pi is still streaming a visible call's argument
   });
   expect(projectLive(live, [], decisions, new Set(["check_wick"]), () => undefined)).toEqual(noLiveTrace);
 });
+
+it.each(["", "\n", "\n\n"])("puts no text between settled tool batches for a label after %j", (newlines) => {
+  const rows = entry(10, RuntimeToolsEntry.kind, { data: [
+    { type: "text", text: newlines + "» Reading the plan", afterThinking: 0 },
+    { id: "plan", name: "read", arguments: {}, timestamp: 100, afterThinking: 0 },
+    { type: "text", text: newlines + "» Checking the wick\n", afterThinking: 0 },
+    { id: "wick", name: "check_wick", arguments: {}, timestamp: 101, afterThinking: 0 },
+    { type: "text", text: "\n\n", afterThinking: 0 },
+    { id: "oil", name: "check_oil", arguments: {}, timestamp: 102, afterThinking: 0 },
+  ] });
+  const answer = entry(11, AssistantEntry.kind, {
+    model: [{ ...fauxAssistantMessage([{ type: "text", text: "Lit." }], { timestamp: 110 }), api: RUNTIME_API }],
+  });
+  const records = projectRecords([rows, answer], { [task]: { state: "stream" } }, new Set(), "en");
+  const detail = feedDetail(records, "m_11")!;
+  expect(detail.parts!.map((part) =>
+    part.type === "tool" ? "tool:" + part.call.id : part.type === "text" ? "text:" + part.text : "thinking"))
+    .toEqual(["tool:plan", "tool:wick", "tool:oil", "text:Lit."]);
+  expect(detail.toolCalls.map(({ label }) => label)).toEqual(["Reading the plan", "Checking the wick", undefined]);
+});
+
+it.each(["", "\n", "\n\n"])("streams no whitespace text for a label after %j, with and without its tool call", (newlines) => {
+  const decisions = { [task]: { state: "stream" } } satisfies Record<string, ReviewDecision>;
+  const round: LiveMessage["content"] = [
+    { type: "text", text: newlines + "» Reading the plan\n" },
+    { type: "toolCall", id: "plan", name: "read", arguments: {} },
+    { type: "text", text: newlines + "» Checking the wick\n" },
+  ];
+  const project = (content: LiveMessage["content"]) =>
+    projectLive(liveGeneration(content), [], decisions, new Set(), () => undefined);
+  const pending = project(round);
+  expect(pending.parts!.map(({ type }) => type)).toEqual(["tool"]);
+  expect(pending).toMatchObject({ text: "", activity: "Checking the wick", toolCalls: [{ label: "Reading the plan" }] });
+  const called = project([...round, { type: "toolCall", id: "wick", name: "check_wick", arguments: {} }]);
+  expect(called.parts!.map(({ type }) => type)).toEqual(["tool", "tool"]);
+  expect(called.toolCalls.map(({ label }) => label)).toEqual(["Reading the plan", "Checking the wick"]);
+});
+
+it("keeps the blank lines of real text between labelled batches", () => {
+  const prose = "\nThe wick is short.\n\n```sh\ntrim\n\nlight\n```\n\n";
+  const assistant = entry(41, AssistantEntry.kind, { model: [fauxAssistantMessage([
+    { type: "text", text: "\n\n» Reading the plan\n" },
+    fauxToolCall("read", {}, { id: "plan" }),
+    { type: "text", text: prose },
+    fauxToolCall("trim", {}, { id: "wick" }),
+  ], { stopReason: "toolUse" })] });
+  const records = projectRecords([assistant], { [task]: { state: "stream" } }, new Set(), "en");
+  expect(feedDetail(records, "m_41")!.parts).toMatchObject([
+    { type: "tool", call: { id: "plan" } }, { type: "text", text: prose }, { type: "tool", call: { id: "wick" } },
+  ]);
+});

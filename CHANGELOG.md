@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
 - Durable store migration verifies `agent.sqlite-wal` matches before deleting `.moving/` during cross-volume recovery, preventing WAL data loss on interrupted moves.
 - Live `steps.live.activity` is omitted from `visibleTree().steps` when an agent can be hidden from the viewer, matching the conversation timeline.
 - Scheduler first-start cleanup no longer writes `scheduler-state.json` or arms stale past one-shot jobs when disabling them fails.

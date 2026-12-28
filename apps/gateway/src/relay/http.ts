@@ -9,7 +9,7 @@ import { createRelayedFileOpen, createRelayedFileView, createRelayedMcpView, rev
 import { addGatewaySuffix, isSupportedRemoteAgentId } from "./agent-id.js";
 import { suffixAgentConversations } from "./agent-conversations.js";
 import { MAX_UPLOAD_SIZE_BYTES } from "../media/upload.js";
-import { getLinkedGateways, isLoopbackForwardedFor, isTrustedRequest, resolveRemoteAgent } from "./state.js";
+import { getLinkedGateways, resolveRemoteAgent } from "./state.js";
 import {
   fetchRemote,
   fetchRemoteJson,
@@ -24,6 +24,7 @@ import {
   suffixRoomFields,
 } from "./remote.js";
 import { configurationRedirect, isResponse, relayConfiguration } from "./configuration.js";
+import { requestLinkTrust } from "./link-trust.js";
 import { issueDeviceTurn } from "./device-turns.js";
 import type { RemoteGateway } from "./store.js";
 
@@ -307,7 +308,7 @@ async function downloadFromRemote(
 /** Resolve only allowed configuration routes before the local extension gate. */
 export function relayConfigurationHttp(): MiddlewareHandler {
   return async (c, next) => {
-    const result = await relayConfiguration(c.req.raw, getLinkedGateways(), forward);
+    const result = await relayConfiguration(c.req.raw, getLinkedGateways(), forward, requestLinkTrust(c));
     if (isResponse(result)) return result;
     if (result) c.req.raw = result;
     return next();
@@ -375,9 +376,9 @@ export function relayHttp(): MiddlewareHandler {
       ? segments[8] : undefined;
     const isView = appOperation === "view";
     const isOpen = appOperation === "open";
-    const forwardedFor = c.req.header("x-forwarded-for");
-    const trusted = isTrustedRequest(c.req.header("origin"), forwardedFor);
-    if (!trusted && (!(isView || isOpen) || !isLoopbackForwardedFor(forwardedFor))) return next();
+    const trust = requestLinkTrust(c);
+    const trusted = trust === "full";
+    if (!trusted && (!(isView || isOpen) || trust === "none")) return next();
 
     if (segments[1] === "api" && segments[2] === "agents" && segments[3] !== undefined) {
       const first = decodeURIComponent(segments[3]);

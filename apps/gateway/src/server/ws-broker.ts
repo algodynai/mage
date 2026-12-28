@@ -262,7 +262,7 @@ export class WsBroker {
     const bridge = new RelayWsBridge(ws, request?.headers, () => {
       this.supersedeSubscribe(ws);
       this.subscriptions.delete(ws);
-    }, undefined, undefined, request?.access?.class === "device");
+    }, undefined, undefined, request?.access);
     this.relayBridges.set(ws, bridge);
     ws.on("message", (raw) => {
       // Each client action checks the credential again, so a revoked key stops at the next message.
@@ -338,15 +338,12 @@ export class WsBroker {
         let missing = "Room not found";
         void feed.start(async () => {
           if (!rooms || typeof roomId !== "string" || !canUseRooms(userId, authAdapter.isMultiUserEnabled()) || !await rooms.resolve(roomId, principal)) return;
-          // A room with a borrowed agent is closed to a signed-in device, as on HTTP.
-          const closed = () => request?.access?.class === "device" && rooms.hasBorrowedAgent(roomId);
-          if (closed()) return;
           if (msg.threadId !== undefined && (threadId === undefined || !rooms.thread(roomId, threadId))) {
             missing = "Thread not found";
             return;
           }
           return {
-            mayRead: async () => !closed() && canUseRooms(userId, authAdapter.isMultiUserEnabled()) && rooms.mayAccess(roomId, principal),
+            mayRead: async () => canUseRooms(userId, authAdapter.isMultiUserEnabled()) && rooms.mayAccess(roomId, principal),
             watch: (signal, publish, forbid) => watchRoomFeed(rooms, roomId, threadId, principal, limit, signal, publish, forbid),
           };
         }, () => missing);
@@ -666,13 +663,10 @@ export class WsBroker {
     this.disposers.push(() =>
       agentEventBus.off("subagent.changed", onSubagentChanged)
     );
-    const onAgentRunChanged = (changed: WsAgentRunChangedEvent & { askedAgent?: string; crossedLink?: boolean; canRead?: (userId: string) => boolean }) => {
-      const { askedAgent, canRead, crossedLink, ...event } = changed;
+    const onAgentRunChanged = (changed: WsAgentRunChangedEvent & { askedAgent?: string; canRead?: (userId: string) => boolean }) => {
+      const { askedAgent, canRead, ...event } = changed;
       const teamAgent = event.owner === undefined ? undefined : teamRunAgent(event.owner);
       for (const ws of this.connectedClients) {
-        // A signed-in device gets no linked-gateway data.
-        // A link session of a multi-user gateway has the rights of its user.
-        if (crossedLink && !this.authContexts.has(ws) && (this.sessionSockets.get(ws) ?? LEGACY_SESSION) !== LEGACY_SESSION) continue;
         const userId = this.authContexts.get(ws)?.session.userId;
         if (teamAgent !== undefined) {
           // Only the viewers who can read the team run and use the asked agent. The wire event names no owner.

@@ -23,9 +23,9 @@ export class RoomAgentRefused extends RoomOperationError {
 
 export type MayUseAgent = (agentId: string) => Promise<boolean>;
 
-export async function roomAgentMember(rooms: RoomStore, owner: string, agentId: string, mayUseAgent: MayUseAgent, mayBorrow = true): Promise<RoomAgentInput> {
+export async function roomAgentMember(rooms: RoomStore, owner: string, agentId: string, mayUseAgent: MayUseAgent): Promise<RoomAgentInput> {
   try {
-    const borrowed = mayBorrow ? await rooms.linked?.prepareMember(owner, agentId) : undefined;
+    const borrowed = await rooms.linked?.prepareMember(owner, agentId);
     if (borrowed) return borrowed;
   } catch (error) {
     if (error instanceof RoomAgentConflict) throw error;
@@ -35,7 +35,7 @@ export async function roomAgentMember(rooms: RoomStore, owner: string, agentId: 
   throw new RoomAgentRefused(agentId);
 }
 
-export async function createRoom(rooms: RoomStore, userId: string, name: unknown, agentIds: unknown, mayUseAgent: MayUseAgent, mayBorrow = true) {
+export async function createRoom(rooms: RoomStore, userId: string, name: unknown, agentIds: unknown, mayUseAgent: MayUseAgent) {
   if (!validName(name)) throw new RoomOperationError("Invalid room name", 400);
   if (!Array.isArray(agentIds) || new Set(agentIds).size !== agentIds.length ||
       !agentIds.every((id): id is string => typeof id === "string")) {
@@ -43,7 +43,7 @@ export async function createRoom(rooms: RoomStore, userId: string, name: unknown
   }
   try {
     const members: RoomAgentInput[] = [];
-    for (const agentId of agentIds) members.push(await roomAgentMember(rooms, userId, agentId, mayUseAgent, mayBorrow));
+    for (const agentId of agentIds) members.push(await roomAgentMember(rooms, userId, agentId, mayUseAgent));
     return await rooms.create(userId, name, members);
   } catch (error) {
     if (error instanceof RoomAgentConflict) throw new RoomOperationError(error.message, 409);

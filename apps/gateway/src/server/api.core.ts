@@ -2143,8 +2143,6 @@ api.get("/chat-search", async (c) => {
     agents: await getVisibleAgents(c),
     durableWeb,
     ...(mayUseRooms && { rooms }),
-    // A signed-in device gets only local agents, so a room with a borrowed agent is closed to it.
-    mayOpenRoom: (roomId) => !(isDeviceRequest(c) && rooms.hasBorrowedAgent(roomId)),
     signal: c.req.raw.signal,
   }));
 });

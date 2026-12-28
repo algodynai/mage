@@ -8,7 +8,8 @@ import { getDeviceLinkStates } from "./device-links.js";
 import { resolveDeviceMode } from "./device-gate.js";
 import { defaultDeviceLabel } from "./link.js";
 import { deviceAgentKey, deviceChatKey, getDeviceSettingsStore, type DeviceSettingsStore } from "./device-settings.js";
-import { getLinkedGateways, isRelayEnabled, isTrustedRequest, resolveRemoteAgent } from "./state.js";
+import { getLinkedGateways, isRelayEnabled, resolveRemoteAgent } from "./state.js";
+import { mayUseLinks } from "./link-trust.js";
 import type { DeviceLinkState } from "./device-link-client.js";
 import type { RemoteGateway } from "./store.js";
 
@@ -78,7 +79,7 @@ export function relayDeviceApi(overrides: Partial<DeviceRoutesDeps> = {}): Middl
     if (
       !isDeviceRoute ||
       !deps.isEnabled() ||
-      !isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"))
+      !mayUseLinks(c)
     ) {
       return next();
     }

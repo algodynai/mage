@@ -28,6 +28,7 @@ vi.mock("../relay/state.js", () => ({
   getLinkedGateways: () => [{ ...AMS, url: remote.url }],
   // A page that sends an Origin header from "evil.example" is not trusted.
   isTrustedRequest: (origin?: string | null) => !origin || !origin.includes("evil.example"),
+  isLoopbackForwardedFor: () => true,
   resolveRemoteAgent: (agentId: string) =>
     agentId.endsWith("@ams") ? { agentId: agentId.slice(0, -4), gateway: "ams" } : { agentId },
 }));

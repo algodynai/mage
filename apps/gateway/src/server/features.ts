@@ -11,7 +11,6 @@ import { applyFailed, createAdminSettingsRouter } from "./admin-routes.js";
 import { writeConfig } from "./config-writer.js";
 import { readLangfuse, saveLangfuse } from "./features-langfuse.js";
 import { readMultiUserFeature } from "./multi-user-setup.js";
-import { isDeviceRequest } from "../remote-access/gate.js";
 
 /** A feature of this gateway that an owner can turn on or off. The state comes from the config. */
 const features = {
@@ -133,7 +132,7 @@ export function createFeaturesRoutes(deps: {
     return c.json({ scheduler: await readFeature("scheduler"), subagents: await readFeature("subagents"),
       agentConversations: await readFeature("agentConversations"), orchestrator: readOrchestrator(), langfuse: readLangfuse(),
       // The names of linked gateways are linked-gateway data.
-      multiUser: isDeviceRequest(c) && multiUser.state === "off" ? { ...multiUser, linkedGateways: [] } : multiUser });
+      multiUser });
   });
   routes.put("/langfuse", saveLangfuse);
   routes.put("/:id", saveFeature);

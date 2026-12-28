@@ -417,13 +417,15 @@ it("keeps webhook management on the computer", async () => {
   expect((await call("DELETE", `${base}/triage`)).status).toBe(200);
 }, 30_000);
 
-it("gives a signed-in device no linked-gateway data", async () => {
+it("gives a signed-in device the linked gateways, and a request without a session nothing", async () => {
   // A linked gateway with one agent. Each of its answers holds the word "orchard".
+  const received: { url: string; headers: http.IncomingHttpHeaders }[] = [];
   const linked = http.createServer((request, response) => {
     const url = request.url ?? "";
+    received.push({ url, headers: request.headers });
     const body = url.startsWith("/api/agents/status") ? { statuses: { far: "idle" } }
-      : url.startsWith("/api/agents") ? [{ id: "far", name: "orchard agent" }]
-      : {};
+      : url === "/api/agents" || url.startsWith("/api/agents?") ? [{ id: "far", name: "orchard agent" }]
+      : { note: "orchard" };
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
   });
@@ -433,21 +435,42 @@ it("gives a signed-in device no linked-gateway data", async () => {
     await setHost();
     const cookie = await signedIn();
     await fs.writeFile(path.join(gateway.home, "remote-gateways.json"), JSON.stringify([
-      { name: "orchard", url: `http://127.0.0.1:${(linked.address() as { port: number }).port}` },
+      { name: "orchard", url: `http://127.0.0.1:${(linked.address() as { port: number }).port}`, token: "orchard-secret-token" },
     ]), { mode: 0o600 });
-    const reads = ["/api/agents", "/api/agents/status", "/api/relay/gateways", "/api/admin/features", "/api/agents/far@orchard", "/api/me/sidebar-order", "/api/me/agent-activity"];
+    const reads = ["/api/agents", "/api/agents/status", "/api/relay/gateways", "/api/admin/features", "/api/agents/far@orchard"];
     const textOf = async (target: string, headers: Headers) => JSON.stringify((await call("GET", target, headers)).body);
-    for (const target of reads.slice(0, 5)) expect([target, await textOf(target, {})]).toEqual([target, expect.stringContaining("orchard")]);
+    for (const headers of [{}, proxied(cookie), { host: HOST, cookie }]) {
+      for (const target of reads) {
+        const text = await textOf(target, headers);
+        expect([target, text]).toEqual([target, expect.stringContaining("orchard")]);
+        expect([target, text]).toEqual([target, expect.not.stringContaining("orchard-secret-token")]);
+      }
+    }
+    // The linked gateway gets its token and nothing of the device.
+    for (const { headers } of received) {
+      expect([headers.cookie, headers.origin, headers["x-forwarded-for"]]).toEqual([undefined, undefined, undefined]);
+    }
 
-    // The proxy headers, and a direct request on the gateway port with no Origin and no X-Forwarded-For.
-    for (const headers of [proxied(cookie), { host: HOST, cookie }]) {
+    // Requests that are not from a signed-in device. The linked gateway gets none of them.
+    received.length = 0;
+    const refused: Headers[] = [
+      proxied(), proxied(cookie, { host: "other.example.ts.net" }), proxied(cookie, { "x-forwarded-host": "other.example" }),
+      { host: "localhost", "x-forwarded-for": `127.0.0.1, ${DEVICE_ADDRESS}`, cookie }, { host: HOST },
+    ];
+    const writes: Headers[] = [...refused, proxied(cookie, { origin: "https://evil.example" }), proxied(cookie, { origin: "null" })];
+    for (const headers of refused) {
       for (const target of reads) expect([target, await textOf(target, headers)]).toEqual([target, expect.not.stringContaining("orchard")]);
     }
-    const socket = await openSocket(proxied(cookie));
-    const events: { type: string; message?: string }[] = [];
-    socket.on("message", (data) => events.push(JSON.parse(data.toString())));
-    socket.send(JSON.stringify({ type: "subscribe", agentId: "far@orchard", sessionKey: "main" }));
-    await vi.waitFor(() => expect(events).toContainEqual({ type: "error", message: "Agent not found" }));
+    for (const headers of writes) {
+      for (const [method, target] of [["POST", "/api/agents/far@orchard/messages"], ["DELETE", "/api/agents/far@orchard"], ["POST", "/api/relay/dashboard-views"]] as const) {
+        expect((await call(method, target, headers, {})).status).toBeGreaterThanOrEqual(401);
+      }
+      expect((await upgrade(headers)).status).toBeGreaterThanOrEqual(401);
+    }
+    expect(received).toEqual([]);
+
+    expect((await call("POST", "/api/agents/far@orchard/messages", proxied(cookie), { message: "hi" })).status).toBe(200);
+    expect(received.map(({ url }) => url)).toContain("/api/agents/far/messages");
   } finally {
     linked.closeAllConnections();
     linked.close();
@@ -870,7 +893,7 @@ it("does not let a public prefix carry a request to a private route", async () =
   }
 }, 30_000);
 
-it("gives a signed-in device no agent of a linked gateway in rooms or in the agents that it can ask", async () => {
+it("gives a signed-in device the linked agents in rooms, in conversations and in the agents that it can ask", async () => {
   const { linkedGateways, json, threadRoom } = await import("../test-utils/linked-rooms.js");
   const { hub, desktop } = await linkedGateways();
   try {
@@ -879,72 +902,42 @@ it("gives a signed-in device no agent of a linked gateway in rooms or in the age
     const cookie = cookieOf(await signIn());
     const text = async (target: string, headers: Headers = {}) => JSON.stringify((await call("GET", target, headers)).body);
     const offers = "/api/rooms/borrowable-agents";
-    await vi.waitFor(async () => expect(await text(offers)).toContain("iris@ridge"), { timeout: 12_000, interval: 200 });
-    const room = await call("POST", "/api/rooms", {}, { name: "Beds", agentIds: ["iris@ridge"] });
+    await vi.waitFor(async () => expect(await text(offers, proxied(cookie))).toContain("iris@ridge"), { timeout: 12_000, interval: 200 });
+    const room = await call("POST", "/api/rooms", proxied(cookie), { name: "Beds", agentIds: ["iris@ridge"] });
     expect(room.status).toBe(201);
     const detail = `/api/rooms/${room.body.id}`;
     for (const target of [offers, detail, "/api/agents/pilot/askable-agents"]) {
-      expect([target, await text(target)]).toEqual([target, expect.stringContaining("iris@ridge")]);
+      expect([target, await text(target, proxied(cookie))]).toEqual([target, expect.stringContaining("iris@ridge")]);
     }
-
-    for (const target of [offers, "/api/rooms", "/api/agents/pilot/askable-agents"]) {
-      expect([target, await text(target, proxied(cookie))]).toEqual([target, expect.not.stringContaining("iris")]);
-    }
-    // A room with a borrowed agent is closed to the device: no read, no message, no live feed.
-    expect(await text("/api/rooms", proxied(cookie))).not.toContain(room.body.id);
-    for (const target of [detail, `${detail}/feed`, `${detail}/agent-avatar?agent=iris%40ridge`]) {
-      expect([target, (await call("GET", target, proxied(cookie))).status]).toEqual([target, 404]);
-    }
-    expect((await call("POST", `${detail}/messages`, proxied(cookie), { text: "@iris check the crop", clientSendId: "from-device" })).status).toBe(404);
+    expect(await text("/api/rooms", proxied(cookie))).toContain(room.body.id);
+    expect((await call("GET", `${detail}/feed`, proxied(cookie))).status).toBe(200);
     const socket = await openSocket(proxied(cookie));
-    const events: { type: string; message?: string }[] = [];
+    const events: { type: string; roomId?: string; message?: string }[] = [];
     socket.on("message", (data) => events.push(JSON.parse(data.toString())));
     socket.send(JSON.stringify({ type: "subscribeRoomFeed", roomId: room.body.id }));
-    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ message: "Room not found" })));
-    expect((await call("POST", "/api/rooms", proxied(cookie), { name: "Seeds", agentIds: ["iris@ridge"] })).status).toBe(400);
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ roomId: room.body.id })));
+    expect(events).not.toContainEqual(expect.objectContaining({ type: "error" }));
 
-    // A mention of the borrowed agent makes a run of the room. The device gets none of it.
+    // A mention of the borrowed agent makes a run of the room. The device gets it.
     expect((await desktop.request("/api/me/durable-mode", json("PUT", { enabled: true }))).status).toBe(200);
-    const computerSocket = await openSocket({});
     const deviceSocket = await openSocket(proxied(cookie));
-    const seen = (socket: WebSocket) => {
-      const changed: unknown[] = [];
-      socket.on("message", (data) => {
-        const event = JSON.parse(data.toString());
-        if (event.type === "agent_run_changed") changed.push(event);
-      });
-      return changed;
-    };
-    const [computerRuns, deviceRuns] = [seen(computerSocket), seen(deviceSocket)];
+    const changed: unknown[] = [];
+    deviceSocket.on("message", (data) => {
+      const event = JSON.parse(data.toString());
+      if (event.type === "agent_run_changed") changed.push(event);
+    });
     const shared = await threadRoom(desktop, ["pilot", "iris@ridge"]);
     await desktop.script("@iris weigh the beans.", "Nine, as said.");
     hub.script("Nine kilos.");
-    await shared.post("from-computer", "@pilot check the beans.");
-    const roomLists = ["/api/agent-conversations", "/api/agent-conversations/runs"];
-    await vi.waitFor(async () => expect(await text(roomLists[0]!)).toContain("Weigh the beans."), { timeout: 12_000, interval: 200 });
-    for (const target of roomLists) {
-      expect([target, await text(target, proxied(cookie))]).toEqual([target, expect.not.stringContaining("beans")]);
+    await shared.post("from-device", "@pilot check the beans.");
+    for (const target of ["/api/agent-conversations", "/api/agent-conversations/runs"]) {
+      await vi.waitFor(async () => expect(await text(target, proxied(cookie))).toContain("beans"), { timeout: 12_000, interval: 200 });
     }
-    expect(computerRuns).not.toEqual([]);
-    expect(deviceRuns).toEqual([]);
-
-    // The computer borrows an agent while the message of a device is still on its way.
-    let local = await call("POST", "/api/rooms", {}, { name: "Local", agentIds: ["pilot"] });
-    const body = JSON.stringify({ message: "@iris check the crop", clientSendId: "slow" });
-    const slow = (path: string) => new Promise<number>((resolve, reject) => {
-      const request = http.request({ host: "127.0.0.1", port, method: "POST", path: `/api/rooms/${local.body.id}${path}`,
-        headers: { ...proxied(cookie), "content-type": "multipart/form-data; boundary=x", "content-length": String(body.length) } },
-      (response) => { response.resume(); resolve(response.statusCode ?? 0); });
-      request.on("error", reject);
-      request.write(body.slice(0, 5));
-      setTimeout(() => void call("POST", `/api/rooms/${local.body.id}/agents`, {}, { agentId: "iris@ridge" })
-        .then(() => request.end(body.slice(5)), reject), 500);
-    });
-    for (const path of ["/messages", "/threads"]) {
-      expect([path, await slow(path)]).toEqual([path, 404]);
-      await call("DELETE", `/api/rooms/${local.body.id}/agents/iris%40ridge`);
-      // A removed borrowed agent still closes the room, so the next case needs a new one.
-      local = await call("POST", "/api/rooms", {}, { name: "Local " + path, agentIds: ["pilot"] });
+    await vi.waitFor(() => expect(changed).not.toEqual([]));
+    // Search and Open loops also give the device the rooms with a borrowed agent.
+    for (const target of ["/api/chat-search?q=beans", "/api/me/open-loops"]) {
+      await vi.waitFor(async () => expect([target, await text(target, proxied(cookie))])
+        .toEqual([target, expect.stringContaining(shared.room.split("/").pop()!)]), { timeout: 12_000, interval: 200 });
     }
   } finally {
     await desktop.close();
@@ -952,7 +945,7 @@ it("gives a signed-in device no agent of a linked gateway in rooms or in the age
   }
 }, 60_000);
 
-it("gives a signed-in device no run that crossed to a linked gateway, and keeps the local runs", async () => {
+it("gives a signed-in device the runs that crossed to a linked gateway", async () => {
   const { linkedGateways, json } = await import("../test-utils/linked-rooms.js");
   const { hub, desktop } = await linkedGateways({ lends: false });
   try {
@@ -975,17 +968,15 @@ it("gives a signed-in device no run that crossed to a linked gateway, and keeps 
     const deviceEvents = await events(proxied(cookie));
 
     const runs = async () => (await call("GET", "/api/agents/pilot/agent-runs")).body.items as { id: string; conversationId: string; agentId: string; status: string }[];
-    const delegate = async (agent: string, task: string, reply: string, count: number) => {
-      await desktop.script({ tool: "ask_agent", args: { action: "start", agent, message: task } },
-        ...(agent.includes("@") ? [] : [reply]), "Done.");
+    const delegate = async (agent: string, task: string, count: number) => {
+      await desktop.script({ tool: "ask_agent", args: { action: "start", agent, message: task } }, "Done.");
       expect((await call("POST", "/api/agents/pilot/messages", {}, { message: task, clientSendId: `send-${count}` })).status).toBe(202);
       await vi.waitFor(async () => expect((await runs()).filter((run) => run.status === "done")).toHaveLength(count),
         { timeout: 20_000, interval: 150 });
       return (await runs()).find((run) => run.agentId === agent)!;
     };
     hub.script("Twelve pear crates.");
-    const linkedRun = await delegate("iris@ridge", "Count the pear crates.", "Twelve pear crates.", 1);
-    const localRun = await delegate("scout", "Count the nets.", "Five nets.", 2);
+    const linkedRun = await delegate("iris@ridge", "Count the pear crates.", 1);
 
     const details = (run: typeof linkedRun) => [
       `/api/agents/pilot/agent-runs/${run.id}`, `/api/agent-conversations/${run.conversationId}/runs/${run.id}`,
@@ -994,21 +985,15 @@ it("gives a signed-in device no run that crossed to a linked gateway, and keeps 
     const lists = ["/api/agents/pilot/agent-runs", "/api/agents/pilot/agent-runs?conversation=main",
       "/api/agent-conversations", "/api/agent-conversations/runs"];
     for (const target of details(linkedRun)) {
-      // A direct request on the gateway port, with no Origin and no X-Forwarded-For.
-      expect([target, (await call("GET", target, { host: HOST, cookie })).status]).toEqual([target, 404]);
-      expect([target, (await call("GET", target)).status]).toEqual([target, 200]);
+      expect([target, (await call("GET", target, proxied(cookie))).status]).toEqual([target, 200]);
+      expect([target, (await call("GET", target, proxied())).status]).toEqual([target, 401]);
     }
-    expect((await call("POST", `/api/agents/pilot/agent-runs/${linkedRun.id}/stop`, proxied(cookie))).status).toBe(404);
-    for (const target of details(localRun)) expect([target, (await call("GET", target, proxied(cookie))).status]).toEqual([target, 200]);
     for (const target of lists) {
-      const text = JSON.stringify((await call("GET", target, proxied(cookie))).body);
-      expect([target, text]).toEqual([target, expect.stringContaining("Count the nets.")]);
-      for (const word of ["ridge", "pear", linkedRun.id]) expect([target, text]).toEqual([target, expect.not.stringContaining(word)]);
-      expect(JSON.stringify((await call("GET", target)).body)).toContain(linkedRun.id);
+      expect(JSON.stringify((await call("GET", target, proxied(cookie))).body)).toContain(linkedRun.id);
     }
+    expect((await call("POST", `/api/agents/pilot/agent-runs/${linkedRun.id}/stop`, proxied(cookie))).status).not.toBe(404);
     expect(computerEvents).toContain(linkedRun.id);
-    expect(deviceEvents).toContain(localRun.id);
-    expect(deviceEvents).not.toContain(linkedRun.id);
+    expect(deviceEvents).toContain(linkedRun.id);
   } finally {
     await desktop.close();
     await hub.close();
@@ -1044,4 +1029,172 @@ describe("local dashboards on a signed-in device", () => {
       expect(ofAgent.body.map((row: { link: string }) => row.link)).toEqual([`${origin}/d/${id}`]);
     }
   });
+});
+
+describe("views of a linked agent on a signed-in device", () => {
+  const computer = { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" };
+  const device = (cookie: string) => proxied(cookie, { "sec-fetch-site": "same-origin" });
+  /** A request of a sandboxed frame: the host name, and no cookie. */
+  const framed = (extra: Headers = {}): Headers => ({ host: HOST, "x-forwarded-for": DEVICE_ADDRESS, "content-type": "text/plain", ...extra });
+  const opaque = framed({ origin: "null" });
+  const navigation = (cookie?: string): Headers => ({ host: HOST, "x-forwarded-for": DEVICE_ADDRESS,
+    "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin", ...(cookie && { cookie }) });
+  const DASHBOARD = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6";
+  const VIEWS = "/api/relay/dashboard-views";
+  const PAGES = "/api/relay/extension-views";
+  let linked: http.Server;
+  let received: string[];
+  /** Holds back the next remote page until the test releases it. */
+  let held: Promise<void> | undefined;
+
+  beforeEach(async () => {
+    const { DASHBOARD_EMBED_HEADERS: names, encodeDashboardEmbedMeta, DASHBOARD_EMBED_VERSION, DASHBOARD_EMBED_ASSET_VERSION, DASHBOARD_EMBED_POLICY_VERSION } =
+      await import("../canvas/embed-contract.js");
+    received = [];
+    held = undefined;
+    linked = http.createServer(async (request, response) => {
+      const url = request.url ?? "";
+      received.push(`${request.method} ${url}`);
+      request.resume();
+      if (url.includes("/embed")) {
+        await held;
+        response.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          [names.version]: String(DASHBOARD_EMBED_VERSION), [names.assets]: DASHBOARD_EMBED_ASSET_VERSION, [names.policy]: String(DASHBOARD_EMBED_POLICY_VERSION),
+          [names.meta]: encodeDashboardEmbedMeta({ dashboardId: DASHBOARD, agentId: "far", canWrite: true, canEdit: true, chat: null, annotation: false }),
+        });
+        return response.end("<h1>orchard dashboard</h1>");
+      }
+      if (request.method === "GET" && url === "/x/notes/board") {
+        response.writeHead(200, { "content-type": "text/html" });
+        return response.end("<h1>orchard notes</h1>");
+      }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => linked.listen(0, "127.0.0.1", resolve));
+    await start();
+    await setHost();
+    await fs.writeFile(path.join(gateway.home, "remote-gateways.json"), JSON.stringify([
+      { name: "orchard", url: `http://127.0.0.1:${(linked.address() as { port: number }).port}`, token: "orchard-secret-token" },
+    ]), { mode: 0o600 });
+  });
+
+  afterEach(() => {
+    linked.closeAllConnections();
+    linked.close();
+  });
+
+  /** Opens both views, as the app does, and returns the two requests that their pages make. */
+  async function openViews(headers: Headers, frame: Headers) {
+    const dashboard = await call("POST", VIEWS, headers, { gateway: "orchard", dashboardId: DASHBOARD });
+    expect([dashboard.status, dashboard.body.error]).toEqual([201, undefined]);
+    expect((await call("GET", `${VIEWS}/${dashboard.body.handle}/shell`, frame)).status).toBe(200);
+    expect((await call("GET", `${VIEWS}/${dashboard.body.handle}/frame`, frame)).body).toBe("<h1>orchard dashboard</h1>");
+    const page = await call("POST", PAGES, headers, { gateway: "orchard", extensionId: "notes", url: "/x/notes/board" });
+    expect([page.status, page.body.error]).toEqual([201, undefined]);
+    expect((await call("GET", page.body.pageUrl, frame)).body).toBe("<h1>orchard notes</h1>");
+    return {
+      handle: dashboard.body.handle as string,
+      pageUrl: page.body.pageUrl as string,
+      edit: `${VIEWS}/${dashboard.body.handle}/edit`,
+      operation: `${page.body.pageUrl}/save`,
+      text: JSON.stringify([dashboard.body, page.body]),
+    };
+  }
+
+  /** The status of the edit, of the operation, and of a reload of the extension page. */
+  async function use(view: { edit: string; operation: string; pageUrl: string }, headers: Headers = opaque) {
+    const reload: Headers = { ...headers, "sec-fetch-dest": "iframe" };
+    delete reload.origin;
+    return [
+      (await call("POST", view.edit, headers, { token: "edit" })).status,
+      (await call("POST", view.operation, headers, {})).status,
+      (await call("GET", view.pageUrl, reload)).status,
+    ];
+  }
+
+  it("opens, edits, runs an operation and reloads with no cookie", async () => {
+    const cookie = await signedIn();
+    const view = await openViews(device(cookie), navigation(cookie));
+    expect(view.text).not.toContain("orchard-secret-token");
+    const edit = await call("POST", view.edit, opaque, { token: "edit" });
+    expect([edit.status, edit.body, edit.headers["access-control-allow-origin"]]).toEqual([200, { ok: true }, "null"]);
+    const operation = await call("POST", view.operation, opaque, {});
+    expect([operation.status, operation.headers["access-control-allow-origin"]]).toEqual([200, "null"]);
+    expect(await use(view)).toEqual([200, 200, 200]);
+    expect(received).toContain(`POST /d/${DASHBOARD}/edit`);
+    expect(received).toContain("POST /x/notes/board/save");
+  }, 30_000);
+
+  it("refuses an unknown handle and a view of this computer on the host name", async () => {
+    const mine = await openViews(computer, { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" });
+    await signedIn();
+    const unknown = "u".repeat(43);
+    received.length = 0;
+    for (const view of [mine, { edit: `${VIEWS}/${unknown}/edit`, operation: `${PAGES}/${unknown}/x/notes/board/save`, pageUrl: `${PAGES}/${unknown}/x/notes/board` }]) {
+      expect(await use(view)).toEqual([410, 410, 410]);
+    }
+    expect(received).toEqual([]);
+    expect(await use(mine, { origin: "null", "content-type": "text/plain" })).toEqual([200, 200, 200]);
+  }, 30_000);
+
+  it("ends the views of a device at its sign-out, and keeps those of this computer", async () => {
+    const phone = await signedIn();
+    const tablet = await signedIn();
+    const local = { origin: "null", "content-type": "text/plain" };
+    const mine = await openViews(computer, { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" });
+    const phones = await openViews(device(phone), navigation(phone));
+    const tablets = await openViews(device(tablet), navigation(tablet));
+
+    expect((await call("POST", "/api/remote-access/sign-out", proxied(phone))).status).toBe(204);
+    received.length = 0;
+    expect(await use(phones)).toEqual([410, 410, 410]);
+    expect((await call("POST", `${VIEWS}/read`, device(tablet), { handle: phones.handle })).status).toBe(410);
+    expect(received).toEqual([]);
+    expect(await use(tablets)).toEqual([200, 200, 200]);
+    expect(await use(mine, local)).toEqual([200, 200, 200]);
+
+    await call("POST", "/api/remote-access/sign-out-all");
+    received.length = 0;
+    expect(await use(tablets)).toEqual([401, 401, 401]);
+    // A new sign-in does not bring an old view back.
+    await signedIn();
+    expect(await use(tablets)).toEqual([410, 410, 410]);
+    expect(received).toEqual([]);
+    expect(await use(mine, local)).toEqual([200, 200, 200]);
+  }, 30_000);
+
+  it("gives no usable view when the sign-out comes during a prepare", async () => {
+    const cookie = await signedIn();
+    let release!: () => void;
+    held = new Promise((resolve) => { release = resolve; });
+    const pending = call("POST", VIEWS, device(cookie), { gateway: "orchard", dashboardId: DASHBOARD });
+    await vi.waitFor(() => expect(received.join()).toContain("/embed"));
+    await call("POST", "/api/remote-access/sign-out-all");
+    release();
+    // No view exists, also not one that this computer could use.
+    expect(await pending).toMatchObject({ status: 410, body: { error: "dashboard_view_expired" } });
+  }, 30_000);
+
+  it("sends no write to the linked gateway when the sign-out comes while the body arrives", async () => {
+    const cookie = await signedIn();
+    const view = await openViews(device(cookie), navigation(cookie));
+    received.length = 0;
+    const body = JSON.stringify({ token: "edit" });
+    const writes = [view.edit, view.operation].map((target) => {
+      const request = http.request({ host: "127.0.0.1", port, method: "POST", path: target, headers: { ...opaque, "content-length": String(body.length) } });
+      const status = new Promise<number>((resolve, reject) => {
+        request.on("response", (response) => { response.resume(); resolve(response.statusCode ?? 0); });
+        request.on("error", reject);
+      });
+      request.write(body.slice(0, 5));
+      return { request, status };
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await call("POST", "/api/remote-access/sign-out-all");
+    for (const { request } of writes) request.end(body.slice(5));
+    expect(await Promise.all(writes.map(({ status }) => status))).toEqual([410, 410]);
+    expect(received).toEqual([]);
+  }, 30_000);
 });

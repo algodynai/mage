@@ -335,3 +335,21 @@ describe("Remote access in Settings", () => {
     expect((getByRole(root, "button", { name: "Sign out this device" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+describe("the Linked gateways page", () => {
+  const addresses = ["/settings/linked-gateways", "/remote-gateways"];
+
+  it.each(addresses)("leads a device to the Remote access page (%s)", async (address) => {
+    open(address);
+
+    await waitFor(() => expect(location.pathname).toBe("/settings/remote-access"));
+  });
+
+  it.each(addresses)("stays on this computer (%s)", async (address) => {
+    gateway = "computer";
+    open(address);
+
+    await waitFor(() => expect(location.pathname).toBe("/settings/linked-gateways"));
+    await heading("Linked gateways");
+  });
+});

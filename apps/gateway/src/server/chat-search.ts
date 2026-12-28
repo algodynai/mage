@@ -13,7 +13,7 @@ const LIMIT = 50;
  * Searches the conversations of this gateway that the caller can read: the Main chat and the threads of each agent,
  * and the rooms and room threads. It creates no store and changes no read mark.
  */
-export async function searchChats({ query, userId, agents, durableWeb, rooms, mayOpenRoom, signal }: {
+export async function searchChats({ query, userId, agents, durableWeb, rooms, signal }: {
   query: string;
   userId: string | undefined;
   /** The agents that the caller can see. */
@@ -21,7 +21,6 @@ export async function searchChats({ query, userId, agents, durableWeb, rooms, ma
   durableWeb: DurableWeb;
   /** Absent when the caller cannot use rooms. */
   rooms?: RoomStore;
-  mayOpenRoom: (roomId: string) => boolean;
   signal?: AbortSignal;
 }): Promise<ChatSearchResult> {
   if (!query.trim()) return { items: [], capped: false };
@@ -67,13 +66,12 @@ export async function searchChats({ query, userId, agents, durableWeb, rooms, ma
     });
     for (const room of listed) {
       if (signal?.aborted) break;
-      if (!mayOpenRoom(room.id)) continue;
       await searchRoom(rooms, room).catch((error: unknown) => logError("Chat search could not read a room", error, { roomId: room.id }));
     }
     // An aborted request has no reader, so it needs no more checks.
     if (signal?.aborted) return { items: [], capped: false };
     // Access can end while the search reads, so check it just before the answer.
-    hits.push(...roomHits.filter(({ roomId }) => rooms.mayAccess(roomId, principal) && !rooms.isArchived(roomId) && mayOpenRoom(roomId)));
+    hits.push(...roomHits.filter(({ roomId }) => rooms.mayAccess(roomId, principal) && !rooms.isArchived(roomId)));
   }
   hits.sort((a, b) => b.timestamp - a.timestamp);
   return { items: hits.slice(0, LIMIT), capped: hits.length > LIMIT };

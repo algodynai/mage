@@ -931,3 +931,24 @@ it("finds a new failure of an older linked gateway, and does not call an interru
   await waitFor(() => expect(panel.queryByRole("heading", { name: /need/ })).toBeNull(), { timeout: 1_500 });
   expect(panel.queryByText("Bank sync works again.")).toBeNull();
 });
+
+it("says an hourly step in short words", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ ...job, schedule: { cron: "0 */4 * * *" } }])));
+  const panel = mount();
+  expect(await panel.findByText("Every 4 hours")).toBeTruthy();
+});
+
+it("starts a monthly schedule with the day", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ ...job, schedule: { cron: "0 9 1 * *" } }])));
+  const panel = mount();
+  expect(await panel.findByText(/^Day 1 of the month at (09:00 AM|09:00)$/)).toBeTruthy();
+  fireEvent.click(panel.getByRole("button", { name: "More for Bank sync" }));
+  fireEvent.click(panel.getByRole("menuitem", { name: "Delete" }));
+  expect(panel.getByText(/will stop running it on day 1 of the month at (09:00 AM|09:00)\./)).toBeTruthy();
+});
+
+it("keeps the preposition of a last-day schedule", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ ...job, schedule: { cron: "0 9 L * *" } }])));
+  const panel = mount();
+  expect(await panel.findByText(/^On the last day of the month at (09:00 AM|09:00)$/)).toBeTruthy();
+});

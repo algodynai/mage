@@ -10,6 +10,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Changed
+- The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 
 - The Jobs panel opens on an **Active** tab, and switched-off jobs are under **Disabled**. Jobs that need attention are on top, with the reason and the fix. Runs are hidden until you select **Show runs**, and rows keep their place while the panel is open. A switch off or on has an **Undo**.
 - The Jobs dot now also shows a job that is paused for a reconnect, and ignores jobs that you switched off.

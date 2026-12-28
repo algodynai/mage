@@ -12,7 +12,8 @@ export function describeSchedule(schedule: ScheduleJob["schedule"]): string {
   const cron = schedule.cron ?? "";
   let text: string;
   try {
-    text = cronstrue.toString(cron, { use24HourTimeFormat: use24Hour, throwExceptionOnParseError: true });
+    text = cronstrue.toString(cron, { use24HourTimeFormat: use24Hour, throwExceptionOnParseError: true })
+      .replace(/^On the hour, every/, "Every");
   } catch {
     return cron;
   }
@@ -21,7 +22,7 @@ export function describeSchedule(schedule: ScheduleJob["schedule"]): string {
   if (!match) return text;
   const [, time, days] = match;
   if (!days) return `Every day at ${time}`;
-  const rest = days.replace(/^only on /, "").replace(/^Monday through Friday\b/i, "weekdays");
+  const rest = days.replace(/^only on |^on (?=day )/, "").replace(/^Monday through Friday\b/i, "weekdays");
   return `${rest.charAt(0).toUpperCase()}${rest.slice(1)} at ${time}`;
 }
 
@@ -37,7 +38,7 @@ export function elapsedTime(ms: number): string {
 }
 
 export function scheduleDeleteDescription(job: ScheduleJob, agentName: string, singleUser: boolean) {
-  const recurrence = describeSchedule(job.schedule).replace(/^./, (c) => c.toLowerCase());
+  const recurrence = describeSchedule(job.schedule).replace(/^./, (c) => c.toLowerCase()).replace(/^day /, "on day ");
   const warning = !singleUser && (job.credentialMode ?? "team") === "team" ? " It's a Team job, so this removes it for everyone." : "";
   return `${agentName} will stop running it ${recurrence}.${warning} This can't be undone. To stop it temporarily, switch it off instead.`;
 }

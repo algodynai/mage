@@ -573,6 +573,46 @@ it("refuses room attachments from outside allowed roots, secrets and invalid fil
   }
 }, 30_000);
 
+it("adds a file that send_file names to the room files and refuses types that rooms refuse", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const { room } = await createRoom(gateway, "local", "Orchard");
+    await addPilot(gateway, "local", room);
+    const { getConversationFiles } = await import("../media/conversation-files.js");
+    const folder = getConversationFiles("pilot", "room:" + room.split("/").at(-1)).hostPath;
+    const workspace = join(gateway.home, "agents", "pilot");
+    await writeFile(join(folder, "absolute.txt"), "Absolute pears");
+    await writeFile(join(folder, "relative.txt"), "Relative pears");
+    await writeFile(join(workspace, "workspace.txt"), "Workspace pears");
+    // A conversation folder with the same name does not hide the workspace file.
+    await mkdir(join(folder, "workspace.txt"));
+    await writeFile(join(workspace, "unsupported.exe"), "Unsupported");
+    await symlink("loop.txt", join(folder, "loop.txt"));
+    const paths = [join(folder, "absolute.txt"), "relative.txt", "workspace.txt", "unsupported.exe", "loop.txt"];
+    gateway.script(...paths.map((path) => ({ tool: "send_file", args: { path, title: "Ignored title" } })), "Sent pears.");
+    await roomRound(gateway, "local", room, "send", "Sent pears.");
+    expect(gateway.prompt(0)).toContain(
+      "Share results with room_file_create or room_file_attach. send_file also adds the file to the room files.",
+    );
+
+    const results = toolResults(gateway)!;
+    expect(results.map(({ isError }) => isError)).toEqual([false, false, false, true, true]);
+    // A sandboxed agent must not see where the gateway keeps conversation files.
+    expect(results[4]!.text).toContain("loop.txt");
+    expect(results[4]!.text).not.toContain(folder);
+    expect(results.slice(0, 3).map(({ text }) => JSON.parse(text))).toEqual(
+      ["absolute.txt", "relative.txt", "workspace.txt"].map((name) => ({ id: expect.any(String), name, status: "added" })),
+    );
+    expect(results[3]!.text.toLowerCase()).toContain("unsupported");
+    const { items } = await (await gateway.request("local", room + "/files")).json() as { items: { id: string; name: string }[] };
+    expect(items.map(({ name }) => name).sort()).toEqual(["absolute.txt", "relative.txt", "workspace.txt"]);
+    const relative = items.find(({ name }) => name === "relative.txt")!;
+    expect(await (await gateway.request("local", room + "/files/" + relative.id)).text()).toBe("Relative pears");
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
 it("extracts a PDF attached by path for room file reads", async () => {
   const gateway = await startDurableTestGateway();
   try {

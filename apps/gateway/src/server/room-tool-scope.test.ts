@@ -272,7 +272,7 @@ it("keeps room tool scope fixed through both members' steers and refuses private
     expect(gateway.requests.at(-1)?.messages.filter(({ role }) => role === "toolResult").slice(-5)).toMatchObject(
       [
         { toolName: "write", isError: false },
-        { toolName: "send_file", isError: false, content: [{ text: "File sent to user" }] },
+        { toolName: "send_file", isError: false, content: [{ text: expect.stringMatching(/"name":"orchard\.txt","status":"added"/) }] },
         { toolName: "codemode", isError: false },
         { toolName: "topics_get", isError: false, content: [{ text: '{"topics":[]}' }] },
         { toolName: "plan_get", isError: false, content: [{ text: '{"plan":{"goals":[],"nextSteps":[],"updatedAt":null},"drift":[]}' }] },

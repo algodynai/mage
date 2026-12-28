@@ -283,8 +283,9 @@ empty directory mounts. Custom
 workspaces must stay outside the gateway's private state directories. The
 operator's `sandbox.mounts` and `sandbox.sharedDir` are trusted configuration
 and can overlap masked paths. Threads share their parent audience's files.
-`send_file` works from `/workspace/files`. Use `room_file_create` or
-`room_file_update` to change a room project file.
+`send_file` works from `/workspace/files`. In a room it adds the file to the
+room files, like `room_file_attach`, and also takes a workspace path. Use
+`room_file_create` or `room_file_update` to change a room project file.
 
 Each container that mounts a workspace hides `/workspace/durable`: the Durable
 sandbox, the legacy sandbox and the sandbox for scheduler scripts and webhook

@@ -200,12 +200,21 @@ it("runs a sandboxed room round with room mounts and container-visible project p
     const aliceMainFile = await gateway.seedConversationFile("alice", "personal.txt", "Alice private fixture");
     const bobMainFile = await gateway.seedConversationFile("bob", "personal.txt", "Bob private fixture");
     await fs.writeFile(path.join(cwd, "container.txt"), "These pears came from the container.");
+    await fs.writeFile(path.join(cwd, "report.txt"), "Workspace report.");
+    const { getConversationFiles } = await import("../media/conversation-files.js");
+    const folder = getConversationFiles("pilot", "room:" + id).hostPath;
+    await fs.writeFile(path.join(folder, "harvest.txt"), "Absolute harvest.");
+    await fs.writeFile(path.join(folder, "pears.txt"), "Relative pears.");
+    await fs.symlink(folder, path.join(cwd, "files"), "dir");
 
     gateway.script(
       { tool: "room_files_list" },
       { tool: "room_file_read", args: { fileId } },
       { tool: "room_file_attach", args: { path: "/workspace/container.txt" } },
       { tool: "bash", args: { command: "printf room-shell" } },
+      { tool: "send_file", args: { path: "/workspace/files/harvest.txt" } },
+      { tool: "send_file", args: { path: "pears.txt" } },
+      { tool: "send_file", args: { path: "report.txt" } },
       "Room checked.",
     );
     expect((await gateway.request("bob", room + "/messages", post({ clientSendId: "room", message: "@pilot inspect the project" }))).status).toBe(200);
@@ -227,6 +236,15 @@ it("runs a sandboxed room round with room mounts and container-visible project p
     const attachment = JSON.parse(attached!.text) as { id: string };
     expect(attachment).toMatchObject({ name: "container.txt", status: "added" });
     expect(await (await gateway.request("bob", room + "/files/" + attachment.id)).text()).toBe("These pears came from the container.");
+    const sent = results!.filter(({ name }) => name === "send_file");
+    expect(sent.map(({ isError }) => isError)).toEqual([false, false, false]);
+    for (const [index, [name, content]] of [
+      ["harvest.txt", "Absolute harvest."], ["pears.txt", "Relative pears."], ["report.txt", "Workspace report."],
+    ].entries()) {
+      const file = JSON.parse(sent[index]!.text) as { id: string };
+      expect(file).toMatchObject({ name, status: "added" });
+      expect(await (await gateway.request("bob", room + "/files/" + file.id)).text()).toBe(content);
+    }
     expect(results?.find(({ name }) => name === "room_files_list")?.text).toContain("/project-files/" + fileId);
     expect(results).toContainEqual({ name: "room_file_read", isError: false, text: `No text available. Binary file at /project-files/${fileId}.` });
   } finally { await gateway.close(); }

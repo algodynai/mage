@@ -379,7 +379,8 @@ it("attaches GIF, HTML and a full-size MP4 from the borrowed agent's gateway", a
     expect(creation.status).toBe(201);
     const { id } = await creation.json() as { id: string };
     const room = "/api/rooms/" + id;
-    hub.script(...Object.keys(fixtures).map((path) => ({ tool: "room_file_attach", args: { path } })), "Shared orchard files.");
+    // send_file and room_file_attach both put the borrowed agent's file in the host room.
+    hub.script(...Object.keys(fixtures).map((path) => ({ tool: path.endsWith(".gif") ? "send_file" : "room_file_attach", args: { path } })), "Shared orchard files.");
     expect((await desktop.request(room + "/messages", json("POST", {
       clientSendId: "attach", message: "@iris please share the orchard files.",
     }))).status).toBe(200);
@@ -389,6 +390,11 @@ it("attaches GIF, HTML and a full-size MP4 from the borrowed agent's gateway", a
     }, { timeout: 25_000, interval: 200 });
     const files = room + "/files";
     const { items } = await (await desktop.request(files)).json() as { items: { id: string; name: keyof typeof fixtures }[] };
+    // The reply card reads the file ID from the send_file result in the host room.
+    const answer = (await (await desktop.request(room + "/feed")).json() as { items: { id: string; role: string }[] }).items.at(-1)!;
+    const detail = await (await desktop.request(room + "/feed/messages/" + answer.id)).json() as { toolCalls: { name: string; result?: { text?: string } }[] };
+    const sent = detail.toolCalls.find(({ name }) => name === "send_file");
+    expect(JSON.parse(sent!.result!.text!)).toEqual({ id: items.find(({ name }) => name === "orchard.gif")!.id, name: "orchard.gif", status: "added" });
     expect(items).toMatchObject([
       { name: "orchard.gif", mimeType: "image/gif", size: 42, extracted: false },
       { name: "orchard.html", mimeType: "text/html", size: 512000, extracted: true },

@@ -1134,7 +1134,7 @@ it("can send room context while every borrowed agent is away", async () => {
   expect(await panel.findByText("check the draft", { exact: false })).toHaveProperty("textContent", expect.stringContaining("@iris check the draft"));
 });
 
-it("shows attached and agent-created files as cards and opens them beside the chat", async () => {
+it("shows attached, agent-created and sent files as cards and opens them beside the chat", async () => {
   vi.stubGlobal("IntersectionObserver", VisibleFeedRows);
   const timestamp = Date.now();
   const attached = { id: "f1", name: "orchard.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 46080 };
@@ -1158,7 +1158,7 @@ it("shows attached and agent-created files as cards and opens them beside the ch
     if (url === path + "/feed/messages/r_2" || url === path + "/feed/messages/r_3") {
       const [reply, file] = url.endsWith("r_2") ? [reply1, first_] : [reply2, second];
       return Response.json({ ...reply, reasoning: [], toolCalls: [{
-        id: "c1", name: "room_file_create", arguments: {}, status: "done", isError: false,
+        id: "c1", name: url.endsWith("r_2") ? "room_file_create" : "send_file", arguments: {}, status: "done", isError: false,
         result: { text: JSON.stringify({ id: file.id, name: file.name }) },
       }] });
     }

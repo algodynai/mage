@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-works/chord/context";
 import { AgentDoc, defineExtension, hook, NestedCallDoc, ToolTask, type ConversationId, type HookApi, type Registry, type TaskId, type ToolNamespace } from "@earendil-works/pi-durable";
 import { renderToolSignature } from "@earendil-works/pi-codemode";
@@ -46,6 +48,19 @@ async function attachToReply(args: unknown, reply: ReplyTarget, folder: { hostPa
   } catch (error) {
     return { isError: true, error: error instanceof Error ? error.message : "Could not attach the file." };
   }
+}
+
+/** A relative path names a conversation file when one exists there. The result is a path that the agent can read. */
+async function conversationFilePath(requested: unknown, folder: { hostPath: string; runtimePath: string }) {
+  if (typeof requested !== "string" || !requested.trim() || path.isAbsolute(requested)) return requested;
+  const candidate = path.join(folder.hostPath, requested);
+  if (path.relative(folder.hostPath, candidate).startsWith(`..${path.sep}`)) return requested;
+  const isFile = await fs.stat(candidate).then((stat) => stat.isFile(), (error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    // The system message holds the host path, which a sandboxed agent must not see.
+    throw new Error(`Could not read ${requested} in the conversation files folder.`);
+  });
+  return isFile ? path.join(folder.runtimePath, requested) : requested;
 }
 
 export class DurableAccessDenied extends Error {
@@ -173,6 +188,20 @@ export function createDurableTools(
   }) {
     const { agent, config, principal, legacyHistoryEnabled, roomProject, shared, userRooms } = await authority(id);
     const { kind, canonicalName, extensionId } = tool;
+    const mayWrite = () => roomMembership(id) === true && !signal?.aborted;
+    async function attachToRoom(input: unknown) {
+      try {
+        return await withRoomFileSource(await input, {
+          workspace: agent.workspaceDir ?? agent.workspace,
+          conversationFiles: principal.conversationFiles.hostPath,
+          sandbox: sandboxFileAccess?.(),
+          sandboxRequired: agent.sandbox?.enabled === true,
+          signal,
+        }, (source, name) => roomProject!.attach(source, name, mayWrite, signal));
+      } catch (error) {
+        return { isError: true, error: error instanceof Error ? error.message : "Could not attach the file." };
+      }
+    }
     if (kind === "userRooms") {
       if (!userRooms) return { isError: true, error: "Tool is no longer available." };
       signal?.throwIfAborted();
@@ -181,20 +210,7 @@ export function createDurableTools(
     if (kind === "room") {
       if (!roomProject) return { isError: true, error: "Tool is no longer available." };
       signal?.throwIfAborted();
-      const mayWrite = () => roomMembership(id) === true && !signal?.aborted;
-      if (canonicalName === "room_file_attach") {
-        try {
-          return await withRoomFileSource(args, {
-            workspace: agent.workspaceDir ?? agent.workspace,
-            conversationFiles: principal.conversationFiles.hostPath,
-            sandbox: sandboxFileAccess?.(),
-            sandboxRequired: agent.sandbox?.enabled === true,
-            signal,
-          }, (source, name) => roomProject.attach(source, name, mayWrite, signal));
-        } catch (error) {
-          return { isError: true, error: error instanceof Error ? error.message : "Could not attach the file." };
-        }
-      }
+      if (canonicalName === "room_file_attach") return attachToRoom(args);
       return roomProject.execute(canonicalName, args, agent.name, mayWrite);
     }
     if (kind === "core") {
@@ -212,6 +228,12 @@ export function createDurableTools(
       }
       const reply = canonicalName === "send_file" ? await replyTarget?.(id) : undefined;
       if (reply) return attachToReply(args, reply, principal.conversationFiles, agent.id, signal);
+      if (canonicalName === "send_file" && roomProject) {
+        signal?.throwIfAborted();
+        // The room file takes the basename of the path: `title` does not apply.
+        return attachToRoom(conversationFilePath((args as { path?: unknown } | undefined)?.path, principal.conversationFiles)
+          .then((file) => ({ path: file })));
+      }
       const nonHumanInput = instructionEdit ? await runHasNonHumanInput?.(id) : undefined;
       return executeDurableCoreTool(canonicalName, args, config, { ...principal, nonHumanInput }, agent.id, callId, signal);
     }

@@ -9,11 +9,10 @@ const auth = vi.hoisted(() => ({
   social: vi.fn(),
   signInEmail: vi.fn(),
   signUpEmail: vi.fn(),
-  refetch: vi.fn(),
 }));
 
 vi.mock("../auth/client", () => ({
-  useSession: () => () => ({ data: null, refetch: auth.refetch }),
+  useSession: () => () => ({ data: null }),
   signIn: { social: auth.social, email: auth.signInEmail },
   signUp: { email: auth.signUpEmail },
 }));
@@ -176,7 +175,7 @@ it("renames the Google button only while Google sign-in runs, and disables both 
 // ALG-1167: the sign-in page seam, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
 const authUrl = "https://accounts.google.test/o/oauth2/auth?state=one";
 
-it("opens Google in a window of the Mac app, stays usable and reads the session again on focus", async () => {
+it("opens Google in a window of the Mac app, stays usable", async () => {
   document.documentElement.setAttribute("data-mage-desktop", "");
   setCapabilitiesForTests({ multiUser: true, authMethods: { google: true, emailAndPassword: true } });
   auth.social.mockResolvedValue({ data: { url: authUrl, redirect: false } });
@@ -187,9 +186,6 @@ it("opens Google in a window of the Mac app, stays usable and reads the session 
   await waitFor(() => expect(open).toHaveBeenCalledWith(authUrl, "mage-oauth-sign-in", expect.any(String)));
   expect(auth.social).toHaveBeenCalledWith(expect.objectContaining({ provider: "google", disableRedirect: true }));
   await waitFor(() => expect(google.disabled).toBe(false));
-  expect(auth.refetch).not.toHaveBeenCalled();
-  window.dispatchEvent(new Event("focus"));
-  expect(auth.refetch).toHaveBeenCalledTimes(1);
 
   // A closed or failed window leaves the page ready for another try.
   google.click();
@@ -203,7 +199,5 @@ it("keeps the full-page redirect to Google in a browser", async () => {
   mount();
   fireEvent.click(getByRole(root, "button", { name: "Continue with Google" }));
   await waitFor(() => expect(auth.social).toHaveBeenCalledWith({ provider: "google", callbackURL: `${window.location.origin}/` }));
-  window.dispatchEvent(new Event("focus"));
   expect(open).not.toHaveBeenCalled();
-  expect(auth.refetch).not.toHaveBeenCalled();
 });

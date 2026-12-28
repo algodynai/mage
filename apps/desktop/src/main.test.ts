@@ -582,8 +582,8 @@ it("gives each new web contents a right-click menu", async () => {
 });
 
 // ALG-1167: the main process seam, from the Testing Decisions of ALG-1167 (approved by Pom on the issue).
-it("closes only the sign-in window when it goes to the UI origin", async () => {
-  const opener = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn<WebContents["setWindowOpenHandler"]>() });
+it("closes only the sign-in window and reloads its opener when it goes to the UI origin", async () => {
+  const opener = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn<WebContents["setWindowOpenHandler"]>(), reload: vi.fn() });
   await import("./main.js");
   await vi.waitFor(() => expect(desktop.loadURL).toHaveBeenCalledWith(uiUrl));
   const contentsCreated = desktop.onAppEvent.mock.calls.find(([name]) => name === "web-contents-created")![1];
@@ -602,12 +602,15 @@ it("closes only the sign-in window when it goes to the UI origin", async () => {
   redirect(signIn, "https://accounts.google.test/consent");
   redirect(signIn, `${uiUrl}/`, false);
   expect(signIn.close).not.toHaveBeenCalled();
+  expect(opener.reload).not.toHaveBeenCalled();
   redirect(signIn, `${uiUrl}/`);
   expect(signIn.close).toHaveBeenCalledTimes(1);
+  expect(opener.reload).toHaveBeenCalledTimes(1);
 
   const connect = openChild("mage-oauth");
   redirect(connect, `${uiUrl}/`);
   expect(connect.close).not.toHaveBeenCalled();
+  expect(opener.reload).toHaveBeenCalledTimes(1);
 });
 
 it("gives the stack the fixed port of the home, and reads it again on each start", async () => {

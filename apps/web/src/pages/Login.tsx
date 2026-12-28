@@ -1,5 +1,5 @@
 import { useNavigate } from "@solidjs/router";
-import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import { AccessPage } from "../components/AccessPage";
 import { GoogleLogo } from "../components/GoogleLogo";
 import { Button } from "../components/ui/Button";
@@ -8,7 +8,7 @@ import { Icon } from "../components/ui/Icon";
 import { Notice } from "../components/ui/Notice";
 import { capabilities } from "../lib/capabilities";
 import { isDesktopWindow } from "../lib/desktop-window";
-import { onOAuthReturn, openOAuthPopup } from "../lib/oauth-popup";
+import { openOAuthPopup } from "../lib/oauth-popup";
 import { usePendingApprovalRefresh } from "../auth/approval";
 import { signIn, signUp, useSession } from "../auth/client";
 import { safeReturnTo } from "../auth/return-to";
@@ -62,9 +62,7 @@ export default function LoginPage() {
     }
   });
 
-  // The Google window of the Mac app signs in this page too. The page learns it when it gets the focus again.
   const desktop = isDesktopWindow();
-  if (desktop) onCleanup(onOAuthReturn(() => void session().refetch()));
 
   function clearError() {
     setError(null);

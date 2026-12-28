@@ -203,8 +203,11 @@ app.on("web-contents-created", (_event, contents) => {
     if (frameName !== SIGN_IN_FRAME) return;
     // The callback redirects to the UI after it saves the session. The page cannot close the window itself,
     // because some Google pages cut the link between the two windows.
+    // The window that opened it reloads to read the session: it gets no focus when the app is not in front.
     child.webContents.on("will-redirect", ({ url, isMainFrame }) => {
-      if (isMainFrame && decideNavigation({ url, uiOrigin: stackController.current()?.uiOrigin ?? "" }) === "allow") child.close();
+      if (!isMainFrame || decideNavigation({ url, uiOrigin: stackController.current()?.uiOrigin ?? "" }) !== "allow") return;
+      child.close();
+      contents.reload();
     });
   });
   contents.setWindowOpenHandler(({ url, frameName }) => {

@@ -1,9 +1,11 @@
+import type { PrivateTurn } from "../durable-mode/questions.js";
 import { platformName } from "@mage/shared/branding";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-works/chord/context";
 import {
   AgentDoc, CompactionTask, configure, createRegistry, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc,
@@ -17,7 +19,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
-  type InTurnMode, type ExtensionInput, type ExtensionInputResult, type SubagentReportInput, type SubagentReportResult,
+  type InTurnMode, type ExtensionInput, type ExtensionInputResult, type SubagentReportInput, type SubagentReportResult, type FeedHit,
 } from "@mage/shared";
 import { getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
@@ -43,7 +45,7 @@ import { DurableAttachmentError, ThreadError, type DurableWebInput, type WebSend
 import type { GatewayExtensionContext } from "../extensions/context.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
 import { requireActorExecution, userMayReadTeamRuns, type ExtensionRuntime } from "../extensions/runtime.js";
-import { closeKey, feedDetail, feedItems, feedSearch, isFeedMessage, settledActivityText, subagentReportAsUser } from "./feed-projection.js";
+import { closeKey, feedDetail, feedItems, feedSearch, isFeedMessage, searchFeedMessages, settledActivityText, subagentReportAsUser } from "./feed-projection.js";
 import { getMcpAppView } from "../mcp-apps/capture.js";
 import { continueStoppedRun, DurableFeed, emptyFeedWindow, entryId, observeFeed, runIdFor, type FeedSelector } from "./feed.js";
 import { createReplyReview, draftDigest, WITHHELD_REPLY } from "./review.js";
@@ -164,6 +166,8 @@ export type DurableHostOptions = {
   fixture?: { extension: Extension; invisibleTools?: readonly string[] };
   wakeDelivery?: () => void;
   onActivity?: (owner: string) => void;
+  /** A reply of Main or of a private thread settled. */
+  onPrivateReply?: (reply: { userId: string; threadId: string | null; replyKey: string; read(): Promise<PrivateTurn | undefined> }) => void;
   deliveryFixture?: DeliveryFixture;
   receipts?: ReceiptLedger;
   maintenance?: MaintenancePause;
@@ -2791,9 +2795,11 @@ export class DurableHost {
     }
     return async () => {
       let answeredBy: TaskId | undefined;
+      let answer: EntryId | undefined;
       try {
         const { response, answerTask, inputEntry, answerEntry } = await this.settle(conversation, submission);
         answeredBy = answerTask;
+        answer = answerEntry;
         acceptingPartials = false;
         await watch?.stop();
         // A watch can coalesce commits or stop before it delivers the last change.
@@ -2821,7 +2827,7 @@ export class DurableHost {
       } finally {
         await watch?.stop();
         this.options.wakeDelivery?.();
-        if (notify) void this.publishSettlement(conversation, user, answeredBy).catch(() => { /* The harness may be closing. */ });
+        if (notify) void this.publishSettlement(conversation, user, answeredBy, answer).catch(() => { /* The harness may be closing. */ });
       }
     };
   }
@@ -2842,7 +2848,7 @@ export class DurableHost {
     });
   }
 
-  private async publishSettlement(conversation: Conversation, user: string, answeredBy?: TaskId) {
+  private async publishSettlement(conversation: Conversation, user: string, answeredBy?: TaskId, answer?: EntryId) {
     if (answeredBy !== undefined) {
       const run = (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run;
       // The answer is available before after-run tasks release the live turn.
@@ -2850,6 +2856,7 @@ export class DurableHost {
     }
     const threadId = this.threadIds.get(conversation.id);
     if (answeredBy !== undefined && threadId !== undefined) void this.titleThread(conversation, threadId);
+    if (answer !== undefined) await this.reportPrivateReply(conversation, user, answer);
     this.nudgeActivity(conversation.id, user);
     if (this.listeners.has(user) && await this.mayReadFeed(user, user)) {
       this.publish(user, { type: "history_updated", agentId: this.agent.id, sessionId: this.sessionRef(conversation.id) });
@@ -2857,6 +2864,20 @@ export class DurableHost {
     if (threadId === undefined) return;
     const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
     if (thread && closeRequested(thread)) await this.closeDueThread(threadId, thread);
+  }
+
+  /** Job, webhook, agent-run and shared channel conversations are not private conversations. */
+  private async reportPrivateReply(conversation: Conversation, userId: string, answer: EntryId) {
+    const notify = this.options.onPrivateReply;
+    if (!notify) return;
+    const threadId = this.threadIds.get(conversation.id) ?? null;
+    const thread = threadId === null ? undefined : (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
+    if (threadId === null ? (await this.mainFor(userId))?.id !== conversation.id : !isPrivateThread(thread, userId)) return;
+    notify({
+      userId, threadId,
+      replyKey: JSON.stringify([this.agent.id, conversation.id, answer]),
+      read: () => this.feed.replyTurn(conversation, answer, thread?.forkedAt),
+    });
   }
 
   private async titleThread(conversation: Conversation, id: string) {
@@ -3334,6 +3355,12 @@ export class DurableHost {
     return activity && responseTimes(activity);
   }
 
+  /** The titles of the private threads of `owner`, also of the closed ones. A deleted thread has none. */
+  async loopThreadTitles(owner: string) {
+    if (!await this.mayReadFeed(owner, owner)) return new Map<string, string>();
+    return new Map(Object.entries(await this.threadsFor(owner)).map(([id, thread]) => [id, thread.title ?? "New thread"]));
+  }
+
   /** The conversations of the open-loops list. A thread that does not exist gives no conversation. */
   async loopConversations(owner: string, only?: string | null) {
     const conversations = await this.conversationActivity(owner, only);
@@ -3679,6 +3706,28 @@ export class DurableHost {
     if (!await this.mayReadFeed(owner, principal)) return { forbidden: true as const };
     const conversation = await this.feedConversation(owner, threadId);
     return { hits: conversation && query.trim() ? feedSearch((await this.feed.read(conversation)).records, query, limit) : [] };
+  }
+
+  /** Matches in the Main chat and in each private thread of the owner, open or closed. */
+  async chatSearch(owner: string, principal: string, query: string, limit: number, signal?: AbortSignal) {
+    if (!await this.mayReadFeed(owner, principal) || signal?.aborted) return [];
+    const main = await this.mainFor(owner);
+    const hits: (FeedHit & { threadId?: string; threadTitle?: string })[] = main
+      ? feedSearch((await this.feed.read(main)).records, query, limit) : [];
+    if (signal?.aborted) return hits;
+    for (const [threadId, thread] of Object.entries(await this.threadsFor(owner))) {
+      // The store reads are synchronous under their promises. Give an abort a turn.
+      await setImmediate();
+      if (signal?.aborted) break;
+      const { records } = await this.feed.read(await this.threadConversation(thread));
+      const items = feedItems(records);
+      // A fork also holds the earlier Main messages. They are hits of Main only.
+      const found = searchFeedMessages(threadMessages(thread, items), query, limit);
+      if (!found.length) continue;
+      const { title } = describeThread(threadId, thread, items);
+      hits.push(...found.map((hit) => ({ ...hit, threadId, threadTitle: title })));
+    }
+    return hits;
   }
 
   async feedDetail(owner: string, principal: string, id: string, threadId?: string, run?: string) {

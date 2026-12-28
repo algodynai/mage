@@ -4,14 +4,29 @@ import type { DurableWeb } from "../durable/web.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
 import { listOpenLoops, openLoopExchange, type OpenLoopsInput } from "./open-loops.js";
+import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
-export function createOpenLoopRoutes(deps: {
+type OpenLoopDeps = {
   dataDir: string;
   getUserId(c: Context): Promise<string | undefined>;
   isMultiUser(): boolean;
   getVisibleAgentIds(c: Context): Promise<string[]>;
-}): Hono {
+};
+
+/** What the list reads for one user of a request. */
+export async function openLoopsInput(c: Context, deps: OpenLoopDeps, userId: string | undefined): Promise<OpenLoopsInput> {
+  const { durableWeb: web, rooms } = c.env as { durableWeb: DurableWeb; rooms: RoomStore };
+  return {
+    dataDir: deps.dataDir,
+    userId,
+    agents: (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible),
+    web,
+    ...(canUseRooms(userId, deps.isMultiUser()) && { rooms }),
+  };
+}
+
+export function createOpenLoopRoutes(deps: OpenLoopDeps): Hono {
   const routes = new Hono();
 
   /** `input` is absent when continuous-session mode is off for the user. */
@@ -19,20 +34,13 @@ export function createOpenLoopRoutes(deps: {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return;
     if (!await durableModeEnabledFor(userId)) return {};
-    const { durableWeb: web, rooms } = c.env as { durableWeb: DurableWeb; rooms: RoomStore };
-    return { input: {
-      dataDir: deps.dataDir,
-      userId,
-      agents: (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible),
-      web,
-      ...(canUseRooms(userId, deps.isMultiUser()) && { rooms }),
-    } };
+    return { input: await openLoopsInput(c, deps, userId) };
   }
 
   routes.get("/me/open-loops", async (c) => {
     const found = await caller(c);
     if (!found) return c.json({ error: "Unauthorized" }, 401);
-    return c.json({ items: found.input ? await listOpenLoops(found.input) : [] });
+    return c.json({ items: found.input ? await listOpenLoops(found.input) : [], questionCheck: questionCheckOn() });
   });
   routes.get("/me/open-loops/exchange", async (c) => {
     const found = await caller(c);

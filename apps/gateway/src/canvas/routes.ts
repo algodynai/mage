@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import {
+import { configuredHostName,
   parseThemeCookie,
   resolveHomeDir,
   type AgentConfig,
@@ -26,7 +26,6 @@ import {
 } from "./embed-contract.js";
 import { dashboardAccessPolicy, type DashboardActor } from "./policy.js";
 import { isDeviceRequest } from "../remote-access/gate.js";
-import { configuredHostName } from "../remote-access/host-name.js";
 import { DashboardRegistry, type DashboardRegistration } from "./store.js";
 import { dashboardTitle } from "./title.js";
 import { DashboardPinStore } from "./pins.js";

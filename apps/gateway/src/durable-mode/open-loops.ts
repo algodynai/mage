@@ -8,11 +8,15 @@ import type { RoomMessage } from "../rooms/projection.js";
 import type { RoomStore, RoomSummary } from "../rooms/store.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { agentReadState, conversationSeenAt } from "./agent-read-store.js";
+import { readQuestions, type Question } from "./question-store.js";
+import { questionCheckOn } from "./questions.js";
 
 export type OpenLoop = {
   id: string;
-  type: "reply" | "run" | "thread";
-  status: "new" | "working" | "quiet";
+  type: "question" | "reply" | "run" | "thread";
+  status: "waiting" | "new" | "working" | "quiet";
+  /** YYYY-MM-DD, only on a question. */
+  due?: string;
   agent: { id: string; name: string; avatar?: string };
   place: {
     kind: "main" | "thread" | "room" | "room-thread";
@@ -126,18 +130,71 @@ function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string): OpenLoo
   });
 }
 
-const statusOrder = { new: 0, working: 1, quiet: 2 };
+/** The place of one question, or nothing when it is closed to the user now. */
+async function questionLoops(input: OpenLoopsInput, questions: Question[]): Promise<OpenLoop[]> {
+  const { agents, web, rooms } = input;
+  const user = input.userId ?? "local";
+  const titles = new Map<string, Promise<Map<string, string>>>();
+  const item = ({ id, question, due, at }: Question) =>
+    ({ id, type: "question" as const, status: "waiting" as const, text: question, at, ...(due && { due }) });
+  const found = await Promise.all(questions.map(async (question): Promise<OpenLoop | undefined> => {
+    const [kind, agentId, threadId] = question.where;
+    const agent = kind === "a" && agents.find(({ id }) => id === agentId);
+    if (!agent) return;
+    let place: OpenLoop["place"] = { kind: "main" };
+    if (threadId !== null) {
+      if (!titles.has(agentId)) titles.set(agentId, web.loopThreadTitles(agent, user));
+      const title = (await titles.get(agentId)!).get(threadId);
+      if (title === undefined) return;
+      place = { kind: "thread", thread: { id: threadId, title } };
+    }
+    return { ...item(question), agent: localAgent(agent), place, href: href("/chat/" + encodeURIComponent(agentId), threadId ?? undefined) };
+  }));
+  // The private reads take time: the access checks of the rooms follow them, without a gap before the room reads.
+  const accessible = questions.some(({ where }) => where[0] === "r") ? await rooms?.listAccessibleRooms(user) ?? [] : [];
+  for (const question of questions) {
+    const [kind, roomId, threadId] = question.where;
+    const room = kind === "r" && accessible.find(({ id }) => id === roomId);
+    if (!room || !rooms!.mayAccess(room.id, user)) continue;
+    const thread = threadId === null ? undefined : rooms!.thread(room.id, threadId);
+    if (threadId !== null && !thread) continue;
+    found.push({
+      ...item(question),
+      agent: roomAgent(rooms!, room.id, question.agentId, question.agentName),
+      place: {
+        kind: thread ? "room-thread" : "room",
+        room: { id: room.id, name: room.name },
+        ...(thread && { thread: { id: thread.id, title: thread.title } }),
+      },
+      href: href("/rooms/" + encodeURIComponent(room.id), thread?.id),
+    });
+  }
+  return found.filter((loop) => loop !== undefined);
+}
+
+/** The questions that wait for the user: with a due date first, earliest first, then the longest wait. */
+export async function listQuestionLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
+  if (!questionCheckOn()) return [];
+  const questions = await readQuestions(input.dataDir, input.userId);
+  if (!questions.length) return [];
+  return (await questionLoops(input, questions)).sort((a, b) =>
+    (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || a.at - b.at);
+}
+
+const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
 
 /** The open loops of one user, grouped by status and in display order. */
 export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
   const user = input.userId ?? "local";
+  const questions = await listQuestionLoops(input);
   const [loops, rooms] = await Promise.all([privateLoops(input), input.rooms?.listAccessibleRooms(user) ?? []]);
   for (const room of rooms) {
     // The private reads take time: check the access again, without a gap before the room reads.
     if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user));
   }
-  return loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
+  loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
     (a.status === "quiet" ? a.at - b.at : b.at - a.at));
+  return [...questions, ...loops];
 }
 
 async function privateExchange(
@@ -190,8 +247,12 @@ async function roomExchange(
   };
 }
 
-/** The last exchange of a reply or thread item. Undefined for an unknown ID and for a forbidden one. */
+/** The last exchange of a reply or thread item, or the stored one of a question. Undefined for an unknown ID and for a forbidden one. */
 export async function openLoopExchange(input: OpenLoopsInput, id: string): Promise<OpenLoopExchange | undefined> {
+  if (id.startsWith("q_")) {
+    if (!(await listQuestionLoops(input)).some((loop) => loop.id === id)) return;
+    return (await readQuestions(input.dataDir, input.userId)).find((question) => question.id === id)?.exchange;
+  }
   let parts: unknown;
   try {
     parts = JSON.parse(Buffer.from(id, "base64url").toString("utf8"));

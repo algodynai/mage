@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Extension } from "@mage/shared";
@@ -79,7 +80,11 @@ function upgrade(headers: Headers, pathname = "/ws"): Promise<{ status: 101; soc
     socket.once("unexpected-response", (_request, response) => {
       let text = "";
       response.on("data", (chunk) => (text += chunk));
-      response.on("end", () => resolve({ status: response.statusCode ?? 0, error: JSON.parse(text).error }));
+      response.on("end", () => {
+        // The sign-in check of the multi-user mode answers an upgrade with plain text.
+        const error = text.startsWith("{") ? JSON.parse(text).error : text;
+        resolve({ status: response.statusCode ?? 0, error });
+      });
     });
     socket.once("error", reject);
   });
@@ -616,14 +621,263 @@ it("leaves a gateway with a tailnet-bound UI as before", async () => {
   }
 }, 30_000);
 
-it("leaves a multi-user gateway as before", async () => {
-  await start({ multiUser: true });
-  const remote = { host: "elsewhere.example", "x-forwarded-for": DEVICE_ADDRESS };
-  expect((await call("GET", "/api/agents", remote)).status).toBe(401);
-  expect((await call("GET", "/api/agents", remote)).body.error).not.toBe("forbidden_host");
-  const signedInAdmin = await gateway.request("alice", "/api/remote-access");
-  expect(signedInAdmin.status).toBe(404);
-}, 30_000);
+/** A multi-user gateway: "alice" is the superadmin, "bob" and "carol" are normal users. */
+describe("remote access on a multi-user gateway", () => {
+  const PUBLIC = "mage.example.ts.net";
+  /** A device at the public address, behind the HTTPS proxy. */
+  const at = (hostName: string, cookie?: string): Headers =>
+    ({ ...proxied(cookie), host: hostName, origin: `https://${hostName}` });
+  const cookies = (reply: Reply) => (reply.headers["set-cookie"] ?? []).map((value) => value.split(";")[0]).join("; ");
+  const login = async (user: string) => {
+    const reply = await call("POST", "/api/auth/sign-in/email", { origin: "http://localhost:3000" },
+      { email: `${user}@example.test`, password: "fixture-password-123" });
+    expect(reply.status).toBe(200);
+    return cookies(reply);
+  };
+  const link = async (cookie: string) => {
+    const reply = await call("POST", "/api/remote-access/link", { cookie });
+    expect(reply.status).toBe(200);
+    return new URL(reply.body.url).hash.slice(1);
+  };
+  const scan = (secret: string, cookie?: string, hostName = PUBLIC) =>
+    call("POST", "/api/remote-access/sign-in", at(hostName, cookie), { secret });
+  const device = async (cookie: string, hostName = PUBLIC) => {
+    const reply = await scan(await link(cookie), undefined, hostName);
+    expect(reply.status).toBe(204);
+    return cookies(reply);
+  };
+  const state = (cookie: string) => call("GET", "/api/remote-access", { cookie }).then((reply) => reply.body);
+  const who = (cookie: string) => call("GET", "/api/auth/get-session", { cookie }).then((reply) => reply.body?.user?.name);
+
+  describe("with a public base URL", () => {
+    let alice: string;
+    let bob: string;
+    beforeEach(async () => {
+      await start({ multiUser: true, recheckMs: 60_000, extraConfig: { server: { baseUrl: `https://${PUBLIC}` } } });
+      alice = await login("alice");
+      bob = await login("bob");
+    });
+
+    it("signs a device in as the user who made the link", async () => {
+      expect(await state(bob)).toEqual({ devices: 0, link: null });
+      const made = await call("POST", "/api/remote-access/link", { cookie: bob });
+      expect(made.body.url).toMatch(new RegExp(`^https://${PUBLIC}/sign-in#[A-Za-z0-9_-]{22}$`));
+
+      const reply = await scan(new URL(made.body.url).hash.slice(1));
+      expect(reply.status).toBe(204);
+      const token = reply.headers["set-cookie"]!.find((value) => value.includes("session_token="))!;
+      for (const part of ["HttpOnly", "Secure"]) expect(token).toContain(part);
+
+      const phone = cookies(reply);
+      expect(await who(phone)).toBe("bob");
+      for (const [target, status] of [["/api/agents", 200], ["/api/admin/users", 403], ["/api/ops/metrics", 403]] as const) {
+        const [first, second] = [await call("GET", target, { cookie: bob }), await call("GET", target, at(PUBLIC, phone))];
+        expect([target, first.status, second.status]).toEqual([target, status, status]);
+        expect(second.body).toEqual(first.body);
+      }
+      expect(await state(bob)).toMatchObject({ devices: 1, link: { state: "used" } });
+    }, 30_000);
+
+    it("keeps the link and the count of each user apart, and replaces only the own link", async () => {
+      const aliceOld = await link(alice);
+      const bobLink = await link(bob);
+      const aliceNew = await link(alice);
+      expect((await state(bob)).link.state).toBe("open");
+      expect((await scan(aliceOld)).body).toEqual({ error: "link_expired" });
+      expect((await scan(bobLink)).status).toBe(204);
+      expect((await scan(bobLink)).body).toEqual({ error: "link_used" });
+      expect(await state(alice)).toMatchObject({ devices: 0, link: { state: "open" } });
+      expect((await scan(aliceNew)).status).toBe(204);
+      expect(await state(bob)).toMatchObject({ devices: 1 });
+      expect(await state(alice)).toMatchObject({ devices: 1 });
+    }, 30_000);
+
+    it("signs out all devices of one user at once, also with the cached cookie", async () => {
+      const carol = await login("carol");
+      const phone = await device(bob);
+      const carolPhone = await device(carol);
+      // The first read fills the cookie cache of a normal session. The device gets a cache cookie too.
+      expect(phone).toContain("session_data");
+      expect((await call("GET", "/api/agents", at(PUBLIC, phone))).status).toBe(200);
+      const closed = (socket: WebSocket) => new Promise<number>((resolve) => socket.once("close", resolve));
+      const codes = [closed(await openSocket(at(PUBLIC, phone))), closed(await openSocket(at(PUBLIC, phone), "/ws/device"))];
+      const own = await openSocket({ cookie: bob });
+      const open = await link(bob);
+
+      expect((await call("POST", "/api/remote-access/sign-out-all", { cookie: bob })).body).toEqual({ devices: 0 });
+      expect(await Promise.all(codes)).toEqual([1008, 1008]);
+      expect((await call("GET", "/api/agents", at(PUBLIC, phone))).status).toBe(401);
+      expect(await upgrade(at(PUBLIC, phone))).toMatchObject({ status: 401 });
+      expect((await scan(open)).body).toEqual({ error: "link_expired" });
+      expect(own.readyState).toBe(WebSocket.OPEN);
+      expect(await who(bob)).toBe("bob");
+      expect((await call("GET", "/api/agents", at(PUBLIC, carolPhone))).status).toBe(200);
+      expect(await state(carol)).toMatchObject({ devices: 1 });
+    }, 30_000);
+
+    it("signs out the device alone", async () => {
+      const phone = await device(bob);
+      const socket = await openSocket(at(PUBLIC, phone));
+      const code = new Promise<number>((resolve) => socket.once("close", resolve));
+      expect((await call("POST", "/api/auth/sign-out", at(PUBLIC, phone), {})).status).toBe(200);
+      expect(await code).toBe(1008);
+      expect((await call("GET", "/api/agents", at(PUBLIC, phone))).status).toBe(401);
+      expect(await who(bob)).toBe("bob");
+      expect(await state(bob)).toMatchObject({ devices: 0 });
+    }, 30_000);
+
+    it("follows the sign-in order", async () => {
+      const secret = await link(bob);
+      const foreign = await call("POST", "/api/remote-access/sign-in", { ...at(PUBLIC), origin: "https://evil.example" }, { secret });
+      expect([foreign.status, foreign.body]).toEqual([403, { error: "untrusted_origin" }]);
+      // The browser that is already signed in as bob keeps its cookie, and the link stays open.
+      const same = await scan(secret, bob);
+      expect([same.status, same.headers["set-cookie"]]).toEqual([204, undefined]);
+      expect(await state(bob)).toMatchObject({ devices: 0, link: { state: "open" } });
+      // A signed-in device of another user gets the new session, and its old one ends.
+      const carol = await login("carol");
+      const first = await device(carol);
+      const next = await scan(secret, first);
+      expect(next.status).toBe(204);
+      expect(await who(cookies(next))).toBe("bob");
+      expect((await call("GET", "/api/agents", at(PUBLIC, first))).status).toBe(401);
+      expect(await state(carol)).toMatchObject({ devices: 0 });
+    }, 30_000);
+
+    it("gives no new way in to a device, an API key, or an impersonation", async () => {
+      const phone = await device(bob);
+      const key = await call("POST", "/api/auth/api-key/create", { cookie: bob, origin: "http://localhost:3000" }, { name: "script" });
+      expect(key.status).toBe(200);
+      const viewing = await login("alice");
+      const started = await call("POST", "/api/admin/impersonate/start", { cookie: viewing }, { targetUserId: gateway.accountId("bob") });
+      expect(started.status).toBe(204);
+      const callers: Headers[] = [at(PUBLIC, phone), { authorization: `Bearer ${key.body.key}` }, { cookie: viewing }];
+      for (const headers of callers) {
+        const read = await call("GET", "/api/remote-access", headers);
+        expect([read.status, read.body]).toEqual([403, { error: "computer_only" }]);
+        for (const [method, target] of [["POST", "/api/remote-access/link"], ["POST", "/api/remote-access/sign-out-all"], ["DELETE", "/api/remote-access/host"]] as const) {
+          expect([method, target, (await call(method, target, headers, {})).status]).toEqual([method, target, 403]);
+        }
+      }
+      expect((await call("GET", "/api/remote-access")).status).toBe(401);
+      expect((await call("POST", "/api/remote-access/link")).status).toBe(401);
+    }, 30_000);
+
+    it("gives no session to a user who was banned, removed or lost the approval", async () => {
+      const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+      const carol = await login("carol");
+      const dave = await login("dave");
+      const links = [await link(bob), await link(carol), await link(dave)];
+      const change = (sql: string, user: "bob" | "carol" | "dave") => getMultiUserRuntime()!.db.prepare(sql).run(gateway.accountId(user));
+      change("UPDATE user SET banned = 1 WHERE id = ?", "bob");
+      change("UPDATE user SET approved = 0 WHERE id = ?", "carol");
+      change("DELETE FROM user WHERE id = ?", "dave");
+      for (const secret of links) {
+        const reply = await scan(secret);
+        expect([reply.status, reply.body, reply.headers["set-cookie"]]).toEqual([410, { error: "link_expired" }, undefined]);
+      }
+    }, 30_000);
+
+    it("shows the public address to the superadmin only, and refuses the host name of a normal user", async () => {
+      expect(await state(alice)).toEqual({
+        devices: 0, link: null, hostName: PUBLIC, hostNameFrom: "config", uiPort: 3000, reachable: null,
+      });
+      expect((await call("PUT", "/api/remote-access/host", { cookie: bob }, { hostName: HOST })).body).toEqual({ error: "forbidden" });
+      expect((await call("DELETE", "/api/remote-access/host", { cookie: bob })).status).toBe(403);
+      const foreign = await call("PUT", "/api/remote-access/host", { cookie: alice, origin: "https://evil.example" }, { hostName: HOST });
+      expect([foreign.status, foreign.body]).toEqual([403, { error: "untrusted_origin" }]);
+      expect((await call("POST", "/api/remote-access/sign-out", { cookie: bob })).status).toBe(404);
+    }, 30_000);
+  });
+
+  describe("with a saved host name", () => {
+    it("works at once: a link, a device that chats, saves and signs itself out", async () => {
+      await start({ multiUser: true, recheckMs: 60_000, enableDurableMode: true });
+      const alice = await login("alice");
+      const bob = await login("bob");
+      const none = await call("POST", "/api/remote-access/link", { cookie: bob });
+      expect([none.status, none.body]).toEqual([409, { error: "no_host_name" }]);
+
+      const saved = await call("PUT", "/api/remote-access/host", { cookie: alice }, { hostName: HOST });
+      expect(saved.body).toMatchObject({ hostName: HOST, hostNameFrom: "saved", devices: 0 });
+      const made = await call("POST", "/api/remote-access/link", { cookie: bob });
+      expect(made.body.url).toMatch(new RegExp(`^https://${HOST}/sign-in#`));
+      // The base URL is plain http, and the public address is https.
+      const scanned = await scan(await link(bob), undefined, HOST);
+      for (const value of scanned.headers["set-cookie"]!) expect(value).toContain("Secure");
+      const phone = cookies(scanned);
+
+      const socket = await openSocket(at(HOST, phone));
+      const events: { type: string }[] = [];
+      socket.on("message", (data) => events.push(JSON.parse(data.toString())));
+      socket.send(JSON.stringify({ type: "send", agentId: "pilot", message: "How are the seedlings?", clientSendId: "from-device" }));
+      await vi.waitFor(() => expect(events.some((event) => event.type === "done")).toBe(true), { timeout: 10_000 });
+      expect((await call("PUT", "/api/me/durable-mode", at(HOST, phone), { enabled: true })).status).toBe(200);
+      // Better Auth trusts the new origin, and CORS allows it.
+      const signOut = await call("POST", "/api/auth/sign-out", at(HOST, phone), {});
+      expect([signOut.status, signOut.headers["access-control-allow-origin"]]).toEqual([200, `https://${HOST}`]);
+
+      expect((await call("GET", `/api/remote-access/ping?challenge=pear`, at(HOST))).body).toEqual({ answer: expect.any(String) });
+      expect((await call("GET", `/api/remote-access/ping?challenge=pear`)).status).toBe(404);
+    }, 30_000);
+
+    it("closes an idle device socket after the name is removed in the config file", async () => {
+      await start({ multiUser: true, recheckMs: 100 });
+      const alice = await login("alice");
+      await call("PUT", "/api/remote-access/host", { cookie: alice }, { hostName: HOST });
+      const socket = await openSocket(at(HOST, await device(alice, HOST)));
+      const code = new Promise<number>((resolve) => socket.once("close", resolve));
+      const file = path.join(gateway.home, "mage.json");
+      const config = JSON.parse(await fs.readFile(file, "utf8"));
+      delete config.remoteAccess;
+      await fs.writeFile(file, JSON.stringify(config));
+      (await import("../config/index.js")).reloadConfig();
+      expect(await code).toBe(1008);
+    }, 30_000);
+
+    it("serves a new host name on the packaged UI listener with no restart", async () => {
+      const webDist = await fs.mkdtemp(path.join(os.tmpdir(), "mage-remote-web-"));
+      await fs.writeFile(path.join(webDist, "index.html"), "<html>app shell</html>");
+      const probe = http.createServer();
+      await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+      const uiPort = (probe.address() as { port: number }).port;
+      await new Promise((resolve) => probe.close(resolve));
+      vi.stubEnv("MAGE_WEB_DIST", webDist);
+      try {
+        await start({ multiUser: true, appViews: true, extraConfig: { ui: { port: uiPort } } });
+        const alice = await login("alice");
+        await call("PUT", "/api/remote-access/host", { cookie: alice }, { hostName: HOST });
+        // The test gateway has a random port, so this check reads the page files of the listener only.
+        const gatewayPort = port;
+        port = uiPort;
+        const page = await call("GET", "/sign-in", { host: HOST });
+        expect([page.status, page.body]).toEqual([200, "<html>app shell</html>"]);
+        expect((await call("GET", "/sign-in", { host: "other.example" })).status).toBe(403);
+        port = gatewayPort;
+      } finally {
+        await fs.rm(webDist, { recursive: true, force: true });
+      }
+    }, 30_000);
+
+    it("ends the links and devices of all users when the name changes, also in the config file", async () => {
+      await start({ multiUser: true, recheckMs: 60_000 });
+      const alice = await login("alice");
+      const bob = await login("bob");
+      await call("PUT", "/api/remote-access/host", { cookie: alice }, { hostName: HOST });
+      const phone = await device(bob, HOST);
+      const open = await link(alice);
+      const code = new Promise<number>((resolve) => void openSocket(at(HOST, phone)).then((socket) => socket.once("close", resolve)));
+      await openSocket(at(HOST, phone));
+      const removed = await call("DELETE", "/api/remote-access/host", { cookie: alice });
+      expect(removed.body).toMatchObject({ hostName: null, hostNameFrom: null, devices: 0 });
+      expect(await code).toBe(1008);
+      expect((await call("GET", "/api/agents", at(HOST, phone))).status).toBe(401);
+      await call("PUT", "/api/remote-access/host", { cookie: alice }, { hostName: HOST });
+      expect((await scan(open, undefined, HOST)).body).toEqual({ error: "link_expired" });
+      expect(await who(bob)).toBe("bob");
+    }, 30_000);
+  });
+});
 
 it("does not let a public prefix carry a request to a private route", async () => {
   await start();
@@ -680,6 +934,11 @@ it("gives a signed-in device the linked agents in rooms, in conversations and in
       await vi.waitFor(async () => expect(await text(target, proxied(cookie))).toContain("beans"), { timeout: 12_000, interval: 200 });
     }
     await vi.waitFor(() => expect(changed).not.toEqual([]));
+    // Search and Open loops also give the device the rooms with a borrowed agent.
+    for (const target of ["/api/chat-search?q=beans", "/api/me/open-loops"]) {
+      await vi.waitFor(async () => expect([target, await text(target, proxied(cookie))])
+        .toEqual([target, expect.stringContaining(shared.room.split("/").pop()!)]), { timeout: 12_000, interval: 200 });
+    }
   } finally {
     await desktop.close();
     await hub.close();

@@ -55,6 +55,8 @@ import { resolveDashboardHttpActor, listDashboardRecipients, dashboardOwnerName,
 import { createExtensionPageRoutes, isExtensionTokenRoute } from "../extensions/page-routes.js";
 import { createRemoteAccess, remoteAccessCheck, requestAccess } from "../remote-access/gate.js";
 import { createRemoteAccessRoutes } from "../remote-access/routes.js";
+import { createUserRemoteAccessRoutes, createUserSignIn } from "../remote-access/user-routes.js";
+import { allowsCatalogWriteOrigin } from "./extension-catalog-policy.js";
 
 type RequestAuthContext =
   import("@mage/extension-multi-user").RequestAuthContext;
@@ -149,7 +151,7 @@ app.route(
 );
 // The link namespace answers before the extension gate. It owns every spelling of its path and refuses what no route owns.
 app.use("*", relayLinkApi());
-app.route("/api/remote-access", createRemoteAccessRoutes());
+app.route("/api/remote-access", createRemoteAccessRoutes(createUserSignIn(loadMultiUserMiddlewareModule)));
 const setupGuard = desktopSetupGuard(
   () => currentExtensionRuntime().isEnabled("multiUser"),
   () => loadConfig().ui?.port ?? 3000
@@ -245,6 +247,9 @@ app.use("/api/*", async (c, next) => {
 
   await next();
 });
+
+// The signed-in routes of Remote access in multi-user mode. The public ones answered before the sign-in check.
+app.route("/api/remote-access", createUserRemoteAccessRoutes({ multiUser: loadMultiUserMiddlewareModule, allowsWriteOrigin: allowsCatalogWriteOrigin }));
 
 // External MCP server and OAuth routes carry the agent in a query parameter; the shared catalog is host-wide (superadmin checked by the extension).
 app.use("/api/mcp/*", async (c, next) => {
@@ -493,10 +498,15 @@ function startLockedServer(
               } as WsAgentRunChangedEvent & { askedAgent: string });
     }
   };
+  // The link sessions of a multi-user gateway live in its extension. Settings can turn it on while the gateway runs.
+  let multiUser: MultiUserMiddlewareModule | undefined;
+  const multiUserLoaded = loadMultiUserMiddlewareModule().then((module) => (multiUser = module));
   const remoteAccess = createRemoteAccess({
     dataDir: CONFIG_DIR,
     getConfig: loadConfig,
     isExtensionTokenRoute: (method, pathname) => isExtensionTokenRoute(currentExtensionRuntime(), method, pathname),
+    isMultiUser: () => currentExtensionRuntime().isEnabled("multiUser"),
+    onHostNameChanged: () => multiUser?.getLinkSessions()?.endAll(),
   });
   // The linked views of a session end with it. The store lives as long as this server.
   remoteAccess.store.onSessionsEnded((ended) => {
@@ -616,7 +626,21 @@ function startLockedServer(
       pathname,
       upgrade: true,
     }),
-    deviceSessions: remoteAccess.store,
+    deviceSessions: {
+      isActive(sessionId) {
+        // An idle socket makes no request, so this read finds a host name that changed in the config file.
+        remoteAccess.hostName();
+        return remoteAccess.store.isActive(sessionId) || (multiUser?.getLinkSessions()?.isActive(sessionId) ?? false);
+      },
+      onSessionsEnded(listener) {
+        const stopStore = remoteAccess.store.onSessionsEnded(listener);
+        const stopLinks = multiUserLoaded.then((module) => module.onLinkSessionsEnded(listener));
+        return () => {
+          stopStore();
+          void stopLinks.then((stop) => stop?.());
+        };
+      },
+    },
   };
   new WsBroker({ ...brokerOptions, durableWeb, rooms }).attach(server as import("http").Server, wsAuthAdapter);
   server.once("close", startDeviceLinks(durableWeb.roomPeers, rooms.linked));

@@ -9,6 +9,7 @@ import {
 import type { Hono } from "hono";
 import { ensureManagedKeyPrefixIndex, initializeMultiUserDatabase } from "./db.js";
 import { createMultiUserAuth, getTrustedOrigins } from "./auth.js";
+import { createLinkSessions } from "./link-sessions.js";
 import { createGatewayLinkService } from "./gateway-link.js";
 import { registerMultiUserRoutes } from "./routes.js";
 import { createAgentAssignmentStore } from "./assignments.js";
@@ -38,6 +39,11 @@ export type { ManagedKeyState } from "./gateway-link.js";
 export function getManagedKeyState(keyId: string, ownerId: string): import("./gateway-link.js").ManagedKeyState {
   return getMultiUserRuntime()?.gatewayLinks?.getManagedKeyState(keyId, ownerId) ?? "unmanaged";
 }
+/** The link sessions of Remote access, or undefined before the start of multi-user mode. */
+export function getLinkSessions(): import("./link-sessions.js").LinkSessions | undefined {
+  return getMultiUserRuntime()?.linkSessions;
+}
+export { onLinkSessionsEnded, type LinkSessions } from "./link-sessions.js";
 export type { MultiUserRuntime } from "./runtime-state.js";
 
 function hasSuperadminRole(role: string | string[] | null | undefined): boolean {
@@ -152,7 +158,7 @@ export const multiUserExtension: Extension = {
     }
 
     const db = initializeMultiUserDatabase(ctx.getDataDir());
-    const auth = await createMultiUserAuth(ctx.getConfig(), config, db);
+    const auth = await createMultiUserAuth(ctx.getConfig(), config, db, ctx.getConfig);
     activeContext = ctx;
     unregisterSurfaceLinks = registerSurfaceLinkService(createSurfaceLinkService(db, resolveWebBaseUrl(ctx.getConfig())));
     const assignments = createAgentAssignmentStore(db);
@@ -176,6 +182,7 @@ export const multiUserExtension: Extension = {
       auth,
       db,
       gatewayLinks,
+      linkSessions: createLinkSessions(db, auth),
       assignments,
       teams,
       membership,

@@ -12,6 +12,7 @@ import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js
 import { ingressFence } from "../durable-mode/fence.js";
 import { agentRunDatabase, backupHome, roomDatabase, snapshotAgents, snapshotDatabase } from "../durable-mode/backup.js";
 import { MaintenancePause } from "../durable-mode/maintenance.js";
+import { Questions } from "../durable-mode/questions.js";
 import { registerDurableDrain } from "../durable-mode/flip.js";
 import { ProducerPins } from "../durable-mode/producer-pins.js";
 import { logError } from "../logging.js";
@@ -55,6 +56,8 @@ export class DurableWeb {
   private readonly activityListeners = new Set<(agentId: string, owner: string) => void>();
   private readonly channelAdmissions = new Map<string, Promise<ChannelAdmission>>();
   private closing?: Promise<void>;
+  /** The open questions of each person. */
+  readonly questions: Questions;
   private backupTask?: ReturnType<typeof backupHome>;
   private recovering?: Promise<void>;
   private recovered = false;
@@ -88,6 +91,9 @@ export class DurableWeb {
     private readonly channels?: GatewayExtensionContext,
     private readonly rooms?: RoomStore,
   ) {
+    this.questions = new Questions(CONFIG_DIR, rooms, (agentId, userId) => {
+      for (const listener of this.activityListeners) listener(agentId, userId);
+    });
     this.unsubscribeRooms = rooms?.onEvent((event) => this.onRoomEvent(event));
     if (rooms) {
       if (options.now) rooms.clock = options.now;
@@ -337,6 +343,12 @@ export class DurableWeb {
   }
 
   private onRoomEvent(event: RoomEvent) {
+    if (!this.closing && (event.type === "appended" || event.type === "threadAppended")) {
+      this.questions.roomReply(event.roomId, event.row, event.type === "threadAppended" ? event.threadId : undefined);
+    }
+    if (!this.closing && event.type === "roomDeleted") {
+      void this.questions.dropRoom(event.roomId).catch((error: unknown) => logError("Could not remove room questions", error));
+    }
     if (!this.rooms || this.closing || event.type === "accessChanged" || event.type === "agentStatus") return;
     const { roomId } = event;
     const threadId = event.type === "threadAppended" || event.type === "resume" ? event.threadId : undefined;
@@ -525,6 +537,7 @@ export class DurableWeb {
         onActivity: (owner) => {
           for (const listener of this.activityListeners) listener(agent.id, owner);
         },
+        onPrivateReply: (reply) => this.questions.privateReply({ agent: getAgent(agent.id) ?? agent, ...reply }),
         wakeDelivery: this.options.deliveryFixture?.suppressWake ? undefined : this.delivery?.wake,
       }, this.rooms, this.channels));
       this.hosts.set(agent.id, host);
@@ -576,6 +589,11 @@ export class DurableWeb {
   async conversationReplies(agent: AgentConfig, owner: string) {
     const host = await this.listedHost(agent);
     return host ? host.conversationReplies(owner) : { main: 0, threads: {} as Record<string, number> };
+  }
+
+  async loopThreadTitles(agent: AgentConfig, owner: string) {
+    const host = await this.listedHost(agent);
+    return host ? host.loopThreadTitles(owner) : new Map<string, string>();
   }
 
   async loopConversations(agent: AgentConfig, owner: string, only?: string | null) {
@@ -710,6 +728,7 @@ export class DurableWeb {
     this.unregisterDrain();
     clearInterval(this.roomThreadSweep);
     this.unsubscribeRooms?.();
+    this.questions.close();
     this.rooms?.linked?.close();
     await this.delivery?.close();
     await Promise.all([...this.hosts.values()].map(async (opening) => {

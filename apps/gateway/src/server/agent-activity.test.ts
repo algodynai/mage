@@ -176,6 +176,7 @@ it("shows live Main and its reply to the owner, and keeps the read mark across r
     expect(await activity()).toEqual({ ...result, unread: false });
     expect(await (await gateway.request("bob", route)).json()).toEqual({
       agents: { pilot: { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} }, excerpt: "", unread: false, focusThread: null } },
+      waiting: false,
     });
   } finally {
     await gateway.close();

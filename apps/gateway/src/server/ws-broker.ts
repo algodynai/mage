@@ -114,7 +114,8 @@ export class WsBroker {
     this.deviceWss = new WebSocketServer({ noServer: true, verifyClient, maxPayload: DEVICE_MAX_MESSAGE_BYTES });
 
     const trackSession = (ws: WebSocket, request: WsRequest) => {
-      const sessionId = request.access?.class === "device" ? request.access.sessionId
+      const sessionId = request.authContext?.session.viaLink ? request.authContext.session.id
+        : request.access?.class === "device" ? request.access.sessionId
         : request.access?.class === "legacy" ? LEGACY_SESSION : undefined;
       if (sessionId === undefined) return;
       this.sessionSockets.set(ws, sessionId);

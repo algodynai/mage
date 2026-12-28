@@ -87,6 +87,8 @@ import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableSto
 import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { resolveAvatarForApi } from "./agent-avatar.js";
+import { searchChats } from "./chat-search.js";
+import { canUseRooms } from "../rooms/access.js";
 import type { OpsMetrics } from "./ops-metrics.js";
 import { normalizeRunRequest, requestUserContext } from "./run-request.js";
 import { historyPage, activeContextUsage } from "../history/page.js";
@@ -1968,12 +1970,18 @@ api.post("/agents/:id/threads", (c) => durableRoute(c, async (open, principal) =
   return c.json(await (await open()).createThread(principal, body.data), 201);
 }));
 
+/** A person removed a private thread: its questions go with it. */
+const dropThreadQuestions = (c: Context, userId: string) => (c.env as { durableWeb: DurableWeb }).durableWeb.questions
+  .dropThread(userId, ["a", c.req.param("id")!, c.req.param("threadId")!]);
+
 api.post("/agents/:id/threads/:threadId/close", (c) => durableRoute(c, async (open, principal) => {
   const body = await c.req.json().catch(() => undefined);
   if (!Number.isSafeInteger(body?.generation) || body.generation < 1) {
     return c.json({ error: "Supply a positive integer generation" }, 400);
   }
-  return c.json(await (await open()).closeThread(principal, c.req.param("threadId"), body.generation));
+  const closed = await (await open()).closeThread(principal, c.req.param("threadId"), body.generation);
+  await dropThreadQuestions(c, principal);
+  return c.json(closed);
 }));
 
 const threadOrderBody = z.object({ ids: z.array(z.string()) });
@@ -1996,6 +2004,7 @@ api.post("/agents/:id/threads/:threadId/reopen", (c) => durableRoute(c, async (o
 
 api.delete("/agents/:id/threads/:threadId", (c) => durableRoute(c, async (open, principal) => {
   await (await open()).deleteThread(principal, c.req.param("threadId"));
+  await dropThreadQuestions(c, principal);
   return c.body(null, 204);
 }));
 
@@ -2123,6 +2132,20 @@ api.get("/agents/:id/feed/search", (c) => durableRoute(c, async (open, principal
   const result = await (await open()).feedSearch(principal, principal, c.req.query("q") ?? "", limit, c.req.query("thread"));
   return result.forbidden ? c.json({ error: "Agent access denied" }, 403) : c.json({ hits: result.hits });
 }));
+
+api.get("/chat-search", async (c) => {
+  const userId = await getRequestUserId(c);
+  const { durableWeb, rooms } = c.env as { durableWeb: DurableWeb; rooms: RoomStore };
+  const mayUseRooms = canUseRooms(userId, isExtensionLoaded("multiUser")) && await durableModeEnabledFor(userId);
+  return c.json(await searchChats({
+    query: c.req.query("q") ?? "",
+    userId,
+    agents: await getVisibleAgents(c),
+    durableWeb,
+    ...(mayUseRooms && { rooms }),
+    signal: c.req.raw.signal,
+  }));
+});
 
 api.get("/agents/:id/feed/messages/:messageId", (c) => durableRoute(c, async (open, principal) => {
   const run = c.req.query("run");

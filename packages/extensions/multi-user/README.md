@@ -202,6 +202,10 @@ include the member count and omit the roster.
 Team create and PATCH bodies accept a boolean `private`; the global team catalog
 returns it for compatibility; it no longer affects enrollment or access.
 
+## Remote access sign-in
+
+A user can sign a phone or a second computer in with a one-time link, through `/api/remote-access`. The session of the device is a normal Better Auth session with the `viaLink` field. It does not use the 5-minute cookie cache, so **Sign out all devices** works at once. See [Remote access (multi-user)](../../../docs/self-hosting.md#remote-access-multi-user).
+
 ## Bearer-Token API Auth
 
 Headless callers (curl, CI scripts, the scheduler hitting `/api/schedules`)

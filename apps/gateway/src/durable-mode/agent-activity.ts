@@ -10,6 +10,8 @@ import type { DurableWeb } from "../durable/web.js";
 import { agentFocusSchema, agentFocusState } from "./agent-focus-store.js";
 import { agentReadSchema, agentReadState, agentSeenAt } from "./agent-read-store.js";
 import { writeLinkedSetting } from "./linked-sync.js";
+import { openLoopsInput } from "./open-loops-routes.js";
+import { listQuestionLoops } from "./open-loops.js";
 import { durableAgentEligible, durableModeEnabledFor, durableModeFor } from "./resolve.js";
 
 const agentFocusPath = "/me/agent-focus";
@@ -122,7 +124,7 @@ export function createAgentActivityRoutes(deps: {
   routes.get("/me/agent-activity", async (c) => {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
-    if (!await durableModeEnabledFor(userId)) return c.json({ agents: {} });
+    if (!await durableModeEnabledFor(userId)) return c.json({ agents: {}, waiting: false });
     const [read, saved] = await Promise.all([agentReadState(deps.dataDir, userId), agentFocusState(deps.dataDir, userId)]);
     const web = (c.env as { durableWeb: DurableWeb }).durableWeb;
     const forLink = c.req.query("local") === "1";
@@ -149,7 +151,8 @@ export function createAgentActivityRoutes(deps: {
         ...(focus && (forLink ? { focus } : { focusThread: selectFocus(focus.replies, seenAt, focus.thread) })),
       }]];
     }));
-    return c.json({ agents });
+    const waiting = (await listQuestionLoops(await openLoopsInput(c, deps, userId))).length > 0;
+    return c.json({ agents, waiting });
   });
   routes.put("/me/agent-read", async (c) => {
     const userId = await deps.getUserId(c);

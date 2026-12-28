@@ -536,8 +536,13 @@ export class RoomStore {
     if (role) return { id, name: project.name, role, ownerUserId, archived: this.isArchived(id) };
   }
 
-  /** Resolves accessible room metadata without updating unread state or reading the room log. */
-  async listAccessibleRooms(userId: string, { archived = false } = {}): Promise<RoomSummary[]> {
+  /**
+   * Resolves accessible room metadata without updating unread state or reading the room log.
+   * With `onUnreadable`, a room whose metadata cannot be read is reported and left out.
+   */
+  async listAccessibleRooms(userId: string, { archived = false, onUnreadable }: {
+    archived?: boolean; onUnreadable?: (roomId: string, error: unknown) => void;
+  } = {}): Promise<RoomSummary[]> {
     const rooms = this.open().prepare(`
       SELECT id, archivedAt FROM rooms
       WHERE hostPeer IS NULL AND archivedAt IS ${archived ? "NOT NULL" : "NULL"} AND (ownerUserId = ? OR id IN (SELECT roomId FROM room_members WHERE userId = ?)
@@ -545,7 +550,11 @@ export class RoomStore {
       ORDER BY createdAt, id
     `).all(userId, userId) as Array<Pick<Room, "id" | "archivedAt">>;
     const archivedAt = new Map(rooms.map((room) => [room.id, room.archivedAt]));
-    const summaries = await Promise.all(rooms.map(({ id }) => this.resolve(id, userId)));
+    const summaries = await Promise.all(rooms.map(({ id }) => this.resolve(id, userId).catch((error: unknown) => {
+      if (!onUnreadable) throw error;
+      onUnreadable(id, error);
+      return undefined;
+    })));
     return summaries.flatMap((room) => room && this.mayAccess(room.id, userId)
       ? [{ ...room, archivedAt: archivedAt.get(room.id) }] : []);
   }
@@ -606,6 +615,28 @@ export class RoomStore {
     const row = this.open().prepare(projectedLog(scope) + ` WHERE ${scope.key} = ? AND ${filter} AND seq < ? ORDER BY seq DESC LIMIT 1`)
       .get(threadId ?? roomId, before ?? Number.MAX_SAFE_INTEGER) as StoredMessage | undefined;
     return row && decode(row);
+  }
+
+  /**
+   * The messages from the previous message of the agent of `reply`, at most the last 20, and the messages
+   * that `reply` answers. Oldest first.
+   */
+  messagesBeforeReply(roomId: string, reply: RoomMessage, threadId?: string): RoomMessage[] {
+    const scope = scopeOf(threadId);
+    const rows = (this.open().prepare(projectedLog(scope) + ` WHERE ${scope.key} = ? AND seq < ? AND seq >= COALESCE((
+        SELECT MAX(seq) FROM ${scope.log} WHERE ${scope.key} = ? AND agentId = ? AND authorKind != 'subagent' AND seq < ?
+      ), 0) ORDER BY seq DESC LIMIT 20`)
+      .all(threadId ?? roomId, reply.seq, threadId ?? roomId, reply.agentId, reply.seq) as StoredMessage[]).map(decode).reverse();
+    const answered = (reply.replyTo ?? []).filter((id) => !rows.some((row) => row.id === id))
+      .flatMap((id) => this.message(roomId, id, threadId) ?? []);
+    return [...answered, ...rows].sort((a, b) => a.seq - b.seq);
+  }
+
+  /** The accounts that wrote in a room or thread. */
+  writers(roomId: string, threadId?: string): string[] {
+    const { log, key } = scopeOf(threadId);
+    return this.open().prepare(`SELECT DISTINCT authorId FROM ${log} WHERE ${key} = ? AND authorKind = 'user' AND agentId IS NULL`)
+      .pluck().all(threadId ?? roomId) as string[];
   }
 
   message(roomId: string, id: string, threadId?: string): RoomMessage | undefined {
@@ -841,11 +872,6 @@ export class RoomStore {
   localMembership(roomId: string, agentId: string): RoomMembership | undefined {
     const membership = this.membership(roomId, agentId);
     return membership?.peer ? undefined : membership;
-  }
-
-  /** True when the room has, or had, an agent of a linked gateway. */
-  hasBorrowedAgent(roomId: string): boolean {
-    return this.memberships(roomId).some((member) => member.peer);
   }
 
   memberships(roomId: string): RoomMembership[] {

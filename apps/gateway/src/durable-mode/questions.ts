@@ -1,0 +1,207 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { getUserDataDir } from "@mage/extension-multi-user/isolation";
+import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
+import type { AgentConfig } from "@mage/shared";
+import { getAgent, loadConfig } from "../config/index.js";
+import { logError } from "../logging.js";
+import { canUseRooms, roomPerson } from "../rooms/access.js";
+import type { RoomMessage } from "../rooms/projection.js";
+import type { RoomStore } from "../rooms/store.js";
+import { serializeByKey } from "../util/serialize.js";
+import type { OpenLoopExchange } from "./open-loops.js";
+import { checkQuestions } from "./question-check.js";
+import { applyQuestionCheck, dropQuestions, openQuestionsAt, type QuestionPlace, type QuestionReply } from "./question-store.js";
+
+/** What a settled reply answered, and the reply itself. */
+export type PrivateTurn = {
+  /** The messages of the person that the run answered, oldest first. */
+  requests: { sender?: string; senderId?: string; text: string; timestamp: number }[];
+  reply: { text: string; at: number };
+};
+
+type Judgement = {
+  userId: string;
+  where: QuestionPlace;
+  before: string;
+  reply: QuestionReply;
+  /** A question for this person is not stored; answers still count. */
+  answersOnly?: boolean;
+};
+
+export const questionCheckOn = () => !!loadConfig().maintenance;
+
+/** The owner of a single-user gateway has no user ID in the data directory. */
+const account = (userId: string) => userId === "local" ? undefined : userId;
+
+function names(text: string, fullName: string): boolean {
+  return [fullName, fullName.split(/\s+/)[0]!].some((name) => !!name &&
+    new RegExp(`(?<![\\p{L}\\p{N}_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "iu").test(text));
+}
+
+/**
+ * Keeps the open questions of each person. It checks each saved reply after the reply hooks return,
+ * one reply of a conversation after the other.
+ */
+export class Questions {
+  private readonly queues = new Map<string, Promise<void>>();
+  /** A steered run settles each of its inputs with the same reply. */
+  private readonly seen = new Set<string>();
+  /**
+   * What persons removed since the start. A reply from before a removal stores nothing there, also when its
+   * check starts after it.
+   */
+  private readonly removals: { userId: string; at: number; matches(where: QuestionPlace): boolean }[] = [];
+  private closed = false;
+
+  constructor(
+    private readonly dataDir: string,
+    private readonly rooms: RoomStore | undefined,
+    private readonly changed: (agentId: string, userId: string) => void,
+  ) {}
+
+  close() {
+    this.closed = true;
+  }
+
+  private enqueue(key: string, task: () => Promise<void>) {
+    void serializeByKey(this.queues, key, async () => {
+      if (!this.closed) await task();
+    }).catch((error: unknown) => {
+      if (!this.closed) logError("Could not check a reply for questions", error instanceof Error ? error.name : "unknown");
+    });
+  }
+
+  privateReply({ agent, userId, threadId, replyKey, read }: {
+    agent: AgentConfig; userId: string; threadId: string | null; replyKey: string; read(): Promise<PrivateTurn | undefined>;
+  }) {
+    if (!questionCheckOn() || this.seen.has(replyKey)) return;
+    this.seen.add(replyKey);
+    // Only the inputs of one run share a key, and they settle together.
+    if (this.seen.size > 200) this.seen.delete(this.seen.values().next().value!);
+    const where: QuestionPlace = ["a", agent.id, threadId];
+    this.enqueue(JSON.stringify([userId, ...where]), async () => {
+      const turn = await read();
+      if (!turn) return;
+      const request = turn.requests.at(-1);
+      await this.judge({
+        userId, where,
+        before: turn.requests.map(({ text }) => text).join("\n\n"),
+        reply: {
+          agentId: agent.id, agentName: agent.name, replyKey,
+          exchange: {
+            ...(request && { request: {
+              author: request.sender || roomPerson(userId).name,
+              self: !request.senderId || request.senderId === userId,
+              text: request.text, at: request.timestamp,
+            } }),
+            reply: turn.reply, mark: turn.reply.at,
+          },
+        },
+      });
+    });
+  }
+
+  /** True when the check gave this person a question. */
+  private async judge({ userId, where, before, reply, answersOnly }: Judgement): Promise<boolean> {
+    const user = account(userId);
+    const open = await openQuestionsAt(this.dataDir, user, where);
+    const result = await checkQuestions({
+      agentId: reply.agentId,
+      agentName: reply.agentName,
+      userId: user,
+      person: roomPerson(userId).name,
+      openQuestions: open.map(({ id, question }) => ({ id, question })),
+      messagesBeforeReply: before,
+      agentReply: reply.exchange.reply!.text,
+    });
+    const removed = this.removals.some((removal) =>
+      removal.userId === userId && removal.at >= reply.exchange.reply!.at && removal.matches(where));
+    if (!result || this.closed || removed) return false;
+    if (answersOnly) delete result.question;
+    for (const agentId of await applyQuestionCheck(this.dataDir, user, where, result, reply)) this.changed(agentId, userId);
+    return !!result.question;
+  }
+
+  /** A new message of a room or room thread. Only the host of a room checks it. */
+  roomReply(roomId: string, row: RoomMessage, threadId?: string) {
+    const rooms = this.rooms;
+    const fromAgent = row.authorKind === "agent" || (row.authorKind === "user" && !!row.agentId);
+    if (!rooms || !fromAgent || !row.agentId || !questionCheckOn() || rooms.room(roomId)?.hostPeer) return;
+    const agentId = row.agentId;
+    const where: QuestionPlace = ["r", roomId, threadId ?? null];
+    this.enqueue(JSON.stringify(where), () => this.checkRoomReply(rooms, where, agentId, row.id));
+  }
+
+  private async checkRoomReply(rooms: RoomStore, where: QuestionPlace, agentId: string, rowId: string) {
+    const [, roomId, thread] = where;
+    const threadId = thread ?? undefined;
+    const message = rooms.message(roomId, rowId, threadId);
+    if (!message) return;
+    const rows = rooms.messagesBeforeReply(roomId, message, threadId);
+    const before = rows.map((row) => {
+      const fromAgent = row.authorKind === "agent" || !!row.agentId;
+      return `[${row.authorName}] ${fromAgent ? row.text.slice(0, 600) : row.text}`;
+    }).join("\n");
+    const answeredId = message.replyTo?.at(-1) ?? message.anchor;
+    const request = (answeredId ? rooms.message(roomId, answeredId, threadId) : undefined) ??
+      rooms.newestMessage(roomId, threadId, "person", message.seq);
+    const agentName = getAgent(agentId)?.name ?? message.authorName;
+    const judge = (userId: string, answersOnly?: boolean) => this.judge({
+      userId, where, before, answersOnly,
+      reply: {
+        agentId, agentName, replyKey: JSON.stringify([...where, rowId]),
+        exchange: {
+          ...(request && { request: {
+            author: request.authorName,
+            self: !request.agentId && request.authorId === userId,
+            text: request.text, at: request.timestamp,
+          } }),
+          reply: { text: message.text, at: message.timestamp }, mark: message.seq,
+        } satisfies OpenLoopExchange,
+      },
+    });
+
+    if (!getMultiUserRuntime()) {
+      await judge("local");
+      return;
+    }
+    const may = (userId: string) => canUseRooms(userId, true) && rooms.mayAccess(roomId, userId);
+    const starter = rooms.mentionLog.starterOf(roomId, threadId, message.anchor ?? answeredId ?? message.id)?.id;
+    const checked = new Set<string>();
+    let asked = false;
+    for (const userId of rooms.writers(roomId, threadId)) {
+      if (userId === starter || !may(userId) || !names(message.text, roomPerson(userId).name)) continue;
+      checked.add(userId);
+      asked = await judge(userId) || asked;
+    }
+    if (starter && may(starter)) {
+      checked.add(starter);
+      await judge(starter, asked && !names(message.text, roomPerson(starter).name));
+    }
+    for (const { authorId, agentId: poster } of rows) {
+      if (poster || checked.has(authorId) || !may(authorId)) continue;
+      checked.add(authorId);
+      if ((await openQuestionsAt(this.dataDir, authorId, where)).length) await judge(authorId, true);
+    }
+  }
+
+  private async drop(userId: string, at: number, matches: (where: QuestionPlace) => boolean) {
+    this.removals.push({ userId, at, matches });
+    for (const agentId of await dropQuestions(this.dataDir, account(userId), matches)) this.changed(agentId, userId);
+  }
+
+  /** A person closed or deleted a thread. */
+  async dropThread(userId: string, where: QuestionPlace) {
+    // A room thread takes the time of its messages from the room store.
+    const at = where[0] === "r" ? this.rooms!.clock() : Date.now();
+    await this.drop(userId, at, (other) => other.every((part, index) => part === where[index]));
+  }
+
+  async dropRoom(roomId: string) {
+    const users = await fs.readdir(path.dirname(getUserDataDir("any", this.dataDir))).catch(() => []);
+    for (const userId of ["local", ...users]) {
+      await this.drop(userId, Infinity, ([kind, id]) => kind === "r" && id === roomId);
+    }
+  }
+}

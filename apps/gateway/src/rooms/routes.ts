@@ -514,6 +514,7 @@ export function createRoomRoutes(deps: {
     if (!Number.isSafeInteger(body?.generation) || body.generation < 1) return c.json({ error: "Supply the thread generation" }, 400);
     if (!rooms.mayAccess(room.id, userId)) return notFound(c);
     const result = rooms.closeThread(room.id, threadId, body.generation);
+    if (result.status === "closed") await deps.getDurableWeb(c).questions.dropThread(userId, ["r", room.id, threadId]);
     if (result.status === "busy") return c.json({ error: "Stop the thread's runs before closing it" }, 409);
     if (result.status === "stale") return c.json({ error: "Thread generation has changed" }, 409);
     return result.status === "closed" ? c.json(result.thread) : c.json({ error: "Thread not found" }, 404);

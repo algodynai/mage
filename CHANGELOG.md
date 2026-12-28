@@ -9,6 +9,22 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+## v0.33.0 — Agents that work together
+
+_Released 2026-12-28._
+
+Agents can now ask other agents for help, on the same gateway or a linked one, and send each other files. A new Agent Conversations page shows who asked whom, and lets you stop a run. You can also turn features on or off in Settings without a restart, set up multi-user from Settings, and manage extensions in a panel beside the chat.
+
+**Upgrade (all gateways):** take a [Durable backup](https://github.com/algodynai/mage/blob/v0.33.0/docs/durable-operations.md#back-up-durable) before you update. On the first start, Mage moves Durable chats to `<workspace>/durable`, also for agents with a workspace outside the Mage home. An older version does not find moved chats. `git clean -fdx` in a workspace deletes them.
+
+**Upgrade (scheduler):** the scheduler is now on by default. If your `mage.json` has no `extensions.scheduler` key, your jobs and heartbeats start to run after the update, and Mage turns off one-time jobs whose time is in the past. To keep the scheduler off, add `"scheduler": { "enabled": false }` in `extensions` before you update.
+
+**Upgrade (Pi SDK 1.12.0):** update when agents are idle. Some tool calls may be interrupted or retried, and running code mode scripts cannot resume. Rebuild the sandbox image. `mage durable restore` accepts only backups made with the installed Pi Durable version, so keep a copy of the older Mage build with the backup you take before the upgrade.
+
+**Upgrade (multi-user):** if **Who can use the server's CLIs** is Off, which is the default, superadmins no longer see usage rings. If you switch a gateway to multi-user, link again each device that you linked without an account.
+
+**Upgrade (Mac app):** if you have version 0.32.0, this version arrives inside the app.
+
 ### Added
 
 - You can use Google sign-in in the Mac app. **Continue with Google** opens a window of the app, which closes after the sign-in. The app then keeps the gateway on its saved port, and names that port if another program uses it.
@@ -17,23 +33,6 @@ Breaking changes are marked **⚠ BREAKING**.
 - **Add custom extension** says when the MCP extension of the gateway is too old to ask for an OAuth app, and opens the catalog for the people who can use it.
 - You can turn Agent Conversations off for a gateway with its switch under **Settings → Features**, with `PUT /api/admin/features/agentConversations` or with `"agentConversations": { "enabled": false }` in `mage.json`. It is on by default and applies without a restart. While it is off, agents cannot ask each other, also in rooms and across linked gateways. Working runs finish, and past conversations stay readable. The web app then hides its menu item, the mention picker and, after the last run, the chat panel.
 - Markdown files that an agent sends have **Copy** and **Open in new window** buttons. Copy takes the raw Markdown. The new window shows the formatted document and runs no script from the file. The open button for all files now has the name **Open in new window** (before: "Open in browser" or "Open in new tab").
-
-### Changed
-
-- Mage now runs on Pi SDK 1.12.0, which adds new models. Workspace `read`, `write` and `edit` keep a leading `@` and Unicode spaces in a path. Rebuild the sandbox image. It is best to update when no agent works, because a running code mode script cannot resume. ([ALG-1168](https://linear.app/algodyn/issue/ALG-1168/update-pi-sdk-packages-to-1120))
-- **⚠ BREAKING** The Durable chats of an agent are now in its workspace, at `<workspace>/durable/agent.sqlite`. Mage moves existing stores on the first start. An older version does not find moved chats. `git clean -fdx` in a workspace deletes the store. See [Data layout](docs/data-layout.md#durable-store-location).
-- **⚠ BREAKING** The scheduler is now on by default, on single-user and multi-user gateways. To keep it off, set `"scheduler": { "enabled": false }` in `extensions` before you update. On a gateway without the `extensions.scheduler` key:
-  - Enabled recurring jobs start to run, from their next time. Mage does not replay missed runs.
-  - Agents with `heartbeat.every` start their heartbeats.
-  - Mage turns off one-time jobs whose time is in the past. They do not fire.
-- **⚠ BREAKING** On a multi-user gateway, **Who can use the server's CLIs** now also sets who sees the usage rings and whether Mage reads the CLI logins for usage. With Superadmins, Admins or Anyone, those roles see the rings, and Claude Code, Codex, Grok, OpenCode Go and Antigravity CLI usage is read. With Off, which is the default, superadmins on a multi-user gateway no longer see rings, also not for Mage's own logins. The Quota page stays superadmin-only. A single-user gateway does not change.
-- **Add custom extension** and **Browse the catalog** open inside the Extensions panel, with the chat beside them. Add custom extension is no longer a dialog, and you can copy a URL from the chat into its field. The catalog button shows to single users and superadmins, as the link did.
-- The full settings pages for extensions, MCP servers and Webhooks are gone. Their old links open the chat with the Extensions panel or the Webhooks panel. An extension with its own config page, other than Webhooks, has a switch only.
-- The settings of an MCP server open inside the Extensions panel too, and sign-in opens in a popup, so the chat stays. `?panel=extensions&mcp=<server>` opens them.
-- The settings of an extension open inside the Extensions panel, with the chat beside them. Click anywhere on a row, in **Extensions** or **Connections**. The panel header or Escape goes back. Unsaved edits ask before they are lost, and `?panel=extensions&ext=<id>` links open the settings.
-
-### Added
-
 - **Settings → Features** turns scheduled jobs, Agent Conversations, subagents, the orchestrator and Langfuse tracing on or off, with a setup dialog for the orchestrator and Langfuse. A superadmin gets the same page under Administration, also for a linked gateway. A change applies without a restart or a reload. Agent Conversations, Subagents and Orchestrator have no menu item while they are off. In a browser, the **This computer** group of Settings is now **This gateway**.
 - The Features API sets up Langfuse tracing: `PUT /api/admin/features/langfuse` takes the switch, the keys and the server, and `GET /api/admin/features` shows them without the secret key. Mage checks the keys with Langfuse before it saves them. A change applies without a restart, also after a hand edit of `mage.json`.
 - An API turns scheduled jobs and subagents on or off without a restart: `GET /api/admin/features` and `PUT /api/admin/features/scheduler` or `subagents`. It saves the change in `mage.json` and also works through a linked gateway. When you turn scheduled jobs on again, Mage turns off one-time jobs whose time is in the past, also after a hand edit of `mage.json`.
@@ -41,7 +40,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Heartbeats now stop and start when you turn the scheduler off or on. Before, they did not come back if the scheduler was off at the gateway start.
 - The desktop app has a right-click menu: **Copy** on selected text, and **Cut**, **Copy**, **Paste** and **Select All** in a text field.
 - The desktop app writes page and window errors to `logs/renderer-errors.log` in its data folder, and keeps one older file at 1 MB. The log holds no messages, drafts, titles or tokens, and nothing leaves the computer.
-- The Agent Conversations page also lists conversations that started on a linked gateway, in one order by time. Each one opens with its request, place and summary, with **Stop conversation** and the approval card. The chat of a linked agent has **Open conversation** and **All of Pom's runs**. If a linked gateway does not answer, the page shows the rest and names that gateway. Both linked gateways need this version.
+- The Agent Conversations page also lists conversations that started on a linked gateway, in one order by time. Each one opens with its request, place and summary, with **Stop conversation** and the approval card. The chat of a linked agent has **Open conversation** and **All of (agent name)'s runs**. If a linked gateway does not answer, the page shows the rest and names that gateway. Both linked gateways need this version.
 - A multi-user gateway shows your photo, not your initials, on your own conversations and runs.
 - The conversation page has an Outline / Timeline switch. The Timeline shows one lane per run, with work, waiting and reports on one time scale.
 - A run of an agent on a linked gateway now shows its steps and files. This gateway keeps them while the linked gateway is offline. The Outline and the run header show `@gateway` after the agent name. The Timeline shows the offline time as a dashed bar, not as work or waiting. A live run shows "gateway is offline" while the link is down, and the run detail says when the link went down and what occurs next. Both linked gateways need this version.
@@ -65,6 +64,17 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- **⚠ BREAKING** The Durable chats of an agent are now in its workspace, at `<workspace>/durable/agent.sqlite`. Mage moves existing stores on the first start. An older version does not find moved chats. `git clean -fdx` in a workspace deletes the store. See [Data layout](https://github.com/algodynai/mage/blob/v0.33.0/docs/data-layout.md#durable-store-location).
+- **⚠ BREAKING** The scheduler is now on by default, on single-user and multi-user gateways. To keep it off, set `"scheduler": { "enabled": false }` in `extensions` before you update. On a gateway without the `extensions.scheduler` key:
+  - Enabled recurring jobs start to run, from their next time. Mage does not replay missed runs.
+  - Agents with `heartbeat.every` start their heartbeats.
+  - Mage turns off one-time jobs whose time is in the past. They do not fire.
+- **⚠ BREAKING** On a multi-user gateway, **Who can use the server's CLIs** now also sets who sees the usage rings and whether Mage reads the CLI logins for usage. With Superadmins, Admins or Anyone, those roles see the rings, and Claude Code, Codex, Grok, OpenCode Go and Antigravity CLI usage is read. With Off, which is the default, superadmins on a multi-user gateway no longer see rings, also not for Mage's own logins. The Quota page stays superadmin-only. A single-user gateway does not change.
+- Mage now runs on Pi SDK 1.12.0, which adds new models. Workspace `read`, `write` and `edit` keep a leading `@` and Unicode spaces in a path. Rebuild the sandbox image. It is best to update when no agent works, because a running code mode script cannot resume. ([ALG-1168](https://linear.app/algodyn/issue/ALG-1168/update-pi-sdk-packages-to-1120))
+- **Add custom extension** and **Browse the catalog** open inside the Extensions panel, with the chat beside them. Add custom extension is no longer a dialog, and you can copy a URL from the chat into its field. The catalog button shows to single users and superadmins, as the link did.
+- The full settings pages for extensions, MCP servers and Webhooks are gone. Their old links open the chat with the Extensions panel or the Webhooks panel. An extension with its own config page, other than Webhooks, has a switch only.
+- The settings of an MCP server open inside the Extensions panel too, and sign-in opens in a popup, so the chat stays. `?panel=extensions&mcp=<server>` opens them.
+- The settings of an extension open inside the Extensions panel, with the chat beside them. Click anywhere on a row, in **Extensions** or **Connections**. The panel header or Escape goes back. Unsaved edits ask before they are lost, and `?panel=extensions&ext=<id>` links open the settings.
 - The conversation Outline gives replies more space, shortens requests, and does not repeat the first request. A flat fill marks the selected run without covering its incoming guide lines.
 - On a narrow Agent Conversations page, the search field is compact, and the conversation page shows up to five lines of each reply preview on a phone.
 - "Done in" of a new conversation now counts from your message. A run that needed your OK or a file copy now starts when that step ends.
@@ -102,8 +112,6 @@ Breaking changes are marked **⚠ BREAKING**.
 - Scrolling in a chat no longer jumps back when activity details load.
 - Switches and pins keep the keyboard focus while they save.
 - Dashboards of a linked gateway load again after that gateway moves to a new host name and its old name redirects pages. Before, they failed with "The linked gateway sent an answer that failed the checks." The linked credential goes to the new address only when the linked gateway names that address itself.
-### Fixed
-
 - The Mac app icon fills its tile in the Dock again: macOS 26 no longer shrinks it onto a grey plate.
 
 ## v0.32.0 — Signed Mac app with in-app updates

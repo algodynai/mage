@@ -9,7 +9,7 @@ import { attachDesktopExtensionUpdates } from "./desktop-extension-updates.js";
 import { createDesktopUpdateBridge } from "./desktop-update.js";
 import { createDevHome, seedDevHome } from "./dev-home.js";
 import { errorPageUrl } from "./error-page.js";
-import { readFixedGatewayPort } from "./fixed-port.js";
+import { readFixedGatewayPort, readFixedUiPort } from "./fixed-port.js";
 import { chromeUserAgent, decideNavigation, decideWindowOpen, isOAuthFrame, isPermissionAllowed, SIGN_IN_FRAME } from "./links.js";
 import { LogBuffer } from "./log-buffer.js";
 import { createDevLaunchPlan, createPackagedLaunchPlan, type LaunchPlan, type LaunchPorts } from "./launch-plan.js";
@@ -37,6 +37,7 @@ const stackController = createStackController(() =>
   startStack({
     log,
     fixedGatewayPort: () => readFixedGatewayPort(devHome?.home ?? packagedHome!),
+    fixedUiPort: () => readFixedUiPort(devHome?.home ?? packagedHome!),
     createPlan: (ports) => createPlan!(ports),
     onCrash: (reason) => !quitting && showError(reason),
   })

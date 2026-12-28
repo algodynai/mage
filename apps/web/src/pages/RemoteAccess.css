@@ -5,3 +5,42 @@
 .remote-access-device p.remote-access-device__error { margin: 8px 0 0; color: var(--danger); }
 .remote-access-device p.remote-access-device__elsewhere { margin: 26px 0 0; color: var(--ink-faint); }
 .remote-access-device .ui-button--xl { padding: 0 16px; }
+
+/* Remote access on the computer: three steps, then the signed-in devices. */
+.remote-access__steps { margin: 0; padding: 0; list-style: none; }
+.remote-access__step { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; padding: 20px 0; }
+.remote-access__step + .remote-access__step { box-shadow: 0 -1px 0 var(--line); }
+.remote-access__step:first-child { padding-top: 8px; }
+.remote-access__number { display: grid; place-items: center; width: 24px; height: 24px; margin-top: -2px; border-radius: var(--r-full); background: var(--selected); color: var(--ink); font: 600 12px/16px var(--font); font-variant-numeric: tabular-nums; }
+.remote-access__step h2 { margin: 0; font: 600 15px/20px var(--font); }
+.remote-access__help { max-width: 60ch; margin: 2px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); text-wrap: pretty; }
+.remote-access__help code { font: 400 12px/18px var(--mono); font-variant-ligatures: none; }
+.remote-access__under { margin-top: 8px; }
+.remote-access__body { margin-top: 12px; }
+.remote-access__error { margin: 8px 0 0; color: var(--danger); font: 400 13px/18px var(--font); }
+.remote-access__row { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 6px 6px 6px 12px; border-radius: var(--r-md); background: var(--field); }
+.remote-access__row code { min-width: 0; overflow: hidden; color: var(--ink); font: 400 12px/18px var(--mono); font-variant-ligatures: none; text-overflow: ellipsis; white-space: nowrap; }
+.remote-access__row .ui-button,
+.remote-access__row .ui-status-word { flex: none; margin-left: auto; }
+.remote-access__row .ui-status-word + .ui-button { margin-left: 0; }
+.remote-access__add { display: flex; gap: 8px; }
+.remote-access__add .setting-input { flex: 1; width: auto; min-width: 0; }
+.remote-access__add .ui-button { height: 36px; }
+.remote-access__link { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: center; }
+.remote-access__link h3 { margin: 0; font: 500 14px/20px var(--font); }
+.remote-access__link .remote-access__row { margin: 12px 0; }
+.remote-access__link .remote-access__body { margin-top: 16px; }
+/* The tile stays white in dark, so that each camera reads the code. */
+.remote-access__qr { display: grid; place-items: center; box-sizing: border-box; width: 200px; height: 200px; overflow: hidden; border-radius: var(--r-lg); background: var(--qr-paper); color: var(--qr-ink); box-shadow: 0 0 0 1px var(--line-control); }
+.remote-access__qr svg { display: block; width: 100%; height: 100%; }
+.remote-access__qr--off { background: var(--sunken); box-shadow: none; color: var(--ink-faint); }
+.remote-access__qr--off svg { width: 28px; height: 28px; }
+.remote-access__after { display: flex; align-items: center; gap: 12px; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.remote-access__devices { margin-top: 4px; box-shadow: 0 -1px 0 var(--line); }
+@media (max-width: 640px) {
+  .remote-access__link { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+/* In a narrow window the command and the host name wrap, so that nothing is cut. The link stays on one line. */
+@media (max-width: 640px) {
+  .remote-access__step > div > .remote-access__body > .remote-access__row code { white-space: normal; overflow-wrap: anywhere; }
+}

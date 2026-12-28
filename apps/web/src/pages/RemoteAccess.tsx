@@ -1,14 +1,24 @@
 import { Navigate } from "@solidjs/router";
-import { Show, createSignal } from "solid-js";
+import { Match, Show, Switch, createSignal } from "solid-js";
 import { signOutDevice } from "../api/remote-access";
 import { SettingsPage } from "../components/settings";
 import { Button } from "../components/ui/Button";
 import { capabilities } from "../lib/capabilities";
 import { setDeviceSignedOut } from "../lib/device-sign-in";
+import { RemoteAccessComputer } from "./RemoteAccessComputer";
 import "./RemoteAccess.css";
 
-/** `/settings/remote-access` on a signed-in device. The computer has no page here yet. */
+/** `/settings/remote-access`: the setup page on the computer, or one fact and one action on a signed-in device. */
 export function RemoteAccess() {
+  return (
+    <Switch fallback={<Navigate href="/settings/general" />}>
+      <Match when={capabilities.remoteAccess === "computer"}><RemoteAccessComputer /></Match>
+      <Match when={capabilities.remoteAccess === "device"}><RemoteAccessDevice /></Match>
+    </Switch>
+  );
+}
+
+function RemoteAccessDevice() {
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
 
@@ -25,8 +35,7 @@ export function RemoteAccess() {
   }
 
   return (
-    <Show when={capabilities.remoteAccess === "device"} fallback={<Navigate href="/settings/general" />}>
-      <SettingsPage account title="Remote access">
+    <SettingsPage account title="Remote access">
         <section class="remote-access-device">
           <h2>This device is signed in</h2>
           <p>After you sign out, you need a new QR code or link from your computer to come back.</p>
@@ -38,7 +47,6 @@ export function RemoteAccess() {
             To change the host name, sign in or sign out other devices, or link a gateway, use your computer.
           </p>
         </section>
-      </SettingsPage>
-    </Show>
+    </SettingsPage>
   );
 }

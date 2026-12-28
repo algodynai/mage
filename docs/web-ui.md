@@ -528,6 +528,10 @@ sends `tool-input` once; see [ext-apps #430](https://github.com/modelcontextprot
 Payload shapes follow SDK 1.7.5. Apps must handle repeated input and result events
 to support reuse; the host currently has no per-server opt-out.
 
+## Remote access on the computer
+
+**Settings › Remote access** saves the host name, shows the QR code of a one-time link and signs out all devices. **No answer yet** shows when the gateway cannot reach its own address. See [Remote access](self-hosting.md#remote-access-single-user).
+
 ## Remote access on a device
 
 A device is a browser on the configured host name of [Remote access](self-hosting.md#remote-access-single-user). `GET /api/capabilities` answers `remoteAccess: "device"` to it once it is signed in.

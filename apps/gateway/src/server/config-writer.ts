@@ -14,7 +14,7 @@ export type RawConfig = {
   server?: { baseUrl?: string };
   web?: { baseUrl?: string };
   gateway?: { port?: number };
-  remoteAccess?: { hostName?: string };
+  remoteAccess?: { hostName?: string; uiPort?: number };
   extensions?: {
     multiUser?: Record<string, unknown>;
     subagents?: Settings;

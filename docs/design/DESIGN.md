@@ -45,6 +45,8 @@ errors and success.
 | `--on-ink` | `var(--surface)` | Same |
 | `--on-danger` | `var(--surface)` | Same |
 | `--on-danger-solid` | `#ffffff` | Same |
+| `--qr-paper` | `#ffffff` | Same |
+| `--qr-ink` | `#000000` | Same |
 | `--primary` | `var(--ink)` | Same |
 | `--primary-text` | `oklch(from var(--primary) min(l, .5) c h)` | `oklch(from var(--primary) max(l, .74) c h)` |
 | `--focus-ring` | `var(--accent-ink)` | `var(--accent)` |

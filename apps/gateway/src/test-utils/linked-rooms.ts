@@ -33,7 +33,7 @@ export function latch<T = void>() {
   return { promise, resolve };
 }
 
-export async function startDesktop(origin: string, key: string, linkName: string, extraConfig?: Record<string, unknown>) {
+export async function startDesktop(origin: string, key: string, linkName: string, extraConfig?: Record<string, unknown>, pilotName = "pilot") {
   fastDeviceLinks();
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "mage-room-desktop-"));
   await fs.mkdir(path.join(home, ".mage"));
@@ -44,7 +44,7 @@ export async function startDesktop(origin: string, key: string, linkName: string
       fileURLToPath(new URL("../relay/remote-gateway.fixture.ts", import.meta.url))], {
       cwd: fileURLToPath(new URL("../..", import.meta.url)),
       stdio: ["ignore", "pipe", "pipe", "ipc"],
-      env: { ...process.env, FIXTURE_HOME: home, FIXTURE_AGENTS: "pilot,scout,Iris", FIXTURE_LEND_ROOMS: "1",
+      env: { ...process.env, FIXTURE_HOME: home, FIXTURE_AGENTS: `pilot:${pilotName},scout,Iris`, FIXTURE_LEND_ROOMS: "1",
         FIXTURE_REPLY: "Checked by the local pilot.", FIXTURE_CONFIG: JSON.stringify(extraConfig ?? {}) },
     });
     const exited = once(child, "exit");
@@ -175,10 +175,10 @@ export async function deviceKey(hub: Gateway, user: "alice" | "bob") {
 
 type LinkFixtureOptions = Pick<NonNullable<Parameters<typeof startDurableTestGateway>[0]>, "afterRoomCommit" | "fixture" | "startChannels">
   & { user?: "alice" | "bob"; switchable?: boolean; lends?: boolean; linkName?: string; irisYaml?: string; irisFiles?: Record<string, Buffer>;
-    hubAgents?: string[]; hubExtensions?: Extension[]; hubConfig?: Record<string, unknown>; desktopConfig?: Record<string, unknown> };
+    hubAgents?: string[]; pilotName?: string; hubExtensions?: Extension[]; hubConfig?: Record<string, unknown>; desktopConfig?: Record<string, unknown> };
 
 export async function linkedGateways(
-  { user = "alice", switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, hubAgents = [], hubExtensions = [], hubConfig, desktopConfig,
+  { user = "alice", switchable, lends = true, linkName = "ridge", irisYaml = "", irisFiles = {}, hubAgents = [], hubExtensions = [], hubConfig, desktopConfig, pilotName,
     ...options }: LinkFixtureOptions = {},
 ) {
   fastDeviceLinks();
@@ -197,7 +197,7 @@ export async function linkedGateways(
   try {
     const { origin, key } = await deviceKey(hub, user);
     transport = switchable ? await switchableLink(new URL(origin)) : undefined;
-    desktop = await startDesktop(transport?.url ?? origin, key, linkName, desktopConfig);
+    desktop = await startDesktop(transport?.url ?? origin, key, linkName, desktopConfig, pilotName);
     return { hub, desktop, links: desktop.links, transport };
   } catch (error) {
     await desktop?.close();

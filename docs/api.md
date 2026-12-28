@@ -800,7 +800,7 @@ All these routes return 404 when Durable mode (Natural conversations) is off.
 | Request | Result |
 | --- | --- |
 | `GET /api/agents/:id/agent-runs` | `{ items: AgentRun[] }`, newest first. It includes the runs where the agent asks or is asked. |
-| `GET /api/agents/:id/agent-runs/:runId` | `AgentRunDetail`. An unknown run, a hidden run, or a run of other agents returns 404. With `?tree=visible` (used by the conversation page), the caller, path, children, waits and `ask_agent` steps name no hidden agent. |
+| `GET /api/agents/:id/agent-runs/:runId` | `AgentRunDetail`. An unknown run, a hidden run, or a run of other agents returns 404. For a run outside a room, the caller, path, children, waits, `ask_agent` steps and `steps.live.activity` name no agent of this gateway that the viewer cannot use. The first agent of the conversation keeps its name. A viewer who cannot use each agent gets no `steps.live.activity`. `?tree=visible` gives the same answer. |
 | `POST /api/agents/:id/agent-runs/:runId/stop` | `{ status: "stopped" \| "already_finished" }`. It stops the run and all runs below it. It returns the same 404 as the detail route. |
 | `POST /api/schedules/:agentId/:id/stop` | `{ status: "stopped" \| "already_finished" }`. It has the access rule of "Run now". It returns 409 while the check script runs. |
 

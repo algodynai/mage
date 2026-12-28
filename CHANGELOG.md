@@ -20,6 +20,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Agent runs and private job and webhook runs can now list, search and read their own current conversation with `session_history`.
 - The scheduler keeps the last result of each job after a reload and a restart, so the Jobs dot no longer stays on after a job works again.
 - Only an agent manager can switch a paused Team job on or off.
+- The details of an agent run no longer show the name, task or reply of an agent that you cannot use. A first agent on a linked gateway keeps its display name, and a viewer who can use each agent also sees refused `ask_agent` calls.
 - Durable store migration verifies `agent.sqlite-wal` matches before deleting `.moving/` during cross-volume recovery, preventing WAL data loss on interrupted moves.
 - Live `steps.live.activity` is omitted from `visibleTree().steps` when an agent can be hidden from the viewer, matching the conversation timeline.
 - Scheduler first-start cleanup no longer writes `scheduler-state.json` or arms stale past one-shot jobs when disabling them fails.

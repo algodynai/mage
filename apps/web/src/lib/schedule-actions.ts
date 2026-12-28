@@ -81,12 +81,14 @@ export function createScheduleActions(
   };
 
   const toggleEnabled = async (job: ScheduleJob, enabled: boolean) => {
-    if (job.id in pending()) return;
+    if (job.id in pending()) return false;
     const run = mutation();
     setPending((current) => ({ ...current, [job.id]: enabled }));
     setError(null);
+    let saved = false;
     try {
       await updateSchedule(run.agentId, job.id, { enabled }, run.gateway);
+      saved = true;
       if (run.live()) void refreshScheduleAlerts(run.gateway);
     } catch (cause) {
       if (run.live()) setError(cause instanceof Error ? cause.message : "Failed to update scheduled job.");
@@ -96,6 +98,8 @@ export function createScheduleActions(
         if (run.live()) setPending(({ [job.id]: _done, ...rest }) => rest);
       }
     }
+    /** True when the change is saved and still belongs to the shown agent. */
+    return saved && run.live();
   };
 
   let deleteTrigger: HTMLButtonElement | undefined;
@@ -138,12 +142,13 @@ export function createScheduleActions(
       if (job.createdByUserId === requester().user?.id) return "Created by you";
       if (job.createdByDisplayName) return `Created by ${job.createdByDisplayName}`;
     };
-    const enabled = () => pending()[job.id] ?? job.enabled !== false;
+    // A paused job counts as on. Its switch sends `enabled: false`, and the gateway then clears the pause.
+    const enabled = () => pending()[job.id] ?? (job.enabled !== false || !!job.pausedReason);
     const toggling = () => job.id in pending();
     const canToggle = () => singleUser() || (!foreignMine() && (mode() === "owner" || isAdmin()));
     const deleteTitle = () => foreignMine() ? ownerOnlyTitle : canToggle() ? `Delete ${job.name}` : "Only admins can delete Team jobs";
     const toggleTitle = () => foreignMine() ? ownerOnlyTitle : canToggle()
-      ? (enabled() ? "Pause this job" : "Resume this job")
+      ? (enabled() ? "Disable" : "Enable")
       : "Only admins can pause or resume Team jobs";
     const lacksOwner = (option: CredentialMode) => option === "owner" && !job.ownerUserId && !canOwn();
     const modeTitle = (option: CredentialMode, title: string) => foreignMine() ? ownerOnlyTitle

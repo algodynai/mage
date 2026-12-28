@@ -30,6 +30,10 @@ export function formatRunStart(start: string) {
   return `${weekday.format(at)} ${day.format(at)} ${month.format(at)}, ${time.format(at)}`;
 }
 
+export function formatRunDay(at: number) {
+  return `${weekday.format(at)} ${day.format(at)} ${month.format(at)}`;
+}
+
 export const runStatuses = { ok: "Done", error: "Failed", interrupted: "Interrupted", running: "Running" };
 
 export function canRunJob(job: Pick<ScheduleJob, "ownerUserId">, requester: Pick<Requester, "ready" | "unknown" | "multiUser" | "user">) {
@@ -42,6 +46,38 @@ export function runNowError(jobName: string, error: unknown) {
 }
 
 type JobRuns = { key: string; latest: ScheduleRun[]; lastFinished?: ScheduleRun };
+
+/** A job that the scheduler paused until an account is reconnected. */
+export const isPaused = (job: ScheduleJob) => job.enabled === false && !!job.pausedReason;
+
+/** Disabled holds only the jobs that somebody switched off. A paused job stays in Active. */
+export const jobTab = (job: ScheduleJob): "active" | "disabled" => job.enabled !== false || job.pausedReason ? "active" : "disabled";
+
+export function failureReason(error: string | undefined) {
+  const line = firstLine(error);
+  if (!line) return "The last run failed.";
+  const limit = /(?:job timed out after|script exceeded the) (\d+)ms/i.exec(line);
+  if (limit) {
+    const ms = Number(limit[1]);
+    const [amount, unit] = ms < 60_000 ? [Math.round(ms / 1000), "second"] : [Math.round(ms / 60_000), "minute"];
+    return `Stopped after ${amount} ${unit}${amount === 1 ? "" : "s"}, the time limit for this job.`;
+  }
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+export type Attention = { job: ScheduleJob } & ({ kind: "paused" } | { kind: "failed"; at?: number; reason: string; runId?: string });
+
+export type RunLine = {
+  /** Absent for a quiet success, which leaves no stored run. */
+  run?: ScheduleRun;
+  startedAt: number;
+  text: string;
+  title?: string;
+  /** `now` is a job that works again. `past` is a failure that no longer stands. */
+  tone: "running" | "ok" | "now" | "error" | "past" | "interrupted";
+};
+
+const RUN_LINES = 5;
 
 function firstLine(text: string | undefined) {
   return text?.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
@@ -149,6 +185,20 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
     void refreshList();
   };
   const monitoring = () => requester().enableCronMonitoring;
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const toggleRuns = (jobId: string, show = !expanded().has(jobId)) => setExpanded((current) => {
+    const next = new Set(current);
+    if (show) next.add(jobId);
+    else next.delete(jobId);
+    return next;
+  });
+  const closeRuns = () => setExpanded(new Set<string>());
+  // Effects, not memos, read `open`: the panel host that answers it does not exist yet at creation.
+  createEffect(() => {
+    void identity();
+    void open();
+    closeRuns();
+  });
   const histories = createMemo(mapArray(() => monitoring() ? jobs() : [], (job) => {
     const running = createMemo(() => job.state?.runningForMs !== undefined);
     const [result, { refetch: refreshRuns }] = createResource(
@@ -162,7 +212,7 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
           const runs = await fetchScheduleRuns(agentId, jobId, gateway);
           runs.sort((a, b) => Number(b.status === "running") - Number(a.status === "running")
             || Date.parse(b.startedAt) - Date.parse(a.startedAt));
-          return { key, latest: runs.slice(0, 3), lastFinished: runs.find((run) => run.status !== "running") };
+          return { key, latest: runs.slice(0, RUN_LINES + 1), lastFinished: runs.find((run) => run.status !== "running") };
         } catch {
           return value?.key === key ? value : undefined;
         }
@@ -188,7 +238,7 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
       const viewer = requester();
       const isAdmin = actions.isAdmin();
       const mine = generation;
-      if (agent === undefined || !open()) return;
+      if (agent === undefined || !open() || !expanded().has(job.id)) return;
       for (const run of read()?.latest ?? []) {
         if (run.status !== "ok" || !run.finishedAt || run.runKind !== "woke_agent" || !run.sessionId || attempted.has(run.id)) continue;
         attempted.add(run.id);
@@ -201,29 +251,90 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
       id: job.id,
       read,
       outcome: (runId: string) => outcomes[runId],
-      refreshIfRunning: () => {
-        if (!result.loading && read()?.latest[0]?.status === "running") void refreshRuns();
+      // A running run changes. An older linked gateway sends no result, so only the history shows a new one.
+      refreshIfStale: () => {
+        const stale = read()?.latest[0]?.status === "running"
+          || (job.state?.lastRunAtMs === undefined && job.state?.lastStatus === undefined);
+        if (!result.loading && stale) void refreshRuns();
       },
     };
   }));
   const refresh = () => { if (!loaded.loading) void refreshList(); };
-  createEffect(() => {
-    const listRunning = jobs().some((job) => job.state?.runningForMs !== undefined);
-    const ledgerRunning = histories().some((entry) => entry.read()?.latest[0]?.status === "running");
-    if (!identity() || !(listRunning || ledgerRunning || (monitoring() && open()))) return;
-    const poll = setInterval(() => {
-      refresh();
-      for (const entry of histories()) entry.refreshIfRunning();
-    }, 2_000);
-    onCleanup(() => clearInterval(poll));
-  });
   const historyByJob = createMemo(() => new Map(histories().map((entry) => [entry.id, entry])));
   const history = (id: string) => historyByJob().get(id)?.read();
   const runs = (id: string) => history(id)?.latest;
+  // The last result of a job. The stored run is the fallback for an older linked gateway, which sends neither field.
+  const needsAttention = (job: ScheduleJob) => {
+    if (isPaused(job)) return true;
+    if (job.enabled === false) return false;
+    if (job.state?.lastStatus) return job.state.lastStatus === "error";
+    return job.state?.lastRunAtMs === undefined && history(job.id)?.lastFinished?.status === "error";
+  };
+  const needs = createMemo(() => jobs().filter(needsAttention).map((job): Attention => {
+    if (isPaused(job)) return { job, kind: "paused" };
+    const stored = history(job.id)?.lastFinished;
+    const at = job.state?.lastRunAtMs;
+    // A run that started before the last result is an older run, not the failed one.
+    const failed = stored?.status === "error" && (at === undefined || Date.parse(stored.startedAt) >= at - 1_000) ? stored : undefined;
+    return { job, kind: "failed", at: at ?? (failed && Date.parse(failed.startedAt)),
+      reason: failureReason(job.state?.lastError ?? failed?.error), runId: failed?.id };
+  }));
+  const refreshAll = () => {
+    refresh();
+    for (const entry of histories()) entry.refreshIfStale();
+  };
+  const [pollEvery, setPollEvery] = createSignal<number>();
+  createEffect(() => {
+    const busy = open() || jobs().some((job) => job.state?.runningForMs !== undefined)
+      || histories().some((entry) => entry.read()?.latest[0]?.status === "running");
+    // With the panel closed, a slow read lets the dot clear without a click.
+    setPollEvery(!identity() ? undefined : busy ? 2_000 : needs().length ? 30_000 : undefined);
+  });
+  createEffect(() => {
+    const every = pollEvery();
+    if (!every) return;
+    const poll = setInterval(refreshAll, every);
+    onCleanup(() => clearInterval(poll));
+  });
+  window.addEventListener("focus", refreshAll);
+  onCleanup(() => window.removeEventListener("focus", refreshAll));
+
+  function runLines(job: ScheduleJob): RunLine[] {
+    const stored = history(job.id);
+    if (!stored) return [];
+    const state = job.state;
+    const last = stored.lastFinished;
+    const quiet = state?.lastStatus === "ok" && state.lastRunAtMs !== undefined
+      && (!last || state.lastRunAtMs > Date.parse(last.startedAt)) ? state.lastRunAtMs : undefined;
+    // A reconnect removes the old result: the last run has a time and no status.
+    const resumed = state?.lastRunAtMs !== undefined && state.lastStatus === undefined;
+    const lines = stored.latest.map((run, index): RunLine => {
+      const startedAt = Date.parse(run.startedAt);
+      if (run.status === "running") return { run, startedAt, text: "Running", tone: "running" };
+      if (run.status === "error") {
+        const reason = failureReason(run.error);
+        const stands = run === last && quiet === undefined && !resumed;
+        return { run, startedAt, title: run.error, tone: stands ? "error" : "past",
+          text: /fail/i.test(reason) ? reason : `Failed: ${reason}` };
+      }
+      if (run.status === "interrupted") return { run, startedAt, title: run.error, tone: "interrupted", text: firstLine(run.error) ?? "Interrupted" };
+      const reply = outcomeOf(job.id, run.id);
+      const recovered = !reply && stored.latest.slice(index + 1).find((older) => older.status !== "running")?.status === "error";
+      return { run, startedAt, title: reply, tone: recovered ? "now" : "ok", text: reply ?? (recovered ? "Working again" : "Done") };
+    });
+    if (quiet !== undefined) {
+      const recovered = last?.status === "error";
+      lines.splice(lines[0]?.tone === "running" ? 1 : 0, 0, { startedAt: quiet, tone: recovered ? "now" : "ok",
+        text: recovered ? "Working again" : "Done, nothing to report", title: "Quiet runs are not saved in the run history" });
+    }
+    return lines.slice(0, RUN_LINES);
+  }
   const [starting, setStarting] = createStore<Record<string, boolean>>({});
   const [runNotice, setRunNotice] = createSignal<string>();
   const [creating, setCreating] = createSignal(false);
   const [dirty, setDirty] = createSignal(false);
+  // Jobs whose recovery the panel announces. They survive a closed panel, for example during a reconnect.
+  const awaited = { paused: new Map<string, string>(), rerun: new Map<string, number | undefined>() };
   let actionGeneration = 0;
   createComputed(() => {
     void identity();
@@ -232,6 +343,8 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
     setRunNotice(undefined);
     setCreating(false);
     setDirty(false);
+    awaited.paused.clear();
+    awaited.rerun.clear();
   });
   onCleanup(() => { actionGeneration++; });
   const canCreate = () => !!target();
@@ -249,6 +362,7 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
       await runScheduleNow(scope.agentId, job.id, scope.gateway);
       if (live() && !monitoring()) setRunNotice(`Started ${job.name}.`);
       if (live()) await refreshList();
+      return live();
     } catch (error) {
       if (!live()) return;
       const conflict = error instanceof ScheduleAlreadyRunningError;
@@ -279,11 +393,12 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
       if (live()) setCreating(false);
     }
   }
-  const outcome = (jobId: string, runId: string) => historyByJob().get(jobId)?.outcome(runId);
+  const outcomeOf = (jobId: string, runId: string) => historyByJob().get(jobId)?.outcome(runId);
   const attention = () => {
-    const failed = jobs().filter((job) => (job.state?.lastStatus ?? history(job.id)?.lastFinished?.status) === "error");
-    if (failed.length === 1) return `Last ${failed[0].name} run failed`;
-    if (failed.length > 1) return `${failed.length} jobs failed on their last run`;
+    const [first, ...rest] = needs();
+    if (!first) return;
+    if (rest.length) return `${rest.length + 1} jobs need attention`;
+    return first.kind === "paused" ? `${first.job.name}: reconnect ${first.job.pausedReason!.integration}` : `${first.job.name} failed`;
   };
   const nextHint = () => {
     let next: { name: string; at: number } | undefined;
@@ -293,7 +408,7 @@ export function createAgentJobs(agentId: Accessor<string | undefined>, gateway: 
     }
     if (next) return `Next: ${next.name}, ${formatNextRun(next.at)}`;
   };
-  return { jobs, runs, outcome, monitoring, agentId, actions, attention, nextHint, refresh, noteJobEvent,
+  return { jobs, runs, runLines, needs, awaited, expanded, toggleRuns, closeRuns, monitoring, agentId, gateway, actions, attention, nextHint, refresh, noteJobEvent,
     canCreate, canRun, isRunning, runNow, starting, runNotice, create, creating, identity, dirty, setDirty,
     isSuperadmin: () => requester().isSuperadmin,
     loading: () => !!agentId() && (!identity() || (loaded.loading && !current())), error: () => current()?.error };

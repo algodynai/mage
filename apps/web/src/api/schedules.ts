@@ -3,7 +3,7 @@ import { API_BASE, apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 export { fetchScheduleAlerts } from "./schedule-alerts";
 
-export type ScheduleJob = StoredScheduleJob & { createdByDisplayName?: string; ownerDisplayName?: string; state?: { nextRunAtMs?: number; lastStatus?: "ok" | "error"; lastRunAtMs?: number; runningForMs?: number; stoppable?: boolean } };
+export type ScheduleJob = StoredScheduleJob & { createdByDisplayName?: string; ownerDisplayName?: string; state?: { nextRunAtMs?: number; lastStatus?: "ok" | "error"; lastError?: string; lastRunAtMs?: number; runningForMs?: number; stoppable?: boolean } };
 
 export async function fetchScheduleRunTrace(agentId: string, jobId: string, runId: string, gateway?: GatewayName): Promise<ScheduleRunTrace> {
   const controller = new AbortController();

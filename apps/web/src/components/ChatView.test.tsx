@@ -3630,10 +3630,10 @@ describe("ChatView abort handling", () => {
       const panel = getByRole(container, "region", { name: "Jobs" });
       await within(panel).findByText("Bank sync");
       expect(jobs.getAttribute("aria-pressed")).toBe("true");
-      expect(getByText(panel, "1 job")).toBeTruthy();
+      expect(getByRole(panel, "heading", { name: "1 job needs attention" })).toBeTruthy();
       expect(getByText(panel, "Bank sync")).toBeTruthy();
-      expect(getByText(panel, /Monday and Thursday at .* · next /)).toBeTruthy();
-      expect(getByRole(panel, "button", { name: "Run Bank sync now" })).toBeTruthy();
+      expect(getByText(panel, /^Next .* · Monday and Thursday at /)).toBeTruthy();
+      expect(getByRole(panel, "button", { name: "Run again" })).toBeTruthy();
       fireEvent.click(getByRole(panel, "button", { name: "New job" }));
       fireEvent.input(within(panel).getByLabelText("Prompt"), { target: { value: "Prepare a brief" } });
       fireEvent.click(getByRole(panel, "button", { name: "Close panel" }));
@@ -3647,6 +3647,61 @@ describe("ChatView abort handling", () => {
       expect(getByRole(container, "button", { name: "Jobs, needs attention" })).toBeTruthy();
     } finally {
       dispose();
+    }
+  });
+
+  it.each([
+    { jobs: [{ state: { lastStatus: "error" } }], warning: "Bank sync failed" },
+    { jobs: [{ enabled: false, pausedReason: { kind: "credentials", integration: "Google", at: "2026-12-27T18:00:00Z" } }], warning: "Bank sync: reconnect Google" },
+    { jobs: [{ state: { lastStatus: "error" } }, { id: "two", state: { lastStatus: "error" } }], warning: "2 jobs need attention" },
+    { jobs: [{ enabled: false, state: { lastStatus: "error" } }], warning: undefined },
+    { jobs: [{ state: { lastRunAtMs: 1 } }], warning: undefined },
+  ])("names the job behind the Jobs dot: $warning", async ({ jobs, warning }) => {
+    const caps = { version: 2, agents: ["agent-1"], multiUser: false, extensions: { scheduler: true } };
+    setCapabilitiesForTests(caps);
+    fetchCapabilitiesMock.mockResolvedValue(caps);
+    const fetchFixture = vi.fn(async (input: RequestInfo | URL) => String(input).startsWith("/api/schedules?agent=")
+      ? Response.json(jobs.map((more) => ({ id: "bank", name: "Bank sync", schedule: { cron: "0 7 * * *" }, payload: {}, ...more })))
+      : Response.json({}));
+    vi.stubGlobal("fetch", fetchFixture);
+    const { container, dispose } = renderView();
+    try {
+      const button = await within(container).findByRole("button", { name: /^Jobs/ });
+      await waitFor(() => expect(fetchFixture.mock.calls.some(([url]) => String(url).startsWith("/api/schedules?agent="))).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fireEvent.pointerOver(button);
+      const tooltip = getByRole(document.body, "tooltip");
+      if (warning) {
+        expect(button.getAttribute("aria-label")).toBe("Jobs, needs attention");
+        expect(getByText(tooltip, warning)).toBeTruthy();
+      } else {
+        expect(button.getAttribute("aria-label")).toBe("Jobs");
+        expect(tooltip.textContent).toBe("Jobs");
+      }
+      fireEvent.pointerOut(button);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("clears the Jobs dot with the panel closed, after 30 seconds", async () => {
+    const caps = { version: 2, agents: ["agent-1"], multiUser: false, extensions: { scheduler: true } };
+    setCapabilitiesForTests(caps);
+    fetchCapabilitiesMock.mockResolvedValue(caps);
+    let lastStatus = "error";
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).startsWith("/api/schedules?agent=")
+      ? Response.json([{ id: "bank", name: "Bank sync", schedule: { cron: "0 7 * * *" }, payload: {}, state: { lastStatus } }])
+      : Response.json({})));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { container, dispose } = renderView();
+    try {
+      await within(container).findByRole("button", { name: "Jobs, needs attention" });
+      lastStatus = "ok";
+      await vi.advanceTimersByTimeAsync(30_000);
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Jobs" })).toBeTruthy());
+    } finally {
+      dispose();
+      vi.useRealTimers();
     }
   });
 
@@ -3749,7 +3804,8 @@ describe("ChatView abort handling", () => {
         text: "Sample bank check", timestamp: 2, status: "done", run: "job:bank:two",
       }] });
       await waitFor(() => expect(queryByRole(container, "button", { name: "Jobs" })).toBeTruthy());
-      expect(queryByText(container, "Bank unavailable")).toBeTruthy();
+      // The job leaves the attention section, and its runs stay hidden.
+      expect(queryByText(container, "Bank unavailable")).toBeNull();
     } finally {
       dispose();
       vi.useRealTimers();

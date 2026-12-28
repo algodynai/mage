@@ -1,21 +1,18 @@
 import { For, Show, createMemo } from "solid-js";
 import { A } from "@solidjs/router";
 import { scheduleAlertsFor } from "../lib/schedule-alerts";
-import { qualifyAgentRoute } from "../api/gateway";
+import { connectHref } from "../lib/connect-href";
 
 /** `gateway` is the resolved gateway of the agent. Alerts and links stay on that gateway. */
 export function ScheduleAlertsBanner(props: { agentId: string; schedulesAgentId?: string; gateway?: string }) {
   const alerts = createMemo(() => scheduleAlertsFor(props.gateway).filter((alert) => alert.agentId === props.agentId));
-  const connectionsPath = () => `/chat/${encodeURIComponent(props.agentId)}?panel=extensions&tab=connections`;
-  // A remote path names the raw remote agent. It must keep the gateway, or fall back to the Connections panel.
-  const connectHref = (path: string | undefined) => (path ? qualifyAgentRoute(path, props.agentId, props.gateway) : undefined) ?? connectionsPath();
   return (
     <Show when={alerts().length}>
       <div class="schedule-alerts" role="region" aria-label="Paused scheduled jobs">
         <For each={alerts().slice(0, 3)}>{(alert) => (
           <div class="schedule-alert-row">
             <span>{alert.jobName} is paused. Once {alert.pausedReason.integration} is reconnected, this job runs again by itself.</span>
-            <A href={connectHref(alert.pausedReason.connectPath)}>Reconnect</A>
+            <A href={connectHref(props.agentId, props.gateway, alert.pausedReason.connectPath)}>Reconnect</A>
           </div>
         )}</For>
         <Show when={alerts().length > 3}>

@@ -11,6 +11,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- The Jobs panel opens on an **Active** tab, and switched-off jobs are under **Disabled**. Jobs that need attention are on top, with the reason and the fix. Runs are hidden until you select **Show runs**, and rows keep their place while the panel is open. A switch off or on has an **Undo**.
+- The Jobs dot now also shows a job that is paused for a reconnect, and ignores jobs that you switched off.
 - A scheduled job that paused to reconnect an account now runs again by itself after the reconnect, or after a successful **Run now**. The chat banner has no **Resume** button.
 
 ### Fixed

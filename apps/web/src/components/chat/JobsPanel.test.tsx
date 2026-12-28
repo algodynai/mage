@@ -36,7 +36,13 @@ function mount(requester: Accessor<Requester> = () => local, agent: Accessor<str
   return within(root);
 }
 
-it("pauses and resumes a job by PATCH with monitoring off", async () => {
+const tab = (panel: ReturnType<typeof within>, name: "Active" | "Disabled") => panel.getByRole("tab", { name: new RegExp(`^${name}`) });
+const names = () => [...document.querySelectorAll("strong[data-job-id]")].map((element) => element.textContent);
+async function showRuns(panel: ReturnType<typeof within>, name = "Bank sync") {
+  fireEvent.click(await panel.findByRole("button", { name: `Show runs of ${name}` }));
+}
+
+it("switches a job off and on by PATCH with monitoring off", async () => {
   let enabled = true;
   const patches: unknown[] = [];
   const fetchFixture = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -54,14 +60,17 @@ it("pauses and resumes a job by PATCH with monitoring off", async () => {
   const panel = mount();
   const control = await panel.findByRole("switch", { name: "Run Bank sync on schedule", checked: true });
   fireEvent.click(control);
-  await panel.findByText("Paused");
-  await waitFor(() => expect(control.hasAttribute("aria-disabled")).toBe(false));
-  expect(control.getAttribute("aria-checked")).toBe("false");
-  fireEvent.click(control);
+  await panel.findByText("Bank sync moved to Disabled.");
+  expect(panel.queryByText("Bank sync")).toBeNull();
+  fireEvent.click(tab(panel, "Disabled"));
+  expect(panel.queryByText("Bank sync moved to Disabled.")).toBeNull();
+  fireEvent.click(panel.getByRole("switch", { name: "Run Bank sync on schedule", checked: false }));
+  await panel.findByText("Bank sync is on.");
+  fireEvent.click(tab(panel, "Active"));
   await panel.findByRole("switch", { name: "Run Bank sync on schedule", checked: true });
   await waitFor(() => expect(patches).toEqual([{ enabled: false }, { enabled: true }]));
   expect(fetchFixture.mock.calls.some(([path]) => String(path).endsWith("/runs"))).toBe(false);
-  expect(panel.queryByText("No runs yet.")).toBeNull();
+  expect(panel.queryByRole("button", { name: /runs of/ })).toBeNull();
 });
 
 it("keeps a job on cancel and deletes it after confirmation", async () => {
@@ -90,7 +99,8 @@ it("keeps a job on cancel and deletes it after confirmation", async () => {
   fireEvent.click(panel.getByRole("menuitem", { name: "Delete" }));
   dialog = panel.getByRole("alertdialog", { name: "Delete “Bank sync”?" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete job" }));
-  await panel.findByText("No scheduled jobs yet. Create one, or ask Ledger in chat.");
+  await panel.findByRole("heading", { name: "No active jobs" });
+  expect(panel.getByText("Create one, or ask Ledger in chat.")).toBeTruthy();
   expect(fetchFixture).toHaveBeenCalledWith("/api/schedules/ledger/bank", expect.objectContaining({ method: "DELETE" }));
 });
 
@@ -123,31 +133,32 @@ it("switches a multi-user job between Mine and Team", async () => {
   expect(fetchFixture).toHaveBeenCalledWith("/api/schedules/ledger/bank", expect.objectContaining({ method: "PATCH", body: '{"credentialMode":"team"}' }));
 });
 
-it("shows only the three newest runs with the ongoing run first and trace links", async () => {
+it("keeps runs hidden until asked, then shows five with the ongoing run first", async () => {
   const startedAt = new Date(2025, 11, 1, 7).toISOString();
   const finishedAt = new Date(2025, 11, 1, 7, 0, 41).toISOString();
+  const older = (id: string, day: number) => ({ id, status: "ok", startedAt: `2025-11-${day}T07:00:00Z`, finishedAt: `2025-11-${day}T07:02:10Z` });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     if (String(input) === "/api/schedules/ledger/bank/runs") return Response.json({ runs: [
-      { id: "interrupted", status: "interrupted", startedAt: "2025-11-25T07:00:00Z", finishedAt: "2025-11-25T07:02:10Z" },
-      { id: "failed", status: "error", startedAt, finishedAt, error: "Bank unavailable\nInternal detail" },
+      older("fourth", 23), older("sixth", 21),
+      { id: "failed", status: "error", startedAt, finishedAt, error: "bank unavailable\nInternal detail" },
       { id: "ongoing", status: "running", startedAt: new Date(Date.now() - 3_000).toISOString() },
-      { id: "done", status: "ok", startedAt: "2025-11-27T07:00:00Z", finishedAt: "2025-11-27T07:02:10Z" },
+      older("second", 27), older("third", 25),
     ] });
     return Response.json([job]);
   }));
   const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
-  const failure = await panel.findByRole("link", { name: /^Failed run of Bank sync, Mon 1 Dec, / });
-  expect(within(failure).getByText("Bank unavailable").title).toBe("Bank unavailable\nInternal detail");
-  expect(within(failure).getByText("41s")).toBeTruthy();
+  await panel.findByRole("button", { name: "Show runs of Bank sync" });
+  expect(panel.queryAllByRole("link")).toHaveLength(0);
+  await showRuns(panel);
   const links = panel.getAllByRole("link");
-  expect(links.map((link) => link.getAttribute("href"))).toEqual([
-    "/agents/ledger/schedules/bank/runs/ongoing",
-    "/agents/ledger/schedules/bank/runs/failed",
-    "/agents/ledger/schedules/bank/runs/done",
-  ]);
-  expect(within(links[0]).getByText("Running")).toBeTruthy();
-  expect(within(links[2]).getByText("2m 10s")).toBeTruthy();
-  expect(panel.queryByText("Interrupted")).toBeNull();
+  expect(links.map((link) => link.getAttribute("href"))).toEqual(
+    ["ongoing", "failed", "second", "third", "fourth"].map((id) => `/agents/ledger/schedules/bank/runs/${id}`));
+  expect(within(links[0]!).getByText("Running")).toBeTruthy();
+  expect(within(links[1]!).getByText("Failed: Bank unavailable").title).toBe("bank unavailable\nInternal detail");
+  expect(within(links[1]!).getByText("41s")).toBeTruthy();
+  expect(within(links[2]!).getByText("2m 10s")).toBeTruthy();
+  fireEvent.click(panel.getByRole("button", { name: "Hide runs of Bank sync" }));
+  expect(panel.queryAllByRole("link")).toHaveLength(0);
 });
 
 it("reads the final reply from the trace of a pinned legacy run named like a Durable run", async () => {
@@ -170,6 +181,7 @@ it("reads the final reply from the trace of a pinned legacy run named like a Dur
   });
   vi.stubGlobal("fetch", fetchFixture);
   const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
+  await showRuns(panel);
   const result = await panel.findByText("7 of 8 accounts synced");
   expect(result.title).toBe("7 of 8 accounts synced");
   expect(panel.queryByText("Remaining: Savings")).toBeNull();
@@ -208,11 +220,14 @@ it.each([
   });
   vi.stubGlobal("fetch", fetchFixture);
   const panel = mount(() => ({ ...local, enableCronMonitoring: true, multiUser: true, isStaff: role === "admin", user: { id: "alice", role }, gateway }), () => id);
+  await showRuns(panel);
+  await showRuns(panel, "Monthly report");
   await panel.findByText("Mine reply");
   if (role === "admin") await panel.findByText("Team reply");
   else expect(panel.queryByText("Team reply")).toBeNull();
   expect(panel.queryByText("Narration")).toBeNull();
-  expect(panel.getAllByText("Done")).toHaveLength(3);
+  await waitFor(() => expect(panel.queryAllByText("Done")).toHaveLength(role === "admin" ? 1 : 2));
+  expect(panel.getAllByRole("link", { name: /^Done run of/ })).toHaveLength(3);
   const outcomes = fetchFixture.mock.calls.map(([url]) => new URL(String(url), "http://localhost")).filter((url) => url.searchParams.has("run"));
   expect(outcomes.map((url) => [url.pathname, url.searchParams.get("run")]).sort()).toEqual(role === "admin"
     ? [[`${feed}/feed`, "job:bank:one"], [`${feed}/team-runs/feed`, "job:report:one"]]
@@ -229,6 +244,7 @@ it("shows no outcome when an older linked gateway answers with the Main chat", a
   });
   vi.stubGlobal("fetch", fetchFixture);
   const panel = mount(() => ({ ...local, gateway: "studio", enableCronMonitoring: true, multiUser: true, user: { id: "alice", role: "user" } }), () => "ledger@studio");
+  await showRuns(panel);
   await panel.findByText("Done");
   await waitFor(() => expect(fetchFixture.mock.calls.some(([path]) => String(path).includes("/feed?"))).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -261,15 +277,16 @@ it("shows the saved private-items preference and pauses a foreign job's controls
   try {
     const fetchFixture = vi.fn(async () => Response.json([{
       ...job, credentialMode: "owner", ownerUserId: "bob", ownerDisplayName: "Bob", enabled: false,
-      pausedReason: { kind: "credentials", integration: "Drive" },
+      pausedReason: { kind: "credentials", integration: "Drive", at: "2026-12-27T18:00:00Z" },
     }]));
     vi.stubGlobal("fetch", fetchFixture);
     const panel = mount(() => ({ ...local, multiUser: true, isSuperadmin: true, user: { id: "alice", role: "superadmin" } }));
-    const control = await panel.findByRole("switch", { name: "Run Bank sync on schedule", checked: false });
+    const control = await panel.findByRole("switch", { name: "Run Bank sync on schedule", checked: true });
     expect(control.hasAttribute("disabled")).toBe(true);
     expect(control.title).toBe("Only the owner can change this job");
     expect(panel.getByText("Owned by Bob")).toBeTruthy();
-    expect(panel.getByText("Paused: reconnect Drive")).toBeTruthy();
+    expect(panel.getByText("Once Drive is reconnected, this job runs again by itself.")).toBeTruthy();
+    expect(panel.queryByRole("link", { name: "Reconnect Drive" })).toBeNull();
     fireEvent.click(panel.getByRole("button", { name: "More for Bank sync" }));
     const restricted = [...panel.getAllByRole("menuitemradio"), panel.getByRole("menuitem", { name: "Delete" })];
     for (const item of restricted) {
@@ -302,8 +319,10 @@ it("drops a pending reply when the chat switches to a different gateway and agen
   const [agent, setAgent] = createSignal("ledger");
   const [gateway, setGateway] = createSignal<string>();
   const panel = mount(() => ({ ...local, gateway: gateway(), enableCronMonitoring: true }), agent);
+  await showRuns(panel);
   await waitFor(() => expect(fetchFixture).toHaveBeenCalledWith("/api/schedules/ledger/bank/runs/same/trace", expect.anything()));
   batch(() => { setAgent("other"); setGateway("desk"); });
+  await showRuns(panel, "Desk sync");
   await panel.findByRole("link", { name: /^Done run of Desk sync/ });
   trace.resolve(Response.json({ run, messages: [{ role: "assistant", content: [{ type: "text", text: "Old private reply" }] }] }));
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -331,6 +350,7 @@ it.each([403, 404])("keeps Done and avoids rereading an unavailable reply (%s)",
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
   try {
     const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
+    await showRuns(panel);
     await panel.findAllByText("Done");
     await vi.advanceTimersByTimeAsync(4_000);
     const requests = fetchFixture.mock.calls.map(([url]) => url);
@@ -405,6 +425,7 @@ it("shows Done without substituting earlier narration for an empty final reply",
   });
   vi.stubGlobal("fetch", fetchFixture);
   const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
+  await showRuns(panel);
   await panel.findAllByText("Done");
   expect(fetchFixture).toHaveBeenCalledWith("/api/schedules/ledger/bank/runs/legacy/trace", expect.anything());
   expect(fetchFixture).toHaveBeenCalledWith("/api/agents/ledger/feed?run=job%3Abank%3Aone&limit=50", expect.anything());
@@ -426,6 +447,8 @@ it("starts a paused job once and waits for the refresh before releasing Run now"
   });
   vi.stubGlobal("fetch", fetchFixture);
   const panel = mount();
+  await panel.findByRole("heading", { name: "No active jobs" });
+  fireEvent.click(tab(panel, "Disabled"));
   const play = await panel.findByRole<HTMLButtonElement>("button", { name: "Run Bank sync now" });
   expect(play.disabled).toBe(false);
   fireEvent.click(play);
@@ -657,15 +680,15 @@ it("lets a superadmin reveal other users' private jobs with the eye, even when n
   const eye = await panel.findByRole("button", { name: "Show other users’ private items" });
   expect(eye.getAttribute("aria-pressed")).toBe("false");
   expect(panel.queryByText("VAT reminder")).toBeNull();
-  await panel.findByText(/No scheduled jobs yet/);
+  await panel.findByRole("heading", { name: "No active jobs" });
   fireEvent.click(eye);
   expect(eye.getAttribute("aria-pressed")).toBe("true");
-  expect(panel.getByText("1 job")).toBeTruthy();
+  expect(tab(panel, "Active").textContent).toBe("Active1");
   expect(panel.getByText("VAT reminder")).toBeTruthy();
   expect(panel.getByText("Owned by Bob")).toBeTruthy();
   expect(panel.queryByRole("button", { name: "Run VAT reminder now" })).toBeNull();
   // The eye sits before New job.
-  const order = [...panel.getByText("1 job").parentElement!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent);
+  const order = [...panel.getByRole("button", { name: "New job" }).parentElement!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent);
   expect(order).toEqual(["Show other users’ private items", "New job"]);
   fireEvent.click(eye);
   await waitFor(() => expect(panel.queryByText("VAT reminder")).toBeNull());
@@ -677,4 +700,234 @@ it("gives a member no eye", async () => {
   const panel = mount(() => ({ ...local, multiUser: true, user: { id: "alice", role: "member" } }));
   await panel.findByText("Bank sync");
   expect(panel.queryByRole("button", { name: "Show other users’ private items" })).toBeNull();
+});
+
+const at = (day: number, hour = 7) => new Date(2026, 11, day, hour).getTime();
+const cron = { cron: "0 7 * * *" };
+const sample = (id: string, name: string, more: Record<string, unknown> = {}) => ({ id, name, schedule: cron, payload: { message: `Do ${name}` }, ...more });
+
+it("opens on Active and keeps switched-off jobs under Disabled, newest last run first", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+    sample("late", "Late report", { state: { nextRunAtMs: at(29, 18) } }),
+    sample("never", "Never ran", { enabled: false }),
+    sample("old", "Old digest", { enabled: false, state: { lastRunAtMs: new Date(2026, 10, 2, 7).getTime() } }),
+    sample("script", "Log summary", { enabled: false, payload: { script: "scripts/error-log-summary.sh" }, state: { lastRunAtMs: new Date(2026, 10, 26, 7).getTime() } }),
+    sample("soon", "Soon report", { state: { nextRunAtMs: at(29, 8) } }),
+  ])));
+  const panel = mount();
+  await panel.findByText("Soon report");
+  expect(names()).toEqual(["Soon report", "Late report"]);
+  expect(tab(panel, "Active").textContent).toBe("Active2");
+  expect(tab(panel, "Disabled").textContent).toBe("Disabled3");
+  fireEvent.click(tab(panel, "Disabled"));
+  expect(names()).toEqual(["Log summary", "Old digest", "Never ran"]);
+  expect(panel.getByText(/^Last run Thu 26 Nov · Every day at/)).toBeTruthy();
+  expect(panel.getByText("Runs scripts/error-log-summary.sh")).toBeTruthy();
+  expect(panel.getByText("Do Old digest")).toBeTruthy();
+});
+
+it.each([
+  { gateway: undefined, agent: "ledger", href: "/agents/ledger/connections/google" },
+  { gateway: "desk", agent: "ledger@desk", href: "/agents/ledger%40desk/connections/google" },
+])("puts paused jobs, then failed jobs, on top with the reason and the fix (gateway $gateway)", async ({ gateway, agent, href }) => {
+  const failedRun = { id: "bad", status: "error", startedAt: new Date(at(28)).toISOString(), finishedAt: new Date(at(28)).toISOString(), error: "Job timed out after 1800000ms" };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/feedback/runs")) return Response.json({ runs: [failedRun] });
+    if (url.endsWith("/runs")) return Response.json({ runs: [] });
+    return Response.json([
+      sample("ok", "Backup check", { state: { nextRunAtMs: at(28, 9), lastStatus: "ok" } }),
+      sample("feedback", "Feedback digest", { state: { nextRunAtMs: at(29), lastStatus: "error", lastRunAtMs: at(28), lastError: "Job timed out after 1800000ms" } }),
+      sample("calendar", "Calendar prep", { enabled: false, pausedReason: { kind: "credentials", integration: "Google", connectPath: "/agents/ledger/connections/google", at: new Date(at(27, 18)).toISOString() } }),
+      sample("off", "Switched off", { enabled: false, state: { lastStatus: "error", lastRunAtMs: at(20) } }),
+    ]);
+  }));
+  const panel = mount(() => ({ ...local, gateway, enableCronMonitoring: true }), () => agent);
+  await panel.findByRole("heading", { name: "2 jobs need attention" });
+  expect(names()).toEqual(["Calendar prep", "Feedback digest", "Backup check"]);
+  expect(panel.getByRole("link", { name: "Reconnect Google" }).getAttribute("href")).toBe(href);
+  expect(panel.getByRole("switch", { name: "Run Calendar prep on schedule", checked: true })).toBeTruthy();
+  expect(panel.getByText(/^Paused Sun 27 Dec, /)).toBeTruthy();
+  expect(panel.getByText(/^Failed Mon 28 Dec, /)).toBeTruthy();
+  expect(panel.getByText("Stopped after 30 minutes, the time limit for this job.")).toBeTruthy();
+  expect(await panel.findByRole("button", { name: "Open failed run" })).toBeTruthy();
+  expect(panel.queryByRole("button", { name: "Run Feedback digest now" })).toBeNull();
+  expect(panel.getByRole("button", { name: "Run Backup check now" })).toBeTruthy();
+});
+
+it("runs a failed job again and says that it works, with the focus on the job", async () => {
+  let state: Record<string, unknown> = { lastStatus: "error", lastRunAtMs: at(28), lastError: "bank unavailable" };
+  vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      state = { ...state, runningForMs: 0 };
+      return Response.json({}, { status: 202 });
+    }
+    return Response.json([sample("bank", "Bank sync", { state })]);
+  }));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const panel = mount();
+    await panel.findByText("Bank unavailable");
+    const again = panel.getByRole("button", { name: "Run again" });
+    again.focus();
+    fireEvent.click(again);
+    await panel.findByRole("button", { name: "Running…" });
+    state = { lastStatus: "ok", lastRunAtMs: at(28, 8) };
+    await vi.advanceTimersByTimeAsync(2_000);
+    await panel.findByText("Bank sync works again.");
+    expect(panel.queryByRole("heading", { name: /need/ })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(panel.getByText("Bank sync")));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps each row in its place while next-run times update", async () => {
+  let first = at(28, 8);
+  let second = at(28, 9);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+    sample("a", "Minute gate", { state: { nextRunAtMs: first } }),
+    sample("b", "Merge gate", { state: { nextRunAtMs: second } }),
+  ])));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const panel = mount();
+    await panel.findByText("Minute gate");
+    expect(names()).toEqual(["Minute gate", "Merge gate"]);
+    first = at(28, 11);
+    second = at(28, 10);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await panel.findByText(/11:00/);
+    expect(names()).toEqual(["Minute gate", "Merge gate"]);
+    fireEvent.click(tab(panel, "Disabled"));
+    fireEvent.click(tab(panel, "Active"));
+    expect(names()).toEqual(["Merge gate", "Minute gate"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  { start: true, from: "Active", notice: "Bank sync moved to Disabled.", patches: [{ enabled: false }, { enabled: true }] },
+  { start: false, from: "Disabled", notice: "Bank sync is on.", patches: [{ enabled: true }, { enabled: false }] },
+] as const)("puts a job back with Undo after a switch on the $from tab", async ({ start, from, notice, patches }) => {
+  let enabled: boolean = start;
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PATCH") {
+      const patch = JSON.parse(String(init.body));
+      sent.push(patch);
+      enabled = patch.enabled;
+      return Response.json({});
+    }
+    return Response.json([{ ...job, enabled }]);
+  }));
+  const panel = mount();
+  await panel.findByRole("tab", { name: /^Active/ });
+  fireEvent.click(tab(panel, from));
+  fireEvent.click(await panel.findByRole("switch", { name: "Run Bank sync on schedule" }));
+  await panel.findByText(notice);
+  const undo = panel.getByRole("button", { name: "Undo" });
+  await waitFor(() => expect(document.activeElement).toBe(undo));
+  expect(panel.queryByText("Bank sync")).toBeNull();
+  fireEvent.click(undo);
+  await panel.findByText("Bank sync");
+  expect(panel.queryByText(notice)).toBeNull();
+  expect(sent).toEqual(patches);
+});
+
+it("does not start a finished one-time job from its switch", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ ...job, enabled: false, schedule: { runAt: "2020-01-01T07:00:00Z" } }])));
+  const panel = mount();
+  await panel.findByRole("heading", { name: "No active jobs" });
+  fireEvent.click(panel.getByRole("button", { name: "See 1 disabled job" }));
+  const control = panel.getByRole("switch", { name: "Run Bank sync on schedule" });
+  expect(control.hasAttribute("disabled")).toBe(true);
+  expect(control.title).toBe("This job ran once. Use Run now to run it again.");
+  expect(panel.getByRole("button", { name: "Run Bank sync now" })).toBeTruthy();
+});
+
+it("says that a job works again after a quiet success, and shows a resumed failure as past", async () => {
+  const failed = { id: "bad", status: "error", startedAt: new Date(at(28)).toISOString(), finishedAt: new Date(at(28)).toISOString(), error: "Script failed (exit 2)" };
+  const done = { id: "good", status: "ok", startedAt: new Date(at(27)).toISOString(), finishedAt: new Date(at(27)).toISOString() };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("/runs")
+    ? Response.json({ runs: [failed, done] })
+    : Response.json([{ ...job, state: { lastStatus: "ok", lastRunAtMs: at(28, 12) } }])));
+  const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
+  await showRuns(panel);
+  const group = within(panel.getByRole("group", { name: "Last runs of Bank sync" }));
+  expect(group.getByText("Working again")).toBeTruthy();
+  expect(group.getByText("Script failed (exit 2)")).toBeTruthy();
+  expect(group.getAllByRole("link")).toHaveLength(2);
+  expect(panel.queryByRole("heading", { name: /need/ })).toBeNull();
+});
+
+it("does not say that a job works again when it is switched off after a failed retry", async () => {
+  let enabled = true;
+  let lastRunAtMs = at(28);
+  vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") { lastRunAtMs = at(28, 8); return Response.json({}, { status: 202 }); }
+    if (init?.method === "PATCH") { enabled = false; return Response.json({}); }
+    return Response.json([{ ...job, enabled, state: { lastStatus: "error", lastRunAtMs, lastError: "bank unavailable" } }]);
+  }));
+  const panel = mount();
+  fireEvent.click(await panel.findByRole("button", { name: "Run again" }));
+  await panel.findByText(/^Failed Mon 28 Dec, .*0?8:00/);
+  fireEvent.click(panel.getByRole("switch", { name: "Run Bank sync on schedule" }));
+  await panel.findByText("Bank sync moved to Disabled.");
+  expect(panel.queryByText("Bank sync works again.")).toBeNull();
+});
+
+it("clears a failure of an older linked gateway when a later stored run succeeds", async () => {
+  const run = (id: string, status: string, day: number) => ({ id, status, startedAt: new Date(at(day)).toISOString(), finishedAt: new Date(at(day)).toISOString() });
+  let runs = [run("bad", "error", 27)];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("/runs") ? Response.json({ runs }) : Response.json([job])));
+  const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
+  await panel.findByRole("heading", { name: "1 job needs attention" });
+  runs = [run("good", "ok", 28), ...runs];
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(panel.queryByRole("heading", { name: /need/ })).toBeNull(), { timeout: 1_500 });
+});
+
+it("keeps a paused job in its place in the section when its next run changes", async () => {
+  let first = at(28, 8);
+  const paused = (id: string, name: string, next: number) => sample(id, name, { enabled: false, state: { nextRunAtMs: next },
+    pausedReason: { kind: "credentials", integration: "Google", at: new Date(at(27)).toISOString() } });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([paused("a", "Calendar prep", first), paused("b", "Mail digest", at(28, 9))])));
+  const panel = mount();
+  await panel.findByText("Calendar prep");
+  first = at(28, 11);
+  window.dispatchEvent(new Event("focus"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(names()).toEqual(["Calendar prep", "Mail digest"]);
+});
+
+it("leaves a reconnected job out of the section and keeps its old failure in the runs", async () => {
+  const failed = { id: "bad", status: "error", startedAt: new Date(at(28)).toISOString(), finishedAt: new Date(at(28)).toISOString(), error: "Google refused the sign-in" };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("/runs")
+    ? Response.json({ runs: [failed] }) : Response.json([{ ...job, state: { lastRunAtMs: at(28) } }])));
+  const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
+  await showRuns(panel);
+  expect(panel.getByText("Failed: Google refused the sign-in")).toBeTruthy();
+  expect(panel.queryByRole("heading", { name: /need/ })).toBeNull();
+});
+
+it("finds a new failure of an older linked gateway, and does not call an interrupted retry a success", async () => {
+  const run = (id: string, status: string, day: number) => ({ id, status, startedAt: new Date(at(day)).toISOString(), finishedAt: new Date(at(day)).toISOString() });
+  let runs = [run("good", "ok", 26)];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      runs = [run("cut", "interrupted", 28), ...runs];
+      return Response.json({}, { status: 202 });
+    }
+    return String(input).endsWith("/runs") ? Response.json({ runs }) : Response.json([job]);
+  }));
+  const panel = mount(() => ({ ...local, enableCronMonitoring: true }));
+  await panel.findByRole("button", { name: "Show runs of Bank sync" });
+  runs = [run("bad", "error", 27), ...runs];
+  window.dispatchEvent(new Event("focus"));
+  fireEvent.click(await panel.findByRole("button", { name: "Run again" }, { timeout: 1_500 }));
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(panel.queryByRole("heading", { name: /need/ })).toBeNull(), { timeout: 1_500 });
+  expect(panel.queryByText("Bank sync works again.")).toBeNull();
 });

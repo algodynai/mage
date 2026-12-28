@@ -397,7 +397,8 @@ describe("MCP Apps gateway views", () => {
     const original = loadConfig();
     try {
       setLoadedConfig({ ...original, web: { baseUrl: "https://chat.example.test" }, apps: { port: appsPort } });
-      expect(await (await post(file.endpoint, "https://chat.example.test")).json()).toEqual({ available: false, reason: "apps_unavailable" });
+      const proxied = await fetch(file.endpoint + "/open", { method: "POST", headers: { Origin: "https://chat.example.test", "X-Forwarded-Host": "chat.example.test" } });
+      expect(await proxied.json()).toEqual({ available: false, reason: "apps_unavailable" });
     } finally { setLoadedConfig(original); }
   });
 
@@ -668,7 +669,9 @@ describe("MCP Apps gateway views", () => {
     const { loadConfig, setLoadedConfig } = await import("../config/index.js");
     const original = loadConfig();
     async function post(origin?: string) {
-      return fetch(gatewayUrl + route + "/view", { method: "POST", headers: { ...(origin ? { Origin: origin } : {}), "X-Forwarded-Host": "chat.example.test" } });
+      // A proxy sends its host name for its own pages. A page of this computer has none.
+      const proxy: Record<string, string> = origin?.startsWith("http://127.0.0.1") ? {} : { "X-Forwarded-Host": "chat.example.test" };
+      return fetch(gatewayUrl + route + "/view", { method: "POST", headers: { ...(origin ? { Origin: origin } : {}), ...proxy } });
     }
     try {
       setLoadedConfig({ ...original, apps: { port: appsPort } });

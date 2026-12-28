@@ -3,6 +3,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { getMimeType } from "hono/utils/mime";
+import { forwardedHost } from "@mage/shared";
 import { redactedTarget, redactedWebhookTarget } from "@mage/shared/secret-paths";
 import { webUiHeaders } from "@mage/shared/web-ui-headers";
 import { logWarn } from "../logging.js";
@@ -15,6 +16,8 @@ export interface UiListenerOptions {
   port: number;
   gatewayHost: string;
   gatewayPort: number;
+  /** The host name of Remote access, read on each request, or null. */
+  remoteHostName?: () => string | null;
   /** Called when the UI listener cannot bind or fails. */
   onError: (error: Error) => void;
 }
@@ -78,8 +81,10 @@ function forwardedHeaders(request: IncomingMessage, gatewayHost: string, gateway
   const peer = request.socket.remoteAddress ?? "";
   const previous = request.headers["x-forwarded-for"];
   headers["x-forwarded-for"] = [typeof previous === "string" ? previous : undefined, peer].filter(Boolean).join(", ");
-  headers["x-forwarded-proto"] = "http";
-  if (request.headers.host) headers["x-forwarded-host"] = request.headers.host;
+  // A proxy before this listener ends HTTPS and says so.
+  headers["x-forwarded-proto"] = request.headers["x-forwarded-proto"] ?? "http";
+  const outerHost = request.headers["x-forwarded-host"];
+  if (request.headers.host) headers["x-forwarded-host"] = forwardedHost(request.headers.host, typeof outerHost === "string" ? outerHost : undefined);
   headers.host = `${gatewayHost}:${gatewayPort}`;
   return headers;
 }
@@ -185,12 +190,14 @@ function ownsPageFallback(pathname: string): boolean {
 }
 
 /**
- * True when the Host header names this listener on a loopback name, as the Vite dev server requires.
- * A DNS rebinding page sends its own host name, so it cannot read the local API through this port.
+ * True when the Host header names this listener on a loopback name, as the Vite dev server requires, or is the
+ * configured host name of Remote access. A DNS rebinding page sends its own host name, so it cannot read the
+ * local API through this port.
  */
-function isLoopbackHost(host: string | undefined, port: number): boolean {
+function isAllowedHost(host: string | undefined, port: number, remoteHostName: string | null): boolean {
   if (!host) return false;
-  return loopbackGatewayHosts(port).includes(host.toLowerCase());
+  const value = host.toLowerCase();
+  return loopbackGatewayHosts(port).includes(value) || (remoteHostName !== null && value.replace(/:443$/, "") === remoteHostName);
 }
 
 async function serveStatic(request: IncomingMessage, response: ServerResponse, root: string): Promise<void> {
@@ -228,7 +235,7 @@ export function startUiListener(options: UiListenerOptions): http.Server {
   const root = fs.realpathSync(path.resolve(options.webDist));
   const boundPort = () => (server.address() as net.AddressInfo | null)?.port ?? options.port;
   const server = http.createServer((request, response) => {
-    if (!isLoopbackHost(request.headers.host, boundPort())) {
+    if (!isAllowedHost(request.headers.host, boundPort(), options.remoteHostName?.() ?? null)) {
       response.writeHead(403, { "Content-Type": "text/plain" });
       response.end("Forbidden host");
       return;
@@ -240,7 +247,7 @@ export function startUiListener(options: UiListenerOptions): http.Server {
     });
   });
   server.on("upgrade", (request, socket, head) => {
-    if (!isLoopbackHost(request.headers.host, boundPort())) {
+    if (!isAllowedHost(request.headers.host, boundPort(), options.remoteHostName?.() ?? null)) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }

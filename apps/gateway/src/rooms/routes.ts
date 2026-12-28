@@ -12,6 +12,7 @@ import { feedWindowQuery } from "../server/feed-query.js";
 import type { RoomMessageAttachment } from "./projection.js";
 import { canUseRooms, roomPerson } from "./access.js";
 import { createRoom, postRoomMessage, roomAgentMember, RoomOperationError, setRoomArchived } from "./operations.js";
+import { isDeviceRequest } from "../remote-access/gate.js";
 import { RoomAgentConflict, type RoomStore, type RoomSummary } from "./store.js";
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, readPortableAvatar } from "../server/agent-avatar.js";
 import { lentAvatar, PeerOfflineError, ROOM_FRAME_BYTES, type RoomPeer, type RoomPeerHub } from "./peer-hub.js";
@@ -44,10 +45,15 @@ export function createRoomRoutes(deps: {
     if (canUseRooms(userId, deps.isMultiUser())) return userId ?? "local";
   }
 
+  /** A signed-in device gets only local agents, so a room with a borrowed agent is closed to it. */
+  const closed = (c: Context, rooms: RoomStore, roomId: string) => isDeviceRequest(c) && rooms.hasBorrowedAgent(roomId);
+
   routes.get("/rooms", async (c) => {
     const userId = await principal(c);
     if (userId === undefined) return c.json({ error: "forbidden" }, 403);
-    return c.json({ items: await deps.getRooms(c).list(userId, { archived: c.req.query("archived") === "1" }) });
+    const rooms = deps.getRooms(c);
+    const items = await rooms.list(userId, { archived: c.req.query("archived") === "1" });
+    return c.json({ items: items.filter((room) => !closed(c, rooms, room.id)) });
   });
 
   routes.post("/rooms", async (c) => {
@@ -56,7 +62,9 @@ export function createRoomRoutes(deps: {
     const body = await c.req.json().catch(() => null);
     try {
       return c.json(await createRoom(deps.getRooms(c), userId, body?.name,
-        body?.agentIds === undefined ? [] : body.agentIds, (agentId) => deps.canAccessAgent(c, agentId)), 201);
+        body?.agentIds === undefined ? [] : body.agentIds, (agentId) => deps.canAccessAgent(c, agentId),
+        // A signed-in device gets only local agents, so it cannot name one of a linked gateway.
+        !isDeviceRequest(c)), 201);
     } catch (error) {
       return refused(c, error);
     }
@@ -70,8 +78,11 @@ export function createRoomRoutes(deps: {
       const rooms = deps.getRooms(c);
       const userId = await principal(c);
       if (userId === undefined) return c.json({ error: "forbidden" }, 403);
+      // A slow body must not outlast the check below: the room can get a borrowed agent meanwhile.
+      // A route reads JSON with any content type, so only the file upload route streams its body later.
+      if (!(c.req.method === "POST" && c.req.path.endsWith("/files"))) await c.req.arrayBuffer();
       const room = await rooms.resolve(c.req.param("roomId") ?? "", userId);
-      if (!room) return notFound(c);
+      if (!room || closed(c, rooms, room.id)) return notFound(c);
       if (roleRank[room.role] < roleRank[minimumRole]) return c.json({ error: "Insufficient room access" }, 403);
       try {
         return await action(c, rooms, room, userId);
@@ -90,7 +101,7 @@ export function createRoomRoutes(deps: {
   routes.get("/rooms/borrowable-agents", async (c) => {
     const userId = await principal(c);
     if (userId === undefined) return c.json({ error: "forbidden" }, 403);
-    return c.json({ items: deps.getDurableWeb(c).roomPeers.borrowableAgents(userId) });
+    return c.json({ items: isDeviceRequest(c) ? [] : deps.getDurableWeb(c).roomPeers.borrowableAgents(userId) });
   });
 
   /** Fetches the lender's stored image over the device link. Any failure is a 404, which an `<img>` shows as its default. */
@@ -127,7 +138,7 @@ export function createRoomRoutes(deps: {
     const userId = await principal(c);
     if (userId === undefined) return c.json({ error: "forbidden" }, 403);
     const hub = deps.getDurableWeb(c).roomPeers;
-    return lentAvatarResponse(c, hub, hub.lender(userId, c.req.query("agent") ?? ""));
+    return lentAvatarResponse(c, hub, isDeviceRequest(c) ? undefined : hub.lender(userId, c.req.query("agent") ?? ""));
   });
 
   routes.get("/rooms/:roomId/agent-avatar", roomRoute((c, rooms, room) => {
@@ -306,7 +317,7 @@ export function createRoomRoutes(deps: {
 
   async function changeAgent(c: Context, rooms: RoomStore, room: RoomSummary, agentId: unknown, add: boolean) {
     if (typeof agentId !== "string") return c.json({ error: "Accessible agent required" }, 400);
-    const member = add ? await roomAgentMember(rooms, room.ownerUserId, agentId, (id) => deps.canAccessAgent(c, id)) : undefined;
+    const member = add ? await roomAgentMember(rooms, room.ownerUserId, agentId, (id) => deps.canAccessAgent(c, id), !isDeviceRequest(c)) : undefined;
     if (rooms.roleOf(room.id, room.ownerUserId) !== "owner") return notFound(c);
     if (member) rooms.addAgent(room.id, member);
     else await rooms.removeAgent(room.id, agentId);

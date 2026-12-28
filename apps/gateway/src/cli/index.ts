@@ -16,6 +16,7 @@ import {
   resolveHomeDir,
   type Extension,
   type UiConfig,
+  withLegacyEnv,
 } from "@mage/shared";
 import { logError } from "../logging.js";
 import type { StartedGateway } from "./gateway.js";
@@ -470,6 +471,8 @@ async function registerGatewayCommands(program: Command): Promise<void> {
 
         // The dev launcher starts its own web UI with coordinated ports.
         if (uiEnabled && !opts.dev) {
+          // The web UI must see the same bind host as the gateway, so it accepts other hosts only when the gateway checks them.
+          if (opts.host) Object.assign(process.env, withLegacyEnv({ MAGE_GATEWAY_HOST: opts.host }));
           webProcess = await startWebUI(config.ui ?? {}, actualPort);
         }
         if (opts.dev) {

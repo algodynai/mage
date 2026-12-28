@@ -228,4 +228,75 @@ describe("vite dev proxy", () => {
     expect(errors[0]).toContain("http proxy error: /api/agents?agent=pom");
     expect(errors[0]).toContain("ECONNREFUSED");
   });
+
+  it("accepts a new host name and sends the gateway the address of the client", async () => {
+    const seen: Array<[string | undefined, string | string[] | undefined]> = [];
+    const gateway = http.createServer((req, res) => {
+      seen.push([req.url, req.headers["x-forwarded-host"]]);
+      res.end("ok");
+    });
+    gateway.on("upgrade", (req, socket) => {
+      seen.push([req.url, req.headers["x-forwarded-host"]]);
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+    closers.push(() => new Promise((resolve) => { gateway.closeAllConnections(); gateway.close(() => resolve()); }));
+    vi.stubEnv("MAGE_GATEWAY_PORT", String((gateway.address() as AddressInfo).port));
+    const ui = await createServer({
+      configFile: new URL("../vite.config.ts", import.meta.url).pathname,
+      logLevel: "silent",
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: { port: 0, host: "127.0.0.1" },
+    });
+    closers.push(() => ui.close());
+    await ui.listen();
+    const uiPort = (ui.httpServer?.address() as AddressInfo).port;
+    const send = (path: string, headers: Record<string, string>, upgrade = false) => new Promise<number>((resolve) => {
+      const request = http.request({ port: uiPort, host: "127.0.0.1", path, headers: upgrade
+        ? { ...headers, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" }
+        : headers }, (response) => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+      request.on("error", () => resolve(0));
+      request.end();
+    });
+
+    for (const path of ["/api/agents", "/x/fixture/form", "/d/board"]) {
+      expect(await send(path, { host: "desk.example" })).toBe(200);
+      expect(seen.at(-1)).toEqual([path, "desk.example"]);
+    }
+    await send("/ws", { host: "desk.example" }, true);
+    expect(seen.at(-1)).toEqual(["/ws", "desk.example"]);
+    // A proxy before Vite rewrote Host to loopback.
+    await send("/api/agents", { host: `127.0.0.1:${uiPort}`, "x-forwarded-host": "desk.example" });
+    expect(seen.at(-1)).toEqual(["/api/agents", "desk.example"]);
+    // A browser page at another name cannot pass as this computer with its own forwarded host.
+    await send("/api/agents", { host: "evil.example", "x-forwarded-host": "localhost" });
+    expect(seen.at(-1)).toEqual(["/api/agents", "evil.example"]);
+  });
+
+  it.each([
+    ["a multi-user gateway", { extensions: { multiUser: { enabled: true } } }],
+    ["a LAN gateway", { gateway: { bind: "lan" } }],
+    ["Tailscale serve", { ui: { tailscale: { mode: "serve" } } }],
+  ])("keeps the present host list for %s", async (_name, config) => {
+    await fs.mkdir(path.join(home, "mage"), { recursive: true });
+    await fs.writeFile(path.join(home, "mage", "mage.json"), JSON.stringify(config));
+    const ui = await createServer({
+      configFile: new URL("../vite.config.ts", import.meta.url).pathname,
+      logLevel: "silent",
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: { port: 0, host: "127.0.0.1" },
+    });
+    closers.push(() => ui.close());
+    await ui.listen();
+    const status = await new Promise<number>((resolve) => {
+      http.get({ port: (ui.httpServer?.address() as AddressInfo).port, host: "127.0.0.1", path: "/", headers: { host: "desk.example" } }, (response) => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+    });
+    expect(status).toBe(403);
+  });
 });

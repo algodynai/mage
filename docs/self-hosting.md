@@ -44,9 +44,27 @@ Do not expose unauthenticated single-user mode directly to public internet. Pref
 
 ### Turn on multi-user
 
-On a new server, open Mage in a browser and use **Set up** under **Settings → Features → Access**. See [multi-user setup](../packages/extensions/multi-user/README.md#set-up-from-settings). The setup works at `localhost`, at an `https` address, and at an `http` IP address. A host name over plain `http` is not trusted before the setup.
+On a new server, open Mage in a browser and use **Set up** under **Settings → Features → Access**. See [multi-user setup](../packages/extensions/multi-user/README.md#set-up-from-settings). The setup works at `localhost`, at an `https` address, and at an `http` IP address. A host name over plain `http` is not trusted before the setup. A single-user gateway on loopback refuses another address (see [Remote access](#remote-access-single-user)). Behind a proxy, set `server.baseUrl` to the address first, or run the setup on the computer.
 
 The setup saves the web address as `server.baseUrl`. A web address with a new host name can need a restart of the web UI, because it reads its allowed host names at start.
+
+### Remote access (single user)
+
+A single-user gateway on loopback answers only the computer itself. To use it from another device, set one host name and sign the device in with a one-time link. It applies with `gateway.bind` and `ui.bind` as `loopback`, without `ui.tailscale.mode: "serve"` and without multi-user.
+
+Put an HTTPS proxy on the computer, for example `tailscale serve --bg http://127.0.0.1:3000`. Then run these commands on the computer:
+
+```bash
+curl -X PUT -H 'content-type: application/json' -d '{"hostName":"mage.your-tailnet.ts.net"}' http://127.0.0.1:4000/api/remote-access/host
+curl -X POST http://127.0.0.1:4000/api/remote-access/link
+curl -X POST http://127.0.0.1:4000/api/remote-access/sign-out-all
+```
+
+The link works once, for 10 minutes. A device session stays until you sign it out.
+
+The proxy must end HTTPS and add `X-Forwarded-For`. Do not forward the raw TCP port: then a forged `Host: localhost` looks like the computer, and no sign-in applies. The same is true for a proxy that replaces `Host` with a loopback name and adds no `X-Forwarded-For`.
+
+A gateway that was open at `server.baseUrl` or `web.baseUrl` through your own proxy stays open at that address, without sign-in, until you set the first host name.
 
 ### Tailscale Serve
 

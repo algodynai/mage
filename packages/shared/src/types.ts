@@ -1387,6 +1387,8 @@ const GatewayCommonFields = {
     })
     .optional(),
   ui: UiConfigSchema.optional(),
+  // The gateway checks the value when it reads it, so a bad value turns Remote access off and keeps the config.
+  remoteAccess: z.object({ hostName: z.string().optional() }).optional(),
   rooms: z.object({ lendAgents: z.boolean().optional() }).optional(),
   subagents: z.array(SubagentConfigSchema).optional(),
   notifications: NotificationsConfigSchema.optional(),

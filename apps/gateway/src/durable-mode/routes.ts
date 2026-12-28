@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { isTrustedRequest } from "../relay/state.js";
+import { isDeviceRequest } from "../remote-access/gate.js";
 import { FlipBusyError, setDurableMode } from "./flip.js";
 import { DurableModeStore, durableModeTime } from "./store.js";
 import { durableModeSync } from "./sync.js";
@@ -12,7 +13,7 @@ type DurableModeRouteDeps = {
 
 export function createDurableModeRoutes(deps: DurableModeRouteDeps): Hono {
   const routes = new Hono();
-  const canSync = (c: Context) => isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"));
+  const canSync = (c: Context) => !isDeviceRequest(c) && isTrustedRequest(c.req.header("origin"), c.req.header("x-forwarded-for"));
   const storeFor = async (c: Context) => {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return null;

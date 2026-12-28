@@ -1,5 +1,6 @@
 import { defineConfig, type ProxyOptions } from "vite";
 import solid from "vite-plugin-solid";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import fs from "node:fs";
 import { execSync } from "node:child_process";
 import { webPreviewHeaders } from "./src/lib/csp.js";
@@ -7,7 +8,7 @@ import {
   readEnv,
   resolveConfigPath,
 } from "../../packages/shared/src/config-path.js";
-import { resolveBindHost } from "../../packages/shared/src/network.js";
+import { forwardedHost, isLoopbackName, resolveBindHost } from "../../packages/shared/src/network.js";
 import { redactedTarget, redactedWebhookTarget } from "../../packages/shared/src/secret-paths.js";
 
 type BindMode = "loopback" | "lan" | "tailnet";
@@ -38,6 +39,7 @@ interface AppConfig {
   gateway?: GatewayConfig;
   server?: BaseUrlConfig;
   web?: BaseUrlConfig;
+  extensions?: { multiUser?: { enabled?: boolean } };
 }
 
 function loadConfig(): AppConfig {
@@ -152,6 +154,32 @@ const redactProxyErrors: NonNullable<ProxyOptions["configure"]> = (proxy) => {
   });
 };
 
+// Remote access takes its host name while the gateway runs, and Vite reads this list once. The gateway checks
+// each data request of a single-user loopback setup, so Vite accepts every host there. A foreign host gets
+// the public app shell and no data.
+const gatewayChecksHosts =
+  config.extensions?.multiUser?.enabled !== true &&
+  uiConfig.tailscale?.mode !== "serve" &&
+  isLoopbackName(host) &&
+  isLoopbackName(gatewayBindHost);
+const allowedHosts = gatewayChecksHosts ? true : configuredHostnames.length > 0 ? configuredHostnames : undefined;
+
+/** The gateway gets the address that the client used. `Host` is lost when the proxy rewrites it. */
+const forwardOuterHost: NonNullable<ProxyOptions["configure"]> = (proxy) => {
+  const forward = (proxyRequest: ClientRequest, request: IncomingMessage) => {
+    const outer = request.headers["x-forwarded-host"];
+    if (request.headers.host) {
+      proxyRequest.setHeader("x-forwarded-host", forwardedHost(request.headers.host, typeof outer === "string" ? outer : undefined));
+    }
+  };
+  proxy.on("proxyReq", forward);
+  proxy.on("proxyReqWs", forward);
+};
+const forwardAndRedact: NonNullable<ProxyOptions["configure"]> = (proxy, options) => {
+  forwardOuterHost(proxy, options);
+  redactProxyErrors(proxy, options);
+};
+
 // In dev mode, always use root path (no /mage prefix)
 const base = tailscaleServe ? "/mage" : "/";
 
@@ -166,8 +194,7 @@ export default defineConfig({
   server: {
     host,
     port,
-    allowedHosts:
-      configuredHostnames.length > 0 ? configuredHostnames : undefined,
+    allowedHosts,
     // Let HMR follow the browser host by default; allow override if needed
     hmr: hmrHostOverride ? { host: hmrHostOverride } : undefined,
     proxy: {
@@ -175,25 +202,29 @@ export default defineConfig({
         target: gatewayTarget,
         changeOrigin: true,
         xfwd: true,
-        configure: redactProxyErrors,
+        configure: forwardAndRedact,
       },
       "/ws": {
         target: gatewayTarget,
         changeOrigin: true,
         ws: true,
         xfwd: true,
+        configure: forwardOuterHost,
       },
       "/hooks": {
         target: gatewayTarget,
         xfwd: true,
-        configure: redactProxyErrors,
+        configure: forwardAndRedact,
       },
       "^/d(?:/|-assets/)": {
         target: gatewayTarget,
         xfwd: true,
+        configure: forwardOuterHost,
       },
       "/x": {
         target: gatewayTarget,
+        xfwd: true,
+        configure: forwardOuterHost,
       },
     },
   },
@@ -201,7 +232,6 @@ export default defineConfig({
     host,
     port,
     headers: webPreviewHeaders,
-    allowedHosts:
-      configuredHostnames.length > 0 ? configuredHostnames : undefined,
+    allowedHosts,
   },
 });

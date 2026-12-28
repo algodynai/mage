@@ -39,3 +39,23 @@ export function resolveBindHost(bind?: BindHostMode): string {
   if (bind === "lan") return "0.0.0.0";
   return pickTailnetIPv4() ?? getTailscaleIP() ?? "127.0.0.1";
 }
+
+/** True for a host name that only this computer resolves to itself. The name has no port. */
+export function isLoopbackName(name: string): boolean {
+  const value = name.toLowerCase().replace(/^\[|\]$/g, "");
+  return value === "localhost" || value.endsWith(".localhost") || value === "::1" || /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(value);
+}
+
+/** True for a `Host` header value, with any port, that names this computer. */
+export function isLoopbackHostHeader(host: string): boolean {
+  return isLoopbackName(host.replace(/:\d{1,5}$/, ""));
+}
+
+/**
+ * The `X-Forwarded-Host` that a UI proxy sends on. A proxy before it can rewrite `Host` to loopback, and then
+ * the outer value holds the address of the client. In each other case `Host` is the address, so a browser page
+ * cannot forge a loopback value.
+ */
+export function forwardedHost(host: string, outer: string | undefined): string {
+  return outer && isLoopbackHostHeader(host) ? outer : host;
+}

@@ -131,7 +131,8 @@ describe("desktop relay: chat relay", () => {
     await new Promise<void>((resolve) => probe.close(() => resolve()));
     await writeTestV3Config(process.env.MAGE_HOME, {
       agents: [{ id: "local" }, { id: "twin" }, { id: "pom@loc" }],
-      extraConfig: { apps: { port: localAppsPort } },
+      // Remote access refuses a page of another origin. The base URL lets one reach the relay, which has its own guard.
+      extraConfig: { apps: { port: localAppsPort }, server: { baseUrl: "https://example.test" } },
     });
     vi.resetModules();
     const { piAdapter } = await import("../sdk/pi/adapter.js");
@@ -189,7 +190,7 @@ describe("desktop relay: chat relay", () => {
   async function durableSetting(base: string, setting?: { enabled: boolean; updatedAt?: string }, suffix = "", origin?: string) {
     const response = await fetch(base + "/api/me/durable-mode" + suffix, {
       method: setting ? "PUT" : "GET",
-      headers: { ...(setting && { "content-type": "application/json" }), ...(origin && { Origin: origin }) },
+      headers: { ...(setting && { "content-type": "application/json" }), ...(origin && pageAtBaseUrl(origin)) },
       body: setting ? JSON.stringify(setting) : undefined,
       signal: AbortSignal.timeout(7_000),
     });
@@ -350,7 +351,7 @@ describe("desktop relay: chat relay", () => {
       pending.get(name)?.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(updates[name]));
     };
     const readDevice = async () => {
-      const response = await fetch(localBase + "/api/me/sidebar-order", { headers: { Origin: "https://example.test" } });
+      const response = await fetch(localBase + "/api/me/sidebar-order", { headers: pageAtBaseUrl("https://example.test") });
       expect(response.status).toBe(200);
       return response.json();
     };
@@ -410,7 +411,7 @@ describe("desktop relay: chat relay", () => {
         agentIds: ["B", "A", "C"], updatedAt: day + "T12:01:00.000Z",
       }));
       await oldRead;
-      const current = await fetch(localBase + "/api/me/sidebar-order", { headers: { Origin: "https://example.test" } });
+      const current = await fetch(localBase + "/api/me/sidebar-order", { headers: pageAtBaseUrl("https://example.test") });
       expect(current.status).toBe(200);
       expect(await current.json()).toEqual(latest);
     } finally {
@@ -744,6 +745,11 @@ describe("desktop relay: chat relay", () => {
     }
   });
 
+
+  /** The headers of a page that reaches the gateway through a proxy at its base URL. */
+  function pageAtBaseUrl(origin: string): Record<string, string> {
+    return { Origin: origin, "X-Forwarded-Host": "example.test" };
+  }
 
   function openPage(base: string, origin?: string, headers?: Record<string, string>): Promise<WebSocket> {
     const ws = new WebSocket(`${base.replace("http", "ws")}/ws`, { ...(origin ? { origin } : {}), headers });
@@ -1197,11 +1203,11 @@ describe("desktop relay: chat relay", () => {
 
   it("refuses to relay for a page of another site and relays for a loopback page", async () => {
     const list = async (origin?: string) =>
-      ((await (await fetch(`${localBase}/api/agents`, { headers: origin ? { origin } : {} })).json()) as Array<{ id: string }>).map((agent) => agent.id);
+      ((await (await fetch(`${localBase}/api/agents`, { headers: origin ? pageAtBaseUrl(origin) : {} })).json()) as Array<{ id: string }>).map((agent) => agent.id);
     expect(await list("https://evil.example")).not.toContain("pom@ams");
     expect(await list("http://localhost:5173")).toContain("pom@ams");
     expect(await list()).toContain("pom@ams");
-    const evilPage = await openPage(localBase, "https://evil.example");
+    const evilPage = await openPage(localBase, "https://evil.example", { "x-forwarded-host": "example.test" });
     const reply = new Promise<WsEvent>((resolve) => evilPage.once("message", (raw) => resolve(JSON.parse(raw.toString()) as WsEvent)));
     evilPage.send(JSON.stringify({ type: "send", agentId: "pom@ams", sessionKey: "main", message: "hi" }));
     expect((await reply).message).toBe("Agent not found");
@@ -1924,16 +1930,16 @@ describe("desktop relay: chat relay", () => {
 
   it("does not relay for a request that a proxy forwarded for a client outside loopback", async () => {
     const list = async (forwardedFor: string) =>
-      ((await (await fetch(`${localBase}/api/agents`, { headers: { "x-forwarded-for": forwardedFor } })).json()) as Array<{ id: string }>).map((agent) => agent.id);
+      ((await (await fetch(`${localBase}/api/agents`, { headers: { "x-forwarded-for": forwardedFor, "x-forwarded-host": "example.test" } })).json()) as Array<{ id: string }>).map((agent) => agent.id);
     expect(await list("192.168.1.20")).not.toContain("pom@ams");
     expect(await list("127.0.0.1, 10.0.0.5")).not.toContain("pom@ams");
     expect(await list("127.0.0.1")).toContain("pom@ams");
     expect(await list("::ffff:127.0.0.1")).toContain("pom@ams");
     expect(await list("::1")).toContain("pom@ams");
-    const outside = await fetch(`${localBase}/api/agents/pom%40ams/history?view=full`, { headers: { "x-forwarded-for": "192.168.1.20" } });
-    const unknown = await fetch(`${localBase}/api/agents/nobody%40ams/history?view=full`, { headers: { "x-forwarded-for": "192.168.1.20" } });
+    const outside = await fetch(`${localBase}/api/agents/pom%40ams/history?view=full`, { headers: { "x-forwarded-for": "192.168.1.20", "x-forwarded-host": "example.test" } });
+    const unknown = await fetch(`${localBase}/api/agents/nobody%40ams/history?view=full`, { headers: { "x-forwarded-for": "192.168.1.20", "x-forwarded-host": "example.test" } });
     expect(outside.status).toBe(unknown.status);
-    const page = await openPage(localBase, undefined, { "x-forwarded-for": "192.168.1.20" });
+    const page = await openPage(localBase, undefined, { "x-forwarded-for": "192.168.1.20", "x-forwarded-host": "example.test" });
     const reply = new Promise<WsEvent>((resolve) => page.once("message", (raw) => resolve(JSON.parse(raw.toString()) as WsEvent)));
     page.send(JSON.stringify({ type: "send", agentId: "pom@ams", sessionKey: "main", message: "hi" }));
     expect((await reply).message).toBe("Agent not found");
@@ -2057,7 +2063,7 @@ describe("desktop relay: chat relay", () => {
       await durableSetting(localBase, { enabled: true }, "?local=1");
       expect(await get("?local=1")).toHaveProperty("local");
       expect(peer.requests.filter(({ url }) => url?.startsWith(route))).toEqual([]);
-      expect(await get("", { Origin: "https://untrusted.example.test" })).not.toHaveProperty("twin@loc");
+      expect(await get("", pageAtBaseUrl("https://untrusted.example.test"))).not.toHaveProperty("twin@loc");
       expect(peer.requests.filter(({ url }) => url?.startsWith(route))).toEqual([]);
       const agents = await get();
       expect(agents["twin@loc"]).toEqual({ ...oldReply, unread: false });

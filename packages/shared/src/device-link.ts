@@ -32,6 +32,8 @@ const DeviceHelloSchema = z.object({
     agentFiles: z.literal(true).optional(),
     /** The sender of this hello takes additions to the runs that it runs. */
     agentAdditions: z.literal(true).optional(),
+    /** The sender takes additions to the runs that it runs, each one after the OK of its user. */
+    agentAdditionApprovals: z.literal(true).optional(),
     /** The sender takes part in mentions between agents in rooms. */
     agentMentions: z.literal(true).optional(),
     agents: z.array(z.object({
@@ -121,6 +123,8 @@ export type DeviceAskDetails = {
   endsAt: number;
   /** False while the link to the asking gateway is down. */
   connected: boolean;
+  /** Set for an addition to a live run: the task of that run, cut to 300 characters. */
+  addsTo?: string;
 };
 
 /** Page asks the local gateway for a decision on a device call. */

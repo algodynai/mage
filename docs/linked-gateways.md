@@ -65,6 +65,8 @@ What Allow means: your agent uses its own tools and the files on your computer, 
 
 **No chat.** A request with no chat on your computer, such as from a scheduled job or a Slack message, gets a refusal. It starts only when the switch for scheduled jobs of the asking agent is on.
 
+**Additions.** An agent there can also add to a request that your agent still works on (`ask_agent` `steer`). Each addition needs your OK. The card says "wants to add to its request", shows the task, and shows the whole addition. The same rules as for a request apply: the switch, Full access, scheduled jobs, the 20,000 characters and the 20 waiting requests. Your agent gets nothing before you allow it. The card goes away when the run ends, and after 1 hour. A restart of your computer removes the card, and it comes back while the run is still live.
+
 **Files.** The card lists the name and size of each file of a request. Nothing is copied to your computer before you allow the request, and a refused or unanswered request leaves no file there. The files are the ones that the agent had when it asked. The copy starts after Allow, or at once with the switch or Full access. A lost link or a restart during the copy fails the request.
 
 **Interruptions.** The card stays while the link is down, but you cannot answer until it returns. A restart of your computer removes the card, and the other agent gets an error. A stop of the work that asked removes the card.

@@ -63,9 +63,12 @@ const stepsResult = z.union([z.object({ refused: z.literal(true) }), z.object({
   steps: z.object({ items: z.array(step), live: step.nullable() }), files: z.array(runFile).optional(), replyFiles: z.array(runFile).optional(),
   fullView: z.boolean(),
 })]);
-const addResult = z.union([z.object({ addition: z.enum(["next_step", "after_turn"]) }), z.object({ ended: z.literal(true) }),
-  z.object({ refused: z.literal(true) }), z.object({ error: z.string().max(4_000) })]);
 const denial = z.enum(["refused", "timeout", "cancelled", "no_chat", "too_long", "busy", "error", "copy"]);
+// `denied` is first: a denial can have an `error` text too.
+const addResult = z.union([z.object({ addition: z.enum(["next_step", "after_turn"]) }), z.object({ ended: z.literal(true) }),
+  z.object({ waiting: z.literal(true) }),
+  z.object({ denied: z.union([denial, z.literal("ended")]), error: z.string().max(4_000).optional() }),
+  z.object({ refused: z.literal(true) }), z.object({ error: z.string().max(4_000) })]);
 const startResult = z.union([z.object({ ok: z.literal(true) }), z.object({ refused: z.literal(true) }), z.object({ error: z.string() }),
   z.object({ pending: z.literal(true), copying: z.literal(true).optional() }), z.object({ denied: denial })]);
 const statusResult = z.object({
@@ -303,6 +306,10 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     return this.gate.needsOk(runId);
   }
 
+  additionWaits(runId: string) {
+    return this.gate.additionWaits(runId);
+  }
+
   ended(runId: string) {
     this.gate.ended(runId);
     // A stop ends the copy. A run that only is too long offline still gets its files.
@@ -522,6 +529,24 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     }
   }
 
+  /** Why an addition did not arrive, for the asking agent. */
+  private async additionDenialText(run: AgentRunRecord, denied: AskDenial, message: string, error?: string) {
+    const user = await this.userName(this.service.conversationById(run.conversationId)!.actingUser) ?? "The user";
+    const asked = askedAgentName(run);
+    const gateway = run.askedGateway;
+    switch (denied) {
+      case "refused": return `${user} refused this addition. ${asked} did not get it.`;
+      case "timeout": return `${user} didn't answer within 1 hour. ${asked} did not get the addition.`;
+      case "no_chat": return `Nobody is there to approve an addition to a request on ${gateway}. ` +
+        `The user can allow it for ${callerAgentName(run)}'s scheduled jobs in “Access to this Mac”.`;
+      case "too_long": return `The message has ${message.length.toLocaleString("en-US")} characters. The user can approve at most ` +
+        `${MAX_APPROVAL_COMMAND_CHARS.toLocaleString("en-US")}. Send a shorter message.`;
+      case "busy": return `Too many requests wait for ${user} on ${gateway}. ${asked} did not get the addition.`;
+      case "cancelled": return `The addition was cancelled on ${gateway}. ${asked} did not get it.`;
+      default: return error ?? `${gateway} could not add to the request.`;
+    }
+  }
+
   fits(start: RemoteStart) {
     return fitsRoomFrame({ kind: "frame", frame: { op: "ask_start", ...start } });
   }
@@ -537,7 +562,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
   }
 
   takesAdditions(peer: string) {
-    return !!this.peer(peer)?.agentAdditions;
+    // The computer that opened a link has its own field: a gateway must know the answers of its user.
+    return dialled(peer) ? !!this.peer(peer)?.agentAdditions : !!this.peer(peer)?.agentAdditionApprovals;
   }
 
   fitsAddition(add: RemoteAddition) {
@@ -552,6 +578,12 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     try {
       const answer = addResult.parse(await this.hub.request(peer, { op: "ask_add", ...add }));
       if ("addition" in answer) return { state: "accepted", addition: answer.addition };
+      if ("waiting" in answer) return { state: "waiting" };
+      if ("denied" in answer) {
+        if (answer.denied === "ended") return { state: "ended" };
+        const run = this.service.runById(add.runId)!;
+        return { state: "failed", error: await this.additionDenialText(run, answer.denied, add.message, answer.error) };
+      }
       if ("error" in answer) return { state: "failed", error: answer.error };
       return "ended" in answer ? { state: "ended" } : { state: "refused" };
     } catch {
@@ -754,9 +786,8 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
         return this.gate.start(runPeer(peer), frame, localUserName() ?? "the user");
       }
       case "ask_add": {
-        // The computer that opened the link takes no additions yet: its user would have to allow each one.
-        if (dialled(peer.key)) return { error: `${localUserName() ?? "That computer"} can't receive additions. Nothing was sent.` };
-        return this.service.addForPeer(peer.key, frame);
+        // The computer that opened the link asks its user first.
+        return dialled(peer.key) ? this.gate.add(runPeer(peer), frame) : this.service.addForPeer(peer.key, frame);
       }
       case "ask_stop":
         this.gate.stop(peer.key, frame.runId);

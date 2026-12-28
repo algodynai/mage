@@ -2130,6 +2130,22 @@ describe("ChatView abort handling", () => {
       dispose();
     });
 
+    it("marks a card as an addition, with the task of the run", async () => {
+      const { container, dispose } = await renderRemote("Pom");
+      subscription.onDeviceApprovalRequest?.(ask("run-1", { message: "Also the figs.", addsTo: "Count the\u202E crates." }));
+      const title = "Pom wants to add to its request to Lode on this Mac";
+      await waitFor(() => expect(queryByRole(container, "group", { name: title })).not.toBeNull());
+      const card = getByRole(container, "group", { name: title });
+      expect(getByText(card, title)).toBeTruthy();
+      expect(getByText(card, "Request: Count the\\u202E crates.")).toBeTruthy();
+      expect(getByText(card, "Also the figs.")).toBeTruthy();
+      await waitFor(() => expect(container.querySelector('[aria-live="polite"].ask-announce')?.textContent).toBe(title));
+      subscription.onDeviceApprovalRequest?.(ask("run-2"));
+      await waitFor(() => expect(queryByRole(container, "group", { name: TITLE })).not.toBeNull());
+      expect(queryByText(getByRole(container, "group", { name: TITLE }), /^Request:/)).toBeNull();
+      dispose();
+    });
+
     it("turns the card off while the link is down, on the same card", async () => {
       const { container, dispose } = await renderRemote("Pom");
       subscription.onDeviceApprovalRequest?.(ask("run-1"));

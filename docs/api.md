@@ -921,7 +921,7 @@ of that chat, once, oldest run first.
 that answers, for `GET /api/media/download/:id`. It is absent for a file that
 could not be copied. A live or stopped run has no `replyFiles`.
 
-`AgentRunDetail` also has optional `additions`: the messages that the asking agent added with `ask_agent` `steer`, oldest first, each with `id`, `text`, `sentAt` and `readAt`. `readAt` is the time when the input got its place in the conversation of the asked agent. It is absent while the addition waits, and also when the run ended first. An addition is not an item in `steps`. For a run on a linked gateway, the optional `error` says why an addition did not arrive. Only the asking gateway sets it.
+`AgentRunDetail` also has optional `additions`: the messages that the asking agent added with `ask_agent` `steer`, oldest first, each with `id`, `text`, `sentAt` and `readAt`. `readAt` is the time when the input got its place in the conversation of the asked agent. It is absent while the addition waits, and also when the run ended first. An addition is not an item in `steps`. For a run on a linked gateway, the optional `error` says why an addition did not arrive. Only the asking gateway sets it. The asking gateway also sets `waitsForOk: true` while the addition waits for the OK of the user of the linked computer. `needsOk` covers such an addition too.
 
 The feed shows one `agent-reports` event for each report delivery, with
 `reports` (`run`, `agentId`, `name`, `status`, `text`, `error?`, `stoppedBy?`,
@@ -1048,6 +1048,8 @@ card. The page answers with `device_approval_answer`.
 `askAgents` (boolean). For a local agent, send `agentId=<id>&chat=<chat>&gateway=<link name>`.
 `GET` returns `{ agentId, chat, askAgents }`. `PUT` accepts only `{ askAgents }`,
 and any other body returns 400.
+
+A request for an addition to a live run has `ask.addsTo`: the task of that run, cut to 300 characters. Its `runId` is the run that gets the addition, `message` is the whole addition, and `toolCallId` is the addition ID.
 
 ## Durable threads
 

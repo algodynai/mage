@@ -204,7 +204,8 @@ async function roomRunSteps({ durableWeb, rooms }: RoomRunViewer, roomId: string
 }
 
 /** Returns nothing when the viewer lost the room while the steps loaded. */
-async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, conversation: AgentConversationRecord): Promise<(AgentRunDetail & { canStop: boolean }) | undefined> {
+async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, conversation: AgentConversationRecord,
+  fullView: boolean): Promise<(AgentRunDetail & { canStop: boolean }) | undefined> {
   const { durableWeb, rooms, userId } = viewer;
   const service = durableWeb.agentRuns;
   const roomId = conversation.roomId!;
@@ -222,6 +223,7 @@ async function roomRunDetail(viewer: RoomRunViewer, run: AgentRunRecord, convers
   if (!rooms.mayAccess(roomId, userId)) return;
   return {
     ...toRoomAgentRun(viewer, service, run, conversation),
+    ...(!fullView && { fullView: false as const }),
     ...(offlineSince !== undefined && { offlineSince }),
     ...(messages.length && !isLive(run) ? { reply: messages.at(-1)!.text } : {}),
     steps,
@@ -470,7 +472,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
   async function roomAgentRunDetail(c: AgentContext, roomId: string, runId: string): Promise<Response> {
     const viewer = await roomRunViewer(c);
     const found = viewer?.names.has(roomId) ? roomRunOf(viewer, roomId, runId) : undefined;
-    const detail = viewer && found ? await roomRunDetail(viewer, found.run, found.conversation) : undefined;
+    const detail = viewer && found ? await roomRunDetail(viewer, found.run, found.conversation, await deps.isSuperadmin(c)) : undefined;
     return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
   }
 
@@ -806,7 +808,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     if ("error" in request) return c.json({ error: request.error }, 404);
     const { run, conversation, viewer } = request;
     if (conversation.roomId !== undefined) {
-      const detail = await roomRunDetail(viewer!, run, conversation);
+      const detail = await roomRunDetail(viewer!, run, conversation, await deps.isSuperadmin(c));
       return detail ? c.json(detail) : c.json({ error: "Run not found" }, 404);
     }
     // The conversation page asks for the visible tree.
@@ -843,9 +845,8 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
   routes.get("/agent-conversations/:id/runs/:runId", async (c) => {
     const room = await roomConversationRun(c);
     if (room) {
-      const detail = await roomRunDetail(room.viewer, room.run, room.conversation);
-      const fullView = await deps.isSuperadmin(c) ? {} : { fullView: false as const };
-      return detail ? c.json({ ...detail, ...fullView }) : c.json({ error: "Not found" }, 404);
+      const detail = await roomRunDetail(room.viewer, room.run, room.conversation, await deps.isSuperadmin(c));
+      return detail ? c.json(detail) : c.json({ error: "Not found" }, 404);
     }
     const request = await agentConversationRunRequest(c);
     return request ? c.json(await agentRunDetailBody(request, true, await deps.isSuperadmin(c))) : c.json({ error: "Not found" }, 404);

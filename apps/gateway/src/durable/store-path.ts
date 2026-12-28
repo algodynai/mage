@@ -134,8 +134,10 @@ async function move(old: string, target: string) {
     const committed = await stat(path.join(target, database));
     if (!committed) await copyStore(moving, target);
     // The workspace can change between two starts: never remove a store for a database that is not its copy.
-    else if (await stat(path.join(moving, database))) {
-      await verifyCopy(path.join(moving, database), path.join(target, database)).catch(() => {
+    // The -wal file holds writes that are not in the database yet.
+    else for (const name of [database, database + "-wal"]) {
+      if (!await stat(path.join(moving, name))) continue;
+      await verifyCopy(path.join(moving, name), path.join(target, name)).catch(() => {
         throw new DurableStoreConflictError(moving, target);
       });
     }

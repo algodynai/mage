@@ -484,9 +484,12 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
     }
     checking = true;
     const previousState = state;
+    const generation = downloadGeneration;
     if (manual) setState({ phase: "checking", card: state.card });
     try {
       const result = await driver.checkForUpdates();
+      // Starting a download supersedes this check, even if the download has since finished.
+      if (generation !== downloadGeneration || restarting) return;
       const found = result?.version?.trim();
       if (!found || compareSemver(found, currentVersion) <= 0) {
         if (manual) {
@@ -783,7 +786,9 @@ export async function createElectronUpdateDriver(opts: {
         pendingVersion = info.version;
         handlers.downloaded?.({ version: info.version });
       });
-      autoUpdater.on("error", (error) => {
+      autoUpdater.on("error", (error, message?: string) => {
+        // Check errors also reject checkForUpdates(). Keep them out of the download handlers.
+        if (message?.startsWith("Cannot check for updates:")) return;
         handlers.error?.(error instanceof Error ? error : new Error(String(error)));
       });
       if (!opts.localFeedUrl) {

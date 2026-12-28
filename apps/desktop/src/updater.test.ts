@@ -16,7 +16,7 @@ import {
 } from "./updater.js";
 
 const jsAutoUpdater = Object.assign(new EventEmitter(), {
-  checkForUpdates: async () => ({ updateInfo: { version: "0.31.2" } }),
+  checkForUpdates: vi.fn(async () => ({ updateInfo: { version: "0.31.2" } })),
   downloadUpdate: vi.fn(async () => {}),
   quitAndInstall: vi.fn(),
 });
@@ -206,6 +206,33 @@ describe("createDesktopUpdater", () => {
     expect(updater.getState()).toMatchObject({ version: "0.31.2", phase: "notInApplications", card: true });
   });
 
+  it("keeps download progress and Cancel when a background check finishes late", async () => {
+    const { updater, fake } = makeUpdater({ checkIntervalMs: 1000 });
+    fake.check.mockResolvedValueOnce({ version: "0.31.2" });
+    await updater.start();
+
+    let finishCheck!: (result: { version: string }) => void;
+    fake.check.mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }));
+    await vi.advanceTimersByTimeAsync(1000);
+
+    let rejectDownload!: (error: Error) => void;
+    fake.download.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectDownload = reject; }));
+    const download = updater.update();
+    fake.handlers().progress?.({ transferred: 50, total: 100 });
+    finishCheck({ version: "0.31.3" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(updater.getState()).toMatchObject({
+      phase: "downloading", version: "0.31.2", card: true, progress: { done: 50, total: 100 },
+    });
+    updater.cancel();
+    expect(fake.cancel).toHaveBeenCalledOnce();
+    rejectDownload(new Error("cancelled"));
+    await download;
+    expect(updater.getState()).toMatchObject({ phase: "available", version: "0.31.2", card: false });
+    updater.stop();
+  });
+
   it("downloads with progress, supports cancel, verifies signature in packaged mode, and restarts", async () => {
     const { updater, fake, stopStack, saveBounds, capturePageState } = makeUpdater();
     fake.check.mockResolvedValueOnce({ version: "0.31.2" });
@@ -270,6 +297,28 @@ describe("createDesktopUpdater", () => {
       jsAutoUpdater.removeAllListeners();
       jsAutoUpdater.downloadUpdate.mockClear();
       jsAutoUpdater.quitAndInstall.mockClear();
+    });
+
+    it("keeps an active download when the background check emits an error", async () => {
+      const driver = await createElectronUpdateDriver({
+        nativeAutoUpdater: new EventEmitter(), relaunchAndQuit: vi.fn(),
+      });
+      const { updater } = makeUpdater({ driver, checkIntervalMs: 1000 });
+      await updater.start();
+      let rejectCheck!: (error: Error) => void;
+      jsAutoUpdater.checkForUpdates.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectCheck = (error) => {
+          jsAutoUpdater.emit("error", error, "Cannot check for updates: offline");
+          reject(error);
+        };
+      }));
+      await vi.advanceTimersByTimeAsync(1000);
+      await updater.update();
+      rejectCheck(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(updater.getState()).toMatchObject({ phase: "downloading", version: "0.31.2" });
+      updater.stop();
     });
 
     async function download() {

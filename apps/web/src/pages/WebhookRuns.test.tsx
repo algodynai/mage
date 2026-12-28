@@ -73,7 +73,7 @@ describe("WebhookRuns", () => {
     const links = Array.from(nav.querySelectorAll("a"));
     expect(links.map((link) => link.textContent)).toEqual(["Pif", "Webhooks"]);
     expect(links[0]!.getAttribute("href")).toBe("/chat/pif");
-    expect(links[1]!.getAttribute("href")).toBe("/chat/pif");
+    expect(links[1]!.getAttribute("href")).toBe("/chat/pif?panel=webhooks");
     expect(container.querySelector('button[aria-label="Run now"]')).toBeNull();
   });
 

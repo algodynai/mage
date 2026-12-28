@@ -801,7 +801,7 @@ function RoomView(props: { room: RoomRef }) {
         <Show when={!!panel()}>
           <ChatSidePanel label={instructionsPressed() ? "Instructions and notes" : facesPressed() ? "Room" : runsPressed() ? "Agent Conversations" : "Run"}
             durableShell={!isPhone()} phoneStage={isPhone()}>
-            <div class="panel-surface">
+            <div class="panel-surface" onClick={(event) => void copyTranscriptCode(event)}>
               <Show when={roomState()}>
                 <RoomPanel room={room} detail={context()} agents={profiles()} directory={directory} viewerId={viewerId()}
                   multiUser={requester().multiUser} status={roomStatus()} threadId={threadParam()}

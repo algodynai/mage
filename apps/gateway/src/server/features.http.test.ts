@@ -212,9 +212,13 @@ it("refuses a wrong body, an unknown feature and another origin, and audits each
   expect((await request("PUT", features + "/scheduler", { enabled: false }, { Origin: "https://evil.example" })).status).toBe(403);
   expect(await fs.readFile(file, "utf8")).toBe(before);
 
-  await toggle("scheduler", false);
-  await toggle("subagents", false);
   const { listSettingsChanges } = await import("../audit/store.js");
+  expect(await (await toggle("scheduler", true)).json()).toMatchObject({ state: "on" });
+  expect.soft(listSettingsChanges().entries).toEqual([]);
+
+  await toggle("scheduler", false);
+  expect(await (await toggle("scheduler", false)).json()).toMatchObject({ state: "off" });
+  await toggle("subagents", false);
   expect(listSettingsChanges().entries.map(({ action, targetType, targetId, actorUserId, changes }) =>
     ({ action, targetType, targetId, actorUserId, changes })).sort((a, b) => a.targetId!.localeCompare(b.targetId!))).toEqual(
     ["scheduler", "subagents"].map((targetId) => ({ action: "features.update", targetType: "feature", targetId,

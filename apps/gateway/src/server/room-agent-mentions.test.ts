@@ -333,8 +333,17 @@ it("shows the runs to the people who can open the room, in every place, and to n
       agentId: "jony", callerAgentId: "pom", task: "Check the picker.", hop: 1,
       origin: { kind: "room", roomId: id, room: "Launch review", agentId: "pom", request: "Check the launch.", user: { name: "alice" } },
     });
-    const detail = await (await gateway.request("bob", `${path}/agent-runs/${run!.id}`)).json();
-    expect(detail).toMatchObject({ reply: "It works.", canStop: false, user: { name: "alice" }, path: [{ agentId: "pom" }, { agentId: "jony" }] });
+    for (const detailPath of [`${path}/agent-runs/${run!.id}`, `/api/agents/jony/agent-runs/${run!.id}`]) {
+      const member = await gateway.request("bob", detailPath);
+      expect(member.status).toBe(200);
+      expect.soft(await member.json()).toMatchObject({
+        fullView: false, reply: "It works.", canStop: false, user: { name: "alice" },
+        path: [{ agentId: "pom" }, { agentId: "jony" }],
+      });
+      const admin = await gateway.request("alice", detailPath);
+      expect(admin.status).toBe(200);
+      expect(await admin.json()).not.toHaveProperty("fullView");
+    }
     const page = await conversations(gateway, "bob");
     expect(page.items).toMatchObject([{ origin: { room: { id, name: "Launch review" }, user: { name: "alice" } }, runs: [{ agentId: "jony" }] }]);
     expect((await conversations(gateway, "bob", "?q=picker")).items).toHaveLength(1);

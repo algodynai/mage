@@ -11,9 +11,10 @@ const MARKER_FILE = "scheduler-state.json";
  * A gateway with no `extensions.scheduler` key never ran its jobs before the
  * scheduler was on by default. Its old one-shot jobs are turned off, so a stale
  * reminder does not fire. The marker file records that the scheduler ran, so a
- * later start fires a missed one-shot as usual. Failures only warn.
+ * later start fires a missed one-shot as usual. If cleanup fails, return its
+ * cutoff so the scheduler can leave old one-shots unscheduled until cleanup succeeds.
  */
-export async function applyFirstStartRule(ctx: ExtensionContext): Promise<void> {
+export async function applyFirstStartRule(ctx: ExtensionContext): Promise<number | undefined> {
   const markerPath = path.join(ctx.getDataDir(), MARKER_FILE);
   const warn = (action: string, error: unknown) => warnFailure(ctx, action, error);
 
@@ -28,10 +29,12 @@ export async function applyFirstStartRule(ctx: ExtensionContext): Promise<void> 
   }
 
   if (!ctx.getConfig().extensions?.scheduler) {
+    const cutoff = Date.now();
     try {
-      await turnOffPastOneShots(ctx, "the first start of the scheduler");
+      await turnOffPastOneShots(ctx, "the first start of the scheduler", cutoff);
     } catch (error) {
       warn("turn off old one-shot jobs", error);
+      return cutoff;
     }
   }
 
@@ -50,7 +53,7 @@ function warnFailure(ctx: ExtensionContext, action: string, error: unknown): voi
 }
 
 /** Turn off the enabled one-shot jobs whose time is in the past. `before` names the event in the log. */
-export async function turnOffPastOneShots(ctx: ExtensionContext, before: string): Promise<void> {
+export async function turnOffPastOneShots(ctx: ExtensionContext, before: string, cutoff = Date.now()): Promise<void> {
   // All configured agents, not only the ones this start runs: the marker covers the gateway.
   const store = new PerAgentScheduleStore(
     ctx.getConfig().agents,
@@ -59,9 +62,8 @@ export async function turnOffPastOneShots(ctx: ExtensionContext, before: string)
     (message) => ctx.logger.warn(message)
   );
   const { jobs } = await store.load();
-  const now = Date.now();
   const isStale = (job: ScheduleJob) =>
-    job.enabled && "runAt" in job.schedule && Date.parse(job.schedule.runAt!) < now;
+    job.enabled && job.schedule.runAt !== undefined && Date.parse(job.schedule.runAt) < cutoff;
   const stale = jobs.filter(isStale);
   let failed = false;
 

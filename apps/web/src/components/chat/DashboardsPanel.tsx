@@ -1,22 +1,13 @@
-import { createMemo, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
 import type { AgentDashboard } from "../../api/agents";
 import { accessOf, dashboardOpenHref, ownershipLabel, rowTargets } from "../DashboardListRow";
 import { ActionMenu } from "../ui/ActionMenu";
+import { Highlight } from "../ui/Highlight";
 import { Icon } from "../ui/Icon";
 import { Tooltip } from "../ui/Tooltip";
 import type { AgentDashboards } from "./agent-dashboards";
 import "./styles/artifacts-panel.css";
 import "./styles/dashboards-panel.css";
-
-/** The matched part of a title is marked. Matching ignores case. */
-function Highlight(props: { text: string; query: string }) {
-  const parts = createMemo(() => {
-    const needle = props.query.trim().toLowerCase();
-    const at = needle ? props.text.toLowerCase().indexOf(needle) : -1;
-    return at < 0 ? undefined : [props.text.slice(0, at), props.text.slice(at, at + needle.length), props.text.slice(at + needle.length)] as const;
-  });
-  return <Show when={parts()} fallback={props.text}>{(split) => <>{split()[0]}<mark>{split()[1]}</mark>{split()[2]}</>}</Show>;
-}
 
 function DashboardRowItem(props: {
   dashboard: AgentDashboard; time?: string; state: AgentDashboards; onOpen?: () => void; query?: string; usedBy?: AgentDashboard[]; needs?: string[];

@@ -7,6 +7,7 @@ import { MODES } from "../../lib/schedule-actions";
 import { describeSchedule, elapsedTime, jobSummary, scheduleDeleteDescription } from "../../lib/schedule-format";
 import { ActionMenu } from "../ui/ActionMenu";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { Highlight } from "../ui/Highlight";
 import { Icon } from "../ui/Icon";
 import { PanelViewSwitch } from "../ui/PanelViewSwitch";
 import { Switch } from "../ui/Switch";
@@ -14,6 +15,7 @@ import { formatNextRun, formatRunDay, formatRunStart, isPaused, jobTab, runStatu
 import { Button } from "../ui/Button";
 import { NewJobForm } from "./NewJobForm";
 import { PrivateItemsToggle } from "./PrivateItemsToggle";
+import "./styles/artifacts-panel.css";
 import "./JobsPanel.css";
 
 type Tab = ReturnType<typeof jobTab>;
@@ -34,7 +36,19 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
   const [formOpen, setFormOpen] = createSignal(false);
   const [tab, setTab] = createSignal<Tab>("active");
   const [notice, setNotice] = createSignal<{ text: string; undo?: () => void }>();
+  const [query, setQuery] = createSignal("");
+  const term = () => props.state.jobs().length ? query().trim() : "";
+  const matches = (job: ScheduleJob) => job.name.toLowerCase().includes(term().toLowerCase());
   let panel!: HTMLDivElement;
+  let search: HTMLInputElement | undefined;
+  const changeQuery = (value: string) => {
+    setNotice(undefined);
+    setQuery(value);
+  };
+  const clearSearch = () => {
+    changeQuery("");
+    search?.focus();
+  };
   let undoButton: HTMLButtonElement | undefined;
   const byId = (attribute: "jobId" | "row", id: string) =>
     Array.from(panel.querySelectorAll<HTMLElement>(attribute === "jobId" ? "[data-job-id]" : "[data-row]"))
@@ -46,7 +60,10 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
   };
   const closeForm = (jobId?: string) => {
     const identity = props.state.identity();
-    if (jobId) selectTab("active");
+    if (jobId) {
+      selectTab("active");
+      setQuery("");
+    }
     setFormOpen(false);
     requestAnimationFrame(() => {
       if (!panel.isConnected || formOpen() || identity !== props.state.identity()) return;
@@ -59,10 +76,11 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
     setFormOpen(false);
     setTab("active");
     setNotice(undefined);
+    setQuery("");
   });
 
   const inTab = createMemo(() => props.state.jobs().filter((job) => jobTab(job) === tab()));
-  const count = (of: Tab) => props.state.jobs().filter((job) => jobTab(job) === of).length;
+  const count = (of: Tab) => props.state.jobs().filter((job) => jobTab(job) === of && matches(job)).length;
   // The order is fixed when the panel opens, and on a new tab or agent. A refresh then changes text, not places.
   const order = createMemo<{ key: string; ids: string[] }>((previous) => {
     if (props.state.loading()) return { key: "", ids: [] };
@@ -85,12 +103,18 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
   const attention = createMemo(() => new Map(props.state.needs().map((entry) => [entry.job.id, entry])));
   const ordered = createMemo(() => {
     const rows = new Map(inTab().map((job) => [job.id, job]));
-    return order().ids.flatMap((id) => rows.get(id) ?? []);
+    return order().ids.flatMap((id) => rows.get(id) ?? []).filter(matches);
   });
   const needy = createMemo(() => tab() !== "active" ? [] : [
     ...ordered().filter(isPaused),
     ...ordered().filter((job) => !isPaused(job) && attention().has(job.id)),
   ]);
+  const attentionTitle = () => {
+    const shown = needy().length;
+    const total = inTab().filter((job) => isPaused(job) || attention().has(job.id)).length;
+    if (shown < total) return `${shown} of ${total} jobs that need attention`;
+    return shown === 1 ? "1 job needs attention" : `${shown} jobs need attention`;
+  };
   const others = createMemo(() => tab() !== "active" ? ordered() : ordered().filter((job) => !isPaused(job) && !attention().has(job.id)));
 
   const nextRun = (job: ScheduleJob) => job.state?.nextRunAtMs === undefined ? undefined : formatNextRun(job.state.nextRunAtMs);
@@ -233,7 +257,7 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
     const by = () => <Show when={attribution()}>{(name) => <div class="jobs-panel-attribution">{name()}</div>}</Show>;
     return <section class="jobs-panel-job" data-row={job.id}>
       <div class="jobs-panel-heading">
-        <strong data-job-id={job.id} tabIndex={-1} title={jobSummary(job)}>{job.name}</strong>
+        <strong data-job-id={job.id} tabIndex={-1} title={jobSummary(job)}><Highlight text={job.name} query={term()} /></strong>
         <div class="jobs-panel-actions">
           <Show when={!inSection && props.state.canRun(job)}>
             <span title={props.state.starting[job.id] || props.state.isRunning(job) ? `${job.name} is running` : "Run now"}>
@@ -291,6 +315,26 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
   const views = [{ id: "active", label: "Active", extra: tabExtra("active") }, { id: "disabled", label: "Disabled", extra: tabExtra("disabled") }] as const;
   const loaded = () => !props.state.loading() && !props.state.error();
 
+  /** The empty list during a search: it points to the other tab, or offers to clear the search. */
+  function noMatch() {
+    const other = () => tab() === "active" ? "disabled" as const : "active" as const;
+    const name = () => other() === "active" ? "Active" : "Disabled";
+    return <div class="jobs-panel-empty">
+      <Show when={count(other())} fallback={<>
+        <h3>No job matches “{term()}”</h3>
+        <p>Search looks at job names, in Active and Disabled.</p>
+        <Button size="sm" onClick={clearSearch}>Clear search</Button>
+      </>}>
+        <h3>No {tab()} job matches “{term()}”</h3>
+        <p>{count(other()) === 1 ? "1 job matches" : `${count(other())} jobs match`} in {name()}.</p>
+        <Button size="sm" onClick={() => {
+          selectTab(other());
+          panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+        }}>Show {count(other()) === 1 ? "it" : "them"} in {name()}</Button>
+      </Show>
+    </div>;
+  }
+
   const list = () => <>
     <Show when={props.state.canCreate() || props.state.jobs().length || props.state.isSuperadmin()}>
       <PanelViewSwitch label="Show" views={views} value={tab()} onChange={selectTab} panelId={panelId}
@@ -300,6 +344,23 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
             <Button size="sm" icon="plus" classList={{ "jobs-panel-new": true }} onClick={() => setFormOpen(true)}>New job</Button>
           </Show>
         </>} />
+    </Show>
+    <Show when={props.state.jobs().length}>
+      <div class="artifacts-search jobs-panel-search">
+        <Icon name="search" aria-hidden="true" />
+        <input ref={search} type="search" aria-label={`Search ${props.agentName}’s jobs by name`} autocomplete="off" spellcheck={false}
+          placeholder={`Search ${props.state.jobs().length} ${props.state.jobs().length === 1 ? "job" : "jobs"}`}
+          value={query()} onInput={(event) => changeQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || !query()) return;
+            event.preventDefault();
+            clearSearch();
+          }} />
+        <Show when={query()}>
+          <button type="button" class="artifact-action" aria-label="Clear search" onClick={clearSearch}><Icon name="x" aria-hidden="true" /></button>
+        </Show>
+        <span class="jobs-panel-sr-only" aria-live="polite">{term() ? `${count("active")} active and ${count("disabled")} disabled jobs match` : ""}</span>
+      </div>
     </Show>
     <div class="jobs-panel-list" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${tab()}`}>
       <Show when={notice()}>{(current) => <div class="jobs-panel-notice" role="status">
@@ -312,7 +373,8 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
       <Show when={props.state.error()}>{(error) => <div role="alert">
         <p>{error()}</p><Button variant="secondary" onClick={props.state.refresh}>Try again</Button>
       </div>}</Show>
-      <Show when={loaded() && !inTab().length}>
+      <Show when={loaded() && term() && !count(tab())}>{noMatch()}</Show>
+      <Show when={loaded() && !term() && !inTab().length}>
         <div class="jobs-panel-empty">
           <Show when={tab() === "active"} fallback={<><h3>No disabled jobs</h3><p>Jobs you switch off are kept here.</p></>}>
             <h3>No active jobs</h3>
@@ -330,7 +392,7 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
         <section class="jobs-panel-attention" aria-labelledby={`${panelId}-attention`}>
           <h3 id={`${panelId}-attention`}>
             <Icon name="triangle-alert" aria-hidden="true" />
-            {needy().length === 1 ? "1 job needs attention" : `${needy().length} jobs need attention`}
+            {attentionTitle()}
           </h3>
           <For each={needy()}>{(job) => row(job, true)}</For>
         </section>

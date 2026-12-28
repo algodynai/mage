@@ -14,11 +14,13 @@ Breaking changes are marked **⚠ BREAKING**.
 - An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
 - A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
 - In Main and private threads, agents can now list, read, post to, create and archive your rooms (`room_list`, `room_read`, `room_post`, `room_create`, `room_archive`). The tools follow your room access. A post shows the agent as author, and an `@` mention in it starts that room agent.
+- A room in the sidebar shows a spinner while an agent works in it or in one of its threads.
 - In a direct chat, you can ask your agent to close threads, also the one you are in. The agent has a `thread_close` tool in Main and in private threads. The current thread closes after the reply, and a new message from you keeps it open.
 - The Jobs panel has a search by job name. It filters the Active and Disabled tabs together, and each tab shows its number of matches.
 
 ### Changed
 - **⚠ BREAKING** The data folder of a sandboxed agent is now `<workspace>/data`, and the agent can read and write it also when the workspace is read-only. Uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. At the start, Mage moves the old folders from `$MAGE_HOME/agents/<id>`. If both data folders have files, the sandbox of that agent does not start until you keep one. A backup of `$MAGE_HOME` alone does not include the data of an external agent.
+- Room names in the sidebar start closer to the `#`, so long names show more text.
 - The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 
 - The Jobs panel opens on an **Active** tab, and switched-off jobs are under **Disabled**. Jobs that need attention are on top, with the reason and the fix. Runs are hidden until you select **Show runs**, and rows keep their place while the panel is open. A switch off or on has an **Undo**.

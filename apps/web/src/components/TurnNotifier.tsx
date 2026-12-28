@@ -115,7 +115,9 @@ export function TurnNotifier(props: { enabled: boolean }) {
       onEvent: (event) => {
         if (active && event.type === "agent_activity") {
           activity?.nudge();
-          if (durable()) window.dispatchEvent(new Event("room-activity"));
+        }
+        if (active && (event.type === "agent_activity" || event.type === "room_activity") && durable()) {
+          window.dispatchEvent(new Event("room-activity"));
         }
         if (!active || event.type !== "status" || !event.completion) return;
         bufferChatCompletion(event.completion.id);

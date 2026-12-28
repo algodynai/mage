@@ -285,7 +285,7 @@ A run of an agent on a linked gateway shows its steps and files in the run detai
 
 ### Rooms
 
-The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top.
+The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top. While an agent works in a room or in one of its threads, the room shows a spinner in place of the unread dot.
 
 Mention a room agent in the composer to request a reply. Agents can mention each other too, and the runs that they start show in the room and on the Agent Conversations page. Open the mention pill to check its status or view the run, or use **View run** in the action row under an agent reply. Message actions show on hover or keyboard focus, and on tap without hover. The **Room** button opens people, agents, instructions, shared files, and notes. Owners can share rooms on multi-user gateways. Owners and editors can edit instructions and notes. A click on a file card, or on a file in the Room panel, opens the file beside the conversation. HTML previews are isolated from the app, and can load fonts, styles and scripts from jsDelivr, cdnjs, unpkg and Google Fonts.
 

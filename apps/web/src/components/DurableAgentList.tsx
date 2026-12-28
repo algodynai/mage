@@ -14,7 +14,7 @@ import { gatewayInitials } from "../lib/gateway-initials";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { peekCached, putCached } from "../api/cache";
 import { archiveRoom, deleteRoom, roomHref } from "../api/rooms";
-import { refreshRooms, removeSidebarRoom, roomsExpectedEmpty, roomsLoaded, sidebarRooms, watchSidebarRooms, type SidebarRoom } from "../lib/rooms";
+import { refreshRooms, removeSidebarRoom, roomsExpectedEmpty, roomsLoaded, sidebarRooms, watchSidebarRooms, roomListLoaded, type SidebarRoom } from "../lib/rooms";
 import { completePins, readOrder, saverForViewer, setSidebarRoomPin, type SidebarGroup, type SidebarLayout } from "../lib/sidebar-order";
 import { roomPinKey, roomPinPrefix } from "../lib/sidebar-room-key";
 import { showToast } from "../lib/toast";
@@ -140,6 +140,8 @@ export function DurableAgentList(props: {
     const lookup = () => (tile ? roomPins() : rooms()).get(id);
     const room = createMemo((previous: SidebarRoom) => lookup() ?? previous, lookup()!);
     const href = roomHref(room());
+    // An unreadable gateway keeps its last list on screen, so its run flag is stale.
+    const working = () => room().working && roomListLoaded(room().gateway);
     if (tile) onCleanup(() => { if (press?.id === id) clearDrag(); });
 
     return (
@@ -162,8 +164,15 @@ export function DurableAgentList(props: {
               <span class="remote-agent-mark" title={`Runs on ${gateway()} (linked gateway)`}>@{gatewayInitials(gateway())}</span>
             }</Show>
           </span>
-          <Show when={room().unread && !room().working}>
-            <span class="durable-room-unread" role="img" aria-label="Unread" />
+          <Show when={working()} fallback={
+            <Show when={room().unread}>
+              <span class="durable-room-unread" role="img" aria-label="Unread" />
+            </Show>
+          }>
+            <span class="durable-agent-energy durable-room-energy" aria-hidden="true">
+              <canvas ref={(canvas) => onCleanup(registerNova(canvas, list))} />
+            </span>
+            <span class="durable-agent-sr-only">, an agent is working</span>
           </Show>
         </A>
         <props.Menu label={room().name + " menu"}>

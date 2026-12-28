@@ -220,6 +220,12 @@ it("shows a live thread run, lets only its starter or the owner stop it, and kee
     await post(gateway, "bob", room.path + "/messages", { clientSendId: "r1", message: "Pear trees are ready." });
     const { id } = await post(gateway, "bob", room.path + "/threads", {}, 201);
     const thread = room.path + "/threads/" + id;
+    const [member, outsider] = [await gateway.socket("dave"), await gateway.socket("carol")];
+    for (const socket of [member, outsider]) {
+      socket.send({ type: "subscribeStatus" });
+      await socket.flush();
+    }
+    const nudges = (socket: typeof member) => socket.events.filter(({ type }) => type === "room_activity");
     gateway.script({ tool: "hold_orchard" }, "The pears are ready.");
     await post(gateway, "bob", thread + "/messages", { clientSendId: "t1", message: "@pilot Wait for the orchard check." });
     await vi.waitFor(() => expect(tool.executions()).toBe(1));
@@ -237,6 +243,9 @@ it("shows a live thread run, lets only its starter or the owner stop it, and kee
     });
     expect((await get(gateway, "alice", "/api/rooms")).items[0]).toMatchObject({ unread: true, working: true });
 
+    await vi.waitFor(() => expect(nudges(member).at(0)).toEqual({ type: "room_activity" }));
+    await member.flush();
+    const atStart = nudges(member).length;
     const stop = (user: User, body?: object) => gateway.request(user, thread + "/agents/pilot/stop", {
       method: "POST", headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
     });
@@ -247,6 +256,9 @@ it("shows a live thread run, lets only its starter or the owner stop it, and kee
     await vi.waitFor(async () => expect((await feed(gateway, "dave", thread)).roomRuns).toEqual([]));
     expect((await feed(gateway, "dave", thread)).items[0]).toMatchObject({ mentions: [{ agentId: "pilot", state: "ended" }] });
     expect((await get(gateway, "dave", room.path + "/threads")).items[0]).toMatchObject({ working: false, workingAgents: [] });
+    await vi.waitFor(() => expect(nudges(member).length).toBeGreaterThan(atStart));
+    await outsider.flush();
+    expect(nudges(outsider)).toEqual([]);
     expect(await (await stop("alice")).json()).toEqual({ status: "already_finished" });
   } finally {
     release.resolve();

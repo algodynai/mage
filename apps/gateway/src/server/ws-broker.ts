@@ -147,6 +147,10 @@ export class WsBroker {
       }
     });
     if (unsubscribe) this.disposers.push(unsubscribe);
+    const offRooms = this.options.rooms?.onEvent((event) => {
+      if (event.type === "agentStatus") this.broadcastRoomActivity(event.roomId, authAdapter.isMultiUserEnabled());
+    });
+    if (offRooms) this.disposers.push(offRooms);
     server.once("close", () => this.close());
   }
 
@@ -712,6 +716,19 @@ export class WsBroker {
       if (!allowed) continue;
       const userId = this.authContexts.get(ws)?.session.userId;
       this.send(ws, isLiveSessionHiddenFrom(event.ownerId, userId) ? agentStatus : sessionStatus);
+    }
+  }
+
+  /** The frame names no room, so a linked gateway passes it through its relay bridge. */
+  private broadcastRoomActivity(roomId: string, multiUser: boolean): void {
+    const { rooms } = this.options;
+    // The host gateway lists a mirror room and pushes its changes.
+    if (!rooms || rooms.room(roomId)?.hostPeer) return;
+    for (const ws of this.statusSubscribers) {
+      const userId = this.authContexts.get(ws)?.session.userId;
+      if (canUseRooms(userId, multiUser) && rooms.mayAccess(roomId, userId ?? "local")) {
+        this.send(ws, { type: "room_activity" });
+      }
     }
   }
 

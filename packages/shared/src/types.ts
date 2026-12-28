@@ -3171,6 +3171,8 @@ export type WsServerMessage =
   | WsTurnExistsEvent
   | WsStatusEvent
   | { type: "agent_activity"; agentId: string }
+  /** A room run started or ended. It names no room: the client reads its room lists again. */
+  | { type: "room_activity" }
   | WsAgentChangedEvent
   | WsSubagentChangedEvent
   | WsAgentRunChangedEvent

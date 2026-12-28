@@ -242,7 +242,7 @@ function bindActivity<T extends AssistantBlock>(
     const text = holding ? "" : parts.filter((part) => part.type === "text").map((part) => part.text).join("");
     labels.push(...parts.filter((part) => part.type === "activity").map((part) => part.text));
     if (streaming && !toolFollows && text !== block.text) holding = true;
-    return text ? { ...block, text } : undefined;
+    return text.trim() ? { ...block, text } : undefined;
   });
   return { bound, activity: streaming && !inBatch ? labels.at(-1) : undefined };
 }

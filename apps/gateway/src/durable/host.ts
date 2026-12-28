@@ -2779,7 +2779,7 @@ export class DurableHost {
     const assistant = answer?.model?.find((item) => item.role === "assistant");
     if (!assistant || (decision?.state !== "stream" &&
         !(decision?.state === "approved" && decision.digest === draftDigest(assistant.content)))) return;
-    const text = assistant.content.flatMap((block) => block.type === "text" && block.text ? [settledActivityText(block.text)] : []).join("\n");
+    const text = assistant.content.flatMap((block) => block.type === "text" ? [settledActivityText(block.text)] : []).filter((part) => part.trim()).join("\n");
     return { task: answer?.byTaskId, text, timestamp: decision.answeredAt ?? assistant.timestamp };
   }
 

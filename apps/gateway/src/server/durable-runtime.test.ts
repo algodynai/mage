@@ -558,6 +558,42 @@ it("keeps narration, thinking and tool calls in the order they happened, live an
   }
 });
 
+it("keeps labelled CLI batches together after blank lines, live, settled and restarted", async () => {
+  const release = latch();
+  const gateway = await startDurableTestGateway({
+    extraYaml: "sdk: echo",
+    fixtureExtensions: [runtimeFixture(async ({ onEvent }) => {
+      for (const [id, label] of [["plan", "Reading the plan"], ["wick", "Checking the wick"]]) {
+        onEvent({ type: "text", data: "\n\n» " + label + "\n" });
+        onEvent({ type: "tool_call", id, name: "read", arguments: {} });
+        onEvent({ type: "tool_result", id, name: "read", content: "ok", isError: false });
+      }
+      onEvent({ type: "text", data: "All checked." });
+      await release.promise;
+      return { text: "All checked." };
+    })],
+  });
+  const order = (parts: NonNullable<FeedDetail["parts"]>) =>
+    parts.map((part) => part.type === "tool" ? "tool:" + part.call.label : part.type === "text" ? "text:" + part.text : part.type);
+  const expected = ["tool:Reading the plan", "tool:Checking the wick", "text:All checked."];
+  try {
+    expect((await gateway.postMessage("local", "Check", { clientSendId: "blank-lines" })).status).toBe(202);
+    await vi.waitFor(async () => {
+      const feed = await (await gateway.request("local", "/api/agents/pilot/feed")).json();
+      expect(order(feed.live.parts)).toEqual(expected);
+    });
+    release.resolve();
+    const answer = (await gateway.waitForIdle("local")).items.at(-1)!;
+    const read = async () => (await (await gateway.request("local", "/api/agents/pilot/feed/messages/" + answer.id)).json() as FeedDetail);
+    expect(order((await read()).parts!)).toEqual(expected);
+    await gateway.restart();
+    expect(order((await read()).parts!)).toEqual(expected);
+  } finally {
+    release.resolve();
+    await gateway.close();
+  }
+});
+
 function observeFinals(finals: AssistantMessage[]) {
   return (factory: DurableModelsFactory): DurableModelsFactory => async (...args) => {
     const models = await factory(...args);

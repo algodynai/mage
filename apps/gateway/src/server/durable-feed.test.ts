@@ -1168,3 +1168,17 @@ it("offers and displays turn plans only in Main, even after forking its answer",
     await gateway.close();
   }
 }, 12000);
+
+it("ends a reply that starts with a blank text block without reporting a change", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    gateway.script(["\n\n", "The pears are ripe."]);
+    const sender = await gateway.send("local", "Check the pears", { clientSendId: "blank-block" }, "ws");
+    await vi.waitFor(() => expect(sender.events.filter((event) => event.type === "error" || event.type === "done"))
+      .toEqual([expect.objectContaining({ type: "done" })]), { timeout: 4000 });
+    expect(sender.events.flatMap((event) => event.type === "text" ? [event.data] : []).join("")).toBe("The pears are ripe.");
+    expect((await gateway.waitForIdle("local")).items.at(-1)).toMatchObject({ text: "The pears are ripe." });
+  } finally {
+    await gateway.close();
+  }
+}, 12000);

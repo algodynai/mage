@@ -9,6 +9,20 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Fixed
+
+- Durable store migration verifies `agent.sqlite-wal` matches before deleting `.moving/` during cross-volume recovery, preventing WAL data loss on interrupted moves.
+- Live `steps.live.activity` is omitted from `visibleTree().steps` when an agent can be hidden from the viewer, matching the conversation timeline.
+- Scheduler first-start cleanup no longer writes `scheduler-state.json` or arms stale past one-shot jobs when disabling them fails.
+- Desktop updater background checks no longer overwrite an active update download back to `available`.
+- All four room run detail routes now consistently return `fullView: false` for non-superadmins.
+- Saving an unchanged feature toggle no longer writes a redundant no-op `features.update` audit log entry.
+- Unsent Durable chat drafts now survive visiting a run page (`?run=...`) before a desktop update restart, and late thread creation no longer leaks drafts after unmount.
+- Deleted or missing threads returning 404 invalidate their cached feed tail (including across paging and shared prefetches) instead of flashing stale messages on revisit.
+- Desktop setup sign-in polling now aborts/times out stalled status requests cleanly and preserves failed Submit code / Cancel action alerts until resolved.
+- "Copy code" buttons now work inside `RoomRunPanel` and `ConversationPage`.
+- Webhook and run-page breadcrumbs now append `?panel=webhooks` or `?panel=jobs` to match their tooltips.
+
 ## v0.33.0 — Agents that work together
 
 _Released 2026-12-28._

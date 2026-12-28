@@ -250,8 +250,8 @@ export function ChatView() {
   const ready = () => (olderId() === undefined && !isDurableChatId(searchParams.session)) || linked() ||
     (!agent.error && (!agent.loading || agent.latest?.id === params.agentId));
   // Composers belong to the chat route, so a run visit keeps drafts and attachments.
-  const composers = new Map<string, Composer>();
-  onCleanup(() => composers.forEach(({ files }) => files.clearFiles()));
+  const composers = createComposers();
+  onCleanup(composers.dispose);
   const run = createMemo(() => typeof searchParams.run === "string" ? { agentId: params.agentId, key: searchParams.run } : undefined);
   // Chat views without a composer keep the setup links at the page bottom.
   const pageRepair = () => <MissingItems placement="page" />;
@@ -316,13 +316,38 @@ function newComposer() {
 }
 type Composer = ReturnType<typeof newComposer>;
 
+/** Durable composers by scope. Each one is a desktop update draft source for as long as it is here. */
+function createComposers() {
+  const entries = new Map<string, { composer: Composer; unregister: () => void }>();
+  // A thread can be created after the chat closed. Its composer must not become a draft source then.
+  let disposed = false;
+  return {
+    get: (scope: string) => entries.get(scope)?.composer,
+    set(scope: string, composer: Composer) {
+      if (disposed) return;
+      entries.set(scope, { composer, unregister: registerDraftSource(`chat:${scope}`, composer.text) });
+    },
+    delete(scope: string) {
+      entries.get(scope)?.unregister();
+      entries.delete(scope);
+    },
+    dispose() {
+      disposed = true;
+      entries.forEach(({ composer, unregister }) => {
+        composer.files.clearFiles();
+        unregister();
+      });
+    },
+  };
+}
+
 function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, composers }: {
   params: { agentId: string };
   agent: Resource<Agent>;
   setAgent: (agent: Agent) => void;
   explicitSessionId: Accessor<string | undefined>;
   linked: Accessor<boolean>;
-  composers: Map<string, Composer>;
+  composers: ReturnType<typeof createComposers>;
 }) {
   const codeCopyTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
   onCleanup(() => codeCopyTimers.forEach((timer) => clearTimeout(timer)));
@@ -792,15 +817,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // Only Durable composers outlive a run visit; a plain chat keeps one composer for this view.
   const localComposer = newComposer();
   onCleanup(() => localComposer.files.clearFiles());
-  const composerDraftCleanups = new Map<string, () => void>();
-  const registerComposerDraft = (scope: string, target: Composer) => {
-    if (composerDraftCleanups.has(scope)) return;
-    composerDraftCleanups.set(scope, registerDraftSource(`chat:${scope}`, target.text));
-  };
-  onCleanup(() => {
-    composerDraftCleanups.forEach((off) => off());
-    composerDraftCleanups.clear();
-  });
   const composer = createMemo(() => {
     if (!shell()) return localComposer;
     // The explicit Main selector and the bare route are the same Main composer.
@@ -809,7 +825,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       : sessionPrefix() + (sessionId === DURABLE_MAIN_SESSION_ID ? "" : sessionId ?? "");
     const current = composers.get(scope) ?? newComposer();
     composers.set(scope, current);
-    registerComposerDraft(scope, current);
     return current;
   });
   createEffect(() => {
@@ -836,7 +851,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       if (scope === targetDraftScope) threads.openDraft();
       const target = composers.get(scope) ?? newComposer();
       composers.set(scope, target);
-      registerComposerDraft(scope, target);
       if (!target.text()) target.setText(text);
     }
   });
@@ -852,8 +866,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     onCleanup(() => {
       composers.get(scope)?.files.clearFiles();
       composers.delete(scope);
-      composerDraftCleanups.get(scope)?.();
-      composerDraftCleanups.delete(scope);
     });
   }));
   const durableSendError = () => {
@@ -888,20 +900,32 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const cacheKey = chatFeedKey(agentId, thread);
     // A refusal covers the whole agent, so its other threads go too. Any other end is about this feed only.
     let forbidden = false;
+    // Until a read of the newest page succeeds, the window holds only the seed of an earlier visit.
+    // Writing that back would mark it fresh, or bring back a thread that is gone.
+    let confirmed = false;
     const forget = () => forbidden ? dropCached(chatFeedKey(agentId)) : dropCachedKey(cacheKey);
     const readNow = (selector: FeedSelector = {}) => fetchFeedWindow(agentId, selector, FEED_PAGE_SIZE,
       AbortSignal.any([requests.signal, AbortSignal.timeout(15_000)]), thread).catch((error) => {
       if (error?.status === 403) forbidden = true;
-      if (error?.status === 403 || error?.status === 404) forget();
+      if (error?.status === 403 || error?.status === 404) {
+        confirmed = false;
+        forget();
+      }
       throw error;
     });
     // The first tail read can use the one that a pointer on the sidebar row started. The live
     // subscription then reads or sends the tail again, so an answer some seconds old is safe here.
     let first = true;
     const read = (selector: FeedSelector = {}) => {
-      const opening = first && Object.keys(selector).length === 0;
+      const newest = Object.keys(selector).length === 0;
+      const opening = first && newest;
       first = false;
-      return opening ? loadCached(cacheKey, () => readNow(), PREFETCH_AGE) : readNow(selector);
+      const page = opening ? loadCached(cacheKey, () => readNow(), PREFETCH_AGE) : readNow(selector);
+      if (!newest) return page;
+      return page.then((found) => {
+        confirmed = true;
+        return found;
+      });
     };
     const feed = createFeedWindow(read, preserveFeedScroll, peekCached(cacheKey));
     const details = createFeedDetails((id, signal) => fetchFeedDetail(agentId, id, signal, thread), preserveFeedScroll);
@@ -926,6 +950,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     // renders UI that reads values which exist only inside the transition.
     if (!thread) onMount(() => {
       stop = subscribeToFeed(agentId, FEED_PAGE_SIZE, (frame) => {
+        if (frame.type === "feed_snapshot") confirmed = true;
         if (frame.type === "feed_end" && frame.reason === "forbidden") forbidden = true;
         feed.onFrame(frame);
         if (frame.type === "feed_snapshot") {
@@ -947,7 +972,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     onCleanup(() => {
       const tail = feed.tail();
       if (forbidden || feed.lost()) forget();
-      else if (tail) putCached(cacheKey, tail);
+      else if (confirmed && tail) putCached(cacheKey, tail);
       feed.dispose();
       requests.abort();
       watch?.stop();

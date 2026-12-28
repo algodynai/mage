@@ -27,7 +27,7 @@ import {
   resetCapabilitiesForTests,
   setCapabilitiesForTests,
 } from "../lib/capabilities";
-import { initDesktopUpdate, resetDesktopUpdateForTests, type DesktopUpdateBridge } from "../lib/desktop-update";
+import { collectUnsentDrafts, initDesktopUpdate, resetDesktopUpdateForTests, type DesktopUpdateBridge } from "../lib/desktop-update";
 
 const { loadMcpAppViewMock, loadMcpAppDataMock, relayMcpAppRequestMock } = vi.hoisted(() => ({ loadMcpAppViewMock: vi.fn(), loadMcpAppDataMock: vi.fn(), relayMcpAppRequestMock: vi.fn() }));
 function clickNewChat(container: HTMLElement) {
@@ -5419,6 +5419,80 @@ describe("ChatView abort handling", () => {
       dispose();
     }
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
+  it("keeps every unsent Durable draft ready for a desktop update restart through a run visit", async () => {
+    resetDesktopUpdateForTests();
+    fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
+    const thread = { id: "glaze", title: "Glaze", closed: false, generation: 1, createdAt: 1, order: 1, lastActivityAt: 1 };
+    const run = { name: "Orchard inventory", surface: "job", startedAt: 1, status: "done" };
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith("/threads")) return Response.json([thread]);
+      if (String(url).includes("/feed?")) {
+        return Response.json(window.location.search.includes("run=") ? { ...feedWindow([]), run } : feedWindow([]));
+      }
+      return Response.json({});
+    }));
+    await seedDurableMode(true);
+    routeState.session = undefined;
+    history.replaceState(null, "", "/chat/agent-1");
+    const { container, dispose } = renderView();
+    const visit = (path: string, threadId?: string) => {
+      routeState.thread = threadId;
+      history.replaceState(null, "", path);
+      setRouteVersion((value) => value + 1);
+    };
+    const drafts = { "chat:agent-1:main:": "Main draft", "chat:agent-1:main:thread:glaze": "Glaze draft" };
+    try {
+      await tick();
+      const textbox = () => getByRole(container, "textbox") as HTMLTextAreaElement;
+      fireEvent.input(textbox(), { target: { value: "Main draft" } });
+      visit("/chat/agent-1?thread=glaze", "glaze");
+      await waitFor(() => expect(textbox().value).toBe(""));
+      fireEvent.input(textbox(), { target: { value: "Glaze draft" } });
+
+      visit("/chat/agent-1?run=job%3Aorchard%3A1");
+      await waitFor(() => expect(queryByRole(container, "button", { name: "Back" })).not.toBeNull());
+      expect(collectUnsentDrafts()).toEqual(drafts);
+
+      visit("/chat/agent-1");
+      await waitFor(() => expect(queryByRole(container, "textbox")).not.toBeNull());
+      expect(collectUnsentDrafts()).toEqual(drafts);
+    } finally {
+      routeState.thread = undefined;
+      dispose();
+    }
+    expect(collectUnsentDrafts()).toEqual({});
+  });
+
+  it("registers no draft source for a thread created after the chat closed", async () => {
+    resetDesktopUpdateForTests();
+    fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
+    const thread = { id: "glaze", title: "Glaze", closed: false, generation: 1, createdAt: 1, order: 1, lastActivityAt: 1 };
+    let create!: (response: Response) => void;
+    const post = vi.fn(() => Response.json({ error: "Send unavailable" }, { status: 503 }));
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith("/threads")) {
+        return init?.method === "POST" ? new Promise<Response>((resolve) => { create = resolve; }) : Response.json([]);
+      }
+      if (String(url).endsWith("/messages") && init?.method === "POST") return post();
+      return Response.json(String(url).includes("/feed?") ? feedWindow([]) : {});
+    }));
+    await seedDurableMode(true);
+    routeState.session = undefined;
+    history.replaceState(null, "", "/chat/agent-1");
+    const { container, dispose } = renderView();
+    await waitFor(() => expect(queryByRole(container, "button", { name: "New thread" })).not.toBeNull());
+    getByRole(container, "button", { name: "New thread" }).click();
+    fireEvent.input(getByRole(container, "textbox"), { target: { value: "Check this glaze." } });
+    getByRole(container, "button", { name: "Send message" }).click();
+    await waitFor(() => expect(create).toBeDefined());
+
+    dispose();
+    create(Response.json(thread, { status: 201 }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    await tick();
+    expect(collectUnsentDrafts()).toEqual({});
   });
 
   it("releases an unsent Draft tab composer when the Draft is gone after a run visit", async () => {

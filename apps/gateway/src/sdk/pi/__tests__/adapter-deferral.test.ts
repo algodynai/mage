@@ -617,6 +617,34 @@ describe("Pi gateway deferred tools", () => {
       text: expect.stringContaining("<deferred-tools>"),
     });
   });
+  it("hints tool_search for an unloaded deferred tool with codemode off", async () => {
+    const run = fixture();
+    const contexts: TranscriptContext[] = [];
+    setup.faux.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall("mcp__claap__recording_042", {}, { id: "unloaded-042" }),
+        { stopReason: "toolUse" }
+      ),
+      (context) => {
+        contexts.push(structuredClone(context));
+        return fauxAssistantMessage("Done");
+      },
+    ]);
+    await piAdapter.run(run.params);
+    expect(contexts[0].messages).toContainEqual(
+      expect.objectContaining({
+        role: "toolResult",
+        toolName: "mcp__claap__recording_042",
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Tool mcp__claap__recording_042 is not loaded. Call tool_search to load it, then call it again.",
+          },
+        ],
+      })
+    );
+  });
   it("cuts frozen first-request schema bytes by at least 80 percent and honors canonical overrides", async () => {
     const measure = async (toolDeferral: {
       enabled?: boolean;

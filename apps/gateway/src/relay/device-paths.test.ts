@@ -128,7 +128,8 @@ describe("device gate: the file operations compare the path that Pi opens", () =
       fs.writeFileSync(path.join(outside, "x"), "old");
       const wrongPath = new DeviceExecutor({
         settings, approvals, approvalTimeoutMs: 2000,
-        resolvePath: (cwd) => `${cwd}/a\u00a0b/x`,
+        // Pi resolves "..", so the path that it opens differs from the checked path.
+        resolvePath: (cwd) => `${cwd}/missing/../a b/x`,
       });
       const args =
         tool === "device_write"

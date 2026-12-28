@@ -146,9 +146,10 @@ export function createToolDeferralCatalog(
     tools,
     summary,
     /**
-     * Pi answers a call to a deferred tool that is not loaded with a bare
-     * "Tool <name> not found" result, before any extension hook runs. Give
-     * the model the way to load the tool instead.
+     * Pi answers a call to a deferred tool that is not loaded before any
+     * extension hook runs: "Tool <name> not found", or with code mode on a
+     * text that starts "Tool <name> is not available as a direct tool call".
+     * Give the model the way to load the tool instead.
      */
     hintUnloadedToolResult<M extends ToolResultMessage>(
       message: M
@@ -164,7 +165,12 @@ export function createToolDeferralCatalog(
       )
         return undefined;
       const [block] = message.content as { type?: unknown; text?: unknown }[];
-      if (block?.type !== "text" || block.text !== `Tool ${name} not found`)
+      if (
+        block?.type !== "text" ||
+        typeof block.text !== "string" ||
+        (block.text !== `Tool ${name} not found` &&
+          !block.text.startsWith(`Tool ${name} is not available as a direct tool call:`))
+      )
         return undefined;
       return {
         ...message,

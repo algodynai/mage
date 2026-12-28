@@ -20,6 +20,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- Mage now runs on Pi SDK 1.12.0, which adds new models. Workspace `read`, `write` and `edit` keep a leading `@` and Unicode spaces in a path. Rebuild the sandbox image. It is best to update when no agent works, because a running code mode script cannot resume. ([ALG-1168](https://linear.app/algodyn/issue/ALG-1168/update-pi-sdk-packages-to-1120))
 - **⚠ BREAKING** The Durable chats of an agent are now in its workspace, at `<workspace>/durable/agent.sqlite`. Mage moves existing stores on the first start. An older version does not find moved chats. `git clean -fdx` in a workspace deletes the store. See [Data layout](docs/data-layout.md#durable-store-location).
 - **⚠ BREAKING** The scheduler is now on by default, on single-user and multi-user gateways. To keep it off, set `"scheduler": { "enabled": false }` in `extensions` before you update. On a gateway without the `extensions.scheduler` key:
   - Enabled recurring jobs start to run, from their next time. Mage does not replay missed runs.

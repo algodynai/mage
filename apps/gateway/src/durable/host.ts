@@ -75,7 +75,7 @@ import type { RoomMembership, RoomStore } from "../rooms/store.js";
 
 import { handoffTranscript } from "./background.js";
 import { teamRunAgent, teamRunOwner } from "./team-run-owner.js";
-import type { AgentChildOutcome, AgentReportAdmission, AgentReportDelivery, AgentRunsService, AgentRunTargetHost, AskToolInput, ChatTurn } from "./agent-runs.js";
+import type { AdditionPlace, AgentChildOutcome, AgentReportAdmission, AgentReportDelivery, AgentRunsService, AgentRunTargetHost, AskToolInput, ChatTurn } from "./agent-runs.js";
 import { localUserName } from "../local-user/profile.js";
 
 const CHILD_DIGEST_CHARS = 500;
@@ -1040,11 +1040,81 @@ export class DurableHost {
     await this.mutateConversation(conversation.id, () => abortWithoutFallback(conversation));
   }
 
+  async addAgentMessage({ sessionKey, owner, name, text, requestId, idle }: Parameters<AgentRunTargetHost["addAgentMessage"]>[0]) {
+    const conversation = await this.agentRunChild(sessionKey);
+    if (!conversation) return;
+    const id = conversation.id;
+    let admitted: { submissionId: SubmissionId; addition: AdditionPlace } | typeof REVIEW_WINDOW_OPEN | undefined = REVIEW_WINDOW_OPEN;
+    while (admitted === REVIEW_WINDOW_OPEN) {
+      if (this.review.reviewWindowOpen(id)) await this.review.waitForReviewWindow(conversation, context);
+      admitted = await this.mutateConversation(id, async () => {
+        const live = await this.harness.snapshot(LiveDoc, id, context);
+        if (!live?.run && !idle) return;
+        const configuration = live?.run ? undefined : await this.configureFor(id);
+        const agent = getAgent(this.agent.id) ?? this.agent;
+        const runtime = agent.sdk ? this.runtime.getAgentRuntimes().get(agent.sdk)?.runtime : undefined;
+        return conversation.commit(async (tx) => {
+          if (this.review.reviewWindowOpen(id)) return REVIEW_WINDOW_OPEN;
+          const { run } = await tx.doc(LiveDoc, id);
+          if (!run) {
+            if (!configuration) return;
+            await configure(tx, id, configuration.change);
+            await setModelPolicy(tx, id, configuration.primary, configuration.fallback);
+          }
+          const waiting = (await tx.doc(InboxDoc, id)).items.some(({ mode }) => mode !== "write");
+          const steers = isPiSdk(agent.sdk) || (runtime?.capabilities.steering === true && !!runtime.steer && !waiting);
+          const addition: AdditionPlace = !run || steers ? "next_step" : "after_turn";
+          const submissionId = await conversation.admit(tx, {
+            type: "input", requestId, content: text, whenBusy: "steer",
+            entry: { kind: ChildInputEntry.kind, data: {
+              timestamp: Date.now(), surface: "agent" as const, name, text, ...(teamRunAgent(owner) === undefined && { owner }),
+            } },
+          });
+          return { submissionId, addition };
+        }, context);
+      });
+    }
+    if (!admitted) return;
+    const submission = await this.harness.submission(admitted.submissionId, context);
+    if (!submission) throw new Error("Could not find the admitted addition.");
+    return { addition: admitted.addition, settled: this.agentOutcome(conversation, submission) };
+  }
+
+  async withdrawAgentAdditions(sessionKey: string, requestId: string) {
+    const conversation = await this.agentRunChild(sessionKey);
+    if (!conversation) return false;
+    const id = conversation.id;
+    return this.mutateConversation(id, () => conversation.commit(async (tx) => {
+      const record = await tx.submissionByRequest(id, requestId);
+      if ((await tx.doc(LiveDoc, id)).run || !record || record.entry !== undefined) return false;
+      await withdrawQueuedAdditions(tx, id);
+      return true;
+    }, context));
+  }
+
+  async agentAdditionReads(sessionKey: string, requestIds: string[]) {
+    const reads: Record<string, number> = {};
+    const conversation = await this.agentRunChild(sessionKey);
+    if (!conversation) return reads;
+    await conversation.commit(async (tx) => {
+      for (const requestId of requestIds) {
+        const record = await tx.submissionByRequest(conversation.id, requestId);
+        const entry = record?.entry === undefined ? undefined : await tx.entry(record.entry);
+        const readAt = entry?.model?.[0]?.timestamp;
+        if (readAt !== undefined) reads[requestId] = readAt;
+      }
+    }, context);
+    return reads;
+  }
+
   async agentSessionOutcome(sessionKey: string, requestId: string): Promise<AgentChildOutcome | "live" | undefined> {
     const found = await this.agentRunSubmission(sessionKey, requestId);
     if (!found) return;
     const { conversation, submission } = found;
     const status = await this.agentRunStatus(conversation, submission);
+    if (status.status === "unanswered" && status.reason === "aborted" && status.entry === undefined) {
+      return { state: "stopped", unread: true };
+    }
     if (status.status === "done") {
       const answerEntry = answerEntryOf(status);
       const answer = answerEntry === undefined ? undefined : await this.publicAnswer(conversation, answerEntry);
@@ -1447,7 +1517,8 @@ export class DurableHost {
 
   private agentOutcome(conversation: Conversation, submission: Submission): Promise<AgentChildOutcome> {
     return this.waitForChild(conversation, submission, "").then(
-      async (result): Promise<AgentChildOutcome> => result.meta.aborted ? { state: "stopped" }
+      async (result): Promise<AgentChildOutcome> => result.meta.aborted
+        ? { state: "stopped", ...((await submission.status(context)).entry === undefined && { unread: true as const }) }
         : {
           state: "done", reply: result.payloads[0]?.text ?? "",
           answerEntry: answerEntryOf(await this.agentRunStatus(conversation, submission)),
@@ -2843,6 +2914,12 @@ export class DurableHost {
     const original = await submission.wait(context);
     const result = await this.effectiveSettlement(conversation, original, true) ?? original;
     if (result.status === "unanswered") {
+      // Before any write: a write to an idle conversation would start a turn with a queued addition.
+      if (this.childKinds.get(conversation.id) === "agent") {
+        await conversation.commit(async (tx) => {
+          if (!(await tx.doc(LiveDoc, conversation.id)).run) await withdrawQueuedAdditions(tx, conversation.id);
+        }, context);
+      }
       // A turn failed or stopped: nobody can get the reports of the runs below.
       const key = this.childKeys.get(conversation.id);
       if (key && this.childKinds.get(conversation.id) !== "agent") {
@@ -3703,6 +3780,17 @@ export async function accountName(userId: string) {
   const { getMultiUserRuntime, getUser } = await import("@mage/extension-multi-user");
   const runtime = getMultiUserRuntime();
   return runtime && getUser(runtime.db, userId)?.name.trim();
+}
+
+/** An addition must not wait in the inbox and join a later request. */
+async function withdrawQueuedAdditions(tx: Tx, id: ConversationId) {
+  const { items } = await tx.doc(InboxDoc, id);
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!;
+    if (item.mode !== "steer" || item.entry?.kind !== ChildInputEntry.kind) continue;
+    tx.settleSubmission(item.id, { status: "unanswered", reason: "aborted" });
+    items.splice(index, 1);
+  }
 }
 
 function answerEntryOf(status: object) {

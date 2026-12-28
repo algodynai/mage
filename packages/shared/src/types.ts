@@ -3003,6 +3003,8 @@ export type AgentRunDetail = AgentRun & {
   /** Files of the request. */
   files?: AgentRunFile[];
   replyFiles?: AgentRunFile[];
+  /** Messages that the asking agent added to the run, oldest first. `readAt` is absent until the agent got one. */
+  additions?: { id: string; text: string; sentAt: number; readAt?: number }[];
   steps: Pick<RoomRunTrace, "items" | "live">;
   /** This gateway has no steps of the run. */
   stepsMissing?: true;

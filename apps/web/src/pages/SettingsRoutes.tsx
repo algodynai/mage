@@ -1,5 +1,5 @@
 import { Navigate, useLocation, useParams } from "@solidjs/router";
-import { Show, type Accessor, type Component } from "solid-js";
+import { Show, lazy, type Accessor, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { SettingsSidebar } from "../components/SettingsSidebar";
 import { isSuperadmin } from "../lib/roles";
@@ -9,7 +9,9 @@ import { useRequester } from "../lib/requester";
 import { useSectionGateways } from "../lib/section-gateway";
 import { adminGatewayFromSearch, adminHref, adminPathFor, isPageOff, useAdminGateways } from "../lib/settings-nav";
 import { useIsPhone } from "../lib/viewport";
-import { LocalClis } from "./LocalClis";
+const LazyLocalClis = lazy(async () => ({
+  default: (await import("./LocalClis")).LocalClis,
+}));
 
 /** `/settings`: the whole list as the page on a phone, the first page on a desktop. */
 export function SettingsIndexRoute() {
@@ -83,7 +85,7 @@ export function ServerClisPage() {
   const requester = useRequester(gateway);
   return <Show when={requester().ready}>
     <Show when={requester().localClis} fallback={<Navigate href="/settings/general" />}>
-      <LocalClis scope="admin" gateway={gateway()} />
+      <LazyLocalClis scope="admin" gateway={gateway()} />
     </Show>
   </Show>;
 }

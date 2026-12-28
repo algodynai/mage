@@ -1,4 +1,4 @@
-import { agentIdFromName, ribbonAvatarSchema, type RibbonAvatar } from "@mage/shared/ribbon-avatar";
+import { agentIdFromName, isRibbonAvatar, type RibbonAvatar } from "@mage/shared/ribbon-avatar-wire";
 import { defaultRibbonAvatar, ribbonAvatarUrl } from "../lib/ribbon-avatar";
 import { RibbonAvatarDialog } from "../components/agent-management/RibbonAvatarDialog";
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
@@ -30,7 +30,7 @@ export function readAgentDraft(): Draft | undefined {
   try {
     const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? "null") as Draft | null;
     if (draft && typeof draft.requestId === "string" && typeof draft.name === "string" &&
-      typeof draft.purpose === "string" && (ribbonAvatarSchema.nullable().safeParse(draft.avatar).success ||
+      typeof draft.purpose === "string" && (draft.avatar === null || isRibbonAvatar(draft.avatar) ||
         (typeof draft.avatar === "number" && Number.isInteger(draft.avatar) && draft.avatar >= 1 && draft.avatar <= 10)) &&
       typeof draft.model?.provider === "string" && typeof draft.model.model === "string") return draft;
   } catch { return undefined; }

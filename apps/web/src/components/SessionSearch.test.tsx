@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { queryByRole } from "@testing-library/dom";
 import { Route, Router } from "@solidjs/router";
@@ -9,6 +9,10 @@ import { defaultAvatarSources, defaultAvatarUrl } from "../lib/default-avatar.fi
 let container: HTMLDivElement;
 let dispose: (() => void) | undefined;
 const fetchMock = vi.fn<typeof fetch>();
+
+beforeAll(async () => {
+  await import("./SearchPalette");
+});
 
 beforeEach(() => {
   history.replaceState({}, "", "/agents");

@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from "@solidjs/router";
-import { THIS_COMPUTER_GATEWAY } from "@mage/shared/types";
+import { THIS_COMPUTER_GATEWAY } from "@mage/shared/browser";
 import { For, Show, createComputed, createMemo, on } from "solid-js";
 import { useArtifactsList } from "../lib/artifacts-list";
 import { artifactsHref, artifactsScope, type ArtifactSource, type ArtifactsScope } from "../lib/artifacts-scope";

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
-import { createSignal } from "solid-js";
+import { Suspense, createSignal } from "solid-js";
 import type { ExtensionCatalogEntry } from "../api/extensions";
 import type { McpServer } from "../api/mcp-servers";
 
@@ -316,5 +316,16 @@ describe("ConnectToolsPrompt", () => {
     await flush();
     expect(container.querySelector(".connect-prompt-loading")).toBeNull();
     expect(container.querySelector('[data-row="ext:gmail"]')).not.toBeNull();
+  });
+
+  it("stays visible inside Suspense with the agent id while /agents is pending", async () => {
+    let releaseAgents: (value: { id: string; name: string }[]) => void = () => undefined;
+    m.fetchAgents.mockReturnValue(new Promise((resolve) => (releaseAgents = resolve)));
+    dispose = render(() => <Suspense><ConnectToolsPrompt /></Suspense>, container);
+    await flush();
+    expect(container.querySelector("#connect-prompt-title")?.textContent).toBe("Connect scribe to your tools");
+    releaseAgents([{ id: "scribe", name: "Scribe" }]);
+    await flush();
+    expect(container.querySelector("#connect-prompt-title")?.textContent).toBe("Connect Scribe to your tools");
   });
 });

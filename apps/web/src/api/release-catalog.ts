@@ -68,7 +68,7 @@ export async function changeReleaseCatalog(
   if (!remove) return catalogRowFromWire(await response.json());
 }
 
-export const releaseCatalogChanged = "mage:release-catalog-changed";
+export { releaseCatalogChanged } from "../lib/release-catalog-events";
 
 export async function fetchCatalogRuntime(gateway: GatewayName, id: string, signal: AbortSignal): Promise<ReleaseCatalogRuntime> {
   const response = await apiFetch(gatewayApiPath(gateway, `${path}/${encodeURIComponent(id)}/runtime`), { method: "GET", signal });

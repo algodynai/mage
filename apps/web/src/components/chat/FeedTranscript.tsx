@@ -21,6 +21,7 @@ import { subagentGist } from "./subagent-gist";
 import { SubagentDispatchRow, subagentDispatchArgs, subagentStatuses } from "./SubagentDispatchRow";
 import { subagentElapsed, type ChatSubagents } from "./chat-subagents";
 import type { SubagentRun } from "@mage/shared/types";
+import "./styles/durable-feed.css";
 
 type Assistant = Extract<FeedItem, { role: "assistant" }>;
 

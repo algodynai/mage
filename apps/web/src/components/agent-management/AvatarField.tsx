@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { encodeRibbonAvatar, type RibbonAvatar } from "@mage/shared/ribbon-avatar";
+import { encodeRibbonAvatar, type RibbonAvatar } from "@mage/shared/ribbon-avatar-wire";
 import { defaultRibbonAvatar, surpriseRibbonAvatar } from "../../lib/ribbon-avatar";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { RibbonAvatarDialog } from "./RibbonAvatarDialog";

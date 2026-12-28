@@ -1,7 +1,7 @@
 import { Icon, type IconName } from "./ui/Icon";
 import { Button, ButtonLink } from "./ui/Button";
 import { A, useBeforeLeave, useNavigate } from "@solidjs/router";
-import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, lazy, on, onCleanup, onMount, Show, Suspense, type JSX } from "solid-js";
 import { fetchAgentFocus, knownAgentFocus } from "../api/agent-focus";
 import { deleteAgent } from "../api/agents";
 import { fetchMainAgentPreference } from "../api/main-agent";
@@ -19,10 +19,11 @@ import { completePins, readOrder, saverForViewer, setSidebarRoomPin, type Sideba
 import { roomPinKey, roomPinPrefix } from "../lib/sidebar-room-key";
 import { showToast } from "../lib/toast";
 import { createCanCreateAgent } from "../lib/can-create-agent";
-import { NewRoomDialog } from "./NewRoomDialog";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import "./DurableAgentList.css";
 import "./RemoteAgentMark.css";
+
+const LazyNewRoomDialog = lazy(async () => ({ default: (await import("./NewRoomDialog")).NewRoomDialog }));
 
 const scrollKey = "agents-scroll";
 const orderLoadError = "Agent order could not be loaded.";
@@ -1328,12 +1329,14 @@ export function DurableAgentList(props: {
           onCancel={() => setDeletingRoom(undefined)} onConfirm={() => confirmRoomDeletion(target())} />
       }</Show>
       <Show when={creatingRoom()}>
-        <NewRoomDialog agents={agentList()} onClose={() => setCreatingRoom(false)} onCreate={(room) => {
-          setCreatingRoom(false);
-          void refreshRooms();
-          navigate(roomHref(room));
-          props.onSelect?.();
-        }} />
+        <Suspense>
+          <LazyNewRoomDialog agents={agentList()} onClose={() => setCreatingRoom(false)} onCreate={(room) => {
+            setCreatingRoom(false);
+            void refreshRooms();
+            navigate(roomHref(room));
+            props.onSelect?.();
+          }} />
+        </Suspense>
       </Show>
     </section>
   );

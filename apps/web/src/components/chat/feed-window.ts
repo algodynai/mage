@@ -1,8 +1,8 @@
 import { batch, createSignal } from "solid-js";
 import type { FeedItem, FeedWindow, InTurnMode, WsFeedMessage, WsRoomFeedMessage } from "@mage/shared/types";
 
-import type { FeedSelector } from "../../api/feed";
-export const FEED_PAGE_SIZE = 50;
+import { FEED_PAGE_SIZE, type FeedSelector } from "../../api/feed";
+export { FEED_PAGE_SIZE };
 const WINDOW_LIMIT = 200;
 
 const empty: FeedWindow = { items: [], hasBefore: false, hasAfter: false, live: null };

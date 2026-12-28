@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getByRole, queryAllByRole, queryByRole, within } from "@testing-library/dom";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { findByRole, getByRole, queryAllByRole, queryByRole, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
 import { LeftNavShell } from "../components/LeftNavShell";
@@ -14,6 +14,9 @@ import { ownershipLabel } from "../components/DashboardListRow";
 
 let root: HTMLDivElement;
 let dispose: () => void;
+beforeAll(async () => {
+  await import("../components/DashboardsSidebar");
+});
 beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
 afterEach(() => { dispose?.(); root.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); resetCapabilitiesForTests(); });
 
@@ -54,6 +57,7 @@ it("shows only the user's dashboards and hides sharing controls on an unlinked s
   });
   showPage();
   await vi.waitFor(() => expect(dashboard("Local budget")).toBeDefined());
+  await findByRole(root, "navigation", { name: "Dashboards" });
 
   expect(queryByRole(sidebar(), "link", { name: "Shared with me" })).toBeNull();
   expect(dashboard("Local budget").textContent).not.toContain("Private");

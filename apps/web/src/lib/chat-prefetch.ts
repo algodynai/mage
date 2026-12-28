@@ -1,8 +1,7 @@
 import { agentKey, chatFeedKey, fetchAgent } from "../api/agents";
 import { dropCachedKey, peekCached, prefetchCached } from "../api/cache";
-import { fetchFeedWindow } from "../api/feed";
+import { FEED_PAGE_SIZE, fetchFeedWindow } from "../api/feed";
 import type { Agent } from "../api/types";
-import { FEED_PAGE_SIZE } from "../components/chat/feed-window";
 
 export { agentKey, chatFeedKey };
 

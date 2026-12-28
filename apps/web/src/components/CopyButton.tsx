@@ -1,5 +1,6 @@
 import { createSignal, onCleanup } from "solid-js";
 import { Icon } from "./ui/Icon";
+import "./CopyButton.css";
 
 export function createCopyFeedback(copy: () => Promise<boolean>) {
   const [feedback, setFeedback] = createSignal("");

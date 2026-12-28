@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { captureFeedScroll } from "./feed-scroll";
+import "./styles/durable-side-panel.css";
 
 export function canSplitPanel(rowWidth: number): boolean {
   return window.innerWidth > 768 && rowWidth >= 726;

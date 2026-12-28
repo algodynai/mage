@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getByRole, queryByRole, within } from "@testing-library/dom";
+import { findByRole, getByRole, queryByRole, within } from "@testing-library/dom";
 import { A, MemoryRouter, Route, createMemoryHistory, useIsRouting, useLocation } from "@solidjs/router";
 import { Suspense, createComputed, createMemo, createResource, createSignal, on, type Accessor, type JSX } from "solid-js";
 import { render } from "solid-js/web";
@@ -62,10 +62,10 @@ describe("sidebar host", () => {
     }
   });
 
-  it.each(["/dashboards", "/remote-dashboards/east/board"])("shows the Dashboards sidebar on %s", (path) => {
+  it.each(["/dashboards", "/remote-dashboards/east/board"])("shows the Dashboards sidebar on %s", async (path) => {
     const { dispose } = mountShell(path);
     try {
-      expect(getByRole(document.body, "navigation", { name: "Dashboards" })).toBeTruthy();
+      expect(await findByRole(document.body, "navigation", { name: "Dashboards" })).toBeTruthy();
       expect(agentSidebar()).toBeNull();
       expect(toggle().disabled).toBe(false);
     } finally {
@@ -73,12 +73,12 @@ describe("sidebar host", () => {
     }
   });
 
-  it("shows an admin's Administration links in the one Settings sidebar and enables the toggle on the Users page", () => {
+  it("shows an admin's Administration links in the one Settings sidebar and enables the toggle on the Users page", async () => {
     session.role = "admin";
     setCapabilitiesForTests({ multiUser: true, user: { id: "mira", name: "Mira", role: "admin" } });
     const { dispose } = mountShell("/settings/admin/users");
     try {
-      const admin = within(getByRole(document.body, "navigation", { name: "Settings" }));
+      const admin = within(await findByRole(document.body, "navigation", { name: "Settings" }));
       expect(admin.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Account", "Administration"]);
       expect(admin.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
         ["General", "/settings/general"],

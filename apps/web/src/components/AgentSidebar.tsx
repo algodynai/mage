@@ -3,10 +3,12 @@ import {
   Accessor,
   For,
   Show,
+  Suspense,
   createEffect,
   createResource,
   createSignal,
   createUniqueId,
+  lazy,
   onCleanup,
   onMount,
   on,
@@ -29,8 +31,9 @@ import {
   UnauthenticatedError,
 } from "../api";
 import { fetchChatProjects, moveChatToProject, deleteChatProject, renameChatProject, type ChatProject } from "../api/chat-projects";
-import { CreateProjectModal } from "./project/CreateProjectModal";
 import { Modal } from "./ui/Modal";
+
+const LazyCreateProjectModal = lazy(async () => ({ default: (await import("./project/CreateProjectModal")).CreateProjectModal }));
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { TextField } from "./ui/Field";
 import { Button } from "./ui/Button";
@@ -558,10 +561,12 @@ export function AgentSidebar(props: AgentSidebarProps) {
           </Show>
         </div>
         <Show when={showCreateProject()}>
-          <CreateProjectModal
-            onClose={() => setShowCreateProject(false)}
-            onSuccess={() => void refreshProjects()}
-          />
+          <Suspense>
+            <LazyCreateProjectModal
+              onClose={() => setShowCreateProject(false)}
+              onSuccess={() => void refreshProjects()}
+            />
+          </Suspense>
         </Show>
         <Show when={renamingProject()}>{(proj) => (
           <Modal

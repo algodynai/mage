@@ -4,8 +4,29 @@ import { RunFailureKindSchema, type RunFailureKind } from "./run-failure.js";
 import type { Hono } from "hono";
 import type { CredentialScope } from "./oauth/types.js";
 import type { WsDeviceApprovalAnswer, WsDeviceApprovalRequest, WsDeviceApprovalResolved } from "./device-link.js";
+import {
+  DEFAULT_MAIN_KEY,
+  DURABLE_MAIN_SESSION_ID,
+  THIS_COMPUTER_GATEWAY,
+  isDurableChatId,
+  isExtensionPageUrl,
+  isPiSdk,
+  parseExtensionFrameView,
+  resolveQueueMode,
+  targetsDurableMain,
+} from "./browser.js";
 
-export const THIS_COMPUTER_GATEWAY = "_local";
+export {
+  DEFAULT_MAIN_KEY,
+  DURABLE_MAIN_SESSION_ID,
+  THIS_COMPUTER_GATEWAY,
+  isDurableChatId,
+  isExtensionPageUrl,
+  isPiSdk,
+  parseExtensionFrameView,
+  resolveQueueMode,
+  targetsDurableMain,
+};
 
 // Think levels
 export const ThinkLevelSchema = z.enum([
@@ -238,10 +259,6 @@ export const SdkIdSchema = z.string().regex(/^[a-z0-9-]+$/).superRefine((id, ctx
 });
 export type SdkId = z.infer<typeof SdkIdSchema>;
 
-export function isPiSdk(id?: SdkId): id is "pi" | undefined {
-  return id === undefined || id === "pi";
-}
-
 // Agent auth config
 export const AgentAuthConfigSchema = z.object({
   mode: z.enum(["oauth", "api_key", "proxy"]).optional(),
@@ -459,16 +476,6 @@ export const AgentConfigSchema = AgentConfigBaseSchema.transform(
   } => resolveAgentModel(value, ctx)
 );
 export type AgentConfig = z.infer<typeof AgentConfigSchema>;
-
-type AgentQueueConfig = Pick<AgentConfig, "queueMode">;
-type QueueMode = NonNullable<AgentConfig["queueMode"]>;
-
-export function resolveQueueMode(agent: AgentQueueConfig, options: { durable: false }): Exclude<QueueMode, "steer">;
-export function resolveQueueMode(agent: AgentQueueConfig, options: { durable: boolean }): QueueMode;
-export function resolveQueueMode({ queueMode }: AgentQueueConfig, { durable }: { durable: boolean }): QueueMode {
-  if (durable) return queueMode ?? "steer";
-  return queueMode === "interrupt" ? "interrupt" : "queue";
-}
 
 const LegacyAgentChannelsSchema = z.object({
   discord: DiscordConfigSchema.optional(),
@@ -1475,20 +1482,8 @@ export type RunAgentResult = {
   };
 };
 
-export const DEFAULT_MAIN_KEY = "main";
-export const DURABLE_MAIN_SESSION_ID = "durable-main";
-
 const DurableStopStatusSchema = z.enum(["stopped", "already_finished"]);
 export type DurableStopResult = { status: z.infer<typeof DurableStopStatusSchema> };
-
-export function targetsDurableMain(enabled: boolean, sessionId: unknown): boolean {
-  return enabled && (sessionId === undefined || sessionId === DURABLE_MAIN_SESSION_ID);
-}
-
-/** True for the session ids of Durable chats: the Main and private threads. The old client lists them read-only after a rollback. */
-export function isDurableChatId(sessionId: unknown): sessionId is string {
-  return typeof sessionId === "string" && (sessionId === DURABLE_MAIN_SESSION_ID || sessionId.startsWith("thread:"));
-}
 
 export type SessionEntry = {
   sessionId: string;
@@ -2646,17 +2641,6 @@ export const ExtensionFrameViewSchema = z.object({
   key: z.string().min(1).max(200),
 });
 export type ExtensionFrameView = z.infer<typeof ExtensionFrameViewSchema>;
-/** Extension frames may navigate only within that extension's host-owned pages. */
-export function isExtensionPageUrl(value: string, extensionId: string): boolean {
-  const prefix = `/x/${encodeURIComponent(extensionId)}`;
-  if ((!value.startsWith(`${prefix}/`) && value !== prefix) || /\\|%2f|%5c/i.test(value)) return false;
-  try {
-    const url = new URL(value, "https://extension.invalid");
-    return url.origin === "https://extension.invalid" && (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
-  } catch {
-    return false;
-  }
-}
 export type McpAppView = z.infer<typeof McpAppViewSchema>;
 export const McpAppFileSchema = z.object({
   fileId: z.string(),

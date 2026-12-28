@@ -1,5 +1,5 @@
 import { Icon } from "../components/ui/Icon";
-import { agentIdFromName } from "@mage/shared/ribbon-avatar";
+import { agentIdFromName } from "@mage/shared/ribbon-avatar-wire";
 import { useBeforeLeave, useNavigate } from "@solidjs/router";
 import { Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { avatarForGateway, createAgent, fetchAgentModels, fetchCreationGateways, type CreationGateway, type ModelChoice } from "../api/agent-management";

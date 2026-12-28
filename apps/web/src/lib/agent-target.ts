@@ -1,7 +1,8 @@
 import { createMemo, type Accessor } from "solid-js";
+import { fetchAgents } from "../api/agents";
 import type { GatewayName } from "../api/gateway";
+import { agentsKey } from "./agent-list";
 import { createCachedRead } from "./cached-read";
-import { agentsQuery } from "./page-reads";
 
 /**
  * The gateway that one agent route belongs to. The page resolves it once from the
@@ -15,7 +16,7 @@ export type AgentTarget =
   | { state: "missing"; agentId: string };
 
 export function useAgentTarget(agentId: Accessor<string>): { target: Accessor<AgentTarget>; retry: () => void } {
-  const agents = createCachedRead(() => agentId().includes("@") && agentsQuery());
+  const agents = createCachedRead(() => agentId().includes("@") && { key: agentsKey, read: fetchAgents });
   const target = createMemo<AgentTarget>(() => {
     const id = agentId();
     if (!id.includes("@")) return { state: "ready", agentId: id, gateway: undefined };

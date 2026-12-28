@@ -31,6 +31,16 @@
       "import": "./dist/ribbon-avatar.js",
       "types": "./dist/ribbon-avatar.d.ts"
     },
+    "./ribbon-avatar-wire": {
+      "development": "./src/ribbon-avatar-wire.ts",
+      "import": "./dist/ribbon-avatar-wire.js",
+      "types": "./dist/ribbon-avatar-wire.d.ts"
+    },
+    "./browser": {
+      "development": "./src/browser.ts",
+      "import": "./dist/browser.js",
+      "types": "./dist/browser.d.ts"
+    },
     "./branding": {
       "development": "./src/branding.ts",
       "import": "./dist/branding.js",

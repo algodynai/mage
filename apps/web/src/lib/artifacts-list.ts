@@ -1,6 +1,7 @@
 import { useLocation } from "@solidjs/router";
 import { createComputed, createSignal, getOwner, onCleanup, runWithOwner, untrack } from "solid-js";
-import { THIS_COMPUTER_GATEWAY, type ArtifactItem } from "@mage/shared/types";
+import { THIS_COMPUTER_GATEWAY } from "@mage/shared/browser";
+import type { ArtifactItem } from "@mage/shared/types";
 import { fetchAgents } from "../api/agents";
 import { apiFetch } from "../api/core";
 import { fetchGatewayList, gatewayApiPath, gatewayKey, rawAgentId, type GatewayList, type GatewayName } from "../api/gateway";

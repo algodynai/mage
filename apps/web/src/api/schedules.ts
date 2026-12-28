@@ -1,20 +1,9 @@
-import type { CreateScheduleRequest, ScheduleAlert, ScheduleJob as StoredScheduleJob, ScheduleRun, ScheduleRunTrace } from "@mage/shared/types";
+import type { CreateScheduleRequest, ScheduleJob as StoredScheduleJob, ScheduleRun, ScheduleRunTrace } from "@mage/shared/types";
 import { API_BASE, apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
+export { fetchScheduleAlerts } from "./schedule-alerts";
 
 export type ScheduleJob = StoredScheduleJob & { createdByDisplayName?: string; ownerDisplayName?: string; state?: { nextRunAtMs?: number; lastStatus?: "ok" | "error"; lastRunAtMs?: number; runningForMs?: number; stoppable?: boolean } };
-
-export async function fetchScheduleAlerts(gateway?: GatewayName): Promise<ScheduleAlert[]> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const res = await apiFetch(gatewayApiPath(gateway, `${API_BASE}/schedule-alerts`), { signal: controller.signal });
-    if (!res.ok) throw Object.assign(new Error("Failed to load schedule alerts."), { status: res.status });
-    return await res.json();
-  } finally {
-    clearTimeout(timeout);
-  }
-}
 
 export async function fetchScheduleRunTrace(agentId: string, jobId: string, runId: string, gateway?: GatewayName): Promise<ScheduleRunTrace> {
   const controller = new AbortController();

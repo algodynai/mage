@@ -1,4 +1,4 @@
-import { DURABLE_MAIN_SESSION_ID, resolveQueueMode, targetsDurableMain } from "@mage/shared/types";
+import { DURABLE_MAIN_SESSION_ID, resolveQueueMode, targetsDurableMain } from "@mage/shared/browser";
 // Flicker: keep immutable streamingBlocks() reads, batch completion/reset, and
 // history/block identity for transcript Index/non-keyed branches and reply copy.
 // Run under the page owner; pagination fetch/guard precedes the synchronous

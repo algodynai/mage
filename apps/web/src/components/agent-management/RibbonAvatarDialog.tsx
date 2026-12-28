@@ -1,7 +1,7 @@
 import { Icon } from "../ui/Icon";
 import { For, createEffect, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { Portal } from "solid-js/web";
-import { ribbonColors, ribbonMoods, ribbonShapes, type RibbonAvatar } from "@mage/shared/ribbon-avatar";
+import { ribbonColors, ribbonMoods, ribbonShapes, type RibbonAvatar } from "@mage/shared/ribbon-avatar-wire";
 import { drawRibbonAvatar, moodNames, palettes, ribbonAvatarUrl, shapeNames, surpriseRibbonAvatar, type RibbonState } from "../../lib/ribbon-avatar";
 import { Button } from "../ui/Button";
 import "./ribbon-avatar.css";

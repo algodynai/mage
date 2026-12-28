@@ -2,6 +2,7 @@ import { Icon } from "../ui/Icon";
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { AgentMemory } from "@mage/shared/types";
 import { formatTimestamp } from "../../lib/format";
+import "./styles/durable-side-panel.css";
 
 const groups = [
   { kind: "open", title: "Open loops", icon: undefined },

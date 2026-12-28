@@ -1,0 +1,31 @@
+.icon-tip[data-tip] { position: relative; }
+.icon-tip[data-tip]::after {
+  content: attr(data-tip) / "";
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 3;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: normal;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+.icon-tip[data-tip]:is(:focus-visible, [data-tip-active])::after { opacity: 1; }
+@media (hover: hover) {
+  .icon-tip[data-tip]:hover::after { opacity: 1; }
+}
+
+.copy-button-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

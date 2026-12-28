@@ -37,7 +37,8 @@ const RoomProgress = defineDoc<{
   published: EntryId | null;
   /** `resume` is the message whose resume input this submission is. */
   pending: { id: SubmissionId; mentioned: boolean; mentionIds?: string[]; stoppedRunId?: string; report?: RoomReport; cardRefused?: true; resume?: string }[];
-  continuation?: { first: EntryId; afterTask: number; messageId: string };
+  /** A continued run keeps the `first` of the stopped run. A report has no `messageId`: its run starts after `after`. */
+  continuation?: { first: EntryId; afterTask: number; messageId?: string; after?: EntryId };
 }>({
   kind: "yoplai.room-progress",
   version: 1,
@@ -676,18 +677,32 @@ export class RoomConversations {
     });
   }
 
+  /** The local member who started the running turn. A member who joins it later does not count. */
+  async requester(id: ConversationId): Promise<string | undefined> {
+    const room = this.byConversation.get(id);
+    // The user IDs of a mirror belong to the host gateway, so they never match a local account.
+    if (!room || this.store.room(room.roomId)?.hostPeer) return;
+    const run = (await this.harness.snapshot(LiveDoc, id, context))?.run;
+    if (!run) return;
+    const messageId = await this.runMessageId(room, await this.conversation(id), run);
+    const author = messageId && this.store.mentionLog.starterOf(room.roomId, room.threadId, messageId);
+    // A channel author has a channel ID, not an account ID.
+    return author && !author.surface ? author.id : undefined;
+  }
+
   private async runMessageId(room: RoomIdentity, conversation: Conversation, run: NonNullable<LiveState["run"]>) {
     if (run.first === undefined) return;
     const continuation = (await this.harness.snapshot(RoomProgress, room.id, context))?.continuation;
-    return continuation?.first === run.first && continuation.afterTask < run.taskId
-      ? continuation.messageId : this.runAnchor(room, conversation, run.first);
+    if (continuation?.first !== run.first || continuation.afterTask >= run.taskId) return this.runAnchor(room, conversation, run.first);
+    return continuation.messageId ?? this.runAnchor(room, conversation, continuation.after!, continuation.after);
   }
 
-  private async runAnchor(room: RoomIdentity, conversation: Conversation, first: EntryId) {
+  private async runAnchor(room: RoomIdentity, conversation: Conversation, first: EntryId, skip?: EntryId) {
     let cursor: Cursor | undefined;
     do {
       const page = await conversation.entries({ order: "ascending", minEntryId: first }, 100, cursor, context);
       for (const entry of page.items) {
+        if (entry.id === skip) continue;
         if (AssistantEntry.is(entry)) return;
         if (!RoomInput.is(entry)) continue;
         if (entry.data.anchor) return entry.data.anchor;
@@ -716,6 +731,7 @@ export class RoomConversations {
     const kept = answerSeekingInput(inbox?.items ?? []);
     if (!kept) return;
     const configure = await this.host.configure(conversation, kept.anchor === undefined && room.mirror !== undefined);
+    const last = (await conversation.entries({ order: "descending" }, 1, undefined, context)).items[0]?.id;
     await conversation.commit(async (tx) => {
       const { run, runFailure } = await tx.doc(LiveDoc, id);
       if (run || (runFailure && runFailure.reason !== "aborted") || !this.mayRun(id)) return;
@@ -723,9 +739,10 @@ export class RoomConversations {
       if (!next) return;
       await configure(tx);
       await continueStoppedRun(tx, conversation, next.id, runFailure);
-      if (runFailure?.first !== undefined && next.anchor !== undefined) {
+      if (runFailure?.first !== undefined) {
         const progress = await tx.doc(RoomProgress, id);
-        progress.continuation = { first: runFailure.first, afterTask: runFailure.taskId, messageId: next.anchor };
+        progress.continuation = { first: runFailure.first, afterTask: runFailure.taskId,
+          ...(next.anchor !== undefined ? { messageId: next.anchor } : { after: last! }) };
       }
     }, context);
   }

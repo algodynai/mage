@@ -21,7 +21,11 @@ import { logWarn } from "../logging.js";
 import { captureExtensionFrame, captureMcpApp } from "../mcp-apps/capture.js";
 import { agentConversationsOn } from "../durable/hop-limit.js";
 
-export type RunIdentity = Pick<ExtensionAgentToolContext, "sessionOwnerId" | "requesterId" | "origin" | "conversationFiles" | "sandboxFiles" | "subagent" | "actorUserId" | "actorKind" | "toolCallId" | "env"> & ExtensionRunInfo & { expectedExtensionId?: string };
+export type RunIdentity = Pick<ExtensionAgentToolContext, "sessionOwnerId" | "requesterId" | "origin" | "conversationFiles" | "sandboxFiles" | "subagent" | "actorUserId" | "actorKind" | "toolCallId" | "env"> & ExtensionRunInfo & {
+  expectedExtensionId?: string;
+  /** The room member whose dashboard access applies to a `canvas` call. */
+  dashboardUserId?: string;
+};
 
 export function isRuntimeExtension(extension: Extension): boolean {
   const runtimes = extension.getRuntimes?.();
@@ -477,6 +481,8 @@ export class ExtensionRuntime {
         toolCallId: identity?.toolCallId,
         userId,
         ...resolveRunActor(config, userId, identity),
+        // Set after the tool lookup, so the hooks of other extensions keep the service actor.
+        ...(tool.extensionId === "canvas" && identity?.dashboardUserId !== undefined && { actorKind: "user" as const, actorUserId: identity.dashboardUserId }),
         sessionOwnerId: identity?.sessionOwnerId,
         requesterId: identity?.requesterId,
         origin: identity?.origin,

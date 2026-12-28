@@ -93,6 +93,8 @@ export function createDurableTools(
   /** Set in an agent run: `send_file` attaches to the reply of that run. */
   replyTarget?: (id: ConversationId) => Promise<ReplyTarget | undefined>,
   closeThread?: (id: ConversationId, args: unknown) => Promise<unknown>,
+  /** The member who started the running room turn. */
+  roomRequester?: (id: ConversationId) => Promise<string | undefined>,
 ) {
   /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
   const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
@@ -186,7 +188,7 @@ export function createDurableTools(
     sandboxFileAccess?: () => ReturnType<ContainerExecutionEnv["fileAccess"]> | undefined;
     inheritedBackground?: boolean;
   }) {
-    const { agent, config, principal, legacyHistoryEnabled, roomProject, shared, userRooms } = await authority(id);
+    const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms } = await authority(id);
     const { kind, canonicalName, extensionId } = tool;
     const mayWrite = () => roomMembership(id) === true && !signal?.aborted;
     async function attachToRoom(input: unknown) {
@@ -265,10 +267,15 @@ export function createDurableTools(
     // The Harness may have resolved a container before the current config was read.
     const sandboxed = sandboxFiles !== undefined || agent.sandbox?.enabled === true;
     const environment = sandboxed && containerEnvironment ? () => containerEnvironment(id) : undefined;
+    // A background call can outlive its turn, and the live run can then belong to another member.
+    const dashboardUserId = room && extensionId === "canvas" && canonicalName !== "dashboard_delete" &&
+      config.extensions?.multiUser?.enabled && !inheritedBackground && !principal.background
+      ? await dashboardRequester(id, config) : undefined;
     const { found, result } = await executeExtensionAgentTool(
       agent, canonicalName, args, config, runtime, principal.sessionId, principal.userId,
       emitProgress, signal,
       { ...principal, sandboxFiles, env: durableExtensionEnv(agent, config), toolCallId: callId, expectedExtensionId: extensionId,
+        dashboardUserId,
         ...(inheritedBackground ? { background: true } : { deviceTurnToken: deviceTurnToken(id) }),
         ...((extensionId === "webhooks" || extensionId === "subagents") && { reportConversationRef: await reportConversationRef?.(id) }),
         ...(extensionId === "subagents" && {
@@ -278,6 +285,12 @@ export function createDurableTools(
         ...(await runHasNonHumanInput?.(id) ? { nonHumanInput: true } : {}) },
     );
     return found ? result : { isError: true, error: "Tool is no longer available." };
+  }
+
+  /** Without agent access, a requester would lose the dashboards shared with everyone. */
+  async function dashboardRequester(id: ConversationId, config: ReturnType<typeof loadConfig>) {
+    const userId = await roomRequester?.(id);
+    return userId && await requireActorExecution(agentId, config, userId).then(() => userId, () => undefined);
   }
 
   async function checkCall(id: ConversationId, descriptor?: Descriptor) {

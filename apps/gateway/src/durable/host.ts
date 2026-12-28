@@ -464,7 +464,7 @@ export class DurableHost {
       }, async (id, args) => {
         if (!host) throw new Error("Durable host is not open.");
         return host.threadCloseTool(id, args);
-      });
+      }, async (id) => host?.rooms?.requester(id));
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;

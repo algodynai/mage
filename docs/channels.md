@@ -33,6 +33,7 @@ can belong to one room at a time.
 Mention the bot to run the room's agent with team credentials, room files,
 workspace and core tools, and Code Mode when enabled. Room turns have no device
 tools. A top-level mention and its answer appear in the room feed. A mention
+from a bound channel does not use the dashboard access of its author. A mention
 in a thread continues that thread's own room conversation. After 24 hours
 without an admitted mention, the thread leaves a digest in the room. A new
 mention reopens it. Replies are single posts under the original mention or

@@ -72,11 +72,14 @@ function isSignInPath(method: string, pathname: string): boolean {
     /^\/api\/branding\/(?:logo|icon|apple-touch-icon|default\/[^/%]+)$/.test(pathname);
 }
 
+/** Webhook settings of one agent, also at a linked gateway. Its answers hold URL secrets. The call history holds none. */
+const WEBHOOK_SETTINGS = /^(?:\/api\/relay\/gateways\/[^/]+)?\/api\/agents\/[^/]+\/webhooks(?:\/[^/]+(?:\/rotate)?)?$/;
+
 /** True for a device session when the request is a computer-only action. `route` is the path that Hono routes. */
 function isComputerOnly(method: string, route: string, pathname: string): boolean {
   if (route === "/api/remote-access/sign-out" || route === "/api/remote-access/sign-in") return false;
   if (/^\/api\/(?:remote-access|desktop-setup|model-access)(?:\/|$)/.test(route)) return true;
-  if (ownsLinkPath(pathname)) return true;
+  if (ownsLinkPath(pathname) || WEBHOOK_SETTINGS.test(route)) return true;
   return method === "POST" &&
     (route === "/api/agents" || route === "/api/agent-management/agents" || route === "/api/admin/multi-user/setup");
 }

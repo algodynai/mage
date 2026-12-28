@@ -338,6 +338,39 @@ it("refuses each computer-only action on a signed-in device", async () => {
   expect((await call("GET", "/api/agent-management/permissions")).body.canCreate).toBe(true);
 }, 30_000);
 
+it("keeps webhook management on the computer", async () => {
+  await start();
+  await setHost();
+  const cookie = await signedIn();
+  const base = "/api/agents/pilot/webhooks";
+  const hook = { name: "triage", prompt: "Sort the event.", credentialMode: "team" };
+  const created = await call("POST", base, {}, hook);
+  expect(created.status).toBe(201);
+  expect(created.body.url).toContain("/hooks/pilot/triage/");
+
+  const actions: [string, string, unknown?][] = [
+    ["GET", base], ["POST", base, { ...hook, name: "other" }], ["PATCH", `${base}/triage`, { enabled: false }],
+    ["DELETE", `${base}/triage`], ["POST", `${base}/triage/rotate`],
+    ["GET", "/api/agents/pilot/%77ebhooks"], ["POST", `${base}/triage/%72otate`],
+    ["GET", `/api/relay/gateways/orchard${base}`], ["POST", `/api/relay/gateways/orchard${base}/triage/rotate`],
+  ];
+  for (const [method, target, body] of actions) {
+    const reply = await call(method, target, proxied(cookie), body);
+    expect([method, target, reply.status, reply.body]).toEqual([method, target, 403, { error: "computer_only" }]);
+  }
+  // Nothing was written.
+  expect((await call("GET", base)).body).toEqual([created.body]);
+
+  const history = await call("GET", `${base}/triage/calls`, proxied(cookie));
+  expect([history.status, history.body]).toEqual([200, { calls: [] }]);
+
+  expect((await call("PATCH", `${base}/triage`, {}, { prompt: "Sort it." })).status).toBe(200);
+  const rotated = await call("POST", `${base}/triage/rotate`);
+  expect(rotated.body.url).toContain("/hooks/pilot/triage/");
+  expect(rotated.body.url).not.toBe(created.body.url);
+  expect((await call("DELETE", `${base}/triage`)).status).toBe(200);
+}, 30_000);
+
 it("gives a signed-in device no linked-gateway data", async () => {
   // A linked gateway with one agent. Each of its answers holds the word "orchard".
   const linked = http.createServer((request, response) => {

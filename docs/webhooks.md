@@ -103,6 +103,12 @@ conversation.
 Every route requires permission to configure the agent's extensions, and
 returns errors as `{ error, field? }`.
 
+With [Remote access](self-hosting.md#remote-access-single-user), a signed-in
+device cannot list, create, change, delete or rotate a webhook. These routes
+answer `403 {"error":"computer_only"}`, also in their linked-gateway form. The
+Webhooks panel there says to use the computer. The call history route stays
+open: it holds no URL.
+
 | Method | Path | Notes |
 | ------ | ---- | ----- |
 | GET | `/api/agents/:id/webhooks` | List of settings items |
@@ -182,6 +188,11 @@ superadmins bypass account approval. They see Team webhooks and the user's own M
 are returned only to agent managers. No result carries a signing secret. A signing secret passed to `create` or
 `update` is recorded in the conversation, so users may prefer setting it on the
 Webhooks page. A created webhook waits for approval (see [Approval](#approval)).
+
+The tools also work in a chat turn from a signed-in device. On request,
+`webhooks.list` shows the full URL of a webhook in the chat, and
+`webhooks.rotate_secret` shows a new one. Approval of a webhook needs the
+computer. After you lose a device, rotate the webhook URLs on the computer.
 
 ## Durable mode
 

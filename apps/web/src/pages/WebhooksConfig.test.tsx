@@ -111,6 +111,16 @@ afterEach(() => {
 });
 
 describe("WebhooksBody", () => {
+  it("sends a signed-in device to the computer and asks for no list", async () => {
+    setCapabilitiesForTests({ multiUser: false, remoteAccess: "device" });
+    dispose = render(() => <WebhooksView />, container);
+    await settle();
+    expect(getByRole(container, "heading", { name: "Webhooks stay on your computer" })).toBeTruthy();
+    expect(container.textContent).toBe("Webhooks stay on your computerTo add, change or copy a webhook, open Mage on your computer.");
+    expect(queryByRole(container, "button")).toBeNull();
+    expect(fetchWebhooksMock).not.toHaveBeenCalled();
+  });
+
   it("shows provenance and the outcome of the latest delivery", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 19, 21));

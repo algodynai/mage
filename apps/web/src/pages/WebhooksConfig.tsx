@@ -14,9 +14,11 @@ import {
 import { fetchThreads, type DurableThread } from "../api/durable";
 import { fetchAgents } from "../api/agents";
 import { CopyButton } from "../components/CopyButton";
+import { EmptyState } from "../components/ui/EmptyState";
 import { Switch } from "../components/ui/Switch";
 import { Icon as UiIcon } from "../components/ui/Icon";
 import { ScopeIcon } from "../components/CredentialScopeTabs";
+import { capabilities } from "../lib/capabilities";
 import { MODES } from "../lib/schedule-actions";
 import { SCHEDULES_STYLES } from "../lib/schedule-styles";
 import { useAgentTarget } from "../lib/agent-target";
@@ -159,14 +161,29 @@ function BigUrl(props: { name: string; url: string }) {
   );
 }
 
-export function WebhooksBody(props: {
+type WebhooksProps = {
   agentId: string;
   refreshVersion?: number;
   onListChange?: (list: WebhookCredentials[]) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onRefreshNeeded?: (agentId: string, gateway: string | undefined) => void;
   onFormBackdropClick?: (event: MouseEvent, closeForm: () => void) => void;
-}) {
+};
+
+/** The Webhooks panel. A signed-in device cannot manage webhooks, so it asks for none. */
+export function WebhooksBody(props: WebhooksProps) {
+  return (
+    <Show when={capabilities.remoteAccess !== "device"} fallback={
+      <EmptyState icon="webhook" title="Webhooks stay on your computer">
+        To add, change or copy a webhook, open Mage on your computer.
+      </EmptyState>
+    }>
+      <WebhooksSettings {...props} />
+    </Show>
+  );
+}
+
+function WebhooksSettings(props: WebhooksProps) {
   const navigate = useNavigate();
   const { target, retry } = useAgentTarget(() => props.agentId);
   const gateway = () => { const current = target(); return current.state === "ready" ? current.gateway : undefined; };

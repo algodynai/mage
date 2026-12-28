@@ -363,8 +363,17 @@ See [script isolation](container-isolation.md#scheduler-scripts-and-webhook-gate
 Root `enableCronMonitoring` defaults off. When enabled, scheduler runs have
 atomic per-run records at `<workspace>/cron/runs/<jobId>/<runId>.json` and
 Scheduled jobs titles link to `/agents/:agentId/schedules/:jobId/runs`.
-The Scheduled jobs panel polls every two seconds only with the flag on and shows
-a pulsing Running badge with elapsed time from `runningForMs` until the run ends.
+The Jobs panel (`apps/web/src/components/chat/JobsPanel.tsx`, state in
+`agent-jobs.ts`) has an Active and a Disabled tab. Disabled means `enabled: false`
+without `pausedReason`; a paused job stays in Active with its switch on. A job
+needs attention when it is paused, or on with `state.lastStatus` `error` (the
+newest stored run is the fallback only when the gateway sends neither
+`lastStatus` nor `lastRunAtMs`). Row order is fixed until the panel reopens or the
+tab or agent changes. Runs (five lines, only with the flag on) are hidden until
+opened, and outcomes are read only for open runs. A quiet success gets a line
+from `state`, not from the ledger. The job list is read every two seconds while
+the panel is open or a job runs, every 30 seconds while a job needs attention, and
+on window focus. A running run shows its elapsed time.
 `GET /api/schedules/:agentId/:id/runs` returns `{ runs }` with running records
 first, then newest first; it returns 404 with the flag off. A successful record
 is published after schedule bookkeeping and release of the overlap guard. A

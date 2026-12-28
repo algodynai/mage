@@ -10,6 +10,7 @@ import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { askedAgentName, askedAgentWireId, callerAgentName, callerAgentWireId, type AgentRunRecord, type AgentRunsService, type KeptSteps, type AgentConversationRecord, parsePagePosition, sourceOf, type AgentRef, type ConversationEntry, type ConversationPageQuery } from "../durable/agent-runs.js";
 import { askAgentsBlock } from "../durable/prompt.js";
+import { toPublicRunFiles } from "../durable/run-files.js";
 import { configuredHopLimit, hopLimitOf } from "../durable/hop-limit.js";
 import { resolveAvatarForApi } from "./agent-avatar.js";
 import { durableModeEnabledFor } from "../durable-mode/resolve.js";
@@ -362,13 +363,8 @@ function replyPreview(reply: string | undefined) {
   return { replyPreview: characters.length > 300 ? `${characters.slice(0, 299).join("")}…` : text };
 }
 
-function runDetailFiles({ files, replyFiles }: ReturnType<AgentRunsService["filesOf"]>) {
-  const shown = (list: typeof files) => list.map(({ fileId, name, size, mimeType }) => ({ ...(fileId && { fileId }), name, size, mimeType }));
-  return { ...(files.length && { files: shown(files) }), ...(replyFiles.length && { replyFiles: shown(replyFiles) }) };
-}
-
 /** A run without files of its own shows the files that its gateway named. */
-function linkedRunFiles(own: ReturnType<typeof runDetailFiles>, kept: KeptSteps | undefined) {
+function linkedRunFiles(own: ReturnType<typeof toPublicRunFiles>, kept: KeptSteps | undefined) {
   if (own.files || own.replyFiles || !kept) return own;
   return { ...(kept.files && { files: kept.files }), ...(kept.replyFiles && { replyFiles: kept.replyFiles }) };
 }
@@ -422,7 +418,7 @@ async function agentRunDetailBody({ durableWeb, owner, run, conversation }: {
     steps: tree && !run.askedPeer ? tree.steps(steps, run.id) : steps,
     ...(run.askedPeer && !kept && { stepsMissing: true as const }),
     ...((run.askedPeer ? kept?.fullView === false : !fullView) && { fullView: false as const }),
-    ...linkedRunFiles(runDetailFiles(service.filesOf(run)), kept),
+    ...linkedRunFiles(toPublicRunFiles(service.filesOf(run)), kept),
     // A lower limit can leave a run with a higher hop. The detail never says "Hop 4 of 2".
     hopLimit: Math.max(hopLimitOf(conversation), run.hop),
     ...(userName ? { user: { name: userName } } : {}),
@@ -755,9 +751,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
       return { agentId: askedAgentWireId(run), name: askedAgentName(run), ...(avatar ? { avatar } : {}) };
     });
     const userName = await agentRunUserName(owner);
-    const conversations = await service.conversationsOf(owner, runs);
-    const visibleRunIds = new Map(await Promise.all([...conversations.keys()]
-      .map(async (id) => [id, await service.visibleRunIds(owner, id)] as const)));
+    const { conversations, visibleRunIds, facts } = await service.conversationsWithVisibility(owner, runs);
     return c.json({
       items: runs.map((run) => {
         const conversation = conversations.get(run.conversationId)!;
@@ -765,7 +759,7 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
           ? toVisibleAgentRun(service, run, conversation, visibleRunIds.get(run.conversationId)!, userName)
           : toRoomAgentRun(viewer!, service, run, conversation);
       }),
-      ...(working ? { working, conversations: await service.conversationFacts(owner, runs) } : {}),
+      ...(working ? { working, conversations: facts } : {}),
     });
   });
 

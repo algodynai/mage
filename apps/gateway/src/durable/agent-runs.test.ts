@@ -566,15 +566,16 @@ it("titles, filters and counts the conversations of a list of runs by what the v
   const id = runs[0]!.conversationId;
   access.removed.add("pom");
 
-  expect([...(await service.conversationsOf("local", runs)).values()]).toMatchObject([{ id, title: "Which seed?" }]);
+  const seen = await service.conversationsWithVisibility("local", runs);
+  expect([...seen.conversations.values()]).toMatchObject([{ id, title: "Which seed?" }]);
   expect(await service.visibleRunIds("local", id)).toEqual(new Set([shown.runId]));
-  expect((await service.conversationsWithVisibility("local", runs)).visibleRunIds).toEqual(new Map([[id, new Set([shown.runId])]]));
-  expect(await service.conversationFacts("local", runs))
-    .toEqual([{ id, startedAt: 1_000, endedAt: 1_000, agents: 2, working: 0, runs: 2 }]);
+  expect(seen.visibleRunIds).toEqual(new Map([[id, new Set([shown.runId])]]));
+  expect(seen.facts).toEqual([{ id, startedAt: 1_000, endedAt: 1_000, agents: 2, working: 0, runs: 2 }]);
 
   access.removed.add("zed");
-  expect([...(await service.conversationsOf("local", runs)).values()]).toMatchObject([{ id, title: "" }]);
-  expect(await service.conversationFacts("local", runs)).toEqual([]);
+  const unseen = await service.conversationsWithVisibility("local", runs);
+  expect([...unseen.conversations.values()]).toMatchObject([{ id, title: "" }]);
+  expect(unseen.facts).toEqual([]);
 });
 
 it("has no facts for the rows of a deleted room", async () => {
@@ -587,7 +588,7 @@ it("has no facts for the rows of a deleted room", async () => {
   expect(rows).toHaveLength(1);
   service.deleteRoom("room-1");
 
-  expect(await service.conversationFacts("local", rows)).toEqual([]);
+  expect((await service.conversationsWithVisibility("local", rows)).facts).toEqual([]);
 });
 
 describe("Stop conversation and the page of a conversation", () => {

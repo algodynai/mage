@@ -2433,11 +2433,6 @@ export class AgentRunsService {
     if (last) this.changed(last.id);
   }
 
-  /** The facts of the conversations of these runs, with the visibility of the page. */
-  async conversationFacts(viewerOwner: string, runs: AgentRunRecord[]): Promise<AgentConversationFacts[]> {
-    return (await this.conversationsWithVisibility(viewerOwner, runs)).facts;
-  }
-
   async stopTurn(turnKey: string, stoppedBy = "user"): Promise<void> {
     this.stoppedTurns.add(turnKey);
     this.store.closeGroup(turnKey);
@@ -2578,11 +2573,6 @@ export class AgentRunsService {
     const visible = await this.visibleAgents(viewerOwner);
     return !run.asking && (run.askedPeer || visible.has(run.askedAgentId))
       ? { run, conversation: this.titled(conversation.id, this.visibleRuns(conversation.id, visible)) } : undefined;
-  }
-
-  /** The conversations of these runs by ID, each with the title that this viewer can see. */
-  async conversationsOf(viewerOwner: string, runs: AgentRunRecord[]): Promise<Map<string, AgentConversationRecord>> {
-    return (await this.conversationsWithVisibility(viewerOwner, runs)).conversations;
   }
 
   /**

@@ -17,9 +17,19 @@ const sendFile = {
   },
 };
 
-export function durableCoreTools(config: GatewayConfig, legacyHistoryEnabled = false) {
+const threadClose = {
+  name: "thread_close",
+  description: "Close one thread of this chat with the user, as a close in the app does. With no input, the current thread closes after your reply.",
+  parameters: {
+    type: "object",
+    properties: { thread: { type: "string", description: "Thread ID or thread:<id> reference. Defaults to the current thread." } },
+  },
+};
+
+export function durableCoreTools(config: GatewayConfig, legacyHistoryEnabled = false, mayCloseThreads = false) {
   return [
     sendFile, skillSaveTool, ...instructionTools,
+    ...(mayCloseThreads ? [threadClose] : []),
     ...(config.imageGeneration?.enabled ? [generateImageTool] : []),
     ...(legacyHistoryEnabled ? [legacyHistoryTool] : []),
   ];

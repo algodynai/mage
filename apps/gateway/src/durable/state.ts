@@ -183,7 +183,13 @@ export type ThreadRecord = {
   deletedAt?: number;
   seeded?: boolean;
   digestedGeneration?: number;
+  /** The generation for which the agent asked to close its own thread. A reopen makes it stale. */
+  closeRequest?: number;
 };
+
+export function closeRequested(thread: ThreadRecord) {
+  return thread.closeRequest === thread.generation;
+}
 
 export function isPrivateThread(thread: ThreadRecord | undefined, owner: string): thread is ThreadRecord {
   return thread?.owner === owner && !thread.roomId && !thread.parent && thread.deletedAt === undefined;

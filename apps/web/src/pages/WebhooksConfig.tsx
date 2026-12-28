@@ -13,7 +13,6 @@ import {
 } from "../api/webhooks";
 import { fetchThreads, type DurableThread } from "../api/durable";
 import { fetchAgents } from "../api/agents";
-import { Select } from "../components/ui/Select";
 import { CopyButton } from "../components/CopyButton";
 import { Switch } from "../components/ui/Switch";
 import { Icon as UiIcon } from "../components/ui/Icon";
@@ -26,6 +25,7 @@ import { fetchAgentExtensions } from "../api/extensions";
 import { gatewayKey, rawAgentId } from "../api/gateway";
 import { Tooltip } from "../components/ui/Tooltip";
 import { webhookCallHref, webhookRunsPath } from "../lib/webhook-runs";
+import { focusOnOpen, WebhookForm, type SaveFailure } from "./WebhookForm";
 
 function WebhookUrl(props: { name: string; url: string }) {
   return (
@@ -51,16 +51,7 @@ type Dialog =
   | { kind: "created"; webhook: WebhookCredentials; regenerated: boolean }
   | { kind: "regenerate"; webhook: WebhookCredentials }
   | { kind: "delete"; webhook: WebhookCredentials };
-type FieldErrors = Partial<Record<WebhookField, string>>;
-type SecretAction = "keep" | "replace" | "remove";
 
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const DEFAULT_MAX_PAYLOAD_KB = 1024;
-const CHECK_LOCATIONS = [
-  { value: "none", label: "None" },
-  { value: "header", label: "Header" },
-  { value: "payload", label: "Payload" },
-];
 const OWNER_ONLY_TITLE = "Only the owner can change this webhook";
 const TEAM_ONLY_TITLE = "Only agent managers can change team webhooks";
 
@@ -205,10 +196,25 @@ export function WebhooksBody(props: {
   onCleanup(() => { visit++; });
   const scopeOf = (host: string | undefined, agentId: string) => `${visit}|${gatewayKey(host, agentId)}`;
   const sameScope = (key: string) => key === scopeOf(gateway(), props.agentId);
-  const canApplyWrite = (key: string, agentId: string, host: string | undefined) => {
-    if (sameScope(key)) return true;
-    props.onRefreshNeeded?.(agentId, host);
-    return false;
+  // One write of this visit. A late success only asks for a refresh; a late failure does nothing.
+  const runWrite = async <T,>(steps: {
+    write: (agentId: string, host: string | undefined) => Promise<T>;
+    apply: (result: T) => void;
+    fail: (cause: unknown) => void;
+    settle: () => void;
+  }) => {
+    const agentId = props.agentId;
+    const host = gateway();
+    const scopeKey = scopeOf(host, agentId);
+    try {
+      const result = await steps.write(agentId, host);
+      if (sameScope(scopeKey)) steps.apply(result);
+      else props.onRefreshNeeded?.(agentId, host);
+    } catch (cause) {
+      if (sameScope(scopeKey)) steps.fail(cause);
+    } finally {
+      if (sameScope(scopeKey)) steps.settle();
+    }
   };
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal<string[]>([]);
@@ -308,33 +314,21 @@ export function WebhooksBody(props: {
       webhook.credentialMode === credentialMode
     )
       return;
-    const agentId = props.agentId;
-    const host = gateway();
-    const scopeKey = scopeOf(host, agentId);
     setError(undefined);
     setBusy((current) => [...current, webhook.name]);
-    try {
-      const updated = await updateWebhook(agentId, webhook.name, {
-        credentialMode,
-      }, host);
-      if (!canApplyWrite(scopeKey, agentId, host)) return;
-      replaceWebhook(updated);
-    } catch (cause) {
-      if (!sameScope(scopeKey)) return;
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Failed to update webhook. Try again."
-      );
-      mutate((current) =>
-        current?.map((item) =>
-          item.name === webhook.name ? { ...item } : item
-        )
-      );
-    } finally {
-      if (sameScope(scopeKey))
-        setBusy((current) => current.filter((name) => name !== webhook.name));
-    }
+    await runWrite({
+      write: (agentId, host) => updateWebhook(agentId, webhook.name, { credentialMode }, host),
+      apply: replaceWebhook,
+      fail: (cause) => {
+        setError(cause instanceof Error ? cause.message : "Failed to update webhook. Try again.");
+        mutate((current) =>
+          current?.map((item) =>
+            item.name === webhook.name ? { ...item } : item
+          )
+        );
+      },
+      settle: () => setBusy((current) => current.filter((name) => name !== webhook.name)),
+    });
   };
 
   const toggleEnabled = async (
@@ -347,64 +341,24 @@ export function WebhooksBody(props: {
       isReadOnly(webhook)
     )
       return;
-    const agentId = props.agentId;
-    const host = gateway();
-    const scopeKey = scopeOf(host, agentId);
     setError(undefined);
     setBusy((current) => [...current, webhook.name]);
     setPending((current) => ({ ...current, [webhook.name]: enabled }));
-    try {
-      const updated = await updateWebhook(agentId, webhook.name, { enabled }, host);
-      if (!canApplyWrite(scopeKey, agentId, host)) return;
-      replaceWebhook(updated);
-    } catch (cause) {
-      if (!sameScope(scopeKey)) return;
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Failed to update webhook. Try again."
-      );
-    } finally {
-      if (sameScope(scopeKey)) {
+    await runWrite({
+      write: (agentId, host) => updateWebhook(agentId, webhook.name, { enabled }, host),
+      apply: replaceWebhook,
+      fail: (cause) => setError(cause instanceof Error ? cause.message : "Failed to update webhook. Try again."),
+      settle: () => {
         setPending(({ [webhook.name]: _done, ...rest }) => rest);
         setBusy((current) => current.filter((name) => name !== webhook.name));
-      }
-    }
+      },
+    });
   };
-
-  // ---- Add / Edit form ----
-  const [formName, setFormName] = createSignal("");
-  const [formPrompt, setFormPrompt] = createSignal("");
-  const [formMode, setFormMode] = createSignal<WebhookCredentials["credentialMode"]>("team");
-  const [formTrace, setFormTrace] = createSignal(true);
-  const [advancedOpen, setAdvancedOpen] = createSignal(false);
-  const [secretText, setSecretText] = createSignal("");
-  const [secretShown, setSecretShown] = createSignal(false);
-  const [secretAction, setSecretAction] = createSignal<SecretAction>("keep");
-  const [checkLocation, setCheckLocation] = createSignal<"none" | "header" | "payload">("none");
-  const [checkField, setCheckField] = createSignal("");
-  const [sizeKb, setSizeKb] = createSignal(String(DEFAULT_MAX_PAYLOAD_KB));
-  const [fieldErrors, setFieldErrors] = createSignal<FieldErrors>({});
-  const editing = () => { const open = dialog(); return open?.kind === "form" ? open.webhook : undefined; };
-  const hasSecret = () => editing()?.hasSigningSecret === true;
-  const focusOnOpen = (element: HTMLElement) => queueMicrotask(() => element.focus());
 
   const openForm = (webhook?: WebhookCredentials) => {
     if (webhook ? isReadOnly(webhook) : !canCreate()) return;
     setMenuFor(undefined);
     setDialogError(undefined);
-    setFieldErrors({});
-    setSecretText("");
-    setSecretShown(false);
-    setSecretAction("keep");
-    setFormName(webhook?.name ?? "");
-    setFormPrompt(webhook?.prompt ?? "");
-    setFormMode(webhook?.credentialMode ?? (canManageTeam() ? "team" : "owner"));
-    setFormTrace(webhook ? webhook.langfuseTracing === true : true);
-    setCheckLocation(webhook?.verification?.location ?? "none");
-    setCheckField(webhook?.verification?.fieldName ?? "");
-    setSizeKb(String(webhook?.maxPayloadSize ? webhook.maxPayloadSize / 1024 : DEFAULT_MAX_PAYLOAD_KB));
-    setAdvancedOpen(false);
     setDialog({ kind: "form", webhook });
   };
   const openConfirm = (kind: "regenerate" | "delete", webhook: WebhookCredentials) => {
@@ -427,6 +381,7 @@ export function WebhooksBody(props: {
       (event.shiftKey ? last : first).focus();
     }
   };
+  const formDialog = () => { const open = dialog(); return open?.kind === "form" ? open : undefined; };
   const closeDialog = () => {
     if (saving()) return;
     const open = dialog();
@@ -434,106 +389,65 @@ export function WebhooksBody(props: {
     setDialog(undefined);
   };
 
-  const validate = (): FieldErrors => {
-    const errors: FieldErrors = {};
-    if (!editing() && !NAME_PATTERN.test(formName())) errors.name = "Use letters, digits, - and _ only. No “:”.";
-    if (!formPrompt().trim()) errors.prompt = "Write a prompt.";
-    const kb = Number(sizeKb());
-    if (!(kb > 0)) errors.maxPayloadSize = "Enter a size above 0 KB.";
-    if (checkLocation() !== "none" && !checkField().trim()) errors.verification = "Enter the field name.";
-    return errors;
-  };
-
-  const submitForm = async () => {
-    if (saving()) return;
-    const errors = validate();
-    setFieldErrors(errors);
-    setDialogError(undefined);
-    if (Object.keys(errors).length > 0) {
-      if (errors.maxPayloadSize || errors.verification) setAdvancedOpen(true);
-      return;
-    }
-    const existing = editing();
-    const patch: WebhookPatch = { prompt: formPrompt() };
-    if (multi()) patch.credentialMode = formMode();
-    if (langfuseEnabled()) patch.langfuseTracing = formTrace();
-    const bytes = Math.round(Number(sizeKb()) * 1024);
-    if (existing || bytes !== DEFAULT_MAX_PAYLOAD_KB * 1024) patch.maxPayloadSize = bytes;
-    if (checkLocation() !== "none") patch.verification = { location: checkLocation() as "header" | "payload", fieldName: checkField().trim() };
-    else if (existing?.verification) patch.verification = null;
-    if (existing) {
-      if ((!hasSecret() || secretAction() === "replace") && secretText()) patch.signingSecret = secretText();
-      if (secretAction() === "remove") patch.signingSecret = "";
-    } else if (secretText()) {
-      patch.signingSecret = secretText();
-    }
-    const agentId = props.agentId;
-    const host = gateway();
-    const scopeKey = scopeOf(host, agentId);
+  const saveForm = async (
+    existing: WebhookCredentials | undefined,
+    patch: WebhookPatch,
+    created: { name: string; prompt: string },
+  ) => {
+    let failure: SaveFailure | undefined;
     setSaving(true);
-    try {
-      if (existing) {
-        const updated = await updateWebhook(agentId, existing.name, patch, host);
-        if (!canApplyWrite(scopeKey, agentId, host)) return;
-        replaceWebhook(updated);
-        setDialog(undefined);
-      } else {
-        const created = await createWebhook(agentId, { ...patch, name: formName(), prompt: formPrompt() }, host);
-        if (!canApplyWrite(scopeKey, agentId, host)) return;
-        applyList((current) => [...current, created]);
-        setDialog({ kind: "created", webhook: created, regenerated: false });
-      }
-    } catch (cause) {
-      if (!sameScope(scopeKey)) return;
-      const field = (cause as { field?: WebhookField }).field;
-      const message = cause instanceof Error ? cause.message : "Failed to save webhook. Try again.";
-      if (field) {
-        setFieldErrors({ [field]: message });
-        if (field === "signingSecret" || field === "verification" || field === "maxPayloadSize") setAdvancedOpen(true);
-      } else {
-        setDialogError(message);
-      }
-    } finally {
-      if (sameScope(scopeKey)) setSaving(false);
-    }
+    await runWrite({
+      write: (agentId, host) => existing
+        ? updateWebhook(agentId, existing.name, patch, host)
+        : createWebhook(agentId, { ...patch, ...created }, host),
+      apply: (webhook) => {
+        if (existing) {
+          replaceWebhook(webhook);
+          setDialog(undefined);
+        } else {
+          applyList((current) => [...current, webhook]);
+          setDialog({ kind: "created", webhook, regenerated: false });
+        }
+      },
+      fail: (cause) => {
+        failure = {
+          field: (cause as { field?: WebhookField }).field,
+          message: cause instanceof Error ? cause.message : "Failed to save webhook. Try again.",
+        };
+      },
+      settle: () => setSaving(false),
+    });
+    return failure;
   };
 
   const regenerate = async (webhook: WebhookCredentials) => {
     if (saving()) return;
-    const agentId = props.agentId;
-    const host = gateway();
-    const scopeKey = scopeOf(host, agentId);
     setSaving(true);
     setDialogError(undefined);
-    try {
-      const updated = await rotateWebhook(agentId, webhook.name, host);
-      if (!canApplyWrite(scopeKey, agentId, host)) return;
-      replaceWebhook(updated);
-      setDialog({ kind: "created", webhook: updated, regenerated: true });
-    } catch (cause) {
-      if (sameScope(scopeKey)) setDialogError(cause instanceof Error ? cause.message : "Failed to regenerate the URL. Try again.");
-    } finally {
-      if (sameScope(scopeKey)) setSaving(false);
-    }
+    await runWrite({
+      write: (agentId, host) => rotateWebhook(agentId, webhook.name, host),
+      apply: (updated) => {
+        replaceWebhook(updated);
+        setDialog({ kind: "created", webhook: updated, regenerated: true });
+      },
+      fail: (cause) => setDialogError(cause instanceof Error ? cause.message : "Failed to regenerate the URL. Try again."),
+      settle: () => setSaving(false),
+    });
   };
 
   const remove = async (webhook: WebhookCredentials) => {
     if (saving()) return;
-    const agentId = props.agentId;
-    const host = gateway();
-    const scopeKey = scopeOf(host, agentId);
     setSaving(true);
     setDialogError(undefined);
-    try {
-      await deleteWebhook(agentId, webhook.name, host);
-      if (!canApplyWrite(scopeKey, agentId, host)) return;
-      applyList((current) => current.filter((item) => item.name !== webhook.name));
-      setDialog(undefined);
-    } catch (cause) {
-      if (sameScope(scopeKey)) setDialogError(cause instanceof Error ? cause.message : "Failed to delete webhook. Try again.");
-    } finally {
-      if (sameScope(scopeKey)) setSaving(false);
-    }
+    await runWrite({
+      write: (agentId, host) => deleteWebhook(agentId, webhook.name, host),
+      apply: () => {
+        applyList((current) => current.filter((item) => item.name !== webhook.name));
+        setDialog(undefined);
+      },
+      fail: (cause) => setDialogError(cause instanceof Error ? cause.message : "Failed to delete webhook. Try again."),
+      settle: () => setSaving(false),
+    });
   };
 
   let menuTrigger: HTMLButtonElement | undefined;
@@ -576,11 +490,6 @@ export function WebhooksBody(props: {
   const ready = () => target().state === "ready" && !loading() && !loadError();
   const isEmpty = () => ready() && currentList()?.length === 0;
   const hasRows = () => (currentList()?.length ?? 0) > 0;
-
-  const modeHint = () =>
-    formMode() === "owner"
-      ? "Uses your personal connections first, then the team's. Only you can change it."
-      : "Uses the team's connections. Only agent managers can change it.";
 
   // A component, not one shared element: the header and the empty box each need their own button node.
   const AddButton = () => (
@@ -846,264 +755,21 @@ export function WebhooksBody(props: {
                 else closeDialog();
               }}
             >
-              <Show when={open().kind === "form"}>
-                <div class="schedule-dialog wh-dialog" role="dialog" aria-modal="true" aria-labelledby="wh-title">
-                  <h3 id="wh-title">{editing() ? `Edit “${editing()!.name}”` : "Add webhook"}</h3>
-                  <p class="wh-sub">
-                    {editing()
-                      ? "Changes apply to the next call. The URL stays the same."
-                      : "You'll get its URL as soon as it's saved."}
-                  </p>
-                  <Show when={editing()?.pendingApproval && !editing()?.enabled}>
-                    <div class="wh-banner">
-                      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l8 14H2z" /><path d="M10 8.5v3.5M10 14.6v.1" /></svg>
-                      <div><b>Waiting for approval.</b> {agentName()} created this in chat. Check the prompt, then turn it on from the list.</div>
-                    </div>
-                  </Show>
-                  <div class="wh-field">
-                    <label for="wh-name">Name</label>
-                    <input
-                      class="wh-input"
-                      id="wh-name"
-                      value={formName()}
-                      readonly={!!editing()}
-                      placeholder={editing() ? undefined : "github-push"}
-                      aria-invalid={fieldErrors().name ? "true" : undefined}
-                      aria-describedby="wh-name-note"
-                      spellcheck={false}
-                      autocomplete="off"
-                      ref={(el) => { if (!editing()) focusOnOpen(el); }}
-                      onInput={(event) => setFormName(event.currentTarget.value)}
-                    />
-                    <Show
-                      when={fieldErrors().name}
-                      fallback={
-                        <p class="wh-hint" id="wh-name-note">
-                          <Show
-                            when={editing()}
-                            fallback={
-                              <>
-                                Letters, digits, - and _. It becomes part of the URL:{" "}
-                                <span class="wh-preview">…/hooks/{rawId()}/<b>{formName() || "name"}</b>/…</span>
-                              </>
-                            }
-                          >
-                            A webhook can’t be renamed.
-                          </Show>
-                        </p>
-                      }
-                    >
-                      {(message) => <p class="wh-err" id="wh-name-note" role="alert">{message()}</p>}
-                    </Show>
-                  </div>
-                  <div class="wh-field">
-                    <label for="wh-prompt">Prompt</label>
-                    <textarea
-                      class="wh-textarea"
-                      id="wh-prompt"
-                      ref={(el) => { if (editing()) focusOnOpen(el); }}
-                      placeholder={`What should ${agentName()} do with each call? Use $WEBHOOK_PAYLOAD for the request body.`}
-                      aria-invalid={fieldErrors().prompt ? "true" : undefined}
-                      aria-describedby="wh-prompt-note"
-                      value={formPrompt()}
-                      onInput={(event) => setFormPrompt(event.currentTarget.value)}
-                    />
-                    <Show
-                      when={fieldErrors().prompt}
-                      fallback={
-                        <p class="wh-hint" id="wh-prompt-note">
-                          <code>$WEBHOOK_PAYLOAD</code> inserts the request body. You can also give a path to a <code>.md</code> or{" "}
-                          <code>.txt</code> file in {agentName()}'s workspace.
-                        </p>
-                      }
-                    >
-                      {(message) => <p class="wh-err" id="wh-prompt-note" role="alert">{message()}</p>}
-                    </Show>
-                  </div>
-                  <Show when={multi()}>
-                    <div class="wh-field">
-                      <span class="wh-label" id="wh-mode-label">Runs with</span>
-                      <div class="schedule-mode-switch" role="radiogroup" aria-labelledby="wh-mode-label" style={{ "align-self": "flex-start" }}>
-                        <For each={MODES}>
-                          {(option) => (
-                            <button
-                              type="button"
-                              role="radio"
-                              aria-checked={formMode() === option.mode}
-                              disabled={option.mode === "owner" ? !requester().user : !canManageTeam()}
-                              onClick={() => setFormMode(option.mode)}
-                            >
-                              <ScopeIcon scope={option.mode === "owner" ? "personal" : "team"} class="schedule-mode-icon" />
-                              {option.label}
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                      <Show
-                        when={fieldErrors().credentialMode}
-                        fallback={<p class="wh-hint">{modeHint()}</p>}
-                      >
-                        {(message) => <p class="wh-err" role="alert">{message()}</p>}
-                      </Show>
-                    </div>
-                  </Show>
-                  <Show when={langfuseEnabled()}>
-                    <label class="wh-check">
-                      <input type="checkbox" checked={formTrace()} onChange={(event) => setFormTrace(event.currentTarget.checked)} />
-                      <span>Trace runs in Langfuse<small>Record each run for debugging.</small></span>
-                    </label>
-                  </Show>
-                  <div class="wh-adv">
-                    <button
-                      type="button"
-                      class="wh-adv-toggle"
-                      aria-expanded={advancedOpen()}
-                      onClick={() => setAdvancedOpen((current) => !current)}
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" /></svg>
-                      Advanced{" "}
-                      <small>
-                        {(hasSecret() && secretAction() !== "remove") || secretText()
-                          ? "Signing secret set"
-                          : "Signing secret, setup check, size limit"}
-                      </small>
-                    </button>
-                    <Show when={advancedOpen()}>
-                      <div class="wh-adv-body">
-                        <div class="wh-field">
-                          <div class="wh-label-row">
-                            <label for="wh-secret">Signing secret</label>
-                            <span class="wh-opt">Optional</span>
-                          </div>
-                          <Show
-                            when={hasSecret() && secretAction() === "keep"}
-                            fallback={
-                              <Show
-                                when={secretAction() !== "remove"}
-                                fallback={
-                                  <div class="wh-secret-set">
-                                    <span class="wh-dots">Will be removed when you save.</span>
-                                    <button type="button" class="wh-btn" onClick={() => setSecretAction("keep")}>Keep it</button>
-                                  </div>
-                                }
-                              >
-                                <div class="wh-pw">
-                                  <input
-                                    class="wh-input"
-                                    id="wh-secret"
-                                    type={secretShown() ? "text" : "password"}
-                                    placeholder="Paste the secret from the sending service"
-                                    autocomplete="off"
-                                    aria-invalid={fieldErrors().signingSecret ? "true" : undefined}
-                                    value={secretText()}
-                                    onInput={(event) => setSecretText(event.currentTarget.value)}
-                                  />
-                                  <button
-                                    type="button"
-                                    aria-label={secretShown() ? "Hide secret" : "Show secret"}
-                                    aria-pressed={secretShown()}
-                                    onClick={() => setSecretShown((current) => !current)}
-                                  >
-                                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" /><circle cx="10" cy="10" r="2.5" /></svg>
-                                  </button>
-                                </div>
-                              </Show>
-                            }
-                          >
-                            <div class="wh-secret-set">
-                              <span class="wh-dots">
-                                <span class="wh-ok">
-                                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
-                                  Set
-                                </span>
-                              </span>
-                              <button type="button" class="wh-btn" onClick={() => setSecretAction("replace")}>Replace</button>
-                              <button type="button" class="wh-btn wh-btn-ghost" onClick={() => setSecretAction("remove")}>Remove</button>
-                            </div>
-                          </Show>
-                          <Show
-                            when={fieldErrors().signingSecret}
-                            fallback={
-                              <p class="wh-hint">
-                                {hasSecret()
-                                  ? "The secret can't be shown again. Replace it to change it."
-                                  : "Requires a valid GitHub, Notion or Zendesk signature. Stored on the gateway; it can't be shown again."}
-                              </p>
-                            }
-                          >
-                            {(message) => <p class="wh-err" role="alert">{message()}</p>}
-                          </Show>
-                        </div>
-                        <div class="wh-field">
-                          <div class="wh-label-row">
-                            <span class="wh-label">Setup check</span>
-                            <span class="wh-opt">Optional</span>
-                          </div>
-                          <div class="wh-row2">
-                            <Select
-                              aria-label="Where the check field is"
-                              value={checkLocation()}
-                              options={CHECK_LOCATIONS}
-                              onChange={(value) => {
-                                if (value === "none" || value === "header" || value === "payload") setCheckLocation(value);
-                              }}
-                            />
-                            <input
-                              class="wh-input"
-                              aria-label="Field name"
-                              placeholder="Field name, e.g. verification_token"
-                              value={checkField()}
-                              disabled={checkLocation() === "none"}
-                              aria-invalid={fieldErrors().verification ? "true" : undefined}
-                              onInput={(event) => setCheckField(event.currentTarget.value)}
-                            />
-                          </div>
-                          <Show
-                            when={fieldErrors().verification}
-                            fallback={
-                              <p class="wh-hint">
-                                Some services (Notion, Zendesk) send a setup request first. A request with this field gets the setup answer and doesn't start a run.
-                              </p>
-                            }
-                          >
-                            {(message) => <p class="wh-err" role="alert">{message()}</p>}
-                          </Show>
-                        </div>
-                        <div class="wh-field" style={{ "margin-bottom": "6px" }}>
-                          <label for="wh-size">Max payload size</label>
-                          <div class="wh-suffix" style={{ "max-width": "180px" }}>
-                            <input
-                              class="wh-input"
-                              id="wh-size"
-                              type="number"
-                              min="1"
-                              step="any"
-                              value={sizeKb()}
-                              aria-invalid={fieldErrors().maxPayloadSize ? "true" : undefined}
-                              onInput={(event) => setSizeKb(event.currentTarget.value)}
-                            />
-                            <span>KB</span>
-                          </div>
-                          <Show
-                            when={fieldErrors().maxPayloadSize}
-                            fallback={<p class="wh-hint">Larger requests are refused. Default 1024 KB.</p>}
-                          >
-                            {(message) => <p class="wh-err" role="alert">{message()}</p>}
-                          </Show>
-                        </div>
-                      </div>
-                    </Show>
-                  </div>
-                  <Show when={dialogError()}>
-                    {(message) => <p class="wh-err" role="alert">{message()}</p>}
-                  </Show>
-                  <div class="wh-dialog-actions">
-                    <button type="button" class="wh-btn" disabled={saving()} onClick={closeDialog}>Cancel</button>
-                    <button type="button" class="wh-btn wh-btn-primary" disabled={saving()} onClick={() => void submitForm()}>
-                      {editing() ? "Save" : "Add webhook"}
-                    </button>
-                  </div>
-                </div>
+              <Show when={formDialog()} keyed>
+                {(form) => (
+                  <WebhookForm
+                    webhook={form.webhook}
+                    agentName={agentName()}
+                    rawId={rawId()}
+                    multi={multi()}
+                    canUseMine={!!requester().user}
+                    canManageTeam={canManageTeam()}
+                    langfuseEnabled={langfuseEnabled()}
+                    saving={saving()}
+                    onCancel={closeDialog}
+                    onSubmit={(patch, created) => saveForm(form.webhook, patch, created)}
+                  />
+                )}
               </Show>
               <Show when={open().kind === "created" ? (open() as Extract<Dialog, { kind: "created" }>) : undefined}>
                 {(done) => (
@@ -1230,8 +896,6 @@ const STYLES = `
 .wh-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .wh-btn-primary { border-color: transparent; background: var(--ink); color: var(--on-ink); }
 .wh-btn-primary:hover:not(:disabled) { background: var(--ink); filter: brightness(.93); }
-.wh-btn-danger { border-color: transparent; background: var(--danger); color: var(--on-danger); }
-.wh-btn-danger:hover:not(:disabled) { background: var(--danger); filter: brightness(.93); }
 .wh-btn-ghost { border-color: transparent; background: transparent; color: var(--ink-muted); padding-inline: 8px; }
 .wh-btn-ghost:hover:not(:disabled) { color: var(--ink); }
 

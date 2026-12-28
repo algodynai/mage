@@ -1,10 +1,8 @@
 import { Hono, type Context } from "hono";
-import { roomMentions, UserFacingError } from "@mage/shared";
-import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
 import { z } from "zod";
 import { listDashboardRecipients } from "../canvas/http-auth.js";
 import { fileListItem, uploadProjectFile } from "../chat-projects/file-http.js";
-import { deleteChatProject, validName } from "../chat-projects/routes.js";
+import { deleteChatProject } from "../chat-projects/routes.js";
 import { getAgent, getAgents } from "../config/index.js";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { parseDurableWebSend, type WebSender } from "../durable/contract.js";
@@ -13,7 +11,8 @@ import type { DurableWeb } from "../durable/web.js";
 import { feedWindowQuery } from "../server/feed-query.js";
 import type { RoomMessageAttachment } from "./projection.js";
 import { canUseRooms, roomPerson } from "./access.js";
-import { RoomAgentConflict, type RoomAgentInput, type RoomStore, type RoomSummary } from "./store.js";
+import { createRoom, postRoomMessage, roomAgentMember, RoomOperationError, setRoomArchived } from "./operations.js";
+import { RoomAgentConflict, type RoomStore, type RoomSummary } from "./store.js";
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, readPortableAvatar } from "../server/agent-avatar.js";
 import { lentAvatar, PeerOfflineError, ROOM_FRAME_BYTES, type RoomPeer, type RoomPeerHub } from "./peer-hub.js";
 
@@ -55,38 +54,13 @@ export function createRoomRoutes(deps: {
     const userId = await principal(c);
     if (userId === undefined) return c.json({ error: "forbidden" }, 403);
     const body = await c.req.json().catch(() => null);
-    if (!validName(body?.name)) return c.json({ error: "Invalid room name" }, 400);
-    const agentIds: unknown = body.agentIds === undefined ? [] : body.agentIds;
-    if (!Array.isArray(agentIds) || new Set(agentIds).size !== agentIds.length ||
-        !agentIds.every((id): id is string => typeof id === "string")) {
-      return c.json({ error: "Unique accessible agents required" }, 400);
-    }
-    const rooms = deps.getRooms(c);
-    const members: RoomAgentInput[] = [];
     try {
-      for (const agentId of agentIds) {
-        const member = await agentForRoom(c, rooms, userId, agentId);
-        if (!member) return c.json({ error: "Accessible agent required" }, 400);
-        members.push(member);
-      }
-      return c.json(await rooms.create(userId, body.name, members), 201);
+      return c.json(await createRoom(deps.getRooms(c), userId, body?.name,
+        body?.agentIds === undefined ? [] : body.agentIds, (agentId) => deps.canAccessAgent(c, agentId)), 201);
     } catch (error) {
-      if (error instanceof RoomAgentConflict) return c.json({ error: error.message }, 409);
-      if (error instanceof RoomAgentUnavailable) return c.json({ error: error.message }, 400);
-      throw error;
+      return refused(c, error);
     }
   });
-
-  async function agentForRoom(c: Context, rooms: RoomStore, owner: string, agentId: string): Promise<RoomAgentInput | undefined> {
-    try {
-      const borrowed = await rooms.linked?.prepareMember(owner, agentId);
-      if (borrowed) return borrowed;
-    } catch (error) {
-      if (error instanceof RoomAgentConflict) throw error;
-      throw new RoomAgentUnavailable(error instanceof Error ? error.message : "Accessible agent required");
-    }
-    if (await deps.canAccessAgent(c, agentId)) return agentId;
-  }
 
   function roomRoute(
     action: (c: Context, rooms: RoomStore, room: RoomSummary, userId: string) => Response | Promise<Response>,
@@ -235,9 +209,13 @@ export function createRoomRoutes(deps: {
     rooms.setPinned(room.id, userId, pinned);
     return c.json({ ok: true, pinned });
   }));
-  routes.on(["PUT", "DELETE"], "/rooms/:roomId/archive", roomRoute((c, rooms, room) => {
+  routes.on(["PUT", "DELETE"], "/rooms/:roomId/archive", roomRoute((c, rooms, room, userId) => {
     const archived = c.req.method === "PUT";
-    rooms.setArchived(room.id, archived);
+    try {
+      setRoomArchived(rooms, room.id, userId, archived);
+    } catch (error) {
+      return refused(c, error);
+    }
     return c.json({ ok: true, archived });
   }, "owner"));
   routes.put("/rooms/:roomId/read", roomRoute(async (c, rooms, room, userId) => {
@@ -328,8 +306,7 @@ export function createRoomRoutes(deps: {
 
   async function changeAgent(c: Context, rooms: RoomStore, room: RoomSummary, agentId: unknown, add: boolean) {
     if (typeof agentId !== "string") return c.json({ error: "Accessible agent required" }, 400);
-    const member = add ? await agentForRoom(c, rooms, room.ownerUserId, agentId) : undefined;
-    if (add && !member) return c.json({ error: "Accessible agent required" }, 400);
+    const member = add ? await roomAgentMember(rooms, room.ownerUserId, agentId, (id) => deps.canAccessAgent(c, id)) : undefined;
     if (rooms.roleOf(room.id, room.ownerUserId) !== "owner") return notFound(c);
     if (member) rooms.addAgent(room.id, member);
     else await rooms.removeAgent(room.id, agentId);
@@ -342,8 +319,7 @@ export function createRoomRoutes(deps: {
       return await changeAgent(c, rooms, room, body?.agentId, true);
     } catch (error) {
       if (error instanceof RoomAgentConflict) return c.json({ error: error.message }, 409);
-      if (error instanceof RoomAgentUnavailable) return c.json({ error: error.message }, 400);
-      throw error;
+      return refused(c, error);
     }
   }, "owner"));
 
@@ -423,19 +399,13 @@ export function createRoomRoutes(deps: {
     try {
       const input = await memberMessage(c, rooms, room, userId);
       if (input instanceof Response) return input;
-      // Room runs use a service principal, so the author of the mention is checked here.
-      const mentioned = roomMentions(input.message, rooms.memberships(room.id).map(({ agentId }) => agentId));
-      try {
-        for (const agentId of mentioned) {
-          const agent = getAgent(agentId);
-          if (agent) await assertCliRuntimeRun(agent, { actorKind: "user", actorUserId: userId });
-        }
-      } catch (error) {
-        if (error instanceof UserFacingError) return c.json({ error: error.message }, 403);
-        throw error;
-      }
-      const { row, duplicate } = rooms.append(room.id, input.producerId, input.author, input.message, { kind: "user", attachments: input.attachments }, threadId);
+      const { row, duplicate } = await postRoomMessage(rooms, {
+        roomId: room.id, userId, text: input.message, producerId: input.producerId, author: input.author,
+        attachments: input.attachments, threadId,
+      });
       return c.json({ id: row.id, seq: row.seq, duplicate });
+    } catch (error) {
+      return refused(c, error);
     } finally {
       release();
     }
@@ -558,4 +528,7 @@ function notFound(c: Context) {
   return c.json({ error: "Room not found" }, 404);
 }
 
-class RoomAgentUnavailable extends Error {}
+function refused(c: Context, error: unknown) {
+  if (error instanceof RoomOperationError) return c.json({ error: error.message }, error.status);
+  throw error;
+}

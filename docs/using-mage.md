@@ -73,6 +73,8 @@ Connecting an OAuth extension from settings takes you to the provider in the sam
 Enable `enableCronMonitoring` to see running jobs and elapsed time in the automatically refreshing Scheduled jobs tab, browse run history, follow live traces,
 and open finished traces at the final output; see [scheduler run monitoring](../packages/extensions/scheduler/README.md#run-monitoring-experimental).
 
+In a direct chat or your private thread, you can ask an agent to work with your rooms. It can find and read rooms, post a message, create a room and archive a room that you own. It has your access and no more. Its post shows the agent as author, and an `@` mention in it starts that room agent. You can stop or cancel that request. The agent cannot delete a room. See [Room tools](api.md#room-tools-for-direct-chats).
+
 The [Rooms API](api.md#rooms) lets project owners share a conversation with other gateway users. Project files, notes, and instructions stay private to the owner.
 
 In a room, an agent can ask another agent with `@` and its ID in its message. All members see the request and the answer. The member who started the work, or the room owner, can stop it. Two agents stop at the hop limit.

@@ -20,6 +20,8 @@ import type { AgentRunsService } from "./agent-runs.js";
 import { roomFileTools, roomNotesTool } from "../rooms/file-tools.js";
 import type { RuntimeTool } from "../runtime-tools/server.js";
 import type { RoomStore } from "../rooms/store.js";
+import { canUseRooms } from "../rooms/access.js";
+import { executeUserRoomTool, userRoomToolGroup, userRoomTools } from "../rooms/user-tools.js";
 import type { AskableAgent } from "./agent-runs.js";
 import { durableCoreTools, executeDurableCoreTool } from "./core-tools.js";
 import { memoryToolDefinitions } from "./memory-tools.js";
@@ -121,17 +123,22 @@ export function createDurableTools(
       runtime.isEnabled("sessionHistory", config) && agent.extensions?.sessionHistory?.enabled !== false;
     const roomId = room && sessionId.startsWith("room:") ? sessionId.slice("room:".length) : "";
     const roomProject = rooms && owner !== undefined && isSafeChatProjectId(roomId) ? rooms.projectAccess(roomId, owner, agentId, sandboxed ? "container" : "host") : undefined;
-    return { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared };
+    // The chat's user only: a Main or private thread. A room-bound channel thread is also personal, but has a room scope.
+    const userId = owner === "local" ? undefined : owner;
+    const userRooms = rooms && owner !== undefined && team === undefined && !background && isPersonal(id) && canUseRooms(userId)
+      ? { rooms, userId: owner } : undefined;
+    return { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms };
   }
 
   async function describe(id: ConversationId) {
-    const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared } = await authority(id);
+    const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms } = await authority(id);
     const descriptors = await getExtensionAgentTools(agent, config, runtime, principal.userId, { ...principal, env: durableExtensionEnv(agent, config) });
     const names = new Set(["read", "write", "edit", "bash", "tool_search", "codemode", "topics_get", "topics_update", "memory_keeper_run", "plan_get", "plan_update", TURN_PLAN]);
     // Not in a room, and not for an agent with nobody to ask and no run of its own.
     const canAsk = !!askAgent && descriptors.some(({ extensionId }) => extensionId === "agentConversations") &&
       !!await askableFor?.(id).catch(() => undefined);
-    const all: Array<Omit<ExtensionAgentTool, "execute"> & { extensionId: string; extensionDescription?: string; kind: "extension" | "core" | "room" }> = [
+    const all: Array<Omit<ExtensionAgentTool, "execute"> & { extensionId: string; extensionDescription?: string; kind: "extension" | "core" | "room" | "userRooms" }> = [
+      ...(userRooms ? userRoomTools : []).map((tool) => ({ ...tool, ...userRoomToolGroup, kind: "userRooms" as const })),
       ...(roomProject ? [...roomFileTools, roomNotesTool] : []).map((tool) => ({ ...tool, kind: "room" as const, extensionId: "roomFiles" })),
       ...descriptors.filter(({ extensionId }) =>
         !(shared && extensionId === "deviceTools") &&
@@ -179,7 +186,7 @@ export function createDurableTools(
     sandboxFileAccess?: () => ReturnType<ContainerExecutionEnv["fileAccess"]> | undefined;
     inheritedBackground?: boolean;
   }) {
-    const { agent, config, principal, legacyHistoryEnabled, roomProject, shared } = await authority(id);
+    const { agent, config, principal, legacyHistoryEnabled, roomProject, shared, userRooms } = await authority(id);
     const { kind, canonicalName, extensionId } = tool;
     const mayWrite = () => roomMembership(id) === true && !signal?.aborted;
     async function attachToRoom(input: unknown) {
@@ -194,6 +201,11 @@ export function createDurableTools(
       } catch (error) {
         return { isError: true, error: error instanceof Error ? error.message : "Could not attach the file." };
       }
+    }
+    if (kind === "userRooms") {
+      if (!userRooms) return { isError: true, error: "Tool is no longer available." };
+      signal?.throwIfAborted();
+      return executeUserRoomTool(canonicalName, args, { ...userRooms, agent, config });
     }
     if (kind === "room") {
       if (!roomProject) return { isError: true, error: "Tool is no longer available." };

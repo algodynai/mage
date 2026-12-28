@@ -111,6 +111,8 @@ it.each(["Pi", "CLI"])("interrupts successive live %s turns and answers the fina
     .mockResolvedValueOnce({ text: "Final reply." });
   const gateway = await startDurableTestGateway({
     extraYaml: "queueMode: interrupt" + (cli ? "\nsdk: echo" : ""),
+    // Room for the tools that Main offers, so that these turns do not compact.
+    fauxLimits: { contextWindow: 8600 },
     fixtureExtensions: cli ? [runtimeFixture(run, {
       capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: false, fullHistory: false },
     })] : [],
@@ -241,6 +243,7 @@ it.each(["Pi", "CLI"])("queues another participant behind a live %s turn in a sh
   let channels!: ExtensionContext;
   const gateway = await startDurableTestGateway({
     extraYaml: "queueMode: interrupt" + (cli ? "\nsdk: echo" : "\ntoolDeferral: { enabled: false }"),
+    fauxLimits: { contextWindow: 8600 },
     fixtureExtensions: cli ? [runtimeFixture(run)] : [],
     fixture: cli ? undefined : { extension: defineExtension({
       name: "shared-round-barrier",
@@ -299,7 +302,7 @@ it("lets the same owner's paired DM interrupt a web turn", async () => {
   let channels!: ExtensionContext;
   const deliver = vi.fn<DeliverySink>().mockResolvedValue({ receipt: "101.000001" });
   const gateway = await startDurableTestGateway({
-    extraYaml: "queueMode: interrupt",
+    extraYaml: "queueMode: interrupt", fauxLimits: { contextWindow: 8600 },
     startChannels(ctx) {
       channels = ctx;
       ctx.registerChannelOwnerResolver?.("slack", () => "local");
@@ -344,6 +347,7 @@ it.each(["answers", "fails"])("leaves a successor alone when the interrupt targe
   let admissions = 0;
   const gateway = await startDurableTestGateway({
     extraYaml: "queueMode: interrupt\nretryMaxAttempts: 2\nretryBaseDelay: 0.01\nfallback_model: { provider: faux, model: fixture-alternate }",
+    fauxLimits: { contextWindow: 8600, alternateContextWindow: 6600 },
     wrapModels: (factory) => async (...args) => {
       const models = await factory(...args);
       const stream = models.streamSimple.bind(models);

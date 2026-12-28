@@ -1092,4 +1092,157 @@ describe("WebhooksBody", () => {
       expect(container.querySelector('input[aria-label="Webhook URL for deploys"]')).toBeNull();
     });
   });
+
+  describe("late answers and unsaved state", () => {
+    const hook = { name: "triage", enabled: true, url: WEBHOOK_URL, credentialMode: "team", prompt: "Go" };
+    const button = (label: string) =>
+      Array.from(document.body.querySelectorAll("button")).find((el) => el.textContent?.trim() === label)!;
+    const click = async (el: HTMLElement) => {
+      el.click();
+      await settle();
+    };
+    const fromMenu = async (item: string) => {
+      await click(document.body.querySelector<HTMLElement>('[aria-label="More actions for triage"]')!);
+      await click(getByRole(document.body, "menuitem", { name: item }));
+    };
+    const type = (selector: string, value: string) => {
+      const input = document.body.querySelector<HTMLInputElement>(selector)!;
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const writes = [
+      { write: "mode change", mock: updateWebhookMock, act: () => click(radio("Mine")) },
+      { write: "toggle", mock: updateWebhookMock, act: () => click(toggle()) },
+      {
+        write: "create",
+        mock: createWebhookMock,
+        act: async () => {
+          await click(button("Add webhook"));
+          type("#wh-name", "deploys");
+          type("#wh-prompt", "Go");
+          await click(getByRole(getByRole(document.body, "dialog"), "button", { name: "Add webhook" }));
+        },
+      },
+      {
+        write: "edit",
+        mock: updateWebhookMock,
+        act: async () => {
+          await fromMenu("Edit…");
+          await click(button("Save"));
+        },
+      },
+      {
+        write: "regenerate",
+        mock: rotateWebhookMock,
+        act: async () => {
+          await fromMenu("Regenerate URL…");
+          await click(button("Regenerate URL"));
+        },
+      },
+      {
+        write: "delete",
+        mock: deleteWebhookMock,
+        act: async () => {
+          await fromMenu("Delete…");
+          await click(button("Delete webhook"));
+        },
+      },
+    ];
+
+    describe.each(writes)("a late $write answer after an agent switch", ({ mock, act }) => {
+      const switchAway = async () => {
+        const [agentId, setAgentId] = createSignal("scribe");
+        fetchWebhooksMock.mockResolvedValue([hook]);
+        const answer: { resolve?: (value: unknown) => void; reject?: (cause: Error) => void } = {};
+        mock.mockImplementationOnce(() => new Promise((resolve, reject) => Object.assign(answer, { resolve, reject })));
+        const onListChange = vi.fn();
+        const onRefreshNeeded = vi.fn();
+        dispose = render(
+          () => <WebhooksBody agentId={agentId()} onListChange={onListChange} onRefreshNeeded={onRefreshNeeded} />,
+          container,
+        );
+        await settle();
+        await act();
+        expect(mock).toHaveBeenCalledTimes(1);
+        setAgentId("archive");
+        await settle();
+        const shown = container.textContent;
+        const published = onListChange.mock.calls.length;
+        const unchanged = () => {
+          expect(container.textContent).toBe(shown);
+          expect(onListChange).toHaveBeenCalledTimes(published);
+          expect(queryByRole(document.body, "dialog")).toBeNull();
+          expect(queryByRole(document.body, "alert")).toBeNull();
+          expect(toggle().disabled).toBe(false);
+        };
+        return { answer, onRefreshNeeded, unchanged };
+      };
+
+      it("asks for a refresh and leaves the list alone on success", async () => {
+        const { answer, onRefreshNeeded, unchanged } = await switchAway();
+        answer.resolve!({ ...hook, name: "deploys", enabled: false });
+        await settle();
+        expect(onRefreshNeeded.mock.calls).toEqual([["scribe", undefined]]);
+        unchanged();
+      });
+
+      it("changes nothing on failure", async () => {
+        const { answer, onRefreshNeeded, unchanged } = await switchAway();
+        answer.reject!(new Error("Too late."));
+        await settle();
+        expect(onRefreshNeeded).not.toHaveBeenCalled();
+        unchanged();
+      });
+    });
+
+    it("reports unsaved changes only while the form is open", async () => {
+      const onDirtyChange = vi.fn();
+      dispose = render(() => <WebhooksBody agentId="scribe" onDirtyChange={onDirtyChange} />, container);
+      await settle();
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+      await click(button("Add webhook"));
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      await click(button("Cancel"));
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+      await fromMenu("Delete…");
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+      await click(button("Cancel"));
+      await click(button("Add webhook"));
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      dispose();
+      dispose = undefined;
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    });
+
+    it("starts the form afresh each time it opens", async () => {
+      createWebhookMock.mockRejectedValue(new Error("Gateway refused."));
+      dispose = render(() => <WebhooksView />, container);
+      await settle();
+      await click(button("Add webhook"));
+      type("#wh-name", "deploys");
+      type("#wh-prompt", "Go");
+      await click(document.body.querySelector<HTMLElement>(".wh-adv-toggle")!);
+      type("#wh-secret", "sample-signing-key");
+      await click(getByRole(getByRole(document.body, "dialog"), "button", { name: "Add webhook" }));
+      expect(document.body.textContent).toContain("Gateway refused.");
+      await click(button("Cancel"));
+      await click(button("Add webhook"));
+      expect(document.body.querySelector<HTMLInputElement>("#wh-name")!.value).toBe("");
+      expect(document.body.querySelector<HTMLTextAreaElement>("#wh-prompt")!.value).toBe("");
+      expect(document.body.querySelector("#wh-secret")).toBeNull();
+      expect(document.body.textContent).not.toContain("Gateway refused.");
+    });
+
+    it.each(["signingSecret", "verification", "maxPayloadSize"])("opens Advanced for a server error on %s", async (field) => {
+      createWebhookMock.mockRejectedValue(Object.assign(new Error("Rejected value."), { field }));
+      dispose = render(() => <WebhooksView />, container);
+      await settle();
+      await click(button("Add webhook"));
+      type("#wh-name", "deploys");
+      type("#wh-prompt", "Go");
+      await click(getByRole(getByRole(document.body, "dialog"), "button", { name: "Add webhook" }));
+      expect(document.body.querySelector(".wh-adv-toggle")!.getAttribute("aria-expanded")).toBe("true");
+      expect(getByRole(document.body, "alert").textContent).toBe("Rejected value.");
+    });
+  });
 });

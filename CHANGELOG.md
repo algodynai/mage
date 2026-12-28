@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- An agent on your computer can add to a request that an agent of a linked gateway still works on (`ask_agent` `steer`). If the link drops, the addition goes out again and arrives only once. If it did not arrive, the report and the run detail say why.
 - An agent can add to a request while the other agent still works on it (`ask_agent` with the action `steer`). The other agent continues the same run and gives one report. The run detail shows each addition where the agent got it.
 - An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
 - A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.

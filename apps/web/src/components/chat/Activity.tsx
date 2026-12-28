@@ -238,13 +238,13 @@ function AskStep(props: { ask: Ask; now: number; runs?: AgentRunMaps }) {
   </div>;
 }
 
-type Addition = { agentId: string; name: string; avatar?: string; message?: string; startedAt?: number };
+type Addition = { agentId: string; name: string; avatar?: string; message?: string; startedAt?: number; unconfirmed: boolean };
 
 /** A message that the agent added to a request that another agent still works on. */
 function AddedStep(props: { addition: Addition }) {
   return <div class="yp-ask">
     <div class="yp-ask__head">
-      <span class="yp-ask__title">Added to {props.addition.name}'s request</span>
+      <span class="yp-ask__title">{props.addition.unconfirmed ? "Asked to add" : "Added"} to {props.addition.name}'s request</span>
       <Show when={props.addition.startedAt}>{(at) =>
         <time datetime={new Date(at()).toISOString()}>{clockFormatter.format(at())}</time>
       }</Show>
@@ -258,13 +258,13 @@ function AddedStep(props: { addition: Addition }) {
   </div>;
 }
 
-/** The agent that the result of an addition names. */
-function resultAgent(text = ""): string | undefined {
+/** What the result of an addition says. */
+function additionResult(text = ""): { agent?: string; unconfirmed: boolean } {
   try {
-    const agent: unknown = JSON.parse(text)?.agent;
-    return typeof agent === "string" ? agent : undefined;
+    const result: { agent?: unknown; addition?: unknown } | null = JSON.parse(text);
+    return { agent: typeof result?.agent === "string" ? result.agent : undefined, unconfirmed: result?.addition === "not_confirmed" };
   } catch {
-    return;
+    return { unconfirmed: false };
   }
 }
 
@@ -310,8 +310,10 @@ export function Activity(props: ActivityProps) {
     const args = step.type === "tool" ? askArgs(step) : undefined;
     if (step.type !== "tool" || args?.action !== "steer" || state(step) !== "done") return;
     const run = args.runId ? props.agentRuns?.byId().get(args.runId) : undefined;
-    const agentId = run?.agentId ?? resultAgent(step.result?.text) ?? "agent";
-    return { agentId, name: run?.name ?? agentId, avatar: run?.avatar, message: args.message, startedAt: step.startedAt };
+    const result = additionResult(step.result?.text);
+    const agentId = run?.agentId ?? result.agent ?? "agent";
+    return { agentId, name: run?.name ?? agentId, avatar: run?.avatar, message: args.message, startedAt: step.startedAt,
+      unconfirmed: result.unconfirmed };
   };
   /** Why a question was refused. The line under the row shows it, also when the row is closed. */
   const refusal = (step: ActivityStep) => {

@@ -287,7 +287,8 @@ export function AgentRunDetail(props: {
             </>;
           }}</Index>
           <For each={unreadAdditions()}>{(addition) =>
-            <AdditionBlock addition={addition} by={detail().callerName} note={live() ? "Not read yet" : "Not read"} />}</For>
+            <AdditionBlock addition={addition} by={detail().callerName}
+              note={addition.error ? `Not delivered: ${addition.error}` : live() ? "Not read yet" : "Not read"} />}</For>
           <Show when={unread()}>
             <p class="agent-conversations-note">The steps and the reply of {detail().name} aren’t available here.</p>
           </Show>

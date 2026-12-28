@@ -54,3 +54,11 @@ it.each([["working", "Not read yet"], ["stopped", "Not read"]] as const)(
       if (status === "stopped") expect(root.textContent).not.toContain("Not read yet");
     });
   });
+
+it("says why an addition was not delivered", () => {
+  withRun(detail({ status: "done", additions: [{ id: "a1", text: "Also update the changelog.", sentAt: 3_000,
+    error: "Grug had already finished." }] }), (root) => {
+    order(root, "Added by Pom", "Not delivered: Grug had already finished.", "Also update the changelog.");
+    expect(root.textContent).not.toContain("Not read");
+  });
+});

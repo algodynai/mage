@@ -10,8 +10,8 @@ import type { RemoteGateway } from "../relay/store.js";
 import { LinkedFiles } from "../rooms/linked-room-files.js";
 import { agentGatewayName, fitRoomText, fitsRoomFrame, type RoomPeer, type RoomPeerHub } from "../rooms/peer-hub.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
-import { askedAgentName, callerAgentName, type AgentRunPeer, type AgentRunRecord, type AgentRunsService, type LinkedAgent,
-  type KeptSteps, type LinkedAgentLinks, type RemoteRun, type RemoteStart, type WireFile } from "./agent-runs.js";
+import { askedAgentName, callerAgentName, type AdditionAnswer, type AgentRunPeer, type AgentRunRecord, type AgentRunsService, type LinkedAgent,
+  type KeptSteps, type LinkedAgentLinks, type RemoteAddition, type RemoteRun, type RemoteStart, type WireFile } from "./agent-runs.js";
 import { deliverRunFiles, discardRunFiles, fileBytes, incomingDir, keepRunFile, parseRunFiles, readRunFile, removeRunFiles, validIncoming, writeIncoming, type RunFile } from "./run-files.js";
 import { MAX_APPROVAL_COMMAND_CHARS } from "../relay/device-approvals.js";
 import { agentConversationsOn } from "./hop-limit.js";
@@ -49,6 +49,7 @@ const remoteRun = z.object({
   askedAgentId: runAgentId, askedName: name, askedRole: z.string().optional(), askedAvatar: z.string().optional(), toolCallId: z.string(), task: z.string(),
   status, startedAt: z.number(), endedAt: z.number().optional(), hop: z.number().int(), error: z.string().optional(),
   stoppedBy: name.optional(), reply: z.string().optional(), files: z.array(wireFile).optional(), owed: z.array(id), waits: z.array(wait),
+  additions: z.array(z.object({ id, text: z.string().optional(), sentAt: z.number(), readAt: z.number().optional() })).optional(),
 });
 const listedAgent = z.object({ id: agentId, name, role: z.string().optional(), avatar: z.string().optional() });
 const listResult = z.array(z.unknown());
@@ -62,6 +63,8 @@ const stepsResult = z.union([z.object({ refused: z.literal(true) }), z.object({
   steps: z.object({ items: z.array(step), live: step.nullable() }), files: z.array(runFile).optional(), replyFiles: z.array(runFile).optional(),
   fullView: z.boolean(),
 })]);
+const addResult = z.union([z.object({ addition: z.enum(["next_step", "after_turn"]) }), z.object({ ended: z.literal(true) }),
+  z.object({ refused: z.literal(true) }), z.object({ error: z.string().max(4_000) })]);
 const denial = z.enum(["refused", "timeout", "cancelled", "no_chat", "too_long", "busy", "error", "copy"]);
 const startResult = z.union([z.object({ ok: z.literal(true) }), z.object({ refused: z.literal(true) }), z.object({ error: z.string() }),
   z.object({ pending: z.literal(true), copying: z.literal(true).optional() }), z.object({ denied: denial })]);
@@ -83,6 +86,7 @@ const frames = z.discriminatedUnion("op", [
   z.object({ op: z.literal("ask_file_abort"), ...fileRef, transferId: z.string().uuid() }),
   z.object({ op: z.literal("ask_chat"), conversationId: z.string().uuid(), turnToken: z.string().min(1).max(200) }),
   z.object({ op: z.literal("ask_stop"), runId: id, stoppedBy: name }),
+  z.object({ op: z.literal("ask_add"), runId: id, additionId: z.string().uuid(), callerId: agentId, message: z.string() }),
   z.object({ op: z.literal("ask_status"), runId: id, hopLimit: HopLimitSchema.optional() }),
   z.object({ op: z.literal("ask_changed"), runId: id }),
   z.object({ op: z.literal("ask_steps"), runId: id }),
@@ -118,7 +122,11 @@ function fitStatus(runs: RemoteRun[]): { runs: RemoteRun[] } {
     askedAvatar: run.askedAvatar && run.askedAvatar.length <= 4_096 ? run.askedAvatar : undefined,
   }));
   for (let index = fitted.length - 1; index > 0 && !fits(fitted); index--) fitted[index] = { ...fitted[index]!, reply: undefined };
-  for (let index = fitted.length - 1; index > 0 && !fits(fitted); index--) fitted[index] = { ...fitted[index]!, task: fitted[index]!.task.slice(0, 1_000) };
+  for (let index = fitted.length - 1; index > 0 && !fits(fitted); index--) {
+    const run = fitted[index]!;
+    fitted[index] = { ...run, task: run.task.slice(0, 1_000),
+      additions: run.additions?.map((addition) => ({ ...addition, text: addition.text?.slice(0, 1_000) })) };
+  }
   const [top, ...below] = fitted;
   if (top?.reply !== undefined && !fits(fitted)) {
     fitted[0] = { ...top, reply: fitRoomText(top.reply, (reply) => fits([{ ...top, reply }, ...below])) };
@@ -528,6 +536,29 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     return result;
   }
 
+  takesAdditions(peer: string) {
+    return !!this.peer(peer)?.agentAdditions;
+  }
+
+  fitsAddition(add: RemoteAddition) {
+    return fitsRoomFrame({ kind: "frame", frame: { op: "ask_add", ...add } });
+  }
+
+  add(peer: string, add: RemoteAddition, store: () => boolean): Promise<AdditionAnswer | undefined> {
+    return this.inRun(add.runId, async () => store() ? this.sendAddition(peer, add) : undefined);
+  }
+
+  private async sendAddition(peer: string, add: RemoteAddition): Promise<AdditionAnswer> {
+    try {
+      const answer = addResult.parse(await this.hub.request(peer, { op: "ask_add", ...add }));
+      if ("addition" in answer) return { state: "accepted", addition: answer.addition };
+      if ("error" in answer) return { state: "failed", error: answer.error };
+      return "ended" in answer ? { state: "ended" } : { state: "refused" };
+    } catch {
+      return { state: "no-answer" };
+    }
+  }
+
   start(peer: string, start: RemoteStart) {
     this.sentLimits.set(start.runId, start.hopLimit);
     return this.inRun(start.runId, async () => {
@@ -561,6 +592,19 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
         await this.hub.request(peer, { op: "ask_stop", runId, stoppedBy: run.stopPending });
         if (this.closed) return;
         this.service.stopSent(runId);
+      }
+      // Before the status read, so that no run settles here while the state of an addition is unknown.
+      for (const add of this.service.openAdditions(runId)) {
+        // A stop can arrive during the repeat before this one.
+        if (!this.service.openAdditions(runId).some((open) => open.additionId === add.additionId)) break;
+        // The other gateway can be an older version than at the first send.
+        if (!this.takesAdditions(peer)) {
+          this.service.addAnswered(runId, add.additionId, { state: "failed", error: `${run.askedGateway} can't receive additions.` });
+          continue;
+        }
+        const answer = await this.sendAddition(peer, add);
+        if (this.closed || answer.state === "no-answer") return;
+        this.service.addAnswered(runId, add.additionId, answer);
       }
       run = this.service.runById(runId);
       if (!run?.openRemote) return;
@@ -693,7 +737,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     return this.serve(peer, frame);
   }
 
-  private async serve(peer: RoomPeer, frame: Extract<z.infer<typeof frames>, { op: "ask_list" | "ask_start" | "ask_stop" | "ask_status" }>) {
+  private async serve(peer: RoomPeer, frame: Extract<z.infer<typeof frames>, { op: "ask_list" | "ask_start" | "ask_stop" | "ask_status" | "ask_add" }>) {
     switch (frame.op) {
       case "ask_list": {
         if (!agentConversationsOn()) return [];
@@ -709,6 +753,11 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
         }
         return this.gate.start(runPeer(peer), frame, localUserName() ?? "the user");
       }
+      case "ask_add": {
+        // The computer that opened the link takes no additions yet: its user would have to allow each one.
+        if (dialled(peer.key)) return { error: `${localUserName() ?? "That computer"} can't receive additions. Nothing was sent.` };
+        return this.service.addForPeer(peer.key, frame);
+      }
       case "ask_stop":
         this.gate.stop(peer.key, frame.runId);
         await this.service.stopForPeer(peer.key, frame.runId, frame.stoppedBy);
@@ -717,7 +766,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
         if (frame.hopLimit !== undefined) this.service.applyHopLimit(peer.key, frame.runId, frame.hopLimit);
         const request = this.gate.status(peer.key, frame.runId, frame.hopLimit);
         if (request) return request;
-        const runs = this.service.runsForPeer(peer.key, frame.runId);
+        const runs = await this.service.runsForPeer(peer.key, frame.runId);
         return runs ? fitStatus(runs.map((run) => ({ ...run, askedAvatar: resolveAvatarForApi(getAgent(run.askedAgentId)) }))) : {};
       }
     }

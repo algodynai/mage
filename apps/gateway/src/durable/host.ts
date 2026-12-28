@@ -1040,7 +1040,7 @@ export class DurableHost {
     await this.mutateConversation(conversation.id, () => abortWithoutFallback(conversation));
   }
 
-  async addAgentMessage({ sessionKey, owner, name, text, requestId, idle }: Parameters<AgentRunTargetHost["addAgentMessage"]>[0]) {
+  async addAgentMessage({ sessionKey, owner, name, text, requestId, idle, placed }: Parameters<AgentRunTargetHost["addAgentMessage"]>[0]) {
     const conversation = await this.agentRunChild(sessionKey);
     if (!conversation) return;
     const id = conversation.id;
@@ -1064,6 +1064,7 @@ export class DurableHost {
           const waiting = (await tx.doc(InboxDoc, id)).items.some(({ mode }) => mode !== "write");
           const steers = isPiSdk(agent.sdk) || (runtime?.capabilities.steering === true && !!runtime.steer && !waiting);
           const addition: AdditionPlace = !run || steers ? "next_step" : "after_turn";
+          placed?.(addition);
           const submissionId = await conversation.admit(tx, {
             type: "input", requestId, content: text, whenBusy: "steer",
             entry: { kind: ChildInputEntry.kind, data: {

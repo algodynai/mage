@@ -196,6 +196,10 @@ The ID is `<id>@<gateway name>`. A local agent with exactly that ID wins.
 - A superadmin of a linked gateway can change its hop limit from this computer, on **Settings → Administration → Agent Conversations** (`PUT /api/admin/agent-conversations`).
 - In the web app, the chats and rooms of a linked gateway follow the switch of that gateway, not the switch of this computer.
 - Each gateway has its own Agent Conversations switch. While one side is off, neither side can ask the other. A superadmin can change the switch of a linked gateway (`PUT /api/admin/features/agentConversations`). A request that already left this computer, and waits for approval on the other one, continues.
+- `ask_agent` `steer` adds to a live run on the linked gateway, with no approval and no hop. The other direction is not possible yet: the run on your computer takes no addition from the linked gateway.
+- The linked gateway must announce `rooms.agentAdditions`. Without it, `steer` fails with "`<gateway>` can't receive additions. Nothing was sent.", and the run goes on. While the gateway is offline, `steer` fails too.
+- The `ask_add` request carries one addition. Its ID is also the input ID on the linked gateway, so a repeat adds nothing twice. Only the link and the agent that asked for the run can add to it.
+- With no answer, `steer` returns `not_confirmed`. The addition goes out again before each status read of the run. If it did not arrive, the status of the run and its report name it with the reason.
 - A call to an offline gateway fails at once. A live run continues there, and the report arrives after the link returns.
 - After 1 hour offline, the run fails. `MAGE_LINKED_RUN_OFFLINE_MS` changes this limit. A later reply is stored and wakes no agent.
 - A stop that you make while the gateway is offline goes out after the link returns.

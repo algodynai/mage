@@ -13,5 +13,8 @@ it("renders Mage sign-in results with the provider's message and error details",
 
   for (const html of [success, error]) {
     expect(html).not.toMatch(/Authentication successful|Authentication failed|#F09082/i);
+    expect(html).toContain("--page-bg: #000;");
+    expect(html).not.toContain("prefers-color-scheme");
+    expect(html).not.toContain("light dark");
   }
 });

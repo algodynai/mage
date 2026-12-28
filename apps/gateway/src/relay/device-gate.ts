@@ -18,7 +18,10 @@ export function resolveDeviceMode(settings: ChatDeviceSettings): DeviceMode {
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
-/** Applies the path changes of the Pi file tools once. */
+/**
+ * Applies the path rules of the gate once. The Pi file tools keep a leading "@" and Unicode spaces,
+ * but the gate changes them. The tool gets the changed absolute path, so both use the same path.
+ */
 function resolveOnce(folder: string, rawPath: string): string {
   let normalized = rawPath.replace(UNICODE_SPACES, " ");
   if (normalized.startsWith("@")) normalized = normalized.slice(1);
@@ -31,10 +34,10 @@ function resolveOnce(folder: string, rawPath: string): string {
 const MAX_RESOLVE_PASSES = 8;
 
 /**
- * Gives the checked path of a file call. It applies the changes that the Pi file tools apply to
- * a path before they open it, until the result does not change. It throws when the result does
- * not settle. The file operations of the device tools still compare the path that Pi opens with
- * this path, so a rule that this copy does not know makes the call fail and not write.
+ * Gives the checked path of a file call. It applies the path rules of the gate until the result
+ * does not change. It throws when the result does not settle. The file operations of the device
+ * tools compare the path that Pi opens with this path, so a change by Pi makes the call fail and
+ * not write.
  */
 export function resolveAgainstFolder(folder: string, rawPath: string): string {
   let current = rawPath;

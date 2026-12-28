@@ -12,7 +12,7 @@ const preferred: Readonly<Record<string, readonly string[]>> = {
   deepseek: ["deepseek-flash"],
 };
 
-// Pi coding-agent 1.9.1 defaultModelPerProvider (core/model-resolver).
+// Pi coding-agent 1.12.0 defaultModelPerProvider (core/model-resolver).
 // Mage overrides OpenRouter's moonshotai/kimi-k2.7-code.
 export const strongModels: ReadonlyMap<string, string> = new Map([
   ["amazon-bedrock", "us.anthropic.claude-opus-5-5"],
@@ -26,7 +26,7 @@ export const strongModels: ReadonlyMap<string, string> = new Map([
   ["deepseek", "deepseek-v4-pro"],
   ["google", "gemini-4-argon"],
   ["google-vertex", "gemini-4-argon"],
-  ["google-ai-ultra", "gemini-4-hydrogen"],
+  ["google-ai-ultra", "gemini-helium"],
   ["github-copilot", "gpt-6.1-sol"],
   ["openrouter", "moonshotai/kimi-k3.1-pro"],
   ["vercel-ai-gateway", "zai/glm-5.3"],

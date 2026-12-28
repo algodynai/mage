@@ -203,7 +203,7 @@ export function createAgentActivityRoutes(deps: {
       multiUserBearerVerified?: boolean;
     };
     // A reverse proxy adds the device's address even to an authenticated relay call.
-    const linkedBearer = multiUserBearerVerified === true && origin === undefined &&
+    const linkedBearer = multiUserBearerVerified === true && c.req.header("origin") === undefined &&
       c.req.header("sec-fetch-site") === undefined && !c.req.header("cookie");
     const shareReplies = c.req.query("local") === "1" && (trusted || linkedBearer);
     const read = shareReplies ? undefined : await agentReadState(deps.dataDir, userId);

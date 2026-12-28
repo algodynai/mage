@@ -5,6 +5,7 @@ import lockfile from "proper-lockfile";
 import type { AgentConfig, ScheduleJob, ScheduleRun } from "@mage/shared";
 import { ScheduleJobFileSchema } from "@mage/shared";
 import { z } from "zod";
+import { truncate } from "./deliver.js";
 
 export type ScheduleStore = {
   version: number;
@@ -18,6 +19,22 @@ const JobsFileSchema = z.object({
   version: z.literal(1).optional().default(1),
   jobs: z.array(z.unknown()).optional().default([]),
 });
+
+// The server owns this part of a job. It holds the last result only; other runtime values stay in memory.
+const SavedResultSchema = z.object({
+  lastStatus: z.enum(["ok", "error"]).optional(),
+  lastRunAtMs: z.number().optional(),
+  lastError: z.string().optional(),
+  lastErrorCode: z.string().optional(),
+});
+type SavedResult = z.infer<typeof SavedResultSchema>;
+
+function savedResult(state: unknown): SavedResult | undefined {
+  const parsed = SavedResultSchema.safeParse(state);
+  if (!parsed.success || Object.values(parsed.data).every((value) => value === undefined)) return undefined;
+  const { lastError } = parsed.data;
+  return { ...parsed.data, ...(lastError !== undefined && { lastError: truncate(lastError) }) };
+}
 
 const RunSchema = z.object({
   id: z.string(),
@@ -146,7 +163,9 @@ export class PerAgentScheduleStore {
     const diskJobs = jobs.map((job) => {
       const diskJob: Record<string, unknown> = { ...job };
       delete diskJob.agentId;
-      delete diskJob.state;
+      const state = savedResult(diskJob.state);
+      if (state) diskJob.state = state;
+      else delete diskJob.state;
       return diskJob;
     });
     await this.writeAgentJobs(agentId, async () => diskJobs);
@@ -216,7 +235,8 @@ export class PerAgentScheduleStore {
           );
           continue;
         }
-        jobs.push({ ...job.data, credentialMode: job.data.credentialMode ?? "team", agentId: agent.id });
+        const state = savedResult((raw as { state?: unknown }).state);
+        jobs.push({ ...job.data, credentialMode: job.data.credentialMode ?? "team", agentId: agent.id, ...(state && { state }) });
       }
       return jobs;
     } catch (error) {

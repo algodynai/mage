@@ -111,7 +111,7 @@ export async function withDeliveryTimeout<T>(pending: Promise<T>): Promise<T> {
   }
 }
 
-function truncate(text: string): string {
+export function truncate(text: string): string {
   if (text.length <= MAX_DELIVERY_CHARS) return text;
   let end = MAX_DELIVERY_CHARS - TRUNCATION_MARKER.length;
   // Never leave a lone high surrogate behind when the cut lands mid-character.

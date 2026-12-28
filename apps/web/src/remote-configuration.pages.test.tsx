@@ -243,38 +243,14 @@ describe("Dashboards page", () => {
 describe("schedule alerts of a remote agent", () => {
   const alert = { agentId: "assistant@east", jobId: "job-1", jobName: "Digest", pausedReason: { integration: "Google", connectPath: "/agents/assistant/extensions/google" } };
 
-  it("shows the alerts of its own gateway, links Reconnect to the qualified agent, and resumes through the gateway", async () => {
+  it("shows the alerts of its own gateway with no resume button, and links Reconnect to the qualified agent", async () => {
     gateways.on("GET", `${east}/api/schedule-alerts`, { json: [alert] });
-    gateways.on("PATCH", `${east}/api/schedules/${agent}/job-1`, { json: {} });
     mount("/banner/assistant%40east/east");
     createRoot(() => { void refreshScheduleAlerts("east"); });
-    await vi.waitFor(() => expect(text()).toContain("Digest is paused"));
+    await vi.waitFor(() => expect(text()).toContain("Digest is paused. Once Google is reconnected, this job runs again by itself."));
     expect(link("Reconnect")?.getAttribute("href")).toBe(`/agents/${agent}/extensions/google`);
-    button("Resume")!.click();
-    await vi.waitFor(() => expect(gateways.log()).toContain(`PATCH ${east}/api/schedules/${agent}/job-1`));
+    expect(button("Resume")).toBeUndefined();
     expect(gateways.localConfigurationRequests()).toEqual([]);
-  });
-
-  it("ignores the old resume error after the banner returns to the same agent", async () => {
-    gateways.on("GET", `${east}/api/schedule-alerts`, { json: [alert] });
-    let fail: (() => void) | undefined;
-    gateways.on("PATCH", `${east}/api/schedules/${agent}/job-1`, () => new Promise((resolve) => { fail = () => resolve({ status: 500, json: {} }); }));
-    gateways.on("GET", "/api/schedule-alerts", { json: [] });
-    mount("/banner/assistant%40east/east");
-    createRoot(() => { void refreshScheduleAlerts("east"); });
-    await vi.waitFor(() => expect(button("Resume")).toBeDefined());
-    button("Resume")!.click();
-    await vi.waitFor(() => expect(fail).toBeDefined());
-    history.set({ value: "/banner/other/local" });
-    await tick();
-    history.set({ value: "/banner/assistant%40east/east" });
-    await vi.waitFor(() => expect(button("Resume")).toBeDefined());
-    fail!();
-    await tick();
-    await tick();
-    // The API text is "Failed to update scheduled job". The new visit shows none of it, and Resume stays on.
-    expect(text()).not.toContain("Failed to update scheduled job");
-    expect(button("Resume")?.disabled).toBe(false);
   });
 
   it("does not show an alert of the local gateway for the remote agent", async () => {

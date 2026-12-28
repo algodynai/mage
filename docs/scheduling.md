@@ -22,6 +22,12 @@ Jobs live in `<agent-workspace>/cron/jobs.json`; output lives under `cron/output
 
 Jobs created by a signed-in user through chat or the web UI record that user as `ownerUserId` and default to `credentialMode: "owner"`. Owner mode uses the owner's personal connection when present, otherwise the team connection; a personal connection needing reconnection stops the run and reports which integration to reconnect. Team mode uses only team credentials. Existing jobs and jobs created from config or without a signed-in user default to team mode. The mode can be changed through scheduler tools or the web UI.
 
+## Last result and paused jobs
+
+The scheduler keeps the last result of each job after a reload of the jobs file and after a gateway restart.
+
+A recurring job pauses after three runs in a row that need a reconnect. It runs again by itself after you connect the account again, or after a successful **Run now**. A job that you switched off stays off. See the [scheduler README](../packages/extensions/scheduler/README.md) for details.
+
 ## Durable mode
 
 When an eligible owner's job reaches the agent, the tick runs in a private

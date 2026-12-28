@@ -8,7 +8,7 @@ import {
   type Extension,
   type ExtensionAgentTool,
   type ExtensionContext,
-  type ScheduleAlert,
+  type ScheduleAlert, ScheduleJob,
   type DeliveryOffer,
 } from "@mage/shared";
 import { z } from "zod";
@@ -217,6 +217,11 @@ async function isSuperadmin(userId?: string): Promise<boolean> {
 async function canReadJob(agentId: string, id: string, userId?: string): Promise<boolean> {
   if (await canAccessJob(agentId, id, userId)) return true;
   return await isSuperadmin(userId) && (await getScheduler().list(agentId)).some((job) => job.id === id);
+}
+
+/** A paused job counts as on, so each explicit value changes its switch: off clears the pause. */
+function changesSwitch(job: ScheduleJob, enabled: boolean | undefined): boolean {
+  return enabled !== undefined && (enabled !== job.enabled || (!job.enabled && !!job.pausedReason));
 }
 
 function schedulerAgentTools(multiUser: boolean): ExtensionAgentTool[] {
@@ -470,7 +475,7 @@ function schedulerAgentTools(multiUser: boolean): ExtensionAgentTool[] {
           );
           if (!existing) return { ok: false, error: "Schedule not found" };
           if (!(await canAccessJob(agent.id, input.jobId, userId))) return { ok: false, error: "Schedule owner access required" };
-          if (input.enabled !== undefined && input.enabled !== existing.enabled && !(await canManageJob(existing, userId))) {
+          if (changesSwitch(existing, input.enabled) && !(await canManageJob(existing, userId))) {
             return { ok: false, error: "Only admins can pause or resume Team jobs" };
           }
           // Only a newly supplied script is checked: renaming or pausing a job
@@ -834,7 +839,7 @@ const schedulerExtension: Extension = {
         const previous = (await scheduler.list(agentId)).find((candidate) => candidate.id === id);
         const previousMode = previous?.credentialMode ?? "team";
         const previousOwnerUserId = previous?.ownerUserId;
-        if (previous && parsed.data.enabled !== undefined && parsed.data.enabled !== previous.enabled && !(await canManageJob(previous, requestUserId(c)))) {
+        if (previous && changesSwitch(previous, parsed.data.enabled) && !(await canManageJob(previous, requestUserId(c)))) {
           return c.json({ error: "team_requires_admin" }, 403);
         }
         const job = await scheduler.update(agentId, id, parsed.data, requestUserId(c));

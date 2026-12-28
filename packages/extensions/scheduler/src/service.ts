@@ -10,8 +10,9 @@ import type {
   RunAgentParams,
   StreamEvent,
   CredentialConnectHints,
+  AccountConnectedEvent,
 } from "@mage/shared";
-import { DEVICE_OFFLINE_CALL_TEXT, resolveWebBaseUrl } from "@mage/shared";
+import { ACCOUNT_CONNECTED_EVENT, DEVICE_OFFLINE_CALL_TEXT, resolveWebBaseUrl } from "@mage/shared";
 import { deliverRunResult, deliveryText, withDeliveryTimeout, type DeliveryOutcome } from "./deliver.js";
 import { PerAgentScheduleStore, type ScheduleStore } from "./store.js";
 import { computeNextRunAtMs } from "./schedule.js";
@@ -113,7 +114,7 @@ type JobWithState = ScheduleJob & {
   timeoutMs?: number;
 };
 
-type DetachedRun = { sessionId: string; previousNextRunAtMs?: number; runId?: string };
+type DetachedRun = { sessionId: string; previousNextRunAtMs?: number; wasPaused: boolean; runId?: string };
 
 type CompleteRunInput = {
   ledgerRun?: ScheduleRun;
@@ -140,6 +141,26 @@ type CompleteRunInput = {
 };
 
 let schedulerCtx: ExtensionContext | null = null;
+
+/**
+ * A reload replaces each job object. The result in memory stays unless the jobs
+ * file has a newer one, for example after a hand edit that removes it.
+ */
+function keepNewerResults(memory: ScheduleJob[], loaded: ScheduleJob[]): void {
+  const known = new Map((memory as JobWithState[]).map((job) => [`${job.agentId}/${job.id}`, job.state]));
+  for (const job of loaded as JobWithState[]) {
+    const state = known.get(`${job.agentId}/${job.id}`);
+    if (!state || (state.lastRunAtMs ?? -1) < (job.state?.lastRunAtMs ?? -1)) continue;
+    job.state = { ...state };
+    delete job.state.nextRunAtMs;
+  }
+}
+
+/** The connect scopes that can give a job its credentials. A Mine job can fall back to the Team account. */
+function connectScopes(job: ScheduleJob): string[] {
+  const team = `team:${job.agentId}`;
+  return job.credentialMode === "owner" && job.ownerUserId ? [team, `personal:${job.ownerUserId}`] : [team];
+}
 
 function isSwitchedOn(ctx: ExtensionContext): boolean {
   return ctx.getConfig().extensions?.scheduler?.enabled !== false;
@@ -240,6 +261,11 @@ export class SchedulerService {
   /** Runs that a user can stop now: the agent works, after the check script. */
   private runStoppers = new Map<string, (stoppedBy: string) => void>();
   private skippedScheduledFireKeys = new Set<string>();
+  /** The last connect of each scope, as a count of connects, so that a run knows what came after its start. */
+  private connectCount = 0;
+  private lastConnects = new Map<string, number>();
+  private connectsAtRunStart = new Map<string, number>();
+  private unsubscribeConnect?: () => void;
 
   constructor() {
     const ctx = getSchedulerContext();
@@ -257,6 +283,13 @@ export class SchedulerService {
     this.skipOneShotsBefore = isSwitchedOn(ctx) ? await applyFirstStartRule(ctx) : undefined;
     await this.load();
     await this.jobStore.reconcileRunningRuns();
+    await this.restoreResultsFromRuns();
+    this.unsubscribeConnect?.();
+    this.unsubscribeConnect = ctx.subscribe(ACCOUNT_CONNECTED_EVENT, (event) => {
+      void this.resumeAfterConnect(event as AccountConnectedEvent).catch((error) => {
+        ctx.logger.error(`[scheduler] Failed to save resumed jobs: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    });
     this.on = isSwitchedOn(ctx);
     if (!this.on) {
       console.log("[scheduler] Disabled");
@@ -270,6 +303,8 @@ export class SchedulerService {
 
   async stop() {
     this.stopped = true;
+    this.unsubscribeConnect?.();
+    this.unsubscribeConnect = undefined;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -307,7 +342,9 @@ export class SchedulerService {
       ctx.getDataDir(),
       (message) => ctx.logger.warn(message)
     );
-    this.store = await this.jobStore.load();
+    const loaded = await this.jobStore.load();
+    keepNewerResults(this.store.jobs, loaded.jobs);
+    this.store = loaded;
     this.loaded = true;
     this.recomputeNextRuns();
     this.armTimer();
@@ -488,10 +525,11 @@ export class SchedulerService {
 
     const key = this.executionKey(job);
     const previousNextRunAtMs = job.state?.nextRunAtMs;
+    const wasPaused = !!job.pausedReason;
     const result = await this.executeJob(job);
     const skippedScheduledFire = this.skippedScheduledFireKeys.delete(key);
 
-    if (!skippedScheduledFire && job.schedule.runAt === undefined) {
+    if (!skippedScheduledFire && job.schedule.runAt === undefined && !this.resumedSince(job, wasPaused)) {
       job.state = job.state ?? {};
       if (previousNextRunAtMs === undefined) {
         delete job.state.nextRunAtMs;
@@ -522,7 +560,7 @@ export class SchedulerService {
     const sessionId =
       job.payload.sessionId ?? `scheduler:${job.id}:${uuidv7()}`;
     const previousNextRunAtMs = job.state?.nextRunAtMs;
-    const execution: DetachedRun = { sessionId, previousNextRunAtMs };
+    const execution: DetachedRun = { sessionId, previousNextRunAtMs, wasPaused: !!job.pausedReason };
     const failureFields = {
       jobId: job.id,
       jobName: job.name,
@@ -552,6 +590,62 @@ export class SchedulerService {
     if (this.loaded) return;
     this.store = await this.jobStore.load();
     this.loaded = true;
+  }
+
+  /** Puts a paused job back on its schedule. It does not start a run. */
+  private resume(job: JobWithState) {
+    job.enabled = true;
+    delete job.pausedReason;
+    job.state ??= {};
+    job.state.nextRunAtMs = this.nextScheduledRun(job, Date.now());
+  }
+
+  private async resumeAfterConnect(event: AccountConnectedEvent) {
+    const scope = event.scope === "team" ? `team:${event.agentId}` : `personal:${event.userId}`;
+    this.lastConnects.set(scope, ++this.connectCount);
+    const paused = (this.store.jobs as JobWithState[]).filter(
+      (job) => !job.enabled && job.pausedReason && connectScopes(job).includes(scope)
+    );
+    for (const job of paused) {
+      this.resume(job);
+      // The provider is not compared, so one more refusal pauses the job again.
+      job.credentialRefusals = CREDENTIAL_REFUSAL_PAUSE_THRESHOLD - 1;
+      // The old failure must not ask for attention again. The run time stays.
+      delete job.state!.lastStatus;
+      delete job.state!.lastError;
+      delete job.state!.lastErrorCode;
+    }
+    this.armTimer();
+    await Promise.all([...new Set(paused.map((job) => job.agentId))].map((agentId) => this.saveAgent(agentId)));
+  }
+
+  /** A job with no saved result takes its newest finished stored run. The next save writes it. */
+  private async restoreResultsFromRuns() {
+    for (const job of this.store.jobs as JobWithState[]) {
+      if (job.state?.lastRunAtMs !== undefined) continue;
+      try {
+        const run = (await this.listRuns(job.agentId, job.id)).find((run) => run.status === "ok" || run.status === "error");
+        if (!run) continue;
+        job.state = {
+          ...job.state,
+          lastStatus: run.status as "ok" | "error",
+          lastRunAtMs: Date.parse(run.startedAt),
+          lastError: run.error,
+          lastErrorCode: run.errorCode,
+        };
+      } catch (error) {
+        getSchedulerContext().logger.warn(`[scheduler] Failed to read runs of job ${job.agentId}/${job.id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  /** Applies a change to the job of a run and to the object that a reload put in its place. */
+  private onJob(job: JobWithState, change: (target: JobWithState) => void) {
+    for (const target of new Set([job, this.findJob(job.agentId, job.id) ?? job])) change(target);
+  }
+
+  private resumedSince(job: JobWithState, wasPaused: boolean): boolean {
+    return wasPaused && !!(this.findJob(job.agentId, job.id) ?? job).enabled;
   }
 
   private findJob(agentId: string, id: string): JobWithState | undefined {
@@ -715,6 +809,7 @@ export class SchedulerService {
     const scheduledRunAt = job.schedule.runAt;
     this.executingJobs.add(key);
     this.runningJobStartedAtMs.set(key, Date.now());
+    this.connectsAtRunStart.set(key, this.connectCount);
     if (scheduledRunAt !== undefined) {
       job.state = job.state ?? {};
       delete job.state.nextRunAtMs;
@@ -759,8 +854,7 @@ export class SchedulerService {
         runId: ledgerRun?.id,
         kind: !payload.script ? "agent" : payload.noAgent ? "script" : "gated",
       });
-      this.executingJobs.delete(key);
-      this.runningJobStartedAtMs.delete(key);
+      this.releaseExecution(key);
       job.state = job.state ?? {};
       job.state.lastStatus = "error";
       job.state.lastError = "Agent not found";
@@ -785,8 +879,7 @@ export class SchedulerService {
 
     // Skip if agent not active (single-agent mode filter)
     if (!ctx.isAgentActive(job.agentId)) {
-      this.executingJobs.delete(key);
-      this.runningJobStartedAtMs.delete(key);
+      this.releaseExecution(key);
       job.state = job.state ?? {};
       if (scheduledRunAt !== undefined) {
         this.disableCompletedOneShot(job, scheduledRunAt);
@@ -1187,7 +1280,7 @@ export class SchedulerService {
       await this.saveAgent(job.agentId);
       if (detached) {
         const skippedScheduledFire = this.skippedScheduledFireKeys.delete(key);
-        if (!skippedScheduledFire && job.schedule.runAt === undefined) {
+        if (!skippedScheduledFire && job.schedule.runAt === undefined && !this.resumedSince(job, detached.wasPaused)) {
           job.state = job.state ?? {};
           if (detached.previousNextRunAtMs === undefined) {
             delete job.state.nextRunAtMs;
@@ -1215,6 +1308,7 @@ export class SchedulerService {
   private releaseExecution(key: string) {
     this.executingJobs.delete(key);
     this.runningJobStartedAtMs.delete(key);
+    this.connectsAtRunStart.delete(key);
   }
 
   /**
@@ -1225,45 +1319,64 @@ export class SchedulerService {
   private async completeRun(input: CompleteRunInput) {
     const { job, firedAt, payload } = input;
     const recurring = job.schedule.runAt === undefined;
-    if (recurring) {
-      const current = this.findJob(job.agentId, job.id) ?? job;
-      if (input.credentialRefused) {
-        job.credentialRefusals = (current.credentialRefusals ?? 0) + 1;
-        current.credentialRefusals = job.credentialRefusals;
-        const integration = input.credentialRefused.integration;
-        input.errorMessage = job.credentialRefusals >= CREDENTIAL_REFUSAL_PAUSE_THRESHOLD
-          ? `Reconnect ${integration} credentials before this scheduled job can run. The job was paused; re-enable it after reconnecting.`
-          : `Reconnect ${integration} credentials (refusal ${job.credentialRefusals} of ${CREDENTIAL_REFUSAL_PAUSE_THRESHOLD}; the job pauses after ${CREDENTIAL_REFUSAL_PAUSE_THRESHOLD} in a row).`;
-        input.error = new Error(input.errorMessage);
-      } else {
-        delete job.credentialRefusals;
-        delete current.credentialRefusals;
-      }
+    const latest = () => this.findJob(job.agentId, job.id) ?? job;
+    const refusal = recurring ? input.credentialRefused : undefined;
+    // Resolve the link first. All decisions below then see a connect or a switch off that came during this wait.
+    let connectPath: string | undefined;
+    if (refusal && (latest().credentialRefusals ?? 0) + 1 >= CREDENTIAL_REFUSAL_PAUSE_THRESHOLD) {
+      connectPath = await getSchedulerContext().resolveConnectPath?.(job.agentId, refusal) ??
+        `/chat/${encodeURIComponent(job.agentId)}?panel=extensions&tab=connections`;
     }
-    const pauseForCredentials = input.credentialRefused && recurring &&
-      (job.credentialRefusals ?? 0) >= CREDENTIAL_REFUSAL_PAUSE_THRESHOLD;
+
+    const current = latest();
+    let pause = false;
+    if (refusal) {
+      const since = this.connectsAtRunStart.get(this.executionKey(job)) ?? 0;
+      // A connect after the start of this run wins over its refusal.
+      const reconnected = connectScopes(current).some((scope) => (this.lastConnects.get(scope) ?? 0) > since);
+      let count = (current.credentialRefusals ?? 0) + 1;
+      if (reconnected) count = Math.min(count, CREDENTIAL_REFUSAL_PAUSE_THRESHOLD - 1);
+      // A job that the user switched off never gets a pause, so a connect cannot switch it on.
+      const canPause = !reconnected && (current.enabled || !!current.pausedReason);
+      pause = canPause && count >= CREDENTIAL_REFUSAL_PAUSE_THRESHOLD;
+      this.onJob(job, (target) => { target.credentialRefusals = count; });
+      const reconnect = `Reconnect ${refusal.integration} credentials`;
+      input.errorMessage = pause
+        ? `${reconnect} before this scheduled job can run. The job is paused. Once ${refusal.integration} is reconnected, it runs again by itself.`
+        : !canPause
+          ? `${reconnect} before this scheduled job can run.`
+          : `${reconnect} (refusal ${count} of ${CREDENTIAL_REFUSAL_PAUSE_THRESHOLD}; the job pauses after ${CREDENTIAL_REFUSAL_PAUSE_THRESHOLD} in a row).`;
+      input.error = new Error(input.errorMessage);
+    } else if (recurring) {
+      this.onJob(job, (target) => { delete target.credentialRefusals; });
+    }
+
     let deliveryErrorMessage = input.errorMessage;
-    const newlyPaused = pauseForCredentials && job.enabled;
-    if (pauseForCredentials) {
-      const ctx = getSchedulerContext();
-      const refusal = input.credentialRefused!;
-      const connectPath = await ctx.resolveConnectPath?.(job.agentId, refusal) ?? `/chat/${encodeURIComponent(job.agentId)}?panel=extensions&tab=connections`;
-      job.pausedReason = { kind: "credentials", integration: refusal.integration, connectPath, at: new Date().toISOString() };
-      job.enabled = false;
-      // A refresh may have replaced the executing job while the run awaited.
-      const current = this.findJob(job.agentId, job.id);
-      if (current) {
-        current.enabled = false;
-        current.pausedReason = job.pausedReason;
-      }
-      deliveryErrorMessage = `Job "${job.name}" on ${input.agent.name} is paused: reconnect ${refusal.integration} at ${resolveWebBaseUrl(ctx.getConfig())}${connectPath}, then resume it in ${input.agent.name}'s Jobs panel.`;
+    const newlyPaused = pause && current.enabled;
+    if (pause) {
+      const pausedReason = { kind: "credentials" as const, integration: refusal!.integration, connectPath, at: new Date().toISOString() };
+      this.onJob(job, (target) => {
+        target.pausedReason = pausedReason;
+        target.enabled = false;
+      });
+      deliveryErrorMessage = `Job "${job.name}" on ${input.agent.name} is paused: reconnect ${refusal!.integration} at ${resolveWebBaseUrl(getSchedulerContext().getConfig())}${connectPath}. Once ${refusal!.integration} is reconnected, this job runs again by itself.`;
+    } else if (input.status === "ok" && !current.enabled && current.pausedReason) {
+      // A run that works proves that the account works.
+      this.onJob(job, (target) => this.resume(target));
     }
-    job.state = job.state ?? {};
-    job.state.lastStatus = input.status;
-    job.state.lastError = input.errorMessage;
-    job.state.lastErrorCode = input.errorCode;
-    job.state.lastExitCode = input.exitCode;
-    job.state.lastRunKind = input.runKind;
+    this.onJob(job, (target) => {
+      target.state = Object.assign(target.state ?? {}, {
+        lastStatus: input.status,
+        lastError: input.errorMessage,
+        lastErrorCode: input.errorCode,
+        lastExitCode: input.exitCode,
+        lastRunKind: input.runKind,
+        lastRunAtMs: firedAt.getTime(),
+      });
+    });
+    // Save before the alert. A connect during the alert then resumes the job, and nothing pauses it again.
+    // A failed save must not stop the alert or the next run time. The save after the run reports it.
+    if (recurring) await this.saveAgent(job.agentId).catch(() => {});
 
     // Delivery is runtime behavior, not an LLM tool call, and runs for every job
     // shape — including one whose `quietOutput` skipped the file below.
@@ -1279,7 +1392,9 @@ export class SchedulerService {
         errorMessage: deliveryErrorMessage,
       },
     });
-    job.state.lastDelivery = delivery.length > 0 ? delivery : undefined;
+    this.onJob(job, (target) => {
+      target.state = Object.assign(target.state ?? {}, { lastDelivery: delivery.length > 0 ? delivery : undefined });
+    });
 
     if (newlyPaused && !job.deliver?.length && job.ownerUserId) {
       const ctx = getSchedulerContext();
@@ -1335,27 +1450,11 @@ export class SchedulerService {
     }
 
     const finishedAt = new Date();
-    job.state.lastRunAtMs = firedAt.getTime();
+    job.state ??= {};
     if (input.scheduledRunAt !== undefined) {
       this.disableCompletedOneShot(job, input.scheduledRunAt);
     } else {
       job.state.nextRunAtMs = computeNextRunAtMs(job.schedule, Date.now());
-    }
-    if (pauseForCredentials) {
-      job.enabled = false;
-      // Delivery/output awaits can let another refresh replace the job again.
-      const current = this.findJob(job.agentId, job.id);
-      if (current) {
-        current.enabled = false;
-        current.pausedReason = job.pausedReason;
-      }
-    }
-    if (recurring) {
-      const current = this.findJob(job.agentId, job.id);
-      if (current) {
-        if (job.credentialRefusals === undefined) delete current.credentialRefusals;
-        else current.credentialRefusals = job.credentialRefusals;
-      }
     }
     const result: SchedulerRunResult = {
       job,

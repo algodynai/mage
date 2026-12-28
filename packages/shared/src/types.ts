@@ -1750,6 +1750,12 @@ export interface SettingsAuditChange {
   secret?: "set" | "removed";
 }
 
+/** The gateway sends this event on the event bus when a person connects an account. It holds no secret. */
+export const ACCOUNT_CONNECTED_EVENT = "account.connected";
+export type AccountConnectedEvent =
+  | { agentId: string; scope: "team" }
+  | { agentId: string; scope: "personal"; userId: string };
+
 export interface SettingsAuditEntry {
   actorUserId?: string;
   actorEmail?: string;

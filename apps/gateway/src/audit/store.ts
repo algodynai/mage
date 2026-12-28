@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type { Context } from "hono";
-import type { SettingsAuditEntry } from "@mage/shared";
+import { ACCOUNT_CONNECTED_EVENT, type AccountConnectedEvent, type SettingsAuditEntry } from "@mage/shared";
 import { CONFIG_DIR } from "../config/index.js";
+import { agentEventBus } from "../agents/events.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
 
 export interface SettingsAuditFilters {
@@ -104,7 +105,22 @@ export class SettingsAuditStore {
 }
 
 const store = new SettingsAuditStore();
-export const recordSettingsChange = (entry: SettingsAuditEntry): void => store.record(entry);
+
+/** The audit actions of a connect by a person. A token refresh records none of them. */
+const CONNECT_ACTIONS = new Set(["oauth.connect", "mcp.connect", "extension.personal_update", "extension.update"]);
+
+function announceConnect({ action, agentId, scope, actorUserId, changes }: SettingsAuditEntry): void {
+  if (!agentId || !CONNECT_ACTIONS.has(action) || !changes.some((change) => change.secret === "set")) return;
+  const event: AccountConnectedEvent | undefined = scope === "team" ? { agentId, scope }
+    : scope === "personal" && actorUserId ? { agentId, scope, userId: actorUserId }
+    : undefined;
+  if (event) agentEventBus.emit(ACCOUNT_CONNECTED_EVENT, event);
+}
+
+export const recordSettingsChange = (entry: SettingsAuditEntry): void => {
+  store.record(entry);
+  announceConnect(entry);
+};
 export const listSettingsChanges = (filters: SettingsAuditFilters = {}) => store.list(filters);
 
 export async function getAuditActor(c: Context): Promise<Pick<SettingsAuditEntry, "actorUserId" | "actorEmail" | "impersonatorUserId">> {

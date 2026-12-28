@@ -636,7 +636,7 @@ describe("SchedulerService credential refusals", () => {
     for (const [count, error] of [
       [1, "Reconnect google credentials (refusal 1 of 3; the job pauses after 3 in a row)."],
       [2, "Reconnect google credentials (refusal 2 of 3; the job pauses after 3 in a row)."],
-      [3, "Reconnect google credentials before this scheduled job can run. The job was paused; re-enable it after reconnecting."],
+      [3, "Reconnect google credentials before this scheduled job can run. The job is paused. Once google is reconnected, it runs again by itself."],
     ] as const) {
       const result = await scheduler.runNow("alpha", job.id);
       expect(result).toMatchObject({ status: "error", error, job: { enabled: count < 3, credentialRefusals: count, state: { lastError: error } } });
@@ -697,7 +697,7 @@ describe("SchedulerService credential refusals", () => {
 
     expect(notify.mock.calls).toEqual([[{
       agent: ctx.getAgent("alpha"), userId: "alice",
-      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/agents/alpha/extensions/calendar, then resume it in alpha\'s Jobs panel.',
+      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/agents/alpha/extensions/calendar. Once google is reconnected, this job runs again by itself.',
     }]]);
     expect(deliver).toHaveBeenCalledTimes(2);
     expect(failed).toMatchObject({ status: "error", job: { enabled: false, pausedReason: { kind: "credentials", integration: "google", connectPath: "/agents/alpha/extensions/calendar" } } });
@@ -768,7 +768,7 @@ describe("SchedulerService credential refusals", () => {
     await scheduler.runNow("alpha", job.id);
     const result = await scheduler.runNow("alpha", job.id);
     expect(result.job.pausedReason).toMatchObject({ integration: "Atlas Desk", connectPath: "/agents/alpha/extensions/atlas/config" });
-    expect(result.error).toBe("Reconnect Atlas Desk credentials before this scheduled job can run. The job was paused; re-enable it after reconnecting.");
+    expect(result.error).toBe("Reconnect Atlas Desk credentials before this scheduled job can run. The job is paused. Once Atlas Desk is reconnected, it runs again by itself.");
     expect(result.error).not.toContain("unsafe.test");
     expect(result.error).not.toContain("slack-pair-link");
   });
@@ -781,7 +781,7 @@ describe("SchedulerService credential refusals", () => {
     await scheduler.runNow("alpha", job.id);
     const result = await scheduler.runNow("alpha", job.id);
     expect(result.job.pausedReason).toMatchObject({ integration: "atlas", connectPath: "/agents/alpha/mcp-servers/atlas" });
-    expect(result.error).toBe("Reconnect atlas credentials before this scheduled job can run. The job was paused; re-enable it after reconnecting.");
+    expect(result.error).toBe("Reconnect atlas credentials before this scheduled job can run. The job is paused. Once atlas is reconnected, it runs again by itself.");
     expect(result.error).not.toContain("unsafe.test");
   });
 
@@ -819,7 +819,7 @@ describe("SchedulerService credential refusals", () => {
     const notify = vi.fn(async () => "sent" as const);
     ctx.getUserNotifiers = () => new Map([["slack", notify]]);
     const result = await scheduler.runNow("alpha", job.id);
-    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/chat/alpha?panel=extensions&tab=connections, then resume it in alpha\'s Jobs panel.' }));
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/chat/alpha?panel=extensions&tab=connections. Once google is reconnected, this job runs again by itself.' }));
     expect(notify).not.toHaveBeenCalled();
     expect(result.job.pausedReason).toMatchObject({ integration: "google" });
   });
@@ -878,10 +878,10 @@ describe("SchedulerService credential refusals", () => {
     const failed = await execution;
     expect(failed).toMatchObject({
       status: "error", job: { enabled: false, pausedReason: { kind: "credentials", integration: "google", connectPath: "/chat/alpha?panel=extensions&tab=connections", at: expect.any(String) } },
-      error: "Reconnect google credentials before this scheduled job can run. The job was paused; re-enable it after reconnecting.",
+      error: "Reconnect google credentials before this scheduled job can run. The job is paused. Once google is reconnected, it runs again by itself.",
     });
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
-      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/chat/alpha?panel=extensions&tab=connections, then resume it in alpha\'s Jobs panel.',
+      text: 'Cron job "Calendar" failed:\nJob "Calendar" on alpha is paused: reconnect google at http://localhost:3000/chat/alpha?panel=extensions&tab=connections. Once google is reconnected, this job runs again by itself.',
     }));
     await scheduler.refreshFromDisk();
     expect((await scheduler.list("alpha"))[0]).toMatchObject({ enabled: false, pausedReason: failed.job.pausedReason });
@@ -1138,7 +1138,7 @@ describe("SchedulerService.runNow", () => {
     await scheduler.runNow("alpha", owner.id);
     const failed = await scheduler.runNow("alpha", owner.id);
     expect(failed.status).toBe("error");
-    expect(failed.error).toBe("Reconnect gmail credentials before this scheduled job can run. The job was paused; re-enable it after reconnecting.");
+    expect(failed.error).toBe("Reconnect gmail credentials before this scheduled job can run. The job is paused. Once gmail is reconnected, it runs again by itself.");
     expect(failed.job.enabled).toBe(false);
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("reconnect gmail") }));
     expect(runAgent).toHaveBeenCalledWith(expect.objectContaining({ userId: "alice" }));
@@ -2850,5 +2850,284 @@ describe("SchedulerService first start", () => {
     expect((await readJob(alpha!)).enabled).toBe(true);
     await scheduler.add("alpha", { name: "Daily", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Digest" }) });
     expect((await scheduler.list("alpha")).map((job) => job.name)).toEqual(["Reminder", "Daily"]);
+  });
+});
+
+describe("SchedulerService last result and resume", () => {
+  let tmpDir: string;
+  let scheduler: SchedulerService;
+  let ctx: ExtensionContext;
+  let workspace: string;
+  let listeners: Map<string, Set<(payload: unknown) => void>>;
+
+  afterEach(async () => {
+    await stopTestSchedulers();
+    clearSchedulerContext();
+    vi.restoreAllMocks();
+    if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const ok = async () => ({ payloads: [{ text: "Done" }], meta: { durationMs: 1, sessionId: "session" } });
+  const refused = async (params: Parameters<ExtensionContext["runAgent"]>[0]) => {
+    params.onEvent?.({ type: "tool_result", id: "refused", name: "google_calendar", content: '{"error":"oauth_connection_required","provider":"google","displayName":"Google"}', isError: false });
+    return ok();
+  };
+
+  async function setup(runAgent = vi.fn(ok), monitoring = false, agentIds = ["alpha"]) {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "mage-scheduler-result-"));
+    const agents = agentIds.map((id) => agent(id, path.join(tmpDir, id)));
+    workspace = agents[0]!.workspace;
+    const config: GatewayConfig = {
+      version: 3, agents, enableCronMonitoring: monitoring,
+      extensions: { scheduler: { enabled: true } }, sessions: { idleMinutes: 360 },
+    };
+    ctx = context(config, runAgent);
+    listeners = new Map();
+    ctx.subscribe = (event, handler) => {
+      const set = listeners.get(event) ?? new Set();
+      listeners.set(event, set.add(handler));
+      return () => { set.delete(handler); };
+    };
+    setSchedulerContext(ctx);
+    scheduler = createScheduler();
+    await scheduler.start();
+    return runAgent;
+  }
+
+  async function restart() {
+    await scheduler.stop();
+    scheduler = createScheduler();
+    await scheduler.start();
+  }
+
+  const add = (owner?: string, agentId = "alpha", payload = jobPayload({ message: "Digest" })) =>
+    scheduler.add(agentId, { name: "Morning digest", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload }, owner);
+  const read = async (id: string) =>
+    (await scheduler.list()).find((job) => job.id === id) as Awaited<ReturnType<SchedulerService["add"]>> & {
+      state?: { lastStatus?: string; lastRunAtMs?: number; lastError?: string; lastErrorCode?: string; nextRunAtMs?: number };
+    };
+  const jobsFile = () => path.join(workspace, "cron/jobs.json");
+
+  describe("last result", () => {
+    it("keeps a quiet success over an older failed run, through a reload and a restart", async () => {
+      await setup(vi.fn(ok), true);
+      await fs.mkdir(workspace, { recursive: true });
+      await fs.writeFile(path.join(workspace, "check.sh"), "#!/bin/bash\n[ -f fixed ]\n");
+      const job = await add(undefined, "alpha", jobPayload({ script: "check.sh", noAgent: true, quietOutput: true }));
+      await scheduler.runNow("alpha", job.id);
+      await fs.writeFile(path.join(workspace, "fixed"), "");
+      await scheduler.runNow("alpha", job.id);
+      const at = (await read(job.id)).state!.lastRunAtMs;
+      await scheduler.refreshFromDisk();
+      expect((await read(job.id)).state).toMatchObject({ lastStatus: "ok", lastRunAtMs: at });
+      await restart();
+      expect((await read(job.id)).state).toMatchObject({ lastStatus: "ok", lastRunAtMs: at });
+      expect((await read(job.id)).state).not.toHaveProperty("lastError", expect.any(String));
+    });
+
+    it("keeps the time, error text and error code of a failure after a reload and a restart", async () => {
+      await setup();
+      ctx.isDeviceOnline = () => false;
+      const job = await scheduler.add("alpha", { name: "Notes", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Read" }), requiresDevice: true });
+      await scheduler.runNow("alpha", job.id);
+      const expected = { lastStatus: "error", lastRunAtMs: (await read(job.id)).state!.lastRunAtMs, lastErrorCode: "device_offline", lastError: "This job needs the device of the user, and the device is not connected. The job did not run." };
+      await scheduler.refreshFromDisk();
+      expect((await read(job.id)).state).toMatchObject(expected);
+      await restart();
+      expect((await read(job.id)).state).toMatchObject(expected);
+    });
+
+    it("saves an error text no longer than a delivery", async () => {
+      await setup(vi.fn(async () => { throw new Error("x".repeat(10_000)); }));
+      const job = await add();
+      await scheduler.runNow("alpha", job.id);
+      await restart();
+      expect((await read(job.id)).state!.lastError).toHaveLength(MAX_DELIVERY_CHARS);
+    });
+
+    it.each(["removes", "rewinds"])("keeps the newer result when a hand edit %s the saved state", async (edit) => {
+      await setup();
+      const job = await add();
+      await scheduler.runNow("alpha", job.id);
+      const file = JSON.parse(await fs.readFile(jobsFile(), "utf8"));
+      if (edit === "removes") delete file.jobs[0].state;
+      else file.jobs[0].state = { lastStatus: "error", lastRunAtMs: 1 };
+      await fs.writeFile(jobsFile(), JSON.stringify(file));
+      await scheduler.refreshFromDisk();
+      expect((await read(job.id)).state).toMatchObject({ lastStatus: "ok" });
+    });
+
+    it("keeps the result when the jobs file reloads during the run", async () => {
+      let finish!: () => void;
+      await setup(vi.fn(async () => { await new Promise<void>((resolve) => { finish = resolve; }); return ok(); }));
+      const job = await add();
+      const run = scheduler.runNow("alpha", job.id);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      await scheduler.refreshFromDisk();
+      finish();
+      await run;
+      expect((await read(job.id)).state).toMatchObject({ lastStatus: "ok", lastRunAtMs: expect.any(Number) });
+      await restart();
+      expect((await read(job.id)).state).toMatchObject({ lastStatus: "ok" });
+    });
+
+    it("takes the newest ok or error stored run for a job with no saved result", async () => {
+      await setup(vi.fn(ok), true);
+      const job = await add();
+      await scheduler.stop();
+      const dir = path.join(workspace, "cron/runs", job.id);
+      await fs.mkdir(dir, { recursive: true });
+      const run = (id: string, status: string, startedAt: string, error?: string) => fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify({
+        id, jobId: job.id, agentId: "alpha", firedAt: startedAt, startedAt, status, runKind: "woke_agent", prompt: "", storageOwnerId: null, error,
+      }));
+      await run("old", "ok", "2026-12-01T08:00:00.000Z");
+      await run("failed", "error", "2026-12-02T08:00:00.000Z", "boom");
+      await run("cut", "interrupted", "2026-12-03T08:00:00.000Z");
+      scheduler = createScheduler();
+      await scheduler.start();
+      expect((await read(job.id)).state).toMatchObject({ lastStatus: "error", lastError: "boom", lastRunAtMs: Date.parse("2026-12-02T08:00:00.000Z") });
+    });
+  });
+
+  describe("resume of a paused job", () => {
+    const connect = (event: { agentId: string; scope: "team" | "personal"; userId?: string }) => {
+      for (const listener of listeners.get("account.connected") ?? []) listener(event);
+    };
+    const refuse = async (id: string, agentId = "alpha") => {
+      for (let count = 0; count < 3; count++) await scheduler.runNow(agentId, id);
+    };
+    const paused = { enabled: false, pausedReason: { integration: "Google" } };
+    const expectResumed = async (id: string) => {
+      const job = await read(id);
+      expect(job).toMatchObject({ enabled: true, state: { nextRunAtMs: expect.any(Number) } });
+      expect(job.pausedReason).toBeUndefined();
+      return job;
+    };
+
+    it("resumes after a connect, keeps the run time and drops the old result, also after a restart with run history", async () => {
+      const runAgent = await setup(vi.fn(refused), true);
+      const job = await add("alice");
+      await refuse(job.id);
+      const at = (await read(job.id)).state!.lastRunAtMs;
+      connect({ agentId: "alpha", scope: "team" });
+      const dropped = async () => {
+        const state = (await expectResumed(job.id)).state!;
+        expect(state.lastRunAtMs).toBe(at);
+        expect(state.lastStatus).toBeUndefined();
+        expect(state.lastError).toBeUndefined();
+        expect(state.lastErrorCode).toBeUndefined();
+      };
+      await dropped();
+      await restart();
+      await dropped();
+      expect(runAgent).toHaveBeenCalledTimes(3);
+      await scheduler.runNow("alpha", job.id);
+      expect(await read(job.id)).toMatchObject(paused);
+    });
+
+    it("resumes on a personal connect only the Mine jobs of that user, on each agent", async () => {
+      await setup(vi.fn(refused), false, ["alpha", "beta"]);
+      const mine = await add("alice");
+      const elsewhere = await add("alice", "beta");
+      const other = await add("bob");
+      const team = await add();
+      for (const job of [mine, elsewhere, other, team]) await refuse(job.id, job.agentId);
+      connect({ agentId: "alpha", scope: "personal", userId: "alice" });
+      await expectResumed(mine.id);
+      await expectResumed(elsewhere.id);
+      expect(await read(other.id)).toMatchObject(paused);
+      expect(await read(team.id)).toMatchObject(paused);
+    });
+
+    it("resumes on a Team connect all paused jobs of that agent only", async () => {
+      await setup(vi.fn(refused), false, ["alpha", "beta"]);
+      const mine = await add("alice");
+      const team = await add();
+      const elsewhere = await add(undefined, "beta");
+      for (const job of [mine, team, elsewhere]) await refuse(job.id, job.agentId);
+      connect({ agentId: "alpha", scope: "team" });
+      await expectResumed(mine.id);
+      await expectResumed(team.id);
+      expect(await read(elsewhere.id)).toMatchObject(paused);
+    });
+
+    it.each(["before the run", "during the refused run"])("keeps a job off that the user switched off %s", async (when) => {
+      let off: (() => Promise<unknown>) | undefined;
+      await setup(vi.fn(async (params: Parameters<ExtensionContext["runAgent"]>[0]) => { await off?.(); return refused(params); }));
+      const job = await add("alice");
+      if (when === "before the run") await scheduler.update("alpha", job.id, { enabled: false });
+      else {
+        await scheduler.runNow("alpha", job.id);
+        await scheduler.runNow("alpha", job.id);
+        off = () => scheduler.update("alpha", job.id, { enabled: false });
+      }
+      let result = await scheduler.runNow("alpha", job.id);
+      for (let count = 0; count < 2 && when === "before the run"; count++) result = await scheduler.runNow("alpha", job.id);
+      expect(result.error).toBe("Reconnect Google credentials before this scheduled job can run.");
+      connect({ agentId: "alpha", scope: "team" });
+      expect(await read(job.id)).toMatchObject({ enabled: false });
+      expect((await read(job.id)).pausedReason).toBeUndefined();
+    });
+
+    it.each(["during the run", "while the alert is sent"])("lets a connect %s win over the refused run", async (when) => {
+      let duringRun: (() => void) | undefined;
+      await setup(vi.fn(async (params: Parameters<ExtensionContext["runAgent"]>[0]) => { duringRun?.(); return refused(params); }));
+      let duringAlert: (() => void) | undefined;
+      ctx.getDeliverySink = () => async () => { duringAlert?.(); };
+      const job = await scheduler.add("alpha", { name: "Morning digest", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Digest" }), deliver: [{ target: "slack", channel: "alerts" }] }, "alice");
+      await scheduler.runNow("alpha", job.id);
+      await scheduler.runNow("alpha", job.id);
+      const reconnect = () => connect({ agentId: "alpha", scope: "personal", userId: "alice" });
+      if (when === "during the run") duringRun = reconnect;
+      else duringAlert = reconnect;
+      await scheduler.runNow("alpha", job.id);
+      await expectResumed(job.id);
+      await scheduler.refreshFromDisk();
+      await expectResumed(job.id);
+    });
+
+    it.each(["runNow", "runNowDetached"] as const)("resumes a paused job on a successful %s and keeps its next run", async (method) => {
+      const runAgent = await setup(vi.fn(refused));
+      const job = await add("alice");
+      await refuse(job.id);
+      // A reload drops the next run of a paused job, so there is no old time to put back.
+      await scheduler.refreshFromDisk();
+      runAgent.mockImplementation(ok);
+      await scheduler[method]("alpha", job.id);
+      await vi.waitFor(async () => expect((await read(job.id)).state).toMatchObject({ lastStatus: "ok" }));
+      await vi.waitFor(async () => expect((await read(job.id)).state).not.toHaveProperty("runningForMs"));
+      await expectResumed(job.id);
+      expect(await read(job.id)).not.toHaveProperty("credentialRefusals");
+    });
+
+    it("leaves a job off that the user switches off during a successful run", async () => {
+      const runAgent = await setup(vi.fn(refused));
+      const job = await add("alice");
+      await refuse(job.id);
+      runAgent.mockImplementation(async () => { await scheduler.update("alpha", job.id, { enabled: false }); return ok(); });
+      await scheduler.runNow("alpha", job.id);
+      expect(await read(job.id)).toMatchObject({ enabled: false, state: { lastStatus: "ok" } });
+    });
+
+    it("still sends the alert and moves the next run on when the jobs file cannot be saved", async () => {
+      await setup(vi.fn(async (params: Parameters<ExtensionContext["runAgent"]>[0]) => {
+        await fs.rm(jobsFile());
+        await fs.mkdir(jobsFile());
+        return refused(params);
+      }));
+      const deliver = vi.fn(async () => {});
+      ctx.getDeliverySink = () => deliver;
+      const job = await scheduler.add("alpha", { name: "Morning digest", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Digest" }), deliver: [{ target: "slack", channel: "alerts" }] });
+      await expect(scheduler.runNow("alpha", job.id)).rejects.toThrow();
+      expect(deliver).toHaveBeenCalledOnce();
+      expect((await read(job.id)).state!.nextRunAtMs).toBeGreaterThan(Date.now());
+    });
+
+    it("stops listening when the scheduler stops", async () => {
+      await setup();
+      await scheduler.stop();
+      expect(listeners.get("account.connected")?.size ?? 0).toBe(0);
+    });
   });
 });

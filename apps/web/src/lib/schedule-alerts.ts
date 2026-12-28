@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { ScheduleAlert } from "@mage/shared/types";
 import { fetchScheduleAlerts } from "../api/schedules";
 import { fetchGatewayList, forgetGatewayList } from "../api/gateway";
@@ -13,6 +13,8 @@ const revisions = new Map<string, number>();
 /** Each configured-list read has a number. Only the latest read may set the list or start alert reads. */
 let listRevision = 0;
 const LOCAL = "";
+/** A token saved beside the chat, or a run that works, resumes a job with no other sign to the page. */
+const ALERT_POLL_MS = 30_000;
 
 const bump = (gateway: string) => {
   const next = (revisions.get(gateway) ?? 0) + 1;
@@ -101,6 +103,14 @@ export function useScheduleAlerts(enabled: Accessor<boolean>, chatAgentId: Acces
     void readList();
     onCleanup(onOAuthReturn(() => { forgetGatewayList(); void readList(); }));
     onCleanup(() => { live = false; });
+  });
+  // Only a change of the gateways with an alert restarts the timer, not each new read.
+  const alerting = createMemo(() => JSON.stringify(Object.entries(alertsByGateway()).filter(([, alerts]) => alerts.length).map(([name]) => name)));
+  createEffect(() => {
+    const names = JSON.parse(alerting()) as string[];
+    if (!enabled() || !names.length) return;
+    const timer = setInterval(() => { for (const name of names) void refreshScheduleAlerts(name || undefined); }, ALERT_POLL_MS);
+    onCleanup(() => clearInterval(timer));
   });
   onCleanup(() => {
     for (const key of [...revisions.keys()]) bump(key);

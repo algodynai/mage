@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { isCliRuntimeAgent, readCliRuntimesMode } from "../agent-management/cli-runtimes.js";
 import { recordSettingsChange } from "../audit/store.js";
@@ -8,6 +8,7 @@ import { CONFIG_DIR, loadConfig } from "../config/index.js";
 import { isEnvRef, resolveEnvRefSync } from "../config/secrets.js";
 import { desktopEnabled } from "../desktop/guard.js";
 import { getGatewayListener, getLinkedGateways } from "../relay/state.js";
+import { applyFailed, createAdminSettingsRouter } from "./admin-routes.js";
 import { writeConfig } from "./config-writer.js";
 
 const SESSION_SECRET = "MAGE_SESSION_SECRET";
@@ -126,7 +127,7 @@ async function setUp(c: Context) {
     });
   } catch (error) {
     if (error instanceof AlreadyOn) return c.json({ error: "already_on" }, 409);
-    return c.json({ error: "apply_failed", message: error instanceof Error ? error.message : String(error) }, 500);
+    return applyFailed(c, error);
   }
   recordSettingsChange({ actorUserId: "local", action: "multi_user.setup", targetType: "multi_user", changes: [
     ...(webAddress ? [{ field: "webAddress", after: webAddress }] : []),
@@ -145,13 +146,8 @@ export function createMultiUserSetupRoutes(deps: {
   isSuperadmin: (c: Context) => Promise<boolean>;
   checkWriteOrigin: MiddlewareHandler;
 }) {
-  const routes = new Hono().basePath("/admin/multi-user");
-  routes.use("*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    if (!await deps.isSuperadmin(c)) return c.json({ error: "forbidden" }, 403);
-    await next();
-  });
-  routes.use("*", (c, next) => fromThisGateway(c) ? next() : deps.checkWriteOrigin(c, next));
+  const routes = createAdminSettingsRouter("/admin/multi-user", (c) => deps.isSuperadmin(c),
+    (c, next) => fromThisGateway(c) ? next() : deps.checkWriteOrigin(c, next));
   routes.post("/setup", setUp);
   return routes;
 }

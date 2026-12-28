@@ -1,5 +1,5 @@
 import { HopLimitSchema, SubagentRuntimeCliSchema, SubagentRuntimeProfileSchema, type SettingsAuditChange, type SubagentRuntimeCli } from "@mage/shared";
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { getConfigPath } from "../config/index.js";
@@ -8,6 +8,7 @@ import { ExtensionOperationBusyError, isExtensionLoaded } from "../extensions/re
 import { readRuntimeStatuses } from "../extensions/runtime-status.js";
 import { credentialedPiSubagentModels } from "../sdk/pi/subagent.js";
 import { configuredHopLimit, DEFAULT_HOP_LIMIT } from "../durable/hop-limit.js";
+import { createAdminSettingsRouter } from "./admin-routes.js";
 import { readRawConfig, writeConfig, type Profile, type RawConfig, type Settings } from "./config-writer.js";
 
 type InstallState = "installed" | "not-installed" | "unknown";
@@ -183,13 +184,7 @@ export function createAgentConversationsSettingsRoutes(deps: {
   isSuperadmin: (c: Context) => Promise<boolean>;
   checkWriteOrigin: MiddlewareHandler;
 }) {
-  const routes = new Hono().basePath("/admin/agent-conversations");
-  routes.use("*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    if (!await deps.isSuperadmin(c)) return c.json({ error: "forbidden" }, 403);
-    await next();
-  });
-  routes.use("*", deps.checkWriteOrigin);
+  const routes = createAdminSettingsRouter("/admin/agent-conversations", (c) => deps.isSuperadmin(c), deps.checkWriteOrigin);
   routes.get("/", (c) => c.json({ hopLimit: configuredHopLimit() }));
   routes.put("/", (c) => saveHopLimit(c));
   return routes;
@@ -201,13 +196,7 @@ export function createSubagentsSettingsRoutes(deps: {
   showsLocalClis: (c: Context) => Promise<boolean>;
   listModels: ReturnType<typeof createModelAccess>["listModels"];
 }) {
-  const routes = new Hono().basePath("/admin/subagents");
-  routes.use("*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    if (!await deps.isSuperadmin(c)) return c.json({ error: "forbidden" }, 403);
-    await next();
-  });
-  routes.use("*", deps.checkWriteOrigin);
+  const routes = createAdminSettingsRouter("/admin/subagents", (c) => deps.isSuperadmin(c), deps.checkWriteOrigin);
   routes.get("/", async (c) => c.json(await readSettings()));
   routes.get("/models", async (c) => {
     const singleUserOnly = await deps.showsLocalClis(c);

@@ -1,15 +1,16 @@
 import { checkProjects, InvalidProjectsError } from "@mage/extension-orchestrator";
 import { getScheduler, hasSchedulerContext } from "@mage/extension-scheduler";
 import type { GatewayConfig, SettingsAuditChange } from "@mage/shared";
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { CONFIG_DIR, loadConfig } from "../config/index.js";
 import { agentConversationsOn } from "../durable/hop-limit.js";
+import { applyFailed, createAdminSettingsRouter } from "./admin-routes.js";
+import { writeConfig } from "./config-writer.js";
 import { readLangfuse, saveLangfuse } from "./features-langfuse.js";
 import { readMultiUserFeature } from "./multi-user-setup.js";
-import { writeConfig } from "./config-writer.js";
 
 /** A feature of this gateway that an owner can turn on or off. The state comes from the config. */
 const features = {
@@ -76,7 +77,7 @@ async function applyFeature(c: Context, id: string, change: Parameters<typeof wr
   } catch (error) {
     if (error instanceof NeedsSetup) return c.json({ error: "needs_setup" }, 400);
     if (error instanceof InvalidProjectsError) return c.json({ error: "invalid_projects", issues: error.issues }, 400);
-    return c.json({ error: "apply_failed", message: error instanceof Error ? error.message : String(error) }, 500);
+    return applyFailed(c, error);
   }
 }
 
@@ -125,13 +126,7 @@ export function createFeaturesRoutes(deps: {
   isSuperadmin: (c: Context) => Promise<boolean>;
   checkWriteOrigin: MiddlewareHandler;
 }) {
-  const routes = new Hono().basePath("/admin/features");
-  routes.use("*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    if (!await deps.isSuperadmin(c)) return c.json({ error: "forbidden" }, 403);
-    await next();
-  });
-  routes.use("*", deps.checkWriteOrigin);
+  const routes = createAdminSettingsRouter("/admin/features", (c) => deps.isSuperadmin(c), deps.checkWriteOrigin);
   routes.get("/", async (c) => c.json({ scheduler: await readFeature("scheduler"), subagents: await readFeature("subagents"),
     agentConversations: await readFeature("agentConversations"),
     orchestrator: readOrchestrator(), langfuse: readLangfuse(), multiUser: await readMultiUserFeature() }));

@@ -8,6 +8,7 @@ import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { CONFIG_DIR, getRawLoadedConfig, loadConfig } from "../config/index.js";
 import { isEnvRef, envRefName, resolveEnvRefSync } from "../config/secrets.js";
+import { applyFailed } from "./admin-routes.js";
 import { writeConfig } from "./config-writer.js";
 
 const DEFAULT_URL = "https://cloud.langfuse.com";
@@ -131,6 +132,6 @@ export async function saveLangfuse(c: Context) {
     }
     return c.json(readLangfuse());
   } catch (error) {
-    return c.json({ error: "apply_failed", message: error instanceof Error ? error.message : String(error) }, 500);
+    return applyFailed(c, error);
   }
 }

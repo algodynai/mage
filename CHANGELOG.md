@@ -12,6 +12,8 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
+- A compaction in the middle of a task no longer silently cuts the running request to 500 characters. The request stays up to 3,000 characters when the summary has the space, and a cut request says how much is missing and how to read it.
+- Agent runs and private job and webhook runs can now list, search and read their own current conversation with `session_history`.
 - Durable store migration verifies `agent.sqlite-wal` matches before deleting `.moving/` during cross-volume recovery, preventing WAL data loss on interrupted moves.
 - Live `steps.live.activity` is omitted from `visibleTree().steps` when an agent can be hidden from the viewer, matching the conversation timeline.
 - Scheduler first-start cleanup no longer writes `scheduler-state.json` or arms stale past one-shot jobs when disabling them fails.

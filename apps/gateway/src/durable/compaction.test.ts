@@ -5,7 +5,7 @@ import type { TurnPlan } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { keptLoadedTools, summarizeCompaction } from "./compaction.js";
 import { emptyMemory, renderMemory } from "./memory.js";
-import { ChildDigestEntry, InputEntry, ReviewDoc } from "./state.js";
+import { ChildDigestEntry, InputEntry, ReviewDoc, RoomInput } from "./state.js";
 
 const conversationId = 1 as ConversationId;
 const taskId = 8 as TaskId;
@@ -71,7 +71,7 @@ function history(entries: EntryRecord[], first?: number) {
 
 it("builds the running turn from before the active slice using only public inputs and calls", async () => {
   const earlier = input(10, "Check the greenhouse.");
-  const opening = input(20, "Record the shipment. " + "s".repeat(600));
+  const opening = input(20, "Record the shipment. " + "s".repeat(3_600));
   const olderRound = toolRound(21, "record_shipment", { crate: "pears" });
   const steer = input(23, "Check the apple crates too.");
   const recent = [
@@ -84,12 +84,71 @@ it("builds the running turn from before the active slice using only public input
   expect(running).toContain("Running turn\n- Record the shipment.");
   expect(running).toContain("\n- Check the apple crates too.");
   expect(running).toContain('check_crate {"crate":"apples"} (error)\n    → record_shipment {"crate":"pears"} (ok)');
-  expect(running).not.toContain("s".repeat(500));
+  expect(running).not.toContain("s".repeat(3_000));
   expect(index?.split("\n").map((line) => line.split(" · ")[0])).toEqual([
     "[m_23] 2026-08-12", "[m_20] 2026-08-12", "[m_10] 2026-08-12",
   ]);
   expect(index).toContain("[m_10] 2026-08-12 · Casey · web · Check the greenhouse.");
   expect(summary).not.toMatch(/internal_probe|hidden args|withheld draft|private output body/);
+});
+
+it("keeps a running request of 2,000 characters in full, on one line, after a second cut", async () => {
+  const opening = input(20, "Design the garden.\n" + "bed ".repeat(500) + "Keep the pond.");
+  const rounds = [...toolRound(21, "check_crate", { crate: "peas" }), ...toolRound(23, "check_crate", { crate: "figs" })];
+  const expected = "\n- Design the garden. " + "bed ".repeat(500) + "Keep the pond.";
+  const first = await summarizeCompaction({ entries: [opening, ...rounds.slice(0, 2)], firstKept: 23 as EntryId },
+    history([opening, ...rounds], 20), BACKGROUND_CONTEXT, async () => new Set());
+  expect(first.summary).toContain(expected);
+  const previous = {
+    ...entry(25, CompactionEntry.kind, { model: [{ role: "user", timestamp: date, content: first.summary }] }),
+    head: 23 as EntryId,
+  };
+  const second = await summarizeCompaction({ entries: [previous, ...rounds.slice(2)], firstKept: 26 as EntryId },
+    history([opening, ...rounds, previous], 20), BACKGROUND_CONTEXT, async () => new Set());
+  expect(second.summary).toContain(expected);
+});
+
+it("cuts a request over the limit with the missing count and its message id", async () => {
+  const opening = input(20, "a".repeat(5_000));
+  const { summary } = await summarizeCompaction({ entries: [opening], firstKept: 21 as EntryId },
+    history([opening], 20), BACKGROUND_CONTEXT, async () => new Set());
+  const line = summary.split("\n").find((candidate) => candidate.startsWith("- a"))!;
+  const [, kept, missing] = /^- (a+)… \[\+(\d+) chars · read full=m_20\]$/.exec(line)!;
+  expect(kept!.length + Number(missing)).toBe(5_000);
+  expect(line.length).toBeLessThanOrEqual(3_002);
+  expect(line.length).toBeGreaterThan(2_990);
+});
+
+it("keeps a short later message and the plan next to long requests within the budgets", async () => {
+  const steps = Array.from({ length: 20 }, (_, i) => ({
+    id: "packet-" + (i + 1), text: "Sort the packets by variety. ".repeat(6), status: "pending" as const,
+    note: "Long note about seed packets. ".repeat(6),
+  }));
+  const opening = input(20, "a".repeat(9_000));
+  const middle = input(21, "b".repeat(9_000));
+  const later = input(24, "Keep the pond.");
+  const all = [opening, middle, ...toolRound(22, "turn_plan", {}, false, { steps }), later];
+  const { summary } = await summarizeCompaction({ entries: all, firstKept: 25 as EntryId },
+    history(all, 20), BACKGROUND_CONTEXT, async () => new Set());
+  const running = summary.split("\n\n")[1]!;
+  expect(running.length).toBeLessThanOrEqual(8_000);
+  expect(summary.length).toBeLessThanOrEqual(16_000);
+  expect(running).toContain("packet-20");
+  expect(running).toContain("read full=m_20]");
+  expect(running).toContain("read full=m_21]");
+  expect(running).toContain("\n- Keep the pond.");
+});
+
+it("points a cut room input at its mention, or gives only the missing count", async () => {
+  const room = (id: number, text: string, anchor?: string) => entry(id, RoomInput.kind, {
+    data: { roomId: "orchard", firstSeq: id, lastSeq: id, eventIds: [], mentioned: !!anchor, ...(anchor && { anchor }) },
+    model: [{ role: "user", timestamp: date, content: text }],
+  });
+  const all = [room(20, "a".repeat(5_000), "r_7"), room(21, "b".repeat(5_000))];
+  const { summary } = await summarizeCompaction({ entries: all, firstKept: 22 as EntryId },
+    history(all, 20), BACKGROUND_CONTEXT, async () => new Set());
+  expect(summary).toMatch(/- a+… \[\+\d+ chars · read full=r_7\]/);
+  expect(summary).toMatch(/- b+… \[\+\d+ chars\]/);
 });
 
 it("keeps subagent reports as both running inputs and indexed requests", async () => {
@@ -194,7 +253,7 @@ it("returns only the frame when reading a summary input fails", async () => {
   expect(await summarizeCompaction({ entries: [], firstKept: 30 as EntryId }, api,
     BACKGROUND_CONTEXT, async () => new Set())).toEqual({
     kind: "summary",
-    summary: "Older messages are stored outside this context. Answer the latest request. Return to an older topic only if the user does. Bracketed ids identify older requests. Open any bracketed request with session_history read, around: <id>. Lines marked (context) have no id.",
+    summary: "Older messages are stored outside this context. Answer the latest request. Return to an older topic only if the user does. Bracketed ids identify older requests. Open any bracketed request with session_history read, around: <id>. Open a cut message with session_history read, full: <id>. Lines marked (context) have no id.",
   });
 });
 

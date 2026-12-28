@@ -3489,6 +3489,14 @@ export class DurableHost {
         read: async () => this.historyFeed(await this.threadConversation(record)),
       });
     }
+    // An agent, job or webhook run also reads itself. No other conversation can list it.
+    const run = this.childKeys.get(caller);
+    if (run !== undefined) audience.push({
+      ref: run,
+      current: true,
+      messageIds: durableHistoryIds,
+      read: async () => this.historyFeed(await this.harness.conversation(caller, context)),
+    });
     return audience;
   }
 

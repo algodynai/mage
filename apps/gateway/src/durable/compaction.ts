@@ -2,20 +2,33 @@ import type { Context } from "@earendil-works/chord/context";
 import { CompactionEntry, LiveDoc, type CompactionHooks, type Cursor, type EntryId, type EntryRecord, type HookApi } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai-durable/models";
 import type { AgentConfig } from "@mage/shared";
-import { indexLine, messageText, messageToolCalls, oneLine } from "../history/condense.js";
+import { indexLine, messageText, messageToolCalls, oneLine, truncateMessageText } from "../history/condense.js";
 import { projectRecords, subagentReportAsUser } from "./feed-projection.js";
-import { ChildDigestEntry, InputEntry, ReviewDoc } from "./state.js";
+import { ChildDigestEntry, InputEntry, ReviewDoc, RoomInput } from "./state.js";
 import { formatModelTurnPlan } from "./turn-plan.js";
 
 const KEEP_RECENT_TOKENS = 20_000;
 const SUMMARY_CHARS = 16_000;
 const MEMORY_HEADING = "\n\nMemory\n";
 export const COMPACTION_MEMORY_CHARS = SUMMARY_CHARS / 4 - MEMORY_HEADING.length;
-const FRAME = "Older messages are stored outside this context. Answer the latest request. Return to an older topic only if the user does. Bracketed ids identify older requests. Open any bracketed request with session_history read, around: <id>. Lines marked (context) have no id.";
+const FRAME = "Older messages are stored outside this context. Answer the latest request. Return to an older topic only if the user does. Bracketed ids identify older requests. Open any bracketed request with session_history read, around: <id>. Open a cut message with session_history read, full: <id>. Lines marked (context) have no id.";
 const CONTEXT_MARK = "(context) ";
 const OMITTED_TOOLS = "Earlier tool calls in this run are not listed.";
 const PLAN_HEADING = "\nPlan for this turn (continue it, keep the step ids, do not start a new plan):\n";
 const PLAN_CHARS = SUMMARY_CHARS / 4 - PLAN_HEADING.length;
+/** A running input gets the first share, then up to the second from the space that is left. */
+const INPUT_CHARS = 500;
+const INPUT_MAX_CHARS = 3_000;
+
+/** At most `share` characters, the cut mark included. Without an id, the mark gives only the count. */
+function cutInput(text: string, share: number, id: string | undefined): string {
+  if (text.length <= share) return text;
+  const mark = (keep: number) => id === undefined
+    ? text.slice(0, keep) + `… [+${text.length - keep} chars]`
+    : truncateMessageText(text, keep, id);
+  // The mark is longest when nothing is kept.
+  return mark(share - mark(0).length);
+}
 
 /** Input tokens a Durable conversation may carry before it is trimmed or its CLI session renewed. */
 export const INPUT_CEILING_TOKENS = 150_000;
@@ -82,8 +95,11 @@ export async function summarizeCompaction(
       }
       const records = projectRecords([...older, ...slice.filter((entry) => !CompactionEntry.is(entry))],
         review?.byTask ?? {}, await hiddenTools(), "en");
+      // session_history opens a room message by its room id, not by its entry id.
+      const roomAnchors = new Map([...older, ...slice].flatMap((entry) =>
+        RoomInput.is(entry) ? [["m_" + entry.id, entry.data.anchor] as const] : []));
       const inputs = records.map(subagentReportAsUser).flatMap((record) => record.kind === "user"
-        ? [oneLine(messageText(record.message)).slice(0, 500)] : []);
+        ? [{ text: oneLine(messageText(record.message)), id: roomAnchors.has(record.id) ? roomAnchors.get(record.id) : record.id }] : []);
       const results = new Map(records.flatMap((record) => record.kind === "result" ? [[record.message.toolCallId, record.message]] : []));
       const calls = records.flatMap((record) => record.kind === "assistant" ? messageToolCalls(record.message) : []).reverse();
       const limit = SUMMARY_CHARS / 2;
@@ -95,10 +111,22 @@ export async function summarizeCompaction(
         running += PLAN_HEADING + formatModelTurnPlan(record.plan, PLAN_CHARS);
         break;
       }
-      for (const input of inputs) {
-        if (running.length + input.length + 3 > limit - OMITTED_TOOLS.length - 1) break;
-        running += "\n- " + input;
+      let free = limit - OMITTED_TOOLS.length - 1 - running.length;
+      const shown: string[] = [];
+      for (const { text, id } of inputs) {
+        const line = cutInput(text, INPUT_CHARS, id);
+        if (line.length + 3 > free) break;
+        free -= line.length + 3;
+        shown.push(line);
       }
+      for (const [index, line] of shown.entries()) {
+        const { text, id } = inputs[index]!;
+        const longer = cutInput(text, Math.min(INPUT_MAX_CHARS, line.length + free), id);
+        if (longer.length <= line.length) continue;
+        free -= longer.length - line.length;
+        shown[index] = longer;
+      }
+      running += shown.map((line) => "\n- " + line).join("");
       for (const [index, call] of calls.entries()) {
         const result = results.get(call.id);
         if (!result) continue;

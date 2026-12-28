@@ -43,7 +43,7 @@ it("retries an interrupted import without duplicates and uses sandbox host stora
   const registry = new DashboardRegistry(path.join(root, "canvas", "registry.json"));
   expect((await registry.list(agent.id)).map((entry) => entry.slug)).toEqual(["legacy.html"]);
   await fs.rm(broken.workspace);
-  const sandbox = { id: "sandbox", name: "Sandbox", workspace: "/workspace", sandbox: { enabled: true } } as AgentConfig;
+  const sandbox = { id: "sandbox", name: "Sandbox", workspace: path.join(root, "sandbox"), sandbox: { enabled: true } } as AgentConfig;
   config.agents.push(sandbox);
   const { dashboardDirectory } = await import("./dashboard-files.js");
   await fs.mkdir(dashboardDirectory(sandbox), { recursive: true });

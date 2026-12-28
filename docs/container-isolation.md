@@ -115,8 +115,8 @@ Custom mounts must resolve beneath allowed roots and avoid blocked patterns. Con
 
 ## Files and tools
 
-- agent data mounts writable at `/workspace/data`
-- request uploads mount read-only at `/workspace/uploads`
+- `<workspace>/data` mounts writable at `/workspace/data`, also when the workspace is read-only
+- request uploads mount read-only at `/workspace/uploads`; the legacy sandbox creates an empty `uploads` mount target in the workspace ([locations and the automatic move](data-layout.md#data-and-upload-folders))
 - workspace is read-only unless explicitly writable
 - workspace `.env` is shadowed with `/dev/null`
 - extension prompts/tools serialize in `ContainerInput`
@@ -273,10 +273,11 @@ and buffers up to 64 MiB of binary responses per container.
 | Linked room and its threads | `/workspace/files`. Read project files using `room_file_read` |
 | Shared channel or team run | `/workspace/files` for that audience |
 
-Every container has the agent workspace at `/workspace`, agent data at
-`/workspace/data` and any operator-configured shared or custom binds. When
+Every container has the agent workspace at `/workspace`, its `data` folder
+writable at `/workspace/data` and any operator-configured shared or custom binds. When
 `workspaceWritable` is enabled, the gateway snapshots existing agent and MCP config files into read-only mounts
-at container launch. The gateway masks its Durable store, legacy uploads, scheduler
+at container launch. The gateway masks its Durable store, legacy uploads of an
+agent in the gateway home, scheduler
 state, dream transcripts and default Human Chat review logs with read-only
 empty directory mounts. Custom
 workspaces must stay outside the gateway's private state directories. The

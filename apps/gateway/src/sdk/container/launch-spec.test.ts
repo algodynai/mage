@@ -85,6 +85,50 @@ describe("container launch spec", () => {
     expect(fs.readdirSync(path.join(agent.workspace, "durable"))).toEqual([".gitignore"]);
   });
 
+  it("keeps the uploads of an external agent out of its workspace and out of agents/", () => {
+    const root = tempDir();
+    const home = path.join(root, "home");
+    process.env.MAGE_HOME = home;
+    const inbound = path.join(root, "inbound");
+    fs.mkdirSync(inbound, { recursive: true });
+    fs.writeFileSync(path.join(inbound, "note.txt"), "pump schedule");
+    mockGetMediaInboundDir.mockReturnValue(inbound);
+    const agent = createAgent(root);
+    const params = { ...createParams(agent, "chat-1"), attachments: [{ path: path.join(inbound, "note.txt"), filename: "note.txt", mimeType: "text/plain" }] };
+
+    const spec = buildContainerLaunchSpec(params, { agents: [agent], extensions: {} } as GatewayConfig);
+    prepareLaunchFilesystem(params, spec);
+
+    const uploads = path.join(home, "uploads", "cloud", "chat-1");
+    expect(mountSource(spec.args, "/workspace/uploads")).toBe(uploads);
+    expect(mountSource(spec.args, "/workspace/data")).toBe(path.join(agent.workspace, "data"));
+    const [file] = remapAttachmentsToContainer(params.attachments)!;
+    expect(fs.readFileSync(path.join(uploads, path.basename(file.path)), "utf8")).toBe("pump schedule");
+    expect(fs.existsSync(path.join(home, "agents", "cloud"))).toBe(false);
+    // Docker cannot create these mount targets under a read-only workspace.
+    expect(fs.readdirSync(path.join(agent.workspace, "data"))).toEqual([]);
+    expect(fs.readdirSync(path.join(agent.workspace, "uploads"))).toEqual([]);
+  });
+
+  it.each(["folder", "symlink"])("keeps the paths of an agent whose agents/ %s is its workspace", (kind) => {
+    const root = tempDir();
+    const home = path.join(root, "home");
+    process.env.MAGE_HOME = home;
+    const stateDir = path.join(home, "agents", "cloud");
+    fs.mkdirSync(path.dirname(stateDir), { recursive: true });
+    let agent = createAgent(root);
+    if (kind === "symlink") fs.symlinkSync(agent.workspace, stateDir);
+    else {
+      fs.mkdirSync(stateDir);
+      agent = { ...agent, workspace: stateDir };
+    }
+
+    const spec = buildContainerLaunchSpec(createParams(agent, "chat-1"), { agents: [agent], extensions: {} } as GatewayConfig);
+
+    expect(mountSource(spec.args, "/workspace/uploads")).toBe(path.join(stateDir, "uploads", "chat-1"));
+    expect(mountSource(spec.args, "/workspace/data")).toBe(path.join(agent.workspace, "data"));
+  });
+
   it("mounts selected managed skills read-only under their canonical names", () => {
     const root = tempDir();
     process.env.MAGE_HOME = root;

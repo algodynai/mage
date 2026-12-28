@@ -104,7 +104,7 @@ async function enableExtraNetwork() {
 }
 
 async function writeDataScript(name: string, content: string) {
-  const dataDir = path.join(home, "agents", "alpha", "data");
+  const dataDir = path.join(workspace, "data");
   await fs.mkdir(dataDir, { recursive: true });
   await fs.writeFile(path.join(dataDir, name), content);
 }
@@ -187,7 +187,7 @@ it.each([false, true])("mounts only the script runtime paths with workspaceWrita
     `type=bind,source=${workspace},target=/workspace${workspaceWritable ? "" : ",readonly"}`,
     ...(workspaceWritable ? ["AGENTS.md", "agent.yaml"].map((file) =>
       `type=bind,source=${path.join(workspace, file)},target=/workspace/${file},readonly`) : []),
-    `type=bind,source=${path.join(home, "agents/alpha/data")},target=/workspace/data`,
+    `type=bind,source=${path.join(workspace, "data")},target=/workspace/data`,
     `type=bind,source=${shared},target=/shared`,
     `type=bind,source=${shared},target=/workspace/mounted,readonly`,
     `type=bind,source=${ca},target=/usr/local/share/ca-certificates/onecli-ca.pem,readonly`,

@@ -33,7 +33,7 @@ it.each([
   });
   const targets = new Map(plan.mounts.map((mount) => [mount.target, { source: mount.source, readonly: mount.readonly }]));
   expect(targets.get("/workspace")).toEqual({ source: workspace, readonly: !writable });
-  expect(targets.get("/workspace/data")).toEqual({ source: path.join(agentDir, "data"), readonly: false });
+  expect(targets.get("/workspace/data")).toEqual({ source: path.join(workspace, "data"), readonly: false });
   expect(targets.get("/workspace/files")).toEqual({ source: conversationFiles, readonly: false });
   expect(targets.get("/workspace/.env")).toEqual({ source: "/dev/null", readonly: true });
   expect(targets.has("/workspace/agent.yaml")).toBe(writable);
@@ -143,4 +143,35 @@ it("masks the store of an agent whose workspace is inside the mounted one, once 
   expect(plan.directories).toEqual(expect.arrayContaining([
     path.join(outer.workspace, "durable"), path.join(inner.workspace, "durable"),
   ]));
+});
+
+it("refuses a workspace inside the gateway uploads folder", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "durable-uploads-"));
+  homes.push(home);
+  const workspace = path.join(home, "uploads", "other");
+  fs.mkdirSync(workspace, { recursive: true });
+  const pilot = AgentConfigSchema.parse({
+    id: "pilot", name: "Pilot", workspace, model: { provider: "openai", model: "fixture" },
+    sandbox: { enabled: true, durable: true },
+  });
+  expect(() => buildDurableSandboxMounts(pilot, {}, home, {
+    conversationFiles: path.join(home, "conversation-files", "main"),
+  })).toThrow("Sandbox workspace overlaps gateway state");
+});
+
+it("keeps the uploads folder of the user in an external workspace visible", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "durable-user-uploads-"));
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "durable-user-workspace-"));
+  homes.push(home, workspace);
+  fs.mkdirSync(path.join(workspace, "uploads"));
+  const pilot = AgentConfigSchema.parse({
+    id: "pilot", name: "Pilot", workspace, model: { provider: "openai", model: "fixture" },
+    sandbox: { enabled: true, durable: true },
+  });
+  const plan = buildDurableSandboxMounts(pilot, {}, home, {
+    conversationFiles: path.join(home, "conversation-files", "main"),
+  });
+  const targets = plan.mounts.map((mount) => mount.target);
+  expect(targets).not.toContain("/workspace/uploads");
+  expect(targets).toContain("/workspace/data/human-chat");
 });

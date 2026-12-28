@@ -317,7 +317,7 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
       const socketPath = sandboxed && usesGatewaySocket(config.sandbox ?? {})
         ? CONTAINER_GATEWAY_SOCKET_PATH : undefined;
       const token = randomUUID();
-      const data = sandboxed ? getAgentDataDir(CONFIG_DIR, agentId) : workspace;
+      const data = sandboxed ? getAgentDataDir(workspace) : workspace;
       // Sandbox scripts have no upload mount. Keep the tools path isolated from workspace files.
       let uploads = sandboxed ? mkdtempSync(path.join(os.tmpdir(), "mage-script-uploads-")) : undefined;
       registerContainerToken(token, {

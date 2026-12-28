@@ -3,8 +3,7 @@ import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import type { AgentConfig, GatewayConfig } from "@mage/shared";
-import { resolveHomeDir } from "@mage/shared";
-import { getAgentDataDir } from "../agents/container.js";
+import { getAgentDataDir } from "@mage/shared";
 import { isInsideRoot } from "../util/paths.js";
 import { serializeByKey } from "../util/serialize.js";
 
@@ -34,10 +33,7 @@ export function normalizeDashboardSlug(value: string): string {
 }
 
 function agentDataDirectory(agent: AgentConfig): string {
-  if (agent.sandbox?.enabled) {
-    return getAgentDataDir(resolveHomeDir(), agent.id);
-  }
-  return path.join(agent.workspaceDir ?? agent.workspace, "data");
+  return getAgentDataDir(agent.workspaceDir ?? agent.workspace);
 }
 
 export function dashboardDirectory(agent: AgentConfig): string {
@@ -45,8 +41,8 @@ export function dashboardDirectory(agent: AgentConfig): string {
 }
 
 // Maps a data-db path (relative to the agent's own workspace root) to the
-// host path and the root it must stay confined to. Sandboxed agents only see
-// their data directory from the host, mounted at data/ in the container.
+// host path and the root it must stay confined to. Sandboxed agents can only
+// read databases under their data directory.
 export function dashboardDatabasePath(
   agent: AgentConfig,
   database: string

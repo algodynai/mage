@@ -926,7 +926,7 @@ describe("container adapter", () => {
     processes[0].emitOutput({ text: "done" });
     processes[0].finish(0);
     await expect(run).resolves.toEqual({ text: "done", aborted: undefined });
-    const message = `ENOENT: no such file or directory, realpath '${path.join(root, "mage", "agents", "cloud", "data", "missing.csv")}'`;
+    const message = `ENOENT: no such file or directory, realpath '${path.join(root, "workspace", "data", "missing.csv")}'`;
     expect(log).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual({
       level: "warn", ts: expect.any(String),
@@ -960,7 +960,7 @@ describe("container adapter", () => {
     const params = createParams(agent);
     const run = getContainerAdapter().run(params);
     await tick();
-    fs.writeFileSync(path.join(homeDir, "agents", "cloud", "data", "report.csv"), "a,b\n1,2\n");
+    fs.writeFileSync(path.join(root, "workspace", "data", "report.csv"), "a,b\n1,2\n");
     fs.mkdirSync(path.join(homeDir, "media"), { recursive: true });
     const outboundPath = path.join(homeDir, "media", "outbound");
     fs.writeFileSync(outboundPath, "blocks outbound directory");
@@ -1005,13 +1005,7 @@ describe("container adapter", () => {
     const run = getContainerAdapter().run(params);
     await tick();
     const dockerProcess = processes[0];
-    const dataPath = path.join(
-      homeDir,
-      "agents",
-      "cloud",
-      "data",
-      "report.csv"
-    );
+    const dataPath = path.join(root, "workspace", "data", "report.csv");
     fs.writeFileSync(dataPath, "a,b\n1,2\n");
 
     dockerProcess.emitStreamEvent({

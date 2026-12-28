@@ -26,6 +26,7 @@ vi.mock("../config/index.js", () => ({
   getAgent,
   setSingleAgentMode,
   setLoadedConfig,
+  resolveWorkspaceDir: (dir: string) => dir,
 }));
 
 vi.mock("../server/index.js", () => ({
@@ -152,6 +153,38 @@ describe("startGatewayCommand", () => {
     await setExtensionActivator.mock.calls[0][0](activated);
     expect(activated.start).toHaveBeenCalledWith({ ctx: true, extensionId: "external" });
     await result.closeDurableHosts();
+  });
+
+  it("registers a dashboard that was in the gateway data folder of a sandboxed external agent", async () => {
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "gateway-startup-workspace-"));
+    const old = path.join(home, "agents", "alpha", "data", "dashboards");
+    await fs.mkdir(old, { recursive: true });
+    await fs.writeFile(path.join(old, "rows.html"), "<title>Rows</title>");
+    // Run history marks an old home, which reads the dashboard folders one time.
+    await fs.mkdir(path.join(home, "history"));
+    await fs.writeFile(path.join(home, "history", "earlier.jsonl"), "");
+    const config = {
+      agents: [{ id: "alpha", name: "Alpha", workspace, sandbox: { enabled: true } }],
+      gateway: { port: 4000 },
+      ui: { enabled: false, port: 3000 },
+    };
+    loadConfig.mockReturnValue(config);
+    resolveStartupConfig.mockResolvedValue(config);
+    loadExtensions.mockResolvedValue([]);
+    prepareStartupConfig.mockResolvedValue({ resolvedConfig: config, summary: { loaded: [], skipped: [] } });
+    startServer.mockReturnValue({ listening: true, closeStores: async () => {} });
+
+    try {
+      const { startGatewayCommand } = await import("./gateway.js");
+      const result = await startGatewayCommand({});
+
+      const { getDashboardRegistry } = await import("../canvas/store.js");
+      expect(await getDashboardRegistry(path.join(home, "canvas", "registry.json")).list("alpha"))
+        .toEqual([expect.objectContaining({ agentId: "alpha", slug: "rows.html" })]);
+      await result.closeDurableHosts();
+    } finally {
+      await fs.rm(workspace, { recursive: true, force: true });
+    }
   });
 
   it("sets single-agent mode before starting extensions", async () => {

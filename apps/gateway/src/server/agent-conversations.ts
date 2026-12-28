@@ -817,19 +817,26 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
    * when its caller is hidden: a route of the asked agent would go to that gateway.
    */
   async function agentConversationRunRequest(c: AgentContext) {
-    const page = await agentConversationPage(c);
-    const runId = c.req.param("runId")!;
-    if (!page || !page.view.runs.some((run) => run.id === runId)) return;
-    const detail = await page.service.detailVisible(page.owner, runId);
-    return detail && { ...page, ...detail, durableWeb: c.env.durableWeb! };
+    const viewer = await agentConversationsViewer(c);
+    const detail = viewer && await viewer.service.detailVisible(viewer.owner, c.req.param("runId")!);
+    if (!viewer || !detail || detail.conversation.id !== c.req.param("id")) return;
+    return { ...viewer, ...detail, durableWeb: c.env.durableWeb! };
   }
 
-  /** A run of the room conversation of the URL. */
+  /** A run of the room conversation of the URL, while that conversation has its page. */
   async function roomConversationRun(c: AgentContext) {
-    const page = await roomConversationPage(c);
-    const runId = c.req.param("runId")!;
-    const found = page && roomRunOf(page.roomViewer, page.detail.origin.room!.id, runId);
-    return found && found.conversation.id === page.detail.id ? { viewer: page.roomViewer, ...found } : undefined;
+    const viewer = await agentConversationsViewer(c);
+    const roomViewer = viewer && await roomRunViewer(c);
+    const id = c.req.param("id")!;
+    const roomId = viewer?.service.conversationById(id)?.roomId;
+    if (!roomViewer || roomId === undefined || !roomViewer.names.has(roomId)) return;
+    const found = roomRunOf(roomViewer, roomId, c.req.param("runId")!);
+    if (!found || found.conversation.id !== id) return;
+    const { threadId, originAgentId, requestId } = found.conversation;
+    const { durableWeb, rooms, userId } = roomViewer;
+    if (requestId === undefined || !durableWeb.roomMentions?.firstRun(roomId, threadId, originAgentId, requestId)
+      || !rooms.mayAccess(roomId, userId)) return;
+    return { viewer: roomViewer, ...found };
   }
 
   routes.get("/agent-conversations/:id/runs/:runId", async (c) => {
@@ -851,8 +858,9 @@ export function createAgentConversationRoutes(deps: AgentConversationRouteDeps) 
     }
     const request = await agentConversationRunRequest(c);
     if (!request) return c.json({ error: "Not found" }, 404);
-    const { service, run, userName } = request;
+    const { service, run, owner } = request;
     const live = run.status === "working" || run.status === "waiting";
+    const userName = await agentRunUserName(owner);
     await service.stopRunTree(run.id, userName ? `user:${userName}` : "user");
     return c.json({ status: live ? "stopped" : "already_finished" });
   });

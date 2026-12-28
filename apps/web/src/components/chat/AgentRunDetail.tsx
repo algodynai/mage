@@ -40,7 +40,7 @@ function partTime(part: AnswerPart): number | undefined {
 
 function AdditionBlock(props: { addition: Addition; by: string; note?: string }) {
   return <div class="agent-run-request">
-    <span>Added by {props.by} · {agentRunMoment(props.addition.sentAt)}{props.note ? ` · ${props.note}` : ""}</span>
+    <span>Added by {props.by} · {agentRunMoment(props.addition.readAt ?? props.addition.sentAt)}{props.note ? ` · ${props.note}` : ""}</span>
     <p>{props.addition.text}</p>
   </div>;
 }
@@ -287,7 +287,8 @@ export function AgentRunDetail(props: {
             </>;
           }}</Index>
           <For each={unreadAdditions()}>{(addition) =>
-            <AdditionBlock addition={addition} by={detail().callerName} note={live() ? "Not read yet" : "Not read"} />}</For>
+            <AdditionBlock addition={addition} by={detail().callerName}
+              note={addition.error ? `Not delivered: ${addition.error}` : live() ? "Not read yet" : "Not read"} />}</For>
           <Show when={unread()}>
             <p class="agent-conversations-note">The steps and the reply of {detail().name} aren’t available here.</p>
           </Show>

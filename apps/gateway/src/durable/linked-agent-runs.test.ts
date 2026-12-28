@@ -11,7 +11,7 @@ import { createFileDeviceSettingsStore, deviceAgentKey, deviceChatKey } from "..
 import { getDeviceTurns } from "../relay/device-turns.js";
 import type { RemoteGateway } from "../relay/store.js";
 import { RelayWsBridge } from "../relay/ws.js";
-import { AgentRunsService, type RemoteRun, type RemoteStart } from "./agent-runs.js";
+import { AgentRunsService, type AgentRunTargetHost, type RemoteRun, type RemoteStart } from "./agent-runs.js";
 import { LinkedAgentRuns } from "./linked-agent-runs.js";
 
 const agents = [{ id: "pilot", name: "Pilot" }, { id: "iris", name: "Iris" }, { id: "secret", name: "Hidden Planner" }];
@@ -90,9 +90,12 @@ const ridge: RemoteGateway = { name: "ridge", url: "http://127.0.0.1:1", token: 
 /** The service of one gateway. `peer` is the other end of its device link, which answers with `answer`. */
 async function linkedService(options: {
   key?: string; userId?: string; answer?: (frame: RoomFrame) => unknown; linked?: boolean; approvals?: DeviceApprovals;
+  /** The home of an earlier gateway, to start it again. */
+  home?: string;
+  host?: Partial<AgentRunTargetHost>;
 } = {}) {
   const { key = linkedRoomPeerKey(ridge), userId = "local", answer = () => undefined, linked = true } = options;
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "mage-linked-runs-"));
+  const home = options.home ?? await fs.mkdtemp(path.join(os.tmpdir(), "mage-linked-runs-"));
   const callers: string[] = [];
   const service = new AgentRunsService({ home, hostFor: async () => ({
     runAgentMessage: async ({ callerAgentId }: { callerAgentId: string }) => {
@@ -102,6 +105,8 @@ async function linkedService(options: {
     stopAgentSession: async () => {},
     agentSessionOutcome: async () => "live" as const,
     agentTurnLive: async () => true,
+    watchAgentSession: () => new Promise<never>(() => {}),
+    ...options.host,
   }) as never });
   const hub = new RoomPeerHub();
   const approvals = options.approvals ?? new DeviceApprovals();
@@ -110,12 +115,13 @@ async function linkedService(options: {
   const gateways = [ridge];
   const links = new LinkedAgentRuns(hub, service, () => gateways, () => [{ name: "ridge", connected: true }],
     { approvals, settings: () => settings });
-  const connect = (peerKey: string) => {
+  const connect = (peerKey: string, other: { agentAdditions?: boolean; answer?: (frame: RoomFrame) => unknown } = {}) => {
     const results = new Map<string, unknown>();
-    const connection = hub.connect({ key: peerKey, name: "ridge", userId, agentRuns: true }, (text) => {
+    const connection = hub.connect({ key: peerKey, name: "ridge", userId, agentRuns: true,
+      ...(other.agentAdditions && { agentAdditions: true as const }) }, (text) => {
       const { requestId, payload } = JSON.parse(text) as DeviceRoom;
       if (payload.kind === "result") results.set(requestId!, payload.value);
-      if (payload.kind === "frame") void Promise.resolve(answer(payload.frame)).then((value) => {
+      if (payload.kind === "frame") void Promise.resolve((other.answer ?? answer)(payload.frame)).then((value) => {
         if (value !== undefined) connection.receive({ type: "room", requestId, payload: { kind: "result", value } });
       });
       return true;
@@ -138,7 +144,7 @@ async function linkedService(options: {
     callerAgentId: "pilot", owner, userName: "Alice", toolCallId: "call", args,
     caller: { kind: "chat", sessionRef: "main", turnKey: "turn", requestText: "Count." },
   });
-  return { service, links, callers, send: (frame: RoomFrame) => peer!.send(frame), request: (frame: RoomFrame) => peer!.request(frame),
+  return { service, links, home, callers, send: (frame: RoomFrame) => peer!.send(frame), request: (frame: RoomFrame) => peer!.request(frame),
     ask, connect, approvals, settings, gateways };
 }
 
@@ -600,4 +606,195 @@ it("shows no card when the switch goes off while a linked request is checked", a
   offAtAccessCheck(1);
   expect(await gateway.request(gateway.back())).toEqual({ error: "Agent Conversations is off on the other gateway. Go on without this agent." });
   expect(gateway.cards()).toEqual([]);
+});
+
+/** A session host that keeps its inputs across restarts of the gateway, as the durable store does. */
+function sessions() {
+  const inputs = new Map<string, "live" | { state: "done"; reply: string }>();
+  const added: string[] = [];
+  let crash = false;
+  const host: Partial<AgentRunTargetHost> = {
+    runAgentMessage: async ({ requestId }) => {
+      inputs.set(requestId, "live");
+      return { settled: new Promise<never>(() => {}) };
+    },
+    addAgentMessage: async ({ requestId }) => {
+      // The process ends before the admission.
+      if (crash) return new Promise<never>(() => {});
+      added.push(requestId);
+      inputs.set(requestId, "live");
+      return { addition: "next_step", settled: new Promise<never>(() => {}) };
+    },
+    agentSessionOutcome: async (_session, requestId) => inputs.get(requestId),
+    agentAdditionReads: async () => ({}),
+  };
+  return {
+    host, inputs, added,
+    crashBeforeAdmission: (value: boolean) => { crash = value; },
+    finish: (runId: string) => inputs.set(runId, { state: "done", reply: "Nine." }),
+  };
+}
+
+const addTo = (runId: string, patch: Record<string, unknown> = {}) =>
+  ({ op: "ask_add", runId, additionId: randomUUID(), callerId: "pilot", message: "Also the figs.", ...patch });
+
+/** A run that the linked account asks for on this gateway. */
+async function askedForAlice(session = sessions()) {
+  const gateway = await linkedService({ key: "alice", userId: "alice", host: session.host });
+  const frame = incoming();
+  await gateway.request(frame);
+  await vi.waitFor(() => expect(session.inputs.has(frame.runId)).toBe(true));
+  return { ...gateway, session, runId: frame.runId };
+}
+
+it("admits an addition once, and answers a repeat alike after the switch went off", async () => {
+  const { request, runId, session } = await askedForAlice();
+  const frame = addTo(runId);
+  expect(await request(frame)).toEqual({ addition: "next_step" });
+  expect(await request(frame)).toEqual({ addition: "next_step" });
+  setting.agentConversations = { enabled: false };
+  expect(await request(frame)).toEqual({ addition: "next_step" });
+  expect(await request(addTo(runId))).toEqual({ error: expect.stringContaining("Agent Conversations is off") });
+  expect(session.added).toEqual([frame.additionId]);
+});
+
+it("refuses an addition from another link, from another agent, and for a run that the link did not ask for", async () => {
+  const { request, connect, runId, session } = await askedForAlice();
+  expect(await request(addTo(runId, { callerId: "iris" }))).toEqual({ refused: true });
+  expect(await request(addTo(randomUUID()))).toEqual({ refused: true });
+  expect(await connect("bob").request(addTo(runId))).toEqual({ refused: true });
+  expect(session.added).toEqual([]);
+});
+
+it("takes no addition on a computer that opened the link", async () => {
+  const session = sessions();
+  const { request } = await linkedService({ host: session.host });
+  expect(await request(addTo(randomUUID()))).toEqual({ error: expect.stringContaining("can't receive additions. Nothing was sent.") });
+  expect(session.added).toEqual([]);
+});
+
+it.each([["admits the repeat once while the run is live", false], ["answers ended when the run settled first", true]])(
+  "after a restart between the store write and the admission, %s", async (_name, settled) => {
+    const session = sessions();
+    const before = await askedForAlice(session);
+    const frame = addTo(before.runId);
+    session.crashBeforeAdmission(true);
+    before.send(frame);
+    await vi.waitFor(async () => expect(before.service.runById(before.runId)!.requestId).toBe(frame.additionId));
+    before.links.close();
+    session.crashBeforeAdmission(false);
+    if (settled) session.finish(before.runId);
+    const after = await linkedService({ key: "alice", userId: "alice", host: session.host, home: before.home });
+    expect((await after.request({ op: "ask_status", runId: before.runId })).runs![0]).not.toHaveProperty("additions");
+    expect(await after.request(frame)).toEqual(settled ? { ended: true } : { addition: "next_step" });
+    expect(await after.request(frame)).toEqual(settled ? { ended: true } : { addition: "next_step" });
+    expect(session.added).toEqual(settled ? [] : [frame.additionId]);
+  });
+
+it("fails an addition to a gateway that announces no support, and sends it nothing", async () => {
+  const sent: string[] = [];
+  const { ask, service } = await linkedService({ answer: (frame) => {
+    sent.push(frame.op);
+    return frame.op === "ask_list" ? [{ id: "iris", name: "Iris" }] : frame.op === "ask_start" ? { ok: true } : {};
+  } });
+  const { runId } = await ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }) as { runId: string };
+  expect(await ask({ action: "steer", runId, message: "Also the figs." })).toEqual({ isError: true,
+    error: "ridge can't receive additions. Nothing was sent. The run goes on. " +
+      `When it ends, call ask_agent with action resume and runId ${runId}.` });
+  expect(sent).not.toContain("ask_add");
+  expect(service.runById(runId)).toMatchObject({ status: "working" });
+});
+
+it("keeps the place of an addition when the gateway ends right after the admission", async () => {
+  const session = sessions();
+  const admit = session.host.addAgentMessage!;
+  session.host.addAgentMessage = async (input) => {
+    session.inputs.set(input.requestId, "live");
+    input.placed?.("after_turn");
+    return new Promise<never>(() => {});
+  };
+  const before = await askedForAlice(session);
+  const frame = addTo(before.runId);
+  before.send(frame);
+  await vi.waitFor(() => expect(session.inputs.has(frame.additionId)).toBe(true));
+  before.links.close();
+  session.host.addAgentMessage = admit;
+  const after = await linkedService({ key: "alice", userId: "alice", host: session.host, home: before.home });
+  expect(await after.request(frame)).toEqual({ addition: "after_turn" });
+});
+
+it("refuses an ID that another run already used", async () => {
+  const { request, runId, session } = await askedForAlice();
+  const frame = addTo(runId);
+  await request(frame);
+  const other = incoming("Count again.");
+  await request(other);
+  await vi.waitFor(() => expect(session.inputs.has(other.runId)).toBe(true));
+  expect(await request({ ...frame, runId: other.runId })).toEqual({ refused: true });
+  expect(session.added).toEqual([frame.additionId]);
+});
+
+/** A run of this computer on ridge with two additions that got no answer. */
+async function twoOpenAdditions() {
+  const added: unknown[] = [];
+  const statuses: unknown[] = [];
+  let answerAdd = (): unknown => ({ nonsense: true });
+  const gateway = await linkedService({ linked: false });
+  const connect = (agentAdditions: boolean) => gateway.connect(linkedRoomPeerKey(ridge), { agentAdditions, answer: (frame) => {
+    if (frame.op === "ask_list") return [{ id: "iris", name: "Iris" }];
+    if (frame.op === "ask_add") { added.push(frame.message); return answerAdd(); }
+    if (frame.op === "ask_status") statuses.push(frame.runId);
+    return frame.op === "ask_status" ? {} : { ok: true };
+  } });
+  const link = connect(true);
+  const { runId } = await gateway.ask({ action: "start", agent: "iris@ridge", message: "Count.", mode: "async" }) as { runId: string };
+  await gateway.ask({ action: "steer", runId, message: "Also the figs." });
+  await gateway.ask({ action: "steer", runId, message: "Also the dates." });
+  added.length = 0;
+  statuses.length = 0;
+  link.close();
+  return { ...gateway, runId, added, statuses, connect, answerAdd: (answer: () => unknown) => { answerAdd = answer; } };
+}
+
+it("sends no further addition after a stop during a repeat", async () => {
+  const gateway = await twoOpenAdditions();
+  let release!: (value: unknown) => void;
+  gateway.answerAdd(() => new Promise((resolve) => { release = resolve; }));
+  gateway.connect(true);
+  await vi.waitFor(() => expect(gateway.added).toEqual(["Also the figs."]));
+  const stopped = gateway.ask({ action: "stop", runId: gateway.runId });
+  await vi.waitFor(() => expect(gateway.service.runById(gateway.runId)).toMatchObject({ status: "stopped" }));
+  release({ addition: "next_step" });
+  await stopped;
+  await gateway.links.sync(gateway.runId);
+  expect(gateway.added).toEqual(["Also the figs."]);
+});
+
+it("reads the status when the other gateway no longer takes additions, and says why they did not arrive", async () => {
+  const gateway = await twoOpenAdditions();
+  gateway.connect(false);
+  await vi.waitFor(() => expect(gateway.statuses).toContain(gateway.runId));
+  expect(gateway.added).toEqual([]);
+  expect(await gateway.ask({ action: "status", runId: gateway.runId })).toMatchObject({ additionsNotDelivered: [
+    "“Also the figs.”: ridge can't receive additions.", "“Also the dates.”: ridge can't receive additions.",
+  ] });
+});
+
+it("admits no addition when the switch goes off while the addition waits", async () => {
+  const { request, runId, session } = await askedForAlice();
+  accessCheck.run = () => { setting.agentConversations = { enabled: false }; };
+  expect(await request(addTo(runId))).toEqual({ error: expect.stringContaining("Agent Conversations is off") });
+  expect(session.added).toEqual([]);
+});
+
+it("gives an ID to only one of two runs that use it at the same time", async () => {
+  const { request, runId, session } = await askedForAlice();
+  const other = incoming("Count again.");
+  await request(other);
+  await vi.waitFor(() => expect(session.inputs.has(other.runId)).toBe(true));
+  const frame = addTo(runId);
+  const answers = await Promise.all([request(frame), request({ ...frame, runId: other.runId })]);
+  expect(answers).toContainEqual({ addition: "next_step" });
+  expect(answers).toContainEqual({ refused: true });
+  expect(session.added).toEqual([frame.additionId]);
 });

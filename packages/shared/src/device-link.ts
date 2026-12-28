@@ -30,6 +30,8 @@ const DeviceHelloSchema = z.object({
     agentRuns: z.literal(true).optional(),
     /** The sender of this hello sends and receives the files of agent runs. */
     agentFiles: z.literal(true).optional(),
+    /** The sender of this hello takes additions to the runs that it runs. */
+    agentAdditions: z.literal(true).optional(),
     /** The sender takes part in mentions between agents in rooms. */
     agentMentions: z.literal(true).optional(),
     agents: z.array(z.object({

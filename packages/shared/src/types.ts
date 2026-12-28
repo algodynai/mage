@@ -3006,7 +3006,8 @@ export type AgentRunDetail = AgentRun & {
   files?: AgentRunFile[];
   replyFiles?: AgentRunFile[];
   /** Messages that the asking agent added to the run, oldest first. `readAt` is absent until the agent got one. */
-  additions?: { id: string; text: string; sentAt: number; readAt?: number }[];
+  /** `error`: why an addition to a linked gateway did not arrive. Only the asking gateway sets it. */
+  additions?: { id: string; text: string; sentAt: number; readAt?: number; error?: string }[];
   steps: Pick<RoomRunTrace, "items" | "live">;
   /** This gateway has no steps of the run. */
   stepsMissing?: true;

@@ -73,6 +73,9 @@ const linkToRidge = (): LinkedAgentLinks => ({
   ended: () => {},
   readSteps: async () => {},
   sync: async () => {},
+  takesAdditions: () => false,
+  fitsAddition: () => true,
+  add: async () => { throw new Error("Nothing goes to a gateway without support"); },
 });
 
 type Result = { runId: string; status: string; reply?: string; error?: string; hint?: string; isError?: boolean };
@@ -1000,7 +1003,7 @@ it("refuses an addition to a run on a linked gateway, also while it waits for th
   const asked = await start("mill@ridge", { waitLimitMs: 1 });
   const refused = await ask({ action: "steer", runId: asked.runId, message: "Also sow." });
   expect(refused).toMatchObject({ isError: true });
-  expect(refused.error).toContain("another gateway are not possible yet. Nothing was sent.");
+  expect(refused.error).toContain("ridge can't receive additions. Nothing was sent.");
 });
 
 it("lets only the asking agent, for the same user, add to a run", async () => {

@@ -125,16 +125,18 @@ export async function startDesktop(origin: string, key: string, linkName: string
 
 async function switchableLink(target: URL) {
   let online = true;
-  let swallowing = false;
+  let swallowing: "all" | "replies" | undefined;
   const sockets = new Set<Socket>();
   const server = createServer((client) => {
     if (!online) { client.destroy(); return; }
     const upstream = createConnection({ host: "127.0.0.1", port: Number(target.port) });
     sockets.add(client);
     sockets.add(upstream);
-    const forward = (from: Socket, to: Socket) => from.on("data", (chunk) => { if (!swallowing) to.write(chunk); });
-    forward(client, upstream);
-    forward(upstream, client);
+    const forward = (from: Socket, to: Socket, reply: boolean) => from.on("data", (chunk) => {
+      if (swallowing !== "all" && !(reply && swallowing === "replies")) to.write(chunk);
+    });
+    forward(client, upstream, false);
+    forward(upstream, client, true);
     const close = () => {
       for (const socket of [client, upstream]) {
         sockets.delete(socket);
@@ -154,8 +156,11 @@ async function switchableLink(target: URL) {
       online = value;
       if (!online) for (const socket of sockets) socket.destroy();
     },
-    /** Reads and discards what either side sends while the connection stays up, so frames sent now are lost. */
-    swallow(value: boolean) { swallowing = value; },
+    /**
+     * Reads and discards what either side sends while the connection stays up, so frames sent now are lost.
+     * `replies`: only what the gateway sends to the computer.
+     */
+    swallow(value: boolean, only?: "replies") { swallowing = value ? only ?? "all" : undefined; },
     setTarget(value: URL) { target = value; },
     close: () => { server.close(); for (const socket of sockets) socket.destroy(); },
   };

@@ -56,6 +56,8 @@ Existing chat and media routes keep their contracts.
 | POST | `/dashboards/:id/claim` | Gateway prefix |
 | DELETE | `/dashboards/:id` | Gateway prefix |
 | GET, POST, PUT, PATCH, DELETE | [Room routes](#rooms-on-linked-gateways) | Gateway prefix |
+| GET | `/me/open-loops` and `/me/open-loops/exchange` | Gateway prefix. The list gets the names of this gateway, see [Open loops](api.md#linked-gateways). |
+| PUT | `/me/open-loops/handled` | Gateway prefix. JSON inside the 1 MiB bound, from a trusted origin. |
 | GET | `/teams`, `/admin/forks` | Gateway prefix |
 | PUT | `/admin/forks/:poolId/teams` | Gateway prefix |
 | PATCH | `/admin/forks/:poolId/visibility` | Gateway prefix |
@@ -137,6 +139,8 @@ same room, or no thread when a thread is watched (and the reverse), so switching
 never lets an old frame update or end the new one.
 Thread descriptions qualify the agent `id` in `workingAgents` and in `participants` entries
 of kind `agent`. A `user` participant keeps the remote account ID.
+
+`PUT /rooms/:roomId/threads/:threadId/read` also passes, so a thread that you read here is read on the host.
 
 Use JSON for room writes that take a body. The stop routes and thread creation accept an
 empty request. Stop also accepts JSON with `runId`, and thread creation accepts `messageId`. Pins and deletes use empty requests.

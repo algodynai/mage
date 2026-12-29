@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Open loops API: your gateway can read the list of each linked gateway, open an item, and mark it as handled or undo that. Names, avatars and links work on this gateway. A reply or a room thread that you read here is read on the linked gateway too. A linked gateway of version 0.33 or older moves its sidebar mark for your account instead.
 - Open loops API: the loops that agents keep in memory are in the list, the exchange, `handled` (close and Undo) and the rail dot signal. A person gets only the loops of conversations that they can open.
 - Scheduled jobs can deliver to Open loops (`openLoops:user:<account ID or email>`). One job has one item with a count, and a failure leaves the list when the job works again. Turn it on in the job menu with **Alerts in my Open loops**.
 - Open loops page: posted questions and loops show with a link to their source. Your answer reaches the agent that posted, with the item quoted. An item without a chat gets its own thread.

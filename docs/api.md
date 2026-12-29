@@ -502,6 +502,11 @@ for old replies. In multi-user mode, both routes require authentication.
 for Main. With `thread`, the call moves only the read mark of that conversation,
 which only the open-loops list uses. Without it, the call moves only the agent mark.
 
+With `thread` and a linked agent ID (`<agentId>@<name>`), the gateway saves the mark and then sends it to that
+linked gateway, with the raw agent ID, when the request may use links. It waits at most 3 seconds. A failure of
+the linked gateway is no error. A linked gateway of version 0.33 or older does not know `thread`. There, the
+call moves the sidebar mark of that agent, for the account of the link only, up to that reply.
+
 ### Open loops
 
 `GET /api/me/open-loops` returns `{ items, questionCheck }` for the caller: all visible
@@ -549,7 +554,7 @@ question has no `quiet` item.
 A thread is also not `quiet` while its newest message is not newer than its handled
 time (`PUT /api/me/open-loops/handled`). A new message brings it back.
 
-Closed and deleted threads, archived rooms, rooms of a linked gateway, and job and
+Closed and deleted threads, archived rooms, copies of rooms that a linked gateway hosts, and job and
 webhook runs are not listed. [Memory loops](#memory-loops) of team jobs and team webhooks are. The list is empty when continuous-session mode is off.
 In multi-user mode, a request without an account gets 401.
 
@@ -565,6 +570,29 @@ until the person handles it. A person who closes a thread handles their question
 it, and a delete removes them. A thread that closes by itself keeps them. A room question shows only to the person it is for, and
 only while that person can open the room. When the questions of a person change, that
 person gets an `agent_activity` frame. A failed check changes nothing.
+
+#### Linked gateways
+
+A list has the items of the gateway that answers only. A linked gateway never passes on the items of its own
+links. To read a linked list, call `GET /api/relay/gateways/<name>/api/me/open-loops` for each linked gateway.
+The linked gateway answers as the account of the link, with its own checks. The relay changes these fields:
+
+| Field | Value |
+| --- | --- |
+| `gateway` | The name of the link. Local items do not have this field. |
+| `id` | `<id>@<name>` |
+| `agent.id` | `<id>@<name>`. An agent of this computer in a linked room has its local ID and avatar. |
+| `agent.avatar` | A URL that works on this gateway. |
+| `place.room.id` | `<id>@<name>` |
+| `href` | `/chat/<agent>@<name>`, `/rooms/<name>/<room>` or `/agents/<agent>@<name>/...`, with its query. |
+
+The relay leaves out an item when its agent ID can not pass the relay, or when `<agentId>@<name>` is the exact
+ID of a local agent.
+
+For the exchange and `handled`, send the item ID without `@<name>` through the same prefix. The exchange is not
+changed. The post and withdraw routes (`/api/me/open-loops/posts`) do not pass the relay. A linked gateway that
+is offline gives `gateway_offline` with status 502. A linked gateway without Open loops gives its own 404.
+A room shows only in the list of the gateway that hosts it.
 
 #### Memory loops
 

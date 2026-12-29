@@ -2109,6 +2109,78 @@ describe("desktop relay: chat relay", () => {
     }
   }, 15_000);
 
+  it("lets an exact local agent ID win in a linked Open loops list and sends nothing of this gateway", async () => {
+    const item = (id: string, agentId: string, more: object = {}) => ({
+      id, type: "reply", status: "new", text: id, at: 1, agent: { id: agentId, name: agentId },
+      place: { kind: "main" }, href: "/chat/" + encodeURIComponent(agentId), ...more,
+    });
+    let routes = true;
+    const peer = await startFakeGateway((req, res) => {
+      res.setHeader("content-type", "application/json");
+      if (!routes) res.statusCode = 404;
+      res.end(JSON.stringify(!routes ? { error: "Not found" } : req.method !== "GET" ? { ok: true } : { questionCheck: true, items: [
+        item("shadowed", "pom"), item("slashed", "bad/id"),
+        item("lent", "iris", {
+          agent: { id: "iris", name: "Iris", avatar: "/api/rooms/shed/agent-avatar?agent=iris&v=a1" },
+          place: { kind: "room", room: { id: "shed", name: "Shed" } }, href: "/rooms/shed",
+        }),
+        item("nightly", "twin", { place: { kind: "memory", opens: "runs" }, href: "/agents/twin/schedules/night%20job/runs" }),
+        item("borrowed", "local@orchard-desktop", { place: { kind: "room", room: { id: "shed", name: "Shed" } }, href: "/rooms/shed" }),
+        item("namesake", "local@orchard-desktop"),
+      ] }));
+    });
+    saveGateway({ name: "loc", url: peer.url, token: "open-loops-fixture-token" });
+    const computer = vi.spyOn(os, "hostname").mockReturnValue("orchard-desktop");
+    const prefix = localBase + "/api/relay/gateways/loc/api/me";
+    try {
+      expect(await (await fetch(prefix + "/open-loops")).json()).toEqual({ questionCheck: true, items: [
+        item("lent@loc", "iris", {
+          text: "lent", gateway: "loc",
+          agent: { id: "iris@loc", name: "Iris", avatar: "/api/relay/gateways/loc/api/rooms/shed/agent-avatar?agent=iris&v=a1" },
+          place: { kind: "room", room: { id: "shed@loc", name: "Shed" } }, href: "/rooms/loc/shed",
+        }),
+        item("nightly@loc", "twin", {
+          text: "nightly", gateway: "loc", agent: { id: "twin@loc", name: "twin" }, place: { kind: "memory", opens: "runs" },
+          href: "/agents/twin%40loc/schedules/night%20job/runs",
+        }),
+        // Only in a room is an agent with the name of this computer the local agent.
+        item("borrowed@loc", "local", {
+          text: "borrowed", gateway: "loc", agent: { id: "local", name: "local@orchard-desktop" },
+          place: { kind: "room", room: { id: "shed@loc", name: "Shed" } }, href: "/rooms/loc/shed",
+        }),
+        item("namesake@loc", "local@orchard-desktop", {
+          text: "namesake", gateway: "loc", agent: { id: "local@orchard-desktop@loc", name: "local@orchard-desktop" },
+          href: "/chat/local%40orchard-desktop%40loc",
+        }),
+      ] });
+      expect((await fetch(localBase + "/api/me/agent-read", {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentId: "twin@loc", seenAt: 5, thread: "orchard" }),
+      })).status).toBe(200);
+      // A mark that came over a link goes no further.
+      expect((await fetch(localBase + "/api/me/agent-read?local=1", {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentId: "twin@loc", seenAt: 6, thread: "orchard" }),
+      })).status).toBe(200);
+      // A mark without a thread is not sent.
+      expect((await fetch(localBase + "/api/me/agent-read", {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentId: "twin@loc", seenAt: 7 }),
+      })).status).toBe(200);
+      expect(peer.requests.map(({ method, url, body }) => [method, url, body && JSON.parse(body)])).toEqual([
+        ["GET", "/api/me/open-loops", ""],
+        ["PUT", "/api/me/agent-read?local=1", { agentId: "twin", seenAt: 5, thread: "orchard" }],
+      ]);
+      // A gateway without the routes answers with its own 404.
+      routes = false;
+      expect((await fetch(prefix + "/open-loops")).status).toBe(404);
+    } finally {
+      computer.mockRestore();
+      peer.close();
+      removeGateway("loc");
+    }
+  });
+
   it("delivers a live Main reply from a linked gateway to an existing feed subscriber", async () => {
     await durableSetting(remoteBase, { enabled: true }, "?local=1");
     const page = await openPage(localBase);

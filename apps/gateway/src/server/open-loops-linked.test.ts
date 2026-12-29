@@ -1,0 +1,288 @@
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { expect, it, vi } from "vitest";
+import { json, linkedGateways } from "../test-utils/linked-rooms.js";
+
+type Linked = Awaited<ReturnType<typeof linkedGateways>>;
+type Hub = Linked["hub"];
+type Desktop = Linked["desktop"];
+type Loop = { id: string; type: string; status: string; text: string; at: number; href: string; gateway?: string; key?: string;
+  agent: { id: string; name: string; avatar?: string };
+  place: { kind: string; opens?: string; room?: { id: string; name: string }; thread?: { id: string; title: string } } };
+
+/** The desktop asks `ridge`, a multi-user gateway, as the account of alice. */
+const relay = "/api/relay/gateways/ridge";
+const origin = { Origin: "http://localhost:3000" };
+const write = (method: string, body: object): RequestInit => ({ ...json(method, body), headers: { "Content-Type": "application/json", ...origin } });
+
+async function call(response: Promise<Response>) {
+  const answer = await response;
+  expect(answer.ok, answer.url + " " + answer.status + " " + (answer.ok ? "" : await answer.clone().text())).toBe(true);
+  return answer.json();
+}
+
+const linkedLoops = async (desktop: Desktop) => (await call(desktop.request(relay + "/api/me/open-loops"))).items as Loop[];
+const hubLoops = async (hub: Hub, user: "alice" | "bob" = "alice") =>
+  (await call(hub.request(user, "/api/me/open-loops"))).items as Loop[];
+
+const post = (hub: Hub, body: object) => call(hub.request("alice", "/api/me/open-loops/posts", json("POST", body)));
+
+async function hubThread(hub: Hub, title: string) {
+  return (await call(hub.request("alice", "/api/agents/pilot/threads", json("POST", { title })))).id as string;
+}
+
+async function ask(hub: Hub, message: string, reply: string, threadId?: string) {
+  hub.script(reply);
+  const response = await hub.send("alice", message, { clientSendId: message.replace(/\W/g, "-"), ...(threadId && { sessionId: "thread:" + threadId }) });
+  expect(response.status).toBe(202);
+}
+
+it("reads the list of a linked gateway with the names that this gateway knows", async () => {
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const linked = await linkedGateways({ irisYaml: "avatar: face.png", irisFiles: { "face.png": pixel } });
+  const { hub, desktop } = linked;
+  try {
+    await hubLoops(hub);
+    const nursery = await hubThread(hub, "Nursery");
+    await ask(hub, "Count the beds.", "Three beds.", nursery);
+    await ask(hub, "Check the pears.", "The pears are ripe.");
+    await post(hub, { agent: "iris", key: "gate", question: "Which gate opens?", context: "Two gates are built." });
+    hub.script({ tool: "topics_update", args: { action: "save", title: "Fence paint", note: "Paint is not here." } }, "Saved.");
+    expect((await hub.send("alice", "Note the fence.", { clientSendId: "fence", sessionId: "thread:" + nursery })).status).toBe(202);
+
+    const items = await linkedLoops(desktop);
+    const own = await hubLoops(hub);
+    expect(items.map(({ id }) => id)).toEqual(own.map(({ id }) => id + "@ridge"));
+    expect(items.map(({ type, gateway, agent, href }) => [type, gateway, agent.id, href])).toEqual([
+      ["question", "ridge", "iris@ridge", "/chat/iris%40ridge"],
+      // The nursery thread has the newer reply.
+      ["reply", "ridge", "pilot@ridge", "/chat/pilot%40ridge?thread=" + nursery],
+      ["reply", "ridge", "pilot@ridge", "/chat/pilot%40ridge"],
+      ["loop", "ridge", "pilot@ridge", "/chat/pilot%40ridge"],
+    ]);
+    const image = await desktop.request(items[0]!.agent.avatar!);
+    expect([image.status, image.headers.get("content-type")]).toEqual([200, "image/png"]);
+    expect(Buffer.from(await image.arrayBuffer()).equals(pixel)).toBe(true);
+    // The list without the prefix holds only the items of the gateway that answers.
+    expect((await call(desktop.request("/api/me/open-loops"))).items).toEqual([]);
+    expect(own.map((item) => [item.gateway, item.agent.id])).toContainEqual([undefined, "pilot"]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);
+
+const exchange = (desktop: Desktop, id: string) =>
+  desktop.request(relay + "/api/me/open-loops/exchange?id=" + encodeURIComponent(id));
+/** The page sends the ID that the linked gateway knows: without the suffix. */
+const raw = (item: Loop) => item.id.replace(/@ridge$/, "");
+const setHandled = (desktop: Desktop, id: string, at: number, handled: boolean) =>
+  desktop.request(relay + "/api/me/open-loops/handled", write("PUT", { id, at, handled }));
+
+it("opens, handles and undoes a question, a quiet thread and a memory loop on their gateway", async () => {
+  const { hub, desktop } = await linkedGateways();
+  try {
+    await hubLoops(hub);
+    const nursery = await hubThread(hub, "Nursery");
+    await ask(hub, "Count the beds.", "Three beds.", nursery);
+    const [reply] = await hubLoops(hub);
+    await call(hub.request("alice", "/api/me/agent-read", json("PUT", { agentId: "pilot", seenAt: reply!.at, thread: nursery })));
+    await post(hub, { agent: "pilot", key: "gate", question: "Which gate opens?", context: "Two gates are built." });
+    hub.script({ tool: "topics_update", args: { action: "save", title: "Fence paint", note: "Paint is not here." } }, "Saved.");
+    expect((await hub.send("alice", "Note the fence.", { clientSendId: "fence" })).status).toBe(202);
+    const [main] = (await hubLoops(hub)).filter((item) => item.type === "reply");
+    await call(hub.request("alice", "/api/me/agent-read", json("PUT", { agentId: "pilot", seenAt: main!.at, thread: null })));
+
+    const items = await linkedLoops(desktop);
+    expect(items.map(({ type, status }) => [type, status])).toEqual([["question", "waiting"], ["thread", "quiet"], ["loop", "quiet"]]);
+    const [question, quiet, loop] = items as [Loop, Loop, Loop];
+    expect(await (await exchange(desktop, raw(question))).json()).toEqual({ reply: { text: "Two gates are built.", at: question.at } });
+    expect(await (await exchange(desktop, raw(quiet))).json()).toMatchObject({ request: { text: "Count the beds." }, reply: { text: "Three beds." } });
+    expect(await (await exchange(desktop, raw(loop))).json()).toEqual({ reply: { text: "Paint is not here.", at: loop.at } });
+    expect((await exchange(desktop, "nothing")).status).toBe(404);
+
+    const texts = async () => (await hubLoops(hub)).map(({ text }) => text);
+    for (const item of items) expect(await call(setHandled(desktop, raw(item), item.at, true))).toEqual({ ok: true });
+    expect(await texts()).toEqual([]);
+    for (const item of items) expect(await call(setHandled(desktop, raw(item), item.at, false))).toEqual({ ok: true });
+    expect(await texts()).toEqual(["Which gate opens?", "Nursery", "Fence paint"]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);
+
+const readHere = (desktop: Desktop, body: object) => desktop.request("/api/me/agent-read", write("PUT", body));
+const news = async (hub: Hub) => (await hubLoops(hub)).filter(({ status }) => status === "new").map(({ text }) => text);
+
+it("reads a linked reply on its gateway when I read it here, and fails no read while that gateway is down", async () => {
+  const { hub, desktop, transport } = await linkedGateways({ switchable: true });
+  try {
+    await hubLoops(hub);
+    const nursery = await hubThread(hub, "Nursery");
+    await ask(hub, "Count the beds.", "Three beds.", nursery);
+    await ask(hub, "Check the pears.", "The pears are ripe.");
+    const [main, thread] = await linkedLoops(desktop);
+
+    // A mark without a thread moves only the sidebar here.
+    await call(readHere(desktop, { agentId: "pilot@ridge", seenAt: main!.at }));
+    expect(await news(hub)).toEqual(["The pears are ripe.", "Three beds."]);
+    await call(readHere(desktop, { agentId: "pilot@ridge", seenAt: thread!.at, thread: nursery }));
+    expect(await news(hub)).toEqual(["The pears are ripe."]);
+    await call(readHere(desktop, { agentId: "pilot@ridge", seenAt: main!.at, thread: null }));
+    expect(await news(hub)).toEqual([]);
+
+    transport!.setOnline(false);
+    expect(await call(readHere(desktop, { agentId: "pilot@ridge", seenAt: main!.at + 1, thread: null }))).toEqual({ ok: true });
+    const list = await desktop.request(relay + "/api/me/open-loops");
+    expect([list.status, await list.json()]).toEqual([502, { error: "gateway_offline", gateway: "ridge" }]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+    transport?.close();
+  }
+}, 60_000);
+
+/** A room of alice on the linked gateway, with its own agent. */
+async function hubRoom(hub: Hub, name: string, agentId = "pilot") {
+  const { id } = await call(hub.request("alice", "/api/chat-projects", json("POST", { name }))) as { id: string };
+  await call(hub.request("alice", `/api/rooms/${id}/agents`, json("POST", { agentId })));
+  return { id, path: "/api/rooms/" + id };
+}
+
+const lastText = (hub: Hub, path: string, text: string) => vi.waitFor(async () => {
+  const feed = await call(hub.request("alice", path + "/feed"));
+  expect(feed.items.at(-1)).toMatchObject({ text });
+  expect(feed.roomRuns).toEqual([]);
+}, { timeout: 12_000, interval: 100 });
+
+it("lists linked rooms with their room and link, and a thread that I read here is read on the host", async () => {
+  const { hub, desktop } = await linkedGateways();
+  try {
+    await hubLoops(hub);
+    const orchard = await hubRoom(hub, "Orchard");
+    await call(hub.request("alice", "/api/rooms"));
+    const thread = (await call(hub.request("alice", orchard.path + "/threads", json("POST", {})))).id as string;
+    const threadPath = orchard.path + "/threads/" + thread;
+    hub.script("The lanterns are lit.");
+    await call(hub.request("alice", threadPath + "/messages", json("POST", { clientSendId: "lanterns", message: "@pilot Check the lanterns." })));
+    await lastText(hub, threadPath, "The lanterns are lit.");
+
+    const [item] = await linkedLoops(desktop);
+    expect(item).toMatchObject({
+      type: "reply", gateway: "ridge", agent: { id: "pilot@ridge" }, href: `/rooms/ridge/${orchard.id}?thread=${thread}`,
+      place: { kind: "room-thread", room: { id: orchard.id + "@ridge", name: "Orchard" }, thread: { id: thread } },
+    });
+    const { mark } = await (await exchange(desktop, raw(item!))).json() as { mark: number };
+    const room = relay + "/api/rooms/" + encodeURIComponent(item!.place.room!.id);
+    await call(desktop.request(room + "/threads/" + thread + "/read", write("PUT", { seq: mark })));
+    expect(await news(hub)).toEqual([]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);
+
+const offeredTo = (request: () => Promise<Response>, id: string) => vi.waitFor(async () => {
+  expect(await (await request()).json()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id })]) });
+}, { timeout: 12_000, interval: 200 });
+
+it("lists a room that both gateways know only on its host, on each side in turn", async () => {
+  const { hub, desktop } = await linkedGateways();
+  try {
+    await call(desktop.request("/api/me/durable-mode", write("PUT", { enabled: true })));
+    const localLoops = async () => (await call(desktop.request("/api/me/open-loops"))).items as Loop[];
+    await localLoops();
+    await hubLoops(hub);
+    await offeredTo(() => desktop.request("/api/rooms/borrowable-agents"), "iris@ridge");
+    await offeredTo(() => hub.request("alice", "/api/rooms/borrowable-agents"), "pilot@orchard-desktop");
+
+    // Hosted here, with an agent that the linked gateway lends.
+    const { id: shed } = await call(desktop.request("/api/rooms", write("POST", { name: "Shed", agentIds: ["iris@ridge"] }))) as { id: string };
+    await call(desktop.request("/api/rooms"));
+    hub.script("The shed is dry.");
+    await vi.waitFor(async () => expect((await (await desktop.request("/api/rooms/" + shed)).json()).agents).toHaveLength(1));
+    await call(desktop.request(`/api/rooms/${shed}/messages`, write("POST", { clientSendId: "shed", message: "@iris Check the shed." })));
+    await vi.waitFor(async () => expect((await localLoops()).map(({ text }) => text)).toEqual(["The shed is dry."]), { timeout: 12_000 });
+    expect(await linkedLoops(desktop)).toEqual([]);
+
+    // Hosted on the linked gateway, with an agent that this computer lends.
+    const { id: barn } = await call(hub.request("alice", "/api/rooms", json("POST", { name: "Barn", agentIds: ["pilot@orchard-desktop"] }))) as { id: string };
+    await call(hub.request("alice", "/api/rooms"));
+    await vi.waitFor(async () => expect((await (await hub.request("alice", "/api/rooms/" + barn)).json()).agents).toHaveLength(1));
+    await call(hub.request("alice", `/api/rooms/${barn}/messages`, json("POST", { clientSendId: "barn", message: "@pilot Check the barn." })));
+    await lastText(hub, "/api/rooms/" + barn, "Checked by the local pilot.");
+
+    const linked = await linkedLoops(desktop);
+    expect(linked.map(({ text, agent, href }) => [text, agent.id, href])).toEqual([
+      // The agent of this computer is the local agent again.
+      ["Checked by the local pilot.", "pilot", "/rooms/ridge/" + barn],
+    ]);
+    expect((await localLoops()).map(({ text }) => text)).toEqual(["The shed is dry."]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 90_000);
+
+/** A tool that holds its run until the test releases it. */
+function barrier() {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const fixture = { extension: defineExtension({
+    name: "open-loops-barrier",
+    tools: [defineTool({
+      name: "hold_orchard", description: "Wait for the orchard check.", parameters: { type: "object" },
+      async execute(_args, _api, context) {
+        await Promise.race([held, new Promise<void>((resolve) => {
+          context.abortSignal?.addEventListener("abort", () => resolve(), { once: true });
+        })]);
+        return { output: [{ type: "text", text: "Checked." }] };
+      },
+    })],
+  }) };
+  return { fixture, release };
+}
+
+it("gives only the items of the linked account, also a run and a posted loop, and changes nothing of another person", async () => {
+  const tool = barrier();
+  const { hub, desktop } = await linkedGateways({ fixture: tool.fixture });
+  try {
+    await hubLoops(hub);
+    await hubLoops(hub, "bob");
+    await call(hub.request("bob", "/api/me/open-loops/posts", json("POST",
+      { agent: "pilot", key: "roof", question: "Is the roof dry?", context: "Rain came." })));
+    await post(hub, { agent: "pilot", key: "paint", question: "Paint is not here.", context: "Ordered.", waiting: false });
+    hub.script({ tool: "hold_orchard", args: {} }, "Orchard checked.");
+    expect((await hub.postMessage("alice", "Check the orchard.", { clientSendId: "orchard" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await hubLoops(hub)).map(({ type }) => type)).toContain("run"), { timeout: 12_000 });
+
+    const items = await linkedLoops(desktop);
+    expect(items.map(({ type, status, text, agent }) => [type, status, text, agent.id])).toEqual([
+      ["run", "working", "Check the orchard.", "pilot@ridge"],
+      ["loop", "quiet", "Paint is not here.", "pilot@ridge"],
+    ]);
+
+    const [roof] = await hubLoops(hub, "bob");
+    expect(roof).toMatchObject({ text: "Is the roof dry?" });
+    expect((await exchange(desktop, roof!.id)).status).toBe(404);
+    expect((await setHandled(desktop, roof!.id, roof!.at, true)).status).toBe(404);
+    expect((await hubLoops(hub, "bob")).map(({ text }) => text)).toEqual(["Is the roof dry?"]);
+    // Posting stays on the gateway of the agent.
+    expect((await desktop.request(relay + "/api/me/open-loops/posts", write("POST", { agent: "pilot" }))).status).toBe(405);
+    expect((await desktop.request(relay + "/api/me/open-loops/posts", write("DELETE", { agent: "pilot", key: "paint" }))).status).toBe(405);
+    // A page of another site gets no linked list and changes nothing.
+    const site = { Origin: "https://untrusted.example.test" };
+    expect((await desktop.request(relay + "/api/me/open-loops", { headers: site })).status).toBe(403);
+    expect((await desktop.request(relay + "/api/me/open-loops/handled", {
+      ...json("PUT", { id: raw(items[1]!), at: 0, handled: true }), headers: { "Content-Type": "application/json", ...site },
+    })).status).toBe(403);
+    expect((await hubLoops(hub)).map(({ text }) => text)).toContain("Paint is not here.");
+    // A multi-user gateway has no linked lists of its own.
+    expect((await hub.request("alice", relay + "/api/me/open-loops")).status).toBe(404);
+    tool.release();
+  } finally {
+    tool.release();
+    await desktop.close();
+    await hub.close();
+  }
+}, 90_000);

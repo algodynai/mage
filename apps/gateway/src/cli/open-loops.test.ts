@@ -32,8 +32,8 @@ async function run(reply: () => Response, ...argv: string[]) {
 
 beforeEach(() => {
   for (const name of ["MAGE_TOOL_URL", "MAGE_TOOL_TOKEN", "MAGE_AGENT_ID", "MAGE_SESSION_ID", "MAGE_RUN_ID", "MAGE_TOKEN"]) {
-    vi.stubEnv(name, "");
-    vi.stubEnv(name.replace("MAGE_", "YOPLAI_"), "");
+    vi.stubEnv(name, undefined);
+    vi.stubEnv(name.replace("MAGE_", "YOPLAI_"), undefined);
   }
   vi.stubEnv("MAGE_API_URL", "http://localhost:4000");
 });
@@ -80,6 +80,14 @@ describe("mage open-loops in a job script", () => {
     const result = await run(() => Response.json({ error: "Invalid agent token" }, { status: 403 }), "post", ...gate, "--agent", "pilot");
     expect(result).toMatchObject({ output: [], errors: ["Invalid agent token"], exitCode: 1 });
     expect(result.requests).toHaveLength(1);
+  });
+});
+
+describe("mage open-loops with a blank run token", () => {
+  it.each([["MAGE_TOOL_TOKEN", ""], ["MAGE_TOOL_TOKEN", "  "], ["YOPLAI_TOOL_TOKEN", ""]])("fails and never uses the account (%s=%j)", async (name, token) => {
+    vi.stubEnv(name, token);
+    const result = await run(() => Response.json({ status: "withdrawn" }), "withdraw", "--agent", "pilot", "--key", "ORC-1");
+    expect(result).toMatchObject({ requests: [], output: [], exitCode: 1, errors: ["The run token is set, but it is empty."] });
   });
 });
 

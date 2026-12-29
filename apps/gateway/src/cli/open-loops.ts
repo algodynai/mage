@@ -51,6 +51,10 @@ async function send(action: "post" | "withdraw", options: Options) {
     path = "/internal/tools";
     body = { tool: `open_loops_${action}`, args: toolArgs(options), agentId, agentToken: token, sessionId: readEnv("SESSION_ID"), runId: readEnv("RUN_ID") };
   } else {
+    // readEnv hides a blank value. A set token, also a blank one, never uses the account.
+    if ((process.env.MAGE_TOOL_TOKEN ?? process.env.YOPLAI_TOOL_TOKEN) !== undefined) {
+      return fail("The run token is set, but it is empty.");
+    }
     if (!options.agent) return fail("--agent is required outside a run.");
     base = await getApiBaseUrl();
     path = "/api/me/open-loops/posts";

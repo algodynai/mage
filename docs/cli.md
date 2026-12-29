@@ -67,7 +67,7 @@ mage open-loops withdraw --agent my-agent --key ORC-1
 
 `post` also takes `--suggested-answer`, `--due <YYYY-MM-DD>`, `--source-url`, `--source-title`, `--no-waiting` and `--person`. `withdraw` takes `--person`. Both take `--json`. The gateway checks the fields, see [posted items](api.md#posted-items). A refusal prints the message to stderr and exits with 1.
 
-- In a job script (`MAGE_TOOL_TOKEN` is set), the command calls the tool with the identity of the run. Leave `--agent` out, or give the agent of the run. A refused token fails the command.
+- In a job script (`MAGE_TOOL_TOKEN` is set), the command calls the tool with the identity of the run. Leave `--agent` out, or give the agent of the run. A blank or refused token fails the command.
 - Outside a run, `--agent` is required and the item goes to the caller only. A single-user gateway accepts local calls without a login, so a local process can name any agent. A shell that a Mage agent opens in its run also counts as outside a run.
 - The sandbox image has no `mage` command. Sandboxed scripts call the tool with `curl`.
 

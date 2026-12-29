@@ -67,6 +67,29 @@ export class DurableAccessDenied extends Error {
   constructor() { super("Agent access denied"); }
 }
 
+/** `session_history` in a room. With `ownerHistory`, the room owner's direct chat and private threads are open too. */
+function roomHistoryDescription(parameters: ExtensionAgentTool["parameters"], ownerHistory: boolean) {
+  const id = ownerHistory ? "r_<n> or m_<n>" : "r_<n>";
+  return {
+    description: (ownerHistory ? "Read-only history for this room and the conversations that its owner opened to it." : "Read-only history for this room only.") +
+      " List the room, search with a case-insensitive substring and role/date filters, or read by r_<n> message IDs. Use from/to for an inclusive range, around+n for neighbors, or full for one message. Follow more: lines to continue." +
+      (ownerHistory ? " The room owner opened their own conversations with you: their direct chat is durable-main and their private threads are thread:<id>. list and search include them. Their message IDs are m_<n>, and a read of one needs `session`. Room members can see your replies, so think before you repeat private content. A turn from an external channel has no access to them." : ""),
+    parameters: {
+      ...parameters,
+      properties: {
+        ...parameters.properties as Record<string, unknown>,
+        session: { type: "string", description: ownerHistory
+          ? "Optional room:<roomId>, durable-main or thread:<id> reference. A read without it means this room."
+          : "Optional room:<roomId> reference. Defaults to this room." },
+        from: { type: "string", description: `read: first ${id} message ID, inclusive` },
+        to: { type: "string", description: `read: last ${id} message ID, inclusive` },
+        around: { type: "string", description: `read: center ${id} message ID` },
+        full: { type: "string", description: `read: expand the text of one ${id} message ID` },
+      },
+    },
+  };
+}
+
 export function createDurableTools(
   agentId: string,
   runtime: ExtensionRuntime,
@@ -78,7 +101,7 @@ export function createDurableTools(
   deviceTurnToken: (id: ConversationId) => string | undefined,
   roomMembership: (id: ConversationId) => boolean | undefined,
   onInterrupted: () => void,
-  sessionHistory: (id: ConversationId, args: unknown) => Promise<unknown>,
+  sessionHistory: (id: ConversationId, args: unknown, background: boolean) => Promise<unknown>,
   rooms?: RoomStore,
   teamMembership?: (id: ConversationId) => boolean | undefined,
   /** Whether the running turn includes an input no person typed (extension input, subagent report). */
@@ -96,6 +119,8 @@ export function createDurableTools(
   /** The member who started the running room turn. */
   roomRequester?: (id: ConversationId) => Promise<string | undefined>,
   openLoopsReader?: (id: ConversationId) => Promise<{ userId: string; roomId?: string } | undefined>,
+  /** Whether a room conversation can also read the direct chat and private threads of the room owner. */
+  ownerHistory?: (id: ConversationId) => boolean,
 ) {
   /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
   const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
@@ -150,21 +175,7 @@ export function createDurableTools(
         .map((tool) => {
           const descriptor = { ...tool, kind: "extension" as const };
           if (tool.extensionId !== "sessionHistory" || tool.name !== "session_history") return descriptor;
-          if (room) return {
-            ...descriptor,
-            description: "Read-only history for this room only. List the room, search with a case-insensitive substring and role/date filters, or read by r_<n> message IDs. Use from/to for an inclusive range, around+n for neighbors, or full for one message. Follow more: lines to continue.",
-            parameters: {
-              ...tool.parameters,
-              properties: {
-                ...tool.parameters.properties as Record<string, unknown>,
-                session: { type: "string", description: "Optional room:<roomId> reference. Defaults to this room." },
-                from: { type: "string", description: "read: first r_<n> message ID, inclusive" },
-                to: { type: "string", description: "read: last r_<n> message ID, inclusive" },
-                around: { type: "string", description: "read: center r_<n> message ID" },
-                full: { type: "string", description: "read: expand the text of one r_<n> message ID" },
-              },
-            },
-          };
+          if (room) return { ...descriptor, ...roomHistoryDescription(tool.parameters, !!ownerHistory?.(id)) };
           if (legacyHistoryEnabled) descriptor.description += " Older chats from before Durable are in legacy_history.";
           return descriptor;
         }),
@@ -261,7 +272,7 @@ export function createDurableTools(
     }
     if (extensionId === "sessionHistory" && canonicalName === "session_history") {
       signal?.throwIfAborted();
-      return sessionHistory(id, args);
+      return sessionHistory(id, args, !!inheritedBackground);
     }
     const sandboxFiles = sandboxFileAccess?.();
     if (agent.sandbox?.enabled && !sandboxFiles) return { isError: true, error: "Sandbox container is unavailable." };

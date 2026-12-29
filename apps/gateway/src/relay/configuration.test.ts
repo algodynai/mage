@@ -191,6 +191,14 @@ describe("configuration transport", () => {
     expect(localCalls).toEqual([]);
   });
 
+  it("relays the room owner history setting to the owning gateway", async () => {
+    for (const method of ["PUT", "DELETE"]) {
+      const response = await app.request(`${prefix()}/api/rooms/orchard/owner-history`, { method });
+      expect(response.status).toBe(200);
+      expect(records.at(-1)?.url.href).toBe("https://east.test/api/rooms/orchard/owner-history");
+    }
+  });
+
   it("relays room archiving and the archived room list to the owning gateway", async () => {
     for (const method of ["PUT", "DELETE"]) {
       const response = await app.request(`${prefix()}/api/rooms/orchard/archive`, { method });

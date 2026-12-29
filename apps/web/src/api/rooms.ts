@@ -101,6 +101,8 @@ export type RoomDetail = RoomSummary & {
   agents: RoomAgent[];
   hasAgents?: boolean;
   shares: DashboardShare[];
+  /** Absent from the detail of an older linked gateway, which has no such setting. */
+  ownerHistory?: boolean;
 };
 
 export async function fetchRoom(room: RoomRef, signal?: AbortSignal) {
@@ -220,6 +222,8 @@ export const addRoomAgent = (room: RoomRef, agentId: string) =>
   roomRequest<{ ok: true }>(roomPath(room, "/agents"), json("POST", { agentId: roomAgentWireId(agentId, room.gateway) }));
 export const removeRoomAgent = (room: RoomRef, agentId: string) =>
   roomRequest<{ ok: true }>(roomPath(room, "/agents/" + encodeURIComponent(roomAgentWireId(agentId, room.gateway))), { method: "DELETE" });
+export const saveRoomOwnerHistory = (room: RoomRef, ownerHistory: boolean) =>
+  roomRequest<{ ok: true; ownerHistory: boolean }>(roomPath(room, "/owner-history"), { method: ownerHistory ? "PUT" : "DELETE" });
 export const deleteRoom = (room: RoomRef) =>
   roomRequest<{ ok: true }>(roomPath(room, ""), { method: "DELETE" });
 export const leaveRoom = (room: RoomRef, userId: string) =>

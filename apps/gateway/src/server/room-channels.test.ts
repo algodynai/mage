@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { AgentRuntime, ChannelHistoryRequest, ChannelInput, ChannelMessageInput, DeliverySink, ExtensionContext, FeedWindow } from "@mage/shared";
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionHistoryExtension } from "../session-history/index.js";
 import { MemoryDoc } from "../durable/memory.js";
 import { ThreadMap } from "../durable/state.js";
 import { durableStorePath } from "../durable/store-path.js";
@@ -1009,3 +1010,62 @@ it("carries the room's Memory into a renewed room-backed channel thread session"
     await gateway.close();
   }
 }, 40_000);
+
+it("keeps the owner's direct chat out of turns that a channel message starts or joins, and out of bound threads", async () => {
+  const working = vi.fn();
+  const resume = latch();
+  const gateway = await channelGateway({
+    extraYaml: "toolDeferral: { enabled: false }", fixtureExtensions: [sessionHistoryExtension],
+    fixture: { extension: defineExtension({
+      name: "orchard-survey",
+      tools: [defineTool({
+        name: "survey", description: "Survey the orchard.", parameters: { type: "object" },
+        async execute() {
+          working();
+          await resume.promise;
+          return { output: [{ type: "text", text: "Survey complete." }] };
+        },
+      })],
+    }) },
+  });
+  const toolResult = () => {
+    const last = gateway.requests.at(-1)?.messages.filter(({ role }) => role === "toolResult").at(-1);
+    return JSON.stringify(last?.content);
+  };
+  const read = { tool: "session_history", args: { action: "read", session: "durable-main" } };
+  try {
+    const { room, channels } = await createRoom(gateway, "local");
+    gateway.script("Vase filed.");
+    await gateway.send("local", "My private shelf holds a Citrine vase.", { clientSendId: "main" });
+    expect((await gateway.request("local", channels, json("PUT", channel))).ok).toBe(true);
+    expect((await gateway.request("local", room + "/owner-history", { method: "PUT" })).ok).toBe(true);
+    const ask = (clientSendId: string) => gateway.request("local", room + "/messages",
+      json("POST", { clientSendId, message: "@pilot Read my chat." }));
+
+    gateway.script(read, "From the web.");
+    await ask("web");
+    await vi.waitFor(async () => expect((await gateway.feed("local", room)).at(-1)).toMatchObject({ text: "From the web." }));
+    expect(toolResult()).toContain("Citrine vase");
+
+    gateway.script(read, "From the channel.");
+    await gateway.submit(mention(gateway.advance()));
+    await vi.waitFor(() => expect(gateway.posts.at(-1)).toMatchObject({ text: "From the channel." }));
+    expect(toolResult()).toContain("no such session: durable-main");
+
+    gateway.script(read, "From the bound thread.");
+    await gateway.submit(threadMention(gateway.advance(), "Read it here."));
+    await vi.waitFor(() => expect(gateway.posts.at(-1)).toMatchObject({ text: "From the bound thread." }));
+    expect(toolResult()).toContain("no such session: durable-main");
+
+    gateway.script({ tool: "survey" }, read, "Joined by the channel.");
+    await ask("web-again");
+    await vi.waitFor(() => expect(working).toHaveBeenCalled());
+    await gateway.submit(mention(gateway.advance(), { requestId: "event-join", text: "Send it here too." }));
+    resume.release();
+    await vi.waitFor(() => expect(gateway.posts.at(-1)).toMatchObject({ text: "Joined by the channel." }));
+    expect(toolResult()).toContain("no such session: durable-main");
+  } finally {
+    resume.release();
+    await gateway.close();
+  }
+}, 30_000);

@@ -125,7 +125,7 @@ const rules: Rule[] = [
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/(?:messages|close)$/, json: true },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/agents\/[^/]+\/stop$/, json: "optional" },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/reopen$/, bodyless: true },
-  { methods: ["PUT", "DELETE"], path: /^\/api\/rooms\/[^/]+\/(?:pin|archive)$/, bodyless: true },
+  { methods: ["PUT", "DELETE"], path: /^\/api\/rooms\/[^/]+\/(?:pin|archive|owner-history)$/, bodyless: true },
   { methods: ["DELETE"], path: /^\/api\/rooms\/[^/]+(?:\/(?:channels|members|agents|files)\/[^/]+|\/messages\/[^/]+\/mentions\/[^/]+|\/threads\/[^/]+\/messages\/[^/]+\/mentions\/[^/]+)?$/, bodyless: true },
   // Linked administration runs as the key's account. The remote authorizes every operation.
   { methods: ["GET"], path: /^\/api\/admin\/users(?:\/no-team)?$/ },

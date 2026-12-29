@@ -517,3 +517,74 @@ it.each(["reconnected", "archived"] as const)("keeps a private worker report on 
     await hub.close();
   }
 }, 35_000);
+
+it("lets a borrowed agent follow the room's owner history setting, also across a dropped link", async () => {
+  const { hub, desktop, transport } = await linkedGateways({ switchable: true });
+  try {
+    await offered(desktop);
+    hub.script("Vase filed.");
+    await hub.request("alice", "/api/agents/iris/messages", json("POST", { clientSendId: "main", message: "My private shelf holds a Citrine vase." }));
+    await vi.waitFor(async () => expect(JSON.stringify(await (await hub.request("alice", "/api/agents/iris/feed")).json())).toContain("Vase filed."));
+    const creation = await desktop.request("/api/rooms", json("POST", { name: "Orchard", agentIds: ["iris@ridge"] }));
+    const { id } = await creation.json() as { id: string };
+    const room = "/api/rooms/" + id;
+    const agents = async (count: number) => vi.waitFor(async () => {
+      expect((await (await desktop.request(room)).json() as { agents: unknown[] }).agents).toHaveLength(count);
+    }, { timeout: 8_000, interval: 100 });
+    let asked = 0;
+    const read = async () => {
+      const answer = `Checked ${++asked}.`;
+      hub.script({ tool: "session_history", args: { action: "read", session: "durable-main" } }, answer);
+      await desktop.request(room + "/messages", json("POST", { clientSendId: "ask-" + asked, message: "@iris read my chat." }));
+      await vi.waitFor(async () => expect(JSON.stringify(await (await desktop.request(room + "/feed")).json())).toContain(answer),
+        { timeout: 8_000, interval: 100 });
+      return JSON.stringify(hub.requests.at(-1)?.messages.filter(({ role }) => role === "toolResult").at(-1)?.content);
+    };
+    const follows = (expected: string) => vi.waitFor(async () => expect(await read()).toContain(expected), { timeout: 12_000, interval: 100 });
+    const set = async (method: "PUT" | "DELETE") => expect((await desktop.request(room + "/owner-history", { method })).status).toBe(200);
+
+    await agents(1);
+    await follows("no such session: durable-main");
+    await set("PUT");
+    await follows("My private shelf holds a Citrine vase.");
+    await set("DELETE");
+    await follows("no such session: durable-main");
+
+    await set("PUT");
+    await follows("Citrine vase");
+    transport!.setOnline(false);
+    await agents(0);
+    transport!.setOnline(true);
+    await agents(1);
+    await follows("Citrine vase");
+
+    // A turn that already runs loses the setting with the link, before the host can send a new value.
+    const started = latch();
+    const lost = latch();
+    hub.script(async () => {
+      started.resolve();
+      await lost.promise;
+      return { tool: "session_history", args: { action: "read", session: "durable-main" } };
+    }, "Held read done.");
+    await desktop.request(room + "/messages", json("POST", { clientSendId: "held", message: "@iris read my chat." }));
+    await started.promise;
+    transport!.setOnline(false);
+    await agents(0);
+    lost.resolve();
+    await vi.waitFor(() => expect(JSON.stringify(hub.requests.at(-1)?.messages.filter(({ role }) => role === "toolResult").at(-1)?.content))
+      .toContain("no such session: durable-main"), { timeout: 8_000, interval: 100 });
+    transport!.setOnline(true);
+    await agents(1);
+
+    transport!.setOnline(false);
+    await agents(0);
+    await set("DELETE");
+    transport!.setOnline(true);
+    await agents(1);
+    expect(await read()).toContain("no such session: durable-main");
+  } finally {
+    transport?.close();
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);

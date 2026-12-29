@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, within } from "@testing-library/dom";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import type { RoomDetail } from "../../api/rooms";
 import type { createRoomDirectory } from "../../lib/room-agents";
@@ -175,4 +176,71 @@ it("shows live room agent status and counts elapsed time from the request", asyn
     fireEvent.click(working);
     expect(onOpenRun).toHaveBeenCalledWith({ agentId: "pilot", name: "Pilot", messageId: "r_7", runId: "run-1" });
   } finally { stop(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+/** The panel of a room with one agent. `refresh` answers with the value that the gateway stored. */
+function historyPanel(fields: Partial<RoomDetail>, save: () => Response = () => Response.json({ ok: true, ownerHistory: true }), refreshes = true) {
+  const person = { id: "u1", name: "Ada" };
+  const agents = [{ id: "pilot", name: "Pilot", wireId: "pilot" }];
+  const [detail, setDetail] = createSignal({ id: "r1", name: "Harvest", role: "owner", ownerUserId: person.id, owner: person,
+    people: [person], agents, shares: [], ...fields } as RoomDetail);
+  const directory = { available: () => [], loading: () => false, refresh: () => undefined } as unknown as ReturnType<typeof createRoomDirectory>;
+  const request = vi.fn(async (_url: string, _init?: RequestInit) => save());
+  vi.stubGlobal("fetch", request);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const stop = render(() => <RoomPanel room={{ id: "r1" }} detail={detail()} agents={agents} directory={directory} multiUser={false}
+    status={{}} filesLoading={false} filesError={false} onOpenRun={() => undefined} onOpenFile={() => undefined}
+    onRefresh={async () => { if (refreshes) setDetail((current) => ({ ...current, ownerHistory: request.mock.lastCall![1]!.method === "PUT" })); return refreshes; }}
+    onRefreshFiles={() => undefined} onUpload={() => undefined} onDropFiles={() => undefined} uploading={false}
+    onShare={() => undefined} onClose={() => undefined} onExit={() => undefined} />, host);
+  const text = within(host);
+  return { text, request, toggle: () => text.queryByRole("switch", { name: "Agents can read your private chats" }),
+    done: () => { stop(); host.remove(); vi.unstubAllGlobals(); } };
+}
+
+it("lets the owner turn private chat reading on and off", async () => {
+  const { text, request, toggle, done } = historyPanel({ ownerHistory: false });
+  try {
+    expect(text.getByText("Each agent here can read your direct chat and private threads with it. People in this room can see private content in its replies. Turning this off does not erase what agents already read or posted.")).toBeTruthy();
+    expect(toggle()!.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle()!);
+    await vi.waitFor(() => expect(toggle()!.getAttribute("aria-checked")).toBe("true"));
+    expect(request.mock.lastCall![0]).toBe("/api/rooms/r1/owner-history");
+    expect(request.mock.lastCall![1]!.method).toBe("PUT");
+    await vi.waitFor(() => expect(toggle()!.getAttribute("aria-busy")).toBeNull());
+    fireEvent.click(toggle()!);
+    await vi.waitFor(() => expect(toggle()!.getAttribute("aria-checked")).toBe("false"));
+    expect(request.mock.lastCall![1]!.method).toBe("DELETE");
+  } finally { done(); }
+});
+
+it("does not offer private chat reading to a member who is not the owner", () => {
+  const { toggle, done } = historyPanel({ role: "write", ownerHistory: true });
+  try { expect(toggle()).toBeNull(); } finally { done(); }
+});
+
+it("hides private chat reading for a room detail without the setting, as an older linked gateway sends it", () => {
+  const { toggle, done } = historyPanel({});
+  try { expect(toggle()).toBeNull(); } finally { done(); }
+});
+
+it("keeps the stored value and shows the error when private chat reading cannot be saved", async () => {
+  const { text, toggle, done } = historyPanel({ ownerHistory: false },
+    () => Response.json({ error: "Only the owner can change this" }, { status: 403 }));
+  try {
+    fireEvent.click(toggle()!);
+    const alert = await vi.waitFor(() => text.getByRole("alert"));
+    expect(alert.textContent).toBe("Only the owner can change this");
+    expect(toggle()!.getAttribute("aria-checked")).toBe("false");
+    expect(toggle()!.getAttribute("aria-busy")).toBeNull();
+  } finally { done(); }
+});
+
+it("shows the saved value when the room cannot be read again after a save", async () => {
+  const { toggle, done } = historyPanel({ ownerHistory: false }, undefined, false);
+  try {
+    fireEvent.click(toggle()!);
+    await vi.waitFor(() => expect(toggle()!.getAttribute("aria-checked")).toBe("true"));
+  } finally { done(); }
 });

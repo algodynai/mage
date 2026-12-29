@@ -37,12 +37,14 @@ export type ReadableConversation = {
 };
 
 export async function durableSessionHistory(raw: unknown, audience: ReadableConversation[]) {
-  const ids = audience[0]?.messageIds ?? durableHistoryIds;
-  const parsed = ids.args.safeParse(raw);
+  // The conversation decides the format of its message IDs, so resolve it before the IDs are checked.
+  const session = SessionHistoryArgsSchema.pick({ session: true }).safeParse(raw).data?.session;
+  const named = audience.find(({ ref }) => ref === session);
+  if (session !== undefined && !named) return `no such session: ${session}`;
+  const parsed = (named ?? audience[0])?.messageIds.args.safeParse(raw) ?? durableHistoryIds.args.safeParse(raw);
   if (!parsed.success) return invalidResult(parsed.error.message);
   const args = parsed.data;
   const scoped = args.session === undefined ? audience : audience.filter(({ ref }) => ref === args.session);
-  if (args.session !== undefined && !scoped.length) return `no such session: ${args.session}`;
   if (args.action === "read") {
     const target = args.session === undefined ? scoped.find(({ current }) => current) : scoped[0];
     if (!target) return args.session === undefined ? "no conversations" : `no such session: ${args.session}`;

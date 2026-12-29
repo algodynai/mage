@@ -6,7 +6,7 @@ import type { ChatProjectFile } from "../../api/chat-projects";
 import type { DashboardShare } from "../../api/dashboards";
 import {
   addRoomAgent, deleteRoom, deleteRoomFile, fetchRoomMessage, leaveRoom, removeRoomAgent, roomHref, saveRoomSharing,
-  roomAgentLabel, saveRoomText, type RoomDetail, type RoomRef, type RoomScope,
+  roomAgentLabel, saveRoomOwnerHistory, saveRoomText, type RoomDetail, type RoomRef, type RoomScope,
 } from "../../api/rooms";
 import { registerNova } from "../../lib/nova";
 import { refreshRooms, sidebarRooms } from "../../lib/rooms";
@@ -22,6 +22,7 @@ import { formatFileSize } from "../../lib/attachments";
 import { formatFeedDay } from "../chat/FeedTranscript";
 import { ActionMenu as Menu, createMenuDismiss } from "../ui/ActionMenu";
 import { Button } from "../ui/Button";
+import { Switch } from "../ui/Switch";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { RoomAgentAvatar, RoomPersonAvatar } from "./RoomAgentAvatar";
 import { Tooltip } from "../ui/Tooltip";
@@ -312,6 +313,7 @@ export function RoomPanel(props: {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const [peopleError, setPeopleError] = createSignal("");
+  const [historyError, setHistoryError] = createSignal("");
   const [fileError, setFileError] = createSignal("");
   const [confirm, setConfirm] = createSignal(false);
   const [confirmError, setConfirmError] = createSignal("");
@@ -343,6 +345,20 @@ export function RoomPanel(props: {
       await props.onRefresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not update agents.");
+    } finally { setBusy(false); }
+  }
+  const [savedHistory, setSavedHistory] = createSignal<boolean>();
+  async function setOwnerHistory(on: boolean) {
+    if (busy()) return;
+    setHistoryError("");
+    setBusy(true);
+    try {
+      await saveRoomOwnerHistory(props.room, on);
+      // The save is done. Show it also when the room cannot be read again.
+      setSavedHistory(on);
+      if (await props.onRefresh()) setSavedHistory(undefined);
+    } catch (reason) {
+      setHistoryError(reason instanceof Error ? reason.message : "Could not update private chat reading.");
     } finally { setBusy(false); }
   }
   async function setAccess(id: string, mode: "read" | "write" | "remove") {
@@ -387,6 +403,7 @@ export function RoomPanel(props: {
   const exitLabel = () => owner() ? "Delete room" : "Leave room";
   const exitIcon = (): "trash-2" | "log-out" => owner() ? "trash-2" : "log-out";
 
+  const historyHelp = createUniqueId();
   let filesGroup!: HTMLDivElement;
   const isPhone = useIsPhone();
   let agentList!: HTMLUListElement;
@@ -457,6 +474,17 @@ export function RoomPanel(props: {
           }}</For>
         </ul>
         <Show when={error()}><p class="room-panel-error" role="alert">{error()}</p></Show>
+        <Show when={owner() && props.detail.ownerHistory !== undefined}>
+          <div class="room-panel-history">
+            <Switch aria-label="Agents can read your private chats" aria-describedby={historyHelp} checked={savedHistory() ?? props.detail.ownerHistory === true}
+              busy={busy()} onChange={(on) => void setOwnerHistory(on)} />
+            <div>
+              <p class="room-panel-history-label">Agents can read your private chats</p>
+              <p class="room-panel-history-help" id={historyHelp}>Each agent here can read your direct chat and private threads with it. People in this room can see private content in its replies. Turning this off does not erase what agents already read or posted.</p>
+              <Show when={historyError()}><p class="room-panel-error" role="alert">{historyError()}</p></Show>
+            </div>
+          </div>
+        </Show>
       </Group>
       <div ref={filesGroup}>
         <Group title="Files" count={props.files?.items.length} lead="Every person and agent in the room can read and change these."

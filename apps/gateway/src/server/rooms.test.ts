@@ -31,7 +31,7 @@ it("keeps an existing project private and opens its room for the local owner", a
     expect(detail.status).toBe(200);
     expect(await detail.json()).toEqual({
       id: project.id, name: "Orchard", ownerUserId: "local", role: "owner", archived: false,
-      owner: { id: "local", name: "Local user" }, shares: [], people: [{ id: "local", name: "Local user", image: null }], agents: [],
+      owner: { id: "local", name: "Local user" }, shares: [], people: [{ id: "local", name: "Local user", image: null }], agents: [], ownerHistory: false,
     });
     expect(await list()).toEqual({ items: [
       { id: project.id, name: "Orchard", ownerUserId: "local", role: "owner", archived: false, pinned: false, unread: false, working: false },
@@ -370,7 +370,7 @@ it("manages room shares and only ends a watch when effective access is lost", as
     expect((await share([], "bob")).status).toBe(403);
     expect((await gateway.request("dave", room)).status).toBe(404);
     expect(await (await gateway.request("bob", room)).json()).toEqual({
-      id, name: "Orchard", role: "write", archived: false, ownerUserId: aliceId, owner: { id: aliceId, name: "alice" },
+      id, name: "Orchard", role: "write", archived: false, ownerHistory: false, ownerUserId: aliceId, owner: { id: aliceId, name: "alice" },
       shares: expect.arrayContaining([bob, carol]),
       people: expect.arrayContaining([
         { id: aliceId, name: "alice", image: null }, { id: bobId, name: "bob", image: null }, { id: carolId, name: "carol", image: null },

@@ -126,3 +126,27 @@ it("never closes or digests a thread on a replica, but still closes an idle one 
     expect(store.events(roomB, 0, 99).map(({ text }) => text)).toEqual([expect.stringContaining("closed")]);
   });
 });
+
+it("keeps the channel origin of an agent message on a mirror of the room", () => {
+  const directories = [mkdtempSync(join(tmpdir(), "mage-host-")), mkdtempSync(join(tmpdir(), "mage-mirror-"))] as const;
+  const host = new RoomStore(directories[0]);
+  const mirror = new RoomStore(directories[1]);
+  try {
+    host.ensureRoom(roomA, "local", 1_000);
+    expect(mirror.ensureMirror(roomA, "local", "ridge#1")).toBe(true);
+    const starter = { id: "slack:T1:U1", name: "Morgan", surface: "slack" };
+    const { row } = host.append(roomA, "pilot:1", { id: "pilot", name: "Pilot" }, "@iris check the pears", {
+      kind: "user", mentions: ["iris"],
+      agentPost: { agentId: "pilot", starter },
+    });
+
+    mirror.applyMirrorRows(roomA, [host.peerRow(row)]);
+
+    expect(mirror.mentionLog.starterOf(roomA, undefined, row.id))
+      .toEqual({ id: "slack:T1:U1", name: "Morgan", surface: "slack" });
+  } finally {
+    host.close();
+    mirror.close();
+    for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+  }
+});

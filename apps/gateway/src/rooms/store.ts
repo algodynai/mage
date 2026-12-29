@@ -7,7 +7,7 @@ import type { FeedSelector } from "../durable/feed.js";
 import type { RoomDeliveryRoute } from "../durable/delivery.js";
 import { snapshotDatabase } from "../durable-mode/backup.js";
 import type { WebSender } from "../durable/contract.js";
-import { GROUP_RESUMING, GROUP_WAITING, MentionLog, migrateMentionLog, type RoomResume } from "./mention-log.js";
+import { GROUP_RESUMING, GROUP_WAITING, MentionLog, migrateMentionLog, type RoomResume, type RunStarter } from "./mention-log.js";
 import { projectRoomMessage, type RoomMessage, type RoomMessageAttachment } from "./projection.js";
 import { ChatProjectStore, isSafeChatProjectId } from "../chat-projects/store.js";
 import { canUseRooms } from "./access.js";
@@ -129,6 +129,7 @@ export type RoomEvent =
   | { type: "appended"; roomId: string; row: RoomMessage }
   | { type: "threadAppended"; roomId: string; threadId: string; row: RoomMessage }
   | { type: "accessChanged"; roomId: string; userId?: string }
+  | { type: "ownerHistoryChanged"; roomId: string }
   | { type: "agentAdded"; roomId: string; agentId: string }
   | { type: "mirrorSynced"; roomId: string; agentId: string }
   | { type: "agentRemoved"; roomId: string; agentId: string; membership: RoomMembership }
@@ -136,6 +137,9 @@ export type RoomEvent =
   | { type: "roomDeleted"; roomId: string; memberships: RoomMembership[] }
   /** The host of a mirror room sent a resume input for a local agent. */
   | { type: "resume"; roomId: string; threadId?: string; agentId: string };
+
+/** A room row as a linked gateway gets it: it also names a channel starter, so the mirror knows the origin. */
+export type PeerRoomMessage = RoomMessage & { starter?: RunStarter };
 
 type StoredMention = RoomMention & { reason?: NonNullable<RoomMention["notStarted"]>["reason"]; note?: string; pending?: number };
 
@@ -189,6 +193,7 @@ function migrate(db: Database.Database) {
     const roomColumns = db.pragma("table_info(rooms)") as { name: string }[];
     if (!roomColumns.some(({ name }) => name === "hostPeer")) db.exec("ALTER TABLE rooms ADD COLUMN hostPeer TEXT");
     if (!roomColumns.some(({ name }) => name === "archivedAt")) db.exec("ALTER TABLE rooms ADD COLUMN archivedAt INTEGER");
+    if (!roomColumns.some(({ name }) => name === "ownerHistory")) db.exec("ALTER TABLE rooms ADD COLUMN ownerHistory INTEGER NOT NULL DEFAULT 0");
     const userStateColumns = db.pragma("table_info(room_user_state)") as { name: string }[];
     if (!userStateColumns.some(({ name }) => name === "threadBaselineAt")) {
       db.exec("ALTER TABLE room_user_state ADD COLUMN threadBaselineAt INTEGER");
@@ -667,6 +672,24 @@ export class RoomStore {
     this.open().prepare("UPDATE rooms SET archivedAt = ? WHERE id = ?").run(archived ? Date.now() : null, roomId);
   }
 
+  /** Whether agents in the room may read the owner's direct chat and private threads. A mirror has its host's value. */
+  ownerHistory(roomId: string): boolean {
+    const room = this.room(roomId);
+    if (!room) return false;
+    if (room.hostPeer) return !!this.linked?.ownerHistory(room.hostPeer, roomId);
+    return !!this.open().prepare("SELECT ownerHistory FROM rooms WHERE id = ?").pluck().get(roomId);
+  }
+
+  setOwnerHistory(roomId: string, enabled: boolean) {
+    this.open().prepare("UPDATE rooms SET ownerHistory = ? WHERE id = ?").run(enabled ? 1 : 0, roomId);
+    this.emit({ type: "ownerHistoryChanged", roomId });
+  }
+
+  peerRow(row: RoomMessage, threadId?: string): PeerRoomMessage {
+    const starter = this.mentionLog.starterOf(row.roomId, threadId, row.id);
+    return starter?.surface ? { ...row, starter } : row;
+  }
+
   setPinned(roomId: string, userId: string, pinned: boolean) {
     this.open().prepare(`
       INSERT INTO room_user_state (roomId, userId, pinned) VALUES (?, ?, ?)
@@ -1000,7 +1023,7 @@ export class RoomStore {
     else db.prepare(`INSERT INTO room_thread_log (threadId, ${columns}) VALUES (@threadId, ${values})`).run({ ...row, threadId });
   }
 
-  applyMirrorRows(roomId: string, rows: readonly RoomMessage[]): number {
+  applyMirrorRows(roomId: string, rows: readonly PeerRoomMessage[]): number {
     if (!this.room(roomId)?.hostPeer) throw new Error("Mirror room required");
     const db = this.open();
     const inserted: RoomMessage[] = [];
@@ -1010,12 +1033,13 @@ export class RoomStore {
       for (const row of rows) {
         if (row.roomId !== roomId || row.seq > seq + 1) break;
         if (row.seq <= seq) continue;
-        const { mentions, ref, completion, attachments } = row;
+        const { mentions, ref, completion, attachments, starter, ...stored } = row;
         this.insertLog({
-          ...row, authorKind: row.authorKind ?? "user", agentId: row.agentId ?? null, surface: row.surface ?? null,
+          ...stored, authorKind: row.authorKind ?? "user", agentId: row.agentId ?? null, surface: row.surface ?? null,
           mentions: JSON.stringify(mentions ?? []), ref: ref ? JSON.stringify(ref) : null, completion: completion ? JSON.stringify(completion) : null,
           attachments: attachments?.length ? JSON.stringify(attachments) : null,
         });
+        if (starter) db.prepare("UPDATE room_log SET starter = ? WHERE roomId = ? AND id = ?").run(JSON.stringify(starter), roomId, row.id);
         const addMention = db.prepare("INSERT INTO room_mentions (roomId, messageId, agentId, state, replyId) VALUES (?, ?, ?, ?, ?)");
         for (const agentId of new Set(mentions ?? [])) {
           const member = members.get(agentId);
@@ -1040,7 +1064,7 @@ export class RoomStore {
    * Copies host rows of one thread onto the replica, in order, creating the thread on first sight.
    * Thread sequence numbers are their own namespace, so mentions need no join check.
    */
-  applyMirrorThreadRows(roomId: string, thread: RoomThreadMirror, rows: readonly RoomMessage[]): number {
+  applyMirrorThreadRows(roomId: string, thread: RoomThreadMirror, rows: readonly PeerRoomMessage[]): number {
     if (!this.room(roomId)?.hostPeer) throw new Error("Mirror room required");
     const db = this.open();
     const inserted: RoomMessage[] = [];
@@ -1055,12 +1079,13 @@ export class RoomStore {
       for (const row of rows) {
         if (row.roomId !== roomId || row.seq > seq + 1) break;
         if (row.seq <= seq) continue;
-        const { mentions, ref, completion, attachments } = row;
+        const { mentions, ref, completion, attachments, starter, ...stored } = row;
         this.insertLog({
-          ...row, authorKind: row.authorKind ?? "user", agentId: row.agentId ?? null, surface: row.surface ?? null,
+          ...stored, authorKind: row.authorKind ?? "user", agentId: row.agentId ?? null, surface: row.surface ?? null,
           mentions: JSON.stringify(mentions ?? []), ref: ref ? JSON.stringify(ref) : null, completion: completion ? JSON.stringify(completion) : null,
           attachments: attachments?.length ? JSON.stringify(attachments) : null,
         }, thread.threadId);
+        if (starter) db.prepare("UPDATE room_thread_log SET starter = ? WHERE threadId = ? AND id = ?").run(JSON.stringify(starter), thread.threadId, row.id);
         const addMention = db.prepare(
           "INSERT INTO room_thread_mentions (roomId, threadId, messageId, agentId, state, replyId) VALUES (?, ?, ?, ?, ?, ?)");
         for (const agentId of new Set(mentions ?? [])) {

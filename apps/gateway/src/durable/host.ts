@@ -59,7 +59,7 @@ import { turnPlanTools } from "./turn-plan.js";
 import { MemoryKeeper, type KeeperOptions, type ReadOpenQuestions, type TeamOutcomes } from "./keeper.js";
 import { packTeamOutcomes } from "./team-outcomes.js";
 import { createMemoryTools, runMemoryTool, type KeeperRunArgs, type MemoryAccess } from "./memory-tools.js";
-import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, setLoopClosed, threadDigest, type Topic } from "./memory.js";
+import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, setLoopClosed, threadDigest, type Topic, recentClosed, CLOSED_MS, type ClosedTopic } from "./memory.js";
 import { durableHistoryIds, durableSessionHistory, type ReadableConversation } from "./session-history.js";
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied } from "./tools.js";
@@ -234,7 +234,7 @@ type ChildAdmission = {
 export type AgentCallerContext = Pick<AskToolInput, "owner" | "userName" | "caller">;
 
 /** One memory document with its open loops. `teamParent` is `teamjob:<id>` or `hook:<name>`. */
-export type LoopMemory = { key: string; roomId?: string; teamParent?: string; topics: readonly Topic[] };
+export type LoopMemory = { key: string; roomId?: string; teamParent?: string; topics: readonly Topic[]; closed: readonly ClosedTopic[] };
 
 export class DurableHost {
   readonly deliveries: DeliveryQueue;
@@ -1954,14 +1954,15 @@ export class DurableHost {
     }, context);
   }
 
-  async closeThread(owner: string, id: string, generation: number) {
+  /** `reason` is set only when the agent closes. A close by the user writes no record. */
+  async closeThread(owner: string, id: string, generation: number, reason?: string) {
     if (id === DURABLE_MAIN_SESSION_ID || id === "main") throw new ThreadError(400, "Main cannot be closed");
     const record = await this.requireThread(owner, id);
     const conversation = await this.threadConversation(record);
     return this.mutateConversation(conversation.id, async () => {
       const thread = await this.requireThread(owner, id);
       if (thread.generation !== generation) throw new ThreadError(409, "Stale generation");
-      if (!thread.closed) await this.archiveThread(conversation, id, false);
+      if (!thread.closed) await this.archiveThread(conversation, id, false, reason);
       const closed = await this.finishThreadClose(id, { ...thread, closed: true }, conversation, true);
       await this.publishThreadUpdate(owner, id);
       return closed;
@@ -1976,7 +1977,9 @@ export class DurableHost {
 
   private async threadCloseTool(caller: ConversationId, args: unknown) {
     const owner = this.owners.get(caller)!;
-    const input = (args as { thread?: unknown } | undefined)?.thread;
+    const { thread: input, reason: given } = (args ?? {}) as { thread?: unknown; reason?: unknown };
+    const reason = typeof given === "string" ? oneLine(given) : "";
+    if (!reason) return { isError: true, error: "reason is required: say in one line why you close the thread." };
     // Only an omitted input means the current thread. An empty reference names no thread.
     const id = typeof input === "string" ? input.trim().replace(/^thread:/, "") : this.threadIds.get(caller) ?? DURABLE_MAIN_SESSION_ID;
     try {
@@ -1993,10 +1996,11 @@ export class DurableHost {
         await this.harness.commit(async (tx) => {
           const stored = (await tx.doc(ThreadMap)).threads[id]!;
           stored.closeRequest = stored.generation;
+          stored.closeReason = reason;
         }, context);
         return "This thread closes after your reply.";
       }
-      await this.closeThread(owner, id, thread.generation);
+      await this.closeThread(owner, id, thread.generation, reason);
       return `Closed thread ${JSON.stringify(title)}.`;
     } catch (error) {
       if (error instanceof ThreadError) return { isError: true, error: error.message };
@@ -2073,14 +2077,16 @@ export class DurableHost {
     }
   }
 
-  private async archiveThread(conversation: Conversation, id: string, onlyIfIdle: boolean) {
+  private async archiveThread(conversation: Conversation, id: string, onlyIfIdle: boolean, reason?: string) {
     const archived = await conversation.commit(async (tx) => {
       if ((await tx.doc(LiveDoc, conversation.id)).run) {
         if (onlyIfIdle) return false;
         throw new ThreadError(409, "Stop the thread before closing it");
       }
       if (onlyIfIdle && (await tx.doc(InboxDoc, conversation.id)).items.some(({ mode }) => mode !== "write")) return false;
-      (await tx.doc(ThreadMap)).threads[id]!.closed = true;
+      const thread = (await tx.doc(ThreadMap)).threads[id]!;
+      thread.closed = true;
+      if (reason !== undefined) thread.agentClose = { reason, at: this.now(), generation: thread.generation };
       return true;
     }, context);
     if (archived) {
@@ -2138,7 +2144,7 @@ export class DurableHost {
         // A message that waits for admission must reach an open thread.
         if (requested && this.admissions.has(thread.conversationId)) return;
         const conversation = await this.threadConversation(thread);
-        if (!thread.closed && !await this.archiveThread(conversation, id, true)) return;
+        if (!thread.closed && !await this.archiveThread(conversation, id, true, requested ? thread.closeReason : undefined)) return;
         await this.finishThreadClose(id, { ...thread, closed: true }, conversation, requested);
         if (requested) await this.publishThreadUpdate(thread.owner, id);
       });
@@ -2399,7 +2405,10 @@ export class DurableHost {
           const mode = resolveQueueMode(agent, { durable: true });
           const background = !isHumanInput(source);
           // A new message from the user cancels a close that the agent asked for.
-          if (!background) delete thread?.closeRequest;
+          if (!background) {
+            delete thread?.closeRequest;
+            delete thread?.closeReason;
+          }
           const interruptRunId = mode === "interrupt" && !background && live.run &&
             await inputsFromRequester(tx, id, live.run.inputs, source)
             ? await runIdFor(this.harness, conversation, live.run, tx)
@@ -3318,7 +3327,7 @@ export class DurableHost {
    * jobs and team webhooks when they may read the team runs. The caller checks the rooms.
    */
   async loopMemory(owner: string, roomIds: readonly string[]): Promise<LoopMemory[]> {
-    const documents: Omit<LoopMemory, "topics">[] = [
+    const documents: Omit<LoopMemory, "topics" | "closed">[] = [
       ...(await this.mayReadFeed(owner, owner) ? [{ key: "user:" + owner }] : []),
       ...roomIds.map((roomId) => ({ key: "room:" + roomId, roomId })),
     ];
@@ -3330,7 +3339,12 @@ export class DurableHost {
     }
     const read = await Promise.all(documents.map(async (document) => {
       const memory = await this.harness.snapshot(MemoryDoc, document.key, context);
-      return memory && { ...document, topics: memory.topics.filter(({ kind }) => kind === "open") };
+      if (!memory) return;
+      const topics = memory.topics.filter(({ kind }) => kind === "open");
+      // The newest record of each loop that is not open again. A person's own close is not listed.
+      const closed = new Map(recentClosed(memory, this.now()).map((record) => [record.id, record]));
+      for (const { id } of topics) closed.delete(id);
+      return { ...document, topics, closed: [...closed.values()].filter((record) => !record.closed.by.startsWith("user:")) };
     }));
     return read.filter((document) => document !== undefined);
   }
@@ -3436,6 +3450,16 @@ export class DurableHost {
   async loopThreadTitles(owner: string) {
     if (!await this.mayReadFeed(owner, owner)) return new Map<string, string>();
     return new Map(Object.entries(await this.threadsFor(owner)).map(([id, thread]) => [id, thread.title ?? "New thread"]));
+  }
+
+  /** The private threads of `owner` that the agent closed in the last 7 days, and that are still closed by that close. */
+  async loopClosedThreads(owner: string) {
+    if (!await this.mayReadFeed(owner, owner)) return [];
+    return Object.entries(await this.threadsFor(owner)).flatMap(([id, thread]) => {
+      const close = thread.agentClose;
+      if (!thread.closed || !close || close.generation !== thread.generation || this.now() - close.at > CLOSED_MS) return [];
+      return [{ id, title: thread.title ?? "New thread", at: close.at, reason: close.reason }];
+    });
   }
 
   /** The conversations of the open-loops list. A thread that does not exist gives no conversation. */

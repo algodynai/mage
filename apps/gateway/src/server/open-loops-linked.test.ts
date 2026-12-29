@@ -441,3 +441,33 @@ it("names a linked gateway with a broken list, and answers with what the person 
     await hub.close();
   }
 }, 90_000);
+
+type Closed = { id: string; text: string; href: string; gateway?: string; agent: { id: string }; closed: { reason?: string } };
+const linkedClosed = async (desktop: Desktop) => (await call(desktop.request(relay + "/api/me/open-loops"))).closed as Closed[];
+
+it("lists a closed item of a linked gateway with the names of this gateway, and reopens it", async () => {
+  const { hub, desktop } = await linkedGateways();
+  try {
+    await hubLoops(hub);
+    await post(hub, { agent: "pilot", key: "gate", question: "Which gate opens?", context: "Two gates are built." });
+    await call(hub.request("alice", "/api/me/open-loops/posts",
+      json("DELETE", { agent: "pilot", key: "gate", reason: "The east gate." })));
+
+    const [closed] = await linkedClosed(desktop);
+    expect(closed).toMatchObject({ text: "Which gate opens?", gateway: "ridge", agent: { id: "pilot@ridge" }, href: "/chat/pilot%40ridge",
+      closed: { reason: "The east gate." } });
+    expect(closed!.id.endsWith("@ridge")).toBe(true);
+
+    expect(await call(setHandled(desktop, closed!.id.replace(/@ridge$/, ""), 0, false))).toEqual({ ok: true });
+    expect(await linkedClosed(desktop)).toEqual([]);
+    expect((await linkedLoops(desktop)).map(({ id }) => id)).toEqual([closed!.id]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);
+
+it("reads a linked list from before the closed items as one with none", async () => {
+  const { suffixOpenLoops } = await import("../relay/open-loops.js");
+  expect(suffixOpenLoops({ items: [], questionCheck: true }, "ridge")).toEqual({ items: [], closed: [], questionCheck: true });
+});

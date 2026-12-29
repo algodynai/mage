@@ -511,7 +511,7 @@ call moves the sidebar mark of that agent, for the account of the link only, up 
 
 ### Open loops
 
-`GET /api/me/open-loops` returns `{ items, questionCheck }` for the caller: all visible
+`GET /api/me/open-loops` returns `{ items, closed, questionCheck }` for the caller: all visible
 continuous-session agents and all rooms that the caller can open. Each item is:
 
 ```ts
@@ -573,10 +573,40 @@ it, and a delete removes them. A thread that closes by itself keeps them. A room
 only while that person can open the room. When the questions of a person change, that
 person gets an `agent_activity` frame. A failed check changes nothing.
 
+#### Closed by agents
+
+`closed` holds what an agent or the memory keeper closed in the last 7 days, newest close first:
+
+```ts
+type ClosedLoop = {
+  id: string; // the ID that the item has when it is open
+  type: "question" | "loop" | "thread";
+  agent: OpenLoop["agent"];
+  place: OpenLoop["place"];
+  text: string; // as in the open list: question, loop title or thread title
+  href: string;
+  source?: OpenLoop["source"];
+  gateway?: string; // linked items only
+  closed: { at: number; by: "agent" | "keeper"; reason?: string; unanswered: boolean };
+};
+```
+
+- `reason` is one line of at most 240 characters. A record from before this field has none.
+- `unanswered` is true when the item waited for the caller, an agent closed it and did not say `answered`.
+  It is false for a thread, for an item that did not wait and for each close by the keeper.
+- The people who see a closed item are the people who saw it while it was open, with the same checks at
+  each read: a question or posted item shows to its person, a thread to its owner, and a memory loop to
+  each person who can open that memory.
+- A close by the person, a job that clears its failure, an answer that the question check finds and the
+  idle close of a channel thread give no record. A thread with no message from the user is deleted.
+- Reopen: `PUT /api/me/open-loops/handled` with `handled: false` for a question, a posted item or a memory
+  loop (404 after 7 days), and `POST /api/agents/:id/threads/:threadId/reopen` for a thread.
+- A thread close does not touch its questions. A question stays `waiting`.
+
 #### Linked gateways
 
 A list has the items of the gateway that answers only. A linked gateway never passes on the items of its own
-links. To read a linked list, call `GET /api/relay/gateways/<name>/api/me/open-loops` for each linked gateway.
+links. The relay changes `closed` as it changes `items`, and gives an empty `closed` for an older linked gateway. To read a linked list, call `GET /api/relay/gateways/<name>/api/me/open-loops` for each linked gateway.
 The linked gateway answers as the account of the link, with its own checks. The relay changes these fields:
 
 | Field | Value |
@@ -633,6 +663,8 @@ Slack and Mattermost places that are not a room have no page, so their loops are
 - `handled: true` closes the loop in memory, for all people who see it. `handled: false`
   puts it back with the same ID, fields and dates, also when it became a decision. Undo works
   for 7 days. `at` in the body has no effect.
+- An agent closes a loop of the memory of its own conversation with `topics_update`. `resolve` and `drop`
+  of an open loop need `note`, the reason, and take `answered`.
 - A repeated close or Undo succeeds and changes nothing. An unknown ID and a forbidden ID
   both give 404.
 - Memory loops need no `maintenance` model.
@@ -661,7 +693,8 @@ of that room, and asks no linked gateway.
 
 The result has `items` (at most 50), `total`, `counts`, `remaining`, `missingGateways`, `questionCheck` and `note`.
 Each item has `type`, `status`, `agent`, `agentId`, `gateway`, `place`, `text`, `due`, `since`, `age`, `link` and
-`source`. `total` and `counts` cover the whole list.
+`source`. `total` and `counts` cover the whole list. A question or posted item of the agent of the run on
+this gateway also has `id`, for `open_loops_withdraw`. The list has no closed items.
 
 #### Post and withdraw
 
@@ -674,10 +707,16 @@ Native subagents do not get them.
   `suggestedAnswer?` (1,000), `due?` (`YYYY-MM-DD`), `source?` (`{ url, title? }`, `http`
   or `https`), `waiting?` (default `true`), and `person?` (account ID or email, multi-user
   only). The result is `{ person: { id, name }, status: "new" | "updated" }`.
-- `open_loops_withdraw`: `key`, `person?`.
+- `open_loops_withdraw`: `reason` (required, one line), exactly one of `key` and `id`, `answered?` and
+  `person?`. `answered: true` says that the person answered the question, here or elsewhere. The item goes to
+  `closed` with the reason.
+  - By `id`: only an item that `open_loops_list` can show in this run. A run without a person cannot use `id`.
+  - By `key`: from any run of the agent. In a room that other people can read, only an item that the list of
+    the run shows. A room run without a person withdraws nothing.
+  - An unknown item, an item of another agent and a hidden item give the same message.
 - A scheduled job with the delivery target `openLoops` posts an item with the key `job:<job id>`. Its context starts with the count and the time of the last run. A tool call, a job script and these routes cannot change or withdraw it, also with the same key.
 - Outside a run, `POST /api/me/open-loops/posts` posts and `DELETE` on the same path
-  withdraws. The JSON body is `agent` and the fields of the tool. The result is the same.
+  withdraws. The JSON body is `agent` and the fields of the tool (a withdraw takes no `id`). The result is the same.
   `agent` must be an agent that the caller can see and that can run in continuous sessions,
   else 404. The item goes to the caller only: another `person` gets 403.
 - In a run, the agent is the agent of the run. Agent, person and key name one item, so a
@@ -690,7 +729,8 @@ Native subagents do not get them.
   Both show without a `maintenance` model.
 - The item keeps the chat of the run when the person can open it. A question that the agent
   posts and also asks in the reply of that run shows once.
-- A handled posted item stays 30 days. A new post under its key opens it again.
+- A handled posted item stays 30 days. A new post under its key opens it again and removes the record of a
+  close. A question that an agent withdrew stays 7 days.
 - The exchange of a posted item is `{ reply: { text, at } }`: the context, then the
   suggested answer.
 - `PUT /api/me/open-loops/handled` with `handled: true` also takes `thread`: a private
@@ -1294,6 +1334,9 @@ row for that thread. Reopening finishes pending close effects and preserves
 the digest. Reopening an already open thread returns its current generation.
 Each close of a private thread, by this route or by the agent's `thread_close`
 tool, publishes `history_updated` with `sessionId: "thread:<id>"` to the owner.
+
+The agent's `thread_close` needs `reason`, one line. The thread then shows in `closed` of
+`GET /api/me/open-loops` for 7 days. A reopen or a new message cancels the record or the request.
 
 Delete requires a closed thread and returns 409 `Close the thread before deleting it`
 for an open thread. Deleting `main` or `durable-main` returns 400

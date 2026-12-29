@@ -14,6 +14,8 @@ type Options = {
   sourceTitle?: string;
   waiting?: boolean;
   person?: string;
+  reason?: string;
+  answered?: boolean;
 };
 
 function fail(message: string) {
@@ -98,5 +100,7 @@ export function registerOpenLoopCommands(program: Command): void {
     .option("--source-url <url>", "http or https link")
     .option("--source-title <title>", "Title of the link")
     .option("--no-waiting", "A loop that does not wait for the person");
-  command("withdraw", "Withdraw an item by its key");
+  command("withdraw", "Withdraw an item by its key")
+    .option("--reason <text>", "Why it is settled, in one line. The person reads it")
+    .option("--answered", "The person answered it, here or elsewhere");
 }

@@ -89,7 +89,8 @@ it("gives the list of the page, with names, links and ages", async () => {
       ["loop", "quiet", "Fence paint"],
     ]);
     expect(result.items[0]).toEqual({
-      type: "question", status: "waiting", agent: "pilot", agentId: "pilot", place: { kind: "none" }, text: "Which gate opens?",
+      // The agent can withdraw its own question by this ID.
+      id: page[0]!.id, type: "question", status: "waiting", agent: "pilot", agentId: "pilot", place: { kind: "none" }, text: "Which gate opens?",
       due: "2027-03-01", since: expect.any(String), age: "0 minutes", link: "https://mage.example.test/chat/pilot",
       source: { url: "https://example.test/ORC-1", title: "ORC-1" },
     });

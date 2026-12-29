@@ -17,12 +17,14 @@ const sendFile = {
   },
 };
 
+// Keep it short: a longer text pushes small test models into compaction.
 const threadClose = {
   name: "thread_close",
-  description: "Close a thread. Default: the current one, after your reply.",
+  description: "Close a thread (default: this one). User sees reason.",
   parameters: {
     type: "object",
-    properties: { thread: { type: "string", description: "ID or thread:<id>" } },
+    properties: { thread: { type: "string" }, reason: { type: "string" } },
+    required: ["reason"],
   },
 };
 

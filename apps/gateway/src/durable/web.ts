@@ -610,6 +610,11 @@ export class DurableWeb {
     return host ? host.setMemoryLoopClosed(owner, key, topicId, closed, allowed) : "missing";
   }
 
+  async loopClosedThreads(agent: AgentConfig, owner: string) {
+    const host = await this.listedHost(agent);
+    return host ? host.loopClosedThreads(owner) : [];
+  }
+
   async loopConversations(agent: AgentConfig, owner: string, only?: string | null) {
     const host = await this.listedHost(agent);
     return host ? host.loopConversations(owner, only) : [];

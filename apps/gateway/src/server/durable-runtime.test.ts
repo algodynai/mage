@@ -2512,7 +2512,7 @@ it("runtime memory tools: a Durable CLI agent lists and uses topics tools and th
         seen.save = (await call("topics_update", {
           action: "save", title: "Gate choice", note: "Waiting.", waitsOn: "user", question: "Which gate?",
         })).result;
-        seen.drop = (await call("topics_update", { id: "t_1", action: "drop" })).result;
+        seen.drop = (await call("topics_update", { id: "t_1", action: "drop", note: "Done." })).result;
         seen.bad = (await call("topics_update", { id: "missing", action: "drop" })).result;
         seen.run = (await call("memory_keeper_run", { dryRun: true })).result;
       }
@@ -2570,7 +2570,7 @@ it("runtime memory tools: a Durable CLI agent acts only on its own audience", as
       if (message.includes("Bob use memory tools")) {
         seen.bob!.get = (await call("topics_get", {})).result;
         seen.bob!.run = (await call("memory_keeper_run", { dryRun: true })).result;
-        seen.bob!.drop = (await call("topics_update", { id: "t_1", action: "drop" })).result;
+        seen.bob!.drop = (await call("topics_update", { id: "t_1", action: "drop", note: "Done." })).result;
       }
       if (message.includes("Alice use memory tools")) {
         seen.alice!.get = (await call("topics_get", {})).result;

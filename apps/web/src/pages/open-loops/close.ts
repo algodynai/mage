@@ -1,6 +1,7 @@
 import { closeThread, fetchThreads, reopenThread } from "../../api/durable";
 import { setOpenLoopHandled, type OpenLoop } from "../../api/open-loops";
 import { closeRoomThread, fetchRoomThreads, reopenRoomThread } from "../../api/rooms";
+import { at, roomOf } from "./linked";
 
 export type Closed = {
   text: "Thread closed" | "Marked handled" | "Loop closed";
@@ -16,12 +17,12 @@ export const closeWord = ({ place }: OpenLoop, threadClosed: boolean) =>
 const sameThread = (a: OpenLoop, b: OpenLoop) => !!a.place.thread && a.place.thread.id === b.place.thread?.id &&
   a.place.room?.id === b.place.room?.id && (!!a.place.room || a.agent.id === b.agent.id);
 
-function threadApi({ agent, place }: OpenLoop) {
-  const room = place.room;
-  return room ? {
-    list: () => fetchRoomThreads({ id: room.id }),
-    close: (thread: { id: string; generation: number }) => closeRoomThread({ id: room.id }, thread),
-    reopen: (id: string) => reopenRoomThread({ id: room.id }, id),
+function threadApi(item: OpenLoop) {
+  const { agent, place } = item;
+  return place.room ? {
+    list: () => fetchRoomThreads(roomOf(item)),
+    close: (thread: { id: string; generation: number }) => closeRoomThread(roomOf(item), thread),
+    reopen: (id: string) => reopenRoomThread(roomOf(item), id),
   } : {
     list: () => fetchThreads(agent.id),
     close: (thread: { id: string; generation: number }) => closeThread(agent.id, thread),
@@ -53,6 +54,11 @@ export async function inClosedThreads(items: OpenLoop[], known: ReadonlySet<stri
  * `held` is the list at the time of the close.
  */
 export async function closeItem(item: OpenLoop, held: OpenLoop[]): Promise<Closed> {
+  const { undo, ...closed } = await at(item.gateway, () => closeOnItsGateway(item, held));
+  return { ...closed, undo: () => at(item.gateway, undo) };
+}
+
+async function closeOnItsGateway(item: OpenLoop, held: OpenLoop[]): Promise<Closed> {
   const together = held.filter((other) => sameThread(item, other));
   if (item.place.thread) {
     const threads = threadApi(item);

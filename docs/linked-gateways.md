@@ -25,10 +25,16 @@ See [remote configuration transport](relay-configuration.md) for the API and pag
 
 ## Open loops of a linked gateway
 
-Your gateway can read the Open loops list of each linked gateway, open an item, mark it as handled and undo that
-([API](api.md#linked-gateways)). The linked gateway shows only what the account of your link can see there.
-Nothing of this computer goes to it. A reply that you read here in the chat of a linked agent is read there too.
-The linked gateway needs a version with Open loops.
+The [Open loops page](web-ui.md#open-loops) shows the items of each linked gateway. You can reply to an item,
+close it, undo that, give it to an agent of another gateway and start a task with a linked agent
+([API](api.md#linked-gateways)). The rail dot also shows when only a linked item waits. The linked gateway shows only what the account of your link can see there.
+The list read sends nothing of this computer to it. A redirect or a new task sends your text to the gateway of
+the agent that you pick, and a redirect also sends the quote and its link. A reply that you read here in the chat of a linked agent is read there too.
+The linked gateway needs a version with Open loops. A key that the linked gateway refuses counts as no answer.
+
+A reply to Main and a new thread go out over HTTP. The relay gives a device token only to messages in an existing
+thread. A linked agent that wants to use this computer during such a run gets a refusal, unless background calls
+are on. The chat page works as before.
 
 One exception: a linked gateway of version 0.33 or older keeps one read mark for each agent. There, a read of a
 chat here moves the sidebar mark of that agent, for your account only.

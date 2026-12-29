@@ -464,7 +464,9 @@ and peer PUT responses. Peer writes and reconciliation preserve their slots.
 
 `GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } } }`
 for visible continuous-session agents. Beside `agents`, `waiting` is `true` while the
-open-loops list of the caller has a question or a memory loop that waits. Running and the latest assistant timestamp
+open-loops list of the caller has a question or a memory loop that waits, or while a linked gateway says so with its
+own `waiting`. An answer to a linked gateway (`?local=1`) has the flag of this gateway only. An older gateway sends
+no `waiting`, which counts as `false`. Running and the latest assistant timestamp
 cover the caller's Main and open threads. A reply is unread only while the agent
 is idle and its `lastResponseAt` is newer than both the read mark and the baseline.
 `lastResponseThread` names the conversation that owns `lastResponseAt`: a thread id,

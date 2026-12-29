@@ -12,6 +12,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - Open loops: agents can read your list with `open_loops_list`, so you can ask any agent "what is open?". The list includes your linked gateways and names a gateway that did not answer. In a room that other people can read, it holds only the items of that room. A run that no person started gets no list.
+- Open loops page: the items of linked gateways show in the same sections, with the same actions, also on a phone. A gateway that does not answer is named in a note with **Try again**. The rail dot also shows for a linked item (`waiting` in `GET /api/me/agent-activity`).
 - Open loops API: your gateway can read the list of each linked gateway, open an item, and mark it as handled or undo that. Names, avatars and links work on this gateway. A reply or a room thread that you read here is read on the linked gateway too. A linked gateway of version 0.33 or older moves its sidebar mark for your account instead.
 - Open loops page on a phone: an item opens full screen, with its position, Previous and Next, the close action at the top and the reply box above the keyboard. The next item opens after a reply or a close. New task is in the top bar.
 - Open loops API: the loops that agents keep in memory are in the list, the exchange, `handled` (close and Undo) and the rail dot signal. A person gets only the loops of conversations that they can open.
@@ -61,6 +62,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- A closed thread of a linked room opens again: the reopen call sends no body.
 - The memory keeper of a room no longer gets the text of posted open-loop items.
 - Chat: a jump to a message no longer leaves a large blank area below the last message.
 - HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.

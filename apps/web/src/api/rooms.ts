@@ -269,5 +269,5 @@ export async function closeRoomThread(room: RoomRef, { id, generation }: Pick<Ro
   return rawRoomThread(await roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/close`), json("POST", { generation })), room.gateway);
 }
 export async function reopenRoomThread(room: RoomRef, id: string) {
-  return rawRoomThread(await roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/reopen`), json("POST", {})), room.gateway);
+  return rawRoomThread(await roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/reopen`), { method: "POST" }), room.gateway);
 }

@@ -14,6 +14,7 @@ import { Message } from "./open-loops/Message";
 import { ReplyBox } from "./open-loops/ReplyBox";
 import { Avatar, Composer, count, Exchange, Links, Place, span, stored } from "./open-loops/parts";
 import { FullItem } from "./open-loops/FullItem";
+import { AwayNote } from "./open-loops/AwayNote";
 import { useIsPhone } from "../lib/viewport";
 import { PageToolbar } from "../components/PageToolbar";
 import "../components/chat/styles/durable-thread-tabs.css";
@@ -89,6 +90,7 @@ function Skeleton() {
 
 function Page() {
   const isPhone = useIsPhone();
+  const agents = createAgents();
   // An undone close gives the focus to Back of the full-screen item, else to its row.
   const state = createOpenLoops({ full: isPhone, restored: (id) => {
     const page = document.querySelector(".open-loops");
@@ -96,9 +98,8 @@ function Page() {
     const target = page.querySelector<HTMLButtonElement>(".open-loops-back")
       ?? entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row");
     target?.focus();
-  } });
+  }, answered: agents.answered, unlinked: agents.unlinked });
   const full = () => isPhone() && !!state.openItem();
-  const agents = createAgents();
   const task = createNewTask(agents, state);
   let page!: HTMLDivElement;
   let newButton: HTMLButtonElement | undefined;
@@ -128,7 +129,8 @@ function Page() {
     },
   });
   const lead = () => {
-    if (!state.loaded()) return "Reading your agents’ chats";
+    // A partial list must not say that no agent waits.
+    if (!state.complete()) return "Reading your agents’ chats";
     // Posted questions wait also without question detection.
     if (state.questionCheck() || state.waitingIds().length) {
       return waitingSentence(state.waitingIds().map((id) => state.item(id)!), state.now());
@@ -184,6 +186,11 @@ function Page() {
               onPick={task.pick} onInput={task.type} onSend={() => void sendNewTask()} onEscape={cancelTask} />
           </div>
         </Show>
+        {/* By name, so that a note keeps its button and its focus over the reads. */}
+        <For each={state.away().map((away) => away.gateway)}>{(gateway) =>
+          <AwayNote away={() => state.away().find((away) => away.gateway === gateway)}
+            onRetry={() => state.retryGateway(gateway)} />
+        }</For>
         <Show when={state.loaded()} fallback={<Skeleton />}>
           <Waiting state={state} agents={agents} />
           <Replies state={state} agents={agents} />

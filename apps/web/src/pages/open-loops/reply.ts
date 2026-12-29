@@ -2,7 +2,12 @@ import { roomMentionId, roomMentions } from "@mage/shared/room-mentions";
 import { reopenThread, sendMainMessage, sendThreadMessage, startThreadWithMessage } from "../../api/durable";
 import { fetchOpenLoopExchange, type OpenLoop, type OpenLoopExchange } from "../../api/open-loops";
 import { postRoomMessage } from "../../api/rooms";
+import { rawAgentId } from "../../api/gateway";
 import { withBase } from "../../lib/path";
+import { at, roomOf } from "./linked";
+
+/** An agent that a message of this page can go to. `gateway` is set on the agent of a linked gateway. */
+export type Recipient = OpenLoop["agent"] & { gateway?: string };
 
 /** The gateway takes these as a stop, and no message of this page is one. */
 function refuseStop(text: string) {
@@ -40,19 +45,22 @@ export async function attempt(
  * `shown` is the exchange of the open row, and without one it is read first.
  * `text` is trimmed. A retry takes the same `clientSendId`.
  */
-export async function sendReply(
-  item: OpenLoop, text: string, clientSendId: string, shown?: OpenLoopExchange,
-): Promise<void> {
+export const sendReply = (item: OpenLoop, text: string, clientSendId: string, shown?: OpenLoopExchange) =>
+  at(item.gateway, () => replyTo(item, text, clientSendId, shown));
+
+async function replyTo(item: OpenLoop, text: string, clientSendId: string, shown?: OpenLoopExchange): Promise<void> {
   const { agent, place } = item;
   // A mention in front would make a stop command a plain message.
   refuseStop(text);
   const { room, thread } = place;
   const full = item.key === undefined && place.kind !== "memory"
-    ? text : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item.id), text);
+    ? text : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item), text);
   if (room) {
     // In a room, an agent runs only on a mention. Only a mention in my own text counts.
-    const message = roomMentions(text, [agent.id]).length ? full : `@${roomMentionId(agent.id)} ${full}`;
-    await postRoomMessage({ id: room.id, threadId: thread?.id }, clientSendId, message);
+    // The gateway of the room knows its agents without the suffix of the link.
+    const raw = rawAgentId(agent.id, item.gateway);
+    const message = roomMentions(text, [raw]).length ? full : `@${roomMentionId(raw)} ${full}`;
+    await postRoomMessage({ ...roomOf(item), threadId: thread?.id }, clientSendId, message);
   } else if (thread) {
     const send = () => sendThreadMessage(agent.id, thread.id, full, clientSendId);
     await send().catch(async (error: { status?: number }) => {
@@ -69,9 +77,9 @@ export async function sendReply(
 }
 
 /** Starts a new thread with an agent for a task. */
-export async function sendTask(agentId: string, text: string, clientSendId: string): Promise<void> {
+export async function sendTask(to: Recipient, text: string, clientSendId: string): Promise<void> {
   refuseStop(text);
-  await startThreadWithMessage(agentId, text, clientSendId);
+  await at(to.gateway, () => startThreadWithMessage(to.id, text, clientSendId));
 }
 
 /** An `@name` that the gateway would read as a mention. */
@@ -111,9 +119,9 @@ function quoteMessage(item: OpenLoop, { request, reply }: OpenLoopExchange, text
  * Without one, it is read first.
  */
 export async function sendRedirect(
-  item: OpenLoop, to: string, text: string, clientSendId: string, shown?: OpenLoopExchange,
+  item: OpenLoop, to: Recipient, text: string, clientSendId: string, shown?: OpenLoopExchange,
 ): Promise<void> {
   refuseStop(text);
-  const exchange = shown ?? await fetchOpenLoopExchange(item.id);
-  await startThreadWithMessage(to, quoteMessage(item, exchange, text, true), clientSendId);
+  const exchange = shown ?? await at(item.gateway, () => fetchOpenLoopExchange(item));
+  await at(to.gateway, () => startThreadWithMessage(to.id, quoteMessage(item, exchange, text, true), clientSendId));
 }

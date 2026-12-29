@@ -88,7 +88,8 @@ async function sendLinkedReadMark(mark: z.infer<typeof agentReadSchema>) {
 async function remoteActivity() {
   const linked = await Promise.all(getLinkedGateways().map(async (gateway) => ({
     name: gateway.name,
-    body: await fetchRemoteJson<{ agents?: Record<string, unknown> }>(gateway, "/api/me/agent-activity?local=1"),
+    body: await fetchRemoteJson<{ agents?: Record<string, unknown>; waiting?: unknown }>(gateway,
+      "/api/me/agent-activity?local=1"),
   })));
   const entries: [string, z.infer<typeof activitySchema>][] = [];
   for (const { name, body } of linked) {
@@ -100,7 +101,8 @@ async function remoteActivity() {
       if (parsed.success) entries.push([qualified, parsed.data]);
     }
   }
-  return entries;
+  // An older gateway sends no `waiting`.
+  return { entries, waiting: linked.some(({ body }) => body?.waiting === true) };
 }
 
 export function createAgentActivityRoutes(deps: {
@@ -155,9 +157,9 @@ export function createAgentActivityRoutes(deps: {
         const thread = Object.hasOwn(saved, agent.id) ? saved[agent.id].thread : null;
         return [agent.id, { ...activity, focus: { thread: openSavedThread(responses, thread), replies: responses } }] as const;
       })),
-      trusted && !forLink ? remoteActivity() : [],
+      trusted && !forLink ? remoteActivity() : { entries: [], waiting: false },
     ]);
-    const agents = Object.fromEntries([...entries, ...remote].flatMap(([id, activity]) => {
+    const agents = Object.fromEntries([...entries, ...remote.entries].flatMap(([id, activity]) => {
       if (!activity) return [];
       const { focus, ...entry } = activity;
       const seenAt = agentSeenAt(read, id);
@@ -168,7 +170,7 @@ export function createAgentActivityRoutes(deps: {
         ...(focus && (forLink ? { focus } : { focusThread: selectFocus(focus.replies, seenAt, focus.thread) })),
       }]];
     }));
-    const waiting = await openLoopWaits(await openLoopsInput(c, deps, userId));
+    const waiting = remote.waiting || await openLoopWaits(await openLoopsInput(c, deps, userId));
     return c.json({ agents, waiting });
   });
   routes.put("/me/agent-read", async (c) => {

@@ -7,7 +7,7 @@ Gateway starts Solid.js UI by default. UI discovers enabled features from `/api/
 - `/` — main agent home or agent list
 - `/agents` — agent catalog/list
 - `/chat/:agentId` — direct agent chat
-- `/open-loops` — new replies, running work and quiet threads of all your agents on this gateway (Natural conversations only)
+- `/open-loops` — new replies, running work and quiet threads of all your agents, also of linked gateways (Natural conversations only)
 - `/agent-conversations` — all Agent Conversations of the signed-in user (Natural conversations only)
 - `/agent-conversations/:id` — one agent conversation (Natural conversations only)
 - `/shared/:token` — login-required, read-only shared chat (multi-user only)
@@ -207,7 +207,9 @@ In a Natural conversations chat, type `@` or press the @ button. The picker list
 
 ### Open loops
 
-In Natural conversations, the rail item **Open loops** is above **Chats**. It opens `/open-loops`. The page covers the agents of this gateway only, not the agents of linked gateways.
+In Natural conversations, the rail item **Open loops** is above **Chats**. It opens `/open-loops`. The page shows the items of this gateway and of each [linked gateway](linked-gateways.md#open-loops-of-a-linked-gateway) in the same sections and in one order. Each action goes to the gateway that owns the item.
+
+**A gateway that does not answer:** the page shows the other items and a note under the header. The note names the gateway and, for up to 3 known agents, the agents whose items are missing. **Try again** reads that gateway at once. A gateway without this list shows that it needs an update. The open item and unsent text stay. An action on such a gateway says `The gateway “<name>” did not answer.` A slow gateway delays only its own items.
 
 - **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies** or **Still open**.
 - **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
@@ -225,7 +227,7 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 
 A row of **Waiting for you**, **New replies** or **Still open** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. After the send, the item leaves and the next item of the section opens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. A failed send keeps the item and your text, and says why. Unsent text stays while the page is open, and its row stays in its section. A thread does not show in **Still open** for one minute after your reply. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
 
-**Redirect:** the **To <agent>** button of a reply box picks another agent, among those with continuous sessions on this gateway. The send then starts a new thread with that agent. The thread has your text, a quote of the last exchange and a link to the source. The item leaves the list, the source thread stays open and gets no message.
+**Redirect:** the **To <agent>** button of a reply box picks another agent, among those with continuous sessions. An agent of a linked gateway is in the list only after that gateway gave its Open loops list. When two agents have the same name, the linked one shows `@<gateway>`. The send then starts a new thread with that agent. The thread has your text, a quote of the last exchange and a link to the source. The item leaves the list, the source thread stays open and gets no message.
 
 **New task:** the **New task** button, or **N**, opens a box at the top. Pick the agent (the main agent comes first) and send. The task starts in a new thread. **Cancel** and **Escape** close the box and keep the text.
 

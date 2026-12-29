@@ -2,6 +2,7 @@ import {
   isNoReply,
   type AgentConfig,
   type DeliverTarget,
+  type DeliveryJob,
   type ExtensionContext,
 } from "@mage/shared";
 
@@ -57,11 +58,16 @@ export async function deliverRunResult(input: {
   agent: AgentConfig;
   targets?: DeliverTarget[];
   run: DeliveryRun;
+  /** The job of the run, for the sinks that use it. */
+  job?: DeliveryJob;
 }): Promise<DeliveryOutcome[]> {
   const targets = input.targets ?? [];
   if (targets.length === 0) return [];
   const text = deliveryText(input.run);
-  if (text === undefined) return [];
+  if (text === undefined) {
+    await settleSinks(input, targets);
+    return [];
+  }
 
   const outcomes: DeliveryOutcome[] = [];
   for (const target of targets) {
@@ -78,6 +84,7 @@ export async function deliverRunResult(input: {
           agent: input.agent,
           destination: { channel: target.channel, user: target.user },
           text,
+          job: input.job,
         })
       );
       outcomes.push({ target: target.target, ok: true });
@@ -90,6 +97,25 @@ export async function deliverRunResult(input: {
     }
   }
   return outcomes;
+}
+
+/** Tells the sinks that ask for it about a successful run that delivers nothing. */
+async function settleSinks(
+  { ctx, agent, run, job }: { ctx: ExtensionContext; agent: AgentConfig; run: DeliveryRun; job?: DeliveryJob },
+  targets: DeliverTarget[]
+) {
+  if (!job || run.status !== "ok") return;
+  for (const target of targets) {
+    const settle = ctx.getDeliverySink(target.target)?.settle;
+    if (!settle) continue;
+    try {
+      await withDeliveryTimeout(settle({ agent, destination: { channel: target.channel, user: target.user }, job }));
+    } catch (err) {
+      ctx.logger.warn(
+        `[scheduler] Delivery to ${target.target} failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
 }
 
 export async function withDeliveryTimeout<T>(pending: Promise<T>): Promise<T> {

@@ -1,14 +1,15 @@
-import type { AgentConfig, GatewayConfig } from "@mage/shared";
+import type { AgentConfig, DeliveryDestination, DeliveryJob, GatewayConfig } from "@mage/shared";
 import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
 import { z } from "zod";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
-import { CONFIG_DIR } from "../config/index.js";
+import { activityExcerpt } from "../durable/feed.js";
+import { CONFIG_DIR, getAgent, loadConfig } from "../config/index.js";
 import { requireActorExecution } from "../extensions/runtime.js";
 import { canUseRooms, roomPerson } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
-import { postQuestion, withdrawQuestion, type QuestionPlace } from "./question-store.js";
+import { postQuestion, withdrawQuestion, type JobAlert, type QuestionPlace } from "./question-store.js";
 import type { Questions } from "./questions.js";
-import { durableModeEnabledFor } from "./resolve.js";
+import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
 const realDate = (value: string) => new Date(value + "T00:00:00Z").toJSON()?.startsWith(value) === true;
 const key = z.string().trim().min(1).max(200);
@@ -100,7 +101,7 @@ function chatPlace({ agent, config, chatOwnerId, chatRef }: PostingRun, userId: 
 
 const account = (userId: string) => userId === "local" ? undefined : userId;
 
-export async function postOpenLoop(run: PostingRun, args: unknown) {
+export async function postOpenLoop(run: PostingRun, args: unknown, job?: JobAlert) {
   const parsed = postBody.safeParse(args);
   if (!parsed.success) throw refuse(invalid(parsed.error));
   const { person: named, ...post } = parsed.data;
@@ -109,19 +110,82 @@ export async function postOpenLoop(run: PostingRun, args: unknown) {
   await assertMayGet(run, userId);
   const where = chatPlace(run, userId);
   const now = where?.[0] === "r" ? host!.rooms!.clock() : Date.now();
-  const created = await postQuestion(CONFIG_DIR, account(userId), { ...post, agentId: run.agent.id, agentName: run.agent.name }, where, now);
+  const created = await postQuestion(CONFIG_DIR, account(userId), { ...post, agentId: run.agent.id, agentName: run.agent.name }, where, now, job);
   host?.questions.changed(run.agent.id, userId);
   return { person: { id: userId, name: roomPerson(userId).name }, status: created ? "new" : "updated" };
 }
 
-export async function withdrawOpenLoop(run: PostingRun, args: unknown) {
+export async function withdrawOpenLoop(run: PostingRun, args: unknown, job = false) {
   const parsed = withdrawBody.safeParse(args);
   if (!parsed.success) throw refuse(invalid(parsed.error));
   const userId = await personId(run, parsed.data.person);
   // An unknown person and an unknown key give the same answer.
-  if (!userId || !await withdrawQuestion(CONFIG_DIR, account(userId), run.agent.id, parsed.data.key)) {
+  if (!userId || !await withdrawQuestion(CONFIG_DIR, account(userId), run.agent.id, parsed.data.key, job)) {
+    // A run with nothing to say often has no item to take away.
+    if (job) return { status: "none" };
     throw refuse("No item has this key.");
   }
   host?.questions.changed(run.agent.id, userId);
   return { status: "withdrawn" };
+}
+
+type JobTarget = { agent: AgentConfig; destination: DeliveryDestination; job: DeliveryJob };
+const jobKey = (job: DeliveryJob) => "job:" + job.id;
+
+/** The person of a job target. A private job reaches only its owner. */
+async function jobPerson({ agent, destination, job }: JobTarget) {
+  if (destination.user === undefined) throw refuse("Open loops takes a person, not a channel.");
+  const run: PostingRun = { agent, config: loadConfig() };
+  if (multiUser(run.config) && job.owner !== undefined && await personId(run, destination.user) !== job.owner) {
+    throw refuse("A private job delivers to its owner only.");
+  }
+  return { run, person: destination.user };
+}
+
+function statusLine({ failed, startedAt, tz = "UTC" }: DeliveryJob, count: number) {
+  const time = new Intl.DateTimeFormat("sv-SE", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(startedAt);
+  return `**${failed ? "Failures" : "Alerts"}:** ${count} · **Last run:** ${time} (${tz})`;
+}
+
+/** Posts or updates the one item of a job for one person. */
+export async function postJobAlert(target: JobTarget, text: string) {
+  const { job } = target;
+  const { run, person } = await jobPerson(target);
+  // The run can be long: check the agent as it is now. The list never shows an item of an agent that
+  // cannot run in continuous sessions.
+  const agent = getAgent(run.agent.id);
+  if (!durableAgentEligible(agent)) throw refuse("This agent cannot use Open loops.");
+  await postOpenLoop({ ...run, agent }, {
+    key: jobKey(job),
+    question: activityExcerpt(job.failed ? text : `${job.name}: ${text}`, 240),
+    context: text,
+    source: { url: job.url, title: job.name.slice(0, 240) },
+    person,
+  }, { failed: job.failed, runAt: job.startedAt, status: (count) => statusLine(job, count) });
+}
+
+/** After a run with nothing to say: the item of an earlier failure leaves the list. */
+export async function settleJobAlert(target: JobTarget) {
+  const { run, person } = await jobPerson(target);
+  await withdrawOpenLoop(run, { key: jobKey(target.job), person }, true);
+}
+
+/** The person target that a chat run can give to a job, or nothing when the person cannot use Open loops. */
+export async function openLoopOffer({ agent, config, userId }: PostingRun) {
+  const id = multiUser(config) ? userId : "local";
+  if (!durableAgentEligible(agent) || !id || (multiUser(config) && id === "local")) return;
+  try {
+    await assertMayGet({ agent, config }, id);
+  } catch {
+    return;
+  }
+  return {
+    label: "Open loops",
+    anyJob: {
+      user: id,
+      guidance: (multiUser(config) ? "For a Team job, the user can name another person by email. " : "") +
+        "Use this target for a job that needs the person only when there is something to decide, " +
+        "and let the job answer NO_REPLY when there is nothing.",
+    },
+  };
 }

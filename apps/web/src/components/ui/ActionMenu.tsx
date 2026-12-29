@@ -14,7 +14,7 @@ export function createMenuDismiss(open: () => boolean, root: () => HTMLElement |
   });
 }
 
-export type ActionMenuItem = { label: string; detail?: string; icon?: IconName; /** Before the label, in place of an icon. */ leading?: JSX.Element; /** After the label. */ suffix?: JSX.Element; danger?: boolean; checked?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
+export type ActionMenuItem = { label: string; detail?: string; icon?: IconName; /** Before the label, in place of an icon. */ leading?: JSX.Element; /** After the label. */ suffix?: JSX.Element; danger?: boolean; checked?: boolean; /** An on/off choice of its own, not one choice of a group. */ toggle?: boolean; disabled?: boolean; reason?: string; title?: string; onSelect: () => void };
 
 /** A selectable action list with optional separation before destructive actions. */
 export function ActionMenu(props: { label: string; class: string; trigger: JSX.Element; items: ActionMenuItem[]; disabled?: boolean; fitViewport?: boolean; placement?: "overlap"; selection?: boolean; separateDanger?: boolean; menuClass?: string; appearance?: "batch" }) {
@@ -24,7 +24,7 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
   let list!: HTMLDivElement;
   const close = (restoreFocus: boolean) => { setOpen(false); if (restoreFocus) trigger.focus(); };
   createMenuDismiss(open, () => root, close);
-  const entries = () => [...list.querySelectorAll<HTMLElement>("[role=menuitem], [role=menuitemradio]")];
+  const entries = () => [...list.querySelectorAll<HTMLElement>("[role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]")];
   createEffect(() => {
     if (!open() || !props.fitViewport) return;
     const position = () => {
@@ -68,7 +68,7 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
   }
   return <span class="action-menu-wrap" ref={root}>
     <button ref={trigger} type="button" class={props.class} aria-label={props.label} aria-haspopup="menu" aria-expanded={open()}
-      aria-description={props.selection ? props.items.find((item) => item.checked)?.label : undefined}
+      aria-description={props.selection ? props.items.find((item) => item.checked && !item.toggle)?.label : undefined}
       disabled={props.disabled}
       onKeyDown={(event) => {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -83,8 +83,8 @@ export function ActionMenu(props: { label: string; class: string; trigger: JSX.E
           <Show when={props.separateDanger && item.danger && index() > 0 && !props.items[index() - 1]?.danger}>
             <div class="action-menu-separator" role="separator" />
           </Show>
-          <button type="button" role={props.selection && item.checked !== undefined ? "menuitemradio" : "menuitem"}
-            aria-checked={props.selection ? item.checked : undefined} classList={{ "action-menu-danger-item": item.danger }}
+          <button type="button" role={item.toggle ? "menuitemcheckbox" : props.selection && item.checked !== undefined ? "menuitemradio" : "menuitem"}
+            aria-checked={item.toggle ? !!item.checked : props.selection ? item.checked : undefined} classList={{ "action-menu-danger-item": item.danger }}
             aria-label={item.detail ? item.label : undefined} aria-disabled={item.disabled || undefined} aria-description={item.disabled && item.reason ? item.reason : item.detail}
             title={item.disabled ? item.reason : item.title}
             onClick={() => { if (!item.disabled) { close(true); item.onSelect(); } }}>

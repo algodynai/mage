@@ -30,4 +30,20 @@ describe("scheduler delivery guidance", () => {
     expect(guidance).toContain("ask the user which channel, never guess an id");
     expect(guidance).toContain("Only ask when an option fits the job's credentialMode");
   });
+
+  const openLoops = { target: "openLoops", label: "Open loops", anyJob: { user: "u1", guidance: "Let the job answer NO_REPLY." } };
+
+  it("offers a person target that fits private and Team jobs, beside the other options", () => {
+    const guidance = buildDeliveryGuidance([openLoops, { target: "telegram", label: "Telegram", channel: true }]);
+
+    expect(guidance).toContain('Options for every job, private or team:\n- Open loops: `{"target":"openLoops","user":"u1"}`. Let the job answer NO_REPLY.');
+    expect(guidance).toContain("Owner (private) options: no other option.");
+    expect(guidance).toContain("Team channel on Telegram");
+  });
+
+  it("offers the person target on a single-user gateway", () => {
+    const guidance = buildDeliveryGuidance([{ ...openLoops, anyJob: { ...openLoops.anyJob, user: "local" } }], false);
+
+    expect(guidance).toContain('{"target":"openLoops","user":"local"}');
+  });
 });

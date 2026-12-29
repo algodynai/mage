@@ -281,7 +281,7 @@ export function registerSchedulerCommands(program: Command): Command {
     )
     .option(
       "--deliver <target:channel|user:value>",
-      "Push this job's result to a delivery sink (repeatable), e.g. slack:channel:C0123",
+      "Push this job's result to a delivery sink (repeatable), e.g. slack:channel:C0123 or openLoops:user:ada@example.test",
       parseDeliverFlag,
       [] as DeliverTarget[]
     )
@@ -344,7 +344,7 @@ export function registerSchedulerCommands(program: Command): Command {
     )
     .option(
       "--deliver <target:channel|user:value>",
-      "Replace the job's delivery list (repeatable), e.g. slack:channel:C0123",
+      "Replace the job's delivery list (repeatable), e.g. slack:channel:C0123 or openLoops:user:ada@example.test",
       parseDeliverFlag,
       [] as DeliverTarget[]
     )

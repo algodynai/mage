@@ -162,17 +162,22 @@ export function buildDeliveryGuidance(offers: DeliveryOffer[], multiUser = true)
     : []);
   const team = offers.filter((offer) => offer.channel).map((offer) =>
     `- ${multiUser ? "Team channel" : "Channel"} on ${offer.label}: target \`${offer.target}\`; ask the user which channel, never guess an id.`);
-  if (!owner.length && !team.length) return undefined;
+  const every = offers.flatMap((offer) => offer.anyJob
+    ? [`- ${offer.label}: \`${JSON.stringify({ target: offer.target, user: offer.anyJob.user })}\`. ${offer.anyJob.guidance}`]
+    : []);
+  if (!owner.length && !team.length && !every.length) return undefined;
+  const none = every.length ? "no other option." : "none; do not ask, create without deliver.";
   return [
     'Before creating a job with no deliver, ask once "Do you want the results posted somewhere?" unless the user already named a destination or already declined. Do not ask again in this conversation after a decline; create without deliver.',
     multiUser
       ? "For update_job, apply the same single ask only when the job has no deliver and the change affects payload, schedule or credentialMode; not for name or enabled changes alone."
       : "For update_job, apply the same single ask only when the job has no deliver and the change affects payload or schedule; not for name or enabled changes alone.",
     ...(multiUser ? [
-      "Only ask when an option fits the job's credentialMode: owner (private) jobs may use DM options only; team jobs may use channel options only. Never change the credentialMode to make a destination fit.",
-      owner.length ? `Owner (private) options:\n${owner.join("\n")}` : "Owner (private) options: none; do not ask, create without deliver.",
-      team.length ? `Team options:\n${team.join("\n")}` : "Team options: none; do not ask, create without deliver.",
+      `Only ask when an option fits the job's credentialMode: owner (private) jobs may use DM options only; team jobs may use channel options only${every.length ? "; an option for every job fits both" : ""}. Never change the credentialMode to make a destination fit.`,
+      owner.length ? `Owner (private) options:\n${owner.join("\n")}` : `Owner (private) options: ${none}`,
+      team.length ? `Team options:\n${team.join("\n")}` : `Team options: ${none}`,
     ] : team),
+    ...(every.length ? [`Options for every job, private or team:\n${every.join("\n")}`] : []),
     "A delivery target receives every run's result, not only errors (a silent tick or empty script stdout delivers nothing; errors always deliver).",
     multiUser
       ? "Offer nothing outside this list. If no option fits the job's credentialMode, do not ask; proceed without deliver."
@@ -262,7 +267,7 @@ function schedulerAgentTools(multiUser: boolean): ExtensionAgentTool[] {
         SCRIPT_RUNTIME_GUIDANCE + " " +
         SCRIPT_TOOL_GUIDANCE + " " +
         "Optional deliver pushes each run's result to comm-channel targets: this happens at the RUNTIME " +
-        "level after the run resolves, not as an LLM action — do NOT call a *.send_message tool yourself " +
+        "level after the run resolves, not as an LLM action — do NOT call a *.send_message tool or open_loops_post yourself " +
         "to report cron results, that would duplicate delivery and the agent is not trusted to self-report " +
         "success/failure. Optional timeoutMs overrides the per-run timeout (default 30 minutes). " + (multiUser ? credentialModeGuidance : ""),
       parameters: {
@@ -389,7 +394,7 @@ function schedulerAgentTools(multiUser: boolean): ExtensionAgentTool[] {
         SCRIPT_RUNTIME_GUIDANCE + " " +
         SCRIPT_TOOL_GUIDANCE + " deliver replaces the job's " +
         "whole delivery list when provided (pass [] to clear it, omit to leave it unchanged); results are " +
-        "pushed by the RUNTIME after each run, so do NOT call a *.send_message tool yourself to report " +
+        "pushed by the RUNTIME after each run, so do NOT call a *.send_message tool or open_loops_post yourself to report " +
         "cron results. Set timeoutMs to override the per-run timeout in milliseconds (default 30 minutes). " + (multiUser ? credentialModeGuidance : ""),
       parameters: {
         type: "object",

@@ -387,3 +387,6 @@ a.jobs-panel-run:hover time {
 @container (max-width: 380px) {
   .jobs-panel .jobs-panel-search { margin-inline: 12px; }
 }
+
+/* "Alerts in my Open loops" stays on one line, also with its check mark. */
+.jobs-panel-menu { white-space: nowrap; }

@@ -31,6 +31,12 @@ export type Question = {
   /** False for a loop that does not wait for the person. */
   waiting?: boolean;
   postedAt?: number;
+  /** Only on the item of a scheduled job: its alerts so far. A post of an agent never has it. */
+  count?: number;
+  /** Only on the item of a job: the last alert was a failure. */
+  failed?: boolean;
+  /** Only on the item of a job: the start of the run of the last alert. */
+  runAt?: number;
   /** When the person was done with it. It stays one day for Undo. */
   handled?: number;
 };
@@ -141,21 +147,32 @@ export async function openQuestionsAt(dataDir: string, userId: string | undefine
   return (await readQuestions(dataDir, userId)).filter((item) => same(item.where, where));
 }
 
-/** Stores a posted item, or updates the one of the same agent and key. True when the item is new. */
+/** What the host says about the alert of a job. No post argument can set it. */
+export type JobAlert = { failed: boolean; runAt: number; status: (count: number) => string };
+
+/** An agent finds only its posted items, and the scheduler only the items of jobs. One key can name one of each. */
+const posted = (item: Question, agentId: string, key: string, job: boolean) =>
+  item.agentId === agentId && item.key === key && (item.count !== undefined) === job;
+
+/** Stores a posted item, or updates the one of the same agent, key and source. True when the item is new. */
 export async function postQuestion(
-  dataDir: string, userId: string | undefined, post: Post, where: QuestionPlace | undefined, now: number,
+  dataDir: string, userId: string | undefined, post: Post, where: QuestionPlace | undefined, now: number, job?: JobAlert,
 ): Promise<boolean> {
   let created = false;
   await withQuestions(dataDir, userId, (questions) => {
-    const old = questions.find((item) => item.agentId === post.agentId && item.key === post.key);
+    const old = questions.find((item) => posted(item, post.agentId, post.key, !!job));
+    // Two entries of a job can name one person. The run posts once, also when the person handled it meanwhile.
+    if (job && old?.runAt === job.runAt) return;
     const place = where ?? old?.where;
     // A question of the check with the same text in that chat is the same question.
-    const taken = place && questions.find((item) => item.key === undefined && !item.handled && item.agentId === post.agentId &&
+    const taken = job || !place ? undefined : questions.find((item) => item.key === undefined && !item.handled && item.agentId === post.agentId &&
       same(item.where, place) && normal(item.question) === normal(post.question));
     const from = taken ?? (old?.where && place && same(old.where, place) ? old : undefined);
     created = !old;
+    const count = old && !old.handled && old.failed === job?.failed ? old.count! + 1 : 1;
     const item: Question = {
       ...post,
+      ...(job && { count, failed: job.failed, runAt: job.runAt, context: job.status(count) + "\n\n" + post.context }),
       id: old?.id ?? taken?.id ?? "q_" + randomUUID(),
       at: old ? (old.handled ? now : old.at) : taken?.at ?? now,
       ...(place && { where: place }),
@@ -167,11 +184,11 @@ export async function postQuestion(
   return created;
 }
 
-/** Marks a posted item as handled. False when this agent has no item with the key. */
-export async function withdrawQuestion(dataDir: string, userId: string | undefined, agentId: string, key: string): Promise<boolean> {
+/** Marks a posted item as handled. False when this agent has no item with the key. A job takes only the item of a failure away. */
+export async function withdrawQuestion(dataDir: string, userId: string | undefined, agentId: string, key: string, job = false): Promise<boolean> {
   let found = false;
   await withQuestions(dataDir, userId, (questions) => {
-    const index = questions.findIndex((item) => item.agentId === agentId && item.key === key);
+    const index = questions.findIndex((item) => posted(item, agentId, key, job) && (!job || item.failed === true));
     found = index >= 0;
     if (!found || questions[index]!.handled) return;
     return questions.map((item, at) => at === index ? { ...item, handled: Date.now() } : item);
@@ -191,10 +208,10 @@ const postedIn = (item: Question, reply: QuestionReply) =>
 /** A check of this reply did not read an item that was posted in its run or after it. */
 const unread = (item: Question, reply: QuestionReply) => item.key !== undefined && item.postedAt! >= (reply.since ?? reply.exchange.reply!.at);
 
-/** The open questions of one conversation that a check of this reply can see as answered. */
+/** The open questions of one conversation that a check of this reply can see as answered. Only the job changes its alert. */
 export async function openQuestionsFor(dataDir: string, userId: string | undefined, where: QuestionPlace, reply: QuestionReply) {
   return (await openQuestionsAt(dataDir, userId, where))
-    .filter((item) => item.key === undefined || (item.agentId === reply.agentId && !unread(item, reply)));
+    .filter((item) => item.count === undefined && (item.key === undefined || (item.agentId === reply.agentId && !unread(item, reply))));
 }
 
 /** Applies one check to one conversation. Returns the agents whose questions changed. */
@@ -205,7 +222,7 @@ export async function applyQuestionCheck(
   const asking = { agentId: reply.agentId, agentName: reply.agentName, replyKey: reply.replyKey, exchange: reply.exchange };
   await withQuestions(dataDir, userId, (questions, replies) => {
     const next = questions.flatMap((item): Question[] => {
-      if (item.handled || !same(item.where, where) || !result.answered.includes(item.id)) return [item];
+      if (item.handled || item.count !== undefined || !same(item.where, where) || !result.answered.includes(item.id)) return [item];
       // A posted item stays, so that its key and its thread stay known. Only its own agent changes it.
       if (item.key !== undefined && (item.agentId !== reply.agentId || unread(item, reply))) return [item];
       changed.add(item.agentId);
@@ -217,10 +234,10 @@ export async function applyQuestionCheck(
       changed.add(reply.agentId);
       const matches = (item: Question) => normal(item.question) === normal(question.text);
       // The agent posted this question in the same run: the posted item takes the reply.
-      const posted = next.filter((item) => !item.handled && item.agentId === reply.agentId && item.waiting !== false &&
+      const posted = next.filter((item) => !item.handled && item.count === undefined && item.agentId === reply.agentId && item.waiting !== false &&
         same(item.where, where) && postedIn(item, reply)).sort((a, b) => a.postedAt! - b.postedAt!);
       const mine = posted.find(matches) ?? posted.at(-1);
-      const index = mine ? next.indexOf(mine) : next.findIndex((item) => !item.handled && same(item.where, where) && matches(item) &&
+      const index = mine ? next.indexOf(mine) : next.findIndex((item) => !item.handled && item.count === undefined && same(item.where, where) && matches(item) &&
         (item.key === undefined || item.agentId === reply.agentId));
       const old = next[index];
       const item: Question = old?.key !== undefined

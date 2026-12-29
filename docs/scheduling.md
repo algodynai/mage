@@ -147,3 +147,9 @@ Run now or inspect without mutation:
 mage dream my-agent
 mage dream my-agent --dry-run
 ```
+
+## Alerts in Open loops
+
+A job with the target `openLoops` puts its alerts in the Open loops view of a person. Use
+`mage scheduler update <agent-id> <job-id> --deliver openLoops:user:ada@example.test`, ask the agent, or use
+**Alerts in my Open loops** in the job menu. See the [scheduler README](../packages/extensions/scheduler/README.md#open-loops).

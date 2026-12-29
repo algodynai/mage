@@ -3,6 +3,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { batch, createSignal, type Accessor, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
+import { saveDurableMode } from "../../api/durable-mode";
 import type { Requester } from "../../lib/requester";
 import { createAgentJobs } from "./agent-jobs";
 import { JobsPanel } from "./JobsPanel";
@@ -1109,4 +1110,69 @@ it("keeps the search on a list refresh, and drops the notice when the search cha
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(names()).toEqual(["Bank export"]));
   expect((await searchBox(panel)).value).toBe("bank");
+});
+
+/** A gateway with one job. It keeps the delivery list that the panel saves. */
+async function alertGateway(over: object = {}, saved: object[] = [{ target: "slack", channel: "C0123" }]) {
+  let deliver = saved;
+  const patches: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path === "/api/me/durable-mode") return Response.json({ enabled: true });
+    if (init?.method === "PATCH") {
+      const patch = JSON.parse(String(init.body));
+      patches.push(patch);
+      deliver = patch.deliver;
+      return Response.json({ ...job, ...over, deliver });
+    }
+    if (path.includes("/api/schedules?agent=ledger")) return Response.json([{ ...job, ...over, deliver }]);
+    return Response.json([], { status: 404 });
+  }));
+  // Natural conversations is on. The setting is cached for the whole page.
+  await saveDurableMode(true);
+  patches.length = 0;
+  return patches;
+}
+const alerts = (panel: ReturnType<typeof within>) => panel.queryByRole("menuitemcheckbox", { name: "Alerts in my Open loops" });
+async function openMore(panel: ReturnType<typeof within>) {
+  fireEvent.click(await panel.findByRole("button", { name: "More for Bank sync" }));
+}
+
+it("turns the alerts of a job in my Open loops on and off, and keeps the other targets", async () => {
+  const patches = await alertGateway();
+  const panel = mount();
+  await openMore(panel);
+  await waitFor(() => expect(alerts(panel)?.getAttribute("aria-checked")).toBe("false"));
+  fireEvent.click(alerts(panel)!);
+  await waitFor(() => expect(patches).toEqual([{ deliver: [{ target: "slack", channel: "C0123" }, { target: "openLoops", user: "local" }] }]));
+  await waitFor(async () => {
+    if (!alerts(panel)) await openMore(panel);
+    expect(alerts(panel)?.getAttribute("aria-checked")).toBe("true");
+  });
+  fireEvent.click(alerts(panel)!);
+  await waitFor(() => expect(patches[1]).toEqual({ deliver: [{ target: "slack", channel: "C0123" }] }));
+});
+
+it("does not offer the alerts of another person's private job, or on a linked gateway", async () => {
+  const me: Requester = { ...local, multiUser: true, user: { id: "u1", email: "ada@example.test" } };
+  const patches = await alertGateway({ credentialMode: "owner", ownerUserId: "u2", ownerDisplayName: "Bo" });
+  const [requester, setRequester] = createSignal(me);
+  const panel = mount(requester);
+  await openMore(panel);
+  await waitFor(() => expect(alerts(panel)).toBeTruthy());
+  expect(alerts(panel)!.getAttribute("aria-disabled")).toBe("true");
+  expect(alerts(panel)!.getAttribute("aria-description")).toBe("Only the owner can change this job");
+  fireEvent.click(alerts(panel)!);
+  expect(patches).toEqual([]);
+  setRequester({ ...me, gateway: "Studio" });
+  await openMore(panel);
+  await panel.findByRole("menuitem", { name: "Delete" });
+  expect(alerts(panel)).toBeNull();
+});
+
+it("does not count a channel entry as my alert", async () => {
+  await alertGateway({}, [{ target: "openLoops", channel: "beds" }]);
+  const panel = mount();
+  await openMore(panel);
+  await waitFor(() => expect(alerts(panel)?.getAttribute("aria-checked")).toBe("false"));
 });

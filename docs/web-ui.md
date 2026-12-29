@@ -599,3 +599,8 @@ Vite preview and packaged desktop serve the web shell with the same Content-Secu
 Web Markdown views that support inline images load same-origin images and show external image references as alt text or filenames. User messages, shared transcripts, and room Markdown file previews show image references as text.
 
 MCP Markdown file previews keep inline equations, self-contained SVG diagrams, and embedded data images. External Markdown images appear as alt text or filenames. `DashboardKit.md` is separate: the dashboard content security policy blocks remote images, but the renderer does not substitute filename text.
+
+## Job alerts in Open loops
+
+The **More** menu of a job in the Jobs panel has **Alerts in my Open loops**. It adds or removes your own
+delivery target and keeps the other targets. It shows only with Natural conversations on, and not for an agent of a linked gateway.

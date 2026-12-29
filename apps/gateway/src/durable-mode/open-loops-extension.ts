@@ -1,6 +1,6 @@
-import type { Extension, ExtensionAgentToolContext } from "@mage/shared";
+import type { DeliverySink, Extension, ExtensionAgentToolContext } from "@mage/shared";
 import { z } from "zod";
-import { postOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
+import { openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { durableAgentEligible } from "./resolve.js";
 
 const postDescription =
@@ -41,6 +41,15 @@ function postingRun({ agent, config, userId, actorKind, actorUserId, run }: Exte
   };
 }
 
+/** The delivery target `openLoops` of a scheduled job. */
+const jobSink: DeliverySink = async ({ agent, destination, text, job }) => {
+  if (!job) throw new Error("Open loops takes the alerts of scheduled jobs only.");
+  await postJobAlert({ agent, destination, job }, text);
+};
+jobSink.settle = settleJobAlert;
+
+let unregisterDeliverySink: (() => void) | undefined;
+
 export const openLoopsExtension: Extension = {
   id: "openLoops",
   displayName: "Open loops",
@@ -51,8 +60,14 @@ export const openLoopsExtension: Extension = {
   configSchema: z.object({}),
   validateConfig: () => ({ valid: true, errors: [] }),
   registerRoutes: () => {},
-  async start() {},
-  async stop() {},
+  async start(ctx) {
+    unregisterDeliverySink = ctx.registerDeliverySink("openLoops", jobSink,
+      ({ agent, userId }) => openLoopOffer({ agent, config: ctx.getConfig(), userId }));
+  },
+  async stop() {
+    unregisterDeliverySink?.();
+    unregisterDeliverySink = undefined;
+  },
   capabilities: () => [],
   getAgentTools: (agent, context) => {
     // Only an agent that can run in continuous sessions can take an answer in a thread.

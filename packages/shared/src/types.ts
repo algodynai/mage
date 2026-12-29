@@ -1679,19 +1679,38 @@ export type ChannelCommandResult = DurableStopResult | { status: "ignored" | "no
 
 export type DeliveryFile = Pick<McpAppFile, "fileId" | "filename" | "size" | "title">;
 
+/** The job of a scheduled delivery. The scheduler fills it, and no tool call or script can. */
+export type DeliveryJob = {
+  id: string;
+  name: string;
+  /** Set for a private job, as it was when the run started. */
+  owner?: string;
+  failed: boolean;
+  startedAt: number;
+  /** Time zone of the schedule. */
+  tz?: string;
+  /** The web link to the run. */
+  url: string;
+};
+
 /**
  * Runtime push of a result into a comm channel. Registered by comm
  * extensions under their extension id and called by the host (never by an
  * LLM tool call). Must throw when delivery fails so the caller can record it.
  * Empty text with durable files is an upload-only delivery to the same destination.
  */
-export type DeliverySink = (input: {
+export type DeliverySink = ((input: {
   agent: AgentConfig;
   destination: DeliveryDestination;
   text: string;
   durable?: { ingress: ChannelIngress; feedUrl?: string; files?: readonly DeliveryFile[] };
   signal?: AbortSignal;
-}) => Promise<void | { receipt?: string }>;
+  /** Only on a delivery of a scheduled job. */
+  job?: DeliveryJob;
+}) => Promise<void | { receipt?: string }>) & {
+  /** Only a sink that must know about a successful run that delivers nothing has this. */
+  settle?: (input: { agent: AgentConfig; destination: DeliveryDestination; job: DeliveryJob }) => Promise<void>;
+};
 
 export type UserNotifier = (input: {
   agent: AgentConfig;
@@ -1711,6 +1730,8 @@ export type DeliveryOffer = {
   label: string;
   dm?: { user: string; label?: string };
   channel?: boolean;
+  /** A person target that is valid for every job, with the text that says when to use it. */
+  anyJob?: { user: string; guidance: string };
 };
 
 export type DeliveryOfferProvider = (input: {

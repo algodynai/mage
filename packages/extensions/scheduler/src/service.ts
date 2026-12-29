@@ -162,6 +162,13 @@ function connectScopes(job: ScheduleJob): string[] {
   return job.credentialMode === "owner" && job.ownerUserId ? [team, `personal:${job.ownerUserId}`] : [team];
 }
 
+/** The page of a run. Without run records there is none, so it is the Jobs panel. */
+function runUrl(job: ScheduleJob, runId: string | undefined): string {
+  const [agent, id] = [encodeURIComponent(job.agentId), encodeURIComponent(job.id)];
+  const path = runId ? `/agents/${agent}/schedules/${id}/runs/${encodeURIComponent(runId)}` : `/chat/${agent}?panel=jobs`;
+  return resolveWebBaseUrl(getSchedulerContext().getConfig()) + path;
+}
+
 function isSwitchedOn(ctx: ExtensionContext): boolean {
   return ctx.getConfig().extensions?.scheduler?.enabled !== false;
 }
@@ -265,6 +272,8 @@ export class SchedulerService {
   private connectCount = 0;
   private lastConnects = new Map<string, number>();
   private connectsAtRunStart = new Map<string, number>();
+  /** The owner of a private job when its run started. A change during the run must not widen its alerts. */
+  private ownersAtRunStart = new Map<string, string>();
   private unsubscribeConnect?: () => void;
 
   constructor() {
@@ -810,6 +819,9 @@ export class SchedulerService {
     this.executingJobs.add(key);
     this.runningJobStartedAtMs.set(key, Date.now());
     this.connectsAtRunStart.set(key, this.connectCount);
+    // A Mine job with no stored owner is private too, and then nobody matches.
+    const owner = ownerUserId ?? (credentialMode === "owner" ? "" : undefined);
+    if (owner !== undefined) this.ownersAtRunStart.set(key, owner);
     if (scheduledRunAt !== undefined) {
       job.state = job.state ?? {};
       delete job.state.nextRunAtMs;
@@ -1309,6 +1321,7 @@ export class SchedulerService {
     this.executingJobs.delete(key);
     this.runningJobStartedAtMs.delete(key);
     this.connectsAtRunStart.delete(key);
+    this.ownersAtRunStart.delete(key);
   }
 
   /**
@@ -1384,6 +1397,15 @@ export class SchedulerService {
       ctx: getSchedulerContext(),
       agent: input.agent,
       targets: job.deliver,
+      job: {
+        id: job.id,
+        name: job.name,
+        owner: this.ownersAtRunStart.get(this.executionKey(job)),
+        failed: input.status === "error",
+        startedAt: firedAt.getTime(),
+        tz: job.schedule.tz,
+        url: runUrl(job, input.ledgerRun?.id),
+      },
       run: {
         jobName: job.name,
         status: input.status,

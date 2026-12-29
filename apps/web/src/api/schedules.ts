@@ -62,7 +62,7 @@ export const OWNER_REQUIRES_USER_MESSAGE = "Owner credentials need a signed-in u
 export async function updateSchedule(
   agentId: string,
   jobId: string,
-  patch: { credentialMode?: "owner" | "team"; enabled?: boolean },
+  patch: { credentialMode?: "owner" | "team"; enabled?: boolean; deliver?: ScheduleJob["deliver"] },
   gateway?: GatewayName
 ): Promise<ScheduleJob> {
   const controller = new AbortController();

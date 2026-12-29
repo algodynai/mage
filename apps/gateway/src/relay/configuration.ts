@@ -22,6 +22,9 @@ const rules: Rule[] = [
   // Agent conversations: the two lists, one conversation, its first agent, one run, and the two stops.
   { methods: ["GET"], path: /^\/api\/agent-conversations(?:\/[^/]+(?:\/first|\/runs\/[^/]+)?)?$/, prefixOnly: true },
   { methods: ["POST"], path: /^\/api\/agent-conversations\/[^/]+(?:\/runs\/[^/]+)?\/stop$/, bodyless: true, prefixOnly: true },
+  // Open loops: a page reads each linked gateway by itself. The post and withdraw routes do not pass.
+  { methods: ["GET"], path: /^\/api\/me\/open-loops(?:\/exchange)?$/, prefixOnly: true },
+  { methods: ["PUT"], path: /^\/api\/me\/open-loops\/handled$/, json: true, prefixOnly: true },
   { methods: ["GET"], path: /^\/api\/agent-management\/(?:permissions|models)$/ },
   { methods: ["POST"], path: /^\/api\/agent-management\/agents$/, json: true, multipart: true },
   { methods: ["GET"], path: /^\/api\/agents\/[^/]+\/settings$/, agent: "path" },
@@ -113,6 +116,7 @@ const rules: Rule[] = [
   { methods: ["GET"], path: /^\/api\/rooms\/[^/]+\/(?:files\/[^/]+|feed\/messages\/[^/]+|agents\/[^/]+\/run)$/ },
   { methods: ["GET"], path: /^\/api\/rooms\/[^/]+\/threads(?:\/[^/]+\/(?:feed|agents\/[^/]+\/run)|\/[^/]+\/feed\/messages\/[^/]+)?$/ },
   { methods: ["PUT"], path: /^\/api\/rooms\/[^/]+\/(?:instructions|notes|channels|read)$/, json: true },
+  { methods: ["PUT"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/read$/, json: true },
   { methods: ["PATCH"], path: /^\/api\/rooms\/[^/]+\/sharing$/, json: true },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/(?:members|agents|messages)$/, json: true },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/files$/, multipart: MAX_UPLOAD_SIZE_BYTES + 64 * 1024 },

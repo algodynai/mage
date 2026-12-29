@@ -8,6 +8,7 @@ import { allowsCatalogWriteOrigin } from "../server/extension-catalog-policy.js"
 import { createRelayedFileOpen, createRelayedFileView, createRelayedMcpView, revokeMcpAppSession } from "../mcp-apps/views.js";
 import { addGatewaySuffix, isSupportedRemoteAgentId } from "./agent-id.js";
 import { suffixAgentConversations } from "./agent-conversations.js";
+import { suffixOpenLoops } from "./open-loops.js";
 import { MAX_UPLOAD_SIZE_BYTES } from "../media/upload.js";
 import { getLinkedGateways, resolveRemoteAgent } from "./state.js";
 import {
@@ -189,6 +190,7 @@ async function forward(
   let body = roomRoute && !roomRunRoute ? suffixRoomFields(rawBody, gateway.name, roomSummary)
     : /^\/api\/agent-conversations(?:\/|$)/.test(pathname) ? suffixAgentConversations(rawBody, gateway.name)
       : suffixAgentIds(rawBody, gateway.name);
+  if (response.ok && pathname === "/api/me/open-loops") body = suffixOpenLoops(rawBody, gateway.name);
   if (response.ok && request.method === "GET" && pathAndQuery.split("?")[0] === "/api/agents" && Array.isArray(body)) {
     body = (rawBody as RemoteAgent[]).filter(isRelayedAgent).map((agent) => suffixAgent(agent, gateway.name));
   }

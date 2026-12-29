@@ -68,6 +68,23 @@ const activitySchema = z.object({
   focus: linkedFocusSchema.optional().catch(undefined),
 });
 
+/**
+ * A linked gateway lists a reply as new until it knows that I read it, so the read mark of a conversation goes there
+ * too. A failure is no error: the mark is saved here.
+ */
+async function sendLinkedReadMark(mark: z.infer<typeof agentReadSchema>) {
+  const gateways = getLinkedGateways();
+  const remote = resolveRemoteAgent(mark.agentId, gateways);
+  const gateway = gateways.find(({ name }) => name === remote.gateway);
+  if (!gateway) return;
+  try {
+    // `local=1` stops the linked gateway from sending the mark on to a link of its own.
+    await writeLinkedSetting(gateway, "/api/me/agent-read?local=1", { ...mark, agentId: remote.agentId }, AbortSignal.timeout(3_000));
+  } catch {
+    // The linked gateway is offline or refuses the mark.
+  }
+}
+
 async function remoteActivity() {
   const linked = await Promise.all(getLinkedGateways().map(async (gateway) => ({
     name: gateway.name,
@@ -160,6 +177,8 @@ export function createAgentActivityRoutes(deps: {
     const body = agentReadSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "agentId and seenAt are required" }, 400);
     await agentReadState(deps.dataDir, userId, body.data);
+    // A mark without a thread moves only the sidebar here.
+    if (body.data.thread !== undefined && c.req.query("local") !== "1" && mayUseLinks(c)) await sendLinkedReadMark(body.data);
     return c.json({ ok: true });
   });
   routes.on(["GET", "PUT"], agentFocusPath, async (c) => {

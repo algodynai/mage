@@ -23,6 +23,16 @@ Known limitations:
 
 See [remote configuration transport](relay-configuration.md) for the API and page contract.
 
+## Open loops of a linked gateway
+
+Your gateway can read the Open loops list of each linked gateway, open an item, mark it as handled and undo that
+([API](api.md#linked-gateways)). The linked gateway shows only what the account of your link can see there.
+Nothing of this computer goes to it. A reply that you read here in the chat of a linked agent is read there too.
+The linked gateway needs a version with Open loops.
+
+One exception: a linked gateway of version 0.33 or older keeps one read mark for each agent. There, a read of a
+chat here moves the sidebar mark of that agent, for your account only.
+
 ## Let a remote agent use your machine
 
 While your local gateway runs and is linked, an agent on the remote gateway can read, write, and edit files and run commands on your machine. It uses the tools `device_read`, `device_write`, `device_edit`, and `device_bash`. Your local gateway decides for each call. Each chat has one of three modes:

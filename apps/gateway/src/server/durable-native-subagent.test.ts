@@ -1087,6 +1087,39 @@ it("inherits the local connector principal and excludes device tools in a Durabl
   } finally { await child.close(); }
 });
 
+it.each([["sync", "Citrine vase"], ["async", "no such session: durable-main"]] as const)(
+  "gives a %s subagent of a room with the owner history setting on: %s", async (mode, expected) => {
+    const child = await startScriptedChild((_call, index) => index === 0
+      ? { tool: "session_history", args: { action: "read", session: "durable-main" } } : "Survey finished.");
+    const { sessionHistoryExtension } = await import("../session-history/index.js");
+    // The parent turn stays live, so only the background mark can refuse the async child.
+    const release = latch();
+    const gateway = await startGateway({ fixtureExtensions: [sessionHistoryExtension, fixtureExtension("sample", () => [{
+      name: "sample_hold", description: "Wait for the fixture.", parameters: { type: "object", properties: {} },
+      async execute() { await release.promise; return "released"; },
+    }])] });
+    try {
+      await child.configure(gateway.home);
+      gateway.script("Vase filed.");
+      await gateway.send("local", "My private shelf holds a Citrine vase.", { clientSendId: "main" });
+      const headers = { "Content-Type": "application/json" };
+      const project = await gateway.request("local", "/api/chat-projects", { method: "POST", headers, body: JSON.stringify({ name: "Orchard" }) });
+      const room = "/api/rooms/" + (await project.json() as { id: string }).id;
+      await gateway.request("local", room + "/agents", { method: "POST", headers, body: JSON.stringify({ agentId: "pilot" }) });
+      expect((await gateway.request("local", room + "/owner-history", { method: "PUT" })).status).toBe(200);
+      gateway.script({ tool: "subagent", args: {
+        action: "start", mode, inheritTools: true, profile: "Researcher", label: "Hickory", prompt: "Read the owner chat.",
+      } }, { tool: "sample_hold" }, "Survey queued.", "Survey recorded.");
+      await gateway.request("local", room + "/messages", { method: "POST", headers,
+        body: JSON.stringify({ clientSendId: "delegate", message: "@pilot Delegate the survey." }) });
+      await vi.waitFor(() => expect(child.calls[1]?.messages.at(-1)?.content).toContain(expected), { timeout: 10_000 });
+    } finally {
+      release.resolve();
+      await gateway.close();
+      await child.close();
+    }
+  }, 20_000);
+
 it("reopens a reaped Durable sandbox for an async inherited call and applies live revocation", async () => {
   const firstShellDone = latch();
   const allowFirstLookup = latch();

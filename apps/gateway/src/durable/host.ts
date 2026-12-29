@@ -451,9 +451,9 @@ export class DurableHost {
       (id) => host?.mainIds.has(id) === true || (host?.threadIds.has(id) === true && !host.sharedScopes.has(id)),
       (id) => host?.deviceTurnTokens.get(id),
       (id) => host?.rooms?.mayRun(id),
-      () => metrics.increment("interrupted_tool_calls", agent.id), async (id, args) => {
+      () => metrics.increment("interrupted_tool_calls", agent.id), async (id, args, background) => {
         if (!host) throw new Error("Durable host is not open.");
-        return host.sessionHistory(id, args);
+        return host.sessionHistory(id, args, background);
       }, rooms, (id) => host?.teamMayRun(id) ?? host?.sharedMayRun(id), async (id) => host?.runHasNonHumanInput(id) ?? false,
       async (id) => host?.reportConversationRef(id), async (id): Promise<ContainerExecutionEnv | undefined> => {
         const access = await tools.authority(id);
@@ -473,7 +473,8 @@ export class DurableHost {
       }, async (id, args) => {
         if (!host) throw new Error("Durable host is not open.");
         return host.threadCloseTool(id, args);
-      }, async (id) => host?.rooms?.requester(id), async (id) => host?.openLoopsReader(id));
+      }, async (id) => host?.rooms?.requester(id), async (id) => host?.openLoopsReader(id),
+      (id) => host?.rooms?.ownerHistoryOffered(id) === true);
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;
@@ -3793,9 +3794,13 @@ export class DurableHost {
     }
   }
 
-  private async historyAudience(caller: ConversationId) {
+  private async historyAudience(caller: ConversationId, background: boolean) {
     const room = this.rooms?.historyAudience(caller);
-    if (room) return room;
+    if (room) {
+      // A background call can outlive its turn, so it reads the room alone.
+      const owner = !background && room.length ? await this.rooms!.ownerHistoryAccess(caller) : undefined;
+      return owner === undefined ? room : [...room, ...await this.ownerAudience(owner, caller)];
+    }
     const team = this.teamScopes.get(caller);
     if (team) return this.teamMayRun(caller) ? [{
       ref: team.key, current: true, messageIds: durableHistoryIds,
@@ -3807,7 +3812,23 @@ export class DurableHost {
       read: async () => this.historyFeed(await this.harness.conversation(caller, context)),
     }] : [];
     const owner = this.owners.get(caller);
-    if (owner === undefined || !await this.mayReadFeed(owner, owner)) return [];
+    if (owner === undefined) return [];
+    const audience = await this.ownerAudience(owner, caller);
+    if (!audience.length) return [];
+    // An agent, job or webhook run also reads itself. No other conversation can list it.
+    const run = this.childKeys.get(caller);
+    if (run !== undefined) audience.push({
+      ref: run,
+      current: true,
+      messageIds: durableHistoryIds,
+      read: async () => this.historyFeed(await this.harness.conversation(caller, context)),
+    });
+    return audience;
+  }
+
+  /** The direct chat and private threads of a user with this agent. Empty when the user cannot use the agent. */
+  private async ownerAudience(owner: string, caller: ConversationId): Promise<ReadableConversation[]> {
+    if (!await this.mayReadFeed(owner, owner)) return [];
     const main = await this.mainFor(owner);
     const threads = await this.threadsFor(owner);
     const audience: ReadableConversation[] = [{
@@ -3825,14 +3846,6 @@ export class DurableHost {
         read: async () => this.historyFeed(await this.threadConversation(record)),
       });
     }
-    // An agent, job or webhook run also reads itself. No other conversation can list it.
-    const run = this.childKeys.get(caller);
-    if (run !== undefined) audience.push({
-      ref: run,
-      current: true,
-      messageIds: durableHistoryIds,
-      read: async () => this.historyFeed(await this.harness.conversation(caller, context)),
-    });
     return audience;
   }
 
@@ -3883,8 +3896,8 @@ export class DurableHost {
     return { userId: child.owner };
   }
 
-  private async sessionHistory(caller: ConversationId, args: unknown) {
-    return durableSessionHistory(args, await this.historyAudience(caller));
+  private async sessionHistory(caller: ConversationId, args: unknown, background: boolean) {
+    return durableSessionHistory(args, await this.historyAudience(caller, background));
   }
   async feedSearch(owner: string, principal: string, query: string, limit: number, threadId?: string) {
     if (!await this.mayReadFeed(owner, principal)) return { forbidden: true as const };

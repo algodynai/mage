@@ -43,6 +43,7 @@ const rowSchema = z.object({
   })).optional(),
   attachments: z.array(z.object({ fileId: z.string(), filename: z.string(), mimeType: z.string() })).optional(),
   replyTo: z.array(z.string()).optional(),
+  starter: z.object({ id: z.string(), name: z.string(), surface: z.enum(["slack", "mattermost", "discord"]) }).optional(),
 });
 const pullResult = z.object({ rows: z.array(rowSchema) });
 const prompt = z.object({ instructions: z.string().optional(), notes: z.string(), files: z.string(), agents: z.string().optional() });
@@ -57,6 +58,7 @@ const frames = z.discriminatedUnion("op", [
   z.object({ op: z.literal("room_avatar"), agent: rawAgent }),
   member.extend({ op: z.literal("room_attach"), owner: z.string() }),
   z.object({ op: z.literal("room_sync"), rooms: z.array(hostedRoom) }),
+  z.object({ op: z.literal("room_owner_history"), roomId, enabled: z.boolean() }),
   z.object({ op: z.literal("room_ready"), ...binding, seq, seededThrough: seq.optional() }),
   z.object({ op: z.literal("room_detach"), ...binding }),
   z.object({ op: z.literal("room_log"), ...binding, row: rowSchema }),
@@ -105,6 +107,8 @@ export class LinkedRooms {
   private readonly files: LinkedFiles;
   private readonly replicaAgents = new Map<string, Map<string, string>>();
   private replicaWork: Promise<unknown> = Promise.resolve();
+  /** Rooms of each host link with the owner history setting on. In memory only: a lost link turns it off. */
+  private readonly ownerHistoryRooms = new Map<string, Set<string>>();
   private readonly unsubscribes: (() => void)[];
 
   constructor(private readonly store: RoomStore, private readonly hub: RoomPeerHub, private readonly controls: Controls) {
@@ -117,6 +121,7 @@ export class LinkedRooms {
         this.sendSync(peer);
       }),
       hub.onDisconnect((peer) => {
+        this.ownerHistoryRooms.delete(peer.key);
         for (const membership of this.membershipsFor(peer)) this.store.setReady(membership, false);
       }),
       hub.onFrame((peer, frame, signal) => this.onFrame(peer, frames.parse(frame), signal)),
@@ -126,6 +131,14 @@ export class LinkedRooms {
   close() {
     this.files.close();
     for (const unsubscribe of this.unsubscribes) unsubscribe();
+  }
+
+  ownerHistory(hostPeer: string, roomId: string): boolean {
+    return !!this.ownerHistoryRooms.get(hostPeer)?.has(roomId);
+  }
+
+  private sendOwnerHistory(peer: string, roomId: string) {
+    this.hub.send(peer, { op: "room_owner_history", roomId, enabled: this.store.ownerHistory(roomId) });
   }
 
   retainDialledPeers(keys: ReadonlySet<string>) {
@@ -181,15 +194,21 @@ export class LinkedRooms {
       });
     }
     this.hub.send(peer.key, { op: "room_sync", rooms: [...rooms.values()] });
+    for (const roomId of rooms.keys()) this.sendOwnerHistory(peer.key, roomId);
   }
 
   private onEvent(event: RoomEvent) {
     try {
       if (event.type === "agentAdded") {
         const membership = this.store.membership(event.roomId, event.agentId);
-        if (membership?.peer) this.hub.send(membership.peer, {
-          op: "room_attach", ...memberDescriptor(membership), owner: membership.ownerUserId,
-        });
+        if (membership?.peer) {
+          this.hub.send(membership.peer, { op: "room_attach", ...memberDescriptor(membership), owner: membership.ownerUserId });
+          this.sendOwnerHistory(membership.peer, event.roomId);
+        }
+      } else if (event.type === "ownerHistoryChanged") {
+        for (const peer of new Set(this.store.memberships(event.roomId).map((member) => member.peer))) {
+          if (peer) this.sendOwnerHistory(peer, event.roomId);
+        }
       } else if (event.type === "agentRemoved" || event.type === "roomDeleted") {
         this.files.prune();
         const removed = event.type === "agentRemoved" ? [event.membership] : event.memberships;
@@ -221,7 +240,7 @@ export class LinkedRooms {
       const { peer } = membership;
       if (!peer || peers.has(peer) || !this.store.present(membership)) continue;
       peers.add(peer);
-      const projected = this.store.events(row.roomId, row.seq - 1, row.seq)[0]!;
+      const projected = this.store.peerRow(this.store.events(row.roomId, row.seq - 1, row.seq)[0]!);
       const frame = { op: "room_log", ...memberDescriptor(membership), row: projected };
       frame.row = fitRoomRow(projected, (row) => fitsRoomFrame({ kind: "frame", frame: { ...frame, row } }));
       this.hub.send(peer, frame);
@@ -236,7 +255,7 @@ export class LinkedRooms {
     const thread = this.store.mirrorThread(roomId, threadId);
     if (!thread) return;
     const connected = new Map(this.hub.peers().map((peer) => [peer.key, peer]));
-    const projected = this.store.events(roomId, row.seq - 1, row.seq, threadId)[0]!;
+    const projected = this.store.peerRow(this.store.events(roomId, row.seq - 1, row.seq, threadId)[0]!, threadId);
     for (const membership of this.store.memberships(roomId)) {
       const peer = membership.peer && connected.get(membership.peer);
       if (!peer || peer.userId !== membership.ownerUserId) continue;
@@ -269,6 +288,13 @@ export class LinkedRooms {
 
   private async onFrame(peer: RoomPeer, frame: Frame, signal: AbortSignal) {
     switch (frame.op) {
+      case "room_owner_history": {
+        const rooms = this.ownerHistoryRooms.get(peer.key) ?? new Set<string>();
+        if (frame.enabled) rooms.add(frame.roomId);
+        else rooms.delete(frame.roomId);
+        this.ownerHistoryRooms.set(peer.key, rooms);
+        return;
+      }
       case "room_attach_check":
         if (!await this.canLend(peer, frame.agent)) throw new Error("Agent is not available for linked rooms");
         return true;
@@ -477,7 +503,7 @@ export class LinkedRooms {
     const rows: RoomMessage[] = [];
     const result = { rows };
     const fits = () => fitsRoomFrame({ kind: "result", value: result });
-    for (const row of this.store.events(roomId, after, Math.min(through, after + 32), threadId)) {
+    for (const row of this.store.events(roomId, after, Math.min(through, after + 32), threadId).map((event) => this.store.peerRow(event, threadId))) {
       rows.push(row);
       if (fits()) continue;
       rows.pop();
@@ -612,7 +638,7 @@ export class LinkedRooms {
     }
     const { row } = this.store.append(roomId, `${peer.key}:${generation}:${frame.producerId}`, author, frame.text,
       metadata.kind === "digest" ? metadata : { ...metadata, agentId }, threadId);
-    const projected = this.store.events(roomId, row.seq - 1, row.seq, threadId)[0]!;
+    const projected = this.store.peerRow(this.store.events(roomId, row.seq - 1, row.seq, threadId)[0]!, threadId);
     return fitRoomRow(projected, (value) => fitsRoomFrame({ kind: "result", value }));
   }
 

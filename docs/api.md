@@ -1408,6 +1408,7 @@ available independently of the Durable mode preference.
 | `GET /api/rooms/:roomId/{instructions,notes}` | | `{ text }` |
 | `PUT /api/rooms/:roomId/{instructions,notes}` | `{ text }` | `{ text }` |
 | `PUT\|DELETE /api/rooms/:roomId/pin` | | `{ ok: true, pinned }` |
+| `PUT\|DELETE /api/rooms/:roomId/owner-history` | | `{ ok: true, ownerHistory }`. Owner only. Turns on or off the agents' access to the owner's direct chat and private threads. `GET /api/rooms/:roomId` returns `ownerHistory` to every reader. |
 | `PUT\|DELETE /api/rooms/:roomId/archive` | | `{ ok: true, archived }`. Owner only. The archive is shared by all members: the room leaves every member's list but keeps its history, pins and read marks. |
 | `PUT /api/rooms/:roomId/read` | `{ seq }` | `{ ok: true }` |
 | `PUT /api/rooms/:roomId/threads/:threadId/read` | `{ seq }` | `{ ok: true }`. Marks only advance, and never past the last thread message. |

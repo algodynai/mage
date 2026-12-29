@@ -4,13 +4,14 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getCurrentTools } from "@earendil-works/pi-ai-durable";
 import { createSession } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import type { ChannelMessageInput, Extension, ExtensionContext, FeedWindow } from "@mage/shared";
+import type { AgentRuntime, ChannelMessageInput, Extension, ExtensionContext, FeedWindow } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ThreadMap } from "../durable/state.js";
 import { durableStorePath } from "../durable/store-path.js";
 import { sessionHistoryExtension } from "../session-history/index.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { runtimeFixture } from "../test-utils/durable-runtime.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 type User = Parameters<Gateway["request"]>[0];
@@ -597,3 +598,186 @@ it.each([
     await gateway.close();
   }
 }, 12_000);
+
+async function ownerHistory(gateway: Gateway, user: User, path: string, method: "PUT" | "DELETE") {
+  const response = await gateway.request(user, `${path}/owner-history`, { method });
+  return { status: response.status, body: await response.json() };
+}
+
+it("lets only the room owner change the owner history setting, which starts off", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true });
+  try {
+    const room = await createRoom(gateway, "alice", "Orchard");
+    await post(gateway, "alice", `${room.path}/members`, { userId: gateway.accountId("bob"), mode: "write" });
+    const detail = async (user: User) => (await gateway.request(user, room.path)).json();
+    expect(await detail("alice")).toMatchObject({ ownerHistory: false });
+    expect((await ownerHistory(gateway, "bob", room.path, "PUT")).status).toBe(403);
+    expect((await ownerHistory(gateway, "carol", room.path, "PUT")).status).toBe(404);
+    expect(await detail("bob")).toMatchObject({ ownerHistory: false });
+    expect(await ownerHistory(gateway, "alice", room.path, "PUT")).toEqual({ status: 200, body: { ok: true, ownerHistory: true } });
+    expect(await detail("bob")).toMatchObject({ ownerHistory: true });
+    expect(await ownerHistory(gateway, "alice", room.path, "DELETE")).toEqual({ status: 200, body: { ok: true, ownerHistory: false } });
+    expect(await detail("alice")).toMatchObject({ ownerHistory: false });
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);
+
+const historyOptions = {
+  multiUser: true, fixtureExtensions: [sessionHistoryExtension], extraYaml: "toolDeferral: { enabled: false }",
+};
+
+async function mainFeed(gateway: Gateway, user: User, agentId = "pilot", query = "") {
+  const response = await gateway.request(user, `/api/agents/${agentId}/feed${query}`);
+  return await response.json() as FeedWindow;
+}
+
+/** One message of Alice with the agent in her direct chat, one in a private thread, and one of Bob. */
+async function seedPrivateChats(gateway: Gateway) {
+  gateway.script("Vase filed.", "Clock filed.", "Kettle filed.", "Compass filed.");
+  expect((await gateway.send("alice", "My private shelf holds a Citrine vase.", { clientSendId: "main" })).status).toBe(202);
+  const thread = await post(gateway, "alice", "/api/agents/pilot/threads", {}) as { id: string };
+  expect((await gateway.send("alice", "My private thread holds a Citrine clock.", {
+    clientSendId: "thread", sessionId: `thread:${thread.id}`,
+  })).status).toBe(202);
+  expect((await gateway.send("bob", "Bob keeps a Citrine kettle.", { clientSendId: "bob" })).status).toBe(202);
+  await post(gateway, "alice", "/api/agents/scribe/messages", { clientSendId: "other", message: "Scribe holds a Citrine compass." });
+  await vi.waitFor(async () => expect((await mainFeed(gateway, "alice", "scribe")).items.at(-1)).toMatchObject({ text: "Compass filed." }));
+  const vase = (await mainFeed(gateway, "alice")).items[0] as { id: string };
+  return { threadRef: `thread:${thread.id}`, vaseId: vase.id };
+}
+
+const scribe = { id: "scribe", model: { provider: "faux", model: "fixture" } };
+
+function toolResults(gateway: Gateway) {
+  const messages = gateway.requests.at(-1)?.messages ?? [];
+  const turn = messages.slice(messages.map(({ role }) => role).lastIndexOf("user") + 1);
+  return turn.flatMap((message) => message.role === "toolResult"
+    ? [(message.content[0] as { text: string }).text] : []);
+}
+
+async function shareRoom(gateway: Gateway, path: string) {
+  await post(gateway, "alice", `${path}/members`, { userId: gateway.accountId("bob"), mode: "write" });
+}
+
+it("reads the owner's direct chat and private threads from the room and a web room thread when the setting is on", async () => {
+  const gateway = await startDurableTestGateway({ ...historyOptions, additionalAgents: [scribe] });
+  try {
+    const { threadRef, vaseId } = await seedPrivateChats(gateway);
+    const room = await createRoom(gateway, "alice", "Orchard");
+    await shareRoom(gateway, room.path);
+    expect((await ownerHistory(gateway, "alice", room.path, "PUT")).status).toBe(200);
+    const request = gateway.callCount();
+    const calls: Record<string, string | number>[] = [
+      { action: "list" },
+      { action: "search", query: "Citrine" },
+      { action: "read", session: "durable-main", around: vaseId, n: 0 },
+      { action: "read", session: threadRef },
+      { action: "read", around: "r_1", n: 0 },
+      { action: "read", session: "durable-main", around: "r_1" },
+    ];
+    gateway.script(...calls.map((args) => ({ tool: "session_history", args })), "Owner archive checked.");
+    await say(gateway, "bob", room.path, "lookups", "@pilot Check the Citrine items.");
+    await waitForAnswer(gateway, "alice", room.path, "Owner archive checked.");
+
+    const [list, search, main, thread, current, wrongId] = toolResults(gateway);
+    expect(list).toMatch(new RegExp(`^room:${room.id} .*CURRENT CONVERSATION`, "m"));
+    expect(list).toMatch(/^durable-main /m);
+    expect(list).toContain(threadRef);
+    expect(list.split("\n")).toHaveLength(3);
+    expect(search).toContain("Citrine vase");
+    expect(search).toContain("Citrine clock");
+    expect(search).not.toMatch(/kettle|compass/);
+    expect(main).toContain("My private shelf holds a Citrine vase.");
+    expect(thread).toContain("My private thread holds a Citrine clock.");
+    expect(current).toContain("@pilot Check the Citrine items.");
+    expect(wrongId).toContain("Expected a message ID like m_123");
+    const offered = JSON.stringify(getCurrentTools(gateway.requests[request]?.messages ?? []));
+    for (const text of ["durable-main", "thread:<id>", "m_<n>", "room owner", "Room members can see", "external channel"]) {
+      expect(offered).toContain(text);
+    }
+
+    const opened = await post(gateway, "bob", room.path + "/threads", { messageId: "r_1" }) as { id: string };
+    const threadPath = `${room.path}/threads/${opened.id}`;
+    const inThread: Record<string, string | number>[] = [
+      { action: "search", query: "Citrine" },
+      { action: "list" },
+      { action: "read", session: "durable-main", around: vaseId, n: 0 },
+      { action: "read", session: threadRef },
+    ];
+    gateway.script(...inThread.map((args) => ({ tool: "session_history", args })), "Thread checked.");
+    await say(gateway, "bob", threadPath, "in-thread", "@pilot Check again.");
+    await waitForAnswer(gateway, "alice", threadPath, "Thread checked.");
+    expect(toolResults(gateway)[0]).toContain("Citrine vase");
+    expect(toolResults(gateway)[0]).not.toMatch(/kettle|compass/);
+    const [, threadList, threadMain, threadPrivate] = toolResults(gateway);
+    expect(threadList).toMatch(/^durable-main /m);
+    expect(threadList).toContain(threadRef);
+    expect(threadMain).toContain("My private shelf holds a Citrine vase.");
+    expect(threadPrivate).toContain("My private thread holds a Citrine clock.");
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("blocks the next read when the owner turns the setting off during a run", async () => {
+  const fixture = resourceFixture();
+  const release = fixture.hold();
+  const gateway = await startDurableTestGateway({
+    multiUser: true, fixtureExtensions: [fixture.extension, sessionHistoryExtension], extraYaml: resourceYaml,
+  });
+  try {
+    gateway.script("Vase filed.");
+    await gateway.send("alice", "My private shelf holds a Citrine vase.", { clientSendId: "main" });
+    const room = await createRoom(gateway, "alice", "Orchard");
+    await ownerHistory(gateway, "alice", room.path, "PUT");
+    const read = { tool: "session_history", args: { action: "read", session: "durable-main" } };
+    gateway.script(read, { tool: resourceTool }, read, "Done reading.");
+    await say(gateway, "alice", room.path, "reads", "@pilot Read my chat twice.");
+    await vi.waitFor(() => expect(fixture.executions).toHaveLength(1));
+    expect((await ownerHistory(gateway, "alice", room.path, "DELETE")).status).toBe(200);
+    release();
+    await waitForAnswer(gateway, "alice", room.path, "Done reading.");
+    const [before, , after] = toolResults(gateway);
+    expect(before).toContain("Citrine vase");
+    expect(after).toBe("no such session: durable-main");
+  } finally {
+    release();
+    await gateway.close();
+  }
+}, 20_000);
+
+it("opens the owner's direct chat to an extension runtime agent in the room", async () => {
+  const run = async (params: Parameters<AgentRuntime["run"]>[0]) => {
+    let text = "Vase filed.";
+    if (params.message.includes("Look it up.")) {
+      const mcp = (await params.host.mcp?.())!;
+      const response = await fetch(mcp.url, {
+        method: "POST", headers: { authorization: "Bearer " + mcp.token, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: { name: "session_history", arguments: { action: "read", session: "durable-main" } } }),
+      });
+      const { result } = await response.json() as { result: { content: { text: string }[] } };
+      text = result.content.map((part) => part.text).join("\n");
+    }
+    params.onEvent({ type: "text", data: text });
+    return { text };
+  };
+  const gateway = await startDurableTestGateway({
+    multiUser: true, extraYaml: "sdk: echo\ntoolDeferral: { enabled: false }",
+    fixtureExtensions: [runtimeFixture(run), sessionHistoryExtension],
+  });
+  try {
+    await gateway.send("alice", "My private shelf holds a Citrine vase.", { clientSendId: "main" });
+    const room = await createRoom(gateway, "alice", "Orchard");
+    const lastAnswer = async () => (await roomFeed(gateway, "alice", room.path)).filter((item) => item.role === "assistant");
+    await say(gateway, "alice", room.path, "off", "@pilot Look it up.");
+    await vi.waitFor(async () => expect((await lastAnswer()).at(-1)).toMatchObject({ text: "no such session: durable-main" }));
+    await ownerHistory(gateway, "alice", room.path, "PUT");
+    await say(gateway, "alice", room.path, "on", "@pilot Look it up.");
+    await vi.waitFor(async () => expect((await lastAnswer()).at(-1))
+      .toMatchObject({ text: expect.stringContaining("My private shelf holds a Citrine vase.") }));
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

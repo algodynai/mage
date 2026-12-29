@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Rooms: the owner can turn on **Agents can read your private chats** in the Room panel. Each agent in the room can then read your direct chat and private threads with it, and people in the room can see that content in its replies. It is off by default, and Slack, Mattermost and Discord turns never have this access.
 - Open loops page: a last row, **Closed by agents**, shows what agents and the memory keeper closed in the last 7 days, who closed it, when and why, and how many were closed without your answer. **Reopen** puts an item back and opens it. Linked gateways are included.
 - Open loops API: `closed` lists what agents and the memory keeper closed in the last 7 days, with the time, the reason and whether your answer was missing. The calls of Undo reopen an item. Linked gateways are included.
 - ⚠ **BREAKING** Agents give a reason when they close: `thread_close` needs `reason`, `open_loops_withdraw` and `mage open-loops withdraw` need `reason` (`--reason`), and `topics_update` needs `note` to resolve or drop an open loop. `open_loops_list` gives the `id` of the agent's own items, and withdraw takes it.

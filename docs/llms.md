@@ -783,6 +783,8 @@ In Durable Main and private threads, `session_history` lists the calling agent a
 
 In a room, `session_history` lists only `room:<roomId>` and searches or reads its public room log. Use its `r_<n>` message IDs for `around`, `from`, `to`, and `full`. Expanded room messages contain text. The room tool accepts only its own conversation reference and follows the existing `session_history` enable controls.
 
+The room owner can open their private conversations to the room with the per-room `ownerHistory` setting (`PUT|DELETE /api/rooms/:roomId/owner-history`, off by default). `session_history` then also lists, searches and reads the owner's direct chat (`durable-main`) and private threads (`thread:<id>`) with the same agent, with `m_<n>` IDs. A read of them needs `session`. It is always the owner's history, whoever asks. The host checks on every call: the setting is on, the conversation is the room's own or a web room thread's (not a bound channel thread's), a turn is live, no Slack, Mattermost or Discord message started or joined it, and the call is not from a background subagent. A linked gateway gets the setting from the room host in a `room_owner_history` frame, keeps it in memory only, and drops it when the link closes.
+
 `legacy_history` gives Durable Main and private threads read-only access to pre-Durable JSONL chats for the same agent and conversation owner. It uses the `session_history` enable controls and rechecks ownership and archive state on every call. Set `includeArchived: true` to include archived chats. Legacy runs, rooms, and Durable background conversations have no access.
 
 - `list` shows the newest sessions first with date, message count, and title. Use `since`, `until`, `limit`, and `cursor` to filter or page.

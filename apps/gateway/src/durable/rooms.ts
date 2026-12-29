@@ -12,6 +12,7 @@ import type { MaintenancePause } from "../durable-mode/maintenance.js";
 import { logError } from "../logging.js";
 import { roomHandoffTranscript, roomInput, roomRenewalTranscript } from "../rooms/context.js";
 import type { AgentRoomAuthor, RoomMembership, RoomStore, RoomThreadSource } from "../rooms/store.js";
+import { fallbackOriginalInputs } from "./fallback.js";
 import { continueStoppedRun, observeFeed, runIdFor, runPositionFor } from "./feed.js";
 import type { RoomDeliveryRoute } from "./delivery.js";
 import { InputEntry, ReviewDoc, RoomInput, StoppedRoomRuns } from "./state.js";
@@ -428,6 +429,59 @@ export class RoomConversations {
       messageIds: roomHistoryIds,
       read: async () => this.store.window(room.roomId, Infinity, undefined, room.threadId)!,
     }];
+  }
+
+  /** A room or web room thread with the setting on. Its owner's other conversations can open there. */
+  ownerHistoryOffered(id: ConversationId): boolean {
+    const room = this.byConversation.get(id);
+    return !!room && this.current(room) && this.opens(id) && this.store.ownerHistory(room.roomId);
+  }
+
+  /**
+   * The room owner, when the running turn may read their direct chat and private threads. A turn that a channel
+   * message started or joined may not: its answer can leave for that channel.
+   */
+  async ownerHistoryAccess(id: ConversationId): Promise<string | undefined> {
+    const room = this.byConversation.get(id);
+    if (!room || !this.ownerHistoryOffered(id)) return;
+    const run = (await this.harness.snapshot(LiveDoc, id, context))?.run;
+    if (!run || await this.channelTurn(room, await this.conversation(id), run)) return;
+    // The setting can change during the reads above.
+    return this.ownerHistoryOffered(id) ? this.store.room(room.roomId)?.ownerUserId : undefined;
+  }
+
+  private async channelTurn(room: RoomIdentity, conversation: Conversation, run: NonNullable<LiveState["run"]>): Promise<boolean> {
+    if (run.first === undefined) return true;
+    const starter = await this.runMessageId(room, conversation, run);
+    if (starter !== undefined && this.fromChannel(room, starter)) return true;
+    // Every input from the first one of the run is in this turn, also one that joined it or that a fallback repeats.
+    const first = await conversation.commit(async (tx) => {
+      let first = run.first!;
+      const pending = new Set(run.inputs);
+      for (const submissionId of pending) {
+        for (const original of await fallbackOriginalInputs(tx, room.id, submissionId)) pending.add(original);
+        const entry = (await tx.submission(submissionId))?.entry;
+        if (entry !== undefined && entry < first) first = entry;
+      }
+      return first;
+    }, context);
+    let cursor: Cursor | undefined;
+    do {
+      const page = await conversation.entries({ order: "ascending", minEntryId: first }, 100, cursor, context);
+      for (const entry of page.items) {
+        if (!RoomInput.is(entry)) continue;
+        const { firstSeq, lastSeq, anchor } = entry.data;
+        const mentions = this.store.events(room.roomId, firstSeq - 1, lastSeq, room.threadId)
+          .flatMap((row) => row.mentions?.includes(this.agentId) ? [row.id] : []);
+        if ([...mentions, ...(anchor ? [anchor] : [])].some((id) => this.fromChannel(room, id))) return true;
+      }
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return false;
+  }
+
+  private fromChannel(room: RoomIdentity, messageId: string): boolean {
+    return !!this.store.mentionLog.starterOf(room.roomId, room.threadId, messageId)?.surface;
   }
 
   mayRun(id: ConversationId): boolean | undefined {

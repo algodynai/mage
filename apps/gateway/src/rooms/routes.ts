@@ -155,7 +155,7 @@ export function createRoomRoutes(deps: {
       };
     });
     return c.json({
-      ...room, owner: { id: owner.id, name: owner.name }, shares, people, agents,
+      ...room, owner: { id: owner.id, name: owner.name }, shares, people, agents, ownerHistory: rooms.ownerHistory(room.id),
       ...(members.length > 0 && !agents.length && { hasAgents: true }),
     });
   }));
@@ -219,6 +219,11 @@ export function createRoomRoutes(deps: {
       return refused(c, error);
     }
     return c.json({ ok: true, archived });
+  }, "owner"));
+  routes.on(["PUT", "DELETE"], "/rooms/:roomId/owner-history", roomRoute((c, rooms, room) => {
+    const ownerHistory = c.req.method === "PUT";
+    rooms.setOwnerHistory(room.id, ownerHistory);
+    return c.json({ ok: true, ownerHistory });
   }, "owner"));
   routes.put("/rooms/:roomId/read", roomRoute(async (c, rooms, room, userId) => {
     const body = await c.req.json().catch(() => null);

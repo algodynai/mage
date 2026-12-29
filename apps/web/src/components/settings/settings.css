@@ -22,6 +22,8 @@
 }
 @media (min-width: 769px) {
   .left-nav-main:has(> .settings-frame > .settings-page--account) { border-top-left-radius: var(--r-lg); box-shadow: inset 1px 1px 0 0 var(--line); }
+  /* These pages already draw the line, so the shell edge would double it. */
+  .left-nav-main.rail-edge:has(> .settings-frame > .settings-page--account) { border-left: 0; }
 }
 .settings-page--account .ui-notice .ui-button {
   border: 0;

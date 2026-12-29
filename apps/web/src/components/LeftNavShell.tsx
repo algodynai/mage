@@ -333,7 +333,7 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
         <Show when={isMobile() && !sidebarCollapsed() && !zenMode()}>
           <div class="sidebar-scrim" aria-hidden="true" onClick={closeDrawer} />
         </Show>
-        <div class="left-nav-main" classList={{ scrolling: mainReveal.scrolling() }} ref={main} onScroll={mainReveal.onScroll}>{props.children}</div>
+        <div class="left-nav-main" classList={{ scrolling: mainReveal.scrolling(), "rail-edge": !isMobile() && !zenMode() && (!sidebar() || sidebarCollapsed()) }} ref={main} onScroll={mainReveal.onScroll}>{props.children}</div>
       </div>
       <style>{`
         .left-nav-shell {
@@ -488,6 +488,12 @@ export function LeftNavShell(props: { children?: JSX.Element; pendingLocation?: 
           scrollbar-width: thin;
           scrollbar-color: transparent transparent;
           transition: scrollbar-color 300ms ease;
+        }
+        /* No docked sidebar draws a line next to the rail, so the page draws it. */
+        /* The strip under the translucent line keeps its tone the same over each page ground. */
+        .left-nav-main.rail-edge {
+          border-left: 1px solid var(--line);
+          background: linear-gradient(var(--surface), var(--surface)) border-box left / 1px 100% no-repeat;
         }
         .left-nav-main.scrolling {
           scrollbar-color: var(--line-control) transparent;

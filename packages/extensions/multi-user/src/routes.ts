@@ -56,8 +56,19 @@ export function rejectBetterAuthAdminRoute(pathname: string, requireApiPrefix = 
   }
 }
 
+/** What a link session may call below /auth: read and end its own session, and sign in again. All else is closed. */
+const LINK_SESSION_AUTH_ROUTES = /^(?:GET \/get-session|GET \/error|POST \/sign-out|POST \/sign-in\/(?:email|social)|POST \/sign-up\/email|(?:GET|POST) \/callback\/[^/%]+)$/;
+
 export function registerMultiUserRoutes(app: Hono): void {
   // These routes and guards must run before forwarding to Better Auth.
+  // A lost phone must not keep access after Sign out all devices, so it makes no key, link or other way in.
+  app.use("/auth/*", async (c, next) => {
+    const route = new URL(c.req.url).pathname.replace(/^\/api(?=\/)/, "").slice("/auth".length);
+    if (LINK_SESSION_AUTH_ROUTES.test(`${c.req.method} ${route}`)) return next();
+    const session = await getMultiUserRuntime()?.auth.api.getSession({ headers: c.req.raw.headers });
+    if (!(session?.session as { viaLink?: boolean } | undefined)?.viaLink) return next();
+    return c.json({ error: "computer_only" }, 403);
+  });
   registerGatewayLinkRoutes(app);
   app.use("*", async (c, next) => rejectBetterAuthAdminRoute(new URL(c.req.url).pathname) ?? next());
   app.on(["GET", "POST"], "/auth/*", (c) => {
@@ -235,6 +246,7 @@ export function registerMultiUserRoutes(app: Hono): void {
     if (!authContext) {
       return c.json({ error: "unauthorized" }, 401);
     }
+    if (authContext.session.viaLink) return c.json({ error: "computer_only" }, 403);
 
     const tokenId = c.req.param("id");
     if (!tokenId) {

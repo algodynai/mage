@@ -350,8 +350,8 @@ app.all("/api/*", async (c) => {
 
   // The socket peer reaches the inner API only through this binding. The remote link routes use it for rate limits.
   const peerAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
-  const { durableWeb, opsMetrics, rooms } = (c.env as { durableWeb?: DurableWeb; opsMetrics?: OpsMetrics; rooms?: RoomStore } | undefined) ?? {};
-  return (getCurrentInnerApi() ?? api).fetch(request, { multiUserAuthContext: authContext, multiUserBearerVerified, peerAddress, durableWeb, opsMetrics, rooms, access: requestAccess(c) });
+  const { durableWeb, opsMetrics, rooms, remoteAccess } = (c.env as { durableWeb?: DurableWeb; opsMetrics?: OpsMetrics; rooms?: RoomStore; remoteAccess?: ReturnType<typeof createRemoteAccess> } | undefined) ?? {};
+  return (getCurrentInnerApi() ?? api).fetch(request, { multiUserAuthContext: authContext, multiUserBearerVerified, peerAddress, durableWeb, opsMetrics, rooms, remoteAccess, access: requestAccess(c) });
 });
 
 app.all("/hooks/*", async (c) => {

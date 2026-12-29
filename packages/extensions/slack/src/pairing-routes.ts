@@ -55,11 +55,13 @@ export function registerSlackPairingRoutes(app: Hono): void {
     if (!service) return c.html(slackPage(c, "<p class=\"lead\">Slack pairing is unavailable.</p>"), 503);
     try {
       const token = c.req.param("token");
-      const identity = service.inspect(token);
       const { getMultiUserRuntime, getEligibleAccount } = await import("@mage/extension-multi-user");
       const runtime = getMultiUserRuntime();
       if (!runtime) return c.html(slackPage(c, "<p class=\"lead\">Slack pairing requires multi-user sign-in.</p>"), 503);
       const session = await runtime.auth.api.getSession({ headers: c.req.raw.headers });
+      // A pairing stays after Sign out all devices, so a device signed in with a link makes none.
+      if (c.req.method === "POST" && (session?.session as { viaLink?: boolean } | undefined)?.viaLink) return c.json({ error: "computer_only" }, 403);
+      const identity = service.inspect(token);
       const description = `<p class="lead">Slack account: <strong>${escapeHtml(identity.identity)}</strong></p><p class="meta">${escapeHtml(identity.slackUserId)} · workspace ${escapeHtml(identity.workspaceId)}</p>`;
       if (!session) {
         const returnTo = `/api/slack/pair/${encodeURIComponent(token)}`;

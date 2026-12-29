@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Remote access on a multi-user gateway has its page. Each user shows a QR code in **Settings › Remote access**, and the device signs in as that user with no password. A superadmin also sets the host name there. A signed-in device can only sign itself out. It cannot make API keys, gateway links, account pairings, webhooks or skill import tokens, change account security, approve accounts, change roles, or view the app as another user. The skill import token limit also applies on a single-user gateway.
 - Remote access on a multi-user gateway, API only: each user can make a one-time link that signs a device in as themselves, and sign out all such devices at once. A superadmin can set the host name, and a public `server.baseUrl` works with no setup.
 - Remote access, the computer side: **Settings › Remote access** replaces the `curl` commands. The gateway checks that it can reach its own host name, and the desktop app keeps its UI port while a host name is set.
 - Open loops page: close an item with the circle on its row or from the open row, with Undo. An item of an open thread closes the thread; all other items are marked as handled (`PUT /api/me/open-loops/handled`). J and K move, Enter opens and E closes.

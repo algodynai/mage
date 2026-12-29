@@ -555,6 +555,10 @@ to support reuse; the host currently has no per-server opt-out.
 
 **Settings › Remote access** saves the host name, shows the QR code of a one-time link and signs out all devices. **No answer yet** shows when the gateway cannot reach its own address. See [Remote access](self-hosting.md#remote-access-single-user).
 
+## Remote access on a multi-user gateway
+
+A normal user sees one button, **Show QR code**, and the count of their devices. A superadmin sees the three setup steps with the host name. The link signs the device in as the user who made it. `/sign-in` sends the secret and then loads the app again. On the device, **Sign out this device** signs out the account and opens `/login`. **Sign out all devices** also sends an open app on the device to `/login`. See [Remote access (multi-user)](self-hosting.md#remote-access-multi-user).
+
 ## Remote access on a device
 
 A device is a browser on the configured host name of [Remote access](self-hosting.md#remote-access-single-user). `GET /api/capabilities` answers `remoteAccess: "device"` to it once it is signed in.

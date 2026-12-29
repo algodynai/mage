@@ -111,8 +111,8 @@ afterEach(() => {
 });
 
 describe("WebhooksBody", () => {
-  it("sends a signed-in device to the computer and asks for no list", async () => {
-    setCapabilitiesForTests({ multiUser: false, remoteAccess: "device" });
+  it.each([["single-user", false], ["multi-user", true]])("sends a signed-in device to the computer and asks for no list (%s)", async (_mode, multiUser) => {
+    setCapabilitiesForTests({ multiUser, remoteAccess: "device" });
     dispose = render(() => <WebhooksView />, container);
     await settle();
     expect(getByRole(container, "heading", { name: "Webhooks stay on your computer" })).toBeTruthy();

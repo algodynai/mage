@@ -179,6 +179,13 @@ describe("single-pass Slack credential connection", () => {
     expect(pairing.resolve("T1", "U1")).toBeUndefined();
     expect(start).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled();
   });
+  it("pairs no account from a device signed in with a link", async () => {
+    const url = await link();
+    session.mockResolvedValue({ user: { id: "owner" }, session: { id: "device-session", viaLink: true } });
+    const response = await app.request(url, submit);
+    expect([response.status, await response.json()]).toEqual([403, { error: "computer_only" }]);
+    expect(pairing.resolve("T1", "U1")).toBeUndefined(); expect(start).not.toHaveBeenCalled();
+  });
   it("checks agent access before pairing", async () => {
     const url = await link(); state.access = false;
     expect((await app.request(url, submit)).status).toBe(403);

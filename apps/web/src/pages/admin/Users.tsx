@@ -47,7 +47,10 @@ function formatDate(value: string | undefined): string {
     : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+const COMPUTER_ONLY = "Open Mage on your computer to do this.";
+
 function errorMessage(cause: unknown, fallback: string): string {
+  if (cause instanceof Error && cause.message === "computer_only") return COMPUTER_ONLY;
   return cause instanceof Error && cause.message ? cause.message : fallback;
 }
 
@@ -114,7 +117,7 @@ function UsersDirectory(props: { gateway: GatewayName; requester: Accessor<Reque
       void users.refetch();
     } catch (cause) {
       show({ approved: user.approved, role: user.role });
-      if (payload.role !== undefined) {
+      if (payload.role !== undefined && errorMessage(cause, "") !== COMPUTER_ONLY) {
         const who = user.name || user.email || "this user";
         setError(`Couldn’t change ${who}’s role.`);
       } else {

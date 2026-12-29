@@ -37,6 +37,15 @@ export function createUserSignIn(multiUser: MultiUser): UserSignIn {
   };
 }
 
+const isSuperadmin = (auth: RequestAuthContext) => [auth.user.role ?? []].flat().includes("superadmin");
+
+/** What `GET /api/capabilities` says about Remote access to a user of a multi-user gateway. */
+export function userRemoteAccess(remoteAccess: RemoteAccess | undefined, auth: RequestAuthContext | null): "computer" | "device" | undefined {
+  if (!remoteAccess?.isMultiUser() || !auth || auth.impersonator || auth.session.id.startsWith("apikey:")) return undefined;
+  if (auth.session.viaLink) return "device";
+  return isSuperadmin(auth) || remoteAccess.publicAddress() ? "computer" : undefined;
+}
+
 type Env = {
   Variables: { remoteAccess: RemoteAccess; auth: RequestAuthContext; sessions: LinkSessions };
 };
@@ -68,15 +77,13 @@ export function createUserRemoteAccessRoutes(deps: {
     await next();
   });
 
-  const isSuperadmin = (c: Context<Env>) => [c.get("auth").user.role ?? []].flat().includes("superadmin");
-
   function status(c: Context<Env>) {
     const remoteAccess = c.get("remoteAccess");
     // The address is read first: a change of the host name ends links and sessions.
     const address = remoteAccess.publicAddress();
     const userId = c.get("auth").user.id;
     const own = { devices: c.get("sessions").count(userId), link: remoteAccess.store.link(userId) };
-    if (!isSuperadmin(c)) return c.json(own);
+    if (!isSuperadmin(c.get("auth"))) return c.json(own);
     return c.json({
       ...own,
       hostName: address?.url.hostname ?? null,
@@ -91,7 +98,7 @@ export function createUserRemoteAccessRoutes(deps: {
   // The rules of the other gateway settings.
   routes.use("/host", async (c, next) => {
     if (!c.get("remoteAccess")) return next();
-    if (!isSuperadmin(c)) return c.json({ error: "forbidden" }, 403);
+    if (!isSuperadmin(c.get("auth"))) return c.json({ error: "forbidden" }, 403);
     if (!deps.allowsWriteOrigin(c.req.header("origin"))) return c.json({ error: "untrusted_origin" }, 403);
     await next();
   });

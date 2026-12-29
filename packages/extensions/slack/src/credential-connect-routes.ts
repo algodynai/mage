@@ -35,6 +35,10 @@ export function registerCredentialConnectRoutes(app: Hono): void {
       if (!user || !(await hasAgentAccess({ user: { id: user.id, email: user.email, role: user.role }, session: { id: session.session.id, userId: user.id } }, request.sender.agentId))) {
         return c.html(slackPage(c, "<p class=\"lead\">Your account does not have access.</p>"), 403);
       }
+      // This request pairs the Slack account, and a pairing stays after Sign out all devices.
+      if (c.req.method === "POST" && !request.owner && request.pairingToken && (session.session as { viaLink?: boolean }).viaLink) {
+        return c.json({ error: "computer_only" }, 403);
+      }
       if (request.owner && request.owner !== user.id) throw new SlackPairingError("This link was created for another Slack account");
       // Refuse a forwarded unpaired link before asking for any secret.
       if (c.req.method === "GET" && !request.owner && request.pairingToken) await pairing.verify(request.pairingToken, user);

@@ -184,7 +184,7 @@ it("opens a reply row in place, marks only that conversation and keeps the row u
   await page.findByText("Use the small crates.");
   expect(row.isConnected).toBe(true);
   expect(page.getByRole("region", { name: "New replies 2" })).toBeTruthy();
-  expect(document.activeElement).toBe(row);
+  expect(document.activeElement).toBe(box());
 
   fireEvent.click(row);
   await page.findByRole("region", { name: "New replies 1" });
@@ -612,8 +612,8 @@ it.each([
   // The next item of the section opens and takes the focus.
   const next = page.getByRole("button", { name: /^Orla/ });
   expect(next.getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(next);
-  expect(within(next.closest("li")!).getByText("Question 2?")).toBeTruthy();
+  expect(document.activeElement).toBe(box());
+  expect(within(box().closest("li")!).getByText("Question 2?")).toBeTruthy();
 
   fireEvent.click(page.getByRole("button", { name: "Undo" }));
   await page.findByRole("region", { name: "Waiting for you 12" });
@@ -765,7 +765,7 @@ it("opens the first remaining item after the last one of the section", async () 
   const open = page.getAllByRole("button", { name: /^Orla/ })[0]!;
   expect(open.getAttribute("aria-expanded")).toBe("true");
   expect(within(open.closest("li")!).getByText("Question 1?")).toBeTruthy();
-  expect(document.activeElement).toBe(open);
+  expect(document.activeElement).toBe(box());
 });
 
 it("keeps the item of a failed close and says what went wrong, also for a failed Undo", async () => {
@@ -831,6 +831,484 @@ it("keeps the message for six seconds, and longer while it has the focus or the 
   expect(undo.isConnected).toBe(true);
   await vi.advanceTimersByTimeAsync(200);
   expect(undo.isConnected).toBe(false);
+});
+
+const box = (name = "Orla") => within(root).getByRole("textbox", { name: "Message to " + name }) as HTMLTextAreaElement;
+const type = (field: HTMLTextAreaElement, text: string) => fireEvent.input(field, { target: { value: text } });
+const posts = () => requests.filter(({ method, url }) => method === "POST" && url.endsWith("/messages"));
+const anyId = expect.stringMatching(/.+/);
+
+it("answers a Main question in its row: the item leaves and the next one opens with the focus in its box", async () => {
+  atMonday();
+  items = [ask(1), ask(2)];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  const field = box();
+  expect(document.activeElement).toBe(field);
+  expect(field.placeholder).toBe("Reply to Orla");
+  expect(field.closest("form")!.textContent).toContain("To Orla");
+  const send = page.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);
+  press("Enter");
+  type(field, "Green, please.");
+  expect(send.disabled).toBe(false);
+  press("Enter", { shiftKey: true });
+  expect(posts()).toEqual([]);
+  press("Enter");
+  await gone(page, /Question 1\?/);
+  expect(changes()).toEqual([
+    { method: "POST", url: "/api/agents/orla/messages",
+      body: { sessionId: "durable-main", message: "Green, please.", clientSendId: anyId } },
+    handledBody(ask(1), true),
+  ]);
+  expect(document.activeElement).toBe(box());
+  expect(within(box().closest("li")!).getByText("Question 2?")).toBeTruthy();
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+/** Opens one row, types a reply and sends it with Enter. */
+async function answer(page: ReturnType<typeof start>, row: RegExp, text: string, name?: string) {
+  fireEvent.click(await page.findByRole("button", { name: row }));
+  type(box(name), text);
+  press("Enter");
+}
+const sent = () => posts().map(({ url, body }) => ({ url, ...(body as object) }));
+
+const threadSend = { url: "/api/agents/orla/messages", sessionId: "thread:th_9", message: "Yes.", clientSendId: anyId };
+it.each([
+  ["a private thread", inThread(1), "Yes.", [threadSend]],
+  ["a room, with the mention of the agent in front", { ...ask(1), place: { kind: "room", room: { id: "orchard", name: "Orchard" } } },
+    "Yes.", [{ url: "/api/rooms/orchard/messages", message: "@orla Yes.", clientSendId: anyId }]],
+  ["a room thread", inRoomThread(1), "Yes.",
+    [{ url: "/api/rooms/orchard/threads/th_1/messages", message: "@orla Yes.", clientSendId: anyId }]],
+  ["a room, with a text that mentions the agent already", inRoomThread(1), "Yes, @orla.",
+    [{ url: "/api/rooms/orchard/threads/th_1/messages", message: "Yes, @orla.", clientSendId: anyId }]],
+  ["a room, with a mention of another agent", inRoomThread(1), "@bram knows.",
+    [{ url: "/api/rooms/orchard/threads/th_1/messages", message: "@orla @bram knows.", clientSendId: anyId }]],
+  ["a room, for a borrowed agent", { ...inRoomThread(1), agent: { id: "orla@studio.local", name: "Orla" } }, "Yes.",
+    [{ url: "/api/rooms/orchard/threads/th_1/messages", message: "@orla Yes.", clientSendId: anyId }]],
+])("sends a reply to %s", async (_name, item, text, expected) => {
+  atMonday();
+  items = [item];
+  closing();
+  const page = start();
+  await answer(page, /^Question 1\?/, text);
+  await gone(page, /Question 1\?/);
+  expect(sent()).toEqual(expected);
+  expect(changes().at(-1)).toEqual(handledBody(item, true));
+});
+
+it("names the agent and the room before a reply", async () => {
+  items = [roomReply];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Use the large crates/ }));
+  expect(box("Bram").closest("form")!.textContent).toContain("To Bram in #Orchard");
+});
+
+it("reopens a closed private thread and sends the reply once more with the same send ID", async () => {
+  atMonday();
+  items = [inThread(1)];
+  let closed = true;
+  closing([], (url) => {
+    if (url.endsWith("/reopen")) closed = false;
+    return url.endsWith("/messages") && closed ? Response.json({ error: "Thread is closed" }, { status: 409 }) : undefined;
+  });
+  const page = start();
+  await answer(page, /^Question 1\?/, "Yes.");
+  await gone(page, /Question 1\?/);
+  expect(changes().map(({ method, url }) => `${method} ${url}`)).toEqual([
+    "POST /api/agents/orla/messages", "POST /api/agents/orla/threads/th_9/reopen", "POST /api/agents/orla/messages",
+    "PUT /api/me/open-loops/handled",
+  ]);
+  expect(sent()[0]).toEqual(sent()[1]);
+});
+/** A send that waits until the test lets it through, or refuses it. */
+function heldSend() {
+  let release!: (response?: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = (response = Response.json({ status: "accepted" })) => resolve(response);
+  });
+  return { release, route: (url: string) => url.endsWith("/messages") ? held : undefined };
+}
+const refused = () => Response.json({ error: "The agent is offline." }, { status: 503 });
+const sendId = (n: number) => (posts()[n]!.body as { clientSendId: string }).clientSendId;
+
+it("keeps the item and the text of a failed send, and sends it again with the same send ID", async () => {
+  items = [main, roomReply];
+  let fail = true;
+  closing([], (url) => url.endsWith("/messages") && fail ? refused() : undefined);
+  const page = start();
+  await answer(page, /^Twelve crates/, "Keep them dry.");
+  const alert = await page.findByRole("alert");
+  expect(alert.textContent).toBe("Couldn’t send to Orla. The agent is offline.");
+  expect(box().value).toBe("Keep them dry.");
+  expect(box().readOnly).toBe(false);
+  expect(changes()).toHaveLength(1);
+  press("Enter");
+  await page.findByRole("alert");
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  expect(sendId(1)).toBe(sendId(0));
+  await waitFor(() => expect(box().readOnly).toBe(false));
+  type(box(), "Keep them very dry.");
+  fail = false;
+  press("Enter");
+  await gone(page, /Twelve crates/);
+  expect(sendId(2)).not.toBe(sendId(0));
+  expect(page.queryByRole("alert")).toBeNull();
+});
+
+it("shows no error when only the handled mark fails", async () => {
+  items = [main, roomReply];
+  closing([], (url) => url.endsWith("/handled") ? refused() : undefined);
+  const page = start();
+  await answer(page, /^Twelve crates/, "Good.");
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  expect(page.queryByRole("alert")).toBeNull();
+});
+
+it("locks the item while its send runs, and keeps another open row when the send is accepted", async () => {
+  atMonday();
+  items = [ask(1), ask(2), ask(3)];
+  const { release, route } = heldSend();
+  closing([], route);
+  const page = start();
+  await answer(page, /^Question 1\?/, "Yes.");
+  expect(box().readOnly).toBe(true);
+  expect((page.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+  press("Enter");
+  fireEvent.click(page.getByRole("button", { name: "Mark handled: Question 1?" }));
+  fireEvent.click(page.getByRole("button", { name: /^Question 3\?/ }));
+  const other = box();
+  type(other, "Later.");
+  release();
+  await gone(page, /Question 1\?/);
+  expect(posts()).toHaveLength(1);
+  expect(changes().slice(1)).toEqual([handledBody(ask(1), true)]);
+  expect(document.activeElement).toBe(other);
+  expect(other.value).toBe("Later.");
+});
+
+it("says in the message that a send failed when its row is not open, and keeps text and reason", async () => {
+  atMonday();
+  items = [ask(1), ask(2)];
+  const { release, route } = heldSend();
+  closing([], route);
+  const page = start();
+  await answer(page, /^Question 1\?/, "Yes.");
+  fireEvent.click(page.getByRole("button", { name: /^Question 2\?/ }));
+  release(refused());
+  expect((await page.findByRole("alert")).textContent).toBe("Couldn’t send to Orla");
+  expect(document.activeElement).toBe(box());
+  fireEvent.click(page.getByRole("button", { name: /^Question 1\?/ }));
+  expect(box().value).toBe("Yes.");
+  expect(page.getAllByRole("alert").map((alert) => alert.textContent))
+    .toContain("Couldn’t send to Orla. The agent is offline.");
+});
+
+it("marks a sent item as handled also after the user left the page", async () => {
+  items = [main];
+  const { release, route } = heldSend();
+  closing([], route);
+  const page = start();
+  await answer(page, /^Twelve crates/, "Good.");
+  fireEvent.click(within(page.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: "Chats" }));
+  release();
+  await waitFor(() => expect(changes().at(-1)).toEqual(handledBody(main, true)));
+});
+
+it.each([["Main", main, /^Twelve crates/, "Orla", "/stop"], ["a room", roomReply, /^Use the large crates/, "Bram", " /abort "]])(
+  "sends no stop command to %s", async (_name, item, row, name, command) => {
+    items = [item];
+    closing();
+    const page = start();
+    await answer(page, row, command, name);
+    expect((await page.findByRole("alert")).textContent).toContain("Use this command in the chat.");
+    expect(box(name).value).toBe(command);
+    expect(changes()).toEqual([]);
+  });
+const row = (page: ReturnType<typeof start>, name: RegExp) => page.getByRole("button", { name });
+const nextRead = async () => {
+  listRead();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+};
+
+it("keeps the unsent text of each item through other rows and a closed Still open group", async () => {
+  items = [main, quiet];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(row(page, /^Ladder repair/));
+  type(box(), "Order the wood.");
+  fireEvent.click(row(page, /^Twelve crates/));
+  expect(box().value).toBe("");
+  fireEvent.click(row(page, /^Still open/));
+  fireEvent.click(row(page, /^Still open/));
+  fireEvent.click(row(page, /^Ladder repair/));
+  expect(box().value).toBe("Order the wood.");
+});
+
+it("keeps a read reply with unsent text in its section, and lets it go when the box is empty", async () => {
+  exchanges["i-main"] = exchange("Twelve crates, all dry.", main.at);
+  items = [main, roomReply];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  await waitFor(() => expect(agentMarks()).toHaveLength(1));
+  type(box(), "Keep them.");
+  items = [roomReply];
+  await nextRead();
+  fireEvent.click(row(page, /^Orla/));
+  expect(page.getByRole("region", { name: "New replies 2" })).toBeTruthy();
+  fireEvent.click(row(page, /^Twelve crates/));
+  type(box(), "");
+  fireEvent.click(row(page, /^Orla/));
+  expect(page.queryByRole("button", { name: /Twelve crates/ })).toBeNull();
+  expect(page.getByRole("region", { name: "New replies 1" })).toBeTruthy();
+});
+
+it("keeps the text, the focus and the caret while the row moves to another section", async () => {
+  items = [quiet];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(row(page, /^Ladder repair/));
+  const before = box();
+  type(before, "Order the wood.");
+  before.setSelectionRange(3, 8);
+  await nextRead();
+  expect(box()).toBe(before);
+  items = [{ ...quiet, type: "reply", status: "new", text: "The ladder is fixed.", at: now }];
+  await nextRead();
+  expect(page.getByRole("region", { name: "New replies 1" })).toBeTruthy();
+  expect(box().value).toBe("Order the wood.");
+  expect(document.activeElement).toBe(box());
+  expect([box().selectionStart, box().selectionEnd]).toEqual([3, 8]);
+});
+
+it("sends to the agent that the row had when the text started, when another agent replies in the room", async () => {
+  items = [roomReply];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Use the large crates/ }));
+  type(box("Bram"), "Fine.");
+  items = [{ ...roomReply, agent: orla, text: "I disagree.", at: now }];
+  await nextRead();
+  expect(row(page, /^Orla/)).toBeTruthy();
+  expect(box("Bram").placeholder).toBe("Reply to Bram");
+  press("Enter");
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Bram"));
+  expect(sent()).toEqual([{ url: "/api/rooms/orchard/threads/th_1/messages", message: "@bram Fine.", clientSendId: anyId }]);
+  // `handled` takes the reply that the row showed at the send.
+  expect(changes().at(-1)).toEqual(handledBody({ ...roomReply, at: now }, true));
+});
+
+it("gives an empty box to the agent that the row has now", async () => {
+  items = [roomReply];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Use the large crates/ }));
+  type(box("Bram"), "Fine.");
+  type(box("Bram"), "");
+  items = [{ ...roomReply, agent: orla, text: "I disagree.", at: now }];
+  await nextRead();
+  expect(box("Orla").placeholder).toBe("Reply to Orla");
+});
+
+it("drops the unsent text of an item that the user closes", async () => {
+  items = [main, roomReply];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  type(box(), "Keep them.");
+  fireEvent.click(page.getByRole("button", { name: "Mark handled: Twelve crates." }));
+  await gone(page, /Twelve crates/);
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(box().value).toBe(""));
+});
+it("does not show a thread as quiet for one minute after a reply in it", async () => {
+  items = [thread];
+  closing([], (url) => url.endsWith("/messages") ? Response.json({ status: "accepted" }) : undefined);
+  const page = start();
+  const field = await page.findByRole("button", { name: /^Seeds ordered/ });
+  vi.useFakeTimers();
+  fireEvent.click(field);
+  type(box(), "Thanks.");
+  // The run did not start yet: the list gives the thread as quiet.
+  const later = { ...thread, type: "thread", status: "quiet", text: "Nursery" };
+  routes((url) => url.endsWith("/messages") ? Response.json({ status: "accepted" })
+    : url === "/api/me/open-loops" ? Response.json({ items: [later, quiet], questionCheck: true }) : undefined);
+  press("Enter");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(row(page, /^Still open/).textContent).toContain("1 quiet thread");
+  await vi.advanceTimersByTimeAsync(58_000);
+  expect(row(page, /^Still open/).textContent).toContain("1 quiet thread");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(row(page, /^Still open/).textContent).toContain("2 quiet threads");
+});
+
+it("collapses with Escape and gives the row the focus, and leaves the keys of a text composition alone", async () => {
+  items = [main];
+  closing();
+  const page = start();
+  const collapsed = await page.findByRole("button", { name: /^Twelve crates/ });
+  fireEvent.click(collapsed);
+  type(box(), "Keep");
+  press("Enter", { isComposing: true });
+  press("Escape", { isComposing: true });
+  // Safari ends a composition before the key: only the key code says so.
+  press("Enter", { keyCode: 229 });
+  expect(collapsed.getAttribute("aria-expanded")).toBe("true");
+  press("j");
+  press("e");
+  expect(document.activeElement).toBe(box());
+  expect(changes()).toEqual([]);
+  press("Escape");
+  expect(collapsed.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(collapsed);
+});
+
+it("gives the focus to the row and not to the box at phone width", async () => {
+  window.matchMedia = vi.fn((query: string) => ({ matches: query === "(max-width: 768px)",
+    addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  atMonday();
+  items = [ask(1), ask(2)];
+  closing();
+  const page = start();
+  const first = await page.findByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(first);
+  expect(document.activeElement).toBe(first);
+  type(box(), "Yes.");
+  box().focus();
+  press("Enter");
+  await gone(page, /Question 1\?/);
+  const next = row(page, /^Orla/);
+  expect(next.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(next);
+});
+
+it("shows a disabled box in an impersonated session, and leaves the focus on the row", async () => {
+  impersonating = true;
+  multiUser = true;
+  items = [main];
+  routes();
+  const page = start();
+  const collapsed = await page.findByRole("button", { name: /^Twelve crates/ });
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => url === "/api/impersonation/status")).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  collapsed.focus();
+  fireEvent.click(collapsed);
+  expect(box().disabled).toBe(true);
+  expect(box().placeholder).toBe("Read-only — exit impersonation to send.");
+  expect(document.activeElement).toBe(collapsed);
+});
+it("answers a quiet thread with no handled mark, and as the last of its section opens nothing", async () => {
+  items = [main, quiet];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  await answer(page, /^Ladder repair/, "Any news?");
+  await gone(page, /^Ladder repair/);
+  expect(changes().map(({ url }) => url)).toEqual(["/api/agents/orla/messages"]);
+  expect(document.activeElement).toBe(row(page, /^Twelve crates/));
+  expect(row(page, /^Twelve crates/).getAttribute("aria-expanded")).toBe("false");
+});
+it("does not close a thread while the reply to one of its items goes out", async () => {
+  atMonday();
+  items = [inThread(1), inThread(2)];
+  const { release, route } = heldSend();
+  closing([{ id: "th_9", closed: false, generation: 1 }], route);
+  const page = start();
+  await answer(page, /^Question 1\?/, "Yes.");
+  fireEvent.click(page.getByRole("button", { name: "Close thread: Question 2?" }));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(changes().filter(({ url }) => url.endsWith("/close"))).toEqual([]);
+  release();
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+});
+
+it("uses the first send ID again for a text that failed before another one", async () => {
+  items = [main];
+  closing([], (url) => url.endsWith("/messages") ? refused() : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  for (const [n, text] of ["Yes.", "No.", "Yes."].entries()) {
+    type(box(), text);
+    press("Enter");
+    await waitFor(() => expect(posts()).toHaveLength(n + 1));
+    await page.findByRole("alert");
+  }
+  expect(sendId(2)).toBe(sendId(0));
+  expect(sendId(1)).not.toBe(sendId(0));
+});
+
+it("keeps the focus on the row at phone width while the row moves to another section", async () => {
+  window.matchMedia = vi.fn((query: string) => ({ matches: query === "(max-width: 768px)",
+    addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  items = [quiet];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  const collapsed = row(page, /^Ladder repair/);
+  collapsed.focus();
+  fireEvent.click(collapsed);
+  items = [{ ...quiet, type: "reply", status: "new", text: "The ladder is fixed.", at: now }];
+  await nextRead();
+  expect(document.activeElement).toBe(row(page, /^Orla/));
+});
+
+it("hides a thread for one minute from the last of two replies in it", async () => {
+  items = [inThread(1), inThread(2)];
+  closing([], (url) => url.endsWith("/messages") ? Response.json({ status: "accepted" }) : undefined);
+  const page = start();
+  const first = await page.findByRole("button", { name: /^Question 1\?/ });
+  vi.useFakeTimers();
+  fireEvent.click(first);
+  type(box(), "Yes.");
+  press("Enter");
+  await vi.advanceTimersByTimeAsync(30_000);
+  type(box(), "Yes too.");
+  press("Enter");
+  await vi.advanceTimersByTimeAsync(1_000);
+  items = [{ ...thread, type: "thread", status: "quiet", text: "Nursery" }, quiet];
+  // The focus of the window reads the list at once.
+  window.dispatchEvent(new Event("focus"));
+  await vi.advanceTimersByTimeAsync(45_000);
+  expect(row(page, /^Still open/).textContent).toContain("1 quiet thread");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(row(page, /^Still open/).textContent).toContain("2 quiet threads");
+});
+it("sends no reply to an item of a thread while the close of that thread runs", async () => {
+  atMonday();
+  items = [inThread(1), inThread(2)];
+  let release!: () => void;
+  const held = new Promise<Response>((resolve) => { release = () => resolve(Response.json({})); });
+  closing([{ id: "th_9", closed: false, generation: 1 }], (url) => url.endsWith("/close") ? held : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  fireEvent.click(page.getByRole("button", { name: "Close thread: Question 2?" }));
+  type(box(), "Yes.");
+  press("Enter");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(posts()).toEqual([]);
+  release();
+  await waitFor(() => expect(status(page).textContent).toBe("Thread closed"));
+});
+
+it("gives the same text a new send ID when it goes to another agent", async () => {
+  items = [roomReply];
+  closing([], (url) => url.endsWith("/messages") ? refused() : undefined);
+  const page = start();
+  await answer(page, /^Use the large crates/, "Fine.", "Bram");
+  await page.findByRole("alert");
+  type(box("Bram"), "");
+  items = [{ ...roomReply, agent: orla, text: "I disagree.", at: now }];
+  await nextRead();
+  type(box("Orla"), "Fine.");
+  press("Enter");
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  expect(sendId(1)).not.toBe(sendId(0));
 });
 
 it("is not available without continuous sessions", async () => {

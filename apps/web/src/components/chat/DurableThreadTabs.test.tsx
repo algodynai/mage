@@ -3,6 +3,8 @@ import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryByText
 import { createSignal } from "solid-js";
 import { delegateEvents, render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { threadListKey } from "../../api/agents";
+import { putCached } from "../../api/cache";
 import type { DurableThread } from "../../api/durable";
 import { startAgentActivity } from "../../lib/agent-activity";
 import { setImpersonationStatus } from "../ImpersonationBanner";
@@ -725,4 +727,156 @@ it("reopens a thread only after its close has reached the server", async () => {
   expect(posts[0]).toBe("close");
   expect(posts).toHaveLength(2);
   expect(threads.openTabs().map(({ id }) => id)).toEqual(["glaze"]);
+});
+
+/** A page that shows the tabs of one agent. `reads` answers each list request. */
+function renderCached(reads: () => Promise<Response>) {
+  vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) =>
+    init?.method === "POST" ? Promise.resolve(Response.json({ ...second, title: "Cone six", closed: false })) : reads()));
+  let threads!: ReturnType<typeof createDurableThreads>;
+  dispose = render(() => {
+    const [active, select] = createSignal<string>();
+    threads = createDurableThreads(() => "studio", active, select);
+    return <DurableThreadTabs agentId="studio" threads={threads} />;
+  }, document.body);
+  return { threads, names: () => getAllByRole(document.body, "tab").map((tab) => tab.textContent?.trim()) };
+}
+
+it("shows a change to a known tab at once, and a late older list does not undo it", async () => {
+  putCached(threadListKey("studio"), [{ ...second, closed: false }]);
+  let answerOld!: (response: Response) => void;
+  let count = 0;
+  const { threads, names } = renderCached(() => ++count === 1
+    ? new Promise<Response>((resolve) => { answerOld = resolve; })
+    : new Promise<Response>(() => {}));
+  expect(names()).toEqual(["Main", "Kiln schedule"]);
+  await threads.rename(threads.items()[0]!, "Cone six");
+  expect(names()).toEqual(["Main", "Cone six"]);
+  answerOld(Response.json([{ ...second, closed: false }]));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(names()).toEqual(["Main", "Cone six"]);
+  expect(threads.settled()).toBe(false);
+});
+
+it.each([
+  { status: 503, tabs: ["Main", "Kiln schedule"], error: "Could not load threads.", name: "keeps the known tabs when a read fails" },
+  { status: 403, tabs: ["Main"], error: "Could not load threads.", name: "removes the known tabs when the gateway refuses the read" },
+])("$name", async ({ status, tabs, error }) => {
+  putCached(threadListKey("studio"), [{ ...second, closed: false }]);
+  const { threads, names } = renderCached(async () => Response.json({ error: "No" }, { status }));
+  expect(names()).toEqual(["Main", "Kiln schedule"]);
+  await vi.waitFor(() => expect(threads.error()).toBe(error));
+  expect(names()).toEqual(tabs);
+  expect(threads.known()).toBe(false);
+
+  // A later visit starts from what is left.
+  dispose?.();
+  document.body.replaceChildren();
+  const next = renderCached(() => new Promise<Response>(() => {}));
+  expect(next.names()).toEqual(tabs);
+});
+
+it("keeps a newer list when an older read is refused late", async () => {
+  putCached(threadListKey("studio"), [{ ...second, closed: false }]);
+  let refuse!: (response: Response) => void;
+  let count = 0;
+  const { threads, names } = renderCached(async () => ++count === 1
+    ? new Promise<Response>((resolve) => { refuse = resolve; })
+    : Response.json([{ ...second, title: "Cone six", closed: false }]));
+  await vi.waitFor(() => expect(count).toBe(1));
+  threads.refresh();
+  await vi.waitFor(() => expect(names()).toEqual(["Main", "Cone six"]));
+  refuse(Response.json({ error: "No" }, { status: 403 }));
+  await new Promise((done) => setTimeout(done, 20));
+
+  dispose?.();
+  document.body.replaceChildren();
+  expect(renderCached(() => new Promise<Response>(() => {})).names()).toEqual(["Main", "Cone six"]);
+});
+
+it("does not keep an order that the gateway refused after the page closed", async () => {
+  putCached(threadListKey("studio"), [
+    { ...first, closed: false, order: 1 }, { ...second, closed: false, order: 2 },
+  ]);
+  let fail!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) => init?.method === "POST"
+    ? new Promise<Response>((resolve) => { fail = resolve; })
+    : new Promise<Response>(() => {})));
+  const load = () => {
+    let threads!: ReturnType<typeof createDurableThreads>;
+    dispose = render(() => {
+      const [active, select] = createSignal<string>();
+      threads = createDurableThreads(() => "studio", active, select);
+      return <DurableThreadTabs agentId="studio" threads={threads} />;
+    }, document.body);
+    return threads;
+  };
+  const names = () => getAllByRole(document.body, "tab").map((tab) => tab.textContent?.trim());
+  const moved = load().move("kiln", 0);
+  expect(names()).toEqual(["Main", "Kiln schedule", "Matte glaze"]);
+  dispose?.();
+  document.body.replaceChildren();
+  fail(new Response(null, { status: 500 }));
+  await moved;
+  load();
+  expect(names()).toEqual(["Main", "Matte glaze", "Kiln schedule"]);
+});
+
+it("keeps the answer of a newer read that is pending when an older one is refused", async () => {
+  putCached(threadListKey("studio"), [{ ...second, closed: false }]);
+  const answers: ((response: Response) => void)[] = [];
+  const { threads, names } = renderCached(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  threads.refresh();
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[0]!(Response.json({ error: "No" }, { status: 403 }));
+  await new Promise((done) => setTimeout(done, 20));
+  answers[1]!(Response.json([{ ...second, title: "Cone six", closed: false }]));
+  await vi.waitFor(() => expect(names()).toEqual(["Main", "Cone six"]));
+
+  dispose?.();
+  document.body.replaceChildren();
+  expect(renderCached(() => new Promise<Response>(() => {})).names()).toEqual(["Main", "Cone six"]);
+});
+
+it("puts the old order back when the save and the next read fail", async () => {
+  putCached(threadListKey("studio"), [
+    { ...first, closed: false, order: 1 }, { ...second, closed: false, order: 2 },
+  ]);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 500 })));
+  let threads!: ReturnType<typeof createDurableThreads>;
+  dispose = render(() => {
+    const [active, select] = createSignal<string>();
+    threads = createDurableThreads(() => "studio", active, select);
+    return <DurableThreadTabs agentId="studio" threads={threads} />;
+  }, document.body);
+  await threads.move("kiln", 0);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(getAllByRole(document.body, "tab").map((tab) => tab.textContent?.trim())).toEqual(["Main", "Matte glaze", "Kiln schedule"]);
+});
+
+it("keeps a change that was saved after the page closed when an older read is refused", async () => {
+  putCached(threadListKey("studio"), [{ ...second, closed: false }]);
+  let refuse!: (response: Response) => void;
+  let save!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) => new Promise<Response>((resolve) => {
+    if (init?.method === "POST") save = resolve;
+    else refuse = resolve;
+  })));
+  let threads!: ReturnType<typeof createDurableThreads>;
+  dispose = render(() => {
+    const [active, select] = createSignal<string>();
+    threads = createDurableThreads(() => "studio", active, select);
+    return <DurableThreadTabs agentId="studio" threads={threads} />;
+  }, document.body);
+  await vi.waitFor(() => expect(refuse).toBeDefined());
+  const renamed = threads.rename(threads.items()[0]!, "Cone six");
+  await vi.waitFor(() => expect(save).toBeDefined());
+  dispose?.();
+  document.body.replaceChildren();
+  save(Response.json({ ...second, title: "Cone six", closed: false }));
+  await renamed;
+  refuse(Response.json({ error: "No" }, { status: 403 }));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(renderCached(() => new Promise<Response>(() => {})).names()).toEqual(["Main", "Cone six"]);
 });

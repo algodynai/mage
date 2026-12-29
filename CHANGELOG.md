@@ -65,6 +65,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- A Durable chat asks for the thread list one time per visit, not two times. A return visit shows the last known tabs of the agent at once, then refreshes them. ([ALG-1220](https://linear.app/algodyn/issue/ALG-1220))
 - Open loops: questions from chats show in **Waiting for you** also with an OpenCode maintenance model. The question check now sends a session ID.
 - On desktop, a line now separates the nav rail from the page when no sidebar is docked next to the rail.
 - A closed thread of a linked room opens again: the reopen call sends no body.

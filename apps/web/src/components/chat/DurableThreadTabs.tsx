@@ -1,12 +1,17 @@
 import { Icon } from "../ui/Icon";
-import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, Show, type Accessor } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, runWithOwner, Show, type Accessor } from "solid-js";
 import { agentActivity } from "../../lib/agent-activity";
 import { prefetchChat } from "../../lib/chat-prefetch";
 import { durableUnread, markDurableSeen, seedDurableSeen } from "../../lib/durable-activity";
+import { dropCachedKey, loadCached, peekCached, putCached, watchCached } from "../../api/cache";
+import { isRefusal } from "../../lib/cached-read";
 import { impersonationStatus } from "../ImpersonationBanner";
 import { ThreadWorking } from "./ThreadWorking";
 import { durableThreadApi, type ThreadApi, type ThreadRow } from "./thread-scope";
 import "./styles/durable-thread-tabs.css";
+
+/** The newest list read of each cache key, from any page. */
+const latestReads = new Map<string, symbol>();
 
 export function createDurableThreads(
   agentId: Accessor<string | undefined>, active: Accessor<string | undefined>, selectThread: (id?: string) => void, onRemoved?: (id: string) => void,
@@ -42,9 +47,18 @@ export function createDurableThreads(
   const [threads, { refetch, mutate }] = createResource<{ agentId: string; items: ThreadRow[]; loadFailed?: boolean; unknown?: boolean }, string, { quiet: boolean }>(
     agentId,
     async (id, { value, refetching }) => {
-      try { return { agentId: id, items: await api.list(id) }; }
-      catch {
-        const known = value?.agentId === id && !value.unknown;
+      const key = api.cacheKey?.(id);
+      const run = Symbol();
+      if (key) latestReads.set(key, run);
+      try {
+        // Without an owner the read does not end with the page, and a later visit can use its answer.
+        return { agentId: id, items: await (key ? runWithOwner(null, () => loadCached(key, () => api.list(id)))! : api.list(id)) };
+      }
+      catch (cause) {
+        const refused = !!key && isRefusal(cause);
+        // A late refusal of an older read must not remove the list that came after it.
+        if (refused && latestReads.get(key) === run) dropCachedKey(key);
+        const known = !refused && value?.agentId === id && !value.unknown;
         return { agentId: id, items: known ? value.items : [], unknown: !known,
           loadFailed: typeof refetching !== "object" || !refetching.quiet };
       }
@@ -62,8 +76,35 @@ export function createDurableThreads(
   const writes = new Map<string, Promise<unknown>>();
   const rows = () => {
     const result = read();
-    return result?.agentId === agentId() ? result?.items ?? [] : [];
+    const id = agentId();
+    const key = id ? api.cacheKey?.(id) : undefined;
+    // The cache has the list first: the last answer of an earlier visit, or a newer write.
+    return (key ? watchCached<ThreadRow[]>(key) : undefined) ?? (result?.agentId === id ? result?.items ?? [] : []);
   };
+  /** Shows a change to the list of an agent, also after the page left that agent. */
+  function show(id: string, next: (items: ThreadRow[]) => ThreadRow[]) {
+    const key = api.cacheKey?.(id);
+    if (!key) {
+      if (live(id)) mutate({ agentId: id, items: next(rows()) });
+      return;
+    }
+    const items = peekCached<ThreadRow[]>(key) ?? (live(id) ? rows() : undefined);
+    // A read that started before the write must not put its older list back, or remove this one.
+    latestReads.delete(key);
+    if (items) putCached(key, next(items));
+    else dropCachedKey(key);
+  }
+  /** Reads the list again. It never joins an older read, which can predate a write. */
+  function reread(quiet?: boolean) {
+    const id = agentId();
+    const key = id ? api.cacheKey?.(id) : undefined;
+    if (key) {
+      const cached = peekCached(key);
+      if (cached === undefined) dropCachedKey(key);
+      else putCached(key, cached);
+    }
+    return refetch(quiet === undefined ? undefined : { quiet });
+  }
   const items = createMemo(() => {
     const pending = edits();
     return pending.size ? rows().map((row) => ({ ...row, ...pending.get(row.id) })) : rows();
@@ -124,13 +165,8 @@ export function createDurableThreads(
     setBusy(true);
     try {
       const thread = await action(id);
-      if (live(id)) {
-        mutate({
-          agentId: id,
-          items: [...rows().filter((item) => item.id !== thread.id), thread],
-        });
-        next?.(thread);
-      }
+      show(id, (items) => [...items.filter((item) => item.id !== thread.id), thread]);
+      if (live(id)) next?.(thread);
       return thread;
     } catch (error) {
       if (live(id)) {
@@ -138,7 +174,7 @@ export function createDurableThreads(
         onError(error instanceof Error ? error.message : "The thread could not be updated.");
       }
     } finally {
-      if (live(id)) void refetch();
+      if (live(id)) void reread();
       setBusy(false);
     }
   }
@@ -165,9 +201,7 @@ export function createDurableThreads(
     const last = writes.get(thread.id) === settled;
     if (last) writes.delete(thread.id);
     batch(() => {
-      if (saved && live(id)) {
-        mutate({ agentId: id, items: rows().map((item) => item.id === saved.id ? saved : item) });
-      }
+      if (saved) show(id, (items) => items.map((item) => item.id === saved.id ? saved : item));
       if (last) setEdits((current) => {
         const rest = new Map(current);
         rest.delete(thread.id);
@@ -179,7 +213,7 @@ export function createDurableThreads(
       }
     });
     // An older read must not bring the previous row back.
-    if (live(id)) void refetch();
+    if (live(id)) void reread();
     return saved;
   }
 
@@ -196,7 +230,7 @@ export function createDurableThreads(
     canReorder: !!api.reorder,
     closeDraft: () => setDraft(undefined),
     /** A quiet refresh keeps a failed read silent and the last list on screen. */
-    refresh: (quiet = false) => { if (agentId() && !savingOrder()) void refetch({ quiet }); },
+    refresh: (quiet = false) => { if (agentId() && !savingOrder()) void reread(quiet); },
     async move(id: string, index: number) {
       const agent = agentId();
       const ordered = openTabs();
@@ -206,9 +240,16 @@ export function createDurableThreads(
       ids.splice(index, 0, ...ids.splice(from, 1));
       const slots = new Map(ids.map((id, order) => [id, order]));
       setSavingOrder(true);
-      mutate({ agentId: agent, items: rows().map((item) => ({ ...item, order: slots.get(item.id) ?? item.order })) });
-      await api.reorder(agent, ids).catch(() => undefined);
-      if (live(agent)) void refetch({ quiet: true });
+      const before = new Map(ordered.map((thread) => [thread.id, thread.order]));
+      const reorder = (orders: ReadonlyMap<string, number | undefined>) => (items: ThreadRow[]) =>
+        items.map((item) => ({ ...item, order: orders.has(item.id) ? orders.get(item.id) : item.order }));
+      show(agent, reorder(slots));
+      let saved = true;
+      await api.reorder(agent, ids).catch(() => { saved = false; });
+      // A read can fail or end early, so the list must not depend on the next one.
+      if (!saved) show(agent, reorder(before));
+      else if (!live(agent)) show(agent, reorder(slots));
+      if (live(agent)) void reread(true);
       setSavingOrder(false);
     },
     start: (messageId: string) => change((id) => api.start(id, messageId), (thread) => select(thread.id)),
@@ -230,9 +271,9 @@ export function createDurableThreads(
         await writes.get(thread.id);
         await api.remove(id, thread.id);
         if (live(id)) await beforeRemove?.();
+        show(id, (items) => items.filter((item) => item.id !== thread.id));
         if (!live(id)) return false;
-        mutate({ agentId: id, items: rows().filter((item) => item.id !== thread.id) });
-        void refetch();
+        void reread();
         onRemoved?.(thread.id);
         return true;
       } finally {

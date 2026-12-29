@@ -113,6 +113,8 @@ type ChatSessionInput = {
   durableLive?: Accessor<{ runId?: string } | null | undefined>;
   durableThreadId?: Accessor<string | undefined>;
   onDurableEvent?: (type: "active_turn" | "history_updated", sessionId?: string) => void;
+  /** The live subscription of a thread opened for the first time. */
+  onDurableThreadOpen?: () => void;
   onDurableSubagentChanged?: (event: WsSubagentChangedEvent) => void;
   onDurableAgentRunChanged?: (event: WsAgentRunChangedEvent) => void;
   onDurableError?: (error: string) => void;
@@ -914,6 +916,12 @@ export function createChatSession(input: ChatSessionInput) {
         ...(durable?.startsWith("thread:") && input.onDurableAgentRunChanged && {
           onAgentRunChanged: (event: WsAgentRunChangedEvent) => {
             if (isCurrentSubscription()) input.onDurableAgentRunChanged?.(event);
+          },
+        }),
+        ...(durable && {
+          // The thread can open from a cached feed, and the gateway sends no thread state on subscribe.
+          onFirstOpen: () => {
+            if (isCurrentSubscription() && durable.startsWith("thread:")) input.onDurableThreadOpen?.();
           },
         }),
         onConnected: () => {

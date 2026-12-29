@@ -18,6 +18,9 @@ export const agentKey = (id: string) => `agent:${id}`;
 /** Cache key of the newest page of a chat. The Main key is a prefix of the keys of its threads. */
 export const chatFeedKey = (agentId: string, thread?: string) => `feed:${agentId}\n${thread ?? ""}`;
 
+/** Cache key of the last known thread list of an agent. */
+export const threadListKey = (agentId: string) => `threads:${agentId}`;
+
 export function fetchAgents(): Promise<Agent[]> {
   return fetchGatewayAgents(undefined);
 }
@@ -41,6 +44,7 @@ export async function deleteAgent(agentId: string): Promise<void> {
   if (response.ok || response.status === 404) {
     // A new agent can get the same ID.
     dropCachedKey(agentKey(agentId));
+    dropCachedKey(threadListKey(agentId));
     dropCached(chatFeedKey(agentId));
     return;
   }

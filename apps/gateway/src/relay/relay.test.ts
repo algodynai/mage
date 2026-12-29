@@ -2162,6 +2162,11 @@ describe("desktop relay: chat relay", () => {
         method: "PUT", headers: { "content-type": "application/json" },
         body: JSON.stringify({ agentId: "twin@loc", seenAt: 6, thread: "orchard" }),
       })).status).toBe(200);
+      // A mark without a thread is not sent.
+      expect((await fetch(localBase + "/api/me/agent-read", {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentId: "twin@loc", seenAt: 7 }),
+      })).status).toBe(200);
       expect(peer.requests.map(({ method, url, body }) => [method, url, body && JSON.parse(body)])).toEqual([
         ["GET", "/api/me/open-loops", ""],
         ["PUT", "/api/me/agent-read?local=1", { agentId: "twin", seenAt: 5, thread: "orchard" }],

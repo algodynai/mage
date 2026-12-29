@@ -49,7 +49,7 @@ export function ReplyBox(props: {
         <span>{to()}</span>
       </span>
       <button type="submit" class="open-loops-send" aria-label="Send" disabled={props.readOnly || props.sending || !props.text.trim()}>
-        <Icon name="arrow-up" size={17} strokeWidth={2.25} aria-hidden="true" />
+        <Icon name="arrow-up" aria-hidden="true" />
       </button>
     </div>
   </form>

@@ -268,3 +268,47 @@ it("never gives a user the private chats of another user or a room that they are
     await gateway.close();
   }
 }, 40_000);
+
+it("keeps a handled quiet thread away, private and room, until it gets a new message", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    expect(await loops(gateway)).toEqual([]);
+    const nursery = await thread(gateway, "Nursery");
+    await ask(gateway, "Count the beds.", "Three beds.", nursery);
+    const room = await createRoom(gateway);
+    await call(gateway, "local", "/api/rooms");
+    const lanterns = (await call(gateway, "local", room.path + "/threads", "POST", {})).id as string;
+    const path = room.path + "/threads/" + lanterns;
+    gateway.script("The lanterns are lit.");
+    await say(gateway, path, "@pilot Check the lanterns.");
+    await lastText(gateway, path, "The lanterns are lit.");
+    const handle = (item: Loop) => call(gateway, "local", "/api/me/open-loops/handled", "PUT",
+      { id: item.id, at: item.at, handled: true });
+    const statuses = async () => (await loops(gateway)).map(({ status, place }) => [status, place.kind]);
+
+    // The handled reply leaves no quiet thread behind.
+    const replies = await loops(gateway);
+    expect(replies.map(({ status }) => status)).toEqual(["new", "new"]);
+    await handle(replies.find(({ place }) => place.kind === "thread")!);
+    await call(gateway, "local", path + "/read", "PUT", { seq: 99 });
+    expect(await statuses()).toEqual([["quiet", "room-thread"]]);
+    await handle((await loops(gateway))[0]!);
+    expect(await loops(gateway)).toEqual([]);
+
+    await gateway.restart();
+    expect(await loops(gateway)).toEqual([]);
+
+    // A new message brings each thread back.
+    await ask(gateway, "Count again.", "Still three.", nursery);
+    gateway.script("Still lit.");
+    await say(gateway, path, "@pilot Check again.");
+    await lastText(gateway, path, "Still lit.");
+    for (const item of await loops(gateway)) {
+      if (item.place.kind === "thread") await markSeen(gateway, item);
+    }
+    await call(gateway, "local", path + "/read", "PUT", { seq: 99 });
+    expect((await statuses()).sort()).toEqual([["quiet", "room-thread"], ["quiet", "thread"]]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

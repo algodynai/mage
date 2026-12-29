@@ -11,12 +11,15 @@ import { Button } from "../components/ui/Button";
 import { renderMarkdownCached } from "../lib/markdown";
 import { createOpenLoops } from "./open-loops/list-state";
 import { createKeys } from "./open-loops/keys";
+import { createAgents } from "./open-loops/agents";
+import { createNewTask } from "./open-loops/new-task";
 import { Message } from "./open-loops/Message";
 import { ReplyBox } from "./open-loops/ReplyBox";
 import "../components/chat/styles/durable-thread-tabs.css";
 import "./OpenLoops.css";
 
 type State = ReturnType<typeof createOpenLoops>;
+type Agents = ReturnType<typeof createAgents>;
 
 export function OpenLoops() {
   const durable = useDurableMode();
@@ -114,9 +117,34 @@ function Page() {
     const page = document.querySelector(".open-loops");
     if (page) entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row")?.focus();
   } });
+  const agents = createAgents();
+  const task = createNewTask(agents, state);
+  let page!: HTMLDivElement;
+  let newButton: HTMLButtonElement | undefined;
+  const readOnly = () => impersonationStatus()?.active;
+  const openTask = () => {
+    if (readOnly()) return;
+    task.open();
+    page.scrollIntoView?.({ block: "start" });
+    page.querySelector<HTMLTextAreaElement>(".open-loops-new textarea")?.focus({ preventScroll: true });
+  };
+  const cancelTask = () => {
+    task.close();
+    newButton?.focus();
+  };
+  const sendNewTask = async () => {
+    // The box goes away with its focus. A focus that moved elsewhere stays.
+    if (await task.send() && newButton?.isConnected && document.activeElement === document.body) newButton.focus();
+  };
   createKeys(state, {
     press: (item, button) => press(state, item, button),
     close: (item, page) => void close(state, item, page),
+    newTask: openTask,
+    cancelTask: () => {
+      if (!document.activeElement?.closest(".open-loops-new")) return false;
+      cancelTask();
+      return true;
+    },
   });
   const lead = () => {
     if (!state.loaded()) return "Reading your agents’ chats";
@@ -128,26 +156,43 @@ function Page() {
     <EmptyState variant="page" icon="inbox" title="Couldn’t load open loops" alert
       actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void state.refresh() }]} />
   }>
-    <div class="open-loops">
+    <div class="open-loops" ref={page}>
       <p class="open-loops-sr" role="status">{state.announcement()}</p>
       <Show when={state.notice()} keyed>{(notice) => <Message notice={notice} onDone={state.dismiss} />}</Show>
       <div class="open-loops-column">
         <header class="open-loops-head">
-          <h1>Open loops</h1>
-          <p>{lead()}</p>
-          <Show when={!state.questionCheck()}>
-            <p>Question detection is off. Set a maintenance model in the gateway config to turn it on.</p>
-          </Show>
+          <div>
+            <h1>Open loops</h1>
+            <p>{lead()}</p>
+            <Show when={!state.questionCheck()}>
+              <p>Question detection is off. Set a maintenance model in the gateway config to turn it on.</p>
+            </Show>
+          </div>
+          <Button ref={newButton} variant="primary" size="md" icon="plus" class="open-loops-new-button"
+            title="New task (N)" aria-expanded={task.isOpen()} disabled={readOnly()}
+            onClick={() => task.isOpen() ? task.close() : openTask()}>New task</Button>
         </header>
+        <Show when={task.isOpen()}>
+          <div class="open-loops-new">
+            <Show when={agents.failed()}>
+              <p class="open-loops-failure" role="alert">Couldn’t load your agents.</p>
+            </Show>
+            <ReplyBox agent={task.agent()} agents={agents.list()} name="New task" placeholder="What needs doing?"
+              text={task.draft().text} sending={task.draft().sending} error={task.draft().error} readOnly={readOnly()}
+              actions={<Button variant="ghost" size="md" onClick={cancelTask}>Cancel</Button>}
+              onPick={task.pick} onInput={task.type} onSend={() => void sendNewTask()} onEscape={cancelTask} />
+          </div>
+        </Show>
         <Show when={state.loaded()} fallback={<Skeleton />}>
-          <Waiting state={state} />
-          <Replies state={state} />
+          <Waiting state={state} agents={agents} />
+          <Replies state={state} agents={agents} />
           <Working state={state} />
-          <StillOpen state={state} />
+          <StillOpen state={state} agents={agents} />
           <p class="open-loops-keys">
             <span><kbd>J</kbd><kbd>K</kbd>Move</span>
             <span><kbd>↵</kbd>Open</span>
             <span><kbd>E</kbd>Close</span>
+            <span><kbd>N</kbd>New task</span>
           </p>
         </Show>
       </div>
@@ -163,8 +208,12 @@ function markdown(text: string) {
   return renderMarkdownCached(text, { filesAsText: true });
 }
 
-function Exchange(props: { state: State; item: OpenLoop }) {
+function Exchange(props: { state: State; agents: Agents; item: OpenLoop }) {
   const draft = () => props.state.draft(props.item.id);
+  const own = () => draft()?.text ? draft()!.agent : props.item.agent;
+  const to = () => draft()?.to;
+  const agent = () => to() ?? own();
+  const page = () => document.querySelector<HTMLElement>(".open-loops")!;
   return <div class="open-loops-detail">
     <Show when={props.state.exchange().data} fallback={
       <Show when={props.state.exchange().failed} fallback={
@@ -188,18 +237,26 @@ function Exchange(props: { state: State; item: OpenLoop }) {
     <Show when={props.item.type === "question"}>
       <div class="open-loops-markdown open-loops-reply open-loops-question" innerHTML={markdown(props.item.text)} />
     </Show>
-    <ReplyBox room={props.item.place.room?.name}
-      agent={draft()?.text ? draft()!.agent : props.item.agent}
+    <ReplyBox room={to() ? undefined : props.item.place.room?.name}
+      agent={agent()} agents={props.agents.with(own())}
+      name={`Message to ${agent().name}`}
+      placeholder={to() ? `Tell ${agent().name} what to do` : `Reply to ${agent().name}`}
+      notice={to() && `Starts a new thread with ${agent().name} and quotes this message.`}
+      actions={<Show when={props.state.isQuiet(props.item.id) && !to()}>
+        <Button variant="ghost" size="md" class="open-loops-status"
+          disabled={impersonationStatus()?.active || draft()?.sending || !!draft()?.text}
+          onClick={() => void askStatus(props.state, props.item, page())}>Ask for status</Button>
+      </Show>}
       text={draft()?.text ?? ""} sending={draft()?.sending} error={draft()?.error}
       readOnly={impersonationStatus()?.active}
       onEscape={() => {
-        const row = entry(document.querySelector(".open-loops")!, props.item.id)!
-          .querySelector<HTMLButtonElement>(".open-loops-row")!;
+        const row = entry(page(), props.item.id)!.querySelector<HTMLButtonElement>(".open-loops-row")!;
         row.focus();
         press(props.state, props.item, row);
       }}
+      onPick={(other) => props.state.pick(props.item, other)}
       onInput={(text) => props.state.type(props.item, text)}
-      onSend={() => void reply(props.state, props.item, document.querySelector<HTMLElement>(".open-loops")!)} />
+      onSend={() => void reply(props.state, props.item, page())} />
     <div class="open-loops-links">
       <A class="open-loops-link" href={props.item.href}>
         {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
@@ -257,6 +314,9 @@ const close = async (state: State, item: OpenLoop, page: HTMLElement) =>
 const reply = async (state: State, item: OpenLoop, page: HTMLElement) =>
   leaveRow(await state.send(item), item, page);
 
+const askStatus = async (state: State, item: OpenLoop, page: HTMLElement) =>
+  leaveRow(await state.askStatus(item), item, page);
+
 function leaveRow(leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, page: HTMLElement) {
   if (!leave || !page.isConnected) return;
   const focused = document.activeElement;
@@ -272,7 +332,7 @@ function leaveRow(leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, pa
   else if (button) focusAfter(page, before, button);
 }
 
-function Row(props: { state: State; id: string; quiet?: boolean }) {
+function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean }) {
   return <Show when={props.state.item(props.id)}>{(item) => {
     const expanded = () => props.state.isOpen(props.id);
     const when = () => {
@@ -312,7 +372,7 @@ function Row(props: { state: State; id: string; quiet?: boolean }) {
         </Show>
       </button>
       </div>
-      <Show when={expanded()}><Exchange state={props.state} item={item()} /></Show>
+      <Show when={expanded()}><Exchange state={props.state} agents={props.agents} item={item()} /></Show>
     </li>;
   }}</Show>;
 }
@@ -320,7 +380,7 @@ function Row(props: { state: State; id: string; quiet?: boolean }) {
 /** The questions that a long list shows before "Show more". */
 const cap = 10;
 
-function Waiting(props: { state: State }) {
+function Waiting(props: { state: State; agents: Agents }) {
   const [all, setAll] = createSignal(false);
   const ids = () => props.state.waitingIds();
   // An open row that moves below the cap stays in view.
@@ -334,7 +394,7 @@ function Waiting(props: { state: State }) {
         <p>{hasDue() ? "Due first, then longest wait" : "Longest wait first"}</p>
       </div>
       <ul>
-        <For each={shown()}>{(id) => <Row state={props.state} id={id} />}</For>
+        <For each={shown()}>{(id) => <Row state={props.state} agents={props.agents} id={id} />}</For>
       </ul>
       <Show when={hidden()}>
         <button type="button" class="open-loops-more" onClick={(event) => {
@@ -348,7 +408,7 @@ function Waiting(props: { state: State }) {
   </Show>;
 }
 
-function Replies(props: { state: State }) {
+function Replies(props: { state: State; agents: Agents }) {
   const total = () => props.state.replyIds().length;
   return <Show when={total()}>
     <section aria-labelledby="open-loops-replies">
@@ -357,7 +417,7 @@ function Replies(props: { state: State }) {
         <Show when={props.state.questionCheck()}><p>Nothing to answer</p></Show>
       </div>
       <ul>
-        <For each={props.state.replyIds()}>{(id) => <Row state={props.state} id={id} />}</For>
+        <For each={props.state.replyIds()}>{(id) => <Row state={props.state} agents={props.agents} id={id} />}</For>
       </ul>
     </section>
   </Show>;
@@ -390,7 +450,7 @@ function Working(props: { state: State }) {
   </Show>;
 }
 
-function StillOpen(props: { state: State }) {
+function StillOpen(props: { state: State; agents: Agents }) {
   const [open, setOpen] = createSignal(false);
   const count = () => props.state.quietIds().length;
   return <Show when={count()}>
@@ -406,7 +466,7 @@ function StillOpen(props: { state: State }) {
       </button>
       <Show when={open()}>
         <ul>
-          <For each={props.state.quietIds()}>{(id) => <Row state={props.state} id={id} quiet />}</For>
+          <For each={props.state.quietIds()}>{(id) => <Row state={props.state} agents={props.agents} id={id} quiet />}</For>
         </ul>
       </Show>
     </section>

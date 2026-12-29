@@ -6,7 +6,7 @@ import { capabilities } from "../../lib/capabilities";
 import { markAgentReadAt } from "../../lib/agent-activity";
 import { refreshRooms } from "../../lib/rooms";
 import { closeItem, closeWord, inClosedThreads } from "./close";
-import { sendReply } from "./reply";
+import { attempt, sendRedirect, sendReply, type Sending } from "./reply";
 
 type Section = "waiting" | "replies" | "quiet";
 /** The open row. It stays in its section also when the server no longer lists it there. */
@@ -18,16 +18,16 @@ export type Leaving = { ids: string[]; next?: string; opened: boolean };
 /** The items that are done with, and the message. A close has an Undo, a reply has none. */
 type Done = { text: string; left: OpenLoop[]; undo?: () => Promise<void> };
 /** The unsent reply to one item. */
-export type Draft = Open & {
+export type Draft = Open & Sending & {
   text: string;
   /** The agent of the row when the text started. A room row can change its agent while the user types. */
   agent: OpenLoop["agent"];
-  sending?: boolean;
-  /** Why the last send failed. */
-  error?: string;
-  /** The send ID of each text that went out to an agent. A retry of that text to that agent uses it again. */
-  ids?: ReadonlyMap<string, string>;
+  /** Another agent than that of the item: the send starts a new thread with it. */
+  to?: OpenLoop["agent"];
 };
+
+/** What "Ask for status" sends. */
+const statusQuestion = "Where does this stand?";
 
 /** The time that the full check shows before a closed row leaves. */
 const closingMs = 220;
@@ -107,6 +107,8 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
   /** The exchange request that runs, and whether the list changed since it started. */
   let exchangeReading = 0;
   let exchangeStale = false;
+  /** The last exchange read failed: what the row shows can be old. */
+  let exchangeFailed = false;
   let disposed = false;
 
   const load = async (item: OpenLoop) => {
@@ -117,10 +119,13 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     exchangeStale = false;
     try {
       const data = await fetchOpenLoopExchange(item.id);
-      if (current === request && !disposed) setExchange({ data });
+      if (current !== request || disposed) return;
+      exchangeFailed = false;
+      setExchange({ data });
     } catch {
       if (current !== request || disposed) return;
       // A shown exchange stays, and the next list read tries again.
+      exchangeFailed = true;
       requestedAt = before;
       setExchange((shown) => shown.data ? shown : { failed: true });
     } finally {
@@ -157,7 +162,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
         if (exchangeReading === request) exchangeStale = true;
         else void load(found);
       }
-      else if (found.status === "new" && found.at > requestedAt) void load(found);
+      else if (found.at > requestedAt) void load(found);
     });
     // A row that moves in the list must not lose the keyboard focus.
     if (!(focused instanceof HTMLElement) || document.activeElement === focused) return;
@@ -361,31 +366,46 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     }
   };
 
-  /** Undefined when nothing was sent. The send goes on also when the page goes. */
-  const send = async (item: OpenLoop): Promise<(() => Leaving) | undefined> => {
+  const type = (item: OpenLoop, text: string) => {
+    const section = open()?.item.id === item.id ? open()!.section : sectionOf(item);
+    setDrafts((current) => {
+      const draft = current.get(item.id);
+      const agent = draft?.text ? draft.agent : item.agent;
+      return new Map(current).set(item.id, { ...draft, item, section, agent, text });
+    });
+  };
+
+  /**
+   * Sends the draft of an item. With `fixed`, that text goes out and the box stays as it is.
+   * Undefined when nothing was sent. The send goes on also when the page goes.
+   */
+  const send = async (item: OpenLoop, fixed?: string): Promise<(() => Leaving) | undefined> => {
+    if (fixed && !drafts().has(item.id)) type(item, "");
     const draft = drafts().get(item.id);
-    const text = draft?.text.trim();
+    const text = fixed ?? draft?.text.trim();
     // A close of the thread takes this item too.
     const thread = threadKey(item);
-    if (!text || draft!.sending || [...closing()].some(([id, row]) =>
+    if (!draft || !text || draft.sending || [...closing()].some(([id, row]) =>
       id === item.id || (!!thread && threadKey(row.item) === thread))) return;
-    const { agent } = draft!;
-    const key = JSON.stringify([agent.id, text]);
-    const id = draft!.ids?.get(key) ?? crypto.randomUUID();
-    patch(item.id, { sending: true, ids: new Map(draft!.ids).set(key, id), error: undefined });
-    try {
-      await sendReply({ ...item, agent }, text, id);
-    } catch (error) {
+    const to = fixed ? undefined : draft.to;
+    // A status goes to the agent that the row has now.
+    const agent = to ?? (fixed ? item.agent : draft.agent);
+    // The exchange that the open row shows, unless it can be old.
+    const shown = open()?.item.id === item.id && !exchangeReading && !exchangeFailed ? exchange().data : undefined;
+    const sent = await attempt(draft, (change) => patch(item.id, change), agent.id, text, (id) => to
+      ? sendRedirect({ ...item, agent: draft.agent }, to.id, text, id, shown)
+      : sendReply({ ...item, agent }, text, id));
+    if (!sent) {
       if (disposed) return;
-      patch(item.id, { sending: false, error: reason(error) });
       // The open row shows the reason above its box.
       if (open()?.item.id !== item.id) show({ text: `Couldn’t send to ${agent.name}`, failed: true });
       void refresh();
       return;
     }
-    if (!disposed) hush(item);
+    if (!disposed && !to) hush(item);
     // The message is sent: a mark that fails is no error. The item can come back at a later read.
-    if (item.type !== "thread") await setOpenLoopHandled(item, true).catch(() => {});
+    // A redirect leaves the source thread open, so also a quiet item is handled.
+    if (to || item.type !== "thread") await setOpenLoopHandled(item, true).catch(() => {});
     if (disposed) return;
     // The row can be in another section by now.
     return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, drafts().get(item.id)!.section);
@@ -394,14 +414,14 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
   return {
     send,
     draft: (id: string) => drafts().get(id),
-    type: (item: OpenLoop, text: string) => {
-      const section = open()?.item.id === item.id ? open()!.section : sectionOf(item);
-      setDrafts((current) => {
-        const draft = current.get(item.id);
-        const agent = draft?.text ? draft.agent : item.agent;
-        return new Map(current).set(item.id, { ...draft, item, section, agent, text });
-      });
+    type,
+    askStatus: (item: OpenLoop) => send(item, statusQuestion),
+    /** The agent of the item brings the normal reply back. */
+    pick: (item: OpenLoop, agent: OpenLoop["agent"]) => {
+      type(item, drafts().get(item.id)?.text ?? "");
+      patch(item.id, { to: agent.id === drafts().get(item.id)!.agent.id ? undefined : agent, error: undefined });
     },
+    show,
     close,
     closeWord: word,
     isClosing: (id: string) => closing().has(id),
@@ -417,6 +437,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     waitingIds: () => rows().waiting.map((item) => item.id),
     replyIds: () => rows().replies.map((item) => item.id),
     quietIds: () => rows().quiet.map((item) => item.id),
+    isQuiet: (id: string) => rows().quiet.some((item) => item.id === id),
     item: (id: string) => rows().byId.get(id),
     working: () => rows().working,
     isOpen: (id: string) => open()?.item.id === id,

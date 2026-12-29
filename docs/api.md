@@ -541,6 +541,9 @@ item while the newest finished agent reply is the reply that asked it. A later r
 that asks nothing gives a `new` item beside the question. A thread with a listed
 question has no `quiet` item.
 
+A thread is also not `quiet` while its newest message is not newer than its handled
+time (`PUT /api/me/open-loops/handled`). A new message brings it back.
+
 Closed and deleted threads, archived rooms, rooms of a linked gateway, and job and
 webhook runs are not listed. The list is empty when continuous-session mode is off.
 In multi-user mode, a request without an account gets 401.
@@ -1097,13 +1100,20 @@ An unavailable agent or disabled Durable mode returns 404.
 
 | Request | Body | Success |
 | --- | --- | --- |
-| `POST /api/agents/:id/threads` | Optional `{ messageId?, title?, dashboardId? }` | 201 with the new thread |
+| `POST /api/agents/:id/threads` | Optional `{ messageId?, title?, dashboardId?, message?, clientSendId? }` | 201 with the thread |
 | `GET /api/agents/:id/threads` | | 200 with open and closed threads, newest activity first |
 | `POST /api/agents/:id/threads/order` | `{ ids: string[] }` in tab order | 204 with an empty body |
 | `POST /api/agents/:id/threads/:threadId/close` | `{ generation }` | 200 with the thread description (`closed: true`) |
 | `POST /api/agents/:id/threads/:threadId/reopen` | | 200 with the open thread |
 | `POST /api/agents/:id/threads/:threadId/rename` | `{ title }` | 200 with the thread description |
 | `DELETE /api/agents/:id/threads/:threadId` | | 204 with an empty body |
+
+`message` and `clientSendId` come together and start the thread with the first message of
+the caller. The checks are those of `POST /api/agents/:id/messages`. `clientSendId` is a
+UUID, and it becomes the thread ID. A missing or empty message, `/stop` and `/abort` give
+400 before a thread exists. If the message is not accepted, no thread stays. A second call
+with the same `clientSendId` returns the same thread and sends nothing. An ID that is the
+thread of another owner gives 404.
 
 Each response row has `id`, `title`, `preview`, `createdAt`, `lastActivityAt`, `order`,
 `closed`, `generation`, and optional `dashboardId` and `forkedFrom`. Dates are

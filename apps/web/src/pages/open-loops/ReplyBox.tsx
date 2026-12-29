@@ -1,33 +1,56 @@
-import { Show } from "solid-js";
+import { type JSX, Show } from "solid-js";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
+import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Icon } from "../../components/ui/Icon";
 import type { OpenLoop } from "../../api/open-loops";
 
-/** The reply box of the open row. It gets the recipient as data, and holds no text of its own. */
+type Agent = OpenLoop["agent"];
+
+function Face(props: { agent: Agent }) {
+  return <span class="open-loops-avatar" style={{ "--size": "20px" }} aria-hidden="true">
+    <AgentAvatarFill agentId={props.agent.id} avatar={props.agent.avatar} />
+  </span>;
+}
+
+/** The box of the open row and of a new task. It gets the recipient as data, and holds no text of its own. */
 export function ReplyBox(props: {
-  agent: OpenLoop["agent"];
+  /** Absent when there is no agent to send to. */
+  agent?: Agent;
+  /** The agents of the picker. */
+  agents: Agent[];
   room?: string;
+  /** The name of the text field. */
+  name: string;
+  placeholder: string;
+  /** What the send does, when it is more than a reply. */
+  notice?: string;
+  /** Buttons before the send button. */
+  actions?: JSX.Element;
   text: string;
-  /** The send of this item runs: the text cannot change. */
+  /** The send runs: the text cannot change. */
   sending?: boolean;
   /** Why the last send failed. */
   error?: string;
   /** An impersonated session cannot send: the gateway refuses each write. */
   readOnly?: boolean;
+  onPick: (agent: Agent) => void;
   onInput: (text: string) => void;
   onSend: () => void;
   onEscape: () => void;
 }) {
-  const to = () => `To ${props.agent.name}${props.room ? ` in #${props.room}` : ""}`;
+  let field!: HTMLTextAreaElement;
+  const to = () => `${props.agent!.name}${props.room ? ` in #${props.room}` : ""}`;
   return <>
+    {/* Always drawn, so that a screen reader hears the notice when it appears. */}
+    <p class="open-loops-notice" aria-live="polite">{props.notice}</p>
     <Show when={props.error}>
       <p class="open-loops-failure" role="alert">
-        <span class="open-loops-sr">Couldn’t send to {props.agent.name}. </span>{props.error}
+        <span class="open-loops-sr">Couldn’t send to {props.agent?.name}. </span>{props.error}
       </p>
     </Show>
     <form class="open-loops-box" onSubmit={(event) => { event.preventDefault(); props.onSend(); }}>
-    <textarea rows="1" aria-label={`Message to ${props.agent.name}`}
-      placeholder={props.readOnly ? "Read-only — exit impersonation to send." : `Reply to ${props.agent.name}`}
+    <textarea ref={field} rows="1" aria-label={props.name}
+      placeholder={props.readOnly ? "Read-only — exit impersonation to send." : props.placeholder}
       value={props.text} readOnly={props.sending} disabled={props.readOnly}
       onInput={(event) => props.onInput(event.currentTarget.value)}
       onKeyDown={(event) => {
@@ -42,13 +65,23 @@ export function ReplyBox(props: {
         }
       }} />
     <div class="open-loops-box-bar">
-      <span class="open-loops-to">
-        <span class="open-loops-avatar" style={{ "--size": "20px" }} aria-hidden="true">
-          <AgentAvatarFill agentId={props.agent.id} avatar={props.agent.avatar} />
-        </span>
-        <span>{to()}</span>
-      </span>
-      <button type="submit" class="open-loops-send" aria-label="Send" disabled={props.readOnly || props.sending || !props.text.trim()}>
+      <Show when={props.agent}>{(agent) =>
+        <ActionMenu selection label={`Send to ${to()}. Change agent`} class="open-loops-to" menuClass="open-loops-picker"
+          disabled={props.readOnly || props.sending}
+          trigger={<>
+            <Face agent={agent()} /><span>To {to()}</span><Icon name="chevron-down" size={13} aria-hidden="true" />
+          </>}
+          items={props.agents.map((other) => ({
+            label: other.name,
+            leading: <Face agent={other} />,
+            checked: other.id === agent().id,
+            onSelect: () => { props.onPick(other); field.focus(); },
+          }))} />
+      }</Show>
+      <span class="open-loops-box-space" />
+      {props.actions}
+      <button type="submit" class="open-loops-send" aria-label="Send"
+        disabled={!props.agent || props.readOnly || props.sending || !props.text.trim()}>
         <Icon name="arrow-up" aria-hidden="true" />
       </button>
     </div>

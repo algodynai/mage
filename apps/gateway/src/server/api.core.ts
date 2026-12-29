@@ -83,7 +83,7 @@ import {
   getMediaFileMetadata,
   resolveMediaFilePath,
 } from "../media/metadata.js";
-import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableStopCommand, parseDurableWebSend, targetsDurableMain, ThreadError } from "../durable/contract.js";
+import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableStopCommand, parseDurableWebSend, type DurableWebRequest, targetsDurableMain, ThreadError } from "../durable/contract.js";
 import type { DurableHost } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { resolveAvatarForApi } from "./agent-avatar.js";
@@ -1958,6 +1958,8 @@ const createThreadBody = z.object({
   messageId: z.string().optional(),
   title: z.string().optional(),
   dashboardId: z.string().min(1).max(128).optional(),
+  message: z.string().optional(),
+  clientSendId: z.string().uuid().optional(),
 });
 
 api.get("/agents/:id/threads", (c) => durableRoute(c, async (open, principal) =>
@@ -1973,7 +1975,28 @@ api.post("/agents/:id/threads", (c) => durableRoute(c, async (open, principal) =
   }
   const body = createThreadBody.safeParse(raw);
   if (!body.success) return c.json({ error: "Invalid thread request" }, 400);
-  return c.json(await (await open()).createThread(principal, body.data), 201);
+  const { message, clientSendId, ...options } = body.data;
+  if (message === undefined && clientSendId === undefined) {
+    return c.json(await (await open()).createThread(principal, options), 201);
+  }
+  // As a send: all checks come before the thread exists.
+  const send = parseDurableWebSend(raw as DurableWebRequest, { allowAttachments: false });
+  if (!send.ok) return c.json({ error: send.error }, 400);
+  if ("stop" in send) return c.json({ error: "Use this command in the chat." }, 400);
+  if (!send.input.message.trim()) return c.json({ error: "Supply a message and a valid clientSendId." }, 400);
+  if (!isAgentActive(c.req.param("id"))) return c.json({ error: "Agent not found" }, 404);
+  const sender = durableWebSender(await getRequestAuthContext(c));
+  const release = await ingressFence.enter(principal);
+  try {
+    return c.json(await (await open()).createThread(principal, options, {
+      sender, message: send.input.message, clientSendId: send.input.clientSendId,
+    }), 201);
+  } catch (error) {
+    if (error instanceof ThreadError) throw error;
+    return c.json({ error: error instanceof Error ? error.message : String(error) }, 500);
+  } finally {
+    release();
+  }
 }));
 
 const threadQuestions = (c: Context) => ({

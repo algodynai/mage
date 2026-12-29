@@ -96,7 +96,8 @@ async function privateLoops(
         return [{ ...item, id, type: "reply", status: "new",
           text: activityExcerpt(finishedReply.text, textLength), at: finishedReply.at }];
       }
-      if (!thread || lastMessageAt === undefined || asked.has(id)) return [];
+      // A handled quiet thread stays away until it gets a newer message.
+      if (!thread || lastMessageAt === undefined || asked.has(id) || lastMessageAt <= (handled[id] ?? 0)) return [];
       return [{ ...item, id, type: "thread", status: "quiet", text: activityExcerpt(thread.title, textLength), at: lastMessageAt }];
     });
   }));
@@ -131,7 +132,7 @@ function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: A
       const last = rooms.newestMessage(room.id, thread.id, "any");
       const agentId = reply?.agentId ?? rooms.lastMentionedAgent(thread.id);
       // A thread with no agent message and no mention is only between people.
-      if (last && agentId) {
+      if (last && agentId && last.timestamp > (handled[id] ?? 0)) {
         loops.push({ id, type: "thread", status: "quiet", agent: roomAgent(rooms, room.id, agentId, reply?.authorName), place,
           href: link, text: activityExcerpt(thread.title, textLength), at: last.timestamp });
       }

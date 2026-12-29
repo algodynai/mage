@@ -1311,6 +1311,347 @@ it("gives the same text a new send ID when it goes to another agent", async () =
   expect(sendId(1)).not.toBe(sendId(0));
 });
 
+const localAgents = [
+  { id: "orla", name: "Orla", durable: true },
+  { id: "bram", name: "Bram", durable: true },
+  { id: "classic", name: "Classic" },
+  { id: "far@lab", name: "Far", durable: true, gateway: "lab" },
+];
+const threadPosts = () => requests.filter(({ method, url }) => method === "POST" && url.endsWith("/threads"));
+const threadBody = (n = 0) => threadPosts()[n]!.body as { message: string; clientSendId: string };
+
+/** A gateway with agents. `threadAnswer` answers the start of a thread. */
+function dispatching(threadAnswer: () => Response | Promise<Response> | undefined = () => undefined, mainAgent = "bram") {
+  closing([], (url) => {
+    if (url === "/api/agents") return Response.json(localAgents);
+    if (url === "/api/me/main-agent") return Response.json({ mainAgentId: mainAgent, accessible: true, pickerDismissedAt: null });
+    if (url.endsWith("/threads") && requests.at(-1)?.url === url && requests.at(-1)?.body) {
+      return threadAnswer() ?? Response.json({ id: "th_new" }, { status: 201 });
+    }
+  });
+}
+
+const picker = (name = "Orla") => within(root).getByRole("button", { name: `Send to ${name}. Change agent` });
+const pickAgent = (from: string, to: string) => {
+  fireEvent.click(picker(from));
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: to }));
+};
+const newTaskButton = () => within(root).getByRole("button", { name: "New task" }) as HTMLButtonElement;
+const taskBox = () => within(root).queryByRole("textbox", { name: "New task" }) as HTMLTextAreaElement | null;
+const origin = () => window.location.origin;
+
+it("redirects a question to another agent in a new thread that quotes it, and opens the next item", async () => {
+  atMonday();
+  items = [ask(1), ask(2)];
+  exchanges = { q_1: { request: { author: "Sam", self: true, text: "Count them.\nAll of them.", at: now },
+    reply: { text: "There are many.", at: now } } };
+  dispatching();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  await page.findByText("There are many.");
+  type(box(), "Please take this.");
+  await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(picker());
+  await waitFor(() => expect(page.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Orla", "Bram"]));
+  expect(page.getByRole("menuitemradio", { name: "Orla" }).getAttribute("aria-checked")).toBe("true");
+  // Escape closes the picker only.
+  press("Escape");
+  expect(page.queryByRole("menu")).toBeNull();
+  expect(box().value).toBe("Please take this.");
+
+  pickAgent("Orla", "Bram");
+  const field = box("Bram");
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Please take this.");
+  expect(field.placeholder).toBe("Tell Bram what to do");
+  const notice = page.getByText("Starts a new thread with Bram and quotes this message.");
+  expect(notice.getAttribute("aria-live")).toBe("polite");
+  // The own agent of the item brings the normal reply back.
+  pickAgent("Bram", "Orla");
+  expect(box().placeholder).toBe("Reply to Orla");
+  expect(page.queryByText(/Starts a new thread/)).toBeNull();
+  pickAgent("Orla", "Bram");
+
+  press("Enter");
+  await gone(page, /Question 1\?/);
+  expect(changes()).toEqual([
+    { method: "POST", url: "/api/agents/bram/threads", body: { clientSendId: anyId, message: [
+      "Please take this.", "",
+      "> **You:** Count them.", "> All of them.", ">", "> **Orla:** There are many.", ">", "> **Question:** Question 1?", "",
+      `From Orla in Main: ${origin()}/chat/orla`,
+    ].join("\n") } },
+    handledBody(ask(1), true),
+  ]);
+  expect(document.activeElement).toBe(box());
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Bram"));
+  expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("redirects a room reply and a quiet thread, with the name of the person and the place of each", async () => {
+  items = [roomReply, quiet];
+  exchanges = { "i-room": { request: { author: "Robin", self: false, text: "Which crates?", at: now },
+    reply: { text: "Use the large crates.", at: now } }, "i-quiet": { reply: { text: "The ladder waits.", at: now } } };
+  dispatching();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Use the large crates/ }));
+  await page.findByText("Which crates?");
+  expect(picker("Bram in #Orchard").textContent).toBe("To Bram in #Orchard");
+  pickAgent("Bram in #Orchard", "Orla");
+  type(box(), "Check this.");
+  press("Enter");
+  await gone(page, /large crates/);
+  fireEvent.click(page.getByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  await page.findByText("The ladder waits.");
+  pickAgent("Orla", "Bram");
+  expect(page.queryByRole("button", { name: "Ask for status" })).toBeNull();
+  type(box("Bram"), "Finish it.");
+  press("Enter");
+  await gone(page, /Ladder repair/);
+  expect(changes().map(({ url, body }) => [url, (body as { message?: string }).message ?? body])).toEqual([
+    ["/api/agents/orla/threads", "Check this.\n\n> **Robin:** Which crates?\n>\n> **Bram:** Use the large crates.\n\n" +
+      `From Bram in Crate sizes: ${origin()}/rooms/orchard?thread=th_1`],
+    ["/api/me/open-loops/handled", { id: "i-room", at: roomReply.at, handled: true }],
+    ["/api/agents/bram/threads", "Finish it.\n\n> **Orla:** The ladder waits.\n\n" +
+      `From Orla in Ladder repair: ${origin()}/chat/orla?thread=th_2`],
+    ["/api/me/open-loops/handled", { id: "i-quiet", at: quiet.at, handled: true }],
+  ]);
+});
+
+it("keeps the text of a failed redirect, reads a missing exchange first, and retries with the same send ID", async () => {
+  items = [main];
+  let failRead = true;
+  let failStart = true;
+  dispatching(() => failStart ? refused() : undefined);
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => String(input).includes("/exchange?")
+    ? Promise.resolve(failRead ? refused() : Response.json({ reply: { text: "Twelve crates.", at: now } }))
+    : answer(input, init));
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
+  await waitFor(() => { fireEvent.click(picker()); within(root).getByRole("menuitemradio", { name: "Bram" }); });
+  fireEvent.click(page.getByRole("menuitemradio", { name: "Bram" }));
+  type(box("Bram"), "Keep them dry.");
+  press("Enter");
+  expect((await page.findByText(/Couldn’t send to/)).closest("[role=alert]")).toBeTruthy();
+  expect(threadPosts()).toEqual([]);
+  failRead = false;
+  press("Enter");
+  await waitFor(() => expect(threadPosts()).toHaveLength(1));
+  await page.findByText("The agent is offline.");
+  expect(box("Bram").value).toBe("Keep them dry.");
+  failStart = false;
+  press("Enter");
+  await gone(page, /Twelve crates/);
+  expect(threadPosts()).toHaveLength(2);
+  expect(threadBody(1).clientSendId).toBe(threadBody(0).clientSendId);
+  expect(threadBody(1).message).toContain("> **Orla:** Twelve crates.");
+});
+
+it("starts a task from the button or N with the main agent, and keeps the text over Cancel and Escape", async () => {
+  items = [main];
+  dispatching();
+  const page = start();
+  await page.findByRole("button", { name: /^Twelve crates/ });
+  press("n");
+  const field = taskBox()!;
+  expect(document.activeElement).toBe(field);
+  expect(field.placeholder).toBe("What needs doing?");
+  await waitFor(() => expect(picker("Bram")).toBeTruthy());
+  type(field, "Order the seeds.");
+  fireEvent.click(page.getByRole("button", { name: "Cancel" }));
+  expect(taskBox()).toBeNull();
+  expect(document.activeElement).toBe(newTaskButton());
+  fireEvent.click(newTaskButton());
+  expect(taskBox()!.value).toBe("Order the seeds.");
+  expect(document.activeElement).toBe(taskBox());
+  press("Escape");
+  expect(taskBox()).toBeNull();
+  expect(document.activeElement).toBe(newTaskButton());
+  press("n");
+  pickAgent("Bram", "Orla");
+  expect(document.activeElement).toBe(taskBox());
+  press("Enter");
+  await waitFor(() => expect(taskBox()).toBeNull());
+  expect(changes()).toEqual([
+    { method: "POST", url: "/api/agents/orla/threads", body: { message: "Order the seeds.", clientSendId: anyId } },
+  ]);
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  expect(document.activeElement).toBe(newTaskButton());
+  press("n");
+  expect(taskBox()!.value).toBe("");
+});
+
+it("says that a task failed when its box is closed, and keeps the text and the reason", async () => {
+  items = [];
+  let release!: () => void;
+  const held = new Promise<Response>((resolve) => { release = () => resolve(refused()); });
+  dispatching(() => held);
+  const page = start();
+  await page.findByText("No agent is waiting for you.");
+  fireEvent.click(newTaskButton());
+  await waitFor(() => expect(picker("Bram")).toBeTruthy());
+  type(taskBox()!, "/stop");
+  press("Enter");
+  await page.findByText("Use this command in the chat.");
+  expect(threadPosts()).toEqual([]);
+  type(taskBox()!, "Order the seeds.");
+  press("Enter");
+  press("Escape");
+  release();
+  expect((await page.findByRole("alert")).textContent).toBe("Couldn’t send to Bram");
+  fireEvent.click(newTaskButton());
+  expect(taskBox()!.value).toBe("Order the seeds.");
+  expect(page.getByText("The agent is offline.")).toBeTruthy();
+});
+
+it("says that the agents did not load, and reads them again when the box opens again", async () => {
+  items = [];
+  let fail = true;
+  closing([], (url) => url === "/api/agents" ? (fail ? refused() : Response.json(localAgents)) : undefined);
+  const page = start();
+  await page.findByText("No agent is waiting for you.");
+  fireEvent.click(newTaskButton());
+  expect((await page.findByRole("alert")).textContent).toBe("Couldn’t load your agents.");
+  fail = false;
+  fireEvent.click(newTaskButton());
+  fireEvent.click(newTaskButton());
+  await waitFor(() => expect(picker("Orla")).toBeTruthy());
+});
+
+it("asks for the status of a quiet thread in one click, and keeps the row after a failure", async () => {
+  items = [quiet];
+  let fail = true;
+  closing([], (url) => url.endsWith("/messages") && fail ? refused() : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  const ask = () => page.getByRole("button", { name: "Ask for status" }) as HTMLButtonElement;
+  type(box(), "Wait.");
+  expect(ask().disabled).toBe(true);
+  type(box(), "");
+  fireEvent.click(ask());
+  await page.findByText("The agent is offline.");
+  expect(box().value).toBe("");
+  fail = false;
+  fireEvent.click(ask());
+  await gone(page, /Ladder repair/);
+  expect(changes()).toEqual([0, 1].map(() => ({ method: "POST", url: "/api/agents/orla/messages",
+    body: { sessionId: "thread:th_2", message: "Where does this stand?", clientSendId: anyId } })));
+  expect(sendId(1)).toBe(sendId(0));
+});
+
+it("asks for the status in a room thread with a mention", async () => {
+  items = [{ ...roomReply, type: "thread", status: "quiet", text: "Crate sizes" }];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Crate sizes/ }));
+  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
+  await gone(page, /Crate sizes/);
+  expect(changes()).toEqual([{ method: "POST", url: "/api/rooms/orchard/threads/th_1/messages",
+    body: { message: "@bram Where does this stand?", clientSendId: anyId } }]);
+});
+
+it("turns New task, the picker and Ask for status off in an impersonated session", async () => {
+  items = [quiet];
+  multiUser = true;
+  impersonating = true;
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  await waitFor(() => expect(newTaskButton().disabled).toBe(true));
+  expect((picker() as HTMLButtonElement).disabled).toBe(true);
+  expect((page.getByRole("button", { name: "Ask for status" }) as HTMLButtonElement).disabled).toBe(true);
+  press("n");
+  expect(taskBox()).toBeNull();
+});
+
+it("asks the agent that a room thread has now, also after a cleared draft", async () => {
+  items = [{ ...roomReply, type: "thread", status: "quiet", text: "Crate sizes" }];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Crate sizes/ }));
+  type(box("Bram"), "Wait.");
+  type(box("Bram"), "");
+  items = [{ ...roomReply, type: "thread", status: "quiet", text: "Crate sizes", agent: orla, at: roomReply.at + min }];
+  listRead();
+  await waitFor(() => expect(box("Orla")).toBeTruthy());
+  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
+  await gone(page, /Crate sizes/);
+  expect(changes().map(({ body }) => (body as { message: string }).message)).toEqual(["@orla Where does this stand?"]);
+});
+
+it("quotes the newest message of a quiet thread that changed while its row is open", async () => {
+  items = [quiet];
+  exchanges = { "i-quiet": { reply: { text: "The ladder waits.", at: quiet.at } } };
+  dispatching();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  await page.findByText("The ladder waits.");
+  exchanges = { "i-quiet": { reply: { text: "The ladder is done.", at: quiet.at + min } } };
+  items = [{ ...quiet, at: quiet.at + min }];
+  listRead();
+  await page.findByText("The ladder is done.");
+  pickAgent("Orla", "Bram");
+  type(box("Bram"), "Check it.");
+  press("Enter");
+  await gone(page, /Ladder repair/);
+  expect(threadBody().message).toContain("> **Orla:** The ladder is done.");
+  expect(changes().at(-1)).toEqual(handledBody({ id: quiet.id, at: quiet.at + min }, true));
+});
+
+it("reads the exchange again for a redirect when the read of a newer one failed", async () => {
+  items = [quiet];
+  exchanges = { "i-quiet": { reply: { text: "The ladder waits.", at: quiet.at } } };
+  dispatching();
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  let failRead = false;
+  vi.mocked(fetch).mockImplementation((input, init) => failRead && String(input).includes("/exchange?")
+    ? Promise.resolve(refused()) : answer(input, init));
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  await page.findByText("The ladder waits.");
+  failRead = true;
+  items = [{ ...quiet, text: "Ladder repair, part two", at: quiet.at + min }];
+  listRead();
+  await page.findByRole("button", { name: /^Ladder repair, part two/ });
+  pickAgent("Orla", "Bram");
+  type(box("Bram"), "Check it.");
+  press("Enter");
+  expect((await page.findByRole("alert")).textContent).toMatch(/^Couldn’t send to Bram\./);
+  expect(threadPosts()).toEqual([]);
+});
+
+it("reads a repeated question again for a redirect when its last read failed", async () => {
+  atMonday();
+  items = [ask(1)];
+  exchanges = { q_1: { reply: { text: "First version.", at: now } } };
+  dispatching();
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  let failRead = false;
+  let failedReads = 0;
+  vi.mocked(fetch).mockImplementation((input, init) => failRead && String(input).includes("/exchange?")
+    ? (failedReads++, Promise.resolve(refused())) : answer(input, init));
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  await page.findByText("First version.");
+  failRead = true;
+  listRead();
+  await waitFor(() => expect(failedReads).toBe(1));
+  pickAgent("Orla", "Bram");
+  type(box("Bram"), "Check it.");
+  press("Enter");
+  expect((await page.findByRole("alert")).textContent).toMatch(/^Couldn’t send to Bram\./);
+  expect(threadPosts()).toEqual([]);
+});
+
+// Last: the saved setting stays off for the rest of the file.
 it("is not available without continuous sessions", async () => {
   durable = false;
   routes();

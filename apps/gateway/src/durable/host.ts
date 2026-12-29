@@ -1690,8 +1690,50 @@ export class DurableHost {
     }).finally(() => this.waitingDigests.delete(key));
   }
 
-  async createThread(owner: string, options: { messageId?: string; title?: string; dashboardId?: string }) {
-    return this.createOwnedThread(owner, options);
+  /**
+   * With `first`, the thread starts with that message. Its send ID is the thread ID, so a retry gives the
+   * same thread and sends nothing. A message that is not accepted leaves no thread.
+   */
+  async createThread(
+    owner: string, options: { messageId?: string; title?: string; dashboardId?: string },
+    first?: { sender: WebSender; message: string; clientSendId: string },
+  ) {
+    if (!first) return this.createOwnedThread(owner, options);
+    const { sender, message, clientSendId: id } = first;
+    return inLane(this.sharedAdmissions, "thread-first:" + id, async () => {
+      const taken = (await this.harness.snapshot(ThreadMap, context))?.threads[id];
+      // Refuses a thread of another owner, and a deleted one.
+      const existing = taken && await this.requireThread(owner, id);
+      const described = existing ? await this.describeThread(id, existing) : await this.createOwnedThread(owner, options, undefined, id);
+      const accepted = async () => {
+        const conversation = await this.threadConversation(await this.requireThread(owner, id));
+        return !!await conversation.commit((tx) => tx.submissionByRequest(conversation.id, "web:" + id), context);
+      };
+      // A retry after a lost answer. The thread can be closed by now.
+      if (existing && await accepted()) return described;
+      // Only an empty thread can be left from a start that stopped half way.
+      if (existing?.closed || (existing && described.preview)) throw new ThreadError(409, "This send ID is taken");
+      try {
+        await this.acceptWebInput(sender, { message, clientSendId: id, threadId: id });
+      } catch (error) {
+        if (!existing && !await accepted()) await this.dropThread(id);
+        throw error;
+      }
+      return this.describeThread(id, await this.requireThread(owner, id));
+    });
+  }
+
+  /** Removes a thread that never got a message. Its send ID is free again. */
+  private async dropThread(id: string) {
+    const conversationId = await this.harness.commit(async (tx) => {
+      const { threads } = await tx.doc(ThreadMap);
+      const conversationId = threads[id]?.conversationId;
+      delete threads[id];
+      return conversationId;
+    }, context);
+    if (conversationId === undefined) return;
+    this.threadIds.delete(conversationId);
+    this.owners.delete(conversationId);
   }
 
   async continueLegacySession(owner: string, legacy: { sessionId: string; title: string; archived: boolean; messages: FullHistoryMessage[] }) {
@@ -1728,9 +1770,9 @@ export class DurableHost {
 
   private async createOwnedThread(
     owner: string, options: { messageId?: string; title?: string; dashboardId?: string }, seed?: string,
+    id: string = randomUUID(),
   ) {
     if (!await this.mayReadFeed(owner, owner)) throw new ThreadError(404, "Agent not found");
-    const id = randomUUID();
     const { title, dashboardId, messageId } = options;
     const main = messageId === undefined ? undefined : await this.mainFor(owner);
     const forkedAt = main && messageId !== undefined ? await this.feed.forkPoint(main, messageId) : undefined;

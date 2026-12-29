@@ -645,7 +645,8 @@ it("gives another user 404 for an item, also for a handled question", async () =
     for (const item of items) expect((await handled(gateway, item, true, "alice")).status).toBe(200);
     for (const item of items) expect((await handled(gateway, item, false, "bob")).status).toBe(404);
     expect((await handled(gateway, items[0]!, false, "local")).status).toBe(401);
-    expect((await list(gateway, "alice")).items.map(({ status, text }) => [status, text])).toEqual([["quiet", "Nursery"]]);
+    // The thread of a handled question is not quiet.
+    expect((await list(gateway, "alice")).items).toEqual([]);
   } finally {
     await gateway.close();
   }

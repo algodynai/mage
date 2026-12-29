@@ -3,7 +3,13 @@ import type { OpenLoop } from "../../api/open-loops";
 import type { createOpenLoops } from "./list-state";
 
 type State = ReturnType<typeof createOpenLoops>;
-type Actions = { press(item: OpenLoop, row: HTMLButtonElement): void; close(item: OpenLoop, page: HTMLElement): void };
+type Actions = {
+  press(item: OpenLoop, row: HTMLButtonElement): void;
+  close(item: OpenLoop, page: HTMLElement): void;
+  newTask(): void;
+  /** Closes the New task box when the focus is in it. False when it is not. */
+  cancelTask(): boolean;
+};
 
 const textField = (target: EventTarget | null) => target instanceof HTMLElement
   ? target.closest<HTMLElement>('input, textarea, select, [contenteditable]:not([contenteditable="false"])') : null;
@@ -11,7 +17,7 @@ const textField = (target: EventTarget | null) => target instanceof HTMLElement
 const overlayOpen = () => [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]')]
   .some((element) => !element.closest("[hidden]"));
 
-/** J and K move over the visible rows, E closes, Escape collapses, Command or Control Z undoes. */
+/** J and K move over the visible rows, E closes, N starts a task, Escape collapses, Command or Control Z undoes. */
 export function createKeys(state: State, actions: Actions) {
   const onKey = (event: KeyboardEvent) => {
     const page = document.querySelector<HTMLElement>(".open-loops");
@@ -37,7 +43,11 @@ export function createKeys(state: State, actions: Actions) {
       if (!item || event.repeat) return;
       event.preventDefault();
       actions.close(item, page);
+    } else if (key === "n") {
+      event.preventDefault();
+      actions.newTask();
     } else if (key === "escape") {
+      if (actions.cancelTask()) return event.preventDefault();
       const item = state.openItem();
       const row = item && rows.find((row) => row.closest<HTMLElement>(".open-loops-item")?.dataset.id === item.id);
       if (!row) return;

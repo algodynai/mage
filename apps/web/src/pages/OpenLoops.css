@@ -7,7 +7,15 @@
 .open-loops button:focus-visible, .open-loops a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .open-loops-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.open-loops-head { padding: 0 12px; }
+.open-loops-head { display: flex; align-items: flex-start; gap: 16px; padding: 0 12px; }
+.open-loops-head > div { flex: 1; min-width: 0; }
+.open-loops .open-loops-new-button { flex: none; color: var(--on-ink); font: 500 13px/18px var(--font); white-space: nowrap; }
+/* The quiet buttons of a box bar. */
+.open-loops .open-loops-box-bar .ui-button--ghost { flex: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
+.open-loops .open-loops-box-bar .ui-button--ghost:hover:not(:disabled) { color: var(--ink); }
+.open-loops-new { margin: 20px 0 -8px; padding: 0 12px; }
+.open-loops-new .open-loops-box { margin-top: 0; box-shadow: 0 0 0 1px var(--line), var(--elev-2); }
+.open-loops-new .open-loops-box:focus-within { box-shadow: 0 0 0 1px var(--line), 0 0 0 3px color-mix(in oklch, var(--accent) 35%, transparent), var(--elev-2); }
 .open-loops-head h1 { margin: 0; font: 600 24px/30px var(--font); letter-spacing: -0.01em; }
 .open-loops-head p { margin-top: 4px; color: var(--ink-muted); font: 400 14px/20px var(--font); }
 
@@ -74,13 +82,27 @@
 .open-loops-markdown a { color: var(--accent-ink); }
 .open-loops-reply { max-width: 64ch; font: 400 15px/23px var(--font); text-wrap: pretty; }
 .open-loops-question { margin-top: 10px; font-weight: 500; font-size: 15px; }
-.open-loops-box { margin-top: 14px; padding: 10px 8px 8px 12px; border-radius: 12px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-control); }
+.open-loops-box { position: relative; margin-top: 14px; padding: 10px 8px 8px 12px; border-radius: 12px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-control); }
 .open-loops-box:focus-within { box-shadow: 0 0 0 1px var(--line-control), 0 0 0 3px color-mix(in oklch, var(--accent) 35%, transparent); }
 .open-loops-box textarea { display: block; box-sizing: border-box; width: 100%; min-height: 24px; max-height: 180px; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: 400 15px/24px var(--font); field-sizing: content; }
 .open-loops-box textarea::placeholder { color: var(--ink-faint); opacity: 1; }
-.open-loops-box-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; }
-.open-loops-to { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-muted); font: 500 13px/18px var(--font); }
-.open-loops-to > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-loops-box-bar { display: flex; align-items: center; gap: 6px; margin: 8px 0 0 -6px; }
+.open-loops-box-space { flex: 1; }
+/* The picker hangs from the box, not from its pill. */
+.open-loops-box .action-menu-wrap { position: static; min-width: 0; }
+.open-loops .open-loops-to { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 30px; padding: 0 8px 0 6px; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
+.open-loops .open-loops-to:hover:not(:disabled), .open-loops .open-loops-to[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+.open-loops .open-loops-to:disabled { cursor: default; }
+.open-loops-to > span:not(.open-loops-avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-loops-to svg { flex: none; }
+.open-loops .open-loops-picker { top: calc(100% - 4px); right: auto; left: 6px; box-sizing: border-box; width: 240px; max-height: 300px; overflow-y: auto; grid-auto-rows: max-content; border: 0; border-radius: var(--r-lg); background: var(--raised); box-shadow: 0 0 0 1px var(--line), var(--elev-3); }
+.open-loops .open-loops-picker button { height: 36px; gap: 8px; padding: 0 8px; border-radius: var(--r-sm); font: 500 13px/18px var(--font); }
+.open-loops .open-loops-picker button > span:not(.open-loops-avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-loops .open-loops-picker button > .open-loops-avatar { flex: none; }
+.open-loops .open-loops-picker .action-menu-check { width: 14px; height: 14px; }
+.open-loops p.open-loops-notice { margin-top: 14px; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.open-loops p.open-loops-notice:empty { margin: 0; }
+.open-loops p.open-loops-notice:not(:empty) + .open-loops-box { margin-top: 8px; }
 .open-loops .open-loops-send { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
 .open-loops .open-loops-send:focus-visible { outline-offset: 2px; }
 .open-loops .open-loops-send:active:not(:disabled) { transform: scale(.92); }
@@ -150,6 +172,8 @@
   /* 16px: a phone does not zoom in. */
   .open-loops-box textarea { font-size: 16px; }
   .open-loops .open-loops-send { width: 40px; height: 40px; }
+  .open-loops .open-loops-to, .open-loops .open-loops-picker button, .open-loops-box-bar .ui-button, .open-loops .open-loops-new-button { min-height: 44px; }
+  .open-loops-new { margin-top: 12px; }
 }
 
 .open-loops-loading { display: grid; gap: 8px; padding: 4px 0; }

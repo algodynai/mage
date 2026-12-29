@@ -2134,6 +2134,12 @@ it("goes through one section with Previous and Next, keeps the read reply and th
   expect(page.getByRole("dialog", { name: main.text })).toBeTruthy();
   expect(box().value).toBe("Later.");
   expect(document.activeElement).toBe(back());
+  fireEvent.click(step("Next"));
+  fireEvent.click(step("Previous"));
+  // The unsent text stays after Back, and the row with it stays in the list.
+  fireEvent.click(back());
+  fireEvent.click(page.getByRole("button", { name: /^Twelve crates/ }));
+  expect(box().value).toBe("Later.");
   type(box(), "");
   fireEvent.click(back());
   expect(page.queryByRole("button", { name: /^Twelve crates/ })).toBeNull();

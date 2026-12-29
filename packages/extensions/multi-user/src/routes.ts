@@ -246,6 +246,7 @@ export function registerMultiUserRoutes(app: Hono): void {
     if (!authContext) {
       return c.json({ error: "unauthorized" }, 401);
     }
+    if (authContext.session.viaLink) return c.json({ error: "computer_only" }, 403);
 
     const tokenId = c.req.param("id");
     if (!tokenId) {

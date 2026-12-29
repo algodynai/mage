@@ -192,6 +192,14 @@ describe("Skills", () => {
     click("Revoke import token t1");
     await vi.waitFor(() => expect(requests).toContainEqual({ path: "/api/skills/import-token/t1", method: "DELETE", body: undefined }));
   });
+  it("says to use the computer when the gateway refuses an import token on a signed-in device", async () => {
+    respond = (path, init) => path !== "/api/skills/import-token" ? undefined
+      : init?.method === "POST" ? Response.json({ error: "computer_only" }, { status: 403 }) : Response.json({ tokens: [] });
+    await mount(); click("Add skill"); click("Import from Claude or ChatGPT");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Active import tokens"));
+    click("Generate import token");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Open Mage on your computer to do this."));
+  });
   it("rolls back a saved version and confirms deletion", async () => {
     respond = (path) => path === "/api/skills/s1/versions" ? Response.json({ versions: [{ id: "v1", createdAt: "2026-10-18T12:00:00Z" }] }) : undefined;
     await mount(); actions(); click("Version history");

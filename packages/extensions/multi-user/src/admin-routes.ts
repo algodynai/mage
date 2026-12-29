@@ -113,6 +113,10 @@ function canManageTeam(c: Context, teamId: string): boolean {
   return getRuntimeOrThrow().membership.isMember(teamId, authContext.user.id);
 }
 
+function isLinkSession(c: Context): boolean {
+  return Boolean((getRequestAuthContext(c) ?? getForwardedAuthContext(c.req.raw.headers))?.session.viaLink);
+}
+
 // Users administration formerly required an authoritative Better Auth session.
 async function currentUserAdminRole(c: Context) {
   const requester = getRequestAuthContext(c);
@@ -145,7 +149,7 @@ export function registerMultiUserAdminRoutes(app: Hono): void {
   });
 
   app.post("/admin/impersonate/start", requireSuperadmin(), async (c) => {
-    if ((getRequestAuthContext(c) ?? getForwardedAuthContext(c.req.raw.headers))?.session.viaLink) {
+    if (isLinkSession(c)) {
       return c.json({ error: "computer_only" }, 403);
     }
     const parsed = StartImpersonationBodySchema.safeParse(await c.req.json());
@@ -177,7 +181,8 @@ export function registerMultiUserAdminRoutes(app: Hono): void {
     return c.body(null, 204);
   });
 
-  app.patch("/admin/users/:id", requireAdmin(), async (c) => {
+  // An approval or a new role stays after Sign out all devices. This check comes before the role check.
+  app.patch("/admin/users/:id", async (c, next) => isLinkSession(c) ? c.json({ error: "computer_only" }, 403) : next(), requireAdmin(), async (c) => {
     const parsed = UpdateAdminUserBodySchema.safeParse(await c.req.json());
     const role = await currentUserAdminRole(c);
     if (typeof role !== "string") return role;

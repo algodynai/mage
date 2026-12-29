@@ -11,7 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
-- Remote access on a multi-user gateway has its page. Each user shows a QR code in **Settings › Remote access**, and the device signs in as that user with no password. A superadmin also sets the host name there. A signed-in device can only sign itself out. It cannot make API keys, gateway links, account pairings or webhooks, change account security, or view the app as another user.
+- Remote access on a multi-user gateway has its page. Each user shows a QR code in **Settings › Remote access**, and the device signs in as that user with no password. A superadmin also sets the host name there. A signed-in device can only sign itself out. It cannot make API keys, gateway links, account pairings, webhooks or skill import tokens, change account security, approve accounts, change roles, or view the app as another user. The skill import token limit also applies on a single-user gateway.
 - Remote access on a multi-user gateway, API only: each user can make a one-time link that signs a device in as themselves, and sign out all such devices at once. A superadmin can set the host name, and a public `server.baseUrl` works with no setup.
 - Remote access, the computer side: **Settings › Remote access** replaces the `curl` commands. The gateway checks that it can reach its own host name, and the desktop app keeps its UI port while a host name is set.
 - Open loops page: a **Waiting for you** section comes first and holds each agent question that you did not answer, and a dot on the rail icon shows on every page that one waits. A conversation that only waits for you is no longer also a new reply or a quiet thread.

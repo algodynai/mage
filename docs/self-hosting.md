@@ -66,6 +66,8 @@ In the desktop app, a saved host name fixes the UI port. The app does not start 
 
 A signed-in device has the agents of [linked gateways](linked-gateways.md) as the computer does, with the same power over them. It can also give a linked agent full access to the computer. The gateway tokens stay on the computer, and only the computer links a gateway. **Sign out all devices** ends the linked chats and open views of the devices at once.
 
+A signed-in device cannot make a skill import token, because the token works for 24 hours without a sign-in. Make it on the computer.
+
 A signed-in device cannot manage webhooks on the Webhooks panel or through the settings API. It can read the call history. But a device can chat with an agent, and the agent's `webhooks.*` tools can show a webhook URL in the chat. A URL in an old chat also stays readable. **Sign out all devices** does not change webhook URLs. After you lose a phone or another device, sign out all devices and rotate each webhook URL on the computer. See [webhooks](webhooks.md#rotate-url-secret).
 
 The proxy must end HTTPS and add `X-Forwarded-For`. Do not forward the raw TCP port: then a forged `Host: localhost` looks like the computer, and no sign-in applies. The same is true for a proxy that replaces `Host` with a loopback name and adds no `X-Forwarded-For`.
@@ -76,7 +78,7 @@ A gateway that was open at `server.baseUrl` or `web.baseUrl` through your own pr
 
 A multi-user gateway can sign a device in with a one-time link. The device signs in as the user who made the link, with a session of its own. Each user opens **Settings › Remote access** and clicks **Show QR code**. A superadmin also sets the host name there, and **Change** replaces a name that comes from the config. A user has no such menu item when the gateway has no public address. The page uses the API below `/api/remote-access`.
 
-A device that signed in with a link can use the app, but it cannot keep a way in after **Sign out all devices**. It gets `403 computer_only` for the account routes below `/api/auth` (API keys, gateway links, sessions, linked accounts, password, email, account deletion), for Slack, Threadit and Mattermost account pairing, for webhook management and for impersonation. An agent that you ask on the device can still do these things. A normal sign-in on the same device has no such limit.
+A device that signed in with a link can use the app, but it cannot keep a way in after **Sign out all devices**. It gets `403 computer_only` for the account routes below `/api/auth` (API keys, gateway links, sessions, linked accounts, password, email, account deletion), for Slack, Threadit and Mattermost account pairing, for webhook management and for impersonation. It also cannot approve accounts, change roles, remove API keys or make skill import tokens. An admin on the device can still change other admin settings, such as teams and agent access. An agent that you ask on the device can still do these things. A normal sign-in on the same device has no such limit.
 
 The link opens the public address:
 

@@ -168,6 +168,20 @@ it("shows other action failures in the same notice, with the message or the fall
   await vi.waitFor(() => expect(within(getByRole(root, "alert")).getByText("Update failed.")).toBeTruthy());
 });
 
+it("says to use the computer when the gateway refuses an approval on a signed-in device", async () => {
+  fetchUsers.mockResolvedValue(people);
+  updateUser.mockRejectedValue(new Error("computer_only"));
+  const root = await mount();
+  const camille = within(getByRole(root, "region", { name: "Waiting for approval" })).getAllByRole("listitem")[1]!;
+  fireEvent.click(within(camille).getByRole("button", { name: "Approve" }));
+  await vi.waitFor(() => expect(within(getByRole(root, "alert")).getByText("Open Mage on your computer to do this.")).toBeTruthy());
+  fireEvent.click(within(getByRole(root, "alert")).getByRole("button", { name: "Dismiss" }));
+  const marc = within(getByRole(root, "region", { name: "Approved" })).getAllByRole("listitem")[2]!;
+  fireEvent.click(within(marc).getByRole("button", { name: "Role of Marc B." }));
+  fireEvent.click(getByRole(root, "option", { name: "Admin" }));
+  await vi.waitFor(() => expect(within(getByRole(root, "alert")).getByText("Open Mage on your computer to do this.")).toBeTruthy());
+});
+
 it("offers View as and Revoke approval in the row menu, and reports a failed View as", async () => {
   fetchUsers.mockResolvedValue(people);
   startImpersonation.mockRejectedValueOnce(new Error("Impersonation is off."));

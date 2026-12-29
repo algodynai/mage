@@ -417,6 +417,20 @@ it("keeps webhook management on the computer", async () => {
   expect((await call("DELETE", `${base}/triage`)).status).toBe(200);
 }, 30_000);
 
+it("keeps skill import tokens on the computer", async () => {
+  await start();
+  await setHost();
+  const cookie = await signedIn();
+  for (const target of [
+    "/api/skills/import-token", "/api/skills/%69mport-token", "/api/relay/gateways/orchard/api/skills/import-token",
+  ]) {
+    const reply = await call("POST", target, proxied(cookie), {});
+    expect([target, reply.status, reply.body]).toEqual([target, 403, { error: "computer_only" }]);
+  }
+  expect((await call("GET", "/api/skills/import-token", proxied(cookie))).body).toEqual({ tokens: [] });
+  expect((await call("POST", "/api/skills/import-token")).status).toBe(201);
+}, 30_000);
+
 it("gives a signed-in device the linked gateways, and a request without a session nothing", async () => {
   // A linked gateway with one agent. Each of its answers holds the word "orchard".
   const received: { url: string; headers: http.IncomingHttpHeaders }[] = [];
@@ -921,6 +935,40 @@ describe("remote access on a multi-user gateway", () => {
       expect((await call("POST", `${base}/triage/rotate`, own)).status).toBe(200);
       expect((await call("DELETE", `${base}/triage`, own)).status).toBe(200);
       expect((await call("POST", "/api/admin/impersonate/start", own, { targetUserId: gateway.accountId("bob") })).status).toBe(204);
+    }, 30_000);
+
+    it("refuses an account approval and a role change from a device only", async () => {
+      const phone = at(PUBLIC, await device(alice));
+      const target = `/api/admin/users/${gateway.accountId("bob")}`;
+      const bobRow = async (headers: Headers) =>
+        (await call("GET", "/api/admin/users", headers)).body.users.find((user: { email: string }) => user.email === "bob@example.test");
+      const before = await bobRow(phone);
+      const reply = await call("PATCH", target, phone, { role: "admin", approved: false });
+      expect([reply.status, reply.body]).toEqual([403, { error: "computer_only" }]);
+      expect(await bobRow(phone)).toEqual(before);
+      const userPhone = await call("PATCH", target, at(PUBLIC, await device(bob)), { approved: false });
+      expect([userPhone.status, userPhone.body]).toEqual([403, { error: "computer_only" }]);
+      expect((await call("PATCH", target, { cookie: alice }, { role: "admin" })).status).toBe(200);
+      expect((await bobRow({ cookie: alice })).role).toBe("admin");
+    }, 30_000);
+
+    it("refuses a skill import token from a device only", async () => {
+      const phone = at(PUBLIC, await device(bob));
+      const reply = await call("POST", "/api/skills/import-token", phone, {});
+      expect([reply.status, reply.body]).toEqual([403, { error: "computer_only" }]);
+      expect((await call("GET", "/api/skills/import-token", { cookie: bob })).body).toEqual({ tokens: [] });
+      expect((await call("POST", "/api/skills/import-token", { cookie: bob })).status).toBe(201);
+    }, 30_000);
+
+    it("refuses an API key removal from a device only", async () => {
+      const own = { cookie: bob, origin: "http://localhost:3000" };
+      const key = await call("POST", "/api/auth/api-key/create", own, { name: "script" });
+      const target = `/api/user/token/${key.body.id}`;
+      const reply = await call("DELETE", target, at(PUBLIC, await device(bob)));
+      expect([reply.status, reply.body]).toEqual([403, { error: "computer_only" }]);
+      expect((await call("GET", "/api/auth/api-key/list", { cookie: bob })).body).toMatchObject({ total: 1 });
+      expect((await call("DELETE", target, own)).status).toBe(200);
+      expect((await call("GET", "/api/auth/api-key/list", { cookie: bob })).body).toMatchObject({ total: 0 });
     }, 30_000);
 
     it("shows the public address to the superadmin only, and refuses the host name of a normal user", async () => {

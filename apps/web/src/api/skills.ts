@@ -19,6 +19,7 @@ export type SkillGroups = { mine: SkillRow[]; sharedWithMe: SkillRow[]; agent: S
 export type SkillDetail = SkillRow & { skillMd: string; files: Array<{ path: string; size: number }> };
 
 const ERROR_MESSAGES: Record<string, string> = {
+  computer_only: "Open Mage on your computer to do this.",
   skill_exists: "A skill with this name already exists.",
   missing_skill_md: "Add a SKILL.md file at the top level of the skill.",
   invalid_frontmatter: "SKILL.md must start with a front matter block that has a name and a description.",

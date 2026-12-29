@@ -25,6 +25,7 @@ mage agents trash         list entries in the local agent trash
 mage agents restore <entry>  restore an agent to its original workspace
 mage send ...             send agent message
 mage notify ...           send Discord, Slack or Mattermost notification
+mage open-loops ...       post and withdraw Open loops items
 mage models refresh       refresh Pi's cached model catalogs
 mage model-routing report --since <ISO-date>  evaluate fresh shadow sessions (`--until`, repeatable `--agent`, `--json`, `--out`), score `--labels <file>`, and replay stored text through the configured OpenAI endpoint with `--replay-classifier openai/<model>` and `--yes` or interactive confirmation
 mage auth ...             provider OAuth login/status/logout
@@ -56,6 +57,21 @@ pnpm mage auth status
 ```
 
 `notify --surface` accepts `discord`, `slack`, `mattermost`, or `all` (the default). `all` sends to every surface configured on the channel key; `both` is a compatibility alias. For Mattermost, `--mention` takes a username, not a user ID: `alex` or `@alex` prefixes `@alex`. An ID is used as given and will not ping a user. Discord and Slack mentions still take user IDs. Mattermost credentials come as a pair from the `--from` agent's `mattermost` block, otherwise root `extensions.mattermost` (see [notification channels](configuration.md#notification-channels)).
+
+## Open loops
+
+```bash
+mage open-loops post --agent my-agent --key ORC-1 --question "Which gate should open?" --context "Two gates are built."
+mage open-loops withdraw --agent my-agent --key ORC-1
+```
+
+`post` also takes `--suggested-answer`, `--due <YYYY-MM-DD>`, `--source-url`, `--source-title`, `--no-waiting` and `--person`. `withdraw` takes `--person`. Both take `--json`. The gateway checks the fields, see [posted items](api.md#posted-items). A refusal prints the message to stderr and exits with 1.
+
+- In a job script (`MAGE_TOOL_TOKEN` is set), the command calls the tool with the identity of the run. Leave `--agent` out, or give the agent of the run. A blank or refused token fails the command.
+- Outside a run, `--agent` is required and the item goes to the caller only. A single-user gateway accepts local calls without a login, so a local process can name any agent. A shell that a Mage agent opens in its run also counts as outside a run.
+- The sandbox image has no `mage` command. Sandboxed scripts call the tool with `curl`.
+
+The gateway address is `MAGE_API_URL`, else the gateway host and port of the local config. The token is `MAGE_TOKEN`, else the token that `mage user token create` saved.
 
 ## Remote gateway targeting
 

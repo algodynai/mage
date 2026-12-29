@@ -55,7 +55,7 @@ const noAccess = "This person cannot use this agent.";
 const multiUser = (config: GatewayConfig) => config.extensions?.multiUser?.enabled === true;
 
 /** The account ID of the person of a call. Undefined for a named person who is unknown. */
-async function personId({ config, userId }: PostingRun, named: string | undefined): Promise<string | undefined> {
+export async function personId({ config, userId }: PostingRun, named: string | undefined): Promise<string | undefined> {
   if (!multiUser(config)) return "local";
   if (named === undefined) {
     if (!userId || userId === "local") throw refuse("Name the person this is for.");

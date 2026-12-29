@@ -34,6 +34,8 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
 | GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item |
 | PUT | `/api/me/open-loops/handled` | Mark one item as handled, or undo that |
+| POST | `/api/me/open-loops/posts` | Post or update an item outside a run |
+| DELETE | `/api/me/open-loops/posts` | Withdraw an item outside a run |
 | GET | `/api/me/agent-focus?agentId=<id>` | Resolve the tab to open on an agent switch |
 | GET | `/api/me/agent-focus` | Resolve the last focused agent and its tab (no `agentId`) |
 | PUT | `/api/me/agent-focus` | Save the caller's last focused tab |
@@ -566,8 +568,8 @@ person gets an `agent_activity` frame. A failed check changes nothing.
 #### Posted items
 
 An agent posts a question or a loop with the `open_loops_post` tool, and withdraws it with
-`open_loops_withdraw`. A job script calls the same tools on `POST /internal/tools`. There is
-no public route for a post. The tools exist for agents that can run in continuous sessions.
+`open_loops_withdraw`. A job script calls the same tools on `POST /internal/tools`, or uses
+[`mage open-loops`](cli.md#open-loops). The tools exist for agents that can run in continuous sessions.
 Native subagents do not get them.
 
 - `open_loops_post`: `key`, `question` (240 characters), `context` (8,000),
@@ -575,7 +577,12 @@ Native subagents do not get them.
   or `https`), `waiting?` (default `true`), and `person?` (account ID or email, multi-user
   only). The result is `{ person: { id, name }, status: "new" | "updated" }`.
 - `open_loops_withdraw`: `key`, `person?`.
-- The agent is the agent of the run. Agent, person and key name one item.
+- Outside a run, `POST /api/me/open-loops/posts` posts and `DELETE` on the same path
+  withdraws. The JSON body is `agent` and the fields of the tool. The result is the same.
+  `agent` must be an agent that the caller can see and that can run in continuous sessions,
+  else 404. The item goes to the caller only: another `person` gets 403.
+- In a run, the agent is the agent of the run. Agent, person and key name one item, so a
+  post outside a run can update an item of a run.
 - Default person: the owner of a private run or job script, or the member who started a
   room run. A team or shared run must name one. A single-user gateway always uses the owner.
 - The person must have access to the agent, must pass the CLI runtime rules and must have

@@ -14,14 +14,17 @@ type Actions = {
 const textField = (target: EventTarget | null) => target instanceof HTMLElement
   ? target.closest<HTMLElement>('input, textarea, select, [contenteditable]:not([contenteditable="false"])') : null;
 
-const overlayOpen = () => [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]')]
-  .some((element) => !element.closest("[hidden]"));
+const overlays = () => [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]')]
+  .filter((element) => !element.closest("[hidden]"));
+/** The full-screen item of a phone is a dialog of this page: Undo stays on in it, the other keys do not. */
+const fullItem = (element: Element) => element.matches(".open-loops-full");
 
 /** J and K move over the visible rows, E closes, N starts a task, Escape collapses, Command or Control Z undoes. */
 export function createKeys(state: State, actions: Actions) {
   const onKey = (event: KeyboardEvent) => {
     const page = document.querySelector<HTMLElement>(".open-loops");
-    if (!page || event.defaultPrevented || overlayOpen()) return;
+    const open = overlays();
+    if (!page || event.defaultPrevented || !open.every(fullItem)) return;
     const key = event.key.toLowerCase();
     const field = textField(event.target);
     if (key === "z" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
@@ -30,7 +33,7 @@ export function createKeys(state: State, actions: Actions) {
       event.preventDefault();
       return undo();
     }
-    if (field || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (open.length || field || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const rows = [...page.querySelectorAll<HTMLButtonElement>(".open-loops-row")];
     const focused = document.activeElement?.closest<HTMLElement>(".open-loops-item");
     const at = rows.findIndex((row) => focused?.contains(row));

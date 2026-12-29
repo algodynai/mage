@@ -1,0 +1,146 @@
+import { A } from "@solidjs/router";
+import { Show, type JSX } from "solid-js";
+import type { OpenLoop } from "../../api/open-loops";
+import { AgentAvatarFill } from "../../components/AgentAvatarFill";
+import { impersonationStatus } from "../../components/ImpersonationBanner";
+import { Button } from "../../components/ui/Button";
+import { Icon } from "../../components/ui/Icon";
+import { renderMarkdownCached } from "../../lib/markdown";
+import type { createAgents } from "./agents";
+import type { createOpenLoops } from "./list-state";
+import { ReplyBox } from "./ReplyBox";
+
+/** The parts that the open row of desktop and the full-screen item of a phone share. */
+
+type State = ReturnType<typeof createOpenLoops>;
+type Agents = ReturnType<typeof createAgents>;
+
+export const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
+
+/** "5 minutes", "1 hour", "10 days". Nothing below one minute. */
+export function span(at: number, now: number) {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return;
+  return minutes < 60 ? count(minutes, "minute")
+    : minutes < 24 * 60 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / (24 * 60)), "day");
+}
+
+export function Avatar(props: { agent: OpenLoop["agent"]; size: number }) {
+  return <span class="open-loops-avatar" style={{ "--size": props.size + "px" }} aria-hidden="true">
+    <AgentAvatarFill agentId={props.agent.id} avatar={props.agent.avatar} />
+  </span>;
+}
+
+/** `# room` and `⑂ thread title`, "Main", or the source of an item without a chat. With a name, the name comes first. */
+export function Place(props: { item: OpenLoop; name?: string; separator?: string }) {
+  const place = () => props.item.place;
+  if (place().kind === "memory") return <span class="open-loops-place">
+    <Icon name="brain" size={13} aria-hidden="true" /><span class="open-loops-loc">{props.item.agent.name}’s memory</span>
+  </span>;
+  return <span class="open-loops-place">
+    <Show when={props.name}>{(name) =>
+      <span>{name()}{place().room ? " in" : ""}{props.separator}</span>
+    }</Show>
+    <Show when={place().kind === "main" && (!props.name || props.separator)}><span>Main</span></Show>
+    <Show when={place().room}>{(room) => <>
+      <Icon name="hash" size={13} aria-hidden="true" /><span class="open-loops-loc">{room().name}</span>
+    </>}</Show>
+    <Show when={place().thread}>{(thread) => <>
+      <Icon name="git-branch" size={13} aria-hidden="true" /><span class="open-loops-loc">{thread().title}</span>
+    </>}</Show>
+    <Show when={place().kind === "none" && props.item.source}>{(source) => <>
+      <Icon name="link" size={13} aria-hidden="true" /><span class="open-loops-loc">{source().title ?? new URL(source().url).host}</span>
+    </>}</Show>
+  </span>;
+}
+
+/** When the note of a memory loop was stored, in words. */
+export function stored({ at }: OpenLoop, now: number) {
+  if (at === undefined) return "no date stored";
+  const past = span(at, now);
+  return `last updated ${past ? past + " ago" : "just now"}`;
+}
+
+const memoryLinks = { chat: "Open chat", room: "Open room", runs: "Open runs" };
+
+function linkLabel({ kind, opens }: OpenLoop["place"]) {
+  if (kind === "memory") return memoryLinks[opens!];
+  return kind === "main" ? "Open chat" : kind === "room" ? "Open room" : "Open thread";
+}
+
+function markdown(text: string) {
+  return renderMarkdownCached(text, { filesAsText: true });
+}
+
+/** My message, the reply or note, then the question. */
+export function Exchange(props: { state: State; item: OpenLoop }) {
+  return <>
+    <Show when={props.state.exchange().data} fallback={
+      <Show when={props.state.exchange().failed} fallback={
+        <div class="open-loops-loading" aria-busy="true" aria-label="Loading"><i /><i /></div>
+      }>
+        <p class="open-loops-error" role="alert">
+          Couldn’t load this exchange. <Button size="sm" onClick={props.state.retry}>Try again</Button>
+        </p>
+      </Show>
+    }>
+      {(data) => <>
+        <Show when={data().request}>{(request) => <div class="open-loops-request">
+          <b>{request().self ? "You" : request().author}</b>
+          <div class="open-loops-markdown" innerHTML={markdown(request().text)} />
+        </div>}</Show>
+        <Show when={data().reply}>{(reply) =>
+          <div class="open-loops-markdown open-loops-reply" innerHTML={markdown(reply().text)} />
+        }</Show>
+      </>}
+    </Show>
+    <Show when={props.item.type === "question"}>
+      <div class="open-loops-markdown open-loops-reply open-loops-question" innerHTML={markdown(props.item.text)} />
+    </Show>
+  </>;
+}
+
+/** The reply box of an item, with its notice, its error, the agent picker and "Ask for status". */
+export function Composer(props: {
+  state: State; agents: Agents; item: OpenLoop;
+  onSend: () => void; onStatus: () => void; onEscape: () => void;
+}) {
+  const draft = () => props.state.draft(props.item.id);
+  const own = () => draft()?.text ? draft()!.agent : props.item.agent;
+  const to = () => draft()?.to;
+  const agent = () => to() ?? own();
+  const memory = () => props.item.place.kind === "memory";
+  return <ReplyBox room={to() ? undefined : props.item.place.room?.name}
+    agent={agent()} agents={props.agents.with(own())}
+    name={`Message to ${agent().name}`}
+    placeholder={to() ? `Tell ${agent().name} what to do` : `Reply to ${agent().name}`}
+    notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}
+    actions={<Show when={props.state.isQuiet(props.item.id) && !to()}>
+      <Button variant="ghost" size="md" class="open-loops-status"
+        disabled={impersonationStatus()?.active || draft()?.sending || !!draft()?.text}
+        onClick={() => props.onStatus()}>Ask for status</Button>
+    </Show>}
+    text={draft()?.text ?? ""} sending={draft()?.sending} error={draft()?.error}
+    readOnly={impersonationStatus()?.active}
+    onEscape={props.onEscape}
+    onPick={(other) => props.state.pick(props.item, other)}
+    onInput={(text) => props.state.type(props.item, text)}
+    onSend={props.onSend} />;
+}
+
+/** The link to the chat, thread, room or source. `children` come after them. */
+export function Links(props: { item: OpenLoop; children?: JSX.Element }) {
+  return <div class="open-loops-links">
+    <Show when={props.item.place.kind !== "none"}>
+      <A class="open-loops-link" href={props.item.href}>
+        {linkLabel(props.item.place)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
+      </A>
+    </Show>
+    <Show when={props.item.source}>{(source) =>
+      <a class="open-loops-link open-loops-source" href={source().url} target="_blank" rel="noopener noreferrer">
+        <span>Open {source().title ?? "source"}</span><Icon name="arrow-up-right" size={14} aria-hidden="true" />
+      </a>
+    }</Show>
+    {props.children}
+  </div>;
+}

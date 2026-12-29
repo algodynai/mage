@@ -212,7 +212,7 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 - **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies** or **Still open**.
 - **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
 - The working row names the agents with a live run. Open it to see where each agent works and on what.
-- **Still open** holds the quiet open threads, the posted loops, which show the word **loop**, and the memory loops, which show the word **memory**. The group line counts each kind.
+- **Still open** holds the quiet open threads, the posted loops, which show the word **loop**, and the memory loops, which show the word **memory**. At phone width, a row shows up to 2 lines of text and no such word. The group line counts each kind.
 
 **Memory loops:** the list also has the open loops that agents keep in memory. A loop that needs your answer is in **Waiting for you**, with its question, its due date or age, and **<agent>’s memory**. All other loops are in **Still open**. A loop without a stored date comes last and shows no age. An open row shows the note of the loop and a link: **Open chat**, **Open room** or **Open runs**. In **Still open**, it also shows when the loop was last updated, or that no date is stored.
 
@@ -231,13 +231,24 @@ A row of **Waiting for you**, **New replies** or **Still open** opens with a rep
 
 **Ask for status:** an open row in **Still open** has this button. It sends "Where does this stand?" to the agent of the item, in the same thread, or in Main for a memory loop. It is off while the box has text.
 
-A row opens in place with the last exchange and a link to its chat, thread or room. A question row shows the exchange that asked it, then the question. An open row marks only its conversation read. A reply row leaves **New replies** when you close it. A question row stays until the question has its answer.
+Above phone width, a row opens in place with the last exchange and a link to its chat, thread or room. A question row shows the exchange that asked it, then the question. An open row marks only its conversation read. A reply row leaves **New replies** when you close it. A question row stays until the question has its answer.
 
-**Close** takes an item off the list: the circle on a row, or **Close thread** or **Mark handled** in the open row. The close of a thread item closes the thread, with all its items. A room thread closes for all members. A Main or room item is only marked as handled, and its chat stays as it is. A question of a thread that is already closed is also only marked. After the close of an open row, the next item of the section opens, with the focus in its reply box. At phone width the focus is on the row. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
+**Close** takes an item off the list: the circle on a row, or **Close thread** or **Mark handled** in the open row. The close of a thread item closes the thread, with all its items. A room thread closes for all members. A Main or room item is only marked as handled, and its chat stays as it is. A question of a thread that is already closed is also only marked. After the close of an open row, the next item of the section opens, with the focus in its reply box. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
 
 Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** starts a task, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
 
 The header counts the questions and memory loops that wait. A dot on the **Open loops** rail icon shows on every page while one of them waits. Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
+
+**Phone width** (768 px and below): the page title and **New task** are in the top bar, and the summary line stays below it while the list scrolls. A tap on an item opens it full screen, as a dialog:
+
+- The bar has **Back**, the position in the section ("1 of 27"), **Previous**, **Next** and the close action. **Previous** and **Next** stop at the ends of the section.
+- The agent, the place and the age come next, then the exchange and the links. A memory loop or a posted loop shows its text as a title.
+- The reply box stays at the bottom, above the on-screen keyboard. **Ask for status** is in it for a quiet item.
+- After a reply or a close, the next item of the section opens. After the last one, the list shows.
+- A reply that you open here stays in **New replies** until you go back to the list, so **Previous** can return to it.
+- **Back** or **Escape** shows the list at the same scroll position. Unsent text stays.
+- The focus goes to **Back** when an item opens, and stays on **Previous** or **Next** after a step. **Back** gives it to the row.
+- The message with **Undo** shows above the reply box. Over the list, it is at the top.
 
 ### Agent Conversations
 

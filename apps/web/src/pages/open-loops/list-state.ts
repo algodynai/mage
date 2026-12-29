@@ -65,12 +65,14 @@ const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active =
  * The open loops of the page: the list, the open row with its last exchange, and the read marks.
  * It reads the list only while the page is open, and keeps the last good one.
  */
-export function createOpenLoops({ restored }: { restored: (id: string) => void }) {
+export function createOpenLoops({ full, restored }: { full: () => boolean; restored: (id: string) => void }) {
   const [list, setList] = createSignal<OpenLoop[]>();
   const [questionCheck, setQuestionCheck] = createSignal(true);
   const [failed, setFailed] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
   const [open, setOpen] = createSignal<Open>();
+  // The replies that I read in the full-screen item. They stay in their section until the list shows again.
+  const [kept, setKept] = createSignal<ReadonlyMap<string, Open>>(new Map());
   const [exchange, setExchange] = createSignal<{ data?: OpenLoopExchange; failed?: boolean }>({});
   // Replies that are read and that the list can still name as new.
   const [read, setRead] = createSignal<ReadonlyMap<string, number>>(new Map());
@@ -168,6 +170,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
         setOpen(draft && holds(draft) ? still(row) : undefined);
         return;
       }
+      setKept((current) => new Map([...current].map(([id, row]) => [id, { ...row, ...listed(row) }])));
       const next = row && listed(row);
       if (!next) return;
       const found = next.item;
@@ -241,6 +244,12 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     return next;
   });
 
+  createEffect(() => {
+    const row = open();
+    if (!row || !full()) setKept(new Map());
+    else if (row.section === "replies") setKept((current) => new Map(current).set(row.item.id, row));
+  });
+
   // An open row marks its conversation when it shows the exchange to the user.
   createEffect(() => {
     list(); // A failed mark goes out again after the next read.
@@ -288,18 +297,28 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
   const rows = createMemo(() => {
     const row = open();
     const held = new Map<string, Open>([
+      ...kept(),
       ...[...drafts()].filter(([, draft]) => holds(draft)),
       ...closing(),
       ...(row ? [[row.item.id, row] as const] : []),
     ]);
     const items = (list() ?? []).filter((item) => item.status === "working" || !closed().has(item.id));
-    const others = items.filter((item) => item.status === "working" || !held.has(item.id));
-    const waiting = others.filter((item) => item.status === "waiting");
-    const replies = others.filter((item) => item.status === "new" && !((read().get(item.id) ?? -1) >= (item.at ?? 0)));
-    // A posted loop is not the thread that got the reply.
-    const quiet = others.filter((item) => item.status === "quiet" &&
-      !((item.type === "thread" || item.place.kind === "memory") && hushed().has(hushKey(item) ?? "")));
-    for (const { item, section } of held.values()) ({ waiting, replies, quiet })[section].push(item);
+    const waiting: OpenLoop[] = [], replies: OpenLoop[] = [], quiet: OpenLoop[] = [];
+    const sections = { waiting, replies, quiet };
+    const left = new Map(held);
+    // A held row keeps its place in the list: items with the same date do not change places.
+    for (const item of items) {
+      if (item.status === "working") continue;
+      const row = left.get(item.id);
+      if (row) {
+        left.delete(item.id);
+        sections[row.section].push(row.item);
+      } else if (item.status === "new" ? !((read().get(item.id) ?? -1) >= (item.at ?? 0))
+        // A posted loop is not the thread that got the reply.
+        : !(item.status === "quiet" && (item.type === "thread" || item.place.kind === "memory")
+          && hushed().has(hushKey(item) ?? ""))) sections[sectionOf(item)].push(item);
+    }
+    for (const { item, section } of left.values()) sections[section].push(item);
     waiting.sort(byDue);
     replies.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     quiet.sort((a, b) => since(a) - since(b));
@@ -328,7 +347,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
   const sectionIds = (section: Section) => rows()[section].map((item) => item.id);
 
   /** The closed rows leave. Returns what the page needs to place the focus. */
-  const leave = ({ text, left, undo }: Done, item: OpenLoop, section: Section): Leaving => {
+  const leave = ({ text, left, undo }: Done, item: OpenLoop, section: Section, wasOpen?: Open): Leaving => {
     const ids = left.map((other) => other.id);
     const before = sectionIds(section);
     const at = before.indexOf(item.id);
@@ -340,7 +359,8 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
       batch(() => {
         setClosed((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
         setList((items) => [...(items ?? []).filter((other) => !ids.includes(other.id)), ...left]);
-        if (row && ids.includes(row.item.id)) openRow(row);
+        const again = wasOpen ?? (row && ids.includes(row.item.id) ? row : undefined);
+        if (again) openRow(again);
       });
       show({ text: "Close undone" });
       setNotice(undefined);
@@ -349,6 +369,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     batch(() => {
       setClosed((current) => new Map([...current, ...ids.map((id) => [id, reads] as const)]));
       setClosing((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
+      setKept((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
       if (opened) openRow(nextItem && { item: nextItem, section });
       else if (row && ids.includes(row.item.id)) openRow(undefined);
     });
@@ -368,14 +389,16 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     const thread = threadKey(item);
     if (closing().has(item.id) || [...drafts()].some(([id, draft]) =>
       draft.sending && (id === item.id || (!!thread && threadKey(draft.item) === thread)))) return;
-    const section = open()?.item.id === item.id ? open()!.section : sectionOf(item);
+    const wasOpen = open()?.item.id === item.id ? open() : undefined;
+    const section = wasOpen?.section ?? sectionOf(item);
     const held = [...(list() ?? []).filter((other) => other.status !== "working"), ...rows().byId.values()];
     setClosing((current) => new Map([...current, [item.id, { item, section }]]));
     try {
       const [done] = await Promise.all([
         closeItem(item, [...new Map(held.map((other) => [other.id, other])).values()]), pause(),
       ]);
-      return disposed ? undefined : () => leave(done, item, section);
+      // Full screen, Undo opens the item again also after a step to another one. Desktop rows stay as they are.
+      return disposed ? undefined : () => leave(done, item, section, full() ? wasOpen : undefined);
     } catch (error) {
       setClosing((current) => new Map([...current].filter(([id]) => id !== item.id)));
       show({ text: `Couldn’t ${word(item).toLowerCase()}. ${reason(error)}`, failed: true });
@@ -464,6 +487,18 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     item: (id: string) => rows().byId.get(id),
     working: () => rows().working,
     isOpen: (id: string) => open()?.item.id === id,
+    /** Where the open item is in its section, and the items before and after it. */
+    position: () => {
+      const row = open();
+      const ids = row ? sectionIds(row.section) : [];
+      const at = row ? ids.indexOf(row.item.id) : -1;
+      return { at: at + 1, total: ids.length, previous: ids[at - 1], next: ids[at + 1] };
+    },
+    /** Opens another item of the same section. */
+    step: (id: string) => {
+      const item = rows().byId.get(id);
+      if (item) openRow({ item, section: open()!.section });
+    },
     exchange,
     retry: () => {
       const item = open()?.item;

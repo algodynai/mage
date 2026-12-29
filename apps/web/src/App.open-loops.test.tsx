@@ -1170,23 +1170,21 @@ it("collapses with Escape and gives the row the focus, and leaves the keys of a 
   expect(document.activeElement).toBe(collapsed);
 });
 
-it("gives the focus to the row and not to the box at phone width", async () => {
-  window.matchMedia = vi.fn((query: string) => ({ matches: query === "(max-width: 768px)",
-    addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+it("gives the focus to Back and not to the box at phone width, also on the next item after a reply", async () => {
+  atPhone();
   atMonday();
   items = [ask(1), ask(2)];
   closing();
   const page = start();
-  const first = await page.findByRole("button", { name: /^Question 1\?/ });
-  fireEvent.click(first);
-  expect(document.activeElement).toBe(first);
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  expect(document.activeElement).toBe(back());
   type(box(), "Yes.");
   box().focus();
   press("Enter");
   await gone(page, /Question 1\?/);
-  const next = row(page, /^Orla/);
-  expect(next.getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(next);
+  expect(page.getByRole("dialog", { name: "Question 2?" })).toBeTruthy();
+  expect(document.activeElement).toBe(back());
+  expect(posts()).toHaveLength(1);
 });
 
 it("shows a disabled box in an impersonated session, and leaves the focus on the row", async () => {
@@ -1244,19 +1242,21 @@ it("uses the first send ID again for a text that failed before another one", asy
   expect(sendId(1)).not.toBe(sendId(0));
 });
 
-it("keeps the focus on the row at phone width while the row moves to another section", async () => {
-  window.matchMedia = vi.fn((query: string) => ({ matches: query === "(max-width: 768px)",
-    addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+it("keeps the full-screen item while its row moves to another section, and then gives that row the focus", async () => {
+  atPhone();
   items = [quiet];
+  exchanges["i-quiet"] = exchange("The ladder is fixed.", now);
   routes();
   const page = start();
   fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  const collapsed = row(page, /^Ladder repair/);
-  collapsed.focus();
-  fireEvent.click(collapsed);
+  fireEvent.click(row(page, /^Ladder repair/));
   items = [{ ...quiet, type: "reply", status: "new", text: "The ladder is fixed.", at: now }];
   await nextRead();
-  expect(document.activeElement).toBe(row(page, /^Orla/));
+  expect(page.getByRole("dialog", { name: "The ladder is fixed." })).toBeTruthy();
+  expect(document.activeElement).toBe(back());
+  fireEvent.click(back());
+  // It was read in the full-screen item, so it leaves New replies with Back.
+  expect(page.queryByRole("region", { name: /New replies/ })).toBeNull();
 });
 
 it("hides a thread for one minute from the last of two replies in it", async () => {
@@ -2067,6 +2067,265 @@ it("asks for the status of a quiet loop in Main and leaves it open", async () =>
   expect(changes()).toEqual([
     mainSend(`Where does this stand?\n\n> **Open loop:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`),
   ]);
+});
+
+const atPhone = () => {
+  window.matchMedia = vi.fn((query: string) => ({ matches: query === "(max-width: 768px)",
+    addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+};
+const fullItem = () => within(root).queryByRole("dialog") as HTMLElement | null;
+const inFull = () => within(fullItem()!);
+const back = () => inFull().getByRole("button", { name: "Back to the list" });
+const step = (name: "Previous" | "Next") => inFull().getByRole("button", { name }) as HTMLButtonElement;
+
+it("opens an item full screen at phone width, with its head, exchange and links, and goes back to its row", async () => {
+  atPhone();
+  atMonday();
+  items = [ask(1), ask(2)];
+  exchanges["q_1"] = exchange("I counted the crates.", ask(1).at);
+  routes();
+  const page = start();
+  const first = await page.findByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(first);
+  expect(page.getByRole("dialog", { name: "Question 1?" })).toBeTruthy();
+  expect(inFull().getByText("1 of 2")).toBeTruthy();
+  expect(document.activeElement).toBe(back());
+  // The row below stays closed, so the list keeps its height.
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  expect(first.textContent).toBe("Question 1?Orla19 d");
+  await inFull().findByText("I counted the crates.");
+  expect(fullItem()!.textContent).toMatch(/Orla.*Main, 19 days ago.*How many crates\?.*I counted the crates\..*Question 1\?/s);
+  expect(inFull().queryByRole("heading")).toBeNull();
+  expect(inFull().getByRole("link", { name: "Open chat" }).getAttribute("href")).toBe("/chat/orla");
+  expect(inFull().getAllByRole("button", { name: "Mark handled" })).toHaveLength(1);
+  expect(box().placeholder).toBe("Reply to Orla");
+
+  fireEvent.click(back());
+  expect(fullItem()).toBeNull();
+  expect(document.activeElement).toBe(first);
+});
+
+it("goes through one section with Previous and Next, keeps the read reply and the unsent text", async () => {
+  atPhone();
+  items = [main, roomReply, quiet];
+  exchanges["i-main"] = exchange("Twelve crates, all dry.", main.at);
+  exchanges["i-room"] = exchange("Use the large crates.", roomReply.at, 7);
+  routes();
+  const page = start();
+  const first = await page.findByRole("button", { name: /^Twelve crates/ });
+  fireEvent.click(first);
+  expect(inFull().getByText("1 of 2")).toBeTruthy();
+  expect(step("Previous").disabled).toBe(true);
+  type(box(), "Later.");
+  await waitFor(() => expect(agentMarks()).toHaveLength(1));
+  // The server no longer lists the read reply. It stays until the list shows again.
+  items = [roomReply, quiet];
+  listRead();
+  step("Next").focus();
+  fireEvent.click(step("Next"));
+  expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy();
+  expect(inFull().getByText("2 of 2")).toBeTruthy();
+  // The button that went off gives the focus to Back. The section ends here: no quiet thread follows.
+  expect(step("Next").disabled).toBe(true);
+  expect(document.activeElement).toBe(back());
+  await waitFor(() => expect(writes).toContainEqual({ url: "/api/rooms/orchard/threads/th_1/read", body: { seq: 7 } }));
+  step("Previous").focus();
+  fireEvent.click(step("Previous"));
+  expect(page.getByRole("dialog", { name: main.text })).toBeTruthy();
+  expect(box().value).toBe("Later.");
+  expect(document.activeElement).toBe(back());
+  type(box(), "");
+  fireEvent.click(back());
+  expect(page.queryByRole("button", { name: /^Twelve crates/ })).toBeNull();
+  expect(page.queryByRole("button", { name: /^Use the large crates/ })).toBeNull();
+});
+
+it("closes from the top bar, opens the next item, shows the list after the last one, and takes it all back with Undo", async () => {
+  atPhone();
+  items = [main, roomReply];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
+  await waitFor(() => expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy());
+  expect(inFull().getByText("1 of 1")).toBeTruthy();
+  expect(document.activeElement).toBe(back());
+  // Control Z works from the dialog, the other keys of the list do not.
+  press("e");
+  press("z", { ctrlKey: true });
+  await waitFor(() => expect(page.getByRole("dialog", { name: main.text })).toBeTruthy());
+  expect(changes()).toEqual([handledBody(main, true), handledBody(main, false)]);
+  fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
+  await waitFor(() => expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy());
+  // The message with Undo is inside the dialog, so that it can be used from it.
+  expect(inFull().getByRole("button", { name: "Undo" })).toBeTruthy();
+
+  fireEvent.click(inFull().getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(page.getByRole("dialog", { name: main.text })).toBeTruthy());
+  expect(document.activeElement).toBe(back());
+
+  // Close both: the section is empty and the list shows. Undo opens the last closed item again.
+  fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
+  await waitFor(() => expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy());
+  closing([{ id: "th_1", closed: false, generation: 1 }]);
+  fireEvent.click(inFull().getByRole("button", { name: /^(Close thread|Mark handled)$/ }));
+  await waitFor(() => expect(fullItem()).toBeNull());
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy());
+  expect(document.activeElement).toBe(back());
+});
+
+it("redirects and asks for status in the full-screen item with the requests of desktop", async () => {
+  atPhone();
+  items = [quiet, { ...quiet, id: "i-quiet-2", place: { kind: "thread", thread: { id: "th_3", title: "Fence" } }, text: "Fence", at: quiet.at + min }];
+  dispatching();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  fireEvent.click(inFull().getByRole("button", { name: "Ask for status" }));
+  await waitFor(() => expect(page.getByRole("dialog", { name: "Fence" })).toBeTruthy());
+  expect(document.activeElement).toBe(back());
+  expect(changes()).toEqual([{ method: "POST", url: "/api/agents/orla/messages",
+    body: { sessionId: "thread:th_2", message: "Where does this stand?", clientSendId: anyId } }]);
+  type(box(), "Please take this.");
+  await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(picker());
+  // Escape closes the picker only, then goes back.
+  press("Escape");
+  expect(page.queryByRole("menu")).toBeNull();
+  expect(fullItem()).toBeTruthy();
+  pickAgent("Orla", "Bram");
+  press("Enter");
+  await waitFor(() => expect(changes().map(({ url }) => url)).toContain("/api/agents/bram/threads"));
+  await waitFor(() => expect(fullItem()).toBeNull());
+});
+
+it("keeps a full-screen item whose row is not in the list, and goes back to what shows it", async () => {
+  atPhone();
+  atMonday();
+  items = Array.from({ length: 11 }, (_, i) => question(i + 1, (20 - i) * day));
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 10\?/ }));
+  fireEvent.click(step("Next"));
+  expect(page.getByRole("dialog", { name: "Question 11?" })).toBeTruthy();
+  expect(inFull().getByText("11 of 11")).toBeTruthy();
+  // The list did not change its height.
+  expect(page.queryByRole("button", { name: /^Question 11\?/ })).toBeNull();
+  press("Escape");
+  expect(fullItem()).toBeNull();
+  expect(document.activeElement).toBe(page.getByRole("button", { name: "Show 1 more" }));
+});
+
+it("follows the visual viewport, so the reply box stays above the on-screen keyboard", async () => {
+  atPhone();
+  const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", viewport);
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  expect(fullItem()!.style.height).toBe("800px");
+  Object.assign(viewport, { height: 460, offsetTop: 40 });
+  viewport.dispatchEvent(new Event("resize"));
+  expect(fullItem()!.style.height).toBe("460px");
+  expect(fullItem()!.style.top).toBe("40px");
+});
+
+it.each([
+  ["a memory loop that waits", { id: "i-mem", type: "loop", status: "waiting", agent: orla,
+    place: { kind: "memory", opens: "chat" }, text: "Which jars go first?", href: "/chat/orla" },
+  "From memory, no date stored", "Open chat", "Close loop"],
+  ["a posted item with a source", { id: "i-post", type: "question", status: "waiting", agent: orla, key: "k1",
+    place: { kind: "none" }, text: "Approve the order?", at: now - 12 * min, href: "/open-loops",
+    source: { url: "https://example.test/orders/7", title: "Order 7" } },
+  "Order 7, 12 minutes ago", "Open Order 7", "Mark handled"],
+  ["a room item", { ...roomReply }, "OrchardCrate sizes, 1 hour ago", "Open thread", "Close thread"],
+])("opens %s full screen with its head, link and close word", async (_name, item, head, link, closeName) => {
+  atPhone();
+  items = [item];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: new RegExp("^(Orla|Bram|" + item.text.slice(0, 8) + ")") }));
+  expect(fullItem()!.querySelector(".open-loops-who")!.textContent).toBe(item.agent.name + head);
+  expect(inFull().getByRole("link", { name: link })).toBeTruthy();
+  expect(inFull().getByRole("button", { name: closeName })).toBeTruthy();
+  expect(inFull().queryByRole("heading", { name: item.text }) !== null).toBe(item.type === "loop");
+});
+
+it("puts its title and New task in the top bar at phone width, and drops the word of a quiet row", async () => {
+  atPhone();
+  items = [quiet];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  const bar = within(root.querySelector<HTMLElement>(".shell-toolbar")!);
+  expect(bar.getByRole("heading", { name: "Open loops" })).toBeTruthy();
+  expect(page.getAllByRole("button", { name: "New task" })).toHaveLength(1);
+  expect(page.getByRole("button", { name: /^Ladder repair/ }).textContent).toBe("Ladder repairOrla49 d");
+  fireEvent.click(bar.getByRole("button", { name: "New task" }));
+  expect(taskBox()).toBeTruthy();
+});
+
+it("keeps the order of loops without a date while I go through them", async () => {
+  atPhone();
+  items = ["Jars", "Lids", "Labels"].map((text) => ({ id: "i-" + text, type: "loop", status: "quiet", agent: orla,
+    place: { kind: "memory", opens: "chat" }, text, href: "/chat/orla" }));
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Jars/ }));
+  for (const [name, position] of [["Jars", "1 of 3"], ["Lids", "2 of 3"], ["Labels", "3 of 3"]]) {
+    expect(page.getByRole("dialog", { name })).toBeTruthy();
+    expect(inFull().getByText(position!)).toBeTruthy();
+    fireEvent.click(step("Next"));
+  }
+});
+
+it("lets a read reply go when the page gets wider", async () => {
+  let narrow = true;
+  const listeners = new Set<(event: { matches: boolean }) => void>();
+  window.matchMedia = vi.fn((query: string) => ({
+    get matches() { return narrow && query === "(max-width: 768px)"; },
+    addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => listeners.delete(listener),
+  })) as unknown as typeof window.matchMedia;
+  items = [main, roomReply];
+  exchanges["i-main"] = exchange("Twelve crates, all dry.", main.at);
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  await waitFor(() => expect(agentMarks()).toHaveLength(1));
+  items = [roomReply];
+  listRead();
+  fireEvent.click(step("Next"));
+  narrow = false;
+  listeners.forEach((listener) => listener({ matches: false }));
+  expect(fullItem()).toBeNull();
+  expect(page.getByRole("button", { name: /^Bram/, expanded: true })).toBeTruthy();
+  expect(page.queryByRole("button", { name: /^Twelve crates/ })).toBeNull();
+});
+
+it("stays on the full-screen item for the Escape of a text composition", async () => {
+  atPhone();
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  box().focus();
+  press("Escape", { isComposing: true });
+  press("Escape", { keyCode: 229 });
+  expect(fullItem()).toBeTruthy();
+});
+
+it("opens the closed item again on Undo, also when I went to another one while it closed", async () => {
+  atPhone();
+  items = [main, roomReply];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
+  fireEvent.click(step("Next"));
+  fireEvent.click(await within(root).findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(page.getByRole("dialog", { name: main.text })).toBeTruthy());
 });
 
 it("is not available without continuous sessions", async () => {

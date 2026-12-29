@@ -213,6 +213,9 @@
   padding: 20px 20px 32px;
 }
 
+/* A panel whose code still loads. It looks like the loading note inside the panel. */
+.panel-loading { margin: 0 0 16px; color: var(--ink-muted); font-size: 13px; line-height: 1.5; }
+
 .panel-surface-header:has(.panel-surface-tabs) { padding-left: 8px; }
 
 .panel-surface-tabs {

@@ -33,7 +33,7 @@ export function createSettingsViewHost() {
           view: { ...view, removed }, toggle: () => undefined, onChanged: () => undefined,
         }} />
       </Show>
-      <Show when={shown()?.kind === "webhooks"}><WebhooksBody agentId={agentId()} /></Show>
+      <Show when={shown()?.kind === "webhooks"}><WebhooksBody agentId={agentId()} agentName="East Assistant" /></Show>
       <Show when={!shown()}><h1>Settings closed</h1></Show>
       <ToastHost />
     </>;

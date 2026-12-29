@@ -27,6 +27,7 @@ vi.mock("@solidjs/router", () => ({
   }),
 }));
 
+import { PageToolbarSlot } from "../components/PageToolbar";
 import { WebhookRuns } from "./WebhookRuns";
 
 let container: HTMLElement;
@@ -63,6 +64,12 @@ afterEach(() => {
 });
 
 describe("WebhookRuns", () => {
+  it("links Back to webhooks to the Webhooks panel", async () => {
+    dispose = render(() => <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><WebhookRuns /></>}</PageToolbarSlot>, container);
+    await settle();
+    expect(container.querySelector('a[aria-label="Back to webhooks"]')?.getAttribute("href")).toBe("/chat/pif?panel=webhooks");
+  });
+
   it("shows the webhook name, lead line and crumbs, with no Run now action", async () => {
     fetchCallsMock.mockResolvedValue([call()]);
     dispose = render(() => <WebhookRuns />, container);
@@ -241,6 +248,15 @@ describe("WebhookRuns", () => {
     expect(fetchCallsMock).toHaveBeenCalledWith("pif@mac-studio", "revolut-statement", "mac-studio");
     expect(container.querySelector("h1")?.textContent).toBe("revolut-statement");
     expect(container.querySelector('nav[aria-label="Breadcrumb"] a')?.getAttribute("href")).toBe("/chat/pif%40mac-studio");
+  });
+
+  it("links the Webhooks breadcrumb of a linked agent to its Webhooks panel", async () => {
+    route.agentId = () => "pom@ams";
+    fetchAgentsMock.mockResolvedValue([{ id: "pom@ams", name: "Pom", gateway: "ams" }]);
+    dispose = render(() => <WebhookRuns />, container);
+    await settle();
+    const links = Array.from(container.querySelectorAll('nav[aria-label="Breadcrumb"] a'));
+    expect(links.find((link) => link.textContent === "Webhooks")?.getAttribute("href")).toBe("/chat/pom%40ams?panel=webhooks");
   });
 
   it("shows the agent-unavailable notice with Retry when a linked gateway has no such agent", async () => {

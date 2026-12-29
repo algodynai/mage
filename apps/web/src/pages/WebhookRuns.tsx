@@ -30,7 +30,7 @@ export function WebhookRuns() {
   return (
     <main class="schedule-runs-page">
       <div class="schedule-runs">
-        <RunHistoryToolbar agentId={params.agentId} agentName={agentName()} agent={agent()} backHref={chatHref()} />
+        <RunHistoryToolbar agentId={params.agentId} agentName={agentName()} agent={agent()} backHref={webhooksHref()} backLabel="Back to webhooks" />
         <RunHistoryHeader
           agentName={agentName()} agentHref={chatHref()} sectionLabel="Webhooks" sectionHref={webhooksHref()}
           title={params.name} lead={`Webhook · each call starts a run of ${agentName()}`}

@@ -692,6 +692,12 @@ export class RoomStore {
     return shares;
   }
 
+  /** True when a person other than this one can read the room: its owner, a share or a channel. Agents do not count. */
+  othersMayRead(roomId: string, userId: string): boolean {
+    return this.room(roomId)?.ownerUserId !== userId || this.channelBindings(roomId).length > 0 ||
+      this.shares(roomId).some((share) => share.kind === "all" || share.id !== userId);
+  }
+
   replaceShares(roomId: string, shares: RoomShare[]) {
     const db = this.open();
     db.transaction(() => {

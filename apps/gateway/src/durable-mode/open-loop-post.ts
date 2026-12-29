@@ -3,6 +3,7 @@ import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
 import { z } from "zod";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
 import { activityExcerpt } from "../durable/feed.js";
+import type { DurableWeb } from "../durable/web.js";
 import { CONFIG_DIR, getAgent, loadConfig } from "../config/index.js";
 import { requireActorExecution } from "../extensions/runtime.js";
 import { canUseRooms, roomPerson } from "../rooms/access.js";
@@ -43,15 +44,17 @@ export type PostingRun = {
   chatRef?: string;
 };
 
-type OpenLoopHost = { questions: Questions; rooms?: RoomStore };
+type OpenLoopHost = { questions: Questions; rooms?: RoomStore; web: DurableWeb };
 let host: OpenLoopHost | undefined;
 
-/** The running gateway gives its questions and rooms. */
+/** The running gateway gives its questions, rooms and reader of continuous sessions. */
 export function setOpenLoopHost(next: OpenLoopHost) {
   host = next;
 }
 
-const refuse = (message: string) => Object.assign(new Error(message), { status: 400, code: "invalid_input" });
+export const openLoopHost = () => host;
+
+export const refuse = (message: string) => Object.assign(new Error(message), { status: 400, code: "invalid_input" });
 const noAccess = "This person cannot use this agent.";
 const multiUser = (config: GatewayConfig) => config.extensions?.multiUser?.enabled === true;
 
@@ -68,8 +71,8 @@ export async function personId({ config, userId }: PostingRun, named: string | u
   return listUsers(db).users.find((user) => user.id === named || user.email.toLowerCase() === named.toLowerCase())?.id;
 }
 
-/** Refuses a person who must not get an item of this agent. */
-async function assertMayGet({ agent, config }: PostingRun, userId: string) {
+/** Refuses a person who must not get or read items through this agent. */
+export async function assertMayGet({ agent, config }: PostingRun, userId: string) {
   if (multiUser(config)) {
     try {
       await requireActorExecution(agent.id, config, userId);

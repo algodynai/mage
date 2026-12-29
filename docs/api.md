@@ -637,6 +637,32 @@ Slack and Mattermost places that are not a room have no page, so their loops are
 
 #### Posted items
 
+#### Read the list in a run
+
+An agent reads the list with the `open_loops_list` tool. It takes one optional argument, `offset` (default 0).
+It takes no person and no agent: the gateway finds the person from the run. It changes nothing.
+
+| Run | List of |
+| -- | -- |
+| Main or a private thread, also from a paired direct message | the owner of the chat |
+| A room or a room thread | the member who started the run, or the chain of agent mentions |
+| A private scheduled job (on a single-user gateway, each job) | the owner of the job |
+| All other runs | nobody |
+
+The tool refuses a team job, a webhook, a shared channel, an unpaired direct message, a room run from a channel
+message, an `ask_agent` run, a job script, a run outside continuous sessions and a turn with an extension input or a
+subagent report.
+
+The list is the list of `GET /api/me/open-loops` for that person, plus the lists of the linked gateways. When another
+person can read the room of the run (another owner, a share or a connected channel), the tool returns only the items
+of that room, and asks no linked gateway.
+
+The result has `items` (at most 50), `total`, `counts`, `remaining`, `missingGateways`, `questionCheck` and `note`.
+Each item has `type`, `status`, `agent`, `agentId`, `gateway`, `place`, `text`, `due`, `since`, `age`, `link` and
+`source`. `total` and `counts` cover the whole list.
+
+#### Post and withdraw
+
 An agent posts a question or a loop with the `open_loops_post` tool, and withdraws it with
 `open_loops_withdraw`. A job script calls the same tools on `POST /internal/tools`, or uses
 [`mage open-loops`](cli.md#open-loops). The tools exist for agents that can run in continuous sessions.

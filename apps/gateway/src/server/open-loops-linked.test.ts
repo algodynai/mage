@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { expect, it, vi } from "vitest";
 import { json, linkedGateways } from "../test-utils/linked-rooms.js";
@@ -282,6 +285,158 @@ it("gives only the items of the linked account, also a run and a posted loop, an
     tool.release();
   } finally {
     tool.release();
+    await desktop.close();
+    await hub.close();
+  }
+}, 90_000);
+
+type Listed = { items: { text: string; agentId: string; gateway?: string; link: string; status: string }[];
+  total: number; missingGateways: string[]; note?: string };
+
+/** The results of the list tool in the model requests of the desktop. */
+async function toolResults(desktop: Desktop) {
+  const requests = JSON.parse(await desktop.prompts()) as { role: string; toolName?: string; content: { text?: string }[] }[][];
+  const results = requests.at(-1)?.filter(({ role, toolName }) => role === "toolResult" && toolName === "open_loops_list") ?? [];
+  return results.map(({ content }) => content.map(({ text }) => text).join(""));
+}
+
+let reads = 0;
+/** The person asks in a chat or a room of the desktop, and the model calls the tool. */
+async function readTool(desktop: Desktop, path = "/api/agents/pilot/messages") {
+  const reply = "Listed " + ++reads + ".";
+  await desktop.script({ tool: "open_loops_list", args: {} }, reply);
+  await call(desktop.request(path, write("POST", { clientSendId: "read-" + reads, message: "@pilot What is open?" })));
+  return await vi.waitFor(async () => {
+    expect(await desktop.prompts()).toContain("What is open?");
+    const feed = await call(desktop.request(path.replace(/messages$/, "feed")));
+    expect(JSON.stringify(feed)).toContain(reply);
+    return JSON.parse((await toolResults(desktop)).at(-1)!) as Listed;
+  }, { timeout: 12_000, interval: 100 });
+}
+
+it("gives the tool the items of both gateways, names a gateway that is down, and asks none in a shared room", async () => {
+  vi.stubEnv("FIXTURE_OPEN_LOOPS", "1");
+  const { hub, desktop, transport } = await linkedGateways({ switchable: true });
+  try {
+    await call(desktop.request("/api/me/durable-mode", write("PUT", { enabled: true })));
+    await call(desktop.request("/api/me/open-loops"));
+    await hubLoops(hub);
+    await call(desktop.request("/api/me/open-loops/posts", write("POST",
+      { agent: "pilot", key: "shed", question: "Is the shed dry?", context: "" })));
+    await post(hub, { agent: "pilot", key: "gate", question: "Which gate opens?", context: "", due: "2027-03-01" });
+    await post(hub, { agent: "pilot", key: "paint", question: "Paint is not here.", context: "", waiting: false });
+
+    const all = await readTool(desktop);
+    // One order for both: the due date first, then the longest wait.
+    expect(all.items.filter(({ status }) => status !== "working").map(({ text, agentId, gateway, link }) => [text, agentId, gateway, link])).toEqual([
+      ["Which gate opens?", "pilot@ridge", "ridge", expect.stringMatching(/\/chat\/pilot%40ridge$/)],
+      ["Is the shed dry?", "pilot", undefined, expect.stringMatching(/\/chat\/pilot$/)],
+      ["Paint is not here.", "pilot@ridge", "ridge", expect.stringMatching(/\/chat\/pilot%40ridge$/)],
+    ]);
+    expect(all).toMatchObject({ total: 4, missingGateways: [] });
+    expect(all.note).toBeUndefined();
+
+    const { id } = await call(desktop.request("/api/chat-projects", write("POST", { name: "Barn" }))) as { id: string };
+    await call(desktop.request(`/api/rooms/${id}/agents`, write("POST", { agentId: "pilot" })));
+    await call(desktop.request(`/api/rooms/${id}/channels`, write("PUT", { surface: "slack", workspace: "T-orchard", channelId: "C-planning" })));
+    const asked = () => transport!.requests.filter((line) => line.includes("/api/me/open-loops?")).length;
+    const before = asked();
+    expect(before).toBeGreaterThan(0);
+    const room = await readTool(desktop, `/api/rooms/${id}/messages`);
+    expect(room.items.map(({ gateway }) => gateway)).not.toContain("ridge");
+    expect(room.missingGateways).toEqual([]);
+    expect(asked()).toBe(before);
+
+    transport!.setOnline(false);
+    const down = await readTool(desktop);
+    expect(down.items.filter(({ status }) => status === "waiting").map(({ text }) => text)).toEqual(["Is the shed dry?"]);
+    expect(down.missingGateways).toEqual(["ridge"]);
+    expect(down.note).toBe("No answer from the linked gateway ridge, so this list is not complete.");
+  } finally {
+    await desktop.close();
+    await hub.close();
+    transport?.close();
+  }
+}, 90_000);
+
+/** A linked gateway that answers with what the test gives it, when the test lets it. */
+async function fakeGateway(items: object[]) {
+  let held: Promise<void> | undefined;
+  let asked = () => {};
+  const server = createServer((request, response) => {
+    if (!request.url?.startsWith("/api/me/open-loops")) { response.writeHead(404).end(); return; }
+    asked();
+    void Promise.resolve(held).then(() => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items })));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    url: "http://127.0.0.1:" + (server.address() as AddressInfo).port,
+    /** Holds the next answer. `reached` resolves when the request is there. */
+    hold() {
+      let release!: () => void;
+      held = new Promise((resolve) => { release = resolve; });
+      const reached = new Promise<void>((resolve) => { asked = resolve; });
+      return { reached, release };
+    },
+    close: () => { server.closeAllConnections(); server.close(); },
+  };
+}
+
+const sound = { id: "x", type: "loop", status: "quiet", agent: { id: "crane", name: "Crane" }, place: { kind: "main" }, text: "Count.", href: "/chat/crane" };
+
+it("names a linked gateway with a broken list, and answers with what the person can see at that time", async () => {
+  vi.stubEnv("FIXTURE_OPEN_LOOPS", "1");
+  const { hub, desktop, links } = await linkedGateways();
+  const broken = await fakeGateway([{ ...sound, at: "yesterday" }]);
+  const badLink = await fakeGateway([{ ...sound, href: "/chat/%E0%A4%A" }]);
+  const slow = await fakeGateway([sound]);
+  try {
+    await call(desktop.request("/api/me/durable-mode", write("PUT", { enabled: true })));
+    await call(desktop.request("/api/me/open-loops"));
+    await call(desktop.request("/api/me/open-loops/posts", write("POST",
+      { agent: "pilot", key: "shed", question: "Is the shed dry?", context: "" })));
+    const { id } = await call(desktop.request("/api/chat-projects", write("POST", { name: "Barn" }))) as { id: string };
+    await call(desktop.request(`/api/rooms/${id}/agents`, write("POST", { agentId: "pilot" })));
+    await desktop.script({ tool: "topics_update", args: { action: "save", title: "Barn door", note: "It sticks." } }, "Noted the barn.");
+    await call(desktop.request(`/api/rooms/${id}/messages`, write("POST", { clientSendId: "barn", message: "@pilot Note the door." })));
+    const page = async () => ((await call(desktop.request("/api/me/open-loops"))).items as { text: string }[]).map(({ text }) => text);
+    await vi.waitFor(async () => expect(await page()).toContain("Barn door"), { timeout: 12_000 });
+    links.save({ name: "broken", url: broken.url });
+    links.save({ name: "badlink", url: badLink.url });
+
+    const first = await readTool(desktop);
+    expect(first.items.map(({ text }) => text)).toContain("Is the shed dry?");
+    expect([...first.missingGateways].sort()).toEqual(["badlink", "broken"]);
+
+    // The agent leaves the room while a linked gateway still answers: its memory is closed to the person then.
+    links.save({ name: "slow", url: slow.url });
+    const { reached, release } = slow.hold();
+    const reading = readTool(desktop);
+    await reached;
+    await call(desktop.request(`/api/rooms/${id}/agents/pilot`, write("DELETE", {})));
+    release();
+    const second = await reading;
+    expect(second.items.map(({ text }) => text)).toContain("Count.");
+    expect(second.items.map(({ text }) => text)).not.toContain("Barn door");
+
+    // A channel is connected while the list of a room is read: the answer holds only the room.
+    const room = await call(desktop.request("/api/chat-projects", write("POST", { name: "Loft" }))) as { id: string };
+    await call(desktop.request(`/api/rooms/${room.id}/agents`, write("POST", { agentId: "pilot" })));
+    const held = slow.hold();
+    const inRoom = readTool(desktop, `/api/rooms/${room.id}/messages`);
+    await held.reached;
+    await call(desktop.request(`/api/rooms/${room.id}/channels`,
+      write("PUT", { surface: "slack", workspace: "T-orchard", channelId: "C-loft" })));
+    held.release();
+    const third = await inRoom;
+    expect(third.items.map(({ text }) => text)).not.toContain("Is the shed dry?");
+    expect(third.items.map(({ text }) => text)).not.toContain("Count.");
+    expect(third.note).toContain("Private items are left out.");
+    expect(third.missingGateways).toEqual([]);
+  } finally {
+    broken.close();
+    badLink.close();
+    slow.close();
     await desktop.close();
     await hub.close();
   }

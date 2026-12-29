@@ -95,7 +95,7 @@ export class DurableWeb {
     this.questions = new Questions(CONFIG_DIR, rooms, (agentId, userId) => {
       for (const listener of this.activityListeners) listener(agentId, userId);
     });
-    setOpenLoopHost({ questions: this.questions, rooms });
+    setOpenLoopHost({ questions: this.questions, rooms, web: this });
     this.unsubscribeRooms = rooms?.onEvent((event) => this.onRoomEvent(event));
     if (rooms) {
       if (options.now) rooms.clock = options.now;

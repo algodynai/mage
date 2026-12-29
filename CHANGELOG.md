@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Open loops: agents can read your list with `open_loops_list`, so you can ask any agent "what is open?". The list includes your linked gateways and names a gateway that did not answer. In a room that other people can read, it holds only the items of that room. A run that no person started gets no list.
 - Open loops API: your gateway can read the list of each linked gateway, open an item, and mark it as handled or undo that. Names, avatars and links work on this gateway. A reply or a room thread that you read here is read on the linked gateway too. A linked gateway of version 0.33 or older moves its sidebar mark for your account instead.
 - Open loops page on a phone: an item opens full screen, with its position, Previous and Next, the close action at the top and the reply box above the keyboard. The next item opens after a reply or a close. New task is in the top bar.
 - Open loops API: the loops that agents keep in memory are in the list, the exchange, `handled` (close and Undo) and the rail dot signal. A person gets only the loops of conversations that they can open.

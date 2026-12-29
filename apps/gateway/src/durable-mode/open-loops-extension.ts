@@ -1,5 +1,6 @@
 import type { DeliverySink, Extension, ExtensionAgentToolContext } from "@mage/shared";
 import { z } from "zod";
+import { readOpenLoops } from "./open-loops-read.js";
 import { openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { durableAgentEligible } from "./resolve.js";
 
@@ -9,6 +10,10 @@ const postDescription =
   "and a post with other words later shows it twice. Use the same key for the same topic, for example the Linear issue: " +
   "a second post updates the item. Set waiting to false for a loop that does not wait for the person. " +
   "Withdraw the item when it is settled elsewhere. In a room, the other members can read the text of this call in the run.";
+
+const listDescription =
+  "Read the open loops of the person who started this run: what waits for them, what is new, who works and what is open. " +
+  "Use it for \"what is open?\" and \"what waits for me?\". It changes nothing.";
 
 const text = (maxLength: number, description?: string) => ({ type: "string", maxLength, ...(description && { description }) });
 const key = text(200, "Names the topic, for example the Linear issue.");
@@ -53,7 +58,7 @@ let unregisterDeliverySink: (() => void) | undefined;
 export const openLoopsExtension: Extension = {
   id: "openLoops",
   displayName: "Open loops",
-  description: "Ask a person through the Open loops view.",
+  description: "Ask a person through the Open loops view, and read their open loops.",
   factory: true,
   dependencies: [],
   routePrefixes: [],
@@ -74,6 +79,13 @@ export const openLoopsExtension: Extension = {
     if (!durableAgentEligible(agent)) return [];
     const multiUser = context?.config.extensions?.multiUser?.enabled === true;
     return [
+      {
+        name: "open_loops_list",
+        core: true,
+        description: listDescription,
+        parameters: { type: "object", properties: { offset: { type: "integer", minimum: 0, description: "Default 0." } } },
+        execute: async (args, call) => readOpenLoops(call, args),
+      },
       {
         name: "open_loops_post",
         // Directly available, never deferred.

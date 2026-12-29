@@ -473,7 +473,7 @@ export class DurableHost {
       }, async (id, args) => {
         if (!host) throw new Error("Durable host is not open.");
         return host.threadCloseTool(id, args);
-      }, async (id) => host?.rooms?.requester(id));
+      }, async (id) => host?.rooms?.requester(id), async (id) => host?.openLoopsReader(id));
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;
@@ -3774,6 +3774,28 @@ export class DurableHost {
       }
       return false;
     }, context);
+  }
+
+  /**
+   * The person whose Open loops the running turn may read: the owner of a private chat or of a private job, or the
+   * member who started a room run. Any other run has no person.
+   */
+  private async openLoopsReader(id: ConversationId): Promise<{ userId: string; roomId?: string } | undefined> {
+    if (await this.runHasNonHumanInput(id)) return;
+    const ref = await this.reportConversationRef(id);
+    const roomId = ref === undefined ? undefined : /^room:([^/]+)/.exec(ref)?.[1];
+    if (roomId !== undefined) {
+      const userId = await this.rooms?.requester(id);
+      return userId === undefined ? undefined : { userId, roomId };
+    }
+    if (ref !== undefined) {
+      const userId = this.owners.get(id);
+      return userId === undefined ? undefined : { userId };
+    }
+    const key = this.childKeys.get(id);
+    const child = key === undefined ? undefined : (await this.harness.snapshot(MainMap, context))?.children?.[key];
+    if (child?.kind !== "job" || child.teamParent !== undefined || child.owner === undefined) return;
+    return { userId: child.owner };
   }
 
   private async sessionHistory(caller: ConversationId, args: unknown) {

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
@@ -106,6 +107,26 @@ it("lists a question of Main and of a private thread, with the exchange that ask
     expect((await list(gateway)).items.filter(({ status }) => status === "new").map(({ text }) => text)).toContain("Herbs watered.");
   } finally {
     await gateway.close();
+  }
+}, 40_000);
+
+it("lists a question when the maintenance model is an OpenCode model", async () => {
+  const gateway = await start({ extraConfig: { maintenance: { provider: "opencode-go", model: "claude-haiku-5-5" } } });
+  const { setMaintenanceCompletionDepsForTests, resetMaintenanceCompletionDepsForTests } = await import("../maintenance/completion.js");
+  const model = { ...fauxProvider({ models: [{ id: "claude-haiku-5-5" }] }).getModel(), provider: "opencode-go" };
+  setMaintenanceCompletionDepsForTests({
+    createRuntime: async () => ({ getModel: () => model }) as never,
+    // OpenCode refuses a request that has no session ID.
+    completeSimple: async (_model, _context, options) => options?.headers?.["x-opencode-session"]
+      ? fauxAssistantMessage(JSON.stringify({ kind: "question", question: colour, due: null, answered: [] }))
+      : fauxAssistantMessage([], { stopReason: "error", errorMessage: "400 MissingSessionID" }),
+  });
+  try {
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+  } finally {
+    await gateway.close();
+    resetMaintenanceCompletionDepsForTests();
   }
 }, 40_000);
 

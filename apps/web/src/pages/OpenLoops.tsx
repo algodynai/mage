@@ -8,7 +8,6 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
 import { Button } from "../components/ui/Button";
 import { renderMarkdownCached } from "../lib/markdown";
-import { closeWord } from "./open-loops/close";
 import { createOpenLoops } from "./open-loops/list-state";
 import { createKeys } from "./open-loops/keys";
 import { Message } from "./open-loops/Message";
@@ -192,7 +191,7 @@ function Exchange(props: { state: State; item: OpenLoop }) {
       </A>
       <button type="button" class="open-loops-link"
         onClick={(event) => void close(props.state, props.item, event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
-        <Icon name="check" size={14} aria-hidden="true" />{closeWord(props.item)}
+        <Icon name="check" size={14} aria-hidden="true" />{props.state.closeWord(props.item)}
       </button>
     </div>
   </div>;
@@ -247,8 +246,8 @@ function Row(props: { state: State; id: string; quiet?: boolean }) {
     return <li class="open-loops-item" data-id={props.id}
       classList={{ open: expanded(), "open-loops-question-item": item().type === "question" }}>
       <div class="open-loops-entry" classList={{ quiet: props.quiet, done: props.state.isClosing(props.id) }}>
-      <button type="button" class="open-loops-circle" title={closeWord(item())}
-        aria-label={`${closeWord(item())}: ${item().text}`}
+      <button type="button" class="open-loops-circle" title={props.state.closeWord(item())}
+        aria-label={`${props.state.closeWord(item())}: ${item().text}`}
         onClick={(event) => void close(props.state, item(), event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
         <span><Icon name="check" size={11} aria-hidden="true" /></span>
       </button>

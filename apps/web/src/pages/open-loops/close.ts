@@ -9,8 +9,9 @@ export type Closed = {
   undo: () => Promise<void>;
 };
 
-/** What the close of an item does to a chat: a thread closes, Main and a room stay as they are. */
-export const closeWord = ({ place }: OpenLoop) => place.thread ? "Close thread" : "Mark handled";
+/** What the close of an item does to a chat: an open thread closes, all else stays as it is. */
+export const closeWord = ({ place }: OpenLoop, threadClosed: boolean) =>
+  place.thread && !threadClosed ? "Close thread" : "Mark handled";
 
 const sameThread = (a: OpenLoop, b: OpenLoop) => !!a.place.thread && a.place.thread.id === b.place.thread?.id &&
   a.place.room?.id === b.place.room?.id && (!!a.place.room || a.agent.id === b.agent.id);
@@ -26,6 +27,22 @@ function threadApi({ agent, place }: OpenLoop) {
     close: (thread: { id: string; generation: number }) => closeThread(agent.id, thread),
     reopen: (id: string) => reopenThread(agent.id, id),
   };
+}
+
+/**
+ * The questions whose thread is closed already. Only a question stays listed after a close.
+ * A chat whose threads cannot be read keeps what `known` says.
+ */
+export async function inClosedThreads(items: OpenLoop[], known: ReadonlySet<string>): Promise<Set<string>> {
+  const source = ({ agent, place }: OpenLoop) => `${place.room ? "room" : "agent"}/${place.room?.id ?? agent.id}`;
+  const asked = items.filter((item) => item.type === "question" && item.place.thread);
+  const lists = new Map(asked.map((item) => [source(item), threadApi(item).list]));
+  const read = new Map(await Promise.all([...lists].map(async ([key, list]) => [key, await list().then(
+    (threads) => new Set(threads.filter((thread) => thread.closed).map((thread) => thread.id)),
+    () => undefined,
+  )] as const)));
+  return new Set(asked.filter((item) => read.get(source(item))?.has(item.place.thread!.id) ?? known.has(item.id))
+    .map((item) => item.id));
 }
 
 /**

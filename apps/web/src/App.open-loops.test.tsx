@@ -650,7 +650,13 @@ it("closes a room item from the action of the open row, and a question of a clos
     .getByRole("button", { name: "Mark handled" }));
   await gone(page, /Hall is free/);
   expect(changes()).toEqual([handledBody(room, true)]);
-  fireEvent.click(page.getByRole("button", { name: "Close thread: Question 1?" }));
+  // Its thread is closed already, so both controls of the question only mark it handled.
+  fireEvent.click(page.getByRole("button", { name: /^Question 1\?/ }));
+  const links = within((await page.findByRole("link", { name: "Open thread" })).parentElement!);
+  await links.findByRole("button", { name: "Mark handled" });
+  fireEvent.click(page.getByRole("button", { name: /^Orla/, expanded: true }));
+  expect(page.queryByRole("button", { name: "Close thread: Question 1?" })).toBeNull();
+  fireEvent.click(page.getByRole("button", { name: "Mark handled: Question 1?" }));
   await gone(page, /Question 1\?/);
   expect(changes().at(-1)).toEqual(handledBody(asked, true));
   await waitFor(() => expect(status(page).textContent).toBe("Marked handled"));
@@ -659,6 +665,28 @@ it("closes a room item from the action of the open row, and a question of a clos
   await page.findByRole("button", { name: /^Question 1\?/ });
   expect(changes().slice(2)).toEqual([handledBody(asked, false)]);
   expect(page.queryByRole("button", { name: /Hall is free/ })).toBeNull();
+});
+
+it("names a question of a closed thread when the threads of another chat cannot be read", async () => {
+  items = [{ ...ask(1), place: thread.place }, { ...ask(2), place: roomReply.place }];
+  closing([{ id: "th_9", closed: true, generation: 2 }],
+    (url) => url === "/api/rooms/orchard/threads" ? new Response("", { status: 500 }) : undefined);
+  const page = start();
+  await page.findByRole("button", { name: "Mark handled: Question 1?" });
+  expect(page.getByRole("button", { name: "Close thread: Question 2?" })).toBeTruthy();
+});
+
+it("keeps the name of an open row of a closed thread when the list drops it", async () => {
+  items = [{ ...ask(1), place: thread.place }, main];
+  closing([{ id: "th_9", closed: true, generation: 2 }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  await page.findByRole("button", { name: "Mark handled: Question 1?" });
+  items = [{ ...main, at: now, text: "Thirteen crates." }];
+  listRead();
+  await page.findByRole("button", { name: /^Thirteen crates/ });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(page.getByRole("button", { name: "Mark handled: Question 1?" })).toBeTruthy();
 });
 
 it("moves with J and K over all sections, closes with E, collapses with Escape and undoes with Control Z", async () => {

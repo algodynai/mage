@@ -5,7 +5,7 @@ import { impersonationStatus, refetchImpersonationStatus } from "../../component
 import { capabilities } from "../../lib/capabilities";
 import { markAgentReadAt } from "../../lib/agent-activity";
 import { refreshRooms } from "../../lib/rooms";
-import { closeItem, closeWord, type Closed } from "./close";
+import { closeItem, closeWord, inClosedThreads, type Closed } from "./close";
 
 type Section = "waiting" | "replies" | "quiet";
 /** The open row. It stays in its section also when the server no longer lists it there. */
@@ -57,6 +57,8 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
   const [closed, setClosed] = createSignal<ReadonlyMap<string, number>>(new Map());
   const [notice, setNotice] = createSignal<Notice>();
   const [announcement, setAnnouncement] = createSignal("");
+  const [threadClosed, setThreadClosed] = createSignal<ReadonlySet<string>>(new Set());
+  const word = (item: OpenLoop) => closeWord(item, threadClosed().has(item.id));
   let reads = 0;
   const sent = new Map<string, number>();
   let request = 0;
@@ -118,6 +120,20 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     }
   };
 
+  let checking = false;
+  let checkAgain = false;
+  /** The list does not tell which threads are closed. One read of the threads runs at a time. */
+  const checkThreads = async () => {
+    checkAgain = checking;
+    if (checking) return;
+    checking = true;
+    const ids = await inClosedThreads([...rows().byId.values()], threadClosed());
+    checking = false;
+    if (disposed) return;
+    setThreadClosed(ids);
+    if (checkAgain) void checkThreads();
+  };
+
   const refresh = async () => {
     if (reading) {
       again = true;
@@ -129,6 +145,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
       const read = ++reads;
       const result = await fetchOpenLoops();
       if (!disposed) apply(result, read);
+      void checkThreads();
     } catch {
       // The next read repairs the list.
       if (!disposed) setFailed(true);
@@ -280,14 +297,14 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
       return disposed ? undefined : () => leave(done, item, section);
     } catch (error) {
       setClosing((current) => new Map([...current].filter(([id]) => id !== item.id)));
-      const word = closeWord(item);
-      show({ text: `Couldn’t ${word[0]!.toLowerCase()}${word.slice(1)}. ${reason(error)}`, failed: true });
+      show({ text: `Couldn’t ${word(item).toLowerCase()}. ${reason(error)}`, failed: true });
       void refresh();
     }
   };
 
   return {
     close,
+    closeWord: word,
     isClosing: (id: string) => closing().has(id),
     openItem: () => open()?.item,
     notice,

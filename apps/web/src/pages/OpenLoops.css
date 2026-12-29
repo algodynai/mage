@@ -37,7 +37,7 @@
 /* A long place ends with the ellipsis: the thread title gives way before the room name. */
 .open-loops-place > .open-loops-loc:not(:last-child) { flex: none; max-width: 60%; }
 .open-loops-place svg { flex: none; color: var(--ink-faint); }
-.open-loops-when { display: flex; align-items: center; gap: 8px; padding-left: 4px; color: var(--ink-faint); font: 400 12px/21px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.open-loops-when { display: flex; align-items: center; gap: 8px; padding-left: 12px; color: var(--ink-faint); font: 400 12px/21px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .open-loops-entry:hover .open-loops-when { color: var(--ink-muted); }
 
 .open-loops-question-item .open-loops-say { font-weight: 500; }
@@ -117,9 +117,16 @@
   .open-loops-head p { font-size: 15px; line-height: 21px; }
   .open-loops section { margin-top: 24px; }
   .open-loops-row, .open-loops-group, .open-loops .open-loops-link { min-height: 44px; }
-  .open-loops-entry { grid-template-columns: 44px minmax(0, 1fr); column-gap: 4px; }
+  .open-loops-entry { grid-template-columns: 44px minmax(0, 1fr); column-gap: 4px; padding-left: 0; }
+  .open-loops-row { column-gap: 4px; }
+  .open-loops-what { padding-left: 6px; }
+  .open-loops-when { padding-left: 8px; }
   .open-loops .open-loops-circle, .open-loops .open-loops-entry.quiet .open-loops-circle { width: 44px; height: 48px; margin-top: 0; }
-  .open-loops-detail { padding-left: 84px; }
+  .open-loops-detail { padding-left: 86px; }
+  .open-loops-item:has(> .quiet) > .open-loops-detail { padding-left: 48px; }
+  /* At the top, as in the mockup: a thumb does not cover it. */
+  .open-loops-message { top: 60px; bottom: auto; }
+  .open-loops .open-loops-message button { height: 36px; }
   .open-loops p.open-loops-keys { display: none; }
   .open-loops-say { -webkit-line-clamp: 3; }
   .open-loops-group { min-height: 48px; }

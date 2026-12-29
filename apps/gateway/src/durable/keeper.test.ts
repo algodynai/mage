@@ -330,7 +330,7 @@ it("hygiene: only open-loop drops apply, decisions and new topics in the reply a
   }
 });
 
-it("hygiene: a live empty pass stamps hygieneAt and dates undated kept topics", async () => {
+it("hygiene: a live empty pass stamps hygieneAt and leaves undated kept topics undated", async () => {
   const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
   vi.spyOn(console, "log").mockImplementation(() => {});
   const memory = emptyMemory();
@@ -340,7 +340,7 @@ it("hygiene: a live empty pass stamps hygieneAt and dates undated kept topics", 
     const report = await keeper.runManual({ key: "user:u1", pending: [], mode: "live", hygieneForce: true });
     expect(report.hygiene).toEqual({ outcome: "committed" });
     expect(stored.hygieneAt).toBe(FIXED_NOW);
-    expect(stored.topics[0]).toMatchObject({ id: "t1", updatedAt: FIXED_NOW });
+    expect(stored.topics[0]).not.toHaveProperty("updatedAt");
     const prompt = JSON.parse(complete.mock.calls.at(-1)![0].prompt);
     expect(prompt.now).toBe("2026-12-20T12:00:00.000Z");
     expect(prompt.messages).toBeUndefined();
@@ -474,4 +474,102 @@ it.each([
   } finally {
     keeper.close();
   }
+});
+
+const NOW = Date.parse("2027-01-04T12:00:00.000Z");
+const gateLoop = {
+  id: "t_1", kind: "open" as const, title: "Gate", note: "Work stopped.", refs: [], updatedAt: NOW,
+  waitsOn: "user", question: "Which gate do we use?", due: "2027-01-08",
+};
+
+/** One manual run over one invented exchange, with scripted completions. */
+async function keeperRun(input: {
+  memory: ReturnType<typeof emptyMemory>; replies: string[]; openQuestions?: () => Promise<string[]>; dryRun?: boolean; key?: string;
+}) {
+  const memory = input.memory;
+  const harness = {
+    snapshot: async () => structuredClone(memory),
+    conversation: async () => ({}),
+    commit: async (change: (tx: unknown) => Promise<void>) => change({ doc: async () => memory }),
+  } as unknown as Harness;
+  const feed = {
+    async *memoryBatches() {
+      yield { through: 10, toolResults: [], messages: [
+        { id: "m_8", role: "user", text: "The south gate is built." },
+        { id: "m_9", role: "assistant", text: "Good. That is done." },
+      ] };
+    },
+  } as unknown as DurableFeed;
+  const calls: { system: string; prompt: Record<string, unknown> }[] = [];
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ system, prompt }) => {
+    calls.push({ system: system!, prompt: JSON.parse(prompt) });
+    return input.replies[calls.length - 1] ?? '{"topics":[]}';
+  });
+  const keeper = new MemoryKeeper(harness, feed, { getModel: () => undefined }, "pilot", { now: () => NOW }, () => true, undefined,
+    input.openQuestions && (() => input.openQuestions!()));
+  try {
+    const report = await keeper.runManual({
+      key: input.key ?? "user:local", main: { id: 1 as ConversationId, last: 10 as EntryId }, pending: [],
+      mode: input.dryRun ? "dry" : "live", hygieneForce: true,
+    });
+    return { report, calls, memory };
+  } finally {
+    keeper.close();
+  }
+}
+
+const withGate = () => ({ ...emptyMemory(), hygieneAt: NOW, topics: [{ ...gateLoop }] });
+
+it("shows the stored waiting fields and the open questions to the keeper, within the prompt budget", async () => {
+  const questions = Array.from({ length: 80 }, (_, i) => `Question ${i}: ` + "z".repeat(200));
+  const { calls } = await keeperRun({ memory: withGate(), replies: [], openQuestions: async () => questions });
+  const [batch] = calls;
+  expect(batch!.prompt.topics).toMatchObject([{ id: "t_1", waitsOn: "user", question: "Which gate do we use?", due: "2027-01-08" }]);
+  const shown = batch!.prompt.openQuestions as string[];
+  // An eighth of the prompt budget of the default 8,000 token context holds two of these, not three.
+  expect(shown).toEqual(questions.slice(0, 2));
+  expect(batch!.system).toContain("openQuestions");
+});
+
+it("keeps maintaining memory when the open questions cannot be read", async () => {
+  const { calls, report } = await keeperRun({
+    memory: withGate(), replies: [], openQuestions: async () => { throw new Error("unreadable"); },
+  });
+  expect(report.status).toBe("ok");
+  expect(calls[0]!.prompt).not.toHaveProperty("openQuestions");
+});
+
+it.each([["a normal batch", 0], ["the daily check", 1]])("closes a finished loop with the reason in %s", async (_name, call) => {
+  const replies = ['{"topics":[]}', '{"topics":[]}'];
+  replies[call] = '{"topics":[{"id":"t_1","dropped":true,"note":"The south gate is built."}]}';
+  const { memory, report } = await keeperRun({ memory: withGate(), replies });
+  expect(report.changes.dropped).toEqual([{ id: "t_1", title: "Gate" }]);
+  expect(memory.topics).toEqual([]);
+  expect(memory.closed).toEqual([{ ...gateLoop, closed: { by: "keeper", at: NOW, reason: "The south gate is built." } }]);
+});
+
+it("saves no record on a dry run", async () => {
+  const { memory, report } = await keeperRun({
+    memory: withGate(), replies: ['{"topics":[{"id":"t_1","dropped":true,"note":"Built."}]}'], dryRun: true,
+  });
+  expect(report.changes.dropped).toEqual([{ id: "t_1", title: "Gate" }]);
+  expect(memory).toEqual(withGate());
+});
+
+it("leaves a loop without a date undated and has no age rule in the daily check", async () => {
+  const stored = { id: "t_1", kind: "open" as const, title: "Gate", note: "Work stopped.", refs: [] };
+  const { memory, calls } = await keeperRun({ memory: { ...emptyMemory(), topics: [stored] }, replies: [] });
+  expect(memory.hygieneAt).toBe(NOW);
+  expect(memory.topics).toEqual([stored]);
+  const daily = calls[1]!.system;
+  expect(daily).toContain("its own note says");
+  expect(daily).not.toMatch(/14 days|updatedAt/);
+});
+
+it("gives the daily check the whole prompt budget, so that the end of a note stays visible", async () => {
+  const note = "Waiting. ".repeat(40) + "Done.";
+  const topics = Array.from({ length: 6 }, (_, i) => ({ id: "t_" + i, kind: "open" as const, title: "Gate " + i, note, refs: [] }));
+  const { calls } = await keeperRun({ memory: { ...emptyMemory(), topics }, replies: [] });
+  expect(calls[1]!.prompt.topics).toContainEqual(expect.objectContaining({ id: "t_5", note }));
 });

@@ -27,7 +27,7 @@ export type MemoryAccess = {
 
 export const memoryToolDefinitions = [
   { name: "topics_get", description: "Read the remembered open loops, decisions, and digests for this audience.", parameters: noParameters },
-  { name: "topics_update", description: "Resolve an open loop into a decision or drop any remembered topic by id.", parameters: topicEditParameters },
+  { name: "topics_update", description: "Save, resolve or drop a remembered topic. save without id adds an open loop (title and note required). save with id changes only the given fields of an open loop. Save who a loop waits for when your work stops until a person answers, unless you ask that question in this chat now, because the user already sees it there. waitsOn is \"user\" for the person of a private conversation, else the person's name. question is one sentence that makes sense without the chat. due is YYYY-MM-DD. waitsOn: null clears all three. resolve turns an open loop into a decision and drop removes any topic. Both need an id. Give the reason in note.", parameters: topicEditParameters },
   {
     name: "memory_keeper_run",
     description: "Run the memory keeper for this audience now. A dry run (the default) proposes changes without saving. Set dryRun to false to apply them. lookbackHours (0 to 24) replays recent main turns. Set hygiene to force the staleness pass.",
@@ -74,7 +74,7 @@ export function createMemoryTools(
     return {
       audienceOf,
       read: (key) => read(api, context, key),
-      edit: async (key, input, at) => api.commit(async (tx) => editTopic(await tx.doc(MemoryDoc, key, null), input, at), context),
+      edit: async (key, input, at) => api.commit(async (tx) => editTopic(await tx.doc(MemoryDoc, key, null), input, at, "agent"), context),
       keeperRun: async (id, args) => {
         if (!keeperRun) throw new Error("Memory keeper is unavailable.");
         return keeperRun(id, args);

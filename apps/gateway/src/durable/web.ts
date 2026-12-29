@@ -12,7 +12,7 @@ import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js
 import { ingressFence } from "../durable-mode/fence.js";
 import { agentRunDatabase, backupHome, roomDatabase, snapshotAgents, snapshotDatabase } from "../durable-mode/backup.js";
 import { MaintenancePause } from "../durable-mode/maintenance.js";
-import { Questions } from "../durable-mode/questions.js";
+import { audienceQuestions, Questions } from "../durable-mode/questions.js";
 import { registerDurableDrain } from "../durable-mode/flip.js";
 import { ProducerPins } from "../durable-mode/producer-pins.js";
 import { logError } from "../logging.js";
@@ -538,6 +538,7 @@ export class DurableWeb {
           for (const listener of this.activityListeners) listener(agent.id, owner);
         },
         onPrivateReply: (reply) => this.questions.privateReply({ agent: getAgent(agent.id) ?? agent, ...reply }),
+        openQuestions: (key) => audienceQuestions(CONFIG_DIR, agent.id, key),
         wakeDelivery: this.options.deliveryFixture?.suppressWake ? undefined : this.delivery?.wake,
       }, this.rooms, this.channels));
       this.hosts.set(agent.id, host);

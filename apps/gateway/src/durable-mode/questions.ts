@@ -12,7 +12,7 @@ import { serializeByKey } from "../util/serialize.js";
 import type { OpenLoopExchange } from "./open-loops.js";
 import { checkQuestions } from "./question-check.js";
 import {
-  applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, setHandledQuestions, type Question, type QuestionPlace, type QuestionReply,
+  applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, readQuestions, setHandledQuestions, type Question, type QuestionPlace, type QuestionReply,
 } from "./question-store.js";
 
 /** What a settled reply answered, and the reply itself. */
@@ -35,6 +35,28 @@ export const questionCheckOn = () => !!loadConfig().maintenance;
 
 /** The owner of a single-user gateway has no user ID in the data directory. */
 const account = (userId: string) => userId === "local" ? undefined : userId;
+
+/** Every person who can hold a question. */
+async function questionUsers(dataDir: string): Promise<string[]> {
+  const entries = await fs.readdir(path.dirname(getUserDataDir("any", dataDir)), { withFileTypes: true }).catch(() => []);
+  return ["local", ...entries.flatMap((entry) => entry.isDirectory() && isUserId(entry.name) ? [entry.name] : [])];
+}
+
+/**
+ * The open questions that this agent asked in the conversations of one memory audience, newest first.
+ * A private audience has those of its owner. A room has those of each person in it: only a person who
+ * wrote there gets one. Other audiences have none.
+ */
+export async function audienceQuestions(dataDir: string, agentId: string, key: string): Promise<string[]> {
+  if (!questionCheckOn()) return [];
+  const [kind, id = ""] = key.split(/:(.*)/s);
+  if (kind !== "user" && kind !== "room") return [];
+  const users = kind === "user" ? [id] : await questionUsers(dataDir);
+  const asked = (await Promise.all(users.map((userId) => readQuestions(dataDir, account(userId))))).flat()
+    .filter(({ agentId: asker, where: [place, placeId] }) =>
+      asker === agentId && (kind === "user" ? place === "a" : place === "r" && placeId === id));
+  return [...new Set(asked.sort((a, b) => b.at - a.at).map(({ question }) => question))];
+}
 
 function names(text: string, fullName: string): boolean {
   return [fullName, fullName.split(/\s+/)[0]!].some((name) => !!name &&
@@ -219,9 +241,7 @@ export class Questions {
   }
 
   async dropRoom(roomId: string) {
-    const entries = await fs.readdir(path.dirname(getUserDataDir("any", this.dataDir)), { withFileTypes: true }).catch(() => []);
-    const users = entries.flatMap((entry) => entry.isDirectory() && isUserId(entry.name) ? [entry.name] : []);
-    for (const userId of ["local", ...users]) {
+    for (const userId of await questionUsers(this.dataDir)) {
       await this.drop(userId, Infinity, ([kind, id]) => kind === "r" && id === roomId);
     }
   }

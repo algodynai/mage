@@ -11,6 +11,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Agent memory: an open loop can say who it waits for, the question and a due date. Agents save it with `topics_update` (`action: "save"`), and the memory keeper fills it from the conversation. A closed loop keeps a record of who closed it, when and why for 7 days. A loop that waits for a person is not dropped by the limit of 12 open loops.
+- Agent memory: the memory keeper closes finished loops with a reason. It no longer drops an offer or a follow-up only because it is older than 14 days, and no longer adds a date to a loop without one.
 - Open loops page: answer an item in its open row. The reply goes to its Main chat, thread or room, the item leaves and the next one opens.
 - Remote access on a multi-user gateway has its page. Each user shows a QR code in **Settings › Remote access**, and the device signs in as that user with no password. A superadmin also sets the host name there. A signed-in device can only sign itself out. It cannot make API keys, gateway links, account pairings, webhooks or skill import tokens, change account security, approve accounts, change roles, or view the app as another user. The skill import token limit also applies on a single-user gateway.
 - Remote access on a multi-user gateway, API only: each user can make a one-time link that signs a device in as themselves, and sign out all such devices at once. A superadmin can set the host name, and a public `server.baseUrl` works with no setup.

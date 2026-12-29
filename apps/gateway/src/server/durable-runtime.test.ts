@@ -2494,7 +2494,7 @@ it("delivers only the final reply to a channel when the turn streamed narration 
 });
 
 it("runtime memory tools: a Durable CLI agent lists and uses topics tools and the keeper run", async () => {
-  const seen: { names?: string[]; hidden?: boolean; get?: unknown; drop?: unknown; bad?: unknown; run?: unknown } = {};
+  const seen: { names?: string[]; hidden?: boolean; get?: unknown; drop?: unknown; bad?: unknown; run?: unknown; save?: unknown } = {};
   const gateway = await startDurableTestGateway({
     extraYaml: "sdk: echo",
     extraConfig: { maintenance: { provider: "faux", model: "fixture" } },
@@ -2509,6 +2509,9 @@ it("runtime memory tools: a Durable CLI agent lists and uses topics tools and th
         const call = async (name: string, args: object) => (await runtimeMcpRequest(mcp, "tools/call", { name, arguments: args })).json();
         seen.hidden = mcp.resolveTool("topics_get", "call-1", "call")?.hidden;
         seen.get = (await call("topics_get", {})).result;
+        seen.save = (await call("topics_update", {
+          action: "save", title: "Gate choice", note: "Waiting.", waitsOn: "user", question: "Which gate?",
+        })).result;
         seen.drop = (await call("topics_update", { id: "t_1", action: "drop" })).result;
         seen.bad = (await call("topics_update", { id: "missing", action: "drop" })).result;
         seen.run = (await call("memory_keeper_run", { dryRun: true })).result;
@@ -2521,8 +2524,13 @@ it("runtime memory tools: a Durable CLI agent lists and uses topics tools and th
   });
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete")
-    .mockResolvedValueOnce('{"topics":[{"kind":"open","title":"Lantern inspection","note":"Pending."}],"drift":[]}')
-    .mockResolvedValue('{"topics":[],"drift":[]}');
+    .mockImplementation(async ({ prompt }: { prompt: string }) => {
+      // The question check of each reply uses the same model: seed the loop from the keeper input only.
+      const input = JSON.parse(prompt);
+      return input.messages && !input.topics.length
+        ? '{"topics":[{"kind":"open","title":"Lantern inspection","note":"Pending."}],"drift":[]}'
+        : '{"topics":[],"drift":[]}';
+    });
   try {
     expect((await gateway.postMessage("local", "Seed the lantern loop.", { clientSendId: "seed-loop" })).status).toBe(202);
     await vi.waitFor(async () => {
@@ -2537,8 +2545,10 @@ it("runtime memory tools: a Durable CLI agent lists and uses topics tools and th
     expect(seen.drop).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"action":"drop"') }] });
     expect(seen.bad).toMatchObject({ isError: true });
     expect(seen.run).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"status":"no_work"') }] });
+    expect(seen.save).toMatchObject({ content: [{ type: "text", text: expect.stringContaining('"action":"save"') }] });
     const memory = await (await gateway.request("local", "/api/agents/pilot/memory")).json();
-    expect(memory.topics).toEqual([]);
+    expect(memory.topics).toMatchObject([{ title: "Gate choice", waitsOn: "user", question: "Which gate?" }]);
+    expect(memory.topics).toHaveLength(1);
   } finally {
     await gateway.close();
     complete.mockRestore();

@@ -714,7 +714,9 @@ ineligible agents return 404. An empty memory returns 200 with empty lists.
   from the caller's public Main feed. The newest resolved reference supplies
   `updatedAt`. When no reference resolves, the stored topic timestamp
   supplies it, or `null` when the topic has none. A thread digest also has
-  `threadId`.
+  `threadId`. An open loop can also have `waitsOn` (`user` for the caller, else
+  a person's name), `question`, and `due` (`YYYY-MM-DD`). The records of closed
+  loops are not returned.
 - `plan` contains `goals`, `nextSteps`, and `updatedAt`.
 - `gauge` contains `inputTokens` from the active context since the latest
   seam and `ceilingTokens` from the Main model's compaction ceiling, or
@@ -722,6 +724,7 @@ ineligible agents return 404. An empty memory returns 200 with empty lists.
 
 `POST /api/agents/:id/memory/topics/:topicId/drop` takes a JSON body with the
 displayed `title` and removes a matching open loop from the caller's memory.
+The gateway keeps a record of the close with the caller for 7 days.
 It returns 204 on success, 409 when the ID is missing or the title has changed,
 and 400 when the matching topic is a decision or summary. Send
 `Content-Type: application/json` to avoid a 415 response. The same access and

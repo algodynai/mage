@@ -2877,6 +2877,11 @@ export type AgentMemory = {
     kind: "open" | "decision" | "digest";
     title: string;
     note: string;
+    /** Only on an open loop. "user" for the person of a private conversation, else the name of a person. */
+    waitsOn?: string;
+    question?: string;
+    /** YYYY-MM-DD. */
+    due?: string;
     refs: (FeedMessage & { role: "user" | "assistant"; sender?: string })[];
     updatedAt: number | null;
     threadId?: string;

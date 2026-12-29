@@ -126,6 +126,9 @@ The same agent store holds a memory document keyed `room:<roomId>` in the
 Durable memory family. It stores topics, drift notes, the plan, and the keeper
 cursor. The document survives agent removal and re-addition. Room activity
 uses this key for memory tools, keeper updates, and compaction summaries.
+A memory document (version 1) can hold the optional topic fields `waitsOn`,
+`question`, and `due`, and a `closed` list: each closed open loop as it was, with
+`closed: { by, at, reason? }`, for 7 days. Older documents load unchanged.
 `user:<owner>` documents remain private to each user's conversations. Room
 memory omits message references and private thread digests.
 

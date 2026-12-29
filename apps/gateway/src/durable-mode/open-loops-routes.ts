@@ -1,11 +1,14 @@
 import { Hono, type Context } from "hono";
+import { z } from "zod";
 import { getAgent } from "../config/index.js";
 import type { DurableWeb } from "../durable/web.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
-import { listOpenLoops, openLoopExchange, type OpenLoopsInput } from "./open-loops.js";
+import { listOpenLoops, openLoopExchange, setOpenLoopHandled, type OpenLoopsInput } from "./open-loops.js";
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
+
+const handledBody = z.object({ id: z.string().min(1), at: z.number().int().nonnegative(), handled: z.boolean() });
 
 type OpenLoopDeps = {
   dataDir: string;
@@ -47,6 +50,18 @@ export function createOpenLoopRoutes(deps: OpenLoopDeps): Hono {
     if (!found) return c.json({ error: "Unauthorized" }, 401);
     const exchange = found.input && await openLoopExchange(found.input, c.req.query("id") ?? "");
     return exchange ? c.json(exchange) : c.json({ error: "Not found" }, 404);
+  });
+  routes.put("/me/open-loops/handled", async (c) => {
+    const found = await caller(c);
+    if (!found) return c.json({ error: "Unauthorized" }, 401);
+    const body = handledBody.safeParse(await c.req.json().catch(() => null)).data;
+    if (!body) return c.json({ error: "id, at and handled are required" }, 400);
+    const { questions } = (c.env as { durableWeb: DurableWeb }).durableWeb;
+    const user = found.input?.userId ?? "local";
+    const done = found.input && await setOpenLoopHandled(found.input, body,
+      (agentId) => questions.changed(agentId, user),
+      (matches, handled) => questions.setHandled(user, matches, handled));
+    return done ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404);
   });
   return routes;
 }

@@ -9,6 +9,8 @@ import { Icon } from "../components/ui/Icon";
 import { Button } from "../components/ui/Button";
 import { renderMarkdownCached } from "../lib/markdown";
 import { createOpenLoops } from "./open-loops/list-state";
+import { createKeys } from "./open-loops/keys";
+import { Message } from "./open-loops/Message";
 import "../components/chat/styles/durable-thread-tabs.css";
 import "./OpenLoops.css";
 
@@ -105,7 +107,15 @@ function Skeleton() {
 }
 
 function Page() {
-  const state = createOpenLoops();
+  // An undone close gives its row the focus.
+  const state = createOpenLoops({ restored: (id) => {
+    const page = document.querySelector(".open-loops");
+    if (page) entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row")?.focus();
+  } });
+  createKeys(state, {
+    press: (item, button) => press(state, item, button),
+    close: (item, page) => void close(state, item, page),
+  });
   const lead = () => {
     if (!state.loaded()) return "Reading your agents’ chats";
     if (state.questionCheck()) return waitingSentence(state.waitingIds().map((id) => state.item(id)!), state.now());
@@ -117,6 +127,8 @@ function Page() {
       actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void state.refresh() }]} />
   }>
     <div class="open-loops">
+      <p class="open-loops-sr" role="status">{state.announcement()}</p>
+      <Show when={state.notice()} keyed>{(notice) => <Message notice={notice} onDone={state.dismiss} />}</Show>
       <div class="open-loops-column">
         <header class="open-loops-head">
           <h1>Open loops</h1>
@@ -130,6 +142,11 @@ function Page() {
           <Replies state={state} />
           <Working state={state} />
           <StillOpen state={state} />
+          <p class="open-loops-keys">
+            <span><kbd>J</kbd><kbd>K</kbd>Move</span>
+            <span><kbd>↵</kbd>Open</span>
+            <span><kbd>E</kbd>Close</span>
+          </p>
         </Show>
       </div>
     </div>
@@ -168,26 +185,55 @@ function Exchange(props: { state: State; item: OpenLoop }) {
     <Show when={props.item.type === "question"}>
       <div class="open-loops-markdown open-loops-reply open-loops-question" innerHTML={markdown(props.item.text)} />
     </Show>
-    <A class="open-loops-link" href={props.item.href}>
-      {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
-    </A>
+    <div class="open-loops-links">
+      <A class="open-loops-link" href={props.item.href}>
+        {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
+      </A>
+      <button type="button" class="open-loops-link"
+        onClick={(event) => void close(props.state, props.item, event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
+        <Icon name="check" size={14} aria-hidden="true" />{props.state.closeWord(props.item)}
+      </button>
+    </div>
   </div>;
+}
+
+const rowButtons = (page: Element) => [...page.querySelectorAll<HTMLButtonElement>(".open-loops-row, .open-loops-group")];
+
+/** After a row left: the next row that stayed, else a group that just appeared, else the row above. */
+function focusAfter(page: Element, before: HTMLButtonElement[], button: HTMLButtonElement) {
+  const at = before.indexOf(button);
+  const next = before.slice(at + 1).find((other) => other.isConnected)
+    ?? rowButtons(page).find((other) => !before.includes(other))
+    ?? before.slice(0, at).reverse().find((other) => other.isConnected);
+  next?.focus();
 }
 
 /** Press a row. When the open row leaves the list and had the focus, the focus goes to the next row. */
 function press(state: State, item: OpenLoop, button: HTMLButtonElement) {
   const page = button.closest(".open-loops")!;
-  const all = () => [...page.querySelectorAll<HTMLButtonElement>(".open-loops-row, .open-loops-group")];
-  const before = all();
+  const before = rowButtons(page);
   const focused = document.activeElement === button;
   state.toggle(item);
-  if (!focused || button.isConnected) return;
-  // The next row that stayed, else a group that just appeared, else the row above.
-  const at = before.indexOf(button);
-  const next = before.slice(at + 1).find((other) => other.isConnected)
-    ?? all().find((other) => !before.includes(other))
-    ?? before.slice(0, at).reverse().find((other) => other.isConnected);
-  next?.focus();
+  if (focused && !button.isConnected) focusAfter(page, before, button);
+}
+
+const entry = (page: Element, id: string) =>
+  [...page.querySelectorAll<HTMLElement>(".open-loops-item")].find((item) => item.dataset.id === id);
+
+/** Close one item. The focus goes on to the next row, unless the user moved it elsewhere. */
+async function close(state: State, item: OpenLoop, page: HTMLElement) {
+  const leave = await state.close(item);
+  if (!leave || !page.isConnected) return;
+  const focused = document.activeElement;
+  const before = rowButtons(page);
+  const button = entry(page, item.id)?.querySelector<HTMLButtonElement>(".open-loops-row");
+  const { ids, next, opened } = leave();
+  const stayed = focused && focused !== document.body && focused.isConnected &&
+    !ids.includes(focused.closest<HTMLElement>(".open-loops-item")?.dataset.id ?? "");
+  if (stayed && !opened) return;
+  const row = next === undefined ? undefined : entry(page, next)?.querySelector<HTMLButtonElement>(".open-loops-row");
+  if (row) row.focus();
+  else if (button) focusAfter(page, before, button);
 }
 
 function Row(props: { state: State; id: string; quiet?: boolean }) {
@@ -197,7 +243,14 @@ function Row(props: { state: State; id: string; quiet?: boolean }) {
       const due = item().due;
       return due ? "Due " + dueWords(due, props.state.now()) : age(item().at, props.state.now());
     };
-    return <li class="open-loops-item" classList={{ open: expanded(), "open-loops-question-item": item().type === "question" }}>
+    return <li class="open-loops-item" data-id={props.id}
+      classList={{ open: expanded(), "open-loops-question-item": item().type === "question" }}>
+      <div class="open-loops-entry" classList={{ quiet: props.quiet, done: props.state.isClosing(props.id) }}>
+      <button type="button" class="open-loops-circle" title={props.state.closeWord(item())}
+        aria-label={`${props.state.closeWord(item())}: ${item().text}`}
+        onClick={(event) => void close(props.state, item(), event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
+        <span><Icon name="check" size={11} aria-hidden="true" /></span>
+      </button>
       <button type="button" class="open-loops-row" classList={{ "open-loops-quiet": props.quiet }}
         aria-expanded={expanded()} onClick={(event) => press(props.state, item(), event.currentTarget)}>
         <Show when={!props.quiet} fallback={<>
@@ -222,6 +275,7 @@ function Row(props: { state: State; id: string; quiet?: boolean }) {
           <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>{when()}</span>
         </Show>
       </button>
+      </div>
       <Show when={expanded()}><Exchange state={props.state} item={item()} /></Show>
     </li>;
   }}</Show>;

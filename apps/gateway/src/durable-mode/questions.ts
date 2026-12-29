@@ -11,7 +11,9 @@ import type { RoomStore } from "../rooms/store.js";
 import { serializeByKey } from "../util/serialize.js";
 import type { OpenLoopExchange } from "./open-loops.js";
 import { checkQuestions } from "./question-check.js";
-import { applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, type QuestionPlace, type QuestionReply } from "./question-store.js";
+import {
+  applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, setHandledQuestions, type Question, type QuestionPlace, type QuestionReply,
+} from "./question-store.js";
 
 /** What a settled reply answered, and the reply itself. */
 export type PrivateTurn = {
@@ -57,7 +59,7 @@ export class Questions {
   constructor(
     private readonly dataDir: string,
     private readonly rooms: RoomStore | undefined,
-    private readonly changed: (agentId: string, userId: string) => void,
+    readonly changed: (agentId: string, userId: string) => void,
   ) {}
 
   close() {
@@ -193,11 +195,27 @@ export class Questions {
     for (const agentId of await dropQuestions(this.dataDir, account(userId), matches)) this.changed(agentId, userId);
   }
 
-  /** A person closed or deleted a thread. */
-  async dropThread(userId: string, where: QuestionPlace) {
+  private thread(userId: string, where: QuestionPlace) {
     // A room thread takes the time of its messages from the room store.
     const at = where[0] === "r" ? this.rooms!.clock() : Date.now();
-    await this.drop(userId, at, (other) => other.every((part, index) => part === where[index]));
+    return { userId, at, matches: (other: QuestionPlace) => other.every((part, index) => part === where[index]) };
+  }
+
+  /** A person closed a thread. Its questions are handled, so that Undo can put them back. */
+  async closeThread(userId: string, where: QuestionPlace) {
+    const removal = this.thread(userId, where);
+    this.removals.push(removal);
+    await this.setHandled(userId, ({ where }) => removal.matches(where), true);
+  }
+
+  async deleteThread(userId: string, where: QuestionPlace) {
+    const { at, matches } = this.thread(userId, where);
+    await this.drop(userId, at, matches);
+  }
+
+  /** Handles the matching questions of a person, or clears that. */
+  async setHandled(userId: string, matches: (question: Question) => boolean, handled: boolean) {
+    for (const agentId of await setHandledQuestions(this.dataDir, account(userId), matches, handled)) this.changed(agentId, userId);
   }
 
   async dropRoom(roomId: string) {

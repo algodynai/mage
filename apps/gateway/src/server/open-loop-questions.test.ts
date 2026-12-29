@@ -478,3 +478,226 @@ it("makes no model call for a queued check after the maintenance model is remove
     await gateway.close();
   }
 }, 60_000);
+
+const handled = (gateway: Gateway, item: Pick<Loop, "id" | "at">, done = true, user: User = "local") =>
+  gateway.request(user, "/api/me/open-loops/handled", json("PUT", { id: item.id, at: item.at, handled: done }));
+const rowsOf = async (gateway: Gateway, user: User = "local") =>
+  (await list(gateway, user)).items.map(({ status, place, text }) => [status, place.kind, text]);
+
+it("keeps a handled question and reply of Main and of a room away, also after a restart, until Undo", async () => {
+  const gateway = await start();
+  try {
+    let check = await stubCheck(shed);
+    await list(gateway);
+    const room = await createRoom(gateway);
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await turn(gateway, room.path, "@pilot Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [colour, seeds]);
+    const questions = await waiting(gateway);
+    for (const item of questions) expect(await (await handled(gateway, item)).json()).toEqual({ ok: true });
+    // The reply that asked a handled question does not come back as new.
+    expect(await rowsOf(gateway)).toEqual([]);
+    expect(await activity(gateway)).toBe(false);
+
+    await ask(gateway, "Water the herbs.", "Herbs watered.");
+    await turn(gateway, room.path, "@pilot Count the pears.", "Eight pears.");
+    await check.checked("Eight pears.");
+    const replies = (await list(gateway)).items;
+    expect(replies.map(({ text }) => text).sort()).toEqual(["Eight pears.", "Herbs watered."]);
+    for (const item of replies) expect((await handled(gateway, item)).status).toBe(200);
+    expect(await rowsOf(gateway)).toEqual([]);
+
+    await gateway.restart();
+    check = await stubCheck(shed);
+    expect(await rowsOf(gateway)).toEqual([]);
+
+    for (const item of [...questions, ...replies]) expect((await handled(gateway, item, false)).status).toBe(200);
+    expect((await rowsOf(gateway)).sort()).toEqual([
+      ["new", "main", "Herbs watered."], ["new", "room", "Eight pears."],
+      ["waiting", "main", colour], ["waiting", "room", seeds],
+    ]);
+    expect(await activity(gateway)).toBe(true);
+
+    // A newer reply gives a new item, and the same words give a new question.
+    for (const item of (await list(gateway)).items) await handled(gateway, item);
+    await ask(gateway, "And the shed?", "Which colour, then?");
+    await settled(gateway, [colour]);
+    const [again] = await waiting(gateway);
+    expect(again!.id).not.toBe(questions[0]!.id);
+    expect(again!.at).toBeGreaterThan(questions[0]!.at);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("stores no question from a check that ends after its reply was handled, but removes the answered ones", async () => {
+  const gateway = await start();
+  try {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const check = await stubCheck(async (input) => {
+      if (input.agentReply.startsWith("Ordered.")) {
+        await held;
+        return { kind: "question", question: "Should the agent order pots?", answers: [seeds] };
+      }
+      return shed(input);
+    });
+    await list(gateway);
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [seeds]);
+    await ask(gateway, "Yes.", "Ordered. Pots too?");
+    await check.checked("Ordered. Pots too?");
+    const [reply] = (await list(gateway)).items.filter(({ status }) => status === "new");
+    expect((await handled(gateway, reply!)).status).toBe(200);
+    release();
+    await settled(gateway, []);
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("closes the questions of a private thread and of a room thread so that Undo puts them back, and a delete removes them", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(shed);
+    await list(gateway);
+    const nursery = await thread(gateway, "Nursery");
+    const room = await createRoom(gateway);
+    const threadId = (await call(gateway, "local", room.path + "/threads", "POST", {})).id as string;
+    const side = room.path + "/threads/" + threadId;
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?", nursery);
+    await turn(gateway, side, "@pilot Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [seeds, colour]);
+    const [inThread, inRoomThread] = await waiting(gateway);
+    const own = `/api/agents/pilot/threads/${nursery}`;
+
+    await call(gateway, "local", own + "/close", "POST", { generation: 1 });
+    await call(gateway, "local", side + "/close", "POST", { generation: 1 });
+    expect((await list(gateway)).items).toEqual([]);
+    expect(await activity(gateway)).toBe(false);
+
+    await call(gateway, "local", own + "/reopen", "POST");
+    await call(gateway, "local", side + "/reopen", "POST");
+    for (const item of [inThread!, inRoomThread!]) expect((await handled(gateway, item, false)).status).toBe(200);
+    expect(await texts(gateway)).toEqual([seeds, colour]);
+    expect(await activity(gateway)).toBe(true);
+
+    // A question of a closed thread can be handled by itself, and the thread stays closed.
+    await call(gateway, "local", own + "/close", "POST", { generation: 2 });
+    expect((await handled(gateway, inThread!, false)).status).toBe(200);
+    expect((await handled(gateway, inThread!)).status).toBe(200);
+    expect(await texts(gateway)).toEqual([colour]);
+
+    expect((await gateway.request("local", own, { method: "DELETE" })).status).toBe(204);
+    expect((await handled(gateway, inThread!, false)).status).toBe(404);
+    expect((await handled(gateway, { id: "q_unknown", at: 1 })).status).toBe(404);
+    expect((await handled(gateway, { id: "nonsense", at: 1 })).status).toBe(404);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("gives another user 404 for an item, also for a handled question", async () => {
+  const gateway = await start({ multiUser: true });
+  try {
+    await stubCheck(shed);
+    await list(gateway, "alice");
+    const nursery = await thread(gateway, "Nursery", "alice");
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?", nursery, "alice");
+    // Bob is not in the room.
+    const room = await createRoom(gateway, "alice");
+    await call(gateway, "alice", "/api/rooms");
+    await turn(gateway, room.path, "@pilot Count the pears.", "Eight pears.", "alice");
+    await settled(gateway, [seeds], "alice");
+    const items = await vi.waitFor(async () => {
+      const { items } = await list(gateway, "alice");
+      expect(items).toHaveLength(2);
+      return items;
+    });
+    for (const item of items) expect((await handled(gateway, item, true, "bob")).status).toBe(404);
+    for (const item of items) expect((await handled(gateway, item, true, "alice")).status).toBe(200);
+    for (const item of items) expect((await handled(gateway, item, false, "bob")).status).toBe(404);
+    expect((await handled(gateway, items[0]!, false, "local")).status).toBe(401);
+    expect((await list(gateway, "alice")).items.map(({ status, text }) => [status, text])).toEqual([["quiet", "Nursery"]]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("reads a question file that was written before questions could be handled", async () => {
+  const gateway = await start();
+  try {
+    await list(gateway);
+    const { getUserSessionsPath } = await import("@mage/extension-multi-user/isolation");
+    const file = path.join(path.dirname(getUserSessionsPath(undefined, gateway.home)), "agent-questions.json");
+    await gateway.restart(undefined, () => fs.writeFile(file, JSON.stringify([{
+      id: "q_old", where: ["a", "pilot", null], agentId: "pilot", agentName: "pilot", question: colour, at: 1_700_000_000_000,
+      replyKey: "old", exchange: { reply: { text: "Which colour do you want?", at: 1_700_000_000_000 }, mark: 1_700_000_000_000 },
+    }])));
+    expect((await waiting(gateway)).map(({ id, text }) => [id, text])).toEqual([["q_old", colour]]);
+    const [old] = await waiting(gateway);
+    expect((await handled(gateway, old!)).status).toBe(200);
+    expect(await texts(gateway)).toEqual([]);
+    expect((await handled(gateway, old!, false)).status).toBe(200);
+    expect(await texts(gateway)).toEqual([colour]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps a newer handled reply when an older one is undone", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(shed);
+    await list(gateway);
+    const newest = () => vi.waitFor(async () => {
+      const [item] = (await list(gateway)).items;
+      expect(item).toBeTruthy();
+      return item!;
+    });
+    await ask(gateway, "Water the herbs.", "Herbs watered.");
+    const first = await newest();
+    await handled(gateway, first);
+    await ask(gateway, "Count the jars.", "Twelve jars.");
+    await handled(gateway, await newest());
+    // As from a second tab that still offers the older Undo.
+    expect((await handled(gateway, first, false)).status).toBe(200);
+    expect(await rowsOf(gateway)).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps a handled question for Undo when a later check reports it answered, for one day", async () => {
+  const gateway = await start();
+  try {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const check = await stubCheck(async (input) => {
+      if (input.agentReply !== "Noted.") return shed(input);
+      await held;
+      return { answers: [seeds] };
+    });
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [seeds]);
+    const [item] = await waiting(gateway);
+    await ask(gateway, "Order them.", "Noted.");
+    await check.checked("Noted.");
+    expect((await handled(gateway, item!)).status).toBe(200);
+    release();
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    expect((await handled(gateway, item!, false)).status).toBe(200);
+    expect(await texts(gateway)).toEqual([seeds, colour]);
+
+    expect((await handled(gateway, item!)).status).toBe(200);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+    expect((await handled(gateway, item!, false)).status).toBe(404);
+  } finally {
+    vi.useRealTimers();
+    await gateway.close();
+  }
+}, 60_000);

@@ -8,7 +8,10 @@ import type { RoomMessage } from "../rooms/projection.js";
 import type { RoomStore, RoomSummary } from "../rooms/store.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { agentReadState, conversationSeenAt } from "./agent-read-store.js";
-import { readQuestions, type Question } from "./question-store.js";
+import {
+  conversationId, readHandledReplies, readQuestions, readStoredQuestions, setHandledReply,
+  type HandledReplies, type Question, type QuestionPlace,
+} from "./question-store.js";
 import { questionCheckOn } from "./questions.js";
 
 export type OpenLoop = {
@@ -68,7 +71,9 @@ function roomAgent(rooms: RoomStore, roomId: string, agentId: string, authorName
 /** The replies that asked a listed question, as read marks, by the item ID of their conversation. */
 type Asked = Map<string, Set<number>>;
 
-async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput, asked: Asked): Promise<OpenLoop[]> {
+async function privateLoops(
+  { agents, web, userId, dataDir }: OpenLoopsInput, asked: Asked, handled: HandledReplies,
+): Promise<OpenLoop[]> {
   // The first list read sets the baseline, also when there is no conversation yet.
   const read = await agentReadState(dataDir, userId, undefined, true);
   const loops = await Promise.all(agents.map(async (agent) => {
@@ -86,7 +91,8 @@ async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput, as
           text: activityExcerpt(lastRequest?.text ?? "", textLength), at: lastRequest?.timestamp ?? lastMessageAt ?? 0 }];
       }
       const id = loopId("a", agent.id, threadId);
-      if (finishedReply && finishedReply.at > conversationSeenAt(read, agent.id, threadId) && !asked.get(id)?.has(finishedReply.at)) {
+      if (finishedReply && finishedReply.at > conversationSeenAt(read, agent.id, threadId) &&
+          finishedReply.at > (handled[id] ?? 0) && !asked.get(id)?.has(finishedReply.at)) {
         return [{ ...item, id, type: "reply", status: "new",
           text: activityExcerpt(finishedReply.text, textLength), at: finishedReply.at }];
       }
@@ -97,7 +103,7 @@ async function privateLoops({ agents, web, userId, dataDir }: OpenLoopsInput, as
   return loops.flat();
 }
 
-function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: Asked): OpenLoop[] {
+function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: Asked, handled: HandledReplies): OpenLoop[] {
   const state = rooms.listedState(room.id, userId);
   const threads = rooms.threads(room.id).filter((thread) => !thread.closed);
   return [undefined, ...threads].flatMap((thread): OpenLoop[] => {
@@ -115,7 +121,7 @@ function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: A
     });
     const id = loopId("r", room.id, thread?.id ?? null);
     const reply = rooms.newestMessage(room.id, thread?.id, "agent");
-    const unread = !!reply && !asked.get(id)?.has(reply.seq) && (thread
+    const unread = !!reply && !asked.get(id)?.has(reply.seq) && reply.timestamp > (handled[id] ?? 0) && (thread
       ? reply.seq > rooms.threadReadSeq(thread.id, userId) && reply.timestamp > state.threadBaselineAt
       : reply.seq > state.readSeq);
     if (unread) {
@@ -202,10 +208,11 @@ const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
 export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
   const user = input.userId ?? "local";
   const { loops: questions, asked } = await waitingQuestions(input);
-  const [loops, rooms] = await Promise.all([privateLoops(input, asked), input.rooms?.listAccessibleRooms(user) ?? []]);
+  const handled = await readHandledReplies(input.dataDir, input.userId);
+  const [loops, rooms] = await Promise.all([privateLoops(input, asked, handled), input.rooms?.listAccessibleRooms(user) ?? []]);
   for (const room of rooms) {
     // The private reads take time: check the access again, without a gap before the room reads.
-    if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user, asked));
+    if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user, asked, handled));
   }
   loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
     (a.status === "quiet" ? a.at - b.at : b.at - a.at));
@@ -279,4 +286,30 @@ export async function openLoopExchange(input: OpenLoopsInput, id: string): Promi
   if (typeof owner !== "string" || (thread !== null && (typeof thread !== "string" || !thread))) return;
   if (kind === "a") return privateExchange(input, owner, thread);
   if (kind === "r") return roomExchange(input, owner, thread ?? undefined);
+}
+
+/**
+ * Marks one item of the list as handled, or clears the mark. False for an unknown ID and for a forbidden one.
+ * `changed` hears of each agent whose list changed.
+ */
+export async function setOpenLoopHandled(
+  input: OpenLoopsInput, { id, at, handled }: { id: string; at: number; handled: boolean },
+  changed: (agentId: string) => void,
+  setHandledQuestion: (matches: (question: Question) => boolean, handled: boolean) => Promise<void>,
+): Promise<boolean> {
+  if (id.startsWith("q_")) {
+    // A handled question is not listed: Undo finds it in the store.
+    const question = (await readStoredQuestions(input.dataDir, input.userId)).find((question) => question.id === id);
+    if (!question || !(await questionLoops(input, [question])).length) return false;
+    await setHandledQuestion((other) => other.id === id, handled);
+    return true;
+  }
+  if (!await openLoopExchange(input, id)) return false;
+  const where = JSON.parse(Buffer.from(id, "base64url").toString("utf8")) as QuestionPlace;
+  const [kind, owner, thread] = where;
+  if (await setHandledReply(input.dataDir, input.userId, conversationId(where), at, handled)) {
+    const agentId = kind === "a" ? owner : input.rooms!.newestMessage(owner, thread ?? undefined, "agent")?.agentId;
+    if (agentId) changed(agentId);
+  }
+  return true;
 }

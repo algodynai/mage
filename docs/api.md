@@ -33,6 +33,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
 | GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
 | GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item |
+| PUT | `/api/me/open-loops/handled` | Mark one item as handled, or undo that |
 | GET | `/api/me/agent-focus?agentId=<id>` | Resolve the tab to open on an agent switch |
 | GET | `/api/me/agent-focus` | Resolve the last focused agent and its tab (no `agentId`) |
 | PUT | `/api/me/agent-focus` | Save the caller's last focused tab |
@@ -551,9 +552,9 @@ older replies in Main, private threads and room threads are not `new`.
 
 `questionCheck` is `true` when a `maintenance` model is set. Then that model checks
 each agent reply in Main, private threads and hosted rooms, after the reply is saved.
-A question stays until the check of a later reply in that chat finds it answered. A
-person who closes or deletes a thread removes their questions in it. A thread that
-closes by itself keeps them. A room question shows only to the person it is for, and
+A question stays until the check of a later reply in that chat finds it answered, or
+until the person handles it. A person who closes a thread handles their questions in
+it, and a delete removes them. A thread that closes by itself keeps them. A room question shows only to the person it is for, and
 only while that person can open the room. When the questions of a person change, that
 person gets an `agent_activity` frame. A failed check changes nothing.
 
@@ -564,6 +565,19 @@ The route returns `{ request?: { author, self, text, at }, reply?: { text, at },
 message. Else, a request with no answer comes back alone. `mark` is the read mark of
 the reply: its finish time for Main and private threads, its sequence for rooms and
 room threads. An unknown ID and a forbidden ID both give 404.
+
+`PUT /api/me/open-loops/handled` takes `{ id, at, handled }`, with `id` and `at` of a
+list item, and answers `{ ok: true }`. It says that the caller is done with the item.
+It does not change the chat or the read marks. `handled: false` undoes it. An unknown
+ID and a forbidden ID both give 404. After a change, the caller gets an
+`agent_activity` frame.
+
+- A handled question is not listed and does not count as waiting. The reply that asked
+  it last is handled too. The same question in a later reply is a new item with a new
+  ID. The gateway removes a handled question one day later, at the next write; until
+  then, `handled: false` puts it back.
+- A handled reply gives no `new` item. A newer reply of the conversation does. A check
+  that ends after its reply was handled stores no question.
 
 A `subscribeStatus` socket receives `{ type: "agent_activity", agentId }` for
 its owner's changing activity and can refetch the summary.

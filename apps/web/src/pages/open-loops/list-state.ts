@@ -5,10 +5,21 @@ import { impersonationStatus, refetchImpersonationStatus } from "../../component
 import { capabilities } from "../../lib/capabilities";
 import { markAgentReadAt } from "../../lib/agent-activity";
 import { refreshRooms } from "../../lib/rooms";
+import { closeItem, closeWord, inClosedThreads, type Closed } from "./close";
 
 type Section = "waiting" | "replies" | "quiet";
 /** The open row. It stays in its section also when the server no longer lists it there. */
 type Open = { item: OpenLoop; section: Section };
+/** The message after a close or an undo. */
+export type Notice = { text: string; failed?: boolean; undo?: () => void };
+/** A closed row leaves: the items that go, and the row below in the same section. */
+export type Leaving = { ids: string[]; next?: string; opened: boolean };
+
+/** The time that the full check shows before a closed row leaves. */
+const closingMs = 220;
+const pause = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ? undefined : new Promise<void>((resolve) => setTimeout(resolve, closingMs));
+const reason = (error: unknown) => error instanceof Error ? error.message : "";
 
 async function sendMark({ agent, place }: OpenLoop, mark: number): Promise<boolean> {
   if (!place.room) return markAgentReadAt(agent.id, place.thread?.id ?? null, mark);
@@ -30,7 +41,7 @@ const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active =
  * The open loops of the page: the list, the open row with its last exchange, and the read marks.
  * It reads the list only while the page is open, and keeps the last good one.
  */
-export function createOpenLoops() {
+export function createOpenLoops({ restored }: { restored: (id: string) => void }) {
   const [list, setList] = createSignal<OpenLoop[]>();
   const [questionCheck, setQuestionCheck] = createSignal(true);
   const [failed, setFailed] = createSignal(false);
@@ -40,6 +51,15 @@ export function createOpenLoops() {
   // Replies that are read and that the list can still name as new.
   const [read, setRead] = createSignal<ReadonlyMap<string, number>>(new Map());
   const [visible, setVisible] = createSignal(!document.hidden);
+  // The rows that a close still runs for. They stay, also when the server no longer lists them.
+  const [closing, setClosing] = createSignal<ReadonlyMap<string, Open>>(new Map());
+  // Closed items, each with the number of the last list read that can still name it.
+  const [closed, setClosed] = createSignal<ReadonlyMap<string, number>>(new Map());
+  const [notice, setNotice] = createSignal<Notice>();
+  const [announcement, setAnnouncement] = createSignal("");
+  const [threadClosed, setThreadClosed] = createSignal<ReadonlySet<string>>(new Set());
+  const word = (item: OpenLoop) => closeWord(item, threadClosed().has(item.id));
+  let reads = 0;
   const sent = new Map<string, number>();
   let request = 0;
   /** The age of the list item that the last exchange read was for. */
@@ -73,9 +93,10 @@ export function createOpenLoops() {
     }
   };
 
-  const apply = ({ items, questionCheck }: Awaited<ReturnType<typeof fetchOpenLoops>>) => {
+  const apply = ({ items, questionCheck }: Awaited<ReturnType<typeof fetchOpenLoops>>, read: number) => {
     const focused = document.activeElement;
     batch(() => {
+      setClosed((current) => new Map([...current].filter(([, last]) => last >= read)));
       setList(items);
       setQuestionCheck(questionCheck);
       setFailed(false);
@@ -99,6 +120,20 @@ export function createOpenLoops() {
     }
   };
 
+  let checking = false;
+  let checkAgain = false;
+  /** The list does not tell which threads are closed. One read of the threads runs at a time. */
+  const checkThreads = async () => {
+    checkAgain = checking;
+    if (checking) return;
+    checking = true;
+    const ids = await inClosedThreads([...rows().byId.values()], threadClosed());
+    checking = false;
+    if (disposed) return;
+    setThreadClosed(ids);
+    if (checkAgain) void checkThreads();
+  };
+
   const refresh = async () => {
     if (reading) {
       again = true;
@@ -107,8 +142,10 @@ export function createOpenLoops() {
     reading = true;
     if (capabilities.multiUser && !impersonationStatus()) void refetchImpersonationStatus();
     try {
+      const read = ++reads;
       const result = await fetchOpenLoops();
-      if (!disposed) apply(result);
+      if (!disposed) apply(result, read);
+      void checkThreads();
     } catch {
       // The next read repairs the list.
       if (!disposed) setFailed(true);
@@ -174,15 +211,18 @@ export function createOpenLoops() {
   });
 
   const rows = createMemo(() => {
-    const items = list() ?? [];
     const row = open();
-    const others = items.filter((item) => item.id !== row?.item.id || item.status === "working");
+    const pinned = [...closing().values()].filter(({ item }) => item.id !== row?.item.id);
+    const items = (list() ?? []).filter((item) => item.status === "working" || !closed().has(item.id));
+    const others = items.filter((item) =>
+      item.status === "working" || (item.id !== row?.item.id && !closing().has(item.id)));
     const waiting = others.filter((item) => item.status === "waiting");
     const replies = others.filter((item) => item.status === "new" && !((read().get(item.id) ?? -1) >= item.at));
     const quiet = others.filter((item) => item.status === "quiet");
     if (row?.section === "waiting") waiting.push(row.item);
     if (row?.section === "replies") replies.push(row.item);
     if (row?.section === "quiet") quiet.push(row.item);
+    for (const { item, section } of pinned) ({ waiting, replies, quiet })[section].push(item);
     waiting.sort(byDue);
     replies.sort((a, b) => b.at - a.at);
     quiet.sort((a, b) => a.at - b.at);
@@ -192,7 +232,84 @@ export function createOpenLoops() {
     };
   });
 
+  const show = (next: Notice) => {
+    setNotice(next);
+    // The same words twice must be announced twice.
+    setAnnouncement("");
+    if (!next.failed) queueMicrotask(() => setAnnouncement(next.text));
+  };
+
+  const openRow = (row: Open | undefined) => {
+    batch(() => {
+      ++request;
+      setExchange({});
+      setOpen(row);
+    });
+    if (row) void load(row.item);
+  };
+
+  const sectionIds = (section: Section) => rows()[section].map((item) => item.id);
+
+  /** The closed rows leave. Returns what the page needs to place the focus. */
+  const leave = ({ text, left, undo }: Closed, item: OpenLoop, section: Section): Leaving => {
+    const ids = left.map((other) => other.id);
+    const before = sectionIds(section);
+    const at = before.indexOf(item.id);
+    const next = [...before.slice(at + 1), ...before.slice(0, at)].find((id) => !ids.includes(id));
+    const nextItem = next === undefined ? undefined : rows().byId.get(next);
+    const row = open();
+    const opened = row?.item.id === item.id;
+    const restore = () => {
+      batch(() => {
+        setClosed((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
+        setList((items) => [...(items ?? []).filter((other) => !ids.includes(other.id)), ...left]);
+        if (row && ids.includes(row.item.id)) openRow(row);
+      });
+      show({ text: "Close undone" });
+      setNotice(undefined);
+      restored(item.id);
+    };
+    batch(() => {
+      setClosed((current) => new Map([...current, ...ids.map((id) => [id, reads] as const)]));
+      setClosing((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
+      if (opened) openRow(nextItem && { item: nextItem, section });
+      else if (row && ids.includes(row.item.id)) openRow(undefined);
+    });
+    show({ text, undo: () => {
+      setNotice(undefined);
+      void undo().then(() => { if (!disposed) restore(); void refresh(); },
+        (error) => show({ text: `Couldn’t undo. ${reason(error)}`, failed: true }));
+    } });
+    void refresh();
+    return { ids, next, opened };
+  };
+
+  /** Undefined when the close failed or already runs. */
+  const close = async (item: OpenLoop): Promise<(() => Leaving) | undefined> => {
+    if (closing().has(item.id)) return;
+    const section = open()?.item.id === item.id ? open()!.section : sectionOf(item);
+    const held = [...(list() ?? []).filter((other) => other.status !== "working"), ...rows().byId.values()];
+    setClosing((current) => new Map([...current, [item.id, { item, section }]]));
+    try {
+      const [done] = await Promise.all([
+        closeItem(item, [...new Map(held.map((other) => [other.id, other])).values()]), pause(),
+      ]);
+      return disposed ? undefined : () => leave(done, item, section);
+    } catch (error) {
+      setClosing((current) => new Map([...current].filter(([id]) => id !== item.id)));
+      show({ text: `Couldn’t ${word(item).toLowerCase()}. ${reason(error)}`, failed: true });
+      void refresh();
+    }
+  };
+
   return {
+    close,
+    closeWord: word,
+    isClosing: (id: string) => closing().has(id),
+    openItem: () => open()?.item,
+    notice,
+    dismiss: () => setNotice(undefined),
+    announcement,
     loaded: () => list() !== undefined,
     failed,
     now,

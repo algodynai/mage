@@ -78,6 +78,7 @@ export async function checkQuestions(input: QuestionCheckInput): Promise<Questio
   const text = await MaintenanceCompletion.complete({
     agentId,
     userId,
+    sessionId: `${agentId}:questions:${userId ?? "local"}`,
     system: PROMPT,
     prompt: JSON.stringify({
       agent: agentName, person, today: today(), openQuestions,

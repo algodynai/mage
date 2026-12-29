@@ -699,11 +699,22 @@ it("reads the owner's direct chat and private threads from the room and a web ro
 
     const opened = await post(gateway, "bob", room.path + "/threads", { messageId: "r_1" }) as { id: string };
     const threadPath = `${room.path}/threads/${opened.id}`;
-    gateway.script({ tool: "session_history", args: { action: "search", query: "Citrine" } }, "Thread checked.");
+    const inThread: Record<string, string | number>[] = [
+      { action: "search", query: "Citrine" },
+      { action: "list" },
+      { action: "read", session: "durable-main", around: vaseId, n: 0 },
+      { action: "read", session: threadRef },
+    ];
+    gateway.script(...inThread.map((args) => ({ tool: "session_history", args })), "Thread checked.");
     await say(gateway, "bob", threadPath, "in-thread", "@pilot Check again.");
     await waitForAnswer(gateway, "alice", threadPath, "Thread checked.");
     expect(toolResults(gateway)[0]).toContain("Citrine vase");
     expect(toolResults(gateway)[0]).not.toMatch(/kettle|compass/);
+    const [, threadList, threadMain, threadPrivate] = toolResults(gateway);
+    expect(threadList).toMatch(/^durable-main /m);
+    expect(threadList).toContain(threadRef);
+    expect(threadMain).toContain("My private shelf holds a Citrine vase.");
+    expect(threadPrivate).toContain("My private thread holds a Citrine clock.");
   } finally {
     await gateway.close();
   }

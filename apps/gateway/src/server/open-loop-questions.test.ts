@@ -435,6 +435,31 @@ it("shows a room and a room thread with a question only as that question, and a 
   }
 }, 60_000);
 
+it("starts the agent of a room thread on a reply from the list, and lists its next question as a new item", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(shed);
+    const room = await createRoom(gateway);
+    const threadId = (await call(gateway, "local", room.path + "/threads", "POST", {})).id as string;
+    const side = room.path + "/threads/" + threadId;
+    await turn(gateway, side, "@pilot Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    const [asked] = await waiting(gateway);
+
+    // What the list sends: the mention in front, then the handled mark of the item.
+    gateway.script("Shall I order seeds?");
+    await say(gateway, side, "@pilot Green.");
+    await call(gateway, "local", "/api/me/open-loops/handled", "PUT", { id: asked!.id, at: asked!.at, handled: true });
+    await lastText(gateway, side, "Shall I order seeds?");
+    await settled(gateway, [seeds]);
+    const [next] = await waiting(gateway);
+    expect(next).toMatchObject({ place: { kind: "room-thread", thread: { id: threadId } } });
+    expect(next!.id).not.toBe(asked!.id);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
 it("removes the questions of a deleted room also with a stray file in the users folder", async () => {
   const gateway = await start({ multiUser: true });
   try {

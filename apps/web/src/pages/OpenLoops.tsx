@@ -4,6 +4,7 @@ import type { OpenLoop } from "../api/open-loops";
 import { useDurableMode, durableModeSettled } from "../api/durable-mode";
 import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { ThreadWorking } from "../components/chat/ThreadWorking";
+import { impersonationStatus } from "../components/ImpersonationBanner";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
 import { Button } from "../components/ui/Button";
@@ -11,6 +12,7 @@ import { renderMarkdownCached } from "../lib/markdown";
 import { createOpenLoops } from "./open-loops/list-state";
 import { createKeys } from "./open-loops/keys";
 import { Message } from "./open-loops/Message";
+import { ReplyBox } from "./open-loops/ReplyBox";
 import "../components/chat/styles/durable-thread-tabs.css";
 import "./OpenLoops.css";
 
@@ -162,6 +164,7 @@ function markdown(text: string) {
 }
 
 function Exchange(props: { state: State; item: OpenLoop }) {
+  const draft = () => props.state.draft(props.item.id);
   return <div class="open-loops-detail">
     <Show when={props.state.exchange().data} fallback={
       <Show when={props.state.exchange().failed} fallback={
@@ -185,6 +188,18 @@ function Exchange(props: { state: State; item: OpenLoop }) {
     <Show when={props.item.type === "question"}>
       <div class="open-loops-markdown open-loops-reply open-loops-question" innerHTML={markdown(props.item.text)} />
     </Show>
+    <ReplyBox room={props.item.place.room?.name}
+      agent={draft()?.text ? draft()!.agent : props.item.agent}
+      text={draft()?.text ?? ""} sending={draft()?.sending} error={draft()?.error}
+      readOnly={impersonationStatus()?.active}
+      onEscape={() => {
+        const row = entry(document.querySelector(".open-loops")!, props.item.id)!
+          .querySelector<HTMLButtonElement>(".open-loops-row")!;
+        row.focus();
+        press(props.state, props.item, row);
+      }}
+      onInput={(text) => props.state.type(props.item, text)}
+      onSend={() => void reply(props.state, props.item, document.querySelector<HTMLElement>(".open-loops")!)} />
     <div class="open-loops-links">
       <A class="open-loops-link" href={props.item.href}>
         {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
@@ -208,21 +223,41 @@ function focusAfter(page: Element, before: HTMLButtonElement[], button: HTMLButt
   next?.focus();
 }
 
-/** Press a row. When the open row leaves the list and had the focus, the focus goes to the next row. */
+/** Press a row. When the row that closes had the focus and leaves the list, the focus goes to the next row. */
 function press(state: State, item: OpenLoop, button: HTMLButtonElement) {
   const page = button.closest(".open-loops")!;
   const before = rowButtons(page);
-  const focused = document.activeElement === button;
+  const focused = button.closest(".open-loops-item")!.contains(document.activeElement);
   state.toggle(item);
-  if (focused && !button.isConnected) focusAfter(page, before, button);
+  if (state.isOpen(item.id)) focusOpen(page, item.id);
+  else if (focused && button.isConnected) button.focus();
+  else if (focused) focusAfter(page, before, button);
+}
+
+/** A phone does not get the box: the on-screen keyboard would cover the text. */
+const phone = () => window.matchMedia("(max-width: 768px)").matches;
+
+/** A row that opens gives the focus to its reply box, else to itself, and comes into view. */
+function focusOpen(page: Element, id: string) {
+  const row = entry(page, id);
+  const target = phone() || impersonationStatus()?.active
+    ? row?.querySelector<HTMLElement>(".open-loops-row") : row?.querySelector<HTMLElement>("textarea");
+  target?.focus({ preventScroll: true });
+  row?.scrollIntoView?.({ block: "nearest" });
 }
 
 const entry = (page: Element, id: string) =>
   [...page.querySelectorAll<HTMLElement>(".open-loops-item")].find((item) => item.dataset.id === id);
 
 /** Close one item. The focus goes on to the next row, unless the user moved it elsewhere. */
-async function close(state: State, item: OpenLoop, page: HTMLElement) {
-  const leave = await state.close(item);
+const close = async (state: State, item: OpenLoop, page: HTMLElement) =>
+  leaveRow(await state.close(item), item, page);
+
+/** Send the draft of one item. */
+const reply = async (state: State, item: OpenLoop, page: HTMLElement) =>
+  leaveRow(await state.send(item), item, page);
+
+function leaveRow(leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, page: HTMLElement) {
   if (!leave || !page.isConnected) return;
   const focused = document.activeElement;
   const before = rowButtons(page);
@@ -231,6 +266,7 @@ async function close(state: State, item: OpenLoop, page: HTMLElement) {
   const stayed = focused && focused !== document.body && focused.isConnected &&
     !ids.includes(focused.closest<HTMLElement>(".open-loops-item")?.dataset.id ?? "");
   if (stayed && !opened) return;
+  if (opened && next !== undefined) return focusOpen(page, next);
   const row = next === undefined ? undefined : entry(page, next)?.querySelector<HTMLButtonElement>(".open-loops-row");
   if (row) row.focus();
   else if (button) focusAfter(page, before, button);

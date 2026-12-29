@@ -55,6 +55,8 @@ export const sendThreadMessage = (
 ) => request<{ status: "accepted"; submissionId: number; inTurn?: InTurnMode }>(agentId, "/messages", {
   sessionId: "thread:" + threadId, clientSendId, message, ...(attachments?.length ? { attachments } : {}),
 }, 5 * 60_000);
+export const sendMainMessage = (agentId: string, message: string, clientSendId: string) =>
+  request<{ status: "accepted" }>(agentId, "/messages", { sessionId: "durable-main", clientSendId, message }, 5 * 60_000);
 export const fetchMemory = (agentId: string) => request<AgentMemory>(agentId, "/memory");
 
 export async function dropMemoryTopic(agentId: string, topicId: string, title: string) {

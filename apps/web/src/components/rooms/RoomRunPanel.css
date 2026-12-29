@@ -24,18 +24,6 @@
 
 .room-run-status > svg { color: var(--success); }
 
-.room-run-nova {
-  display: inline-flex;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  --e1: var(--accent);
-  --e2: oklch(from var(--accent) calc(l + .1) calc(c * .75) h);
-  --e3: oklch(from var(--accent) calc(l + .04) calc(c * .9) h);
-}
-
-.room-run-nova canvas { width: 100%; height: 100%; }
-
 .room-run-head .room-run-stop {
   flex: none;
   margin-left: auto;

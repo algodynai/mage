@@ -1,5 +1,6 @@
 import { onCleanup } from "solid-js";
 import { registerNova } from "../../lib/nova";
+import "./ThreadWorking.css";
 
 const label = "An agent is working";
 

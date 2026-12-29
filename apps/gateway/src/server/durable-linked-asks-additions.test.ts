@@ -82,6 +82,18 @@ async function page({ desktop }: Linked, agentId: string, threadId?: string) {
   };
 }
 
+/** The page of a linked chat loses its socket with the link, so new pages read the card until one shows this state. */
+async function pageWithCard(gateways: Linked, card: Card, connected: boolean) {
+  let after: Awaited<ReturnType<typeof page>> | undefined;
+  await until(async () => {
+    after?.close();
+    const next = after = await page(gateways, POM);
+    await vi.waitFor(() => expect(next.cards().map((entry) => [entry.approvalId, entry.ask.connected]))
+      .toEqual([[card.approvalId, connected]]));
+  });
+  return after!;
+}
+
 const say = async ({ desktop }: Linked, message: string, sessionId?: string, agent = "pilot") => {
   const response = await desktop.request(`/api/agents/${agent}/messages`,
     json("POST", { message, clientSendId: randomUUID(), ...(sessionId && { sessionId }) }));
@@ -289,18 +301,15 @@ it("keeps the card over a lost connection, ignores Allow meanwhile, and gives th
   const card = await pom.card(ADD);
   await until(async () => expect(await hubFeed(gateways)).toContain("I asked to add it."));
   transport.setOnline(false);
-  await until(() => expect(pom.cards()[0]?.ask.connected).toBe(false));
-  pom.answer(card, true);
+  (await pageWithCard(gateways, card, false)).close();
+  // The server closes this page too, so the answer goes right after the subscription.
+  const offline = await page(gateways, POM);
+  offline.answer(card, true);
+  await offline.card(ADD);
   expect((await here(gateways, runId)).additions).toBeUndefined();
   transport.setOnline(true);
-  pom.close();
-  let after = pom;
-  await until(async () => {
-    after.close();
-    after = await page(gateways, POM);
-    await vi.waitFor(() => expect(after.cards().map((entry) => [entry.approvalId, entry.ask.connected]))
-      .toEqual([[card.approvalId, true]]));
-  });
+  offline.close();
+  const after = await pageWithCard(gateways, card, true);
   expect((await here(gateways, runId)).additions).toBeUndefined();
   after.answer(card, true);
   await until(async () => expect((await here(gateways, runId)).additions).toHaveLength(1));
@@ -315,10 +324,10 @@ it("removes the card after the reconnect when the run was stopped there meanwhil
   const gateways = await busyLode();
   const { hub, transport, pom, runId } = gateways;
   addFromPom(gateways, ADD, "I asked to add it.");
-  await pom.card(ADD);
+  const card = await pom.card(ADD);
   await until(async () => expect(await hubFeed(gateways)).toContain("I asked to add it."));
   transport.setOnline(false);
-  await until(() => expect(pom.cards()[0]?.ask.connected).toBe(false));
+  (await pageWithCard(gateways, card, false)).close();
   pom.close();
   expect((await hub.request("alice", `/api/agents/iris/agent-runs/${runId}/stop`, { method: "POST" })).status).toBeLessThan(300);
   transport.setOnline(true);

@@ -12,7 +12,7 @@ import { serializeByKey } from "../util/serialize.js";
 import type { OpenLoopExchange } from "./open-loops.js";
 import { checkQuestions } from "./question-check.js";
 import {
-  applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, readQuestions, setHandledQuestions, type Question, type QuestionPlace, type QuestionReply,
+  applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, openQuestionsFor, readQuestions, setHandledQuestions, type Question, type QuestionPlace, type QuestionReply,
 } from "./question-store.js";
 
 /** What a settled reply answered, and the reply itself. */
@@ -53,8 +53,8 @@ export async function audienceQuestions(dataDir: string, agentId: string, key: s
   if (kind !== "user" && kind !== "room") return [];
   const users = kind === "user" ? [id] : await questionUsers(dataDir);
   const asked = (await Promise.all(users.map((userId) => readQuestions(dataDir, account(userId))))).flat()
-    .filter(({ agentId: asker, where: [place, placeId] }) =>
-      asker === agentId && (kind === "user" ? place === "a" : place === "r" && placeId === id));
+    .filter(({ agentId: asker, where }) =>
+      asker === agentId && !!where && (kind === "user" ? where[0] === "a" : where[0] === "r" && where[1] === id));
   return [...new Set(asked.sort((a, b) => b.at - a.at).map(({ question }) => question))];
 }
 
@@ -112,7 +112,7 @@ export class Questions {
         userId, where,
         before: turn.requests.map(({ text }) => text).join("\n\n"),
         reply: {
-          agentId: agent.id, agentName: agent.name, replyKey,
+          agentId: agent.id, agentName: agent.name, replyKey, since: turn.requests[0]?.timestamp,
           exchange: {
             ...(request && { request: {
               author: request.sender || roomPerson(userId).name,
@@ -129,7 +129,7 @@ export class Questions {
   /** True when the check gave this person a question. */
   private async judge({ userId, where, before, reply, answersOnly }: Judgement): Promise<boolean> {
     const user = account(userId);
-    const open = await openQuestionsAt(this.dataDir, user, where);
+    const open = await openQuestionsFor(this.dataDir, user, where, reply);
     // A queued check must not fall back to the agent's model.
     if (!questionCheckOn()) return false;
     const result = await checkQuestions({
@@ -173,10 +173,12 @@ export class Questions {
     const request = (answeredId ? rooms.message(roomId, answeredId, threadId) : undefined) ??
       rooms.newestMessage(roomId, threadId, "person", message.seq);
     const agentName = getAgent(agentId)?.name ?? message.authorName;
+    const firstId = message.replyTo?.[0] ?? answeredId;
+    const since = (firstId ? rooms.message(roomId, firstId, threadId)?.timestamp : undefined) ?? request?.timestamp;
     const judge = (userId: string, answersOnly?: boolean) => this.judge({
       userId, where, before, answersOnly,
       reply: {
-        agentId, agentName, replyKey: JSON.stringify([...where, rowId]),
+        agentId, agentName, replyKey: JSON.stringify([...where, rowId]), since,
         exchange: {
           ...(request && { request: {
             author: request.authorName,
@@ -227,7 +229,7 @@ export class Questions {
   async closeThread(userId: string, where: QuestionPlace) {
     const removal = this.thread(userId, where);
     this.removals.push(removal);
-    await this.setHandled(userId, ({ where }) => removal.matches(where), true);
+    await this.setHandled(userId, ({ where }) => !!where && removal.matches(where), true);
   }
 
   async deleteThread(userId: string, where: QuestionPlace) {

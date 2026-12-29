@@ -12,27 +12,44 @@ export type QuestionPlace = ["a" | "r", string, string | null];
 
 export type Question = {
   id: string;
-  where: QuestionPlace;
+  /** Absent for a posted item without a chat. */
+  where?: QuestionPlace;
   agentId: string;
   agentName: string;
   question: string;
   due?: string;
-  /** The time of the reply that first asked it. */
+  /** The time of the reply or post that first asked it. */
   at: number;
   /** The reply that asked it last. */
-  replyKey: string;
-  exchange: OpenLoopExchange;
+  replyKey?: string;
+  exchange?: OpenLoopExchange;
+  /** Only on a posted item: agent, person and key name it. The fields up to `postedAt` come from the post. */
+  key?: string;
+  context?: string;
+  suggestedAnswer?: string;
+  source?: { url: string; title?: string };
+  /** False for a loop that does not wait for the person. */
+  waiting?: boolean;
+  postedAt?: number;
   /** When the person was done with it. It stays one day for Undo. */
   handled?: number;
 };
 
-export type QuestionReply = Pick<Question, "agentId" | "agentName" | "replyKey" | "exchange">;
+export type QuestionReply = Pick<Question, "agentId" | "agentName"> & {
+  replyKey: string;
+  exchange: OpenLoopExchange;
+  /** The first request that the run answered. */
+  since?: number;
+};
+export type Post = Pick<Question, "agentId" | "agentName" | "question" | "due" | "context" | "suggestedAnswer" | "source" | "waiting"> & { key: string };
 
 const writes = new Map<string, Promise<void>>();
-const same = (a: QuestionPlace, b: QuestionPlace) => a.every((part, index) => part === b[index]);
+const same = (a: QuestionPlace | undefined, b: QuestionPlace) => !!a && a.every((part, index) => part === b[index]);
 const normal = (text: string) => text.trim().toLowerCase();
 export const isUserId = (userId: string) => /^[a-zA-Z0-9_-]{1,100}$/.test(userId);
-const keepHandled = 24 * 60 * 60 * 1000;
+const day = 24 * 60 * 60 * 1000;
+/** A posted item stays longer, so that a monthly job finds its thread again under the same key. */
+const keepHandled = ({ key }: Question) => (key === undefined ? 1 : 30) * day;
 
 /** The conversation of a place, as the ID of its reply item. */
 export const conversationId = (where: QuestionPlace) => Buffer.from(JSON.stringify(where)).toString("base64url");
@@ -61,9 +78,9 @@ function withQuestions(
   change?: (questions: Question[], replies: HandledReplies) => Question[] | undefined,
 ) {
   return withFiles(dataDir, userId, async (files) => {
-    // A question that was handled a day ago is gone. The next write drops it from the file.
+    // An old handled question is gone. The next write drops it from the file.
     const questions = (await readJson<Question[]>(files.questions, []))
-      .filter((item) => !item.handled || item.handled > Date.now() - keepHandled);
+      .filter((item) => !item.handled || item.handled > Date.now() - keepHandled(item));
     const next = change?.(questions, await readJson<HandledReplies>(files.replies, {}));
     if (next) await writeJsonAtomic(files.questions, next);
     return { before: questions, after: next ?? questions };
@@ -113,7 +130,9 @@ export async function setHandledQuestions(
   });
   const changed = before.filter(changes);
   if (handled) {
-    for (const { where, exchange } of changed) await setHandledReply(dataDir, userId, conversationId(where), exchange.reply!.at);
+    for (const { where, exchange } of changed) {
+      if (where && exchange?.reply) await setHandledReply(dataDir, userId, conversationId(where), exchange.reply.at);
+    }
   }
   return [...new Set(changed.map((item) => item.agentId))];
 }
@@ -122,24 +141,94 @@ export async function openQuestionsAt(dataDir: string, userId: string | undefine
   return (await readQuestions(dataDir, userId)).filter((item) => same(item.where, where));
 }
 
+/** Stores a posted item, or updates the one of the same agent and key. True when the item is new. */
+export async function postQuestion(
+  dataDir: string, userId: string | undefined, post: Post, where: QuestionPlace | undefined, now: number,
+): Promise<boolean> {
+  let created = false;
+  await withQuestions(dataDir, userId, (questions) => {
+    const old = questions.find((item) => item.agentId === post.agentId && item.key === post.key);
+    const place = where ?? old?.where;
+    // A question of the check with the same text in that chat is the same question.
+    const taken = place && questions.find((item) => item.key === undefined && !item.handled && item.agentId === post.agentId &&
+      same(item.where, place) && normal(item.question) === normal(post.question));
+    const from = taken ?? (old?.where && place && same(old.where, place) ? old : undefined);
+    created = !old;
+    const item: Question = {
+      ...post,
+      id: old?.id ?? taken?.id ?? "q_" + randomUUID(),
+      at: old ? (old.handled ? now : old.at) : taken?.at ?? now,
+      ...(place && { where: place }),
+      ...(from && { replyKey: from.replyKey, exchange: from.exchange }),
+      postedAt: now,
+    };
+    return [...questions.filter((other) => other !== old && other !== taken), item];
+  });
+  return created;
+}
+
+/** Marks a posted item as handled. False when this agent has no item with the key. */
+export async function withdrawQuestion(dataDir: string, userId: string | undefined, agentId: string, key: string): Promise<boolean> {
+  let found = false;
+  await withQuestions(dataDir, userId, (questions) => {
+    const index = questions.findIndex((item) => item.agentId === agentId && item.key === key);
+    found = index >= 0;
+    if (!found || questions[index]!.handled) return;
+    return questions.map((item, at) => at === index ? { ...item, handled: Date.now() } : item);
+  });
+  return found;
+}
+
+/** Gives a posted item without a chat the thread of the answer. */
+export async function setQuestionPlace(dataDir: string, userId: string | undefined, id: string, where: QuestionPlace) {
+  await withQuestions(dataDir, userId, (questions) =>
+    questions.map((item) => item.id === id && item.key !== undefined && !item.where ? { ...item, where } : item));
+}
+
+const postedIn = (item: Question, reply: QuestionReply) =>
+  item.key !== undefined && reply.since !== undefined && item.postedAt! >= reply.since && item.postedAt! <= reply.exchange.reply!.at;
+
+/** A check of this reply did not read an item that was posted in its run or after it. */
+const unread = (item: Question, reply: QuestionReply) => item.key !== undefined && item.postedAt! >= (reply.since ?? reply.exchange.reply!.at);
+
+/** The open questions of one conversation that a check of this reply can see as answered. */
+export async function openQuestionsFor(dataDir: string, userId: string | undefined, where: QuestionPlace, reply: QuestionReply) {
+  return (await openQuestionsAt(dataDir, userId, where))
+    .filter((item) => item.key === undefined || (item.agentId === reply.agentId && !unread(item, reply)));
+}
+
 /** Applies one check to one conversation. Returns the agents whose questions changed. */
 export async function applyQuestionCheck(
   dataDir: string, userId: string | undefined, where: QuestionPlace, result: QuestionCheckResult, reply: QuestionReply,
 ): Promise<string[]> {
   const changed = new Set<string>();
+  const asking = { agentId: reply.agentId, agentName: reply.agentName, replyKey: reply.replyKey, exchange: reply.exchange };
   await withQuestions(dataDir, userId, (questions, replies) => {
-    const next = questions.filter((item) => {
-      if (item.handled || !same(item.where, where) || !result.answered.includes(item.id)) return true;
+    const next = questions.flatMap((item): Question[] => {
+      if (item.handled || !same(item.where, where) || !result.answered.includes(item.id)) return [item];
+      // A posted item stays, so that its key and its thread stay known. Only its own agent changes it.
+      if (item.key !== undefined && (item.agentId !== reply.agentId || unread(item, reply))) return [item];
       changed.add(item.agentId);
-      return false;
+      return item.key === undefined ? [] : [{ ...item, handled: Date.now() }];
     });
     // A check can end after the person handled its reply: it then asks nothing.
     const question = (replies[conversationId(where)] ?? 0) >= reply.exchange.reply!.at ? undefined : result.question;
     if (question) {
       changed.add(reply.agentId);
-      const index = next.findIndex((item) => !item.handled && same(item.where, where) && normal(item.question) === normal(question.text));
-      const { id, at } = next[index] ?? { id: "q_" + randomUUID(), at: reply.exchange.reply!.at };
-      const item: Question = { ...reply, id, where, at, question: question.text, ...(question.due && { due: question.due }) };
+      const matches = (item: Question) => normal(item.question) === normal(question.text);
+      // The agent posted this question in the same run: the posted item takes the reply.
+      const posted = next.filter((item) => !item.handled && item.agentId === reply.agentId && item.waiting !== false &&
+        same(item.where, where) && postedIn(item, reply)).sort((a, b) => a.postedAt! - b.postedAt!);
+      const mine = posted.find(matches) ?? posted.at(-1);
+      const index = mine ? next.indexOf(mine) : next.findIndex((item) => !item.handled && same(item.where, where) && matches(item) &&
+        (item.key === undefined || item.agentId === reply.agentId));
+      const old = next[index];
+      const item: Question = old?.key !== undefined
+        ? { ...old, replyKey: asking.replyKey, exchange: asking.exchange }
+        : {
+          ...asking, id: old?.id ?? "q_" + randomUUID(), where, at: old?.at ?? reply.exchange.reply!.at,
+          question: question.text, ...(question.due && { due: question.due }),
+        };
       if (index < 0) next.push(item);
       else next[index] = item;
     }
@@ -153,8 +242,8 @@ export async function dropQuestions(
   dataDir: string, userId: string | undefined, matches: (where: QuestionPlace) => boolean,
 ): Promise<string[]> {
   const { before } = await withQuestions(dataDir, userId, (questions) => {
-    const next = questions.filter((item) => !matches(item.where));
+    const next = questions.filter((item) => !item.where || !matches(item.where));
     return next.length < questions.length ? next : undefined;
   });
-  return [...new Set(before.filter((item) => matches(item.where)).map((item) => item.agentId))];
+  return [...new Set(before.filter((item) => item.where && matches(item.where)).map((item) => item.agentId))];
 }

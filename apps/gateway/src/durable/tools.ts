@@ -268,16 +268,17 @@ export function createDurableTools(
     const sandboxed = sandboxFiles !== undefined || agent.sandbox?.enabled === true;
     const environment = sandboxed && containerEnvironment ? () => containerEnvironment(id) : undefined;
     // A background call can outlive its turn, and the live run can then belong to another member.
-    const dashboardUserId = room && extensionId === "canvas" && canonicalName !== "dashboard_delete" &&
+    const requesterTool = (extensionId === "canvas" && canonicalName !== "dashboard_delete") || extensionId === "openLoops";
+    const roomUserId = room && requesterTool &&
       config.extensions?.multiUser?.enabled && !inheritedBackground && !principal.background
-      ? await dashboardRequester(id, config) : undefined;
+      ? await requesterWithAccess(id, config) : undefined;
     const { found, result } = await executeExtensionAgentTool(
       agent, canonicalName, args, config, runtime, principal.sessionId, principal.userId,
       emitProgress, signal,
       { ...principal, sandboxFiles, env: durableExtensionEnv(agent, config), toolCallId: callId, expectedExtensionId: extensionId,
-        dashboardUserId,
+        roomUserId,
         ...(inheritedBackground ? { background: true } : { deviceTurnToken: deviceTurnToken(id) }),
-        ...((extensionId === "webhooks" || extensionId === "subagents") && { reportConversationRef: await reportConversationRef?.(id) }),
+        ...((extensionId === "webhooks" || extensionId === "subagents" || extensionId === "openLoops") && { reportConversationRef: await reportConversationRef?.(id) }),
         ...(extensionId === "subagents" && {
           reportConversationOwner: ownerOf(id),
           subagent: { sandboxed, environment, parentTools: (mode: "sync" | "async") => inheritedTools(id, mode === "async", environment, signal) },
@@ -288,7 +289,7 @@ export function createDurableTools(
   }
 
   /** Without agent access, a requester would lose the dashboards shared with everyone. */
-  async function dashboardRequester(id: ConversationId, config: ReturnType<typeof loadConfig>) {
+  async function requesterWithAccess(id: ConversationId, config: ReturnType<typeof loadConfig>) {
     const userId = await roomRequester?.(id);
     return userId && await requireActorExecution(agentId, config, userId).then(() => userId, () => undefined);
   }

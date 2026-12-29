@@ -3,12 +3,13 @@ import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
 import { z } from "zod";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
 import { activityExcerpt } from "../durable/feed.js";
+import { oneLine } from "../history/condense.js";
 import type { DurableWeb } from "../durable/web.js";
 import { CONFIG_DIR, getAgent, loadConfig } from "../config/index.js";
 import { requireActorExecution } from "../extensions/runtime.js";
 import { canUseRooms, roomPerson } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
-import { postQuestion, withdrawQuestion, type JobAlert, type QuestionPlace } from "./question-store.js";
+import { posted, postQuestion, readStoredQuestions, withdrawQuestion, type JobAlert, type Question, type QuestionPlace } from "./question-store.js";
 import type { Questions } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
@@ -29,7 +30,12 @@ export const postBody = z.object({
   waiting: z.boolean().default(true),
   person,
 });
-export const withdrawBody = z.object({ key, person });
+/** The reason of a close. The list shows one line of it. */
+export const closeReason = z.string().transform(oneLine).pipe(z.string().min(1, "give the reason in one line").max(2_000));
+export const withdrawBody = z.object({
+  key: key.optional(), id: z.string().trim().min(1).max(200).optional(), reason: closeReason,
+  answered: z.boolean().optional(), person,
+}).refine((body) => (body.key === undefined) !== (body.id === undefined), { path: ["key"], message: "give key or id, exactly one" });
 const invalid = (error: z.ZodError) => error.issues.map(({ path, message }) => path.join(".") + ": " + message).join("; ");
 
 /** What the gateway knows about the run that posts. Nothing of it comes from the arguments of the call. */
@@ -42,6 +48,10 @@ export type PostingRun = {
   chatOwnerId?: string;
   /** `main`, `thread:<id>` or `room:<id>[/thread:<id>]`. */
   chatRef?: string;
+  /** The person whose list `open_loops_list` gives in this run. Absent for a run without a person. */
+  readerId?: string;
+  /** The room of the run, also for a channel thread of a room. */
+  roomId?: string;
 };
 
 type OpenLoopHost = { questions: Questions; rooms?: RoomStore; web: DurableWeb };
@@ -118,16 +128,29 @@ export async function postOpenLoop(run: PostingRun, args: unknown, job?: JobAler
   return { person: { id: userId, name: roomPerson(userId).name }, status: created ? "new" : "updated" };
 }
 
-export async function withdrawOpenLoop(run: PostingRun, args: unknown, job = false) {
+export async function withdrawOpenLoop(run: PostingRun, args: unknown) {
   const parsed = withdrawBody.safeParse(args);
   if (!parsed.success) throw refuse(invalid(parsed.error));
-  const userId = await personId(run, parsed.data.person);
-  // An unknown person and an unknown key give the same answer.
-  if (!userId || !await withdrawQuestion(CONFIG_DIR, account(userId), run.agent.id, parsed.data.key, job)) {
-    // A run with nothing to say often has no item to take away.
-    if (job) return { status: "none" };
-    throw refuse("No item has this key.");
-  }
+  const { key, id, person: named, reason, answered } = parsed.data;
+  // An unknown item, an item of another agent and a hidden item give the same answer.
+  const missing = () => refuse(`No item has this ${id === undefined ? "key" : "id"}.`);
+  // A withdraw by ID and a withdraw in a room reach only what the list of the run can show.
+  const listed = id !== undefined || run.roomId !== undefined;
+  if (listed && run.readerId === undefined) throw missing();
+  const userId = listed && named === undefined ? run.readerId : await personId(run, named);
+  if (!userId) throw missing();
+  // In a room that nobody else reads, a key still reaches each item of each person.
+  const limited = id !== undefined || (run.roomId !== undefined && host!.rooms!.othersMayRead(run.roomId, run.readerId!));
+  if (limited && userId !== run.readerId) throw missing();
+  // Read before the list: a post that moves the item during that read then changes its place here.
+  const before = limited ? await readStoredQuestions(CONFIG_DIR, account(userId)) : [];
+  const shown = limited ? await (await import("./open-loops-read.js")).shownInRun(run, userId, run.roomId) : undefined;
+  const unmoved = (item: Question) => before.some((old) => old.id === item.id && old.postedAt === item.postedAt &&
+    String(old.where) === String(item.where));
+  // The item of a job stays under the control of the job.
+  const matches = (item: Question) => item.agentId === run.agent.id && item.count === undefined &&
+    (id === undefined ? item.key === key : item.id === id) && (!limited || (shown?.has(item.id) === true && unmoved(item)));
+  if (!await withdrawQuestion(CONFIG_DIR, account(userId), matches, { reason, ...(answered && { answered }) })) throw missing();
   host?.questions.changed(run.agent.id, userId);
   return { status: "withdrawn" };
 }
@@ -170,7 +193,10 @@ export async function postJobAlert(target: JobTarget, text: string) {
 /** After a run with nothing to say: the item of an earlier failure leaves the list. */
 export async function settleJobAlert(target: JobTarget) {
   const { run, person } = await jobPerson(target);
-  await withdrawOpenLoop(run, { key: jobKey(target.job), person }, true);
+  const userId = await personId(run, person);
+  // Only the item of a failure goes. A run with nothing to say often has no item to take away.
+  const matches = (item: Question) => posted(item, run.agent.id, jobKey(target.job), true) && item.failed === true;
+  if (userId && await withdrawQuestion(CONFIG_DIR, account(userId), matches)) host?.questions.changed(run.agent.id, userId);
 }
 
 /** The person target that a chat run can give to a job, or nothing when the person cannot use Open loops. */

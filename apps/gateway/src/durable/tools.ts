@@ -286,7 +286,8 @@ export function createDurableTools(
         }),
         ...(await runHasNonHumanInput?.(id) ? { nonHumanInput: true } : {}),
         // A background call can outlive its turn, so it has no person.
-        ...(canonicalName === "open_loops_list" && !inheritedBackground && { openLoopsReader: await openLoopsReader?.(id) }) },
+        ...((canonicalName === "open_loops_list" || canonicalName === "open_loops_withdraw") && !inheritedBackground &&
+          { openLoopsReader: await openLoopsReader?.(id) }) },
     );
     return found ? result : { isError: true, error: "Tool is no longer available." };
   }

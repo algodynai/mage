@@ -1,5 +1,6 @@
 import type { AgentConfig } from "@mage/shared";
 import { getAgent } from "../config/index.js";
+import { oneLine } from "../history/condense.js";
 import { activityExcerpt } from "../durable/feed.js";
 import type { LoopMemory } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
@@ -10,7 +11,7 @@ import type { RoomStore, RoomSummary } from "../rooms/store.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { agentReadState, conversationSeenAt } from "./agent-read-store.js";
 import {
-  conversationId, readHandledReplies, readQuestions, readStoredQuestions, setHandledReply, setQuestionPlace,
+  closedShowsMs, conversationId, readHandledReplies, readQuestions, readStoredQuestions, setHandledReply, setQuestionPlace,
   type HandledReplies, type Question, type QuestionPlace,
 } from "./question-store.js";
 import { names, questionCheckOn } from "./questions.js";
@@ -36,6 +37,12 @@ export type OpenLoop = {
   /** The last two only on a posted item. */
   source?: { url: string; title?: string };
   key?: string;
+};
+
+/** An item that an agent or the memory keeper closed, under the ID that it has when it is open. */
+export type ClosedLoop = Pick<OpenLoop, "id" | "agent" | "place" | "text" | "href" | "source"> & {
+  type: "question" | "loop" | "thread";
+  closed: { at: number; by: "agent" | "keeper"; reason?: string; unanswered: boolean };
 };
 
 export type OpenLoopExchange = {
@@ -205,6 +212,45 @@ async function listedQuestions(input: OpenLoopsInput): Promise<Question[]> {
   return questionCheckOn() ? questions : questions.filter(({ key }) => key !== undefined);
 }
 
+const stillShows = (at: number) => at > Date.now() - closedShowsMs;
+
+/** The record as the list gives it. The reason is one line. */
+function closedRecord(at: number, by: "agent" | "keeper", reason: string | undefined, unanswered: boolean): ClosedLoop["closed"] {
+  const line = oneLine(reason ?? "").slice(0, textLength);
+  return { at, by, ...(line && { reason: line }), unanswered };
+}
+
+/** An open item as a closed one: the same ID, names, text and link. */
+const asClosed = ({ id, type, agent, place, text, href: link, source }: OpenLoop, closed: ClosedLoop["closed"]): ClosedLoop =>
+  ({ id, type: type as ClosedLoop["type"], agent, place, text, href: link, ...(source && { source }), closed });
+
+/** The questions and posted items that their agents withdrew. */
+async function closedQuestions(input: OpenLoopsInput): Promise<ClosedLoop[]> {
+  const records = (await readStoredQuestions(input.dataDir, input.userId)).filter((question) =>
+    question.closed && question.handled && stillShows(question.handled) && (questionCheckOn() || question.key !== undefined));
+  if (!records.length) return [];
+  const byId = new Map(records.map((question) => [question.id, question]));
+  return (await questionLoops(input, records)).map((loop) => {
+    const { handled, closed, waiting } = byId.get(loop.id)!;
+    return asClosed(loop, closedRecord(handled!, "agent", closed!.reason, waiting !== false && !closed!.answered));
+  });
+}
+
+/** The private threads that their agents closed. */
+async function closedThreads({ agents, web, userId }: OpenLoopsInput): Promise<ClosedLoop[]> {
+  const closed = await Promise.all(agents.map(async (agent) =>
+    (await web.loopClosedThreads(agent, userId ?? "local")).map(({ id, title, at, reason }): ClosedLoop => ({
+      id: loopId("a", agent.id, id),
+      type: "thread",
+      agent: localAgent(agent),
+      place: { kind: "thread", thread: { id, title } },
+      text: activityExcerpt(title, textLength),
+      href: href("/chat/" + encodeURIComponent(agent.id), id),
+      closed: closedRecord(at, "agent", reason, false),
+    }))));
+  return closed.flat();
+}
+
 /** The questions that wait, and the posted loops. */
 async function postedAndAsked(input: OpenLoopsInput): Promise<{ questions: OpenLoop[]; quiet: OpenLoop[]; asked: Asked }> {
   const asked: Asked = new Map();
@@ -257,10 +303,12 @@ async function memoryDocuments({ web, rooms, userId }: OpenLoopsInput, agents: A
   }));
 }
 
-async function memoryLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
+/** The open loops of the memory documents, and the ones that an agent or the keeper closed. */
+async function memoryLoops(input: OpenLoopsInput): Promise<{ open: OpenLoop[]; closed: ClosedLoop[] }> {
   const user = input.userId ?? "local";
-  return (await memoryDocuments(input, input.agents)).flatMap(({ agent, key, topics, place, href: link }) =>
-    topics.map(({ id, title, question, waitsOn, due, updatedAt }): OpenLoop => {
+  const documents = await memoryDocuments(input, input.agents);
+  const loops = documents.map(({ agent, key, topics, closed, place, href: link }) => {
+    const loop = ({ id, title, question, waitsOn, due, updatedAt }: LoopMemory["topics"][number]): OpenLoop => {
       // On a shared gateway, "user" names no person outside the private memory.
       const waiting = !!question && !!waitsOn && ((waitsOn === "user" && (key === "user:" + user || input.userId === undefined)) ||
         names(waitsOn, roomPerson(user).name));
@@ -273,7 +321,19 @@ async function memoryLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
         ...(waiting && due && { due }),
         ...(updatedAt !== undefined && { at: updatedAt }),
       };
-    }));
+    };
+    return {
+      open: topics.map(loop),
+      closed: closed.map((record) => {
+        const item = loop(record);
+        const { at, by, reason, answered } = record.closed;
+        // The keeper gives no fact about an answer.
+        return asClosed(item, closedRecord(at, by === "keeper" ? "keeper" : "agent", reason,
+          by === "agent" && item.status === "waiting" && !answered));
+      }),
+    };
+  });
+  return { open: loops.flatMap(({ open }) => open), closed: loops.flatMap(({ closed }) => closed) };
 }
 
 /** The memory document of a memory item. Undefined for an unknown one and for a forbidden one. */
@@ -310,7 +370,7 @@ const byWait = (a: OpenLoop, b: OpenLoop) => (a.due ?? "9999-99-99").localeCompa
 export async function openLoopWaits(input: OpenLoopsInput): Promise<boolean> {
   // A question that waits makes the memory read unnecessary.
   if ((await postedAndAsked(input)).questions.length) return true;
-  return (await memoryLoops(input)).some(({ status }) => status === "waiting");
+  return (await memoryLoops(input)).open.some(({ status }) => status === "waiting");
 }
 
 const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
@@ -321,6 +381,11 @@ export const compareOpenLoops = (a: OpenLoop, b: OpenLoop) => statusOrder[a.stat
 
 /** The open loops of one user, grouped by status and in display order. */
 export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
+  return (await readLoops(input)).items;
+}
+
+/** The open loops, and what agents and the keeper closed in the last 7 days, newest close first. */
+export async function readLoops(input: OpenLoopsInput): Promise<{ items: OpenLoop[]; closed: ClosedLoop[] }> {
   const user = input.userId ?? "local";
   const { questions, quiet, asked } = await postedAndAsked(input);
   const handled = await readHandledReplies(input.dataDir, input.userId);
@@ -329,11 +394,15 @@ export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> 
     // The private reads take time: check the access again, without a gap before the room reads.
     if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user, asked, handled));
   }
-  const memory = await memoryLoops(input);
+  const records = [...await closedThreads(input), ...await closedQuestions(input)];
+  const { open: memory, closed } = await memoryLoops(input);
+  records.push(...closed);
   loops.push(...quiet, ...memory.filter(({ status }) => status !== "waiting"));
   const sorted = [...questions, ...memory.filter(({ status }) => status === "waiting"), ...loops].sort(compareOpenLoops);
   // The memory read takes time: check the room rows again.
-  return sorted.filter(({ place: { room } }) => !room || (!input.rooms!.isArchived(room.id) && input.rooms!.mayAccess(room.id, user)));
+  const open = ({ place: { room } }: Pick<OpenLoop, "place">) =>
+    !room || (!input.rooms!.isArchived(room.id) && input.rooms!.mayAccess(room.id, user));
+  return { items: sorted.filter(open), closed: records.filter(open).sort((a, b) => b.closed.at - a.closed.at) };
 }
 
 async function privateExchange(
@@ -424,6 +493,8 @@ export async function setOpenLoopHandled(
     // A handled question is not listed: Undo finds it in the store.
     const question = (await readStoredQuestions(input.dataDir, input.userId)).find((question) => question.id === id);
     if (!question || !(await questionLoops(input, [question])).length) return false;
+    // A posted item stays in the store for 30 days, so the Undo of an agent's close has its own limit.
+    if (!handled && question.closed && !stillShows(question.handled!)) return false;
     if (handled && answered !== undefined && question.key !== undefined && !question.where) {
       // Only a private thread of the user with the agent of the item.
       const agent = input.agents.find((agent) => agent.id === question.agentId)!;

@@ -44,7 +44,7 @@ function result(gateway: Gateway, id: string) {
   return { isError: message.isError, text: block?.type === "text" ? block.text : "" };
 }
 
-const threadClose = (id: string, thread?: string) => ({ tool: "thread_close", id, args: { ...(thread !== undefined && { thread }) } as Record<string, string> });
+const threadClose = (id: string, thread?: string) => ({ tool: "thread_close", id, args: { reason: "Settled.", ...(thread !== undefined && { thread }) } as Record<string, string> });
 
 it("closes idle threads from Main, by ID and by reference, with the close note", async () => {
   const gateway = await startDurableTestGateway();
@@ -265,7 +265,7 @@ it("closes the current thread of a CLI runtime through the runtime tool server",
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     })).json();
     listed = (await call("tools/list")).result.tools.map(({ name }: { name: string }) => name);
-    const { result } = await call("tools/call", { name: "thread_close", arguments: {} });
+    const { result } = await call("tools/call", { name: "thread_close", arguments: { reason: "Settled." } });
     return { text: result.content[0].text };
   });
   const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run)] });

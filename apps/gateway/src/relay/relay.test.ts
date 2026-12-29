@@ -2133,7 +2133,7 @@ describe("desktop relay: chat relay", () => {
     const computer = vi.spyOn(os, "hostname").mockReturnValue("orchard-desktop");
     const prefix = localBase + "/api/relay/gateways/loc/api/me";
     try {
-      expect(await (await fetch(prefix + "/open-loops")).json()).toEqual({ questionCheck: true, items: [
+      expect(await (await fetch(prefix + "/open-loops")).json()).toEqual({ questionCheck: true, closed: [], items: [
         item("lent@loc", "iris", {
           text: "lent", gateway: "loc",
           agent: { id: "iris@loc", name: "Iris", avatar: "/api/relay/gateways/loc/api/rooms/shed/agent-avatar?agent=iris&v=a1" },

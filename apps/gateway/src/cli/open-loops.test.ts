@@ -70,6 +70,13 @@ describe("mage open-loops in a job script", () => {
     expect(result.output).toEqual(['{"status":"withdrawn"}']);
   });
 
+  it("sends the reason of a withdraw, and that the person answered", async () => {
+    const result = await run(() => Response.json({ status: "withdrawn" }),
+      "withdraw", "--key", "ORC-1", "--reason", "The east gate.", "--answered");
+    expect(result.requests[0]!.body).toEqual({ tool: "open_loops_withdraw", ...identity,
+      args: { key: "ORC-1", reason: "The east gate.", answered: true } });
+  });
+
   it("refuses another agent without a request", async () => {
     const result = await run(() => Response.json(posted), "post", ...gate, "--agent", "scout");
     expect(result).toMatchObject({ requests: [], output: [], exitCode: 1,
@@ -118,5 +125,14 @@ describe("mage open-loops outside a run", () => {
   it("says that it cannot reach the gateway", async () => {
     const result = await run(() => { throw new TypeError("fetch failed"); }, "post", ...gate, "--agent", "pilot");
     expect(result).toMatchObject({ output: [], errors: ["Cannot reach the gateway at http://localhost:4000."], exitCode: 1 });
+  });
+});
+
+describe("mage open-loops withdraw outside a run", () => {
+  it("sends the reason and the answer to the route", async () => {
+    const result = await run(() => Response.json({ status: "withdrawn" }),
+      "withdraw", "--agent", "pilot", "--key", "ORC-1", "--reason", "The east gate.", "--answered");
+    expect(result.requests[0]).toMatchObject({ method: "DELETE",
+      body: { agent: "pilot", key: "ORC-1", reason: "The east gate.", answered: true } });
   });
 });

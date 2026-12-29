@@ -39,10 +39,11 @@ const postFields = {
 };
 
 /** The run of a tool call, from what the gateway set. */
-function postingRun({ agent, config, userId, actorKind, actorUserId, run }: ExtensionAgentToolContext): PostingRun {
+function postingRun({ agent, config, userId, actorKind, actorUserId, sessionId, run }: ExtensionAgentToolContext): PostingRun {
   return {
     agent, config, userId: actorKind === "user" ? actorUserId : userId,
     chatOwnerId: userId, chatRef: run?.reportConversationRef,
+    readerId: run?.openLoopsReader?.userId, roomId: /^room:([^/]+)/.exec(sessionId ?? "")?.[1],
   };
 }
 
@@ -96,8 +97,12 @@ export const openLoopsExtension: Extension = {
       },
       {
         name: "open_loops_withdraw",
-        description: "Withdraw an item that you posted with open_loops_post, when it is settled elsewhere.",
-        parameters: parameters(["key"], { key }, multiUser),
+        description: "Withdraw your item when it is settled: one that you posted, by key, or a question of open_loops_list, by id. " +
+          "The person reads the reason.",
+        parameters: parameters(["reason"], {
+          key, id: { type: "string", description: "From open_loops_list, instead of key." }, reason: text(2_000, "One line."),
+          answered: { type: "boolean", description: "True when the person answered it, here or elsewhere." },
+        }, multiUser),
         execute: async (args, call) => withdrawOpenLoop(postingRun(call), args),
       },
     ];

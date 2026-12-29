@@ -11,6 +11,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Open loops API: `closed` lists what agents and the memory keeper closed in the last 7 days, with the time, the reason and whether your answer was missing. The calls of Undo reopen an item. Linked gateways are included.
+- ⚠ **BREAKING** Agents give a reason when they close: `thread_close` needs `reason`, `open_loops_withdraw` and `mage open-loops withdraw` need `reason` (`--reason`), and `topics_update` needs `note` to resolve or drop an open loop. `open_loops_list` gives the `id` of the agent's own items, and withdraw takes it.
 - Open loops: agents can read your list with `open_loops_list`, so you can ask any agent "what is open?". The list includes your linked gateways and names a gateway that did not answer. In a room that other people can read, it holds only the items of that room. A run that no person started gets no list.
 - Open loops page: the items of linked gateways show in the same sections, with the same actions, also on a phone. A gateway that does not answer is named in a note with **Try again**. The rail dot also shows for a linked item (`waiting` in `GET /api/me/agent-activity`).
 - Open loops API: your gateway can read the list of each linked gateway, open an item, and mark it as handled or undo that. Names, avatars and links work on this gateway. A reply or a room thread that you read here is read on the linked gateway too. A linked gateway of version 0.33 or older moves its sidebar mark for your account instead.

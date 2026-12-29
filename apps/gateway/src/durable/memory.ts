@@ -13,17 +13,22 @@ const MAX_WAITS_ON_CHARS = 100;
 /** The length that the open-loops list uses for its excerpts. */
 const MAX_QUESTION_CHARS = 240;
 /** How long the record of a closed loop stays. */
-const CLOSED_MS = 7 * 24 * 3_600_000;
+export const CLOSED_MS = 7 * 24 * 3_600_000;
+
+/** The records of the last 7 days. The store removes an old one only at the next close. */
+export function recentClosed(doc: Readonly<Memory>, at: number): ClosedTopic[] {
+  return (doc.closed ?? []).filter((record) => at - record.closed.at <= CLOSED_MS);
+}
 
 const topicKind = z.enum(["open", "decision", "digest"]);
 export type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[]; createdAt?: number; updatedAt?: number;
   /** Only an open topic has these three. `waitsOn` is "user" or the name of a person. `due` is YYYY-MM-DD. */
   waitsOn?: string; question?: string; due?: string };
-type ClosedLoop = Topic & { closed: { by: string; at: number; reason?: string } };
+export type ClosedTopic = Topic & { closed: { by: string; at: number; reason?: string; answered?: boolean } };
 type Drift = { note: string; at: number; refs: string[] };
 type Plan = { goals: string[]; nextSteps: string[]; updatedAt: number | null };
 type MemorySource = { through: EntryId | null; last: EntryId; name: string; qualifiedThrough?: EntryId };
-type Memory = { topics: Topic[]; drift: Drift[]; plan: Plan; through: EntryId | null; sources?: Record<number, MemorySource>; teamDigestsThrough?: number; hygieneAt?: number; closed?: ClosedLoop[] };
+type Memory = { topics: Topic[]; drift: Drift[]; plan: Plan; through: EntryId | null; sources?: Record<number, MemorySource>; teamDigestsThrough?: number; hygieneAt?: number; closed?: ClosedTopic[] };
 /** Caps each kind. A loop that waits for a person always stays and does not count. */
 function keepTopics(topics: Topic[], changed: ReadonlySet<string>): Topic[] {
   return topicKind.options.flatMap((kind) => {
@@ -66,14 +71,15 @@ function newIds(doc: Readonly<Memory>) {
  */
 function closedAfter(
   doc: Readonly<Memory>, next: readonly Topic[], by: string, at: number, reason: (id: string) => string | undefined,
-): ClosedLoop[] | undefined {
+  answered?: boolean,
+): ClosedTopic[] | undefined {
   const open = new Set(next.filter(({ kind }) => kind === "open").map(({ id }) => id));
   const closed = doc.topics.filter(({ id, kind }) => kind === "open" && !open.has(id)).map((topic) => {
     const why = reason(topic.id);
-    return { ...topic, refs: [...topic.refs], closed: { by, at, ...(why && { reason: why }) } };
+    return { ...topic, refs: [...topic.refs], closed: { by, at, ...(why && { reason: why }), ...(answered && { answered }) } };
   });
   if (!closed.length) return doc.closed;
-  return [...(doc.closed ?? []).filter((record) => at - record.closed.at <= CLOSED_MS), ...closed];
+  return [...recentClosed(doc, at), ...closed];
 }
 
 /**
@@ -92,7 +98,7 @@ export function setLoopClosed(
   }
   if (open || (closed && record)) return "unchanged";
   if (!record) return "missing";
-  const topic: Topic & Partial<Pick<ClosedLoop, "closed">> = { ...record, refs: [...record.refs] };
+  const topic: Topic & Partial<Pick<ClosedTopic, "closed">> = { ...record, refs: [...record.refs] };
   delete topic.closed;
   doc.closed = doc.closed!.filter((item) => item !== record);
   doc.topics = [...doc.topics.filter((item) => item.id !== id), topic];
@@ -141,7 +147,7 @@ export function applyPlan(doc: Readonly<Memory>, input: unknown, at: number): Me
 
 const topicEdit = z.object({
   id: z.string().min(1).optional(), action: z.enum(["resolve", "drop", "save"]), note: z.string().optional(), title: z.string().optional(),
-  waitsOn: z.unknown(), question: z.unknown(), due: z.unknown(),
+  waitsOn: z.unknown(), question: z.unknown(), due: z.unknown(), answered: z.boolean().optional(),
 }).strict();
 const nullableString = (maxLength?: number) => ({ anyOf: [{ type: "string", ...(maxLength && { maxLength }) }, { type: "null" }] });
 export const topicEditParameters = {
@@ -154,6 +160,7 @@ export const topicEditParameters = {
     waitsOn: nullableString(),
     question: { type: "string" },
     due: { type: "string", description: "YYYY-MM-DD" },
+    answered: { type: "boolean" },
   },
   required: ["action"],
   additionalProperties: false,
@@ -166,6 +173,10 @@ export function editTopic(doc: Memory, input: unknown, at: number, by: "agent" |
   const topic = doc.topics.find((item) => item.id === edit.id);
   if (edit.id !== undefined ? !topic : action !== "save") throw new Error(`Unknown memory topic: ${edit.id}`);
   if (topic && action !== "drop" && topic.kind !== "open") throw new Error(`Memory topic ${topic.id} is not open.`);
+  // A person closes from the list and gives no reason. An agent says why, and the person reads it.
+  if (by === "agent" && action !== "save" && topic!.kind === "open" && !oneLine(note ?? "")) {
+    throw new Error("note is required: give the reason of the close in one line.");
+  }
   const id = topic?.id ?? newIds(doc)();
   let next: Topic | undefined;
   if (action === "resolve") {
@@ -180,7 +191,7 @@ export function editTopic(doc: Memory, input: unknown, at: number, by: "agent" |
   const topics = next
     ? topic ? doc.topics.map((item) => item.id === id ? next : item) : [...doc.topics, next]
     : doc.topics.filter((item) => item.id !== id);
-  const closed = closedAfter(doc, topics, by, at, () => oneLine(note ?? "").slice(0, MAX_NOTE_CHARS));
+  const closed = closedAfter(doc, topics, by, at, () => oneLine(note ?? "").slice(0, MAX_NOTE_CHARS), edit.answered);
   if (closed) doc.closed = closed;
   doc.topics = next ? keepTopics([...topics], new Set([id])) : topics;
   return { id, action };

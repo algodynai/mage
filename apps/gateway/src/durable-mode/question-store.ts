@@ -39,7 +39,12 @@ export type Question = {
   runAt?: number;
   /** When the person was done with it. It stays one day for Undo. */
   handled?: number;
+  /** Only on an item that its agent withdrew, at `handled`. */
+  closed?: AgentClose;
 };
+
+/** What an agent says when it closes its item. `answered`: the person answered the question, here or elsewhere. */
+export type AgentClose = { reason: string; answered?: boolean };
 
 export type QuestionReply = Pick<Question, "agentId" | "agentName"> & {
   replyKey: string;
@@ -54,8 +59,10 @@ const same = (a: QuestionPlace | undefined, b: QuestionPlace) => !!a && a.every(
 const normal = (text: string) => text.trim().toLowerCase();
 export const isUserId = (userId: string) => /^[a-zA-Z0-9_-]{1,100}$/.test(userId);
 const day = 24 * 60 * 60 * 1000;
+/** How long an item that an agent closed shows, and how long it can reopen. */
+export const closedShowsMs = 7 * day;
 /** A posted item stays longer, so that a monthly job finds its thread again under the same key. */
-const keepHandled = ({ key }: Question) => (key === undefined ? 1 : 30) * day;
+const keepHandled = ({ key, closed }: Question) => key !== undefined ? 30 * day : closed ? closedShowsMs : day;
 
 /** The conversation of a place, as the ID of its reply item. */
 export const conversationId = (where: QuestionPlace) => Buffer.from(JSON.stringify(where)).toString("base64url");
@@ -132,7 +139,7 @@ export async function setHandledQuestions(
   const { before } = await withQuestions(dataDir, userId, (questions) => {
     if (!questions.some(changes)) return;
     const now = Date.now();
-    return questions.map((item) => changes(item) ? { ...item, handled: handled ? now : undefined } : item);
+    return questions.map((item) => changes(item) ? { ...item, handled: handled ? now : undefined, closed: undefined } : item);
   });
   const changed = before.filter(changes);
   if (handled) {
@@ -151,7 +158,7 @@ export async function openQuestionsAt(dataDir: string, userId: string | undefine
 export type JobAlert = { failed: boolean; runAt: number; status: (count: number) => string };
 
 /** An agent finds only its posted items, and the scheduler only the items of jobs. One key can name one of each. */
-const posted = (item: Question, agentId: string, key: string, job: boolean) =>
+export const posted = (item: Question, agentId: string, key: string, job: boolean) =>
   item.agentId === agentId && item.key === key && (item.count !== undefined) === job;
 
 /** Stores a posted item, or updates the one of the same agent, key and source. True when the item is new. */
@@ -184,14 +191,19 @@ export async function postQuestion(
   return created;
 }
 
-/** Marks a posted item as handled. False when this agent has no item with the key. A job takes only the item of a failure away. */
-export async function withdrawQuestion(dataDir: string, userId: string | undefined, agentId: string, key: string, job = false): Promise<boolean> {
+/**
+ * Takes away the first item that `matches`. False when there is none. An agent gives `closed`, which makes the
+ * record. A job clears its own item, so it gives none. A handled item stays as it is.
+ */
+export async function withdrawQuestion(
+  dataDir: string, userId: string | undefined, matches: (question: Question) => boolean, closed?: AgentClose,
+): Promise<boolean> {
   let found = false;
   await withQuestions(dataDir, userId, (questions) => {
-    const index = questions.findIndex((item) => posted(item, agentId, key, job) && (!job || item.failed === true));
+    const index = questions.findIndex(matches);
     found = index >= 0;
     if (!found || questions[index]!.handled) return;
-    return questions.map((item, at) => at === index ? { ...item, handled: Date.now() } : item);
+    return questions.map((item, at) => at === index ? { ...item, handled: Date.now(), closed } : item);
   });
   return found;
 }

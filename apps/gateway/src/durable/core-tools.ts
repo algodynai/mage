@@ -22,7 +22,8 @@ const threadClose = {
   description: "Close a thread. Default: the current one, after your reply.",
   parameters: {
     type: "object",
-    properties: { thread: { type: "string", description: "ID or thread:<id>" } },
+    properties: { thread: { type: "string", description: "ID or thread:<id>" }, reason: { type: "string", description: "The user reads it." } },
+    required: ["reason"],
   },
 };
 

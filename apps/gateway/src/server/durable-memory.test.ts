@@ -610,7 +610,7 @@ it("keeps agent drops and resolutions when a pending keeper reply edits the same
   const send = (text: string, id: string) => gateway.send("local", text, { clientSendId: id });
   try {
     gateway.script("Both items are pending.", "I checked the inventory.",
-      { tool: "topics_update", id: "drop-order", args: { id: "t_1", action: "drop" } },
+      { tool: "topics_update", id: "drop-order", args: { id: "t_1", action: "drop", note: "Ordered." } },
       { tool: "topics_update", id: "resolve-gate", args: { id: "t_2", action: "resolve", note: "Use the south gate." } },
       { tool: "topics_update", id: "ask-bags", args: { id: "t_3", action: "save", question: "How many large bags?" } },
       "Updated the items.",

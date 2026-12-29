@@ -124,6 +124,8 @@ it("replaces and removes alerts as the job fails, speaks and works again", async
     expect(await items(gateway)).toEqual([]);
     expect(worked.state).toMatchObject({ lastStatus: "ok" });
     expect(worked.state.lastDelivery).toBeUndefined();
+    // The job cleared its own item: no agent closed it.
+    expect((await call(gateway, "local", "/api/me/open-loops")).closed).toEqual([]);
 
     await fails(gateway);
     await run(gateway, id);
@@ -191,7 +193,7 @@ it("keeps the item of a job apart from an item that an agent posted under its ke
     const tool = (name: string, args: object) => call(gateway, "local", "/internal/tools", "POST",
       { tool: name, args, agentId: "pilot", agentToken: token, sessionId: "scheduler:beds:1", runId: "1" });
     await tool("open_loops_post", { key, question: "Which bed second?", context: "", count: 9, failed: true });
-    await tool("open_loops_withdraw", { key });
+    await tool("open_loops_withdraw", { key, reason: "Settled." });
     expect((await items(gateway)).find((item) => item.id === alert.id)).toEqual(alert);
   } finally {
     await gateway.close();

@@ -5,7 +5,7 @@ import type { DurableWeb } from "../durable/web.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
 import { personId, postOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
-import { listOpenLoops, openLoopExchange, setOpenLoopHandled, type OpenLoopsInput } from "./open-loops.js";
+import { openLoopExchange, readLoops, setOpenLoopHandled, type OpenLoopsInput } from "./open-loops.js";
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
@@ -70,7 +70,7 @@ export function createOpenLoopRoutes(deps: OpenLoopDeps): Hono {
   routes.get("/me/open-loops", async (c) => {
     const found = await caller(c);
     if (!found) return c.json({ error: "Unauthorized" }, 401);
-    return c.json({ items: found.input ? await listOpenLoops(found.input) : [], questionCheck: questionCheckOn() });
+    return c.json({ ...(found.input ? await readLoops(found.input) : { items: [], closed: [] }), questionCheck: questionCheckOn() });
   });
   routes.get("/me/open-loops/exchange", async (c) => {
     const found = await caller(c);

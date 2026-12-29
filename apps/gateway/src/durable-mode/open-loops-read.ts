@@ -42,9 +42,11 @@ function age(since: number, now: number) {
 type ListedLoop = OpenLoop & { gateway?: string };
 
 /** One item as the agent reads it: names in place of IDs, and a full link. */
-function resultItem(item: ListedLoop, baseUrl: string, now: number) {
-  const { type, status, agent, gateway, place: { kind, room, thread }, text, due, at, href, source } = item;
+function resultItem(item: ListedLoop, agentId: string, baseUrl: string, now: number) {
+  const { id, type, status, agent, gateway, place: { kind, room, thread }, text, due, at, href, source } = item;
   return {
+    // Only what the agent can withdraw by ID: its own questions and posted items on this gateway.
+    ...(agent.id === agentId && !gateway && id.startsWith("q_") && { id }),
     type, status, agent: agent.name, agentId: agent.id, ...(gateway && { gateway }),
     place: { kind, ...(room && { room: room.name }), ...(thread && { thread: thread.title }) },
     text, ...(due && { due }),
@@ -91,6 +93,22 @@ async function linkedLoops() {
 const ofRoom = ({ place, href }: OpenLoop, roomId: string) =>
   place.room?.id === roomId || (place.kind === "memory" && href === "/rooms/" + encodeURIComponent(roomId));
 
+/** True when the list of a run in this room holds only the items of the room. */
+const othersRead = (roomId: string | undefined, userId: string) =>
+  roomId !== undefined && openLoopHost()!.rooms!.othersMayRead(roomId, userId);
+
+/**
+ * The local items that `open_loops_list` can show in a run of this person, by ID. Undefined when the person cannot
+ * use the list. `roomId` is the room of the run.
+ */
+export async function shownInRun({ agent, config }: Pick<ExtensionAgentToolContext, "agent" | "config">, userId: string, roomId?: string) {
+  if (!openLoopHost() || !await assertMayGet({ agent, config }, userId).then(() => true, () => false)) return;
+  const local = await listOpenLoops(await listInput(userId, config.extensions?.multiUser?.enabled === true));
+  // Who reads the room is checked after the reads.
+  const shared = othersRead(roomId, userId);
+  return new Set((shared ? local.filter((item) => ofRoom(item, roomId!)) : local).map(({ id }) => id));
+}
+
 /**
  * The Open loops list for the person of a tool call. The host alone says who that is: nothing of it comes from the
  * arguments. Read only.
@@ -104,13 +122,12 @@ export async function readOpenLoops({ agent, config, run }: ExtensionAgentToolCo
   await assertMayGet({ agent, config }, reader.userId);
   const multiUser = config.extensions?.multiUser?.enabled === true;
   const { roomId, userId } = reader;
-  const othersRead = () => roomId !== undefined && openLoopHost()!.rooms!.othersMayRead(roomId, userId);
   // A room that others can read takes nothing from a linked gateway, so no request goes there.
-  const linked = othersRead() ? { items: [], missing: [] } : await linkedLoops();
+  const linked = othersRead(roomId, userId) ? { items: [], missing: [] } : await linkedLoops();
   // The local list comes last: its access checks then hold for the answer, also after a slow linked gateway.
   const local: ListedLoop[] = await listOpenLoops(await listInput(userId, multiUser));
   // Who reads the room is checked after the reads, just before the answer.
-  const shared = othersRead();
+  const shared = othersRead(roomId, userId);
   const items = shared ? local.filter((item) => ofRoom(item, roomId!)) : [...local, ...linked.items].sort(compareOpenLoops);
   const missingGateways = shared ? [] : linked.missing;
   const part = items.slice(offset, offset + partSize);
@@ -125,7 +142,7 @@ export async function readOpenLoops({ agent, config, run }: ExtensionAgentToolCo
   const now = Date.now();
   const baseUrl = resolveWebBaseUrl(config);
   return {
-    items: part.map((item) => resultItem(item, baseUrl, now)),
+    items: part.map((item) => resultItem(item, agent.id, baseUrl, now)),
     total: items.length, counts, remaining, missingGateways, questionCheck: questionCheckOn(),
     ...(notes.length > 0 && { note: notes.join(" ") }),
   };

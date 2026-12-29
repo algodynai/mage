@@ -188,7 +188,7 @@ it("trims a legacy 32-loop document to the open cap on the next keeper apply but
   const legacy = { ...emptyMemory(), topics };
   expect(apply(legacy, { topics: [] }, new Set()).topics).toEqual(topics.slice(0, 12));
 
-  editTopic(legacy, { action: "drop", id: "loop-0" }, 200, "agent");
+  editTopic(legacy, { action: "drop", note: "Done.", id: "loop-0" }, 200, "agent");
   expect(legacy.topics).toEqual(topics.slice(1));
 });
 
@@ -256,14 +256,23 @@ it("saves a waiting loop, keeps fields left out, clears them with null, and drop
   editTopic(doc, { action: "save", id: "t_1", waitsOn: null }, 300, "agent");
   expect(doc.topics).toEqual([{ id: "t_1", kind: "open", title: "Gate", note: "Still stopped.", refs: [], createdAt: 100, updatedAt: 300 }]);
   editTopic(doc, { action: "save", id: "t_1", ...waiting }, 400, "agent");
-  editTopic(doc, { action: "resolve", id: "t_1" }, 500, "agent");
+  editTopic(doc, { action: "resolve", note: "Still stopped.", id: "t_1" }, 500, "agent");
   expect(doc.topics).toEqual([{ id: "t_1", kind: "decision", title: "Gate", note: "Still stopped.", refs: [], createdAt: 100, updatedAt: 500 }]);
+});
+
+it("refuses the close of an open loop by an agent without a note, and keeps the loop", () => {
+  const doc = gateDoc();
+  for (const action of ["drop", "resolve"]) {
+    expect(() => editTopic(doc, { id: "t_1", action }, 500, "agent")).toThrow("note is required");
+    expect(() => editTopic(doc, { id: "t_1", action, note: " " }, 500, "agent")).toThrow("note is required");
+  }
+  expect(doc.topics).toEqual([loop]);
 });
 
 it("requires a title and a note for a new loop and refuses to save a decision", () => {
   const doc = emptyMemory();
   expect(() => editTopic(doc, { action: "save", title: "Gate" }, 100, "agent")).toThrow();
-  expect(() => editTopic(doc, { action: "drop" }, 100, "agent")).toThrow();
+  expect(() => editTopic(doc, { action: "drop", note: "Done." }, 100, "agent")).toThrow();
   doc.topics = [{ id: "t_1", kind: "decision", title: "Gate", note: "South.", refs: [] }];
   expect(() => editTopic(doc, { action: "save", id: "t_1", note: "North." }, 100, "agent")).toThrow("not open");
 });
@@ -295,10 +304,9 @@ const gateDoc = () => ({ ...emptyMemory(), topics: [{ ...loop, refs: [...loop.re
 it.each([
   ["drop", "Built.", { at: 500, by: "agent", reason: "Built." }],
   ["resolve", "Use the south gate.", { at: 500, by: "agent", reason: "Use the south gate." }],
-  ["drop", undefined, { at: 500, by: "agent" }],
 ] as const)("records a %s by an agent with the loop as it was (note: %s)", (action, note, closed) => {
   const doc = gateDoc();
-  editTopic(doc, { id: "t_1", action, ...(note && { note }) }, 500, "agent");
+  editTopic(doc, { id: "t_1", action, note }, 500, "agent");
   expect(doc.closed).toEqual([{ ...loop, closed }]);
 });
 
@@ -315,7 +323,7 @@ it.each([
 
 it("writes no record for a dropped decision", () => {
   const doc = { ...emptyMemory(), topics: [{ id: "t_1", kind: "decision" as const, title: "Gate", note: "South.", refs: [] }] };
-  editTopic(doc, { id: "t_1", action: "drop" }, 500, "agent");
+  editTopic(doc, { id: "t_1", action: "drop", note: "Done." }, 500, "agent");
   expect(doc.closed).toBeUndefined();
 });
 
@@ -324,10 +332,10 @@ it("removes records older than 7 days at the next close and does not reuse the I
   const doc = emptyMemory();
   const add = (at: number) => editTopic(doc, { action: "save", title: "Gate", note: "Stopped." }, at, "agent").id;
   add(0);
-  editTopic(doc, { id: "t_1", action: "drop" }, 0, "agent");
+  editTopic(doc, { id: "t_1", action: "drop", note: "Done." }, 0, "agent");
   expect(add(day)).toBe("t_2");
   expect(apply(doc, { topics: [{ kind: "open", title: "Roof", note: "Waiting." }] }, new Set()).topics.map(({ id }) => id)).toContain("t_3");
-  editTopic(doc, { id: "t_2", action: "drop" }, 7 * day + 1, "agent");
+  editTopic(doc, { id: "t_2", action: "drop", note: "Done." }, 7 * day + 1, "agent");
   expect(doc.closed!.map(({ id }) => id)).toEqual(["t_2"]);
 });
 

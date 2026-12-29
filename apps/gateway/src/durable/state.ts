@@ -185,6 +185,10 @@ export type ThreadRecord = {
   digestedGeneration?: number;
   /** The generation for which the agent asked to close its own thread. A reopen makes it stale. */
   closeRequest?: number;
+  /** The reason of that request. */
+  closeReason?: string;
+  /** Set when the agent closed the thread. A reopen raises the generation, so it is then stale. */
+  agentClose?: { reason: string; at: number; generation: number };
 };
 
 export function closeRequested(thread: ThreadRecord) {

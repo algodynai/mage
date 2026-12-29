@@ -1,5 +1,5 @@
 import { getAgent } from "../config/index.js";
-import type { OpenLoop } from "../durable-mode/open-loops.js";
+import type { ClosedLoop, OpenLoop } from "../durable-mode/open-loops.js";
 import { addGatewaySuffix, isSupportedRemoteAgentId } from "./agent-id.js";
 import { suffixAgentIds, suffixAvatarUrl } from "./remote.js";
 
@@ -15,10 +15,11 @@ function localHref(href: string, gatewayName: string): string {
  * agent with the exact ID of a local agent is left out: its actions would reach the local agent.
  */
 export function suffixOpenLoops(body: unknown, gatewayName: string): unknown {
-  const list = body as { items: OpenLoop[] };
+  // An older gateway sends no closed items.
+  const list = body as { items: OpenLoop[]; closed?: ClosedLoop[] };
   // A room serves the avatars of its agents, so their URLs go through the relay.
   const relay = `/api/relay/gateways/${encodeURIComponent(gatewayName)}`;
-  const items = list.items.flatMap((item) => {
+  const suffixed = <Item extends OpenLoop | ClosedLoop>(entries: Item[]) => entries.flatMap((item) => {
     if (!isSupportedRemoteAgentId(item.agent.id)) return [];
     const { room } = item.place;
     const linkedId = addGatewaySuffix(item.agent.id, gatewayName);
@@ -36,5 +37,5 @@ export function suffixOpenLoops(body: unknown, gatewayName: string): unknown {
       href: localHref(item.href, gatewayName),
     }];
   });
-  return { ...list, items };
+  return { ...list, items: suffixed(list.items), closed: suffixed(list.closed ?? []) };
 }

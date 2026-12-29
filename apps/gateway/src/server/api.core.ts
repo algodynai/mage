@@ -1970,9 +1970,10 @@ api.post("/agents/:id/threads", (c) => durableRoute(c, async (open, principal) =
   return c.json(await (await open()).createThread(principal, body.data), 201);
 }));
 
-/** A person removed a private thread: its questions go with it. */
-const dropThreadQuestions = (c: Context, userId: string) => (c.env as { durableWeb: DurableWeb }).durableWeb.questions
-  .dropThread(userId, ["a", c.req.param("id")!, c.req.param("threadId")!]);
+const threadQuestions = (c: Context) => ({
+  questions: (c.env as { durableWeb: DurableWeb }).durableWeb.questions,
+  where: ["a", c.req.param("id")!, c.req.param("threadId")!] as ["a", string, string],
+});
 
 api.post("/agents/:id/threads/:threadId/close", (c) => durableRoute(c, async (open, principal) => {
   const body = await c.req.json().catch(() => undefined);
@@ -1980,7 +1981,8 @@ api.post("/agents/:id/threads/:threadId/close", (c) => durableRoute(c, async (op
     return c.json({ error: "Supply a positive integer generation" }, 400);
   }
   const closed = await (await open()).closeThread(principal, c.req.param("threadId"), body.generation);
-  await dropThreadQuestions(c, principal);
+  const { questions, where } = threadQuestions(c);
+  await questions.closeThread(principal, where);
   return c.json(closed);
 }));
 
@@ -2004,7 +2006,8 @@ api.post("/agents/:id/threads/:threadId/reopen", (c) => durableRoute(c, async (o
 
 api.delete("/agents/:id/threads/:threadId", (c) => durableRoute(c, async (open, principal) => {
   await (await open()).deleteThread(principal, c.req.param("threadId"));
-  await dropThreadQuestions(c, principal);
+  const { questions, where } = threadQuestions(c);
+  await questions.deleteThread(principal, where);
   return c.body(null, 204);
 }));
 

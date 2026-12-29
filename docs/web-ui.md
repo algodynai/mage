@@ -216,6 +216,10 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 
 A row opens in place with the last exchange and a link to its chat, thread or room. A question row shows the exchange that asked it, then the question. An open row marks only its conversation read. A reply row leaves **New replies** when you close it. A question row stays until the question has its answer.
 
+**Close** takes an item off the list: the circle on a row, or **Close thread** or **Mark handled** in the open row. The close of a thread item closes the thread, with all its items. A room thread closes for all members. A Main or room item is only marked as handled, and its chat stays as it is. A question of a thread that is already closed is also only marked. After the close of an open row, the next item of the section opens. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
+
+Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
+
 The header counts the questions that wait. A dot on the **Open loops** rail icon shows on every page while a question waits. Without a `maintenance` model, the page says that question detection is off. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
 
 ### Agent Conversations

@@ -1,0 +1,51 @@
+import { onCleanup, onMount } from "solid-js";
+import type { OpenLoop } from "../../api/open-loops";
+import type { createOpenLoops } from "./list-state";
+
+type State = ReturnType<typeof createOpenLoops>;
+type Actions = { press(item: OpenLoop, row: HTMLButtonElement): void; close(item: OpenLoop, page: HTMLElement): void };
+
+const textField = (target: EventTarget | null) => target instanceof HTMLElement
+  ? target.closest<HTMLElement>('input, textarea, select, [contenteditable]:not([contenteditable="false"])') : null;
+
+const overlayOpen = () => [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]')]
+  .some((element) => !element.closest("[hidden]"));
+
+/** J and K move over the visible rows, E closes, Escape collapses, Command or Control Z undoes. */
+export function createKeys(state: State, actions: Actions) {
+  const onKey = (event: KeyboardEvent) => {
+    const page = document.querySelector<HTMLElement>(".open-loops");
+    if (!page || event.defaultPrevented || overlayOpen()) return;
+    const key = event.key.toLowerCase();
+    const field = textField(event.target);
+    if (key === "z" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+      const undo = state.notice()?.undo;
+      if (!undo || (field && ((field as HTMLInputElement).value || field.textContent))) return;
+      event.preventDefault();
+      return undo();
+    }
+    if (field || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const rows = [...page.querySelectorAll<HTMLButtonElement>(".open-loops-row")];
+    const focused = document.activeElement?.closest<HTMLElement>(".open-loops-item");
+    const at = rows.findIndex((row) => focused?.contains(row));
+    if (key === "j" || key === "k") {
+      event.preventDefault();
+      const next = at < 0 ? (key === "j" ? 0 : -1) : at + (key === "j" ? 1 : -1);
+      rows[next]?.focus();
+    } else if (key === "e") {
+      const item = focused && state.item(focused.dataset.id!);
+      if (!item || event.repeat) return;
+      event.preventDefault();
+      actions.close(item, page);
+    } else if (key === "escape") {
+      const item = state.openItem();
+      const row = item && rows.find((row) => row.closest<HTMLElement>(".open-loops-item")?.dataset.id === item.id);
+      if (!row) return;
+      event.preventDefault();
+      row.focus();
+      actions.press(state.item(item.id)!, row);
+    }
+  };
+  onMount(() => window.addEventListener("keydown", onKey));
+  onCleanup(() => window.removeEventListener("keydown", onKey));
+}

@@ -23,6 +23,20 @@ export type OpenLoopExchange = {
   mark?: number;
 };
 
+/** Marks an item as done with, or clears the mark. */
+export async function setOpenLoopHandled({ id, at }: Pick<OpenLoop, "id" | "at">, handled: boolean) {
+  const response = await apiFetch(API_BASE + "/me/open-loops/handled", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, at, handled }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error ?? "The request failed. Try again.");
+  }
+}
+
 async function read<T>(path: string): Promise<T> {
   const response = await apiFetch(API_BASE + path, { signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error("Open loops request failed");

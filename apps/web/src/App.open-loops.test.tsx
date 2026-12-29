@@ -111,7 +111,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const rows = (section: HTMLElement) => within(section).getAllByRole("button").map((button) => button.textContent);
+// The circle of a row has a name and no text.
+const rows = (section: HTMLElement) =>
+  within(section).getAllByRole("button").map((button) => button.textContent).filter(Boolean);
 
 it("lists the new replies, the working agents and the quiet threads, from a rail entry above Chats", async () => {
   routes();
@@ -132,7 +134,7 @@ it("lists the new replies, the working agents and the quiet threads, from a rail
   const still = page.getByRole("button", { name: /Still open/ });
   expect(still.textContent).toBe("Still open11 quiet thread");
   fireEvent.click(still);
-  expect(page.getByRole("button", { name: /Ladder repair/ }).textContent).toBe("Ladder repairthreadOrla49 d");
+  expect(page.getByRole("button", { name: /^Ladder repair/ }).textContent).toBe("Ladder repairthreadOrla49 d");
 });
 
 it("says that nothing is new, and names each working agent once", async () => {
@@ -165,7 +167,7 @@ it("opens a reply row in place, marks only that conversation and keeps the row u
   exchanges["i-main"] = exchange("Twelve crates:\n\n- pears", main.at);
   routes();
   const page = start();
-  const row = await page.findByRole("button", { name: /Twelve crates/ });
+  const row = await page.findByRole("button", { name: /^Twelve crates/ });
   row.focus();
   fireEvent.click(row);
   expect(row.getAttribute("aria-expanded")).toBe("true");
@@ -186,20 +188,20 @@ it("opens a reply row in place, marks only that conversation and keeps the row u
 
   fireEvent.click(row);
   await page.findByRole("region", { name: "New replies 1" });
-  expect(page.queryByRole("button", { name: /Twelve crates/ })).toBeNull();
-  expect(document.activeElement).toBe(page.getByRole("button", { name: /Use the small crates/ }));
+  expect(page.queryByRole("button", { name: /^Twelve crates/ })).toBeNull();
+  expect(document.activeElement).toBe(page.getByRole("button", { name: /^Use the small crates/ }));
 });
 
 it("marks a room thread when another row opens, and shows the thread as quiet", async () => {
   exchanges["i-room"] = exchange("Use the large crates.", roomReply.at, 7);
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Use the large crates/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Use the large crates/ }));
   await waitFor(() => expect(writes).toContainEqual({ url: "/api/rooms/orchard/threads/th_1/read", body: { seq: 7 } }));
   expect(page.getByRole("link", { name: "Open thread" }).getAttribute("href")).toBe("/rooms/orchard?thread=th_1");
   items = [main, run, quiet, { ...roomReply, type: "thread", status: "quiet", text: "Crate sizes" }];
   listRead();
-  fireEvent.click(page.getByRole("button", { name: /Twelve crates/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Twelve crates/ }));
   await page.findByRole("region", { name: "New replies 1" });
   await waitFor(() => expect(page.getByRole("button", { name: /Still open/ }).textContent).toContain("2 quiet threads"));
   expect(writes.filter((call) => call.url.startsWith("/api/rooms/orchard"))).toHaveLength(1);
@@ -209,7 +211,7 @@ it("loads and marks a newer reply that lands in the open row", async () => {
   exchanges["i-main"] = exchange("Twelve crates.", main.at);
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Twelve crates/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
   await waitFor(() => expect(agentMarks()).toHaveLength(1));
   exchanges["i-main"] = exchange("Thirteen, one was behind the door.", now - min);
   items = [{ ...main, text: "Thirteen.", at: now - min }, roomReply, run, quiet];
@@ -223,7 +225,7 @@ it("sends the mark of a hidden page only when the page is visible", async () => 
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Twelve crates/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
   await page.findByText("Twelve crates, all dry.");
   expect(writes).toEqual([]);
   hidden.mockReturnValue(false);
@@ -237,7 +239,7 @@ it("marks nothing in an impersonated session", async () => {
   exchanges["i-main"] = exchange("Twelve crates, all dry.", main.at);
   routes();
   const page = start();
-  const row = await page.findByRole("button", { name: /Twelve crates/ });
+  const row = await page.findByRole("button", { name: /^Twelve crates/ });
   fireEvent.click(row);
   await page.findByText("Twelve crates, all dry.");
   fireEvent.click(row);
@@ -250,7 +252,7 @@ it.each([["fails", 500], ["answers that there is none", 200]])("in a multi-user 
   exchanges["i-main"] = exchange("Twelve crates, all dry.", main.at);
   routes((url) => url === "/api/impersonation/status" ? Response.json({ active: false }, { status }) : undefined);
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Twelve crates/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
   await page.findByText("Twelve crates, all dry.");
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(agentMarks()).toHaveLength(status === 200 ? 1 : 0);
@@ -262,7 +264,7 @@ it("closes the open thread with its group, and gives the focus to a group that a
   exchanges["i-quiet"] = exchange("The ladder is fixed.", quiet.at);
   routes();
   const page = start();
-  const row = await page.findByRole("button", { name: /Twelve crates/ });
+  const row = await page.findByRole("button", { name: /^Twelve crates/ });
   row.focus();
   fireEvent.click(row);
   await waitFor(() => expect(agentMarks()).toHaveLength(1));
@@ -279,11 +281,11 @@ it("closes the open thread with its group, and gives the focus to a group that a
   items = [quiet];
   listRead();
   fireEvent.click(still);
-  fireEvent.click(await page.findByRole("button", { name: /Ladder repair/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Ladder repair/ }));
   await page.findByText("The ladder is fixed.");
   fireEvent.click(still);
   fireEvent.click(still);
-  expect(page.getByRole("button", { name: /Ladder repair/ }).getAttribute("aria-expanded")).toBe("false");
+  expect(page.getByRole("button", { name: /^Ladder repair/ }).getAttribute("aria-expanded")).toBe("false");
 });
 
 it("turns the sidebar mark off for the newest reply of an agent", async () => {
@@ -294,7 +296,7 @@ it("turns the sidebar mark off for the newest reply of an agent", async () => {
     replies: { main: main.at, threads: {} }, replyStarts: { main: main.at - 5000, threads: {} },
   } } }) : undefined);
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Twelve crates/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
   await waitFor(() => expect(agentMarks()).toEqual([
     { agentId: "orla", thread: null, seenAt: main.at },
     { agentId: "orla", seenAt: main.at - 5000 },
@@ -307,7 +309,7 @@ it("keeps the last list when a read fails, and offers to try a failed exchange a
     ? fails ? Response.json({}, { status: 500 }) : Response.json(exchange("Twelve crates, all dry.", main.at))
     : undefined);
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Twelve crates/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
   const again = await page.findByRole("button", { name: "Try again" });
   expect(page.getByRole("link", { name: "Open chat" })).toBeTruthy();
   fails = false;
@@ -390,10 +392,10 @@ it("shows the question while its exchange loads and after, marks it and keeps th
   routes((url) => url.startsWith("/api/me/open-loops/exchange")
     ? held.then(() => Response.json(exchange("I counted the crates.", asked.at))) : undefined);
   const page = start();
-  const row = await page.findByRole("button", { name: /Question 1/ });
+  const row = await page.findByRole("button", { name: /^Question 1/ });
   fireEvent.click(row);
   expect(row.textContent).toBe("OrlaMain12 min");
-  const item = row.parentElement!;
+  const item = row.closest("li")!;
   expect(within(item).getByText("Question 1?")).toBeTruthy();
   release();
   await page.findByText("I counted the crates.");
@@ -423,7 +425,7 @@ it("shows the new exchange when the agent asks the open question again", async (
   exchanges["q_1"] = exchange("I counted the crates.", asked.at);
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Question 1/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1/ }));
   await page.findByText("I counted the crates.");
   // The server keeps the ID and the first time of the question.
   exchanges["q_1"] = exchange("I counted them again.", monday - min);
@@ -446,7 +448,7 @@ it("reads the exchange of an open question one request at a time, also when the 
       pending.push((text) => resolve(Response.json(exchange(text, asked.at))))) : undefined;
   });
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Question 1/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1/ }));
   pending[0]!("First count.");
   await page.findByText("First count.");
   // The mark of the first exchange reads the list, and that read starts the next exchange read.
@@ -472,7 +474,7 @@ it("waits for the read that already runs when the user tries a failed exchange a
   routes((url) => url.startsWith("/api/me/open-loops/exchange")
     ? new Promise<Response>((resolve) => pending.push(resolve)) : undefined);
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Question 1/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1/ }));
   pending[0]!(Response.json({}, { status: 500 }));
   const again = await page.findByRole("button", { name: "Try again" });
   listRead();
@@ -488,7 +490,7 @@ it("moves the focus to the first hidden question, also when the open row moved b
   items = Array.from({ length: 12 }, (_, i) => question(i + 1, (20 - i) * day));
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Question 1\?/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
   const [first, ...rest] = items;
   items = [...rest.slice(0, 10), first, rest[10]].map((item, i) => ({ ...(item as object), at: monday - (20 - i) * day }));
   listRead();
@@ -511,6 +513,296 @@ it("marks the rail on another page while a question waits", async () => {
   activityFrame();
   await waitFor(() => expect(link.getAttribute("aria-label")).toBe("Open loops"));
   expect(within(link).queryByRole("img")).toBeNull();
+});
+
+type Thread = { id: string; closed: boolean; generation: number };
+type Request = { method: string; url: string; body?: unknown };
+let requests: Request[];
+/** The writes of a close and of an undo, in order. Read marks are not part of them. */
+const changes = () => requests.filter(({ url }) => !url.endsWith("/read") && url !== "/api/me/agent-read");
+
+/** A gateway that drops a handled item and the items of a closed thread from the list. */
+function closing(threads: Thread[] = [], fail?: (url: string) => Response | Promise<Response> | undefined) {
+  requests = [];
+  // As the gateway does: a closed or handled item leaves the list, and Undo puts it back.
+  type Stored = { id: string; type: string; place: { thread?: { id: string } } };
+  let away: Stored[] = [];
+  const takeAway = (match: (item: Stored) => boolean) => {
+    away = [...away, ...(items as Stored[]).filter(match)];
+    items = (items as Stored[]).filter((item) => !match(item));
+  };
+  const putBack = (match: (item: Stored) => boolean) => {
+    items = [...items, ...away.filter(match)];
+    away = away.filter((item) => !match(item));
+  };
+  routes((url, init) => {
+    const method = init?.method ?? "GET";
+    if (method !== "GET") requests.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    const failed = fail?.(url);
+    if (failed) return failed;
+    if (method === "GET" && url.endsWith("/threads")) return Response.json(url.startsWith("/api/rooms/") ? { items: threads } : threads);
+    if (url === "/api/me/open-loops/handled") {
+      const { id, handled } = requests.at(-1)!.body as { id: string; handled: boolean };
+      (handled ? takeAway : putBack)((item) => item.id === id);
+      return Response.json({ ok: true });
+    }
+    const change = /\/threads\/([^/]+)\/(close|reopen)$/.exec(url);
+    if (method !== "POST" || !change) return undefined;
+    const inThread = (item: Stored) => item.place.thread?.id === change[1];
+    if (change[2] === "close") takeAway(inThread);
+    // The questions of a reopened thread come back only with their handled mark cleared.
+    else putBack((item) => inThread(item) && item.type !== "question");
+    return Response.json({});
+  });
+}
+
+const ask = (n: number) => question(n, (20 - n) * day);
+const status = (page: ReturnType<typeof start>) => page.getByRole("status");
+
+it("closes a Main item from its circle, says so, and puts it back with Undo", async () => {
+  items = [main, roomReply];
+  closing();
+  const page = start();
+  const circle = await page.findByRole("button", { name: "Mark handled: Twelve crates." });
+  circle.focus();
+  fireEvent.click(circle);
+  await waitFor(() => expect(page.queryByRole("button", { name: /^Twelve crates/ })).toBeNull());
+  expect(changes()).toEqual([{ method: "PUT", url: "/api/me/open-loops/handled", body: { id: "i-main", at: main.at, handled: true } }]);
+  await waitFor(() => expect(status(page).textContent).toBe("Marked handled"));
+  // The close of a row that is not open opens nothing: the focus goes to the next row.
+  const next = page.getByRole("button", { name: /^Use the large crates/ });
+  expect(document.activeElement).toBe(next);
+  expect(next.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(changes().at(-1)).toEqual(
+    { method: "PUT", url: "/api/me/open-loops/handled", body: { id: "i-main", at: main.at, handled: false } }));
+  expect(await page.findByRole("button", { name: /^Twelve crates/ })).toBeTruthy();
+  await waitFor(() => expect(status(page).textContent).toBe("Close undone"));
+  expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+const thread = { ...main, id: "i-thread", place: { kind: "thread", thread: { id: "th_9", title: "Nursery" } }, text: "Seeds ordered." };
+const inThread = (n: number) => ({ ...ask(n), place: thread.place });
+const inRoomThread = (n: number) => ({ ...ask(n), place: roomReply.place });
+const handledBody = (item: { id: string; at: number }, handled: boolean) =>
+  ({ method: "PUT", url: "/api/me/open-loops/handled", body: { id: item.id, at: item.at, handled } });
+const press = (key: string, more: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...more });
+const gone = (page: ReturnType<typeof start>, name: RegExp) =>
+  waitFor(() => expect(page.queryAllByRole("button", { name })).toEqual([]));
+
+it.each([
+  ["a private thread", "/api/agents/orla/threads", inThread],
+  ["a room thread", "/api/rooms/orchard/threads", inRoomThread],
+])("closes %s from the open row with all its items, and Undo reopens it", async (_name, path, asked) => {
+  atMonday();
+  // Twelve questions: the thread has one in view and one behind "Show more".
+  const threadId = asked(1).place.thread!.id;
+  items = [asked(1), ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(ask), asked(12)];
+  closing([{ id: threadId, closed: false, generation: 3 }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  const links = page.getByRole("link", { name: "Open thread" }).parentElement!;
+  fireEvent.click(within(links).getByRole("button", { name: "Close thread" }));
+  await gone(page, /Question 1\?/);
+  expect(page.queryByRole("button", { name: /Question 12\?/ })).toBeNull();
+  expect(page.getByRole("region", { name: "Waiting for you 10" })).toBeTruthy();
+  await waitFor(() => expect(status(page).textContent).toBe("Thread closed"));
+  expect(changes()).toEqual([{ method: "POST", url: `${path}/${threadId}/close`, body: { generation: 3 } }]);
+  // The next item of the section opens and takes the focus.
+  const next = page.getByRole("button", { name: /^Orla/ });
+  expect(next.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(next);
+  expect(within(next.closest("li")!).getByText("Question 2?")).toBeTruthy();
+
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await page.findByRole("region", { name: "Waiting for you 12" });
+  expect(changes().slice(1)).toEqual([
+    { method: "POST", url: `${path}/${threadId}/reopen`, body: {} },
+    handledBody(asked(1), false), handledBody(asked(12), false),
+  ]);
+  // The row that was open comes back open.
+  const back = page.getAllByRole("button", { name: /^Orla/ })[0]!;
+  expect(back.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(back);
+});
+
+it.each([
+  ["a private thread", thread, "/api/agents/orla/threads"],
+  ["a room thread", roomReply, "/api/rooms/orchard/threads"],
+])("closes the reply of %s with its circle", async (_name, reply, path) => {
+  items = [reply];
+  closing([{ id: reply.place.thread!.id, closed: false, generation: 1 }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: `Close thread: ${reply.text}` }));
+  await gone(page, /^Close thread/);
+  expect(changes()).toEqual([{ method: "POST", url: `${path}/${reply.place.thread!.id}/close`, body: { generation: 1 } }]);
+});
+
+it("closes a room item from the action of the open row, and a question of a closed thread stays closed", async () => {
+  const room = { ...roomReply, id: "i-hall", place: { kind: "room", room: { id: "orchard", name: "Orchard" } }, text: "Hall is free." };
+  const asked = { ...ask(1), place: thread.place };
+  items = [asked, room];
+  closing([{ id: "th_9", closed: true, generation: 2 }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Hall is free/ }));
+  fireEvent.click(within(page.getByRole("link", { name: "Open room" }).parentElement!)
+    .getByRole("button", { name: "Mark handled" }));
+  await gone(page, /Hall is free/);
+  expect(changes()).toEqual([handledBody(room, true)]);
+  fireEvent.click(page.getByRole("button", { name: "Close thread: Question 1?" }));
+  await gone(page, /Question 1\?/);
+  expect(changes().at(-1)).toEqual(handledBody(asked, true));
+  await waitFor(() => expect(status(page).textContent).toBe("Marked handled"));
+  // Only the last close can be undone, and the thread stays closed.
+  press("z", { metaKey: true });
+  await page.findByRole("button", { name: /^Question 1\?/ });
+  expect(changes().slice(2)).toEqual([handledBody(asked, false)]);
+  expect(page.queryByRole("button", { name: /Hall is free/ })).toBeNull();
+});
+
+it("moves with J and K over all sections, closes with E, collapses with Escape and undoes with Control Z", async () => {
+  items = [ask(1), main, quiet];
+  closing();
+  const page = start();
+  const first = await page.findByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(page.getByRole("button", { name: /^Still open/ }));
+  const second = page.getByRole("button", { name: /^Twelve crates/ });
+  const third = page.getByRole("button", { name: /^Ladder repair/ });
+  press("j");
+  expect(document.activeElement).toBe(first);
+  press("j");
+  press("j");
+  expect(document.activeElement).toBe(third);
+  press("j");
+  press("k");
+  expect(document.activeElement).toBe(second);
+  // Enter is the key of a native button: it opens the row, which a click does here.
+  expect(second.tagName).toBe("BUTTON");
+  fireEvent.click(second);
+  page.getByRole("link", { name: "Open chat" }).focus();
+  press("Escape");
+  expect(second.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(second);
+
+  for (const held of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) press("e", held);
+  press("E", { shiftKey: true });
+  press("j", { metaKey: true });
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
+  press("j");
+  expect(document.activeElement).toBe(field);
+  field.remove();
+  second.focus();
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  press("e");
+  press("j");
+  expect(document.activeElement).toBe(second);
+  dialog.remove();
+  expect(changes()).toEqual([]);
+
+  // E from a link inside the open row.
+  fireEvent.click(second);
+  page.getByRole("link", { name: "Open chat" }).focus();
+  press("e");
+  await gone(page, /Twelve crates/);
+  expect(changes()).toEqual([handledBody(main, true)]);
+  // It was the last row of its section: the focus rule of a row that leaves applies, and nothing opens.
+  await waitFor(() => expect(document.activeElement).toBe(page.getByRole("button", { name: /^Still open/ })));
+  expect(page.queryByRole("link", { name: "Open chat" })).toBeNull();
+
+  // A text field that has text keeps its own undo.
+  const typed = document.body.appendChild(document.createElement("input"));
+  typed.value = "draft";
+  typed.focus();
+  press("z", { ctrlKey: true });
+  typed.remove();
+  expect(changes()).toHaveLength(1);
+  press("z", { ctrlKey: true });
+  const back = await page.findByRole("button", { name: /^Orla/ });
+  expect(back.getAttribute("aria-expanded")).toBe("true");
+  expect(changes().at(-1)).toEqual(handledBody(main, false));
+});
+
+it("opens the first remaining item after the last one of the section", async () => {
+  atMonday();
+  items = [ask(1), ask(2), main];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 2\?/ }));
+  page.getAllByRole("button", { name: /^Orla/ })[0]!.focus();
+  press("e");
+  await gone(page, /Question 2\?/);
+  const open = page.getAllByRole("button", { name: /^Orla/ })[0]!;
+  expect(open.getAttribute("aria-expanded")).toBe("true");
+  expect(within(open.closest("li")!).getByText("Question 1?")).toBeTruthy();
+  expect(document.activeElement).toBe(open);
+});
+
+it("keeps the item of a failed close and says what went wrong, also for a failed Undo", async () => {
+  items = [thread, main];
+  let fail = true;
+  closing([{ id: "th_9", closed: false, generation: 1 }], (url) => url.endsWith("/close") && fail
+    ? Response.json({ error: "Stop the thread's runs before closing it" }, { status: 409 })
+    : url.endsWith("/reopen") ? Response.json({ error: "Thread not found" }, { status: 404 }) : undefined);
+  const page = start();
+  const circle = await page.findByRole("button", { name: "Close thread: Seeds ordered." });
+  fireEvent.click(circle);
+  expect((await page.findByRole("alert")).textContent).toBe("Couldn’t close thread. Stop the thread's runs before closing it");
+  expect(page.getByRole("button", { name: /^Seeds ordered/ })).toBeTruthy();
+  expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+  fail = false;
+  fireEvent.click(circle);
+  fireEvent.click(await page.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(page.getByRole("alert").textContent).toBe("Couldn’t undo. Thread not found"));
+  expect(page.queryByRole("button", { name: /^Seeds ordered/ })).toBeNull();
+});
+
+it("does not bring a closed item back with a list read that started before the close", async () => {
+  items = [main, roomReply];
+  let held: ((response: Response) => void) | undefined;
+  let hold = false;
+  closing([], (url) => url === "/api/me/open-loops" && hold ? new Promise<Response>((resolve) => { held = resolve; }) : undefined);
+  const page = start();
+  const circle = await page.findByRole("button", { name: "Mark handled: Twelve crates." });
+  hold = true;
+  listRead();
+  await waitFor(() => expect(held).toBeTruthy());
+  hold = false;
+  fireEvent.click(circle);
+  await gone(page, /Twelve crates/);
+  items = [roomReply];
+  held!(Response.json({ items: [main, roomReply], questionCheck: true }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(page.queryByRole("button", { name: /Twelve crates/ })).toBeNull();
+  // A newer reply is a new item of the same conversation.
+  items = [{ ...main, at: now, text: "Thirteen crates." }, roomReply];
+  listRead();
+  await page.findByRole("button", { name: /^Thirteen crates/ });
+});
+
+it("keeps the message for six seconds, and longer while it has the focus or the pointer", async () => {
+  items = [main, roomReply];
+  closing();
+  const page = start();
+  const circle = await page.findByRole("button", { name: "Mark handled: Twelve crates." });
+  vi.useFakeTimers();
+  fireEvent.click(circle);
+  await vi.advanceTimersByTimeAsync(300);
+  const undo = page.getByRole("button", { name: "Undo" });
+  undo.focus();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(undo.isConnected).toBe(true);
+  undo.blur();
+  fireEvent.pointerEnter(undo.parentElement!);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(undo.isConnected).toBe(true);
+  fireEvent.pointerLeave(undo.parentElement!);
+  await vi.advanceTimersByTimeAsync(5_900);
+  expect(undo.isConnected).toBe(true);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(undo.isConnected).toBe(false);
 });
 
 it("is not available without continuous sessions", async () => {

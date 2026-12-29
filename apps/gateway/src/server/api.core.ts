@@ -151,7 +151,8 @@ import { writeModelQuotaSettings } from "../model-quota/settings.js";
 import { fiveHourState, pace } from "../model-quota/policy.js";
 import { AVATAR_MIME_TYPES } from "./agent-avatar.js";
 import { getLinkCallbackPort, isRelayEnabled } from "../relay/state.js";
-import { deviceCookie, isDeviceRequest, requestAccess } from "../remote-access/gate.js";
+import { deviceCookie, isDeviceRequest, requestAccess, type RemoteAccessBindings } from "../remote-access/gate.js";
+import { userRemoteAccess } from "../remote-access/user-routes.js";
 import { createAgentConversationsSettingsRoutes, createSubagentsSettingsRoutes } from "./subagents-settings.js";
 import { createFeaturesRoutes } from "./features.js";
 import { createMultiUserSetupRoutes } from "./multi-user-setup.js";
@@ -964,6 +965,9 @@ api.get("/capabilities", async (c) => {
   const home = getHomeExtension();
   const multiUserConfig = config.extensions?.multiUser;
   const access = requestAccess(c);
+  const remoteAccess = access?.class === "computer" || access?.class === "device"
+    ? access.class
+    : userRemoteAccess((c.env as RemoteAccessBindings | undefined)?.remoteAccess, authContext);
   // The app calls this at each load, so a device in use keeps its cookie.
   if (access?.class === "device") c.header("Set-Cookie", deviceCookie(access.token));
 
@@ -975,7 +979,7 @@ api.get("/capabilities", async (c) => {
     multiUser: isMultiUserEnabled,
     ...(isMultiUserEnabled ? { localClis: await showsLocalClis(c) } : {}),
     desktopSetup: access?.class !== "device" && desktopSetupAllowed(c, isMultiUserEnabled, config.ui?.port ?? 3000),
-    ...(access?.class === "computer" || access?.class === "device" ? { remoteAccess: access.class } : {}),
+    ...(remoteAccess ? { remoteAccess } : {}),
     ribbonAvatars: true,
     ...(isMultiUserEnabled
       ? {
@@ -1434,10 +1438,12 @@ api.get("/agents/:id/extensions", async (c) => {
   return c.json({ agentId, extensions });
 });
 
-async function webhookRoute(c: Context, run: (agent: AgentConfig, authorize: AuthorizeWebhookActor) => Promise<Response>) {
+async function webhookRoute(c: Context, run: (agent: AgentConfig, authorize: AuthorizeWebhookActor) => Promise<Response>, callHistory = false) {
   const agentId = c.req.param("id")!;
   const admittedAsSingleUser = isSingleUserWebhookMode();
   const auth = await getRequestAuthContext(c);
+  // Webhook settings hold URL secrets, which stay after Sign out all devices. The call history holds none.
+  if (auth?.session.viaLink && !callHistory) return c.json({ error: "computer_only" }, 403);
   if (!(await canConfigureAgentExtensions(c, agentId))) return c.json({ error: "forbidden" }, 403);
   const agent = findWritableExtensionAgent(loadConfig(), agentId);
   if (!agent) return c.json({ error: "Agent not found" }, 404);
@@ -1473,7 +1479,7 @@ api.post("/agents/:id/webhooks", async (c) => {
   return webhookRoute(c, async (agent, authorize) => c.json(await createWebhook(agent, body, authorize), 201));
 });
 
-api.get("/agents/:id/webhooks/:name/calls", (c) => webhookRoute(c, async (agent, authorize) => c.json(await listWebhookCalls(agent, c.req.param("name")!, authorize))));
+api.get("/agents/:id/webhooks/:name/calls", (c) => webhookRoute(c, async (agent, authorize) => c.json(await listWebhookCalls(agent, c.req.param("name")!, authorize)), true));
 
 api.patch("/agents/:id/webhooks/:name", async (c) => {
   const body = await readJson(c);

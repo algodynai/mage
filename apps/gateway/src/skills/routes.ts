@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { RequestAuthContext } from "@mage/extension-multi-user";
 import { z } from "zod";
 import { platformName } from "@mage/shared/branding";
 import { loadConfig } from "../config/index.js";
@@ -179,6 +180,8 @@ export function createSkillRoutes(deps: SkillRoutesDeps): Hono {
   });
   routes.post("/skills/import-token", async (c) => {
     const { actor } = await context(c);
+    // The token works without a session, also after Sign out all devices.
+    if ((c as unknown as Context<{ Variables: { multiUserAuthContext?: RequestAuthContext } }>).get("multiUserAuthContext")?.session.viaLink) return c.json({ error: "computer_only" }, 403);
     const token = await deps.tokens.create(actor.userId);
     const url = new URL("/api/skills/import", deps.publicBaseUrl()).toString();
     const example = JSON.stringify({ name: "meeting-notes", files: [{ path: "SKILL.md", content: "---\nname: meeting-notes\ndescription: Summarize meeting notes.\n---\nSummarize decisions and next actions." }] }, null, 2);

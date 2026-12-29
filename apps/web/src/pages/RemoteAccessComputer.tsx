@@ -9,7 +9,7 @@ import { Button } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
 import { Notice } from "../components/ui/Notice";
 import { StatusWord } from "../components/ui/StatusWord";
-import { configuredPlatformName } from "../lib/capabilities";
+import { capabilities, configuredPlatformName } from "../lib/capabilities";
 import { writeReplyClipboard } from "../lib/clipboard";
 import "./RemoteAccess.css";
 
@@ -32,6 +32,9 @@ const FAILURES: Record<Action, string> = {
 };
 
 const BAD_HOST_NAME = "Enter a host name, such as macbook-pro.example.ts.net. No port and no path.";
+
+/** One text for the step of a multi-user gateway and for the page of a normal user. */
+const SIGN_IN_AS_YOU = "Scan a QR code, or open a link, on the device. It signs in as you, and can then do everything you can do here.";
 
 const clock = (time: string) => new Date(time).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
@@ -68,7 +71,7 @@ function createRemoteAccessPage() {
       if (mine.state === "expired" && next.link?.expiresAt === mine.expiresAt && next.link.state === "used") show({ state: "used" });
       if (mine.state !== "open") return;
       const newest = next.link;
-      if (!next.hostName || newest?.expiresAt !== mine.expiresAt) show({ state: "none" });
+      if (next.hostName === null || newest?.expiresAt !== mine.expiresAt) show({ state: "none" });
       else if (newest.state === "used") show({ state: "used" });
       else if (newest.state === "expired") {
         // Before its end time, a link ends only by another action.
@@ -131,7 +134,7 @@ function createRemoteAccessPage() {
     busy: (action: Action) => busy()[action] === true,
     error: (action: Action) => errors()[action],
     /** An action that can end the link runs. Another one waits, so that a late answer cannot bring a dead link back. */
-    changingLink: () => !!(busy().link || busy().remove || busy().signOut),
+    changingLink: () => !!(busy().save || busy().link || busy().remove || busy().signOut),
     retry: () => void read(),
     clearUsed: () => { if (link().state === "used") show({ state: "none" }); },
     save: (hostName: string) => act("save", async () => apply(await saveHostName(hostName))),
@@ -188,22 +191,28 @@ function Step(props: { number: number; title: string; help?: string; children: J
 
 function HostName(props: { page: Page; status: RemoteAccessStatus }) {
   const [typed, setTyped] = createSignal("");
+  /** True while the form replaces a host name of the config. */
+  const [changing, setChanging] = createSignal(false);
+  const save = async () => {
+    await props.page.save(typed());
+    if (!props.page.error("save")) setChanging(false);
+  };
   return (
     <Show
-      when={props.status.hostName}
+      when={!changing() && props.status.hostName}
       fallback={
         <>
           <form
             class="remote-access__add"
             onSubmit={(event) => {
               event.preventDefault();
-              if (typed().trim() && !props.page.busy("save")) void props.page.save(typed());
+              if (typed().trim() && !props.page.changingLink()) void save();
             }}
           >
             <input class="setting-input" aria-label="Host name" placeholder="macbook-pro.example.ts.net" autocomplete="off" spellcheck={false}
               aria-invalid={props.page.error("save") === BAD_HOST_NAME ? true : undefined}
               value={typed()} onInput={(event) => setTyped(event.currentTarget.value)} />
-            <Button size="md" type="submit" disabled={!typed().trim() || props.page.busy("save")}>Save</Button>
+            <Button size="md" type="submit" disabled={!typed().trim() || props.page.changingLink()}>Save</Button>
           </form>
           <ActionError message={props.page.error("save")} />
         </>
@@ -216,8 +225,12 @@ function HostName(props: { page: Page; status: RemoteAccessStatus }) {
             <Show when={props.status.reachable === false}>
               <StatusWord tone="warn" icon="wifi-off">No answer yet</StatusWord>
             </Show>
-            <Button size="sm" aria-label="Remove the host name" disabled={props.page.changingLink()}
-              onClick={() => { setTyped(""); void props.page.remove(); }}>Remove</Button>
+            <Show when={props.status.hostNameFrom === "config"} fallback={
+              <Button size="sm" aria-label="Remove the host name" disabled={props.page.changingLink()}
+                onClick={() => { setTyped(""); void props.page.remove(); }}>Remove</Button>
+            }>
+              <Button size="sm" aria-label="Change the host name" onClick={() => { setTyped(hostName()); setChanging(true); }}>Change</Button>
+            </Show>
           </div>
           <ActionError message={props.page.error("remove")} />
           <Show when={props.status.reachable === false}>
@@ -229,13 +242,13 @@ function HostName(props: { page: Page; status: RemoteAccessStatus }) {
   );
 }
 
-function SignInLink(props: { page: Page; status: RemoteAccessStatus }) {
+function SignInLink(props: { page: Page; status: RemoteAccessStatus; alwaysPrimary?: boolean }) {
   const open = () => { const link = props.page.link(); return link.state === "open" ? link : undefined; };
   const expired = () => { const link = props.page.link(); return link.state === "expired" ? link : undefined; };
   const create = () => void props.page.createLink();
   const show = () => (
-    <Button size="md" variant={props.status.hostName && !props.status.devices && props.page.link().state === "none" ? "primary" : "secondary"}
-      disabled={!props.status.hostName || props.page.changingLink()} onClick={create}>Show QR code</Button>
+    <Button size="md" variant={props.alwaysPrimary || (props.status.hostName && !props.status.devices && props.page.link().state === "none") ? "primary" : "secondary"}
+      disabled={props.status.hostName === null || props.page.changingLink()} onClick={create}>Show QR code</Button>
   );
   return (
     <>
@@ -279,40 +292,54 @@ function SignInLink(props: { page: Page; status: RemoteAccessStatus }) {
   );
 }
 
+/** The three steps of the one who sets the host name, or screen 06 of a normal user on a multi-user gateway. */
 export function RemoteAccessComputer() {
   const page = createRemoteAccessPage();
   const name = () => configuredPlatformName();
+  const multiUser = () => capabilities.multiUser;
   return (
-    <SettingsPage account title="Remote access" lead={`Use ${name()} on another device, with the same agents as here.`}>
+    <SettingsPage account title="Remote access"
+      lead={multiUser() ? `Use ${name()} on another device, signed in as you.` : `Use ${name()} on another device, with the same agents as here.`}>
       <Show
         when={page.status()}
         fallback={<Show when={page.readFailed()}><Notice onAction={page.retry} busy={page.reading() > 0}>Couldn’t load Remote access.</Notice></Show>}
       >
         {(status) => {
           const address = () => `http://127.0.0.1:${status().uiPort}`;
+          const machine = () => multiUser() ? "server" : "computer";
           return (
             <>
-              <ol class="remote-access__steps">
-                <Step number={1} title="Make this computer reachable"
-                  help="You need Tailscale on this computer and on the other device. Run this in Terminal. It prints the host name for step 2.">
-                  <CopyRow value={`tailscale serve --bg ${address()}`} label="Copy the command" onCopy={page.clearUsed} />
-                  <p class="remote-access__help remote-access__under">Another proxy or tunnel works too. Point it to <code>{address()}</code>.</p>
-                </Step>
-                <Step number={2} title={status().hostName ? "Host name" : "Add the host name"}
-                  help={status().hostName ? undefined : `Other devices can open ${name()} only at this name. On this computer, localhost always works, with no sign-in.`}>
-                  <HostName page={page} status={status()} />
-                </Step>
-                <Step number={3} title="Sign in another device"
-                  help="Scan a QR code, or open a link, on the device. It can then do everything you can do here: use all your agents, including those of linked gateways, open files and run commands.">
-                  <SignInLink page={page} status={status()} />
-                </Step>
-              </ol>
-              <Show when={status().hostName}>
+              <Show when={status().hostName !== undefined} fallback={
+                <section class="remote-access__own">
+                  <h2>Sign in another device</h2>
+                  <p class="remote-access__help">{SIGN_IN_AS_YOU}</p>
+                  <div class="remote-access__body"><SignInLink page={page} status={status()} alwaysPrimary /></div>
+                </section>
+              }>
+                <ol class="remote-access__steps">
+                  <Step number={1} title={`Make this ${machine()} reachable`}
+                    help={`You need Tailscale on this ${machine()} and on the other device. Run this in Terminal. It prints the host name for step 2.`}>
+                    <CopyRow value={`tailscale serve --bg ${address()}`} label="Copy the command" onCopy={page.clearUsed} />
+                    <p class="remote-access__help remote-access__under">Another proxy or tunnel works too. Point it to <code>{address()}</code>.</p>
+                  </Step>
+                  <Step number={2} title={status().hostName ? "Host name" : "Add the host name"}
+                    help={status().hostName ? undefined : multiUser()
+                      ? `Other devices open ${name()} at this name.`
+                      : `Other devices can open ${name()} only at this name. On this computer, localhost always works, with no sign-in.`}>
+                    <HostName page={page} status={status()} />
+                  </Step>
+                  <Step number={3} title="Sign in another device"
+                    help={multiUser() ? SIGN_IN_AS_YOU : "Scan a QR code, or open a link, on the device. It can then do everything you can do here: use all your agents, including those of linked gateways, open files and run commands."}>
+                    <SignInLink page={page} status={status()} />
+                  </Step>
+                </ol>
+              </Show>
+              <Show when={status().hostName !== null}>
                 <div class="setting-row remote-access__devices">
                   <div class="setting-row-label">
                     <strong>{status().devices === 0 ? "No device signed in" : `${status().devices} ${status().devices === 1 ? "device" : "devices"} signed in`}</strong>
                     <Show when={status().devices > 0}>
-                      <p>Lost a device? Sign out all devices. This computer keeps working.</p>
+                      <p>Lost a device? Sign out all devices. This {multiUser() ? "browser stays signed in" : "computer keeps working"}.</p>
                     </Show>
                     <ActionError message={page.error("signOut")} />
                   </div>

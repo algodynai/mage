@@ -5,6 +5,10 @@ import { render } from "solid-js/web";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
 
+// A full page load, which jsdom cannot do.
+const { loadApp } = vi.hoisted(() => ({ loadApp: vi.fn() }));
+vi.mock("./lib/load-app", () => ({ loadApp }));
+
 const HOST = "macbook-pro.example.ts.net";
 const START = new Date("2026-12-28T15:33:00");
 type Status = {
@@ -17,6 +21,11 @@ let status: Status;
 /** A test can replace the answer of one route. The key is "METHOD /path". */
 let answers: Record<string, () => Response | Promise<Response>>;
 let requests: string[];
+/** Set for a multi-user gateway. */
+let multiUser: "user" | "superadmin" | undefined;
+/** False: the session of this browser ended. */
+let signedIn: boolean;
+let sockets: Array<{ onclose?: (event: { code: number }) => void }>;
 let links: number;
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -53,6 +62,10 @@ beforeEach(() => {
   status = { hostName: null, uiPort: 3123, devices: 0, reachable: null, link: null };
   answers = {};
   requests = [];
+  multiUser = undefined;
+  signedIn = true;
+  sockets = [];
+  loadApp.mockReset();
   links = 0;
   localStorage.clear();
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -61,6 +74,8 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", class {
     static readonly OPEN = 1;
     readonly readyState = 0;
+    onclose?: (event: { code: number }) => void;
+    constructor() { sockets.push(this); }
     close() {}
   });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -68,9 +83,16 @@ beforeEach(() => {
     const route = `${init?.method ?? "GET"} ${path}`;
     requests.push(route);
     if (path === "/api/capabilities") {
-      return Response.json({ version: 2, extensions: {}, agents: [], multiUser: false, ...(remoteAccess ? { remoteAccess } : {}) });
+      if (!signedIn) return Response.json({ version: 2, extensions: {}, agents: [], multiUser: true });
+      return Response.json({
+        version: 2, extensions: {}, agents: [], multiUser: !!multiUser, ...(remoteAccess ? { remoteAccess } : {}),
+        ...(multiUser ? { user: { id: "u1", name: "Bob", role: multiUser }, authMethods: { google: false, emailAndPassword: true } } : {}),
+      });
     }
     if (answers[route]) return answers[route]();
+    if (path === "/api/auth/get-session") {
+      return Response.json({ user: { id: "u1", name: "Bob", approved: true }, session: { id: "s1", userId: "u1" } });
+    }
     if (path.startsWith("/api/remote-access")) return defaultAnswer(route, init?.body ? JSON.parse(String(init.body)) : undefined);
     if (path === "/api/agents") return Response.json([]);
     if (path === "/api/agents/sessions" || path === "/api/chat-projects") return Response.json({ items: [] });
@@ -292,5 +314,125 @@ describe("a failed request", () => {
     answers["GET /api/remote-access"] = () => new Response(null, { status: 502 });
     await tick();
     expect(text()).toContain(HOST);
+  });
+});
+
+describe("the page on a multi-user gateway", () => {
+  /** The answer for a normal user names no host. */
+  const userStatus = () => Response.json({ devices: status.devices, link: status.link });
+  const primary = () => button("Show QR code").classList.contains("ui-button--primary");
+  const adminStatus = (hostNameFrom: "saved" | "config" | null) => () => Response.json({ ...status, hostNameFrom });
+
+  describe("for a normal user", () => {
+    beforeEach(() => {
+      multiUser = "user";
+      status.devices = 1;
+      status.hostName = HOST;
+      answers["GET /api/remote-access"] = userStatus;
+    });
+
+    it("shows one button and the count of devices, and no command or host name", async () => {
+      await open();
+      expect(text()).toContain("Use Mage on another device, signed in as you.");
+      expect(getByRole(root, "heading", { name: "Sign in another device" })).toBeTruthy();
+      expect(text()).toContain("Scan a QR code, or open a link, on the device. It signs in as you, and can then do everything you can do here.");
+      expect(primary()).toBe(true);
+      expect(button("Show QR code").disabled).toBe(false);
+      expect(text()).toContain("1 device signed in");
+      expect(text()).toContain("Lost a device? Sign out all devices. This browser stays signed in.");
+      expect(text()).not.toMatch(/tailscale|host name/i);
+      expect(text()).not.toContain(HOST);
+    });
+
+    it("keeps the QR code open over later reads, and says when a device signs in", async () => {
+      await open();
+      await showQr();
+      await tick();
+      expect(qr()).toBeTruthy();
+      status.devices = 2;
+      status.link!.state = "used";
+      await tick();
+      expect(qr()).toBeNull();
+      expect(text()).toContain("A device just signed in.");
+      expect(text()).toContain("2 devices signed in");
+      expect(primary()).toBe(true);
+    });
+
+    it("signs out all devices", async () => {
+      await open();
+      await click("Sign out all devices");
+      expect(text()).toContain("No device signed in");
+      noButton("Sign out all devices");
+    });
+
+    it("has the menu item below Linked devices", async () => {
+      await open();
+      const items = [...root.querySelectorAll(".settings-sidebar a")].map((item) => item.textContent);
+      expect(items.indexOf("Remote access")).toBe(items.indexOf("Linked devices") + 1);
+    });
+  });
+
+  describe("for the superadmin", () => {
+    beforeEach(() => { multiUser = "superadmin"; });
+
+    it("shows the three steps with the texts of this mode", async () => {
+      answers["GET /api/remote-access"] = adminStatus(null);
+      await open();
+      expect(text()).toContain("Use Mage on another device, signed in as you.");
+      expect(getByRole(root, "heading", { name: "Make this server reachable" })).toBeTruthy();
+      expect(text()).toContain("You need Tailscale on this server and on the other device. Run this in Terminal. It prints the host name for step 2.");
+      expect(text()).toContain("Other devices open Mage at this name.");
+      expect(text()).not.toContain("localhost");
+      expect(text()).toContain("It signs in as you, and can then do everything you can do here.");
+      expect(text()).not.toContain("linked gateways");
+      expect(button("Show QR code").disabled).toBe(true);
+    });
+
+    it("changes a host name of the config, and Remove goes back to it", async () => {
+      let saved = false;
+      const answer = () => Response.json({ ...status, hostName: saved ? HOST : "mage.example.ts.net", hostNameFrom: saved ? "saved" : "config" });
+      answers["GET /api/remote-access"] = answer;
+      answers["PUT /api/remote-access/host"] = () => { saved = true; return answer(); };
+      answers["DELETE /api/remote-access/host"] = () => { saved = false; return answer(); };
+      await open();
+      expect(text()).toContain("mage.example.ts.net");
+      noButton("Remove the host name");
+      await click("Change the host name");
+      const field = getByRole<HTMLInputElement>(root, "textbox", { name: "Host name" });
+      expect(field.value).toBe("mage.example.ts.net");
+      await tick();
+      expect(getByRole(root, "textbox", { name: "Host name" })).toBeTruthy();
+      fireEvent.input(field, { target: { value: HOST } });
+      await click("Save");
+      expect(text()).toContain(HOST);
+      noButton("Change the host name");
+      await click("Remove the host name");
+      expect(text()).toContain("mage.example.ts.net");
+      expect(button("Change the host name")).toBeTruthy();
+    });
+  });
+});
+
+describe("a device of a multi-user gateway", () => {
+  beforeEach(() => {
+    multiUser = "user";
+    remoteAccess = "device";
+  });
+
+  it("signs out with the account sign-out and goes to the login page", async () => {
+    await open();
+    expect(text()).toContain("This device is signed in");
+    await click("Sign out this device");
+    await vi.waitFor(() => expect(loadApp).toHaveBeenCalledWith("login"));
+    expect(requests).toContain("POST /api/auth/sign-out");
+    expect(requests).not.toContain("POST /api/remote-access/sign-out");
+  });
+
+  it("goes to the login page when its session ends elsewhere", async () => {
+    await open();
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+    signedIn = false;
+    sockets.at(-1)!.onclose!({ code: 1008 });
+    await vi.waitFor(() => expect(loadApp).toHaveBeenCalledWith("login"));
   });
 });

@@ -6,6 +6,7 @@ import { DeviceNotSignedIn, type NotSignedIn } from "../components/DeviceNotSign
 import { Button } from "../components/ui/Button";
 import { configuredPlatformName, reloadCapabilities } from "../lib/capabilities";
 import { setDeviceSignedOut } from "../lib/device-sign-in";
+import { loadApp } from "../lib/load-app";
 
 /**
  * `/sign-in#<secret>`: a one-time link signs this device in with no button. The secret leaves the address bar
@@ -26,26 +27,31 @@ export function SignIn() {
     setDeviceSignedOut(false);
 
     let signedIn = false;
+    let multiUser = false;
     try {
-      const { remoteAccess } = await reloadCapabilities();
+      const read = await reloadCapabilities();
       if (run !== latest) return;
       // An older read that ended late does not count against this answer.
       setDeviceSignedOut(false);
-      // The computer, or a multi-user gateway: nothing is sent, so the link stays usable for a device.
-      if (remoteAccess !== "device") return goHome();
-      signedIn = true;
+      multiUser = read.multiUser === true;
+      // The computer: nothing is sent, so the link stays usable for a device.
+      // A multi-user gateway decides from the link and the session of this browser.
+      if (!multiUser && read.remoteAccess !== "device") return goHome();
+      signedIn = !multiUser;
     } catch (error) {
       if (run !== latest) return;
       // Only the answer of this attempt counts: an older read can end late.
       if (!(error as { notSignedIn?: boolean }).notSignedIn) return setView("unreachable");
     }
-    if (!secret) return signedIn ? goHome() : setView("no-link");
+    if (!secret) return signedIn || multiUser ? goHome() : setView("no-link");
 
     const response = await postSignIn(secret).catch(() => undefined);
     if (run !== latest) return;
     if (!response || response.status >= 500) return setView("unreachable");
     secret = "";
     if (signedIn) return goHome();
+    // A full load, so that no data of an earlier user stays.
+    if (response.ok && multiUser) return loadApp();
     // The next read says that the device is in, and goes home.
     if (response.ok) return signIn();
     const { error } = await response.json().catch(() => ({})) as { error?: string };

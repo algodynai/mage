@@ -13,6 +13,8 @@
 .remote-access__step:first-child { padding-top: 8px; }
 .remote-access__number { display: grid; place-items: center; width: 24px; height: 24px; margin-top: -2px; border-radius: var(--r-full); background: var(--selected); color: var(--ink); font: 600 12px/16px var(--font); font-variant-numeric: tabular-nums; }
 .remote-access__step h2 { margin: 0; font: 600 15px/20px var(--font); }
+.remote-access__own { padding: 0 0 24px; }
+.remote-access__own h2 { margin: 0; font: 600 15px/20px var(--font); }
 .remote-access__help { max-width: 60ch; margin: 2px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); text-wrap: pretty; }
 .remote-access__help code { font: 400 12px/18px var(--mono); font-variant-ligatures: none; }
 .remote-access__under { margin-top: 8px; }

@@ -417,6 +417,20 @@ it("keeps webhook management on the computer", async () => {
   expect((await call("DELETE", `${base}/triage`)).status).toBe(200);
 }, 30_000);
 
+it("keeps skill import tokens on the computer", async () => {
+  await start();
+  await setHost();
+  const cookie = await signedIn();
+  for (const target of [
+    "/api/skills/import-token", "/api/skills/%69mport-token", "/api/relay/gateways/orchard/api/skills/import-token",
+  ]) {
+    const reply = await call("POST", target, proxied(cookie), {});
+    expect([target, reply.status, reply.body]).toEqual([target, 403, { error: "computer_only" }]);
+  }
+  expect((await call("GET", "/api/skills/import-token", proxied(cookie))).body).toEqual({ tokens: [] });
+  expect((await call("POST", "/api/skills/import-token")).status).toBe(201);
+}, 30_000);
+
 it("gives a signed-in device the linked gateways, and a request without a session nothing", async () => {
   // A linked gateway with one agent. Each of its answers holds the word "orchard".
   const received: { url: string; headers: http.IncomingHttpHeaders }[] = [];
@@ -649,6 +663,81 @@ describe("remote access on a multi-user gateway", () => {
   const state = (cookie: string) => call("GET", "/api/remote-access", { cookie }).then((reply) => reply.body);
   const who = (cookie: string) => call("GET", "/api/auth/get-session", { cookie }).then((reply) => reply.body?.user?.name);
 
+  describe("account pairing", () => {
+    const slack = "../../../../packages/extensions/slack/src";
+
+    it("pairs no Slack or surface account from a device, and pairs from a normal sign-in", async () => {
+      // Slack itself is the only fake: the routes, the pairing store and the sessions are real.
+      await start({
+        multiUser: true, recheckMs: 60_000, extraConfig: { server: { baseUrl: `https://${PUBLIC}` } },
+        fixtureExtensions: async () => {
+          const { api } = await import("./api.core.js");
+          const { slackExtension } = await import(`${slack}/index.js`);
+          slackExtension.registerRoutes(api);
+          // Loaded so that the gateway opens its routes. It starts no bot.
+          return [{ ...slackExtension, start: async () => {}, stop: async () => {} }];
+        },
+      });
+      const { SlackPairingService, setSlackPairingService } = await import(`${slack}/pairing.js`);
+      const { setSlackContext, clearSlackContext } = await import(`${slack}/context.js`);
+      const { trackSlackSender } = await import(`${slack}/requester.js`);
+      const { createCredentialConnectLink, clearCredentialConnectRequests } = await import(`${slack}/credential-connect.js`);
+      const { getSurfaceLinkService, registerSurfaceIdentityProvider } = await import("@mage/shared");
+
+      const pairing = new SlackPairingService(path.join(gateway.home, "slack-fixture"), `https://${PUBLIC}`);
+      setSlackPairingService(pairing);
+      const email = "alice@example.test";
+      const client = {
+        auth: { test: async () => ({ team_id: "T1" }) },
+        users: { info: async ({ user }: { user: string }) => ({ ok: true, user: { id: user, profile: { email } } }) },
+        chat: { postMessage: async () => ({ ok: true }) },
+      };
+      const save = vi.fn(async () => {});
+      setSlackContext({
+        getConfig: () => ({}), resolveSessionId: async () => undefined,
+        credentialConnect: { save, fields: async () => [] },
+      });
+      const sender = { agentId: "pilot", sessionKey: "thread", sessionId: "session", user: "U2", channel: "C1", threadTs: "1", client, pairingLink: undefined as string | undefined };
+      const untrack = trackSlackSender(sender);
+      const surfaceIdentity = { surface: "threadit" as const, scope: "https://board.example.test", externalId: "17", username: "alice" };
+      const unregister = registerSurfaceIdentityProvider({ ...surfaceIdentity, lookup: async () => ({ username: "alice", email, isAgent: false }) });
+      try {
+        await createCredentialConnectLink({ agent: { id: "pilot" }, sessionId: "session" }, { kind: "token", extensionId: "probe" });
+        const pathOf = (url: string) => new URL(url).pathname;
+        const slackLink = pathOf(await pairing.issue("T1", "U1", client));
+        const connectLink = pathOf(sender.pairingLink!);
+        const surfaceLink = pathOf(await getSurfaceLinkService()!.issue(surfaceIdentity));
+
+        const own = await login("alice");
+        const phone = await device(own);
+        const paired = () => [
+          pairing.resolve("T1", "U1"), pairing.resolve("T1", "U2"),
+          getSurfaceLinkService()!.resolve("threadit", surfaceIdentity.scope, "17"),
+        ];
+        for (const target of [slackLink, connectLink, surfaceLink]) {
+          const reply = await call("POST", target, at(PUBLIC, phone), {});
+          expect([target, reply.status, reply.body]).toEqual([target, 403, { error: "computer_only" }]);
+        }
+        expect(paired()).toEqual([undefined, undefined, undefined]);
+        expect(save).not.toHaveBeenCalled();
+
+        for (const target of [slackLink, connectLink, surfaceLink]) {
+          const reply = await call("POST", target, { cookie: own, origin: `https://${PUBLIC}` });
+          expect([target, reply.status]).toEqual([target, 200]);
+        }
+        const account = gateway.accountId("alice");
+        expect(paired()).toEqual([account, account, account]);
+      } finally {
+        untrack();
+        unregister();
+        clearCredentialConnectRequests();
+        clearSlackContext();
+        setSlackPairingService(undefined);
+        pairing.close();
+      }
+    }, 30_000);
+  });
+
   describe("with a public base URL", () => {
     let alice: string;
     let bob: string;
@@ -778,6 +867,110 @@ describe("remote access on a multi-user gateway", () => {
       }
     }, 30_000);
 
+    it("reports Remote access by the session: device, computer, or nothing under impersonation and for an API key", async () => {
+      const read = async (headers: Headers) => (await call("GET", "/api/capabilities", headers)).body.remoteAccess;
+      expect(await read(at(PUBLIC, await device(bob)))).toBe("device");
+      expect(await read(at(PUBLIC, await device(alice)))).toBe("device");
+      expect(await read({ cookie: alice })).toBe("computer");
+      expect(await read({ cookie: bob })).toBe("computer");
+      expect(await read({})).toBeUndefined();
+      const key = await call("POST", "/api/auth/api-key/create", { cookie: bob, origin: "http://localhost:3000" }, { name: "script" });
+      expect(await read({ authorization: `Bearer ${key.body.key}` })).toBeUndefined();
+      expect((await call("POST", "/api/admin/impersonate/start", { cookie: alice }, { targetUserId: gateway.accountId("bob") })).status).toBe(204);
+      expect(await read({ cookie: alice })).toBeUndefined();
+    }, 30_000);
+
+    it("lets a device read its session, sign out, and sign in again, and closes the rest of the auth routes", async () => {
+      const phone = await device(alice);
+      const headers = at(PUBLIC, phone);
+      const refused: [string, string][] = [
+        ["POST", "/api/auth/api-key/create"], ["GET", "/api/auth/api-key/list"], ["POST", "/api/auth/api-key/delete"],
+        ["GET", "/api/auth/list-sessions"], ["POST", "/api/auth/revoke-session"], ["POST", "/api/auth/revoke-sessions"],
+        ["POST", "/api/auth/revoke-other-sessions"], ["GET", "/api/auth/list-accounts"], ["POST", "/api/auth/link-social"],
+        ["POST", "/api/auth/unlink-account"], ["POST", "/api/auth/get-access-token"], ["POST", "/api/auth/refresh-token"],
+        ["GET", "/api/auth/account-info"], ["POST", "/api/auth/change-password"], ["POST", "/api/auth/change-email"],
+        ["POST", "/api/auth/update-user"], ["POST", "/api/auth/delete-user"],
+        ["POST", "/api/auth/gateway-link/approve"], ["GET", "/api/auth/gateway-link/links"],
+        ["POST", "/api/auth/api-key/%63reate"],
+      ];
+      for (const [method, target] of refused) {
+        const reply = await call(method, target, headers, method === "GET" ? undefined : { name: "lost-phone" });
+        expect([method, target, reply.status, reply.body]).toEqual([method, target, 403, { error: "computer_only" }]);
+      }
+      // The Better Auth admin routes are closed to each caller.
+      expect((await call("POST", "/api/auth/admin/impersonate-user", headers, {})).status).toBe(404);
+      expect((await call("GET", "/api/auth/api-key/list", { cookie: alice })).body).toMatchObject({ total: 0 });
+      const key = await call("POST", "/api/auth/api-key/create", { cookie: alice, origin: "http://localhost:3000" }, { name: "script" });
+      expect(key.status).toBe(200);
+      expect((await call("GET", "/api/auth/list-sessions", { cookie: alice })).status).toBe(200);
+
+      expect(await who(phone)).toBe("alice");
+      expect((await call("POST", "/api/auth/sign-out", headers, {})).status).toBe(200);
+      const again = await call("POST", "/api/auth/sign-in/email", at(PUBLIC), { email: "alice@example.test", password: "fixture-password-123" });
+      expect(again.status).toBe(200);
+      expect((await call("GET", "/api/auth/list-sessions", at(PUBLIC, cookies(again)))).status).toBe(200);
+    }, 30_000);
+
+    it("refuses webhook management and an impersonation from a device only", async () => {
+      const phone = at(PUBLIC, await device(alice));
+      const base = "/api/agents/pilot/webhooks";
+      const hook = { name: "triage", prompt: "Sort the event.", credentialMode: "team" };
+      const own = { cookie: alice, origin: "http://localhost:3000" };
+      const created = await call("POST", base, own, hook);
+      expect(created.status).toBe(201);
+      const actions: [string, string, unknown?][] = [
+        ["GET", base], ["POST", base, { ...hook, name: "other" }], ["PATCH", `${base}/triage`, { enabled: false }],
+        ["DELETE", `${base}/triage`], ["POST", `${base}/triage/rotate`], ["GET", "/api/agents/pilot/%77ebhooks"],
+        ["POST", "/api/admin/impersonate/start", { targetUserId: gateway.accountId("bob") }],
+      ];
+      for (const [method, target, body] of actions) {
+        const reply = await call(method, target, phone, method === "GET" ? undefined : body ?? {});
+        expect([method, target, reply.status, reply.body]).toEqual([method, target, 403, { error: "computer_only" }]);
+      }
+      expect((await call("GET", base, own)).body).toEqual([created.body]);
+      expect((await call("GET", `${base}/triage/calls`, phone)).status).toBe(200);
+      expect((await call("GET", "/api/impersonation/status", { cookie: alice })).body).toEqual({ active: false });
+      // The normal session reaches each route.
+      expect((await call("PATCH", `${base}/triage`, own, { enabled: false })).status).toBe(200);
+      expect((await call("POST", `${base}/triage/rotate`, own)).status).toBe(200);
+      expect((await call("DELETE", `${base}/triage`, own)).status).toBe(200);
+      expect((await call("POST", "/api/admin/impersonate/start", own, { targetUserId: gateway.accountId("bob") })).status).toBe(204);
+    }, 30_000);
+
+    it("refuses an account approval and a role change from a device only", async () => {
+      const phone = at(PUBLIC, await device(alice));
+      const target = `/api/admin/users/${gateway.accountId("bob")}`;
+      const bobRow = async (headers: Headers) =>
+        (await call("GET", "/api/admin/users", headers)).body.users.find((user: { email: string }) => user.email === "bob@example.test");
+      const before = await bobRow(phone);
+      const reply = await call("PATCH", target, phone, { role: "admin", approved: false });
+      expect([reply.status, reply.body]).toEqual([403, { error: "computer_only" }]);
+      expect(await bobRow(phone)).toEqual(before);
+      const userPhone = await call("PATCH", target, at(PUBLIC, await device(bob)), { approved: false });
+      expect([userPhone.status, userPhone.body]).toEqual([403, { error: "computer_only" }]);
+      expect((await call("PATCH", target, { cookie: alice }, { role: "admin" })).status).toBe(200);
+      expect((await bobRow({ cookie: alice })).role).toBe("admin");
+    }, 30_000);
+
+    it("refuses a skill import token from a device only", async () => {
+      const phone = at(PUBLIC, await device(bob));
+      const reply = await call("POST", "/api/skills/import-token", phone, {});
+      expect([reply.status, reply.body]).toEqual([403, { error: "computer_only" }]);
+      expect((await call("GET", "/api/skills/import-token", { cookie: bob })).body).toEqual({ tokens: [] });
+      expect((await call("POST", "/api/skills/import-token", { cookie: bob })).status).toBe(201);
+    }, 30_000);
+
+    it("refuses an API key removal from a device only", async () => {
+      const own = { cookie: bob, origin: "http://localhost:3000" };
+      const key = await call("POST", "/api/auth/api-key/create", own, { name: "script" });
+      const target = `/api/user/token/${key.body.id}`;
+      const reply = await call("DELETE", target, at(PUBLIC, await device(bob)));
+      expect([reply.status, reply.body]).toEqual([403, { error: "computer_only" }]);
+      expect((await call("GET", "/api/auth/api-key/list", { cookie: bob })).body).toMatchObject({ total: 1 });
+      expect((await call("DELETE", target, own)).status).toBe(200);
+      expect((await call("GET", "/api/auth/api-key/list", { cookie: bob })).body).toMatchObject({ total: 0 });
+    }, 30_000);
+
     it("shows the public address to the superadmin only, and refuses the host name of a normal user", async () => {
       expect(await state(alice)).toEqual({
         devices: 0, link: null, hostName: PUBLIC, hostNameFrom: "config", uiPort: 3000, reachable: null,
@@ -797,6 +990,9 @@ describe("remote access on a multi-user gateway", () => {
       const bob = await login("bob");
       const none = await call("POST", "/api/remote-access/link", { cookie: bob });
       expect([none.status, none.body]).toEqual([409, { error: "no_host_name" }]);
+      // With no public address, only the superadmin has the menu item.
+      expect((await call("GET", "/api/capabilities", { cookie: bob })).body.remoteAccess).toBeUndefined();
+      expect((await call("GET", "/api/capabilities", { cookie: alice })).body.remoteAccess).toBe("computer");
 
       const saved = await call("PUT", "/api/remote-access/host", { cookie: alice }, { hostName: HOST });
       expect(saved.body).toMatchObject({ hostName: HOST, hostNameFrom: "saved", devices: 0 });

@@ -1,10 +1,12 @@
 import { Navigate } from "@solidjs/router";
 import { Match, Show, Switch, createSignal } from "solid-js";
 import { signOutDevice } from "../api/remote-access";
+import { signOut as signOutAccount } from "../auth/client";
 import { SettingsPage } from "../components/settings";
 import { Button } from "../components/ui/Button";
 import { capabilities } from "../lib/capabilities";
 import { setDeviceSignedOut } from "../lib/device-sign-in";
+import { loadApp } from "../lib/load-app";
 import { RemoteAccessComputer } from "./RemoteAccessComputer";
 import "./RemoteAccess.css";
 
@@ -26,8 +28,15 @@ function RemoteAccessDevice() {
     setBusy(true);
     setFailed(false);
     try {
-      await signOutDevice();
-      setDeviceSignedOut(true);
+      if (capabilities.multiUser) {
+        // The device holds a normal session of the account.
+        const { error } = await signOutAccount();
+        if (error) throw new Error(error.message);
+        loadApp("login");
+      } else {
+        await signOutDevice();
+        setDeviceSignedOut(true);
+      }
     } catch {
       setFailed(true);
       setBusy(false);

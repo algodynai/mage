@@ -80,6 +80,16 @@ describe("Slack pairing web routes", () => {
     expect(service.resolve("T1", "U1")).toBeUndefined();
   });
 
+  it("pairs no account from a device signed in with a link", async () => {
+    getSession.mockResolvedValue({ user: { id: "existing" }, session: { viaLink: true } });
+    const response = await app.request(url, { method: "POST", headers: { origin: "https://mage.test" } });
+    expect([response.status, await response.json()]).toEqual([403, { error: "computer_only" }]);
+    expect(service.resolve("T1", "U1")).toBeUndefined();
+    getSession.mockResolvedValue({ user: { id: "existing" }, session: {} });
+    expect((await app.request(url, { method: "POST", headers: { origin: "https://mage.test" } })).status).toBe(200);
+    expect(service.resolve("T1", "U1")).toBe("existing");
+  });
+
   it("requires login, an approved account and same-origin unpair requests", async () => {
     expect((await app.request("https://mage.test/api/slack/pairings")).status).toBe(401);
     getSession.mockResolvedValue({ user: { id: "existing" } });

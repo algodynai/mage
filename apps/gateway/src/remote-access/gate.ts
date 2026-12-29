@@ -83,13 +83,16 @@ function isSignInPath(method: string, pathname: string): boolean {
 /** Webhook settings of one agent, also at a linked gateway. Its answers hold URL secrets. The call history holds none. */
 const WEBHOOK_SETTINGS = /^(?:\/api\/relay\/gateways\/[^/]+)?\/api\/agents\/[^/]+\/webhooks(?:\/[^/]+(?:\/rotate)?)?$/;
 
+/** A skill import token works without a session, so it outlives Sign out all devices. Also at a linked gateway. */
+const SKILL_IMPORT_TOKEN = /^(?:\/api\/relay\/gateways\/[^/]+)?\/api\/skills\/import-token$/;
+
 /** True for a device session when the request is a computer-only action. `route` is the path that Hono routes. */
 function isComputerOnly(method: string, route: string, pathname: string): boolean {
   if (route === "/api/remote-access/sign-out" || route === "/api/remote-access/sign-in") return false;
   if (/^\/api\/(?:remote-access|desktop-setup|model-access)(?:\/|$)/.test(route)) return true;
   if (ownsLinkPath(pathname) || WEBHOOK_SETTINGS.test(route)) return true;
   return method === "POST" &&
-    (route === "/api/agents" || route === "/api/agent-management/agents" || route === "/api/admin/multi-user/setup");
+    (SKILL_IMPORT_TOKEN.test(route) || route === "/api/agents" || route === "/api/agent-management/agents" || route === "/api/admin/multi-user/setup");
 }
 
 /** The configured base URLs that another device can reach: `server.baseUrl` first, then `web.baseUrl`. */

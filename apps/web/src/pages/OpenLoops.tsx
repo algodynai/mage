@@ -1,20 +1,21 @@
-import { A } from "@solidjs/router";
 import { createSignal, For, Show } from "solid-js";
 import type { OpenLoop } from "../api/open-loops";
 import { useDurableMode, durableModeSettled } from "../api/durable-mode";
-import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { ThreadWorking } from "../components/chat/ThreadWorking";
 import { impersonationStatus } from "../components/ImpersonationBanner";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
 import { Button } from "../components/ui/Button";
-import { renderMarkdownCached } from "../lib/markdown";
 import { createOpenLoops } from "./open-loops/list-state";
 import { createKeys } from "./open-loops/keys";
 import { createAgents } from "./open-loops/agents";
 import { createNewTask } from "./open-loops/new-task";
 import { Message } from "./open-loops/Message";
 import { ReplyBox } from "./open-loops/ReplyBox";
+import { Avatar, Composer, count, Exchange, Links, Place, span, stored } from "./open-loops/parts";
+import { FullItem } from "./open-loops/FullItem";
+import { useIsPhone } from "../lib/viewport";
+import { PageToolbar } from "../components/PageToolbar";
 import "../components/chat/styles/durable-thread-tabs.css";
 import "./OpenLoops.css";
 
@@ -45,8 +46,6 @@ function age(at: number | undefined, now: number) {
   return `${Math.floor(minutes / (24 * 60))} d`;
 }
 
-const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
-
 /** "today", "tomorrow", "Thursday" for the next six days, else "Jan 12". Calendar days of the browser. */
 function dueWords(due: string, now: number) {
   const date = new Date(due + "T00:00:00Z");
@@ -72,47 +71,10 @@ function waitingSentence(items: OpenLoop[], now: number) {
   return wait ? `${lead}, the oldest for ${wait}.` : lead + ".";
 }
 
-/** "5 minutes", "1 hour", "10 days". Nothing below one minute. */
-function span(at: number, now: number) {
-  const minutes = Math.floor((now - at) / 60_000);
-  if (minutes < 1) return;
-  return minutes < 60 ? count(minutes, "minute")
-    : minutes < 24 * 60 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / (24 * 60)), "day");
-}
-
 /** "Jony is working", "Jony, Pom and Iris are working". */
 function workingSentence(names: string[]) {
   const all = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
   return `${all} ${names.length > 1 ? "are" : "is"} working`;
-}
-
-function Avatar(props: { agent: OpenLoop["agent"]; size: number }) {
-  return <span class="open-loops-avatar" style={{ "--size": props.size + "px" }} aria-hidden="true">
-    <AgentAvatarFill agentId={props.agent.id} avatar={props.agent.avatar} />
-  </span>;
-}
-
-/** `# room` and `⑂ thread title`, "Main", or the source of an item without a chat. With a name, the name comes first. */
-function Place(props: { item: OpenLoop; name?: string; separator?: string }) {
-  const place = () => props.item.place;
-  if (place().kind === "memory") return <span class="open-loops-place">
-    <Icon name="brain" size={13} aria-hidden="true" /><span class="open-loops-loc">{props.item.agent.name}’s memory</span>
-  </span>;
-  return <span class="open-loops-place">
-    <Show when={props.name}>{(name) =>
-      <span>{name()}{place().room ? " in" : ""}{props.separator}</span>
-    }</Show>
-    <Show when={place().kind === "main" && (!props.name || props.separator)}><span>Main</span></Show>
-    <Show when={place().room}>{(room) => <>
-      <Icon name="hash" size={13} aria-hidden="true" /><span class="open-loops-loc">{room().name}</span>
-    </>}</Show>
-    <Show when={place().thread}>{(thread) => <>
-      <Icon name="git-branch" size={13} aria-hidden="true" /><span class="open-loops-loc">{thread().title}</span>
-    </>}</Show>
-    <Show when={place().kind === "none" && props.item.source}>{(source) => <>
-      <Icon name="link" size={13} aria-hidden="true" /><span class="open-loops-loc">{source().title ?? new URL(source().url).host}</span>
-    </>}</Show>
-  </span>;
 }
 
 function Chevron() {
@@ -126,11 +88,16 @@ function Skeleton() {
 }
 
 function Page() {
-  // An undone close gives its row the focus.
-  const state = createOpenLoops({ restored: (id) => {
+  const isPhone = useIsPhone();
+  // An undone close gives the focus to Back of the full-screen item, else to its row.
+  const state = createOpenLoops({ full: isPhone, restored: (id) => {
     const page = document.querySelector(".open-loops");
-    if (page) entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row")?.focus();
+    if (!page) return;
+    const target = page.querySelector<HTMLButtonElement>(".open-loops-back")
+      ?? entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row");
+    target?.focus();
   } });
+  const full = () => isPhone() && !!state.openItem();
   const agents = createAgents();
   const task = createNewTask(agents, state);
   let page!: HTMLDivElement;
@@ -169,13 +136,25 @@ function Page() {
     const replies = state.replyIds().length;
     return replies ? `${replies} new ${replies === 1 ? "reply" : "replies"}.` : "No new replies.";
   };
+  const newTaskButton = () =>
+    <Button ref={(button: HTMLButtonElement) => newButton = button} variant="primary" size="md" icon="plus"
+      class="open-loops-new-button" title="New task (N)" aria-expanded={task.isOpen()} disabled={readOnly()}
+      onClick={() => task.isOpen() ? task.close() : openTask()}>New task</Button>;
+  /** Over the list, or in the full-screen item: the list under it takes no input. */
+  const message = () =>
+    <Show when={state.notice()} keyed>{(notice) => <Message notice={notice} onDone={state.dismiss} />}</Show>;
   return <Show when={state.loaded() || !state.failed()} fallback={
     <EmptyState variant="page" icon="inbox" title="Couldn’t load open loops" alert
       actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void state.refresh() }]} />
   }>
     <div class="open-loops" ref={page}>
       <p class="open-loops-sr" role="status">{state.announcement()}</p>
-      <Show when={state.notice()} keyed>{(notice) => <Message notice={notice} onDone={state.dismiss} />}</Show>
+      <Show when={full()} fallback={message()}>
+        <FullItem state={state} agents={agents} message={message()} onBack={() => goBack(state, page)}
+          onClose={(item) => void close(state, item, page)}
+          onSend={(item) => void reply(state, item, page)}
+          onStatus={(item) => void askStatus(state, item, page)} />
+      </Show>
       <div class="open-loops-column">
         <header class="open-loops-head">
           <div>
@@ -185,9 +164,14 @@ function Page() {
               <p>Question detection is off. Set a maintenance model in the gateway config to turn it on.</p>
             </Show>
           </div>
-          <Button ref={newButton} variant="primary" size="md" icon="plus" class="open-loops-new-button"
-            title="New task (N)" aria-expanded={task.isOpen()} disabled={readOnly()}
-            onClick={() => task.isOpen() ? task.close() : openTask()}>New task</Button>
+          <Show when={isPhone()} fallback={newTaskButton()}>
+            <PageToolbar>
+              <div class="open-loops-toolbar">
+                <h1 class="shell-toolbar-title">Open loops</h1>
+                {newTaskButton()}
+              </div>
+            </PageToolbar>
+          </Show>
         </header>
         <Show when={task.isOpen()}>
           <div class="open-loops-new">
@@ -217,105 +201,39 @@ function Page() {
   </Show>;
 }
 
-const memoryLinks = { chat: "Open chat", room: "Open room", runs: "Open runs" };
-
-function linkLabel({ kind, opens }: OpenLoop["place"]) {
-  if (kind === "memory") return memoryLinks[opens!];
-  return kind === "main" ? "Open chat" : kind === "room" ? "Open room" : "Open thread";
-}
-
-function markdown(text: string) {
-  return renderMarkdownCached(text, { filesAsText: true });
-}
-
-function Exchange(props: { state: State; agents: Agents; item: OpenLoop }) {
-  const draft = () => props.state.draft(props.item.id);
-  const own = () => draft()?.text ? draft()!.agent : props.item.agent;
-  const to = () => draft()?.to;
-  const agent = () => to() ?? own();
+function Detail(props: { state: State; agents: Agents; item: OpenLoop }) {
   const page = () => document.querySelector<HTMLElement>(".open-loops")!;
-  const memory = () => props.item.place.kind === "memory";
-  /** The first line of an open memory row in Still open. */
-  const stored = () => {
-    const { at } = props.item;
-    if (at === undefined) return "no date stored";
-    const past = span(at, props.state.now());
-    return `last updated ${past ? past + " ago" : "just now"}`;
-  };
   return <div class="open-loops-detail">
-    <Show when={memory() && props.state.isQuiet(props.item.id)}>
-      <p class="open-loops-memory">From {props.item.agent.name}’s memory, {stored()}</p>
+    <Show when={props.item.place.kind === "memory" && props.state.isQuiet(props.item.id)}>
+      <p class="open-loops-memory">From {props.item.agent.name}’s memory, {stored(props.item, props.state.now())}</p>
     </Show>
-    <Show when={props.state.exchange().data} fallback={
-      <Show when={props.state.exchange().failed} fallback={
-        <div class="open-loops-loading" aria-busy="true" aria-label="Loading"><i /><i /></div>
-      }>
-        <p class="open-loops-error" role="alert">
-          Couldn’t load this exchange. <Button size="sm" onClick={props.state.retry}>Try again</Button>
-        </p>
-      </Show>
-    }>
-      {(data) => <>
-        <Show when={data().request}>{(request) => <div class="open-loops-request">
-          <b>{request().self ? "You" : request().author}</b>
-          <div class="open-loops-markdown" innerHTML={markdown(request().text)} />
-        </div>}</Show>
-        <Show when={data().reply}>{(reply) =>
-          <div class="open-loops-markdown open-loops-reply" innerHTML={markdown(reply().text)} />
-        }</Show>
-      </>}
-    </Show>
-    <Show when={props.item.type === "question"}>
-      <div class="open-loops-markdown open-loops-reply open-loops-question" innerHTML={markdown(props.item.text)} />
-    </Show>
-    <ReplyBox room={to() ? undefined : props.item.place.room?.name}
-      agent={agent()} agents={props.agents.with(own())}
-      name={`Message to ${agent().name}`}
-      placeholder={to() ? `Tell ${agent().name} what to do` : `Reply to ${agent().name}`}
-      notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}
-      actions={<Show when={props.state.isQuiet(props.item.id) && !to()}>
-        <Button variant="ghost" size="md" class="open-loops-status"
-          disabled={impersonationStatus()?.active || draft()?.sending || !!draft()?.text}
-          onClick={() => void askStatus(props.state, props.item, page())}>Ask for status</Button>
-      </Show>}
-      text={draft()?.text ?? ""} sending={draft()?.sending} error={draft()?.error}
-      readOnly={impersonationStatus()?.active}
+    <Exchange state={props.state} item={props.item} />
+    <Composer state={props.state} agents={props.agents} item={props.item}
+      onStatus={() => void askStatus(props.state, props.item, page())}
       onEscape={() => {
         const row = entry(page(), props.item.id)!.querySelector<HTMLButtonElement>(".open-loops-row")!;
         row.focus();
         press(props.state, props.item, row);
       }}
-      onPick={(other) => props.state.pick(props.item, other)}
-      onInput={(text) => props.state.type(props.item, text)}
       onSend={() => void reply(props.state, props.item, page())} />
-    <div class="open-loops-links">
-      <Show when={props.item.place.kind !== "none"}>
-        <A class="open-loops-link" href={props.item.href}>
-          {linkLabel(props.item.place)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
-        </A>
-      </Show>
-      <Show when={props.item.source}>{(source) =>
-        <a class="open-loops-link open-loops-source" href={source().url} target="_blank" rel="noopener noreferrer">
-          <span>Open {source().title ?? "source"}</span><Icon name="arrow-up-right" size={14} aria-hidden="true" />
-        </a>
-      }</Show>
+    <Links item={props.item}>
       <button type="button" class="open-loops-link"
         onClick={(event) => void close(props.state, props.item, event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
         <Icon name="check" size={14} aria-hidden="true" />{props.state.closeWord(props.item)}
       </button>
-    </div>
+    </Links>
   </div>;
 }
 
 const rowButtons = (page: Element) => [...page.querySelectorAll<HTMLButtonElement>(".open-loops-row, .open-loops-group")];
 
 /** After a row left: the next row that stayed, else a group that just appeared, else the row above. */
-function focusAfter(page: Element, before: HTMLButtonElement[], button: HTMLButtonElement) {
+function focusAfter(page: Element, before: HTMLButtonElement[], button: HTMLButtonElement, options?: FocusOptions) {
   const at = before.indexOf(button);
   const next = before.slice(at + 1).find((other) => other.isConnected)
     ?? rowButtons(page).find((other) => !before.includes(other))
     ?? before.slice(0, at).reverse().find((other) => other.isConnected);
-  next?.focus();
+  next?.focus(options);
 }
 
 /** Press a row. When the row that closes had the focus and leaves the list, the focus goes to the next row. */
@@ -324,21 +242,37 @@ function press(state: State, item: OpenLoop, button: HTMLButtonElement) {
   const before = rowButtons(page);
   const focused = button.closest(".open-loops-item")!.contains(document.activeElement);
   state.toggle(item);
+  // The full-screen item takes the focus itself.
+  if (phone() && state.isOpen(item.id)) return;
   if (state.isOpen(item.id)) focusOpen(page, item.id);
   else if (focused && button.isConnected) button.focus();
   else if (focused) focusAfter(page, before, button);
 }
 
-/** A phone does not get the box: the on-screen keyboard would cover the text. */
 const phone = () => window.matchMedia("(max-width: 768px)").matches;
 
 /** A row that opens gives the focus to its reply box, else to itself, and comes into view. */
 function focusOpen(page: Element, id: string) {
   const row = entry(page, id);
-  const target = phone() || impersonationStatus()?.active
+  const target = impersonationStatus()?.active
     ? row?.querySelector<HTMLElement>(".open-loops-row") : row?.querySelector<HTMLElement>("textarea");
   target?.focus({ preventScroll: true });
   row?.scrollIntoView?.({ block: "nearest" });
+}
+
+/** Back to the list. The row of the item gets the focus, and the list does not move. */
+function goBack(state: State, page: HTMLElement) {
+  const item = state.openItem()!;
+  const before = rowButtons(page);
+  const button = entry(page, item.id)?.querySelector<HTMLButtonElement>(".open-loops-row");
+  state.toggle(item);
+  if (button?.isConnected) button.focus({ preventScroll: true });
+  else if (button) focusAfter(page, before, button, { preventScroll: true });
+  // A row below "Show more", or in a closed group: the button that shows it.
+  else {
+    const hidden = state.isQuiet(item.id) ? ".open-loops-group.still" : ".open-loops-more";
+    page.querySelector<HTMLButtonElement>(hidden)?.focus({ preventScroll: true });
+  }
 }
 
 const entry = (page: Element, id: string) =>
@@ -346,21 +280,23 @@ const entry = (page: Element, id: string) =>
 
 /** Close one item. The focus goes on to the next row, unless the user moved it elsewhere. */
 const close = async (state: State, item: OpenLoop, page: HTMLElement) =>
-  leaveRow(await state.close(item), item, page);
+  leaveRow(state, await state.close(item), item, page);
 
 /** Send the draft of one item. */
 const reply = async (state: State, item: OpenLoop, page: HTMLElement) =>
-  leaveRow(await state.send(item), item, page);
+  leaveRow(state, await state.send(item), item, page);
 
 const askStatus = async (state: State, item: OpenLoop, page: HTMLElement) =>
-  leaveRow(await state.askStatus(item), item, page);
+  leaveRow(state, await state.askStatus(item), item, page);
 
-function leaveRow(leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, page: HTMLElement) {
+function leaveRow(state: State, leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, page: HTMLElement) {
   if (!leave || !page.isConnected) return;
   const focused = document.activeElement;
   const before = rowButtons(page);
   const button = entry(page, item.id)?.querySelector<HTMLButtonElement>(".open-loops-row");
   const { ids, next, opened } = leave();
+  // The full-screen item moves to the next one and keeps the focus.
+  if (phone() && state.openItem()) return;
   const stayed = focused && focused !== document.body && focused.isConnected &&
     !ids.includes(focused.closest<HTMLElement>(".open-loops-item")?.dataset.id ?? "");
   if (stayed && !opened) return;
@@ -371,8 +307,10 @@ function leaveRow(leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, pa
 }
 
 function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean }) {
+  const isPhone = useIsPhone();
   return <Show when={props.state.item(props.id)}>{(item) => {
-    const expanded = () => props.state.isOpen(props.id);
+    // At phone width, the open item is full screen and its row stays closed: the list keeps its height.
+    const expanded = () => !isPhone() && props.state.isOpen(props.id);
     // A memory loop has no chat: its open row keeps the head of the closed row.
     const head = () => !expanded() || item().place.kind === "memory";
     const when = () => {
@@ -392,7 +330,9 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
         <Show when={!props.quiet} fallback={<>
           <span class="open-loops-say">{item().text}</span>
           <span class="open-loops-when">
-            <span>{item().place.kind === "memory" ? "memory" : item().type === "loop" ? "loop" : "thread"}</span>
+            <Show when={!isPhone()}>
+              <span>{item().place.kind === "memory" ? "memory" : item().type === "loop" ? "loop" : "thread"}</span>
+            </Show>
             <Avatar agent={item().agent} size={18} />
             <span class="open-loops-sr">{item().agent.name}</span>
             <span>{when() || <span class="open-loops-sr">no date</span>}</span>
@@ -414,7 +354,7 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
         </Show>
       </button>
       </div>
-      <Show when={expanded()}><Exchange state={props.state} agents={props.agents} item={item()} /></Show>
+      <Show when={expanded()}><Detail state={props.state} agents={props.agents} item={item()} /></Show>
     </li>;
   }}</Show>;
 }
@@ -424,9 +364,10 @@ const cap = 10;
 
 function Waiting(props: { state: State; agents: Agents }) {
   const [all, setAll] = createSignal(false);
+  const isPhone = useIsPhone();
   const ids = () => props.state.waitingIds();
   // An open row that moves below the cap stays in view.
-  const shown = () => all() ? ids() : ids().filter((id, index) => index < cap || props.state.isOpen(id));
+  const shown = () => all() ? ids() : ids().filter((id, index) => index < cap || (!isPhone() && props.state.isOpen(id)));
   const hidden = () => ids().length - shown().length;
   const hasDue = () => ids().some((id) => props.state.item(id)?.due);
   return <Show when={ids().length}>
@@ -505,7 +446,7 @@ function StillOpen(props: { state: State; agents: Agents }) {
   };
   return <Show when={total()}>
     <section>
-      <button type="button" class="open-loops-group" aria-expanded={open()} onClick={() => {
+      <button type="button" class="open-loops-group still" aria-expanded={open()} onClick={() => {
         if (open()) props.state.closeQuiet();
         setOpen(!open());
       }}>

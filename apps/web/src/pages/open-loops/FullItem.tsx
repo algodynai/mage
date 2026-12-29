@@ -1,0 +1,129 @@
+import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import type { OpenLoop } from "../../api/open-loops";
+import { Icon } from "../../components/ui/Icon";
+import type { createAgents } from "./agents";
+import type { createOpenLoops } from "./list-state";
+import { Avatar, Composer, Exchange, Links, Place, span, stored } from "./parts";
+
+/**
+ * The open item at phone width, over the whole screen. It is a modal dialog, so all below it takes no input.
+ * It stays while the open item changes.
+ */
+export function FullItem(props: {
+  state: ReturnType<typeof createOpenLoops>;
+  agents: ReturnType<typeof createAgents>;
+  /** The message with Undo: it must be in the dialog to be usable. */
+  message: JSX.Element;
+  onBack: () => void;
+  onClose: (item: OpenLoop) => void;
+  onSend: (item: OpenLoop) => void;
+  onStatus: (item: OpenLoop) => void;
+}) {
+  let dialog!: HTMLDialogElement;
+  let backButton!: HTMLButtonElement;
+  let scroller!: HTMLDivElement;
+  const item = () => {
+    const open = props.state.openItem()!;
+    return props.state.item(open.id) ?? open;
+  };
+
+  /** The step button keeps the focus. When it goes off, Back takes it. */
+  const step = (button: HTMLButtonElement, id: string) => {
+    button.focus({ preventScroll: true });
+    props.state.step(id);
+    if (button.disabled) backButton.focus({ preventScroll: true });
+  };
+
+  // The on-screen keyboard shrinks only the visual viewport. The item follows it, so the box stays in view.
+  const viewport = window.visualViewport;
+  const fit = () => {
+    dialog.style.top = `${viewport!.offsetTop}px`;
+    dialog.style.height = `${viewport!.height}px`;
+  };
+  onMount(() => {
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute("open", "");
+    if (viewport) {
+      fit();
+      viewport.addEventListener("resize", fit);
+      viewport.addEventListener("scroll", fit);
+    }
+    backButton.focus({ preventScroll: true });
+  });
+  onCleanup(() => {
+    viewport?.removeEventListener("resize", fit);
+    viewport?.removeEventListener("scroll", fit);
+  });
+
+  // Another item starts at the top of its text, and Back takes the focus from all but a step button.
+  createEffect(on(() => item().id, () => {
+    scroller.scrollTop = 0;
+    if (!document.activeElement?.matches(".open-loops-step:enabled")) backButton.focus({ preventScroll: true });
+  }, { defer: true }));
+
+  const place = () => item().place.kind;
+  const when = () => {
+    const { at } = item();
+    if (at === undefined) return "";
+    const past = span(at, props.state.now());
+    return past ? `${past} ago` : "just now";
+  };
+
+  return <dialog ref={dialog} class="open-loops-full" role="dialog" aria-modal="true" aria-label={item().text}
+    onCancel={(event) => event.preventDefault()}
+    onKeyDown={(event) => {
+      // The reply box and the agent picker take their own Escape.
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // A key of a text composition (IME) belongs to it.
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      props.onBack();
+    }}>
+    <div class="open-loops-bar">
+      <button type="button" ref={backButton} class="open-loops-icon open-loops-back" aria-label="Back to the list"
+        onClick={() => props.onBack()}>
+        <Icon name="chevron-left" size={20} aria-hidden="true" />
+      </button>
+      <span class="open-loops-position">{props.state.position().at} of {props.state.position().total}</span>
+      <button type="button" class="open-loops-icon open-loops-step" aria-label="Previous"
+        disabled={!props.state.position().previous}
+        onClick={(event) => step(event.currentTarget, props.state.position().previous!)}>
+        <Icon name="chevron-up" size={20} aria-hidden="true" />
+      </button>
+      <button type="button" class="open-loops-icon open-loops-step" aria-label="Next"
+        disabled={!props.state.position().next}
+        onClick={(event) => step(event.currentTarget, props.state.position().next!)}>
+        <Icon name="chevron-down" size={20} aria-hidden="true" />
+      </button>
+      <button type="button" class="open-loops-close" onClick={() => props.onClose(item())}>
+        <Icon name="check" size={16} aria-hidden="true" />{props.state.closeWord(item())}
+      </button>
+    </div>
+    <div class="open-loops-scroll" ref={scroller}>
+      <div class="open-loops-who">
+        <Avatar agent={item().agent} size={36} />
+        <div>
+          <b>{item().agent.name}</b>
+          <Show when={place() !== "memory"} fallback={
+            <p class="open-loops-meta">From memory, {stored(item(), props.state.now())}</p>
+          }>
+            <p class="open-loops-meta">
+              <Show when={place() !== "none" || item().source}><Place item={item()} /><span>, </span></Show>
+              <span>{when()}</span>
+            </p>
+          </Show>
+        </div>
+      </div>
+      <Show when={item().type === "loop"}><h2>{item().text}</h2></Show>
+      {/* A new item gets a new exchange, so no text of the last one stays. */}
+      <Show when={item().id} keyed>{(_id) => <Exchange state={props.state} item={item()} />}</Show>
+      <Links item={item()} />
+    </div>
+    <div class="open-loops-dock">
+      {props.message}
+      <Composer state={props.state} agents={props.agents} item={item()}
+        onSend={() => props.onSend(item())} onStatus={() => props.onStatus(item())}
+        onEscape={() => props.onBack()} />
+    </div>
+  </dialog>;
+}

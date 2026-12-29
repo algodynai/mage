@@ -315,6 +315,10 @@ export async function openLoopWaits(input: OpenLoopsInput): Promise<boolean> {
 
 const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
 
+/** The order of the list: by status, then the longest wait for waiting and quiet items, else the newest. */
+export const compareOpenLoops = (a: OpenLoop, b: OpenLoop) => statusOrder[a.status] - statusOrder[b.status] ||
+  (a.status === "waiting" ? byWait(a, b) : a.status === "quiet" ? age(a) - age(b) : b.at! - a.at!);
+
 /** The open loops of one user, grouped by status and in display order. */
 export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
   const user = input.userId ?? "local";
@@ -327,9 +331,7 @@ export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> 
   }
   const memory = await memoryLoops(input);
   loops.push(...quiet, ...memory.filter(({ status }) => status !== "waiting"));
-  loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
-    (a.status === "quiet" ? age(a) - age(b) : b.at! - a.at!));
-  const sorted = [...[...questions, ...memory.filter(({ status }) => status === "waiting")].sort(byWait), ...loops];
+  const sorted = [...questions, ...memory.filter(({ status }) => status === "waiting"), ...loops].sort(compareOpenLoops);
   // The memory read takes time: check the room rows again.
   return sorted.filter(({ place: { room } }) => !room || (!input.rooms!.isArchived(room.id) && input.rooms!.mayAccess(room.id, user)));
 }

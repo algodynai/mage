@@ -15,7 +15,8 @@ import { listAgentRuntimes } from "../sdk/registry.js";
 import { ExtensionOperationBusyError, withExtensionMutation } from "../extensions/registry.js";
 import { hasAdminRole, listsAsCapability } from "../extensions/runtime.js";
 import { agentManagementModeBody, readAgentManagementMode, writeAgentManagementMode } from "../agent-management/mode.js";
-import { cliRuntimeAllowed, cliRuntimesBody, isCliRuntimeAgent, readCliRuntimesMode, widensCliRuntimes, writeCliRuntimesMode } from "../agent-management/cli-runtimes.js";
+import { agentsVisibleTo } from "../agent-management/visible-agents.js";
+import { cliRuntimesBody, readCliRuntimesMode, widensCliRuntimes, writeCliRuntimesMode } from "../agent-management/cli-runtimes.js";
 import { agentManagementRequest } from "../agent-management/request.js";
 import { desktopSetupAllowed } from "../desktop/guard.js";
 import { createMcpAppRoutes, appsAvailable } from "../mcp-apps/views.js";
@@ -731,11 +732,7 @@ async function getVisibleAgents(c: Context) {
   const authContext = await getRequestAuthContext(c);
   if (!authContext) return agents;
 
-  const { getAgentFilter } = await loadMultiUserApiDeps();
-  const visible = getAgentFilter(authContext.user.id, authContext.user.role)(agents);
-  // Below the level, CLI runtime agents are hidden. With the mode off they stay listed.
-  const { mode } = readCliRuntimesMode();
-  return mode === "off" || cliRuntimeAllowed(mode, typeof authContext.user.role === "string" ? authContext.user.role : undefined) ? visible : visible.filter((agent) => !isCliRuntimeAgent(agent));
+  return agentsVisibleTo(agents, authContext.user);
 }
 
 async function getEligibleMainAgents(c: Context) {

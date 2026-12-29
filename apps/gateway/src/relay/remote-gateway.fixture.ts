@@ -34,7 +34,10 @@ piAdapter.run = async (params) => {
 };
 
 const { getExtensionRuntime } = await import("../extensions/registry.js");
-getExtensionRuntime().load([(await import("../durable/agent-conversations-extension.js")).agentConversationsExtension]);
+// With FIXTURE_OPEN_LOOPS=1, the agents have the Open loops tools and a room can connect a channel.
+const openLoops = process.env.FIXTURE_OPEN_LOOPS === "1";
+getExtensionRuntime().load([(await import("../durable/agent-conversations-extension.js")).agentConversationsExtension,
+  ...(openLoops ? [(await import("../durable-mode/open-loops-extension.js")).openLoopsExtension] : [])]);
 const { startServer } = await import("../server/index.js");
 const { createDurableFaux } = await import("../durable/faux.js");
 const faux = createDurableFaux();
@@ -50,9 +53,10 @@ if (gate) {
   faux.script(reply);
 }
 // With FIXTURE_JOBS=1, a test can run a job tick of this gateway.
-const jobs = process.env.FIXTURE_JOBS === "1"
+const jobs = process.env.FIXTURE_JOBS === "1" || openLoops
   ? (await import("../extensions/context.js")).createExtensionContext((await import("../config/index.js")).loadConfig())
   : undefined;
+if (openLoops) jobs?.registerChannelVerifier?.("slack", () => true);
 const server = startServer(0, "127.0.0.1", undefined, { createModels: faux.createModels, channelContext: jobs });
 if (process.send) process.on("message", (message: { script?: Parameters<typeof faux.script>; gate?: string; held?: Parameters<typeof faux.script>[0]; count?: boolean; prompts?: boolean; tick?: Omit<Extract<JobTickInput, { owner: string }>, "signal"> }) => {
   // The test reads the result of the job from the feed.

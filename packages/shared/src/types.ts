@@ -2136,6 +2136,8 @@ export type ExtensionRunInfo = {
   source?: string;
   /** Set by the Durable host when the current run includes an input that no person typed (an extension input or a subagent report). */
   nonHumanInput?: boolean;
+  /** The person who may read their Open loops in this run, and its room. Only the continuous-session host sets it. */
+  openLoopsReader?: { userId: string; roomId?: string };
   sender?: { kind: string };
   background?: boolean;
   /** A scheduled job that needs the device tools of the user sets this. */

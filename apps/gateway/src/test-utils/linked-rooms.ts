@@ -127,12 +127,14 @@ async function switchableLink(target: URL) {
   let online = true;
   let swallowing: "all" | "replies" | undefined;
   const sockets = new Set<Socket>();
+  const requests: string[] = [];
   const server = createServer((client) => {
     if (!online) { client.destroy(); return; }
     const upstream = createConnection({ host: "127.0.0.1", port: Number(target.port) });
     sockets.add(client);
     sockets.add(upstream);
     const forward = (from: Socket, to: Socket, reply: boolean) => from.on("data", (chunk) => {
+      if (!reply) requests.push(chunk.toString().split("\r\n")[0]!);
       if (swallowing !== "all" && !(reply && swallowing === "replies")) to.write(chunk);
     });
     forward(client, upstream, false);
@@ -152,6 +154,8 @@ async function switchableLink(target: URL) {
   await once(server, "listening");
   return {
     url: "http://127.0.0.1:" + (server.address() as AddressInfo).port,
+    /** The first line of each chunk that the computer sent, so it holds each request line. */
+    requests,
     setOnline(value: boolean) {
       online = value;
       if (!online) for (const socket of sockets) socket.destroy();

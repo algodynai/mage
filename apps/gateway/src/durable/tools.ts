@@ -95,6 +95,7 @@ export function createDurableTools(
   closeThread?: (id: ConversationId, args: unknown) => Promise<unknown>,
   /** The member who started the running room turn. */
   roomRequester?: (id: ConversationId) => Promise<string | undefined>,
+  openLoopsReader?: (id: ConversationId) => Promise<{ userId: string; roomId?: string } | undefined>,
 ) {
   /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
   const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
@@ -283,7 +284,9 @@ export function createDurableTools(
           reportConversationOwner: ownerOf(id),
           subagent: { sandboxed, environment, parentTools: (mode: "sync" | "async") => inheritedTools(id, mode === "async", environment, signal) },
         }),
-        ...(await runHasNonHumanInput?.(id) ? { nonHumanInput: true } : {}) },
+        ...(await runHasNonHumanInput?.(id) ? { nonHumanInput: true } : {}),
+        // A background call can outlive its turn, so it has no person.
+        ...(canonicalName === "open_loops_list" && !inheritedBackground && { openLoopsReader: await openLoopsReader?.(id) }) },
     );
     return found ? result : { isError: true, error: "Tool is no longer available." };
   }

@@ -33,6 +33,11 @@ The linked gateway needs a version with Open loops.
 One exception: a linked gateway of version 0.33 or older keeps one read mark for each agent. There, a read of a
 chat here moves the sidebar mark of that agent, for your account only.
 
+Agents read the linked lists too, with the `open_loops_list` tool. The gateway reads each linked list itself and
+names a gateway that did not answer. An agent of a linked gateway runs there, so it gets the list of the account of
+your link (or of the owner of a single-user gateway). That list has your items only when that gateway has its own link
+to yours. See [read the list in a run](api.md#read-the-list-in-a-run).
+
 ## Let a remote agent use your machine
 
 While your local gateway runs and is linked, an agent on the remote gateway can read, write, and edit files and run commands on your machine. It uses the tools `device_read`, `device_write`, `device_edit`, and `device_bash`. Your local gateway decides for each call. Each chat has one of three modes:

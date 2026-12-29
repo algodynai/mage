@@ -84,7 +84,7 @@ function Avatar(props: { agent: OpenLoop["agent"]; size: number }) {
   </span>;
 }
 
-/** `# room` and `⑂ thread title`, or "Main". With a name, the name comes first. */
+/** `# room` and `⑂ thread title`, "Main", or the source of an item without a chat. With a name, the name comes first. */
 function Place(props: { item: OpenLoop; name?: string; separator?: string }) {
   const place = () => props.item.place;
   return <span class="open-loops-place">
@@ -97,6 +97,9 @@ function Place(props: { item: OpenLoop; name?: string; separator?: string }) {
     </>}</Show>
     <Show when={place().thread}>{(thread) => <>
       <Icon name="git-branch" size={13} aria-hidden="true" /><span class="open-loops-loc">{thread().title}</span>
+    </>}</Show>
+    <Show when={place().kind === "none" && props.item.source}>{(source) => <>
+      <Icon name="link" size={13} aria-hidden="true" /><span class="open-loops-loc">{source().title ?? new URL(source().url).host}</span>
     </>}</Show>
   </span>;
 }
@@ -148,7 +151,10 @@ function Page() {
   });
   const lead = () => {
     if (!state.loaded()) return "Reading your agents’ chats";
-    if (state.questionCheck()) return waitingSentence(state.waitingIds().map((id) => state.item(id)!), state.now());
+    // Posted questions wait also without question detection.
+    if (state.questionCheck() || state.waitingIds().length) {
+      return waitingSentence(state.waitingIds().map((id) => state.item(id)!), state.now());
+    }
     const replies = state.replyIds().length;
     return replies ? `${replies} new ${replies === 1 ? "reply" : "replies"}.` : "No new replies.";
   };
@@ -258,9 +264,16 @@ function Exchange(props: { state: State; agents: Agents; item: OpenLoop }) {
       onInput={(text) => props.state.type(props.item, text)}
       onSend={() => void reply(props.state, props.item, page())} />
     <div class="open-loops-links">
-      <A class="open-loops-link" href={props.item.href}>
-        {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
-      </A>
+      <Show when={props.item.place.kind !== "none"}>
+        <A class="open-loops-link" href={props.item.href}>
+          {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
+        </A>
+      </Show>
+      <Show when={props.item.source}>{(source) =>
+        <a class="open-loops-link open-loops-source" href={source().url} target="_blank" rel="noopener noreferrer">
+          <span>Open {source().title ?? "source"}</span><Icon name="arrow-up-right" size={14} aria-hidden="true" />
+        </a>
+      }</Show>
       <button type="button" class="open-loops-link"
         onClick={(event) => void close(props.state, props.item, event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
         <Icon name="check" size={14} aria-hidden="true" />{props.state.closeWord(props.item)}
@@ -352,7 +365,7 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
         <Show when={!props.quiet} fallback={<>
           <span class="open-loops-say">{item().text}</span>
           <span class="open-loops-when">
-            <span>thread</span>
+            <span>{item().type === "loop" ? "loop" : "thread"}</span>
             <Avatar agent={item().agent} size={18} />
             <span class="open-loops-sr">{item().agent.name}</span>
             <span>{when()}</span>
@@ -452,16 +465,21 @@ function Working(props: { state: State }) {
 
 function StillOpen(props: { state: State; agents: Agents }) {
   const [open, setOpen] = createSignal(false);
-  const count = () => props.state.quietIds().length;
-  return <Show when={count()}>
+  const total = () => props.state.quietIds().length;
+  const note = () => {
+    const loops = props.state.quietIds().filter((id) => props.state.item(id)!.type === "loop").length;
+    const threads = total() - loops;
+    return [loops && count(loops, "posted loop"), threads && count(threads, "quiet thread")].filter(Boolean).join(", ");
+  };
+  return <Show when={total()}>
     <section>
       <button type="button" class="open-loops-group" aria-expanded={open()} onClick={() => {
         if (open()) props.state.closeQuiet();
         setOpen(!open());
       }}>
         <b>Still open</b>
-        <span class="open-loops-count">{count()}</span>
-        <span class="open-loops-note">{count()} quiet {count() === 1 ? "thread" : "threads"}</span>
+        <span class="open-loops-count">{total()}</span>
+        <span class="open-loops-note">{note()}</span>
         <Chevron />
       </button>
       <Show when={open()}>

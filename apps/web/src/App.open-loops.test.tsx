@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
+import { roomMentions } from "@mage/shared/room-mentions";
 import { saveDurableMode } from "./api/durable-mode";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
@@ -550,8 +551,8 @@ function closing(threads: Thread[] = [], fail?: (url: string) => Response | Prom
     if (method !== "POST" || !change) return undefined;
     const inThread = (item: Stored) => item.place.thread?.id === change[1];
     if (change[2] === "close") takeAway(inThread);
-    // The questions of a reopened thread come back only with their handled mark cleared.
-    else putBack((item) => inThread(item) && item.type !== "question");
+    // The questions and posted loops of a reopened thread come back only with their handled mark cleared.
+    else putBack((item) => inThread(item) && item.type !== "question" && item.type !== "loop");
     return Response.json({});
   });
 }
@@ -1652,6 +1653,205 @@ it("reads a repeated question again for a redirect when its last read failed", a
 });
 
 // Last: the saved setting stays off for the rest of the file.
+const gateUrl = "https://tracker.example.test/issues/ORC-7";
+const posted = { id: "q_p", type: "question", status: "waiting", key: "ORC-7", agent: orla, place: { kind: "none" },
+  text: "Which gate do we open?", at: now - 2 * day - min, href: "/chat/orla", source: { url: gateUrl, title: "ORC-7 Gate plan" } };
+const link = (page: ReturnType<typeof start>, name: string | RegExp) => page.queryByRole("link", { name }) as HTMLAnchorElement | null;
+
+it("shows a posted item with its source in the row and a link to it in the open row", async () => {
+  items = [posted,
+    { ...posted, id: "q_host", text: "Which bed?", source: { url: gateUrl } },
+    { ...posted, id: "q_bare", text: "Which day?", source: undefined },
+    { ...posted, id: "q_chat", text: "Which hose?", place: { kind: "main" } }];
+  closing();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Which gate/ });
+  expect(row.textContent).toBe("Which gate do we open?OrlaORC-7 Gate plan2 d");
+  expect(page.getByRole("button", { name: /^Which bed/ }).textContent).toBe("Which bed?Orlatracker.example.test2 d");
+  expect(page.getByRole("button", { name: /^Which day/ }).textContent).toBe("Which day?Orla2 d");
+  expect(page.getByRole("button", { name: /^Which hose/ }).textContent).toBe("Which hose?Orla2 d");
+
+  fireEvent.click(row);
+  const source = link(page, "Open ORC-7 Gate plan")!;
+  expect(source.getAttribute("href")).toBe(gateUrl);
+  expect(source.target).toBe("_blank");
+  expect(source.rel).toContain("noopener");
+  expect(link(page, "Open chat")).toBeNull();
+  expect(row.textContent).toBe("OrlaORC-7 Gate plan2 d");
+
+  fireEvent.click(page.getByRole("button", { name: /^Which bed/ }));
+  expect(link(page, "Open source")!.getAttribute("href")).toBe(gateUrl);
+  fireEvent.click(page.getByRole("button", { name: /^Which day/ }));
+  expect(page.queryAllByRole("link", { name: /^Open (source|chat|ORC)/ })).toEqual([]);
+  fireEvent.click(page.getByRole("button", { name: /^Which hose/ }));
+  expect(link(page, "Open chat")!.getAttribute("href")).toBe("/chat/orla");
+  expect(link(page, "Open ORC-7 Gate plan")).toBeTruthy();
+});
+
+const gateContext = { q_p: { reply: { text: "The beds are ready.\n\n**Suggested answer:** North.", at: now } } };
+const gateQuote = "> **Orla:** The beds are ready.\n>\n> **Suggested answer:** North.\n>\n> **Question:** Which gate do we open?";
+const gateTail = `Source: ${gateUrl}\nKey: ORC-7`;
+const handledWith = (item: { id: string; at: number }, thread?: string) => ({ method: "PUT", url: "/api/me/open-loops/handled",
+  body: { id: item.id, at: item.at, handled: true, ...(thread && { thread }) } });
+
+it("answers a posted item without a chat in a new thread that quotes it, and saves that thread", async () => {
+  items = [posted];
+  exchanges = gateContext;
+  let fail = true;
+  dispatching(() => fail ? refused() : undefined);
+  const page = start();
+  await answer(page, /^Which gate/, "North, please.");
+  await page.findByText("The agent is offline.");
+  expect(box().value).toBe("North, please.");
+  expect(changes()).toHaveLength(1);
+  fail = false;
+  press("Enter");
+  await gone(page, /Which gate/);
+  const message = `North, please.\n\n${gateQuote}\n\n${gateTail}`;
+  const sent = threadBody(0).clientSendId;
+  const first = { method: "POST", url: "/api/agents/orla/threads", body: { clientSendId: sent, message } };
+  expect(changes()).toEqual([first, first, handledWith(posted, sent)]);
+});
+
+it("answers a posted item that has a thread in that thread, with the quote", async () => {
+  items = [{ ...posted, place: { kind: "thread", thread: { id: "th_7", title: "North, please." } } }];
+  exchanges = gateContext;
+  closing();
+  const page = start();
+  await answer(page, /^Which gate/, "Still north.");
+  await gone(page, /Which gate/);
+  expect(changes()).toEqual([
+    { method: "POST", url: "/api/agents/orla/messages", body: { sessionId: "thread:th_7", clientSendId: anyId,
+      message: `Still north.\n\n${gateQuote}\n\n${gateTail}` } },
+    handledWith(posted),
+  ]);
+});
+
+it("answers a posted item in a room without a second agent from a name in its quote", async () => {
+  items = [{ ...posted, key: "@bram-7", place: roomReply.place, href: roomReply.href,
+    source: { url: "https://tracker.example.test/@bram/7" } }];
+  exchanges = { q_p: { reply: { text: "Ask @bram or @orla about it.", at: now } } };
+  closing();
+  const page = start();
+  await answer(page, /^Which gate/, "North, please.");
+  await gone(page, /Which gate/);
+  const { message } = changes()[0]!.body as { message: string };
+  // The gateway reads each of these mentions, also in a quote.
+  expect(roomMentions(message, ["orla", "bram"])).toEqual(["orla"]);
+  expect(message.startsWith("@orla North, please.\n\n> **Orla:** Ask @\u2060bram or @\u2060orla about it.")).toBe(true);
+  expect(message.endsWith("Source: https://tracker.example.test/%40bram/7\nKey: @\u2060bram-7")).toBe(true);
+  expect(message).not.toContain("From Orla in");
+  expect(changes()[1]).toEqual(handledWith(posted));
+});
+
+it("redirects a posted item with its source and no thread in the handled mark", async () => {
+  items = [posted, { ...posted, id: "q_chat", text: "Which hose?", place: { kind: "main" } }];
+  exchanges = { ...gateContext, q_chat: { reply: { text: "Two hoses.", at: now } } };
+  dispatching();
+  const page = start();
+  for (const [row, text] of [[/^Which gate/, "Check the gate."], [/^Which hose/, "Check the hose."]] as const) {
+    if (!page.queryByRole("textbox", { name: "Message to Orla" })) {
+      fireEvent.click(await page.findByRole("button", { name: row }));
+    }
+    await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
+    await waitFor(() => { fireEvent.click(picker()); within(root).getByRole("menuitemradio", { name: "Bram" }); });
+    fireEvent.click(page.getByRole("menuitemradio", { name: "Bram" }));
+    type(box("Bram"), text);
+    press("Enter");
+    await gone(page, new RegExp(row.source.slice(1)));
+  }
+  expect(changes().map(({ body }) => (body as { message?: string }).message ?? body)).toEqual([
+    `Check the gate.\n\n${gateQuote}\n\n${gateTail}`,
+    handledWith(posted).body,
+    "Check the hose.\n\n> **Orla:** Two hoses.\n>\n> **Question:** Which hose?\n\n" +
+      `From Orla in Main: ${origin()}/chat/orla\n\n${gateTail}`,
+    { id: "q_chat", at: posted.at, handled: true },
+  ]);
+});
+
+const postedLoop = { ...posted, id: "q_loop", type: "loop", status: "quiet", key: "ORC-9", text: "The fence waits for wood." };
+const openStill = async (page: ReturnType<typeof start>) =>
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+
+it("asks for the status of a posted loop without a chat, in a new thread", async () => {
+  items = [postedLoop];
+  exchanges = { q_loop: { reply: { text: "No wood yet.", at: now } } };
+  dispatching();
+  const page = start();
+  await openStill(page);
+  fireEvent.click(page.getByRole("button", { name: /^The fence/ }));
+  await page.findByText("No wood yet.");
+  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
+  await gone(page, /The fence/);
+  const sent = threadBody(0).clientSendId;
+  expect(threadBody(0).message).toBe("Where does this stand?\n\n> **Orla:** No wood yet.\n>\n" +
+    `> **Loop:** The fence waits for wood.\n\nSource: ${gateUrl}\nKey: ORC-9`);
+  expect(changes().at(-1)).toEqual(handledWith(postedLoop, sent));
+});
+
+it("reads an open posted loop again, which can be posted again with the same age", async () => {
+  items = [postedLoop];
+  exchanges = { q_loop: { reply: { text: "No wood yet.", at: now } } };
+  routes();
+  const page = start();
+  await openStill(page);
+  fireEvent.click(page.getByRole("button", { name: /^The fence/ }));
+  await page.findByText("No wood yet.");
+  exchanges = { q_loop: { reply: { text: "The wood is here.", at: now } } };
+  listRead();
+  await page.findByText("The wood is here.");
+});
+
+it("shows posted loops in Still open with their own word, and counts both kinds", async () => {
+  items = [postedLoop, quiet, { ...quiet, id: "i-quiet-2", text: "Paint",
+    place: { kind: "thread", thread: { id: "th_3", title: "Paint" } } }];
+  routes();
+  const page = start();
+  const still = await page.findByRole("button", { name: /^Still open/ });
+  expect(still.textContent).toBe("Still open31 posted loop, 2 quiet threads");
+  fireEvent.click(still);
+  expect(page.getByRole("button", { name: /^The fence/ }).textContent).toBe("The fence waits for wood.loopOrla2 d");
+});
+
+it.each([
+  ["question", { ...posted }],
+  ["loop", postedLoop],
+])("closes a posted %s and puts it back with Undo", async (_type, item) => {
+  items = [item];
+  closing();
+  const page = start();
+  if (item.status === "quiet") await openStill(page);
+  fireEvent.click(await page.findByRole("button", { name: "Mark handled: " + item.text }));
+  await gone(page, new RegExp(item.text.slice(0, 8)));
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(changes()).toEqual([handledBody(item, true), handledBody(item, false)]));
+});
+
+it("takes a posted loop with the close of its thread, and Undo puts it back", async () => {
+  const place = thread.place;
+  items = [{ ...posted, place }, { ...postedLoop, place }];
+  closing([{ id: "th_9", generation: 1, closed: false }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Close thread: Which gate do we open?" }));
+  await waitFor(() => expect(page.queryByRole("button", { name: /^Still open/ })).toBeNull());
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(changes().filter(({ url }) => url.endsWith("/handled"))).toHaveLength(2));
+  expect(changes().filter(({ url }) => url.endsWith("/handled"))).toEqual(
+    expect.arrayContaining([handledBody(posted, false), handledBody(postedLoop, false)]));
+});
+
+it.each([
+  [[posted], "1 item waits for your answer, the oldest for 2 days."],
+  [[main], "1 new reply."],
+])("counts posted questions in the header without question detection", async (listed, line) => {
+  items = listed;
+  questionCheck = false;
+  routes();
+  const page = start();
+  await page.findByText(line);
+  expect(page.getByText(/^Question detection is off/)).toBeTruthy();
+});
+
 it("is not available without continuous sessions", async () => {
   durable = false;
   routes();

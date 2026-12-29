@@ -157,8 +157,8 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
       if (!next) return;
       const found = next.item;
       setOpen(next);
-      if (found.status === "waiting") {
-        // A repeated question keeps its ID, time and text: only the exchange tells.
+      if (found.status === "waiting" || found.type === "loop") {
+        // A repeated question or posted loop keeps its ID and time: only the exchange tells.
         if (exchangeReading === request) exchangeStale = true;
         else void load(found);
       }
@@ -281,7 +281,9 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     const others = items.filter((item) => item.status === "working" || !held.has(item.id));
     const waiting = others.filter((item) => item.status === "waiting");
     const replies = others.filter((item) => item.status === "new" && !((read().get(item.id) ?? -1) >= item.at));
-    const quiet = others.filter((item) => item.status === "quiet" && !hushed().has(threadKey(item) ?? ""));
+    // A posted loop is not the thread that got the reply.
+    const quiet = others.filter((item) => item.status === "quiet" &&
+      !(item.type === "thread" && hushed().has(threadKey(item) ?? "")));
     for (const { item, section } of held.values()) ({ waiting, replies, quiet })[section].push(item);
     waiting.sort(byDue);
     replies.sort((a, b) => b.at - a.at);
@@ -392,9 +394,13 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     const agent = to ?? (fixed ? item.agent : draft.agent);
     // The exchange that the open row shows, unless it can be old.
     const shown = open()?.item.id === item.id && !exchangeReading && !exchangeFailed ? exchange().data : undefined;
-    const sent = await attempt(draft, (change) => patch(item.id, change), agent.id, text, (id) => to
-      ? sendRedirect({ ...item, agent: draft.agent }, to.id, text, id, shown)
-      : sendReply({ ...item, agent }, text, id));
+    // The new thread of a posted item without a chat. A redirect has none: its thread is of another agent.
+    let started: string | undefined;
+    const sent = await attempt(draft, (change) => patch(item.id, change), agent.id, text, (id) => {
+      if (to) return sendRedirect({ ...item, agent: draft.agent }, to.id, text, id, shown);
+      if (item.place.kind === "none") started = id;
+      return sendReply({ ...item, agent }, text, id, shown);
+    });
     if (!sent) {
       if (disposed) return;
       // The open row shows the reason above its box.
@@ -405,7 +411,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     if (!disposed && !to) hush(item);
     // The message is sent: a mark that fails is no error. The item can come back at a later read.
     // A redirect leaves the source thread open, so also a quiet item is handled.
-    if (to || item.type !== "thread") await setOpenLoopHandled(item, true).catch(() => {});
+    if (to || item.type !== "thread") await setOpenLoopHandled(item, true, started).catch(() => {});
     if (disposed) return;
     // The row can be in another section by now.
     return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, drafts().get(item.id)!.section);

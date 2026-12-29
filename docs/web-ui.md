@@ -212,7 +212,9 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 - **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies** or **Still open**.
 - **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
 - The working row names the agents with a live run. Open it to see where each agent works and on what.
-- **Still open** holds the quiet open threads.
+- **Still open** holds the quiet open threads and the posted loops, which show the word **loop**.
+
+**Posted items:** an agent can [post a question or a loop](api.md#posted-items). It looks like a question from a chat. An item without a chat names its source in place of the chat, and the open row links to the source in a new tab. Your message to its agent has your text, then a quote of the item, its source link and its key. A name in the quote starts no other agent. The first answer to an item without a chat starts a new thread, and later answers on that item stay there. **Ask for status** on a posted loop also marks it handled, and the agent can post it again.
 
 A row of **Waiting for you**, **New replies** or **Still open** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. After the send, the item leaves and the next item of the section opens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. A failed send keeps the item and your text, and says why. Unsent text stays while the page is open, and its row stays in its section. A thread does not show in **Still open** for one minute after your reply. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
 
@@ -228,7 +230,7 @@ A row opens in place with the last exchange and a link to its chat, thread or ro
 
 Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** starts a task, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
 
-The header counts the questions that wait. A dot on the **Open loops** rail icon shows on every page while a question waits. Without a `maintenance` model, the page says that question detection is off. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
+The header counts the questions that wait. A dot on the **Open loops** rail icon shows on every page while a question waits. Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
 
 ### Agent Conversations
 

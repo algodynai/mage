@@ -599,6 +599,17 @@ export class DurableWeb {
     return host ? host.loopThreadTitles(owner) : new Map<string, string>();
   }
 
+  async loopMemory(agent: AgentConfig, owner: string, roomIds: readonly string[]) {
+    const host = await this.listedHost(agent);
+    return host ? host.loopMemory(owner, roomIds) : [];
+  }
+
+  async setMemoryLoopClosed(agent: AgentConfig, owner: string, key: string, topicId: string, closed: boolean,
+    allowed: () => boolean) {
+    const host = await this.listedHost(agent);
+    return host ? host.setMemoryLoopClosed(owner, key, topicId, closed, allowed) : "missing";
+  }
+
   async loopConversations(agent: AgentConfig, owner: string, only?: string | null) {
     const host = await this.listedHost(agent);
     return host ? host.loopConversations(owner, only) : [];

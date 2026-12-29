@@ -35,7 +35,9 @@ export function OpenLoops() {
   </Show>;
 }
 
-function age(at: number, now: number) {
+/** Empty for a memory loop without a date. */
+function age(at: number | undefined, now: number) {
+  if (at === undefined) return "";
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes < 1) return "now";
   if (minutes < 60) return `${minutes} min`;
@@ -65,11 +67,17 @@ function waitingSentence(items: OpenLoop[], now: number) {
     const first = dues.filter((due) => due === dues[0]).length;
     return `${lead}. ${first} ${first === 1 ? "is" : "are"} due ${dueWords(dues[0]!, now)}.`;
   }
-  const minutes = Math.floor((now - Math.min(...items.map((item) => item.at))) / 60_000);
-  if (minutes < 1) return lead + ".";
-  const wait = minutes < 60 ? count(minutes, "minute")
+  const dates = items.flatMap((item) => item.at ?? []);
+  const wait = dates.length ? span(Math.min(...dates), now) : undefined;
+  return wait ? `${lead}, the oldest for ${wait}.` : lead + ".";
+}
+
+/** "5 minutes", "1 hour", "10 days". Nothing below one minute. */
+function span(at: number, now: number) {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return;
+  return minutes < 60 ? count(minutes, "minute")
     : minutes < 24 * 60 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / (24 * 60)), "day");
-  return `${lead}, the oldest for ${wait}.`;
 }
 
 /** "Jony is working", "Jony, Pom and Iris are working". */
@@ -87,6 +95,9 @@ function Avatar(props: { agent: OpenLoop["agent"]; size: number }) {
 /** `# room` and `⑂ thread title`, "Main", or the source of an item without a chat. With a name, the name comes first. */
 function Place(props: { item: OpenLoop; name?: string; separator?: string }) {
   const place = () => props.item.place;
+  if (place().kind === "memory") return <span class="open-loops-place">
+    <Icon name="brain" size={13} aria-hidden="true" /><span class="open-loops-loc">{props.item.agent.name}’s memory</span>
+  </span>;
   return <span class="open-loops-place">
     <Show when={props.name}>{(name) =>
       <span>{name()}{place().room ? " in" : ""}{props.separator}</span>
@@ -206,7 +217,10 @@ function Page() {
   </Show>;
 }
 
-function linkLabel(kind: OpenLoop["place"]["kind"]) {
+const memoryLinks = { chat: "Open chat", room: "Open room", runs: "Open runs" };
+
+function linkLabel({ kind, opens }: OpenLoop["place"]) {
+  if (kind === "memory") return memoryLinks[opens!];
   return kind === "main" ? "Open chat" : kind === "room" ? "Open room" : "Open thread";
 }
 
@@ -220,7 +234,18 @@ function Exchange(props: { state: State; agents: Agents; item: OpenLoop }) {
   const to = () => draft()?.to;
   const agent = () => to() ?? own();
   const page = () => document.querySelector<HTMLElement>(".open-loops")!;
+  const memory = () => props.item.place.kind === "memory";
+  /** The first line of an open memory row in Still open. */
+  const stored = () => {
+    const { at } = props.item;
+    if (at === undefined) return "no date stored";
+    const past = span(at, props.state.now());
+    return `last updated ${past ? past + " ago" : "just now"}`;
+  };
   return <div class="open-loops-detail">
+    <Show when={memory() && props.state.isQuiet(props.item.id)}>
+      <p class="open-loops-memory">From {props.item.agent.name}’s memory, {stored()}</p>
+    </Show>
     <Show when={props.state.exchange().data} fallback={
       <Show when={props.state.exchange().failed} fallback={
         <div class="open-loops-loading" aria-busy="true" aria-label="Loading"><i /><i /></div>
@@ -247,7 +272,7 @@ function Exchange(props: { state: State; agents: Agents; item: OpenLoop }) {
       agent={agent()} agents={props.agents.with(own())}
       name={`Message to ${agent().name}`}
       placeholder={to() ? `Tell ${agent().name} what to do` : `Reply to ${agent().name}`}
-      notice={to() && `Starts a new thread with ${agent().name} and quotes this message.`}
+      notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}
       actions={<Show when={props.state.isQuiet(props.item.id) && !to()}>
         <Button variant="ghost" size="md" class="open-loops-status"
           disabled={impersonationStatus()?.active || draft()?.sending || !!draft()?.text}
@@ -266,7 +291,7 @@ function Exchange(props: { state: State; agents: Agents; item: OpenLoop }) {
     <div class="open-loops-links">
       <Show when={props.item.place.kind !== "none"}>
         <A class="open-loops-link" href={props.item.href}>
-          {linkLabel(props.item.place.kind)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
+          {linkLabel(props.item.place)}<Icon name="arrow-up-right" size={14} aria-hidden="true" />
         </A>
       </Show>
       <Show when={props.item.source}>{(source) =>
@@ -348,12 +373,14 @@ function leaveRow(leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, pa
 function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean }) {
   return <Show when={props.state.item(props.id)}>{(item) => {
     const expanded = () => props.state.isOpen(props.id);
+    // A memory loop has no chat: its open row keeps the head of the closed row.
+    const head = () => !expanded() || item().place.kind === "memory";
     const when = () => {
       const due = item().due;
       return due ? "Due " + dueWords(due, props.state.now()) : age(item().at, props.state.now());
     };
     return <li class="open-loops-item" data-id={props.id}
-      classList={{ open: expanded(), "open-loops-question-item": item().type === "question" }}>
+      classList={{ open: expanded() }}>
       <div class="open-loops-entry" classList={{ quiet: props.quiet, done: props.state.isClosing(props.id) }}>
       <button type="button" class="open-loops-circle" title={props.state.closeWord(item())}
         aria-label={`${props.state.closeWord(item())}: ${item().text}`}
@@ -365,15 +392,15 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
         <Show when={!props.quiet} fallback={<>
           <span class="open-loops-say">{item().text}</span>
           <span class="open-loops-when">
-            <span>{item().type === "loop" ? "loop" : "thread"}</span>
+            <span>{item().place.kind === "memory" ? "memory" : item().type === "loop" ? "loop" : "thread"}</span>
             <Avatar agent={item().agent} size={18} />
             <span class="open-loops-sr">{item().agent.name}</span>
-            <span>{when()}</span>
+            <span>{when() || <span class="open-loops-sr">no date</span>}</span>
           </span>
         </>}>
           <Avatar agent={item().agent} size={28} />
           <span class="open-loops-what">
-            <Show when={expanded()} fallback={<>
+            <Show when={!head()} fallback={<>
               <span class="open-loops-say">{item().text}</span>
               <Place item={item()} name={item().agent.name} />
             </>}>
@@ -381,7 +408,9 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
               <Place item={item()} />
             </Show>
           </span>
-          <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>{when()}</span>
+          <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>
+            {when() || <span class="open-loops-sr">no date</span>}
+          </span>
         </Show>
       </button>
       </div>
@@ -467,9 +496,12 @@ function StillOpen(props: { state: State; agents: Agents }) {
   const [open, setOpen] = createSignal(false);
   const total = () => props.state.quietIds().length;
   const note = () => {
-    const loops = props.state.quietIds().filter((id) => props.state.item(id)!.type === "loop").length;
-    const threads = total() - loops;
-    return [loops && count(loops, "posted loop"), threads && count(threads, "quiet thread")].filter(Boolean).join(", ");
+    const loops = props.state.quietIds().map((id) => props.state.item(id)!).filter((item) => item.type === "loop");
+    const memory = loops.filter((item) => item.place.kind === "memory").length;
+    const posted = loops.length - memory;
+    const threads = total() - loops.length;
+    return [memory && count(memory, "memory loop"), posted && count(posted, "posted loop"),
+      threads && count(threads, "quiet thread")].filter(Boolean).join(", ");
   };
   return <Show when={total()}>
     <section>

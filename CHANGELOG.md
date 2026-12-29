@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Open loops API: the loops that agents keep in memory are in the list, the exchange, `handled` (close and Undo) and the rail dot signal. A person gets only the loops of conversations that they can open.
 - Scheduled jobs can deliver to Open loops (`openLoops:user:<account ID or email>`). One job has one item with a count, and a failure leaves the list when the job works again. Turn it on in the job menu with **Alerts in my Open loops**.
 - Open loops page: posted questions and loops show with a link to their source. Your answer reaches the agent that posted, with the item quoted. An item without a chat gets its own thread.
 - Open loops: `mage open-loops post` and `mage open-loops withdraw` post and withdraw items from job scripts and from agents outside Mage (`/api/me/open-loops/posts`).
@@ -57,6 +58,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- The memory keeper of a room no longer gets the text of posted open-loop items.
 - Chat: a jump to a message no longer leaves a large blank area below the last message.
 - HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
 - In a room, a file that an agent sends with `send_file` now goes to the room files and shows a card under the reply. A file type or size that the room refuses is now an error.

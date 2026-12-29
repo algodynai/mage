@@ -3,7 +3,7 @@ import { setOpenLoopHandled, type OpenLoop } from "../../api/open-loops";
 import { closeRoomThread, fetchRoomThreads, reopenRoomThread } from "../../api/rooms";
 
 export type Closed = {
-  text: "Thread closed" | "Marked handled";
+  text: "Thread closed" | "Marked handled" | "Loop closed";
   /** The items that leave the list. */
   left: OpenLoop[];
   undo: () => Promise<void>;
@@ -11,7 +11,7 @@ export type Closed = {
 
 /** What the close of an item does to a chat: an open thread closes, all else stays as it is. */
 export const closeWord = ({ place }: OpenLoop, threadClosed: boolean) =>
-  place.thread && !threadClosed ? "Close thread" : "Mark handled";
+  place.kind === "memory" ? "Close loop" : place.thread && !threadClosed ? "Close thread" : "Mark handled";
 
 const sameThread = (a: OpenLoop, b: OpenLoop) => !!a.place.thread && a.place.thread.id === b.place.thread?.id &&
   a.place.room?.id === b.place.room?.id && (!!a.place.room || a.agent.id === b.agent.id);
@@ -69,5 +69,6 @@ export async function closeItem(item: OpenLoop, held: OpenLoop[]): Promise<Close
     }
   }
   await setOpenLoopHandled(item, true);
-  return { text: "Marked handled", left: [item], undo: () => setOpenLoopHandled(item, false) };
+  const text = item.place.kind === "memory" ? "Loop closed" : "Marked handled";
+  return { text, left: [item], undo: () => setOpenLoopHandled(item, false) };
 }

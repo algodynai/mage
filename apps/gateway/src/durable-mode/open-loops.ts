@@ -1,6 +1,7 @@
 import type { AgentConfig } from "@mage/shared";
 import { getAgent } from "../config/index.js";
 import { activityExcerpt } from "../durable/feed.js";
+import type { LoopMemory } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { roomPerson } from "../rooms/access.js";
 import { lentAvatar } from "../rooms/peer-hub.js";
@@ -12,7 +13,7 @@ import {
   conversationId, readHandledReplies, readQuestions, readStoredQuestions, setHandledReply, setQuestionPlace,
   type HandledReplies, type Question, type QuestionPlace,
 } from "./question-store.js";
-import { questionCheckOn } from "./questions.js";
+import { names, questionCheckOn } from "./questions.js";
 
 export type OpenLoop = {
   id: string;
@@ -22,12 +23,15 @@ export type OpenLoop = {
   due?: string;
   agent: { id: string; name: string; avatar?: string };
   place: {
-    kind: "main" | "thread" | "room" | "room-thread" | "none";
+    kind: "main" | "thread" | "room" | "room-thread" | "none" | "memory";
     room?: { id: string; name: string };
     thread?: { id: string; title: string };
+    /** Only on a memory loop: what `href` opens. */
+    opens?: "chat" | "room" | "runs";
   };
   text: string;
-  at: number;
+  /** Absent only on a memory loop with no stored date. */
+  at?: number;
   href: string;
   /** The last two only on a posted item. */
   source?: { url: string; title?: string };
@@ -206,8 +210,7 @@ async function postedAndAsked(input: OpenLoopsInput): Promise<{ questions: OpenL
   const asked: Asked = new Map();
   const questions = await listedQuestions(input);
   if (!questions.length) return { questions: [], quiet: [], asked };
-  const loops = (await questionLoops(input, questions)).sort((a, b) =>
-    (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || a.at - b.at);
+  const loops = (await questionLoops(input, questions)).sort(byWait);
   const listed = new Set(loops.map(({ id }) => id));
   for (const { id, where, exchange } of questions) {
     if (!listed.has(id) || !where) continue;
@@ -222,9 +225,92 @@ async function postedAndAsked(input: OpenLoopsInput): Promise<{ questions: OpenL
   };
 }
 
-/** The questions that wait for the user: with a due date first, earliest first, then the longest wait. */
-export async function listQuestionLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
-  return (await postedAndAsked(input)).questions;
+/** The page of a team job or a team webhook. */
+function runsPath(agentId: string, teamParent: string) {
+  const [kind, name = ""] = teamParent.split(/:(.*)/s);
+  return `/agents/${encodeURIComponent(agentId)}/${kind === "hook" ? "webhooks" : "schedules"}/${encodeURIComponent(name)}/runs`;
+}
+
+/**
+ * The memory documents of these agents that the user can open, with where each one leads. The list, the open row,
+ * Close and Undo all use it.
+ */
+async function memoryDocuments({ web, rooms, userId }: OpenLoopsInput, agents: AgentConfig[]) {
+  const user = userId ?? "local";
+  const memberOf = new Map(agents.map((agent) => [agent.id, rooms?.roomsForAgent(agent.id).map(({ roomId }) => roomId) ?? []]));
+  const accessible = [...memberOf.values()].some((ids) => ids.length) ? await rooms!.listAccessibleRooms(user) : [];
+  const read = await Promise.all(agents.map(async (agent) => {
+    const roomIds = memberOf.get(agent.id)!.filter((id) => accessible.some((room) => room.id === id));
+    return { agent, documents: await web.loopMemory(agent, user, roomIds) };
+  }));
+  // The reads take time: check the rooms again, without a gap before the answer.
+  const open = ({ roomId }: LoopMemory, agentId: string) => roomId === undefined ||
+    (!rooms!.isArchived(roomId) && rooms!.mayAccess(roomId, user) &&
+      rooms!.roomsForAgent(agentId).some((room) => room.roomId === roomId));
+  return read.flatMap(({ agent, documents }) => documents.filter((document) => open(document, agent.id)).map((document) => {
+    const { roomId, teamParent } = document;
+    const chat = "/chat/" + encodeURIComponent(agent.id);
+    return { ...document, agent,
+      stillOpen: () => open(document, agent.id),
+      place: { kind: "memory" as const, opens: roomId !== undefined ? "room" as const : teamParent !== undefined ? "runs" as const : "chat" as const },
+      href: roomId !== undefined ? "/rooms/" + encodeURIComponent(roomId) : teamParent !== undefined ? runsPath(agent.id, teamParent) : chat };
+  }));
+}
+
+async function memoryLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
+  const user = input.userId ?? "local";
+  return (await memoryDocuments(input, input.agents)).flatMap(({ agent, key, topics, place, href: link }) =>
+    topics.map(({ id, title, question, waitsOn, due, updatedAt }): OpenLoop => {
+      // On a shared gateway, "user" names no person outside the private memory.
+      const waiting = !!question && !!waitsOn && ((waitsOn === "user" && (key === "user:" + user || input.userId === undefined)) ||
+        names(waitsOn, roomPerson(user).name));
+      return {
+        id: loopId("m", agent.id, key, id),
+        type: "loop",
+        status: waiting ? "waiting" : "quiet",
+        agent: localAgent(agent), place, href: link,
+        text: waiting ? question : title,
+        ...(waiting && due && { due }),
+        ...(updatedAt !== undefined && { at: updatedAt }),
+      };
+    }));
+}
+
+/** The memory document of a memory item. Undefined for an unknown one and for a forbidden one. */
+async function memoryDocument(input: OpenLoopsInput, agentId: string, key: string) {
+  const agent = input.agents.find(({ id }) => id === agentId);
+  return agent && (await memoryDocuments(input, [agent])).find((document) => document.key === key);
+}
+
+/** The agent, document and topic of a memory item ID. */
+function memoryId(id: string): { agentId: string; key: string; topicId: string } | undefined {
+  const parts = decodeId(id);
+  if (parts?.length !== 4 || parts[0] !== "m" || !parts.every((part) => typeof part === "string")) return;
+  const [, agentId, key, topicId] = parts as string[];
+  // The decoder ignores some characters: only the exact ID counts.
+  if (loopId("m", agentId!, key!, topicId!) !== id) return;
+  return { agentId: agentId!, key: key!, topicId: topicId! };
+}
+
+function decodeId(id: string): unknown[] | undefined {
+  try {
+    const parts: unknown = JSON.parse(Buffer.from(id, "base64url").toString("utf8"));
+    return Array.isArray(parts) ? parts : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An item with no date comes last. */
+const age = ({ at }: OpenLoop) => at ?? Number.MAX_SAFE_INTEGER;
+/** Due date first, earliest first, then the longest wait. */
+const byWait = (a: OpenLoop, b: OpenLoop) => (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || age(a) - age(b);
+
+/** True when a question or a memory loop waits for the user. */
+export async function openLoopWaits(input: OpenLoopsInput): Promise<boolean> {
+  // A question that waits makes the memory read unnecessary.
+  if ((await postedAndAsked(input)).questions.length) return true;
+  return (await memoryLoops(input)).some(({ status }) => status === "waiting");
 }
 
 const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
@@ -239,10 +325,13 @@ export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> 
     // The private reads take time: check the access again, without a gap before the room reads.
     if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user, asked, handled));
   }
-  loops.push(...quiet);
+  const memory = await memoryLoops(input);
+  loops.push(...quiet, ...memory.filter(({ status }) => status !== "waiting"));
   loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
-    (a.status === "quiet" ? a.at - b.at : b.at - a.at));
-  return [...questions, ...loops];
+    (a.status === "quiet" ? age(a) - age(b) : b.at! - a.at!));
+  const sorted = [...[...questions, ...memory.filter(({ status }) => status === "waiting")].sort(byWait), ...loops];
+  // The memory read takes time: check the room rows again.
+  return sorted.filter(({ place: { room } }) => !room || (!input.rooms!.isArchived(room.id) && input.rooms!.mayAccess(room.id, user)));
 }
 
 async function privateExchange(
@@ -296,7 +385,9 @@ async function roomExchange(
 }
 
 /** The last exchange of a reply or thread item, or the stored one of a question. Undefined for an unknown ID and for a forbidden one. */
-export async function openLoopExchange(input: OpenLoopsInput, id: string): Promise<OpenLoopExchange | undefined> {
+export async function openLoopExchange(
+  input: OpenLoopsInput, id: string,
+): Promise<OpenLoopExchange | { reply: { text: string; at?: number } } | undefined> {
   if (id.startsWith("q_")) {
     const question = (await listedQuestions(input)).find((question) => question.id === id);
     if (!question || !(await questionLoops(input, [question])).length) return;
@@ -304,14 +395,15 @@ export async function openLoopExchange(input: OpenLoopsInput, id: string): Promi
     const suggested = question.suggestedAnswer && "**Suggested answer:** " + question.suggestedAnswer;
     return { reply: { text: [question.context, suggested].filter(Boolean).join("\n\n"), at: question.at } };
   }
-  let parts: unknown;
-  try {
-    parts = JSON.parse(Buffer.from(id, "base64url").toString("utf8"));
-  } catch {
-    return;
+  const memory = memoryId(id);
+  if (memory) {
+    const document = await memoryDocument(input, memory.agentId, memory.key);
+    const topic = document?.topics.find((topic) => topic.id === memory.topicId);
+    return topic && { reply: { text: topic.note, ...(topic.updatedAt !== undefined && { at: topic.updatedAt }) } };
   }
-  if (!Array.isArray(parts) || parts.length !== 3) return;
-  const [kind, owner, thread] = parts as unknown[];
+  const parts = decodeId(id);
+  if (parts?.length !== 3) return;
+  const [kind, owner, thread] = parts;
   if (typeof owner !== "string" || (thread !== null && (typeof thread !== "string" || !thread))) return;
   if (kind === "a") return privateExchange(input, owner, thread);
   if (kind === "r") return roomExchange(input, owner, thread ?? undefined);
@@ -338,6 +430,14 @@ export async function setOpenLoopHandled(
     }
     await setHandledQuestion((other) => other.id === id, handled);
     return true;
+  }
+  const memory = memoryId(id);
+  if (memory) {
+    const document = await memoryDocument(input, memory.agentId, memory.key);
+    if (!document) return false;
+    const done = await input.web.setMemoryLoopClosed(document.agent, input.userId ?? "local", memory.key, memory.topicId, handled, document.stillOpen);
+    if (done === "changed") changed(memory.agentId);
+    return done !== "missing";
   }
   if (!await openLoopExchange(input, id)) return false;
   const where = JSON.parse(Buffer.from(id, "base64url").toString("utf8")) as QuestionPlace;

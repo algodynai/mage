@@ -11,7 +11,7 @@ import { agentFocusSchema, agentFocusState } from "./agent-focus-store.js";
 import { agentReadSchema, agentReadState, agentSeenAt } from "./agent-read-store.js";
 import { writeLinkedSetting } from "./linked-sync.js";
 import { openLoopsInput } from "./open-loops-routes.js";
-import { listQuestionLoops } from "./open-loops.js";
+import { openLoopWaits } from "./open-loops.js";
 import { durableAgentEligible, durableModeEnabledFor, durableModeFor } from "./resolve.js";
 
 const agentFocusPath = "/me/agent-focus";
@@ -151,7 +151,7 @@ export function createAgentActivityRoutes(deps: {
         ...(focus && (forLink ? { focus } : { focusThread: selectFocus(focus.replies, seenAt, focus.thread) })),
       }]];
     }));
-    const waiting = (await listQuestionLoops(await openLoopsInput(c, deps, userId))).length > 0;
+    const waiting = await openLoopWaits(await openLoopsInput(c, deps, userId));
     return c.json({ agents, waiting });
   });
   routes.put("/me/agent-read", async (c) => {

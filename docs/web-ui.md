@@ -212,7 +212,14 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 - **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies** or **Still open**.
 - **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
 - The working row names the agents with a live run. Open it to see where each agent works and on what.
-- **Still open** holds the quiet open threads and the posted loops, which show the word **loop**.
+- **Still open** holds the quiet open threads, the posted loops, which show the word **loop**, and the memory loops, which show the word **memory**. The group line counts each kind.
+
+**Memory loops:** the list also has the open loops that agents keep in memory. A loop that needs your answer is in **Waiting for you**, with its question, its due date or age, and **<agent>’s memory**. All other loops are in **Still open**. A loop without a stored date comes last and shows no age. An open row shows the note of the loop and a link: **Open chat**, **Open room** or **Open runs**. In **Still open**, it also shows when the loop was last updated, or that no date is stored.
+
+- A reply goes to your Main chat with the agent, also for a room or a team loop. It has your text, then the question or title, the note and a link.
+- After a reply, a loop that waited for you is closed. A loop in **Still open** stays open and hides for one minute. **Ask for status** works in the same way.
+- A redirect starts a new thread that quotes the loop, and closes the loop.
+- **Close loop** closes the loop in the memory of the agent. **Undo** puts it back. In a room or a team, the change applies to all people who see the loop.
 
 **Posted items:** an agent can [post a question or a loop](api.md#posted-items). It looks like a question from a chat. An item without a chat names its source in place of the chat, and the open row links to the source in a new tab. Your message to its agent has your text, then a quote of the item, its source link and its key. A name in the quote starts no other agent. The first answer to an item without a chat starts a new thread, and later answers on that item stay there. **Ask for status** on a posted loop also marks it handled, and the agent can post it again.
 
@@ -222,7 +229,7 @@ A row of **Waiting for you**, **New replies** or **Still open** opens with a rep
 
 **New task:** the **New task** button, or **N**, opens a box at the top. Pick the agent (the main agent comes first) and send. The task starts in a new thread. **Cancel** and **Escape** close the box and keep the text.
 
-**Ask for status:** an open row in **Still open** has this button. It sends "Where does this stand?" to the agent of the item, in the same thread. It is off while the box has text.
+**Ask for status:** an open row in **Still open** has this button. It sends "Where does this stand?" to the agent of the item, in the same thread, or in Main for a memory loop. It is off while the box has text.
 
 A row opens in place with the last exchange and a link to its chat, thread or room. A question row shows the exchange that asked it, then the question. An open row marks only its conversation read. A reply row leaves **New replies** when you close it. A question row stays until the question has its answer.
 
@@ -230,7 +237,7 @@ A row opens in place with the last exchange and a link to its chat, thread or ro
 
 Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** starts a task, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
 
-The header counts the questions that wait. A dot on the **Open loops** rail icon shows on every page while a question waits. Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
+The header counts the questions and memory loops that wait. A dot on the **Open loops** rail icon shows on every page while one of them waits. Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
 
 ### Agent Conversations
 

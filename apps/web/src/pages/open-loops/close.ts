@@ -29,13 +29,16 @@ function threadApi({ agent, place }: OpenLoop) {
   };
 }
 
+/** A question and a posted loop stay listed after their thread closed, until they are handled. */
+const stays = ({ type }: OpenLoop) => type === "question" || type === "loop";
+
 /**
- * The questions whose thread is closed already. Only a question stays listed after a close.
+ * The items whose thread is closed already.
  * A chat whose threads cannot be read keeps what `known` says.
  */
 export async function inClosedThreads(items: OpenLoop[], known: ReadonlySet<string>): Promise<Set<string>> {
   const source = ({ agent, place }: OpenLoop) => `${place.room ? "room" : "agent"}/${place.room?.id ?? agent.id}`;
-  const asked = items.filter((item) => item.type === "question" && item.place.thread);
+  const asked = items.filter((item) => stays(item) && item.place.thread);
   const lists = new Map(asked.map((item) => [source(item), threadApi(item).list]));
   const read = new Map(await Promise.all([...lists].map(async ([key, list]) => [key, await list().then(
     (threads) => new Set(threads.filter((thread) => thread.closed).map((thread) => thread.id)),
@@ -60,8 +63,8 @@ export async function closeItem(item: OpenLoop, held: OpenLoop[]): Promise<Close
       const left = [item, ...together.filter((other) => other.id !== item.id)];
       return { text: "Thread closed", left, undo: async () => {
         await threads.reopen(thread.id);
-        // The close handled the questions of the thread. Older handled ones stay so.
-        await Promise.all(left.filter(({ type }) => type === "question").map((other) => setOpenLoopHandled(other, false)));
+        // The close handled the questions and posted loops of the thread. Older handled ones stay so.
+        await Promise.all(left.filter(stays).map((other) => setOpenLoopHandled(other, false)));
       } };
     }
   }

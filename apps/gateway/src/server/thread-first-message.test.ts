@@ -109,3 +109,39 @@ it("refuses a send ID of a thread that was not started by it, and keeps that thr
     await gateway.close();
   }
 }, 60_000);
+
+it("answers a posted item without a chat in one thread, which the next item under that key has", async () => {
+  const gateway = await startDurableTestGateway({
+    fixtureExtensions: async () => [(await import("../durable-mode/open-loops-extension.js")).openLoopsExtension],
+  });
+  try {
+    const items = async () => (await (await gateway.request("local", "/api/me/open-loops")).json()).items as
+      { id: string; at: number; place: object }[];
+    await items();
+    const post = async (question: string) => {
+      const { createExtensionContext } = await import("../extensions/context.js");
+      const { loadConfig } = await import("../config/index.js");
+      const run = { agentId: "pilot", sessionId: "scheduler:beds:1", runId: "1" };
+      const { token } = createExtensionContext(loadConfig()).mintToolToken!(run);
+      const args = { key: "ORC-1", question, context: "Two gates are built." };
+      expect((await gateway.request("local", "/internal/tools",
+        json({ tool: "open_loops_post", args, agentToken: token, ...run }))).status).toBe(200);
+    };
+    await post("Which gate should open?");
+    const [item] = await items();
+    expect(item).toMatchObject({ place: { kind: "none" } });
+
+    gateway.script("Eight pears.");
+    expect((await start(gateway, first)).status).toBe(201);
+    expect((await gateway.request("local", "/api/me/open-loops/handled",
+      { ...json({ id: item!.id, at: item!.at, handled: true, thread: sendId }), method: "PUT" })).status).toBe(200);
+    await answered(gateway);
+    expect((await threads(gateway)).map(({ id }) => id)).toEqual([sendId]);
+
+    await post("Which gate opens today?");
+    expect(await items()).toContainEqual(expect.objectContaining(
+      { key: "ORC-1", place: { kind: "thread", thread: expect.objectContaining({ id: sendId }) } }));
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

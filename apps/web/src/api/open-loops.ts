@@ -2,19 +2,22 @@ import { API_BASE, apiFetch } from "./core";
 
 export type OpenLoop = {
   id: string;
-  type: "question" | "reply" | "run" | "thread";
+  type: "question" | "loop" | "reply" | "run" | "thread";
   status: "waiting" | "new" | "working" | "quiet";
   /** YYYY-MM-DD, only on a question. */
   due?: string;
   agent: { id: string; name: string; avatar?: string };
   place: {
-    kind: "main" | "thread" | "room" | "room-thread";
+    kind: "main" | "thread" | "room" | "room-thread" | "none";
     room?: { id: string; name: string };
     thread?: { id: string; title: string };
   };
   text: string;
   at: number;
   href: string;
+  /** The last two only on a posted item. */
+  source?: { url: string; title?: string };
+  key?: string;
 };
 
 export type OpenLoopExchange = {
@@ -23,12 +26,12 @@ export type OpenLoopExchange = {
   mark?: number;
 };
 
-/** Marks an item as done with, or clears the mark. */
-export async function setOpenLoopHandled({ id, at }: Pick<OpenLoop, "id" | "at">, handled: boolean) {
+/** Marks an item as done with, or clears the mark. `thread` becomes the place of a posted item without a chat. */
+export async function setOpenLoopHandled({ id, at }: Pick<OpenLoop, "id" | "at">, handled: boolean, thread?: string) {
   const response = await apiFetch(API_BASE + "/me/open-loops/handled", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, at, handled }),
+    body: JSON.stringify({ id, at, handled, thread }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {

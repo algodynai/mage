@@ -110,9 +110,10 @@
 /* As the error line of the composer. */
 .open-loops p.open-loops-failure { margin-top: 14px; padding-inline-start: 4px; color: var(--danger); font-size: var(--type-sm); line-height: var(--leading-sm); }
 .open-loops p.open-loops-failure + .open-loops-box { margin-top: 8px; }
-.open-loops-links { display: flex; align-items: center; gap: 14px; margin-top: 10px; white-space: nowrap; }
-.open-loops .open-loops-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); text-decoration: none; }
+.open-loops-links { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.open-loops .open-loops-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); text-decoration: none; text-align: center; }
 .open-loops .open-loops-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.open-loops-link > span { overflow-wrap: anywhere; }
 .open-loops-error { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font: 400 14px/20px var(--font); }
 
 .open-loops-keys { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ink-faint); font: 400 12px/18px var(--font); }

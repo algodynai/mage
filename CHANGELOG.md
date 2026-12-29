@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Open loops page: posted questions and loops show with a link to their source. Your answer reaches the agent that posted, with the item quoted. An item without a chat gets its own thread.
 - Open loops: `mage open-loops post` and `mage open-loops withdraw` post and withdraw items from job scripts and from agents outside Mage (`/api/me/open-loops/posts`).
 - Open loops: agents post questions and loops straight into your view with `open_loops_post`, also from jobs, webhooks and job scripts, and take them back with `open_loops_withdraw`. `PUT /api/me/open-loops/handled` can save the thread of your answer.
 - Agent memory: an open loop can say who it waits for, the question and a due date. Agents save it with `topics_update` (`action: "save"`), and the memory keeper fills it from the conversation. A closed loop keeps a record of who closed it, when and why for 7 days. A loop that waits for a person is not dropped by the limit of 12 open loops.

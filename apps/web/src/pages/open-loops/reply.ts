@@ -35,26 +35,34 @@ export async function attempt(
 
 /**
  * Sends a reply to the chat, room or thread of an item, on the route that the chat itself uses.
+ * A posted item without a chat starts a thread, whose ID is `clientSendId`. A posted item is quoted:
+ * `shown` is the exchange of the open row, and without one it is read first.
  * `text` is trimmed. A retry takes the same `clientSendId`.
  */
-export async function sendReply({ agent, place }: OpenLoop, text: string, clientSendId: string): Promise<void> {
+export async function sendReply(
+  item: OpenLoop, text: string, clientSendId: string, shown?: OpenLoopExchange,
+): Promise<void> {
+  const { agent, place } = item;
   // A mention in front would make a stop command a plain message.
   refuseStop(text);
   const { room, thread } = place;
+  const full = item.key === undefined ? text : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item.id), text);
   if (room) {
-    // In a room, an agent runs only on a mention.
-    const message = roomMentions(text, [agent.id]).length ? text : `@${roomMentionId(agent.id)} ${text}`;
+    // In a room, an agent runs only on a mention. Only a mention in my own text counts.
+    const message = roomMentions(text, [agent.id]).length ? full : `@${roomMentionId(agent.id)} ${full}`;
     await postRoomMessage({ id: room.id, threadId: thread?.id }, clientSendId, message);
   } else if (thread) {
-    const send = () => sendThreadMessage(agent.id, thread.id, text, clientSendId);
+    const send = () => sendThreadMessage(agent.id, thread.id, full, clientSendId);
     await send().catch(async (error: { status?: number }) => {
       // A question stays listed after its thread closed.
       if (error.status !== 409) throw error;
       await reopenThread(agent.id, thread.id);
       await send();
     });
+  } else if (place.kind === "none") {
+    await startThreadWithMessage(agent.id, full, clientSendId);
   } else {
-    await sendMainMessage(agent.id, text, clientSendId);
+    await sendMainMessage(agent.id, full, clientSendId);
   }
 }
 
@@ -64,15 +72,31 @@ export async function sendTask(agentId: string, text: string, clientSendId: stri
   await startThreadWithMessage(agentId, text, clientSendId);
 }
 
-/** The first message of a redirect. My text comes first: the working row shows the start. Then the item and its source. */
-function quoteMessage({ agent, place, type, text: question, href }: OpenLoop, { request, reply }: OpenLoopExchange, text: string) {
+/** An `@name` that the gateway would read as a mention. */
+const mention = /(?<!\w)@(?=[A-Za-z0-9_-])/g;
+
+/**
+ * My text, then the item and its source: the first message of a redirect, and each message to the agent of a posted
+ * item, which can have no memory of its run. My text comes first: the working row shows the start.
+ */
+function quoteMessage(item: OpenLoop, { request, reply }: OpenLoopExchange, text: string, redirect = false) {
+  const { agent, place, type, href, source, key } = item;
+  // In a room, the gateway reads mentions in the full text, also in a quote. A redirect goes to a private thread.
+  const silent = !redirect && place.room;
   const quote = [
     request && `**${request.self ? "You" : request.author}:** ${request.text}`,
-    reply && `**${agent.name}:** ${reply.text}`,
-    type === "question" && `**Question:** ${question}`,
+    reply?.text && `**${agent.name}:** ${reply.text}`,
+    type === "question" && `**Question:** ${item.text}`,
+    type === "loop" && `**Loop:** ${item.text}`,
   ].filter(Boolean).join("\n\n").split("\n").map((line) => line ? "> " + line : ">").join("\n");
-  const source = place.thread?.title ?? (place.room ? "#" + place.room.name : "Main");
-  return [text, quote, `From ${agent.name} in ${source}: ${window.location.origin}${withBase(href)}`].filter(Boolean).join("\n\n");
+  const chat = place.thread?.title ?? (place.room ? "#" + place.room.name : "Main");
+  const from = (redirect || key === undefined) && place.kind !== "none" &&
+    `From ${agent.name} in ${chat}: ${window.location.origin}${withBase(href)}`;
+  const tail = [
+    source && `Source: ${silent ? source.url.replace(mention, "%40") : source.url}`,
+    key !== undefined && `Key: ${silent ? key.replace(mention, "@\u2060") : key}`,
+  ].filter(Boolean).join("\n");
+  return [text, silent ? quote.replace(mention, "@\u2060") : quote, from, tail].filter(Boolean).join("\n\n");
 }
 
 /**
@@ -84,5 +108,5 @@ export async function sendRedirect(
 ): Promise<void> {
   refuseStop(text);
   const exchange = shown ?? await fetchOpenLoopExchange(item.id);
-  await startThreadWithMessage(to, quoteMessage(item, exchange, text), clientSendId);
+  await startThreadWithMessage(to, quoteMessage(item, exchange, text, true), clientSendId);
 }

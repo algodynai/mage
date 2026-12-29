@@ -99,7 +99,7 @@
 .open-loops .open-loops-picker button { height: 36px; gap: 8px; padding: 0 8px; border-radius: var(--r-sm); font: 500 13px/18px var(--font); }
 .open-loops .open-loops-picker button > span:not(.open-loops-avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open-loops .open-loops-picker button > .open-loops-avatar { flex: none; }
-.open-loops .open-loops-picker .action-menu-check { width: 14px; height: 14px; }
+.open-loops .open-loops-picker .action-menu-check { width: 16px; height: 16px; color: var(--ink); }
 .open-loops p.open-loops-notice { margin-top: 14px; color: var(--ink-muted); font: 400 13px/18px var(--font); }
 .open-loops p.open-loops-notice:empty { margin: 0; }
 .open-loops p.open-loops-notice:not(:empty) + .open-loops-box { margin-top: 8px; }

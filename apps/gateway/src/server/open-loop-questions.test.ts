@@ -781,11 +781,16 @@ it("lists what a job script posts, updates it by its key, and closes it with Und
 
     await gateway.restart();
     const again = await script(gateway, undefined);
-    for (const item of await items(gateway)) expect((await close(gateway, item)).status).toBe(200);
+    const posted = await items(gateway);
+    const loop = posted.find(({ key }) => key === "ORC-2")!;
+    for (const item of posted) expect((await close(gateway, item)).status).toBe(200);
     expect(await items(gateway)).toEqual([]);
     expect(await activity(gateway)).toBe(false);
-    for (const item of [first!]) expect((await close(gateway, item, false)).status).toBe(200);
-    expect((await items(gateway)).map(({ key }) => key)).toEqual(["ORC-1"]);
+    for (const item of [first!, loop]) expect((await close(gateway, item, false)).status).toBe(200);
+    expect((await items(gateway)).map(({ id, type, status, key }) => [id, type, status, key])).toEqual([
+      [first!.id, "question", "waiting", "ORC-1"], [loop.id, "loop", "quiet", "ORC-2"],
+    ]);
+    expect((await close(gateway, loop)).status).toBe(200);
     expect((await again({ key: "ORC-1" }, "open_loops_withdraw")).body).toEqual({ status: "withdrawn" });
     expect(await items(gateway)).toEqual([]);
     await again(gate);

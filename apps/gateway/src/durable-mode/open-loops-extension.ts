@@ -1,0 +1,78 @@
+import type { Extension, ExtensionAgentToolContext } from "@mage/shared";
+import { z } from "zod";
+import { postOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
+import { durableAgentEligible } from "./resolve.js";
+
+const postDescription =
+  "Put a question or an open loop into the Open loops view of a person. Post only when a person must act or decide. " +
+  "Do not post progress or success reports. In a chat with that person, ask in your reply instead: Mage finds the question, " +
+  "and a post with other words later shows it twice. Use the same key for the same topic, for example the Linear issue: " +
+  "a second post updates the item. Set waiting to false for a loop that does not wait for the person. " +
+  "Withdraw the item when it is settled elsewhere. In a room, the other members can read the text of this call in the run.";
+
+const text = (maxLength: number, description?: string) => ({ type: "string", maxLength, ...(description && { description }) });
+const key = text(200, "Names the topic, for example the Linear issue.");
+
+/** A single-user gateway has no person field. */
+function parameters(required: string[], properties: Record<string, unknown>, multiUser: boolean) {
+  const person = { type: "string", description: "Account ID or email address. Default: the person of this run." };
+  return { type: "object", properties: { ...properties, ...(multiUser && { person }) }, required, additionalProperties: false };
+}
+
+const postFields = {
+  key,
+  question: text(240, "One sentence. The text of the list row."),
+  context: text(8_000, "What the person needs to decide."),
+  suggestedAnswer: text(1_000),
+  due: { type: "string", description: "YYYY-MM-DD" },
+  source: {
+    type: "object",
+    properties: { url: { type: "string", description: "http or https" }, title: text(240) },
+    required: ["url"],
+  },
+  waiting: { type: "boolean", description: "Default true." },
+};
+
+/** The run of a tool call, from what the gateway set. */
+function postingRun({ agent, config, userId, actorKind, actorUserId, run }: ExtensionAgentToolContext): PostingRun {
+  return {
+    agent, config, userId: actorKind === "user" ? actorUserId : userId,
+    chatOwnerId: userId, chatRef: run?.reportConversationRef,
+  };
+}
+
+export const openLoopsExtension: Extension = {
+  id: "openLoops",
+  displayName: "Open loops",
+  description: "Ask a person through the Open loops view.",
+  factory: true,
+  dependencies: [],
+  routePrefixes: [],
+  configSchema: z.object({}),
+  validateConfig: () => ({ valid: true, errors: [] }),
+  registerRoutes: () => {},
+  async start() {},
+  async stop() {},
+  capabilities: () => [],
+  getAgentTools: (agent, context) => {
+    // Only an agent that can run in continuous sessions can take an answer in a thread.
+    if (!durableAgentEligible(agent)) return [];
+    const multiUser = context?.config.extensions?.multiUser?.enabled === true;
+    return [
+      {
+        name: "open_loops_post",
+        // Directly available, never deferred.
+        core: true,
+        description: postDescription,
+        parameters: parameters(["key", "question", "context"], postFields, multiUser),
+        execute: async (args, call) => postOpenLoop(postingRun(call), args),
+      },
+      {
+        name: "open_loops_withdraw",
+        description: "Withdraw an item that you posted with open_loops_post, when it is settled elsewhere.",
+        parameters: parameters(["key"], { key }, multiUser),
+        execute: async (args, call) => withdrawOpenLoop(postingRun(call), args),
+      },
+    ];
+  },
+};

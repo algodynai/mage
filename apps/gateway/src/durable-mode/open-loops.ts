@@ -9,26 +9,29 @@ import type { RoomStore, RoomSummary } from "../rooms/store.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { agentReadState, conversationSeenAt } from "./agent-read-store.js";
 import {
-  conversationId, readHandledReplies, readQuestions, readStoredQuestions, setHandledReply,
+  conversationId, readHandledReplies, readQuestions, readStoredQuestions, setHandledReply, setQuestionPlace,
   type HandledReplies, type Question, type QuestionPlace,
 } from "./question-store.js";
 import { questionCheckOn } from "./questions.js";
 
 export type OpenLoop = {
   id: string;
-  type: "question" | "reply" | "run" | "thread";
+  type: "question" | "loop" | "reply" | "run" | "thread";
   status: "waiting" | "new" | "working" | "quiet";
   /** YYYY-MM-DD, only on a question. */
   due?: string;
   agent: { id: string; name: string; avatar?: string };
   place: {
-    kind: "main" | "thread" | "room" | "room-thread";
+    kind: "main" | "thread" | "room" | "room-thread" | "none";
     room?: { id: string; name: string };
     thread?: { id: string; title: string };
   };
   text: string;
   at: number;
   href: string;
+  /** The last two only on a posted item. */
+  source?: { url: string; title?: string };
+  key?: string;
 };
 
 export type OpenLoopExchange = {
@@ -146,9 +149,17 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
   const { agents, web, rooms } = input;
   const user = input.userId ?? "local";
   const titles = new Map<string, Promise<Map<string, string>>>();
-  const item = ({ id, question, due, at }: Question) =>
-    ({ id, type: "question" as const, status: "waiting" as const, text: question, at, ...(due && { due }) });
+  const item = ({ id, question, due, at, waiting, source, key }: Question) => ({
+    id, text: question, at, ...(due && { due }), ...(source && { source }), ...(key !== undefined && { key }),
+    ...(waiting === false ? { type: "loop" as const, status: "quiet" as const } : { type: "question" as const, status: "waiting" as const }),
+  });
+  // A posted item needs an agent that the user can see, also in a room.
+  const visible = (question: Question) => question.key === undefined || agents.some(({ id }) => id === question.agentId);
   const found = await Promise.all(questions.map(async (question): Promise<OpenLoop | undefined> => {
+    if (!question.where) {
+      const agent = agents.find(({ id }) => id === question.agentId);
+      return agent && { ...item(question), agent: localAgent(agent), place: { kind: "none" }, href: href("/chat/" + encodeURIComponent(agent.id)) };
+    }
     const [kind, agentId, threadId] = question.where;
     const agent = kind === "a" && agents.find(({ id }) => id === agentId);
     if (!agent) return;
@@ -162,8 +173,9 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
     return { ...item(question), agent: localAgent(agent), place, href: href("/chat/" + encodeURIComponent(agentId), threadId ?? undefined) };
   }));
   // The private reads take time: the access checks of the rooms follow them, without a gap before the room reads.
-  const accessible = questions.some(({ where }) => where[0] === "r") ? await rooms?.listAccessibleRooms(user) ?? [] : [];
+  const accessible = questions.some(({ where }) => where?.[0] === "r") ? await rooms?.listAccessibleRooms(user) ?? [] : [];
   for (const question of questions) {
+    if (!question.where || !visible(question)) continue;
     const [kind, roomId, threadId] = question.where;
     const room = kind === "r" && accessible.find(({ id }) => id === roomId);
     if (!room || !rooms!.mayAccess(room.id, user)) continue;
@@ -183,24 +195,36 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
   return found.filter((loop) => loop !== undefined);
 }
 
-async function waitingQuestions(input: OpenLoopsInput): Promise<{ loops: OpenLoop[]; asked: Asked }> {
+/** Posted items show also without a question check. */
+async function listedQuestions(input: OpenLoopsInput): Promise<Question[]> {
+  const questions = await readQuestions(input.dataDir, input.userId);
+  return questionCheckOn() ? questions : questions.filter(({ key }) => key !== undefined);
+}
+
+/** The questions that wait, and the posted loops. */
+async function postedAndAsked(input: OpenLoopsInput): Promise<{ questions: OpenLoop[]; quiet: OpenLoop[]; asked: Asked }> {
   const asked: Asked = new Map();
-  const questions = questionCheckOn() ? await readQuestions(input.dataDir, input.userId) : [];
-  if (!questions.length) return { loops: [], asked };
+  const questions = await listedQuestions(input);
+  if (!questions.length) return { questions: [], quiet: [], asked };
   const loops = (await questionLoops(input, questions)).sort((a, b) =>
     (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || a.at - b.at);
   const listed = new Set(loops.map(({ id }) => id));
   for (const { id, where, exchange } of questions) {
-    if (!listed.has(id)) continue;
+    if (!listed.has(id) || !where) continue;
     const conversation = loopId(...where);
-    asked.set(conversation, (asked.get(conversation) ?? new Set()).add(exchange.mark!));
+    const marks = asked.get(conversation) ?? new Set<number>();
+    asked.set(conversation, exchange?.mark === undefined ? marks : marks.add(exchange.mark));
   }
-  return { loops, asked };
+  return {
+    questions: loops.filter(({ status }) => status === "waiting"),
+    quiet: loops.filter(({ status }) => status !== "waiting"),
+    asked,
+  };
 }
 
 /** The questions that wait for the user: with a due date first, earliest first, then the longest wait. */
 export async function listQuestionLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
-  return (await waitingQuestions(input)).loops;
+  return (await postedAndAsked(input)).questions;
 }
 
 const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
@@ -208,13 +232,14 @@ const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
 /** The open loops of one user, grouped by status and in display order. */
 export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> {
   const user = input.userId ?? "local";
-  const { loops: questions, asked } = await waitingQuestions(input);
+  const { questions, quiet, asked } = await postedAndAsked(input);
   const handled = await readHandledReplies(input.dataDir, input.userId);
   const [loops, rooms] = await Promise.all([privateLoops(input, asked, handled), input.rooms?.listAccessibleRooms(user) ?? []]);
   for (const room of rooms) {
     // The private reads take time: check the access again, without a gap before the room reads.
     if (input.rooms!.mayAccess(room.id, user)) loops.push(...roomLoops(input.rooms!, room, user, asked, handled));
   }
+  loops.push(...quiet);
   loops.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] ||
     (a.status === "quiet" ? a.at - b.at : b.at - a.at));
   return [...questions, ...loops];
@@ -273,8 +298,11 @@ async function roomExchange(
 /** The last exchange of a reply or thread item, or the stored one of a question. Undefined for an unknown ID and for a forbidden one. */
 export async function openLoopExchange(input: OpenLoopsInput, id: string): Promise<OpenLoopExchange | undefined> {
   if (id.startsWith("q_")) {
-    if (!(await listQuestionLoops(input)).some((loop) => loop.id === id)) return;
-    return (await readQuestions(input.dataDir, input.userId)).find((question) => question.id === id)?.exchange;
+    const question = (await listedQuestions(input)).find((question) => question.id === id);
+    if (!question || !(await questionLoops(input, [question])).length) return;
+    if (question.key === undefined) return question.exchange;
+    const suggested = question.suggestedAnswer && "**Suggested answer:** " + question.suggestedAnswer;
+    return { reply: { text: [question.context, suggested].filter(Boolean).join("\n\n"), at: question.at } };
   }
   let parts: unknown;
   try {
@@ -294,7 +322,7 @@ export async function openLoopExchange(input: OpenLoopsInput, id: string): Promi
  * `changed` hears of each agent whose list changed.
  */
 export async function setOpenLoopHandled(
-  input: OpenLoopsInput, { id, at, handled }: { id: string; at: number; handled: boolean },
+  input: OpenLoopsInput, { id, at, handled, thread: answered }: { id: string; at: number; handled: boolean; thread?: string },
   changed: (agentId: string) => void,
   setHandledQuestion: (matches: (question: Question) => boolean, handled: boolean) => Promise<void>,
 ): Promise<boolean> {
@@ -302,6 +330,12 @@ export async function setOpenLoopHandled(
     // A handled question is not listed: Undo finds it in the store.
     const question = (await readStoredQuestions(input.dataDir, input.userId)).find((question) => question.id === id);
     if (!question || !(await questionLoops(input, [question])).length) return false;
+    if (handled && answered !== undefined && question.key !== undefined && !question.where) {
+      // Only a private thread of the user with the agent of the item.
+      const agent = input.agents.find((agent) => agent.id === question.agentId)!;
+      if (!(await input.web.loopThreadTitles(agent, input.userId ?? "local")).has(answered)) return false;
+      await setQuestionPlace(input.dataDir, input.userId, id, ["a", agent.id, answered]);
+    }
     await setHandledQuestion((other) => other.id === id, handled);
     return true;
   }

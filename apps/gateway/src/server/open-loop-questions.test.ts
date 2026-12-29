@@ -2,11 +2,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { runtimeFixture } from "../test-utils/durable-runtime.js";
+import type { RuntimeMcp } from "@mage/shared";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 type User = Parameters<Gateway["request"]>[0];
 type Loop = { id: string; type: string; status: string; text: string; at: number; due?: string; href: string;
-  agent: { id: string; name: string }; place: { kind: string; room?: { id: string }; thread?: { id: string; title: string } } };
+  source?: { url: string; title?: string }; key?: string; agent: { id: string; name: string }; place: { kind: string; room?: { id: string }; thread?: { id: string; title: string } } };
 type CheckInput = { agent: string; person: string; today: string; openQuestions: { id: string; question: string }[];
   messagesBeforeReply: string; agentReply: string };
 /** What the model says about one reply. `answers` names open questions by their text. */
@@ -724,6 +726,289 @@ it("keeps a handled question for Undo when a later check reports it answered, fo
     expect((await handled(gateway, item!, false)).status).toBe(404);
   } finally {
     vi.useRealTimers();
+    await gateway.close();
+  }
+}, 60_000);
+
+const openLoops = async () => [(await import("../durable-mode/open-loops-extension.js")).openLoopsExtension];
+const posting = (options: Parameters<typeof startDurableTestGateway>[0] = {}) => start({ fixtureExtensions: openLoops, ...options });
+
+const gate = { key: "ORC-1", question: "Which gate should open?", context: "Two gates are built." };
+const source = { url: "https://linear.example/ORC-1", title: "ORC-1" };
+
+/** A job script: the token of its run, and the internal tool route. A team job has no user. */
+async function script(gateway: Gateway, userId: string | undefined, agentId = "pilot") {
+  const { createExtensionContext } = await import("../extensions/context.js");
+  const { loadConfig } = await import("../config/index.js");
+  const { token } = createExtensionContext(loadConfig()).mintToolToken!({ agentId, userId, sessionId: "scheduler:beds:1", runId: "1" });
+  return async (args: object, tool = "open_loops_post", claimed = agentId) => {
+    const response = await gateway.request("local", "/internal/tools",
+      json("POST", { tool, args, agentId: claimed, agentToken: token, sessionId: "scheduler:beds:1", runId: "1" }));
+    return { status: response.status, body: await response.json() as { error?: string; status?: string; person?: { name: string } } };
+  };
+}
+
+const items = async (gateway: Gateway, user: User = "local") => (await list(gateway, user)).items;
+const read = async (gateway: Gateway, id: string, user: User = "local") => (await exchange(gateway, id, user)).json();
+const close = (gateway: Gateway, item: Loop, done = true, user: User = "local", threadId?: string) =>
+  gateway.request(user, "/api/me/open-loops/handled",
+    json("PUT", { id: item.id, at: item.at, handled: done, ...(threadId && { thread: threadId }) }));
+
+it("lists what a job script posts, updates it by its key, and closes it with Undo, also after a restart", async () => {
+  const gateway = await posting({ extraConfig: {} });
+  try {
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    expect((await post({ ...gate, source, suggestedAnswer: "The north one." })).body).toMatchObject({ status: "new" });
+    const [first] = await items(gateway);
+    expect(first).toMatchObject({ type: "question", status: "waiting", text: gate.question, source, key: "ORC-1",
+      place: { kind: "none" }, href: "/chat/pilot", agent: { id: "pilot" } });
+    expect(await activity(gateway)).toBe(true);
+    expect((await list(gateway)).questionCheck).toBe(false);
+    expect(await read(gateway, first!.id)).toEqual({
+      reply: { text: "Two gates are built.\n\n**Suggested answer:** The north one.", at: first!.at },
+    });
+
+    expect((await post({ ...gate, question: "Which gate opens today?" })).body).toMatchObject({ status: "updated" });
+    expect((await items(gateway)).map(({ id, at, text }) => [id, at, text]))
+      .toEqual([[first!.id, first!.at, "Which gate opens today?"]]);
+
+    await post({ key: "ORC-2", question: "Seeds are not here yet.", context: "", waiting: false });
+    await post({ key: "ORC-3", question: "Which day do we pick?", context: "", due: "2027-03-01" });
+    expect((await items(gateway)).map(({ type, status, key }) => [type, status, key])).toEqual([
+      ["question", "waiting", "ORC-3"], ["question", "waiting", "ORC-1"], ["loop", "quiet", "ORC-2"],
+    ]);
+
+    await gateway.restart();
+    const again = await script(gateway, undefined);
+    for (const item of await items(gateway)) expect((await close(gateway, item)).status).toBe(200);
+    expect(await items(gateway)).toEqual([]);
+    expect(await activity(gateway)).toBe(false);
+    for (const item of [first!]) expect((await close(gateway, item, false)).status).toBe(200);
+    expect((await items(gateway)).map(({ key }) => key)).toEqual(["ORC-1"]);
+    expect((await again({ key: "ORC-1" }, "open_loops_withdraw")).body).toEqual({ status: "withdrawn" });
+    expect(await items(gateway)).toEqual([]);
+    await again(gate);
+    const [reopened] = await items(gateway);
+    expect(reopened!.id).toBe(first!.id);
+    expect(reopened!.at).toBeGreaterThan(first!.at);
+    expect((await again({ key: "ORC-9" }, "open_loops_withdraw")).body.error).toBe("No item has this key.");
+    expect((await again({ ...gate, source: { url: "file:///etc/hosts" } })).status).toBe(400);
+    expect((await again({ ...gate, due: "2027-02-30" })).status).toBe(400);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("saves the thread of the answer as the place of the next item under the key", async () => {
+  const gateway = await posting();
+  try {
+    await list(gateway);
+    const answer = await thread(gateway, "Gate answer");
+    const post = await script(gateway, undefined);
+    await post(gate);
+    const [item] = await items(gateway);
+    expect((await close(gateway, item!, true, "local", "no-such-thread")).status).toBe(404);
+    expect((await close(gateway, item!, true, "local", answer)).status).toBe(200);
+    await post(gate);
+    const [next] = (await items(gateway)).filter(({ type }) => type === "question");
+    expect(next).toMatchObject({ id: item!.id, place: { kind: "thread", thread: { id: answer } }, href: "/chat/pilot?thread=" + answer });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("shows a question that is asked in a chat and also posted once, and clears it with an answer", async () => {
+  const gateway = await posting();
+  try {
+    await stubCheck(({ agentReply, messagesBeforeReply, openQuestions }) =>
+      agentReply.startsWith("Which gate") ? { kind: "question", question: "Which gate do you want open?" }
+        : messagesBeforeReply.includes("North") ? { answers: openQuestions.map(({ question }) => question) } : {});
+    await list(gateway);
+    gateway.script({ tool: "open_loops_post", args: { ...gate, key: "older" } }, { tool: "open_loops_post", args: gate },
+      "Which gate do you want?");
+    expect((await gateway.send("local", "Open a gate.", { clientSendId: "open" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await items(gateway)).map(({ key, status, place }) => [key, status, place.kind])).toEqual([
+      ["older", "waiting", "main"], ["ORC-1", "waiting", "main"],
+    ]));
+    await ask(gateway, "North, please.", "Done.");
+    await vi.waitFor(async () => expect((await items(gateway)).filter(({ status }) => status === "waiting")).toEqual([]));
+    // The key stays known.
+    const post = await script(gateway, undefined);
+    expect((await post(gate)).body).toMatchObject({ status: "updated" });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("gives a posted item only to the named person who may use the agent", async () => {
+  const gateway = await posting({ multiUser: true });
+  try {
+    await stubCheck(() => ({ kind: "none" }));
+    for (const user of ["alice", "bob"] as const) await list(gateway, user);
+    const alice = await script(gateway, gateway.accountId("alice"));
+    const team = await script(gateway, undefined);
+    expect((await team(gate)).body.error).toBe("Name the person this is for.");
+    expect((await team({ ...gate, person: "nobody@example.test" })).body.error).toBe("This person cannot use this agent.");
+    expect((await team({ ...gate, person: "carol@example.test" })).body.error).toBe("This person does not use Open loops.");
+    expect((await alice(gate, "open_loops_post", "someone-else")).status).toBe(403);
+    expect((await alice(gate)).body.person).toMatchObject({ name: "alice" });
+    expect((await team({ ...gate, key: "ORC-2", person: "bob@example.test" })).body.person).toMatchObject({ name: "bob" });
+
+    const [mine] = await items(gateway, "alice");
+    expect((await items(gateway, "alice")).map(({ key }) => key)).toEqual(["ORC-1"]);
+    expect((await items(gateway, "bob")).map(({ key }) => key)).toEqual(["ORC-2"]);
+    expect((await exchange(gateway, mine!.id, "bob")).status).toBe(404);
+    expect((await close(gateway, mine!, true, "bob")).status).toBe(404);
+    expect((await team({ key: "ORC-1", person: "nobody@example.test" }, "open_loops_withdraw")).body.error).toBe("No item has this key.");
+
+    // A member of the room starts the run: the item is theirs, in the room.
+    const room = await createRoom(gateway, "alice");
+    gateway.script({ tool: "open_loops_post", args: { ...gate, key: "room" } }, "Posted.");
+    await say(gateway, room.path, "@pilot Post the gate question.", "alice");
+    await lastText(gateway, room.path, "Posted.", "alice");
+    const inRoom = (await items(gateway, "alice")).find(({ key }) => key === "room");
+    expect(inRoom).toMatchObject({ place: { kind: "room", room: { id: room.id } } });
+    // Bob is not in the room: the item has no chat.
+    await team({ ...gate, key: "ORC-3", person: gateway.accountId("bob") });
+    gateway.script({ tool: "open_loops_post", args: { ...gate, key: "for-bob", person: "bob@example.test" } }, "Asked bob.");
+    await say(gateway, room.path, "@pilot Ask bob.", "alice");
+    await lastText(gateway, room.path, "Asked bob.", "alice");
+    expect((await items(gateway, "bob")).find(({ key }) => key === "for-bob")).toMatchObject({ place: { kind: "none" } });
+
+    // Bob joins and posts from his own turn: his item is in the room.
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    gateway.script({ tool: "open_loops_post", args: { ...gate, key: "bob-room" } }, "Noted for bob.");
+    await say(gateway, room.path, "@pilot Post it for me.", "bob");
+    await lastText(gateway, room.path, "Noted for bob.", "bob");
+    expect((await items(gateway, "bob")).find(({ key }) => key === "bob-room")).toMatchObject({ place: { kind: "room" } });
+
+    const hidden = await gateway.request("alice", "/api/admin/forks/pilot/visibility", json("PATCH", { public: false }));
+    expect(hidden.status).toBe(200);
+    // Bob loses the agent: nothing of it is listed or counted.
+    expect((await items(gateway, "bob")).filter(({ key }) => key)).toEqual([]);
+    expect(await activity(gateway, "bob")).toBe(false);
+    expect((await team({ ...gate, person: "bob@example.test" })).body.error).toBe("This person cannot use this agent.");
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+it("posts from a legacy run", async () => {
+  const gateway = await posting();
+  try {
+    await list(gateway);
+    const { createPiExtensionTools } = await import("../sdk/pi/adapter.js");
+    const { getAgent } = await import("../config/index.js");
+    const { getExtensionRuntime } = await import("../extensions/registry.js");
+    const { tools } = await createPiExtensionTools(getAgent("pilot")!, new Set(), {
+      sessionId: "legacy", extensionRuntime: getExtensionRuntime(), abortSignal: new AbortController().signal, onEvent() {},
+    } as never);
+    await tools.find(({ name }) => name === "open_loops_post")!.execute("call", gate, undefined);
+    expect((await items(gateway)).map(({ key, place }) => [key, place.kind])).toEqual([["ORC-1", "none"]]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("posts from a CLI runtime through the runtime tool server", async () => {
+  const request = async (mcp: RuntimeMcp, name: string, args: object) => (await fetch(mcp.url, {
+    method: "POST", headers: { authorization: `Bearer ${mcp.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  })).json();
+  const gateway = await start({ extraYaml: "sdk: echo", fixtureExtensions: async () => [...await openLoops(),
+    runtimeFixture(async ({ host, onEvent, onHistoryEvent }) => {
+      await request((await host.mcp!())!, "open_loops_post", gate);
+      onEvent({ type: "text", data: "Posted." });
+      onHistoryEvent({ type: "assistant_text", text: "Posted.", timestamp: Date.now() });
+      return { text: "Posted." };
+    })] });
+  try {
+    await stubCheck(() => ({ kind: "none" }));
+    await list(gateway);
+    expect((await gateway.send("local", "Post it.", { clientSendId: "post" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await items(gateway)).filter(({ key }) => key).map(({ key, place }) => [key, place.kind]))
+      .toEqual([["ORC-1", "main"]]));
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("posts from a private job run, keeps agents apart, and takes over a checked question with the same text", async () => {
+  const gateway = await posting({ additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }] });
+  try {
+    await stubCheck(shed);
+    await list(gateway);
+    gateway.script({ tool: "open_loops_post", args: gate }, "Posted.");
+    await (await gateway.host()).runJobTick({ agentId: "pilot", jobId: "beds", jobName: "Beds", tickTime: Date.now(),
+      prompt: "Check the gates.", owner: "local", signal: new AbortController().signal });
+    expect((await items(gateway)).map(({ key, place, agent }) => [key, place.kind, agent.id])).toEqual([["ORC-1", "none", "pilot"]]);
+
+    const scout = await script(gateway, undefined, "scout");
+    expect((await scout({ ...gate, question: "Scout asks." })).body.status).toBe("new");
+    expect((await scout({ key: "ORC-9" }, "open_loops_withdraw")).status).toBe(400);
+    await scout({ key: "ORC-1" }, "open_loops_withdraw");
+    expect((await items(gateway)).map(({ agent, text }) => [agent.id, text])).toEqual([["pilot", gate.question]]);
+
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [gate.question, colour]);
+    const [, checked] = await waiting(gateway);
+    gateway.script({ tool: "open_loops_post", args: { ...gate, key: "paint", question: colour } }, "Noted.");
+    expect((await gateway.send("local", "Post the colour.", { clientSendId: "paint" })).status).toBe(202);
+    expect((await waiting(gateway)).map(({ id, key, at }) => [id, key, at]).at(-1)).toEqual([checked!.id, "paint", checked!.at]);
+    expect(await waiting(gateway)).toHaveLength(2);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("shows a question posted and asked in a room once, and ignores the same text of another agent", async () => {
+  const gateway = await posting({ additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }] });
+  try {
+    const check = await stubCheck(({ agentReply }) => agentReply.startsWith("Which gate")
+      ? { kind: "question", question: gate.question } : {});
+    await list(gateway);
+    const room = await createRoom(gateway);
+    await call(gateway, "local", room.path + "/agents", "POST", { agentId: "scout" });
+    gateway.script({ tool: "open_loops_post", args: gate }, "Which gate do you want?");
+    await say(gateway, room.path, "@pilot Open a gate.");
+    await lastText(gateway, room.path, "Which gate do you want?");
+    await check.checked("Which gate do you want?");
+    await vi.waitFor(async () => expect((await items(gateway)).map(({ key, type, place }) => [key, type, place.kind]))
+      .toEqual([["ORC-1", "question", "room"]]));
+    const [posted] = await items(gateway);
+
+    await turn(gateway, room.path, "@scout Which gate?", "Which gate, then?");
+    await vi.waitFor(async () => expect(await waiting(gateway)).toHaveLength(2));
+    expect((await waiting(gateway)).map(({ id, agent }) => [id === posted!.id, agent.id]))
+      .toEqual([[true, "pilot"], [false, "scout"]]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps a posted item that changes while a slow check of an older reply runs", async () => {
+  const gateway = await posting();
+  try {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const check = await stubCheck(async ({ agentReply, openQuestions }) => {
+      if (agentReply !== "Noted.") return {};
+      await held;
+      return { answers: openQuestions.map(({ question }) => question) };
+    });
+    await list(gateway);
+    gateway.script({ tool: "open_loops_post", args: gate }, "Posted.");
+    expect((await gateway.send("local", "Open a gate.", { clientSendId: "open" })).status).toBe(202);
+    await ask(gateway, "North.", "Noted.");
+    await check.checked("Noted.");
+    await (await script(gateway, undefined))({ ...gate, question: "Which gate opens tomorrow?" });
+    release();
+    // A later check in the same queue shows that the held one ended.
+    await ask(gateway, "Count the jars.", "Twelve.");
+    await check.checked("Twelve.");
+    expect(await texts(gateway)).toEqual(["Which gate opens tomorrow?"]);
+  } finally {
     await gateway.close();
   }
 }, 60_000);

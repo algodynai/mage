@@ -8,7 +8,7 @@ import { listOpenLoops, openLoopExchange, setOpenLoopHandled, type OpenLoopsInpu
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
-const handledBody = z.object({ id: z.string().min(1), at: z.number().int().nonnegative(), handled: z.boolean() });
+const handledBody = z.object({ id: z.string().min(1), at: z.number().int().nonnegative(), handled: z.boolean(), thread: z.string().min(1).optional() });
 
 type OpenLoopDeps = {
   dataDir: string;

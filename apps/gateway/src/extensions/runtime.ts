@@ -23,8 +23,8 @@ import { agentConversationsOn } from "../durable/hop-limit.js";
 
 export type RunIdentity = Pick<ExtensionAgentToolContext, "sessionOwnerId" | "requesterId" | "origin" | "conversationFiles" | "sandboxFiles" | "subagent" | "actorUserId" | "actorKind" | "toolCallId" | "env"> & ExtensionRunInfo & {
   expectedExtensionId?: string;
-  /** The room member whose dashboard access applies to a `canvas` call. */
-  dashboardUserId?: string;
+  /** The room member who is the actor of a `canvas` or `openLoops` call. */
+  roomUserId?: string;
 };
 
 export function isRuntimeExtension(extension: Extension): boolean {
@@ -482,7 +482,8 @@ export class ExtensionRuntime {
         userId,
         ...resolveRunActor(config, userId, identity),
         // Set after the tool lookup, so the hooks of other extensions keep the service actor.
-        ...(tool.extensionId === "canvas" && identity?.dashboardUserId !== undefined && { actorKind: "user" as const, actorUserId: identity.dashboardUserId }),
+        ...((tool.extensionId === "canvas" || tool.extensionId === "openLoops") && identity?.roomUserId !== undefined &&
+          { actorKind: "user" as const, actorUserId: identity.roomUserId }),
         sessionOwnerId: identity?.sessionOwnerId,
         requesterId: identity?.requesterId,
         origin: identity?.origin,

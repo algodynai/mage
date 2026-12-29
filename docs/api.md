@@ -508,18 +508,20 @@ continuous-session agents and all rooms that the caller can open. Each item is:
 ```ts
 type OpenLoop = {
   id: string; // stable for the conversation, opaque
-  type: "question" | "reply" | "run" | "thread";
+  type: "question" | "loop" | "reply" | "run" | "thread";
   status: "waiting" | "new" | "working" | "quiet";
-  due?: string; // YYYY-MM-DD, only on a question
+  due?: string; // YYYY-MM-DD, on a question or a posted item
   agent: { id: string; name: string; avatar?: string };
   place: {
-    kind: "main" | "thread" | "room" | "room-thread";
+    kind: "main" | "thread" | "room" | "room-thread" | "none"; // none: a posted item without a chat
     room?: { id: string; name: string };
     thread?: { id: string; title: string };
   };
   text: string; // plain text, at most 240 characters
   at: number; // epoch milliseconds
   href: string; // app path without the base path
+  source?: { url: string; title?: string }; // posted items only
+  key?: string; // posted items only
 };
 ```
 
@@ -560,6 +562,33 @@ until the person handles it. A person who closes a thread handles their question
 it, and a delete removes them. A thread that closes by itself keeps them. A room question shows only to the person it is for, and
 only while that person can open the room. When the questions of a person change, that
 person gets an `agent_activity` frame. A failed check changes nothing.
+
+#### Posted items
+
+An agent posts a question or a loop with the `open_loops_post` tool, and withdraws it with
+`open_loops_withdraw`. A job script calls the same tools on `POST /internal/tools`. There is
+no public route for a post. The tools exist for agents that can run in continuous sessions.
+Native subagents do not get them.
+
+- `open_loops_post`: `key`, `question` (240 characters), `context` (8,000),
+  `suggestedAnswer?` (1,000), `due?` (`YYYY-MM-DD`), `source?` (`{ url, title? }`, `http`
+  or `https`), `waiting?` (default `true`), and `person?` (account ID or email, multi-user
+  only). The result is `{ person: { id, name }, status: "new" | "updated" }`.
+- `open_loops_withdraw`: `key`, `person?`.
+- The agent is the agent of the run. Agent, person and key name one item.
+- Default person: the owner of a private run or job script, or the member who started a
+  room run. A team or shared run must name one. A single-user gateway always uses the owner.
+- The person must have access to the agent, must pass the CLI runtime rules and must have
+  continuous sessions on. Only that person sees the item, while they can see the agent.
+- A question is `waiting`. A loop (`waiting: false`) has type `loop` and status `quiet`.
+  Both show without a `maintenance` model.
+- The item keeps the chat of the run when the person can open it. A question that the agent
+  posts and also asks in the reply of that run shows once.
+- A handled posted item stays 30 days. A new post under its key opens it again.
+- The exchange of a posted item is `{ reply: { text, at } }`: the context, then the
+  suggested answer.
+- `PUT /api/me/open-loops/handled` with `handled: true` also takes `thread`: a private
+  thread of the caller with that agent. An item without a chat keeps it as its place.
 
 `GET /api/me/open-loops/exchange?id=<id>` takes the ID of a `reply`, `thread` or
 `question` item. A question gives the stored exchange of the reply that asked it last.

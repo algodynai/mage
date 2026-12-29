@@ -240,6 +240,15 @@ Send `POST <MAGE_TOOL_URL>/internal/tools` with JSON
 and `X-Agent-Token` headers must match the body when sent. These examples list
 scheduled jobs; replace `tool` and `args` with the agent tool you need.
 
+To ask a person through their Open loops view, use `open_loops_post`. A team job also
+needs `person`, an account ID or email address:
+
+```json
+{ "tool": "open_loops_post",
+  "args": { "key": "ORC-1", "question": "Which gate should open?", "context": "Two gates are built.",
+            "source": { "url": "https://linear.example/ORC-1" } } }
+```
+
 This shell script uses curl and jq over either transport.
 
 ```bash

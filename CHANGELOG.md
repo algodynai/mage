@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Open loops: agents post questions and loops straight into your view with `open_loops_post`, also from jobs, webhooks and job scripts, and take them back with `open_loops_withdraw`. `PUT /api/me/open-loops/handled` can save the thread of your answer.
 - Agent memory: an open loop can say who it waits for, the question and a due date. Agents save it with `topics_update` (`action: "save"`), and the memory keeper fills it from the conversation. A closed loop keeps a record of who closed it, when and why for 7 days. A loop that waits for a person is not dropped by the limit of 12 open loops.
 - Agent memory: the memory keeper closes finished loops with a reason. It no longer drops an offer or a follow-up only because it is older than 14 days, and no longer adds a date to a loop without one.
 - Open loops page: give an item to another agent from its reply box, start a task with **New task** (or N), and ask a quiet thread for its status. `POST /api/agents/:id/threads` can take the first message (`message`, `clientSendId`), so a failed send leaves no empty thread. A handled quiet thread stays away until it gets a new message.

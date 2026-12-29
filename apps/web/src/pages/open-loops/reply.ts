@@ -35,7 +35,8 @@ export async function attempt(
 
 /**
  * Sends a reply to the chat, room or thread of an item, on the route that the chat itself uses.
- * A posted item without a chat starts a thread, whose ID is `clientSendId`. A posted item is quoted:
+ * A posted item without a chat starts a thread, whose ID is `clientSendId`. A posted item is quoted, and so is
+ * a memory loop, whose reply goes to Main:
  * `shown` is the exchange of the open row, and without one it is read first.
  * `text` is trimmed. A retry takes the same `clientSendId`.
  */
@@ -46,7 +47,8 @@ export async function sendReply(
   // A mention in front would make a stop command a plain message.
   refuseStop(text);
   const { room, thread } = place;
-  const full = item.key === undefined ? text : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item.id), text);
+  const full = item.key === undefined && place.kind !== "memory"
+    ? text : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item.id), text);
   if (room) {
     // In a room, an agent runs only on a mention. Only a mention in my own text counts.
     const message = roomMentions(text, [agent.id]).length ? full : `@${roomMentionId(agent.id)} ${full}`;
@@ -77,21 +79,26 @@ const mention = /(?<!\w)@(?=[A-Za-z0-9_-])/g;
 
 /**
  * My text, then the item and its source: the first message of a redirect, and each message to the agent of a posted
- * item, which can have no memory of its run. My text comes first: the working row shows the start.
+ * item, which can have no memory of its run, or of a memory loop. My text comes first: the working row shows the start.
  */
 function quoteMessage(item: OpenLoop, { request, reply }: OpenLoopExchange, text: string, redirect = false) {
   const { agent, place, type, href, source, key } = item;
   // In a room, the gateway reads mentions in the full text, also in a quote. A redirect goes to a private thread.
   const silent = !redirect && place.room;
-  const quote = [
+  // The exchange of a memory loop is its note, which nobody said. Its question or title comes first.
+  const memory = place.kind === "memory";
+  const quote = (memory ? [
+    `**${item.status === "waiting" ? "Question" : "Open loop"}:** ${item.text}`,
+    reply?.text,
+  ] : [
     request && `**${request.self ? "You" : request.author}:** ${request.text}`,
     reply?.text && `**${agent.name}:** ${reply.text}`,
     type === "question" && `**Question:** ${item.text}`,
     type === "loop" && `**Loop:** ${item.text}`,
-  ].filter(Boolean).join("\n\n").split("\n").map((line) => line ? "> " + line : ">").join("\n");
+  ]).filter(Boolean).join("\n\n").split("\n").map((line) => line ? "> " + line : ">").join("\n");
   const chat = place.thread?.title ?? (place.room ? "#" + place.room.name : "Main");
   const from = (redirect || key === undefined) && place.kind !== "none" &&
-    `From ${agent.name} in ${chat}: ${window.location.origin}${withBase(href)}`;
+    `From ${agent.name}${memory ? "’s memory" : ` in ${chat}`}: ${window.location.origin}${withBase(href)}`;
   const tail = [
     source && `Source: ${silent ? source.url.replace(mention, "%40") : source.url}`,
     key !== undefined && `Key: ${silent ? key.replace(mention, "@\u2060") : key}`,

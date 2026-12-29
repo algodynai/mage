@@ -32,8 +32,8 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET | `/api/me/agent-activity` | Read the caller's continuous-session sidebar activity |
 | PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
 | GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
-| GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item |
-| PUT | `/api/me/open-loops/handled` | Mark one item as handled, or undo that |
+| GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item, or the note of a memory loop |
+| PUT | `/api/me/open-loops/handled` | Mark one item as handled or close a memory loop, or undo that |
 | POST | `/api/me/open-loops/posts` | Post or update an item outside a run |
 | DELETE | `/api/me/open-loops/posts` | Withdraw an item outside a run |
 | GET | `/api/me/agent-focus?agentId=<id>` | Resolve the tab to open on an agent switch |
@@ -464,7 +464,7 @@ and peer PUT responses. Peer writes and reconciliation preserve their slots.
 
 `GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } } }`
 for visible continuous-session agents. Beside `agents`, `waiting` is `true` while the
-open-loops list of the caller has a question. Running and the latest assistant timestamp
+open-loops list of the caller has a question or a memory loop that waits. Running and the latest assistant timestamp
 cover the caller's Main and open threads. A reply is unread only while the agent
 is idle and its `lastResponseAt` is newer than both the read mark and the baseline.
 `lastResponseThread` names the conversation that owns `lastResponseAt`: a thread id,
@@ -512,15 +512,16 @@ type OpenLoop = {
   id: string; // stable for the conversation, opaque
   type: "question" | "loop" | "reply" | "run" | "thread";
   status: "waiting" | "new" | "working" | "quiet";
-  due?: string; // YYYY-MM-DD, on a question or a posted item
+  due?: string; // YYYY-MM-DD, on a question, a posted item or a waiting memory loop
   agent: { id: string; name: string; avatar?: string };
   place: {
-    kind: "main" | "thread" | "room" | "room-thread" | "none"; // none: a posted item without a chat
+    kind: "main" | "thread" | "room" | "room-thread" | "none" | "memory"; // none: a posted item without a chat
+    opens?: "chat" | "room" | "runs"; // memory loops only: what href opens
     room?: { id: string; name: string };
     thread?: { id: string; title: string };
   };
   text: string; // plain text, at most 240 characters
-  at: number; // epoch milliseconds
+  at?: number; // epoch milliseconds; absent only on a memory loop with no stored date
   href: string; // app path without the base path
   source?: { url: string; title?: string }; // posted items only
   key?: string; // posted items only
@@ -549,7 +550,7 @@ A thread is also not `quiet` while its newest message is not newer than its hand
 time (`PUT /api/me/open-loops/handled`). A new message brings it back.
 
 Closed and deleted threads, archived rooms, rooms of a linked gateway, and job and
-webhook runs are not listed. The list is empty when continuous-session mode is off.
+webhook runs are not listed. [Memory loops](#memory-loops) of team jobs and team webhooks are. The list is empty when continuous-session mode is off.
 In multi-user mode, a request without an account gets 401.
 
 Read marks are kept per conversation. Main and private threads use
@@ -564,6 +565,47 @@ until the person handles it. A person who closes a thread handles their question
 it, and a delete removes them. A thread that closes by itself keeps them. A room question shows only to the person it is for, and
 only while that person can open the room. When the questions of a person change, that
 person gets an `agent_activity` frame. A failed check changes nothing.
+
+#### Memory loops
+
+The open loops that agents keep in memory are in the list, with type `loop`. The list reads
+only the agents above, and of each agent only these memory documents:
+
+- the private memory of the caller;
+- the memory of a room, when the agent is a local member and the caller can open the room now;
+- the memory of a team job or a team webhook, when the caller may read the team runs of the
+  agent (an admin with access to it).
+
+Slack and Mattermost places that are not a room have no page, so their loops are not listed.
+
+```json
+{
+  "id": "WyJtIiwicGlsb3QiLCJ1c2VyOmxvY2FsIiwidF8yIl0",
+  "type": "loop",
+  "status": "waiting",
+  "agent": { "id": "pilot", "name": "pilot" },
+  "place": { "kind": "memory", "opens": "chat" },
+  "href": "/chat/pilot",
+  "text": "Order seeds?",
+  "due": "2027-01-08",
+  "at": 1798552800000
+}
+```
+
+- A loop is `waiting` when it has a `question` and `waitsOn` names the caller: their full or
+  first name, or `user` in their private memory or on a single-user gateway. Else it is `quiet`.
+- `text` is the question of a waiting loop, else the title. `due` is on a waiting loop only.
+- `href` is the chat of the agent, the room, `/agents/<agent>/schedules/<job>/runs` or
+  `/agents/<agent>/webhooks/<name>/runs`.
+- `waiting` items with a due date come first, then the longest wait. In `quiet`, threads and
+  loops are one group, oldest first. An item without `at` comes last.
+- The exchange is `{ reply: { text, at? } }` with the note. It marks nothing as read.
+- `handled: true` closes the loop in memory, for all people who see it. `handled: false`
+  puts it back with the same ID, fields and dates, also when it became a decision. Undo works
+  for 7 days. `at` in the body has no effect.
+- A repeated close or Undo succeeds and changes nothing. An unknown ID and a forbidden ID
+  both give 404.
+- Memory loops need no `maintenance` model.
 
 #### Posted items
 

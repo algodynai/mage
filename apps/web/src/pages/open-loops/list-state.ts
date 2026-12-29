@@ -49,9 +49,15 @@ const sectionOf = ({ status }: OpenLoop): Section =>
 /** How long a thread stays out of Still open after a reply: the run starts after the room post returns. */
 const hushMs = 60_000;
 const threadKey = ({ agent, place }: OpenLoop) => place.thread && `${place.room?.id ?? agent.id}/${place.thread.id}`;
+/** What hides after a reply. A memory loop has no thread, so it hides by its own ID. */
+const hushKey = (item: OpenLoop) => item.place.kind === "memory" ? item.id : threadKey(item);
+
+/** A memory loop can have no date. It comes after all dated items. */
+const since = ({ at }: OpenLoop) => at ?? Number.MAX_SAFE_INTEGER;
 
 /** The server order of questions: with a due date first, earliest first, then the longest wait. */
-const byDue = (a: OpenLoop, b: OpenLoop) => (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || a.at - b.at;
+const byDue = (a: OpenLoop, b: OpenLoop) =>
+  (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || since(a) - since(b);
 
 const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active === false;
 
@@ -88,7 +94,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
   const [hushed, setHushed] = createSignal<ReadonlySet<string>>(new Set());
   const hushTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const hush = (item: OpenLoop) => {
-    const key = threadKey(item);
+    const key = hushKey(item);
     if (!key) return;
     setHushed((current) => new Set(current).add(key));
     // A later reply in the same thread starts the time again.
@@ -114,7 +120,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
   const load = async (item: OpenLoop) => {
     const current = ++request;
     const before = requestedAt;
-    requestedAt = item.at;
+    requestedAt = item.at ?? 0;
     exchangeReading = current;
     exchangeStale = false;
     try {
@@ -151,8 +157,17 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
         if (!found || (found.status === "quiet" && row.section !== "quiet")) return;
         return { item: found, section: sectionOf(found) };
       };
-      setDrafts((current) => new Map([...current].map(([id, draft]) => [id, { ...draft, ...listed(draft) }])));
+      // A memory loop that left the list is closed: it waits no more. Unsent text stays, in Still open.
+      const gone = ({ item }: Open) => item.place.kind === "memory" && !items.some(({ id }) => id === item.id);
+      const still = ({ item }: Open): Open => ({ item: { ...item, status: "quiet" }, section: "quiet" });
+      setDrafts((current) => new Map([...current].map(([id, draft]) =>
+        [id, { ...draft, ...(gone(draft) && holds(draft) ? still(draft) : listed(draft)) }])));
       const row = untrack(open);
+      if (row && gone(row) && !untrack(closing).has(row.item.id)) {
+        const draft = untrack(drafts).get(row.item.id);
+        setOpen(draft && holds(draft) ? still(row) : undefined);
+        return;
+      }
       const next = row && listed(row);
       if (!next) return;
       const found = next.item;
@@ -162,7 +177,7 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
         if (exchangeReading === request) exchangeStale = true;
         else void load(found);
       }
-      else if (found.at > requestedAt) void load(found);
+      else if ((found.at ?? 0) > requestedAt) void load(found);
     });
     // A row that moves in the list must not lose the keyboard focus.
     if (!(focused instanceof HTMLElement) || document.activeElement === focused) return;
@@ -280,14 +295,14 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     const items = (list() ?? []).filter((item) => item.status === "working" || !closed().has(item.id));
     const others = items.filter((item) => item.status === "working" || !held.has(item.id));
     const waiting = others.filter((item) => item.status === "waiting");
-    const replies = others.filter((item) => item.status === "new" && !((read().get(item.id) ?? -1) >= item.at));
+    const replies = others.filter((item) => item.status === "new" && !((read().get(item.id) ?? -1) >= (item.at ?? 0)));
     // A posted loop is not the thread that got the reply.
     const quiet = others.filter((item) => item.status === "quiet" &&
-      !(item.type === "thread" && hushed().has(threadKey(item) ?? "")));
+      !((item.type === "thread" || item.place.kind === "memory") && hushed().has(hushKey(item) ?? "")));
     for (const { item, section } of held.values()) ({ waiting, replies, quiet })[section].push(item);
     waiting.sort(byDue);
-    replies.sort((a, b) => b.at - a.at);
-    quiet.sort((a, b) => a.at - b.at);
+    replies.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    quiet.sort((a, b) => since(a) - since(b));
     return {
       waiting, replies, quiet, working: items.filter((item) => item.status === "working"),
       byId: new Map([...waiting, ...replies, ...quiet].map((item) => [item.id, item])),
@@ -411,7 +426,9 @@ export function createOpenLoops({ restored }: { restored: (id: string) => void }
     if (!disposed && !to) hush(item);
     // The message is sent: a mark that fails is no error. The item can come back at a later read.
     // A redirect leaves the source thread open, so also a quiet item is handled.
-    if (to || item.type !== "thread") await setOpenLoopHandled(item, true, started).catch(() => {});
+    // A handled memory loop is closed: a reply closes only one that waited for me.
+    const handled = to || (item.place.kind === "memory" ? item.status === "waiting" : item.type !== "thread");
+    if (handled) await setOpenLoopHandled(item, true, started).catch(() => {});
     if (disposed) return;
     // The row can be in another section by now.
     return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, drafts().get(item.id)!.section);

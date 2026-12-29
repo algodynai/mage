@@ -4,16 +4,19 @@ export type OpenLoop = {
   id: string;
   type: "question" | "loop" | "reply" | "run" | "thread";
   status: "waiting" | "new" | "working" | "quiet";
-  /** YYYY-MM-DD, only on a question. */
+  /** YYYY-MM-DD, only on a question or a waiting memory loop. */
   due?: string;
   agent: { id: string; name: string; avatar?: string };
   place: {
-    kind: "main" | "thread" | "room" | "room-thread" | "none";
+    kind: "main" | "thread" | "room" | "room-thread" | "none" | "memory";
+    /** Only on a memory loop: where `href` goes. */
+    opens?: "chat" | "room" | "runs";
     room?: { id: string; name: string };
     thread?: { id: string; title: string };
   };
   text: string;
-  at: number;
+  /** Absent only on a memory loop without a stored date. */
+  at?: number;
   href: string;
   /** The last two only on a posted item. */
   source?: { url: string; title?: string };
@@ -31,7 +34,8 @@ export async function setOpenLoopHandled({ id, at }: Pick<OpenLoop, "id" | "at">
   const response = await apiFetch(API_BASE + "/me/open-loops/handled", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, at, handled, thread }),
+    // The gateway requires `at`, and does not use it for a memory loop.
+    body: JSON.stringify({ id, at: at ?? 0, handled, thread }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {

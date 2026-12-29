@@ -45,7 +45,8 @@ async function questionUsers(dataDir: string): Promise<string[]> {
 /**
  * The open questions that this agent asked in the conversations of one memory audience, newest first.
  * A private audience has those of its owner. A room has those of each person in it: only a person who
- * wrote there gets one. Other audiences have none.
+ * wrote there gets one, and no posted item. No audience has a posted loop that does not wait. Other audiences
+ * have none.
  */
 export async function audienceQuestions(dataDir: string, agentId: string, key: string): Promise<string[]> {
   if (!questionCheckOn()) return [];
@@ -53,12 +54,14 @@ export async function audienceQuestions(dataDir: string, agentId: string, key: s
   if (kind !== "user" && kind !== "room") return [];
   const users = kind === "user" ? [id] : await questionUsers(dataDir);
   const asked = (await Promise.all(users.map((userId) => readQuestions(dataDir, account(userId))))).flat()
-    .filter(({ agentId: asker, where }) =>
-      asker === agentId && !!where && (kind === "user" ? where[0] === "a" : where[0] === "r" && where[1] === id));
+    .filter(({ agentId: asker, where, key, waiting }) =>
+      asker === agentId && !!where && (kind === "user" ? where[0] === "a" : where[0] === "r" && where[1] === id) &&
+      // A posted item keeps its room when a private run updates it, so its text stays out of the room's memory.
+      !(key !== undefined && (kind === "room" || waiting === false)));
   return [...new Set(asked.sort((a, b) => b.at - a.at).map(({ question }) => question))];
 }
 
-function names(text: string, fullName: string): boolean {
+export function names(text: string, fullName: string): boolean {
   return [fullName, fullName.split(/\s+/)[0]!].some((name) => !!name &&
     new RegExp(`(?<![\\p{L}\\p{N}_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "iu").test(text));
 }

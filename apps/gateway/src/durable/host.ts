@@ -59,7 +59,7 @@ import { turnPlanTools } from "./turn-plan.js";
 import { MemoryKeeper, type KeeperOptions, type ReadOpenQuestions, type TeamOutcomes } from "./keeper.js";
 import { packTeamOutcomes } from "./team-outcomes.js";
 import { createMemoryTools, runMemoryTool, type KeeperRunArgs, type MemoryAccess } from "./memory-tools.js";
-import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, threadDigest } from "./memory.js";
+import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, setLoopClosed, threadDigest, type Topic } from "./memory.js";
 import { durableHistoryIds, durableSessionHistory, type ReadableConversation } from "./session-history.js";
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied } from "./tools.js";
@@ -232,6 +232,9 @@ type ChildAdmission = {
 };
 
 export type AgentCallerContext = Pick<AskToolInput, "owner" | "userName" | "caller">;
+
+/** One memory document with its open loops. `teamParent` is `teamjob:<id>` or `hook:<name>`. */
+export type LoopMemory = { key: string; roomId?: string; teamParent?: string; topics: readonly Topic[] };
 
 export class DurableHost {
   readonly deliveries: DeliveryQueue;
@@ -3307,6 +3310,36 @@ export class DurableHost {
       if (topic.kind !== "open") return "not_open" as const;
       editTopic(doc, { id, action: "drop" }, this.now(), `user:${owner}`);
       return "dropped" as const;
+    }, context);
+  }
+
+  /**
+   * The memory documents whose loops `owner` can see: their private one, those of `roomIds`, and those of the team
+   * jobs and team webhooks when they may read the team runs. The caller checks the rooms.
+   */
+  async loopMemory(owner: string, roomIds: readonly string[]): Promise<LoopMemory[]> {
+    const documents: Omit<LoopMemory, "topics">[] = [
+      ...(await this.mayReadFeed(owner, owner) ? [{ key: "user:" + owner }] : []),
+      ...roomIds.map((roomId) => ({ key: "room:" + roomId, roomId })),
+    ];
+    if (await userMayReadTeamRuns(this.agent.id, owner)) {
+      const map = await this.harness.snapshot(MainMap, context);
+      for (const [teamParent, { id }] of Object.entries(map?.teamParents ?? {})) {
+        documents.push({ key: sharedMemoryKey(id), teamParent });
+      }
+    }
+    const read = await Promise.all(documents.map(async (document) => {
+      const memory = await this.harness.snapshot(MemoryDoc, document.key, context);
+      return memory && { ...document, topics: memory.topics.filter(({ kind }) => kind === "open") };
+    }));
+    return read.filter((document) => document !== undefined);
+  }
+
+  /** `key` is a document that `loopMemory` gave for this person. `allowed` checks the access again in the commit. */
+  setMemoryLoopClosed(owner: string, key: string, topicId: string, closed: boolean, allowed: () => boolean) {
+    return this.harness.commit(async (tx) => {
+      const memory = await tx.doc(MemoryDoc, key, null);
+      return allowed() ? setLoopClosed(memory, topicId, closed, this.now(), `user:${owner}`) : "missing";
     }, context);
   }
 

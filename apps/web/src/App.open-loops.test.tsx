@@ -1852,6 +1852,223 @@ it.each([
   expect(page.getByText(/^Question detection is off/)).toBeTruthy();
 });
 
+// Memory loops: an item from the memory of an agent has no chat and no thread.
+const loop = (id: string, over: object = {}) => ({ id, type: "loop", status: "waiting", agent: orla,
+  place: { kind: "memory", opens: "chat" }, text: "Which pallet do we use?", at: monday - 10 * day, href: "/chat/orla", ...over });
+const undated = (id: string, over: object = {}) => ({ ...loop(id, over), at: undefined });
+
+it("shows waiting memory loops as question rows, with a due date, an age or no date", async () => {
+  atMonday();
+  items = [
+    undated("m_none", { text: "Who holds the shed key?" }),
+    loop("m_old"),
+    loop("m_due", { text: "Which day for the van?", due: "2027-01-05" }),
+  ];
+  exchanges = { m_none: { reply: { text: "The key is **lost**." } } };
+  routes();
+  const page = start();
+  const section = await page.findByRole("region", { name: "Waiting for you 3" });
+  expect(rows(section)).toEqual([
+    "Which day for the van?Orla’s memoryDue tomorrow",
+    "Which pallet do we use?Orla’s memory10 d",
+    "Who holds the shed key?Orla’s memoryno date",
+  ]);
+  const row = page.getByRole("button", { name: /^Who holds/ });
+  fireEvent.click(row);
+  await page.findByText("lost");
+  expect(row.textContent).toBe("Who holds the shed key?Orla’s memoryno date");
+  const item = row.closest("li")!;
+  expect(within(item).getAllByText("Who holds the shed key?")).toHaveLength(1);
+  expect(box().closest("form")!.textContent).toContain("To Orla");
+  expect(within(item).getByRole("button", { name: "Close loop" })).toBeTruthy();
+});
+
+it.each([
+  [[loop("m_old"), undated("m_none")], "2 items wait for your answer, the oldest for 10 days."],
+  [[undated("m_none")], "1 item waits for your answer."],
+])("counts memory loops in the header and takes the wait from dated items only", async (listed, line) => {
+  atMonday();
+  items = listed;
+  routes();
+  const page = start();
+  expect(await page.findByText(line)).toBeTruthy();
+});
+
+it("shows quiet memory loops as one line, counts each kind and says when the loop was updated", async () => {
+  atMonday();
+  items = [
+    undated("m_none", { status: "quiet", text: "Van insurance" }),
+    loop("m_old", { status: "quiet", text: "Pallet order" }),
+    postedLoop, { ...quiet, at: monday - 3 * day },
+  ];
+  exchanges = { m_old: { reply: { text: "The order waits for a price." } } };
+  routes();
+  const page = start();
+  const still = await page.findByRole("button", { name: /^Still open/ });
+  expect(still.textContent).toBe("Still open42 memory loops, 1 posted loop, 1 quiet thread");
+  fireEvent.click(still);
+  const dated = page.getByRole("button", { name: /^Pallet order/ });
+  expect(dated.textContent).toBe("Pallet ordermemoryOrla10 d");
+  expect(page.getByRole("button", { name: /^Van insurance/ }).textContent).toBe("Van insurancememoryOrlano date");
+  expect(rows(still.closest("section")!).at(-1)).toBe("Van insurancememoryOrlano date");
+  fireEvent.click(dated);
+  await page.findByText("The order waits for a price.");
+  expect(dated.closest("li")!.textContent).toMatch(/From Orla’s memory, last updated 10 days ago.*The order waits/s);
+  fireEvent.click(page.getByRole("button", { name: /^Van insurance/ }));
+  expect(page.getByText("From Orla’s memory, no date stored")).toBeTruthy();
+});
+
+it.each([
+  [30_000, "just now"], [60 * min, "1 hour ago"], [5 * 60 * min, "5 hours ago"], [day, "1 day ago"],
+])("writes the age of an open memory loop out in words", async (age, words) => {
+  atMonday();
+  items = [loop("m", { status: "quiet", at: monday - age })];
+  routes();
+  const page = start();
+  await openStill(page);
+  fireEvent.click(page.getByRole("button", { name: /^Which pallet/ }));
+  expect(page.getByText(`From Orla’s memory, last updated ${words}`)).toBeTruthy();
+});
+
+it.each([
+  ["chat", "/chat/orla", "Open chat"],
+  ["room", "/rooms/orchard", "Open room"],
+  ["runs", "/agents/orla/schedules/j1/runs", "Open runs"],
+])("links a memory loop of a %s to its source", async (opens, href, name) => {
+  items = [loop("m", { place: { kind: "memory", opens }, href })];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which pallet/ }));
+  expect(page.getByRole("link", { name }).getAttribute("href")).toBe(href);
+});
+
+it.each([
+  ["a date", loop("m")],
+  ["no date", undated("m")],
+])("closes a memory loop with %s from its circle and puts it back with Undo", async (_name, item) => {
+  items = [item];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Close loop: Which pallet do we use?" }));
+  await gone(page, /Which pallet/);
+  await waitFor(() => expect(status(page).textContent).toBe("Loop closed"));
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await page.findByRole("button", { name: /^Which pallet/ });
+  const body = { id: "m", at: item.at ?? 0 };
+  expect(changes()).toEqual([true, false].map((handled) =>
+    ({ method: "PUT", url: "/api/me/open-loops/handled", body: { ...body, handled } })));
+});
+
+it("drops an open memory loop that another person closed", async () => {
+  items = [loop("m", { status: "waiting", text: "Which pallet do we use?" })];
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which pallet/ }));
+  items = [];
+  window.dispatchEvent(new Event("focus"));
+  await gone(page, /Which pallet/);
+});
+
+it("says why a memory loop did not close", async () => {
+  items = [loop("m")];
+  closing([], (url) => url.endsWith("/handled") ? refused() : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which pallet/ }));
+  fireEvent.click(page.getByRole("button", { name: "Close loop" }));
+  expect((await page.findByRole("alert")).textContent).toBe("Couldn’t close loop. The agent is offline.");
+});
+
+const note = { m: { reply: { text: "The supplier sent two sizes.\n\nSam did not choose." } } };
+const quotedNote = "> The supplier sent two sizes.\n>\n> Sam did not choose.";
+const source = (href: string) => `From Orla’s memory: ${origin()}${href}`;
+const mainSend = (message: string) => ({ method: "POST", url: "/api/agents/orla/messages",
+  body: { sessionId: "durable-main", message, clientSendId: anyId } });
+
+it.each([
+  ["chat", "/chat/orla"],
+  ["room", "/rooms/orchard"],
+])("sends a reply to a waiting loop of a %s to Main with the quote, then closes the loop", async (opens, href) => {
+  items = [loop("m", { place: { kind: "memory", opens }, href })];
+  exchanges = note;
+  closing();
+  const page = start();
+  await answer(page, /^Which pallet/, "The small one.");
+  await gone(page, /Which pallet/);
+  expect(changes()).toEqual([
+    mainSend(`The small one.\n\n> **Question:** Which pallet do we use?\n>\n${quotedNote}\n\n${source(href)}`),
+    handledBody(loop("m"), true),
+  ]);
+});
+
+it("keeps a quiet loop after a reply, and hides it for one minute", async () => {
+  items = [loop("m", { status: "quiet", text: "Pallet order" }), quiet];
+  exchanges = note;
+  closing([], (url) => url.endsWith("/messages") ? Response.json({ status: "accepted" }) : undefined);
+  const page = start();
+  await openStill(page);
+  const field = page.getByRole("button", { name: /^Pallet order/ });
+  vi.useFakeTimers();
+  fireEvent.click(field);
+  type(box(), "Order it.");
+  press("Enter");
+  await vi.advanceTimersByTimeAsync(1_000);
+  // The loop stays open: the list still gives it.
+  expect(page.queryByRole("button", { name: /^Pallet order/ })).toBeNull();
+  expect(changes()).toEqual([
+    mainSend(`Order it.\n\n> **Open loop:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`),
+  ]);
+  await vi.advanceTimersByTimeAsync(58_000);
+  expect(page.queryByRole("button", { name: /^Pallet order/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(page.getByRole("button", { name: /^Pallet order/ })).toBeTruthy();
+});
+
+it("keeps the text of a reply when the note cannot be read, and sends nothing", async () => {
+  items = [loop("m")];
+  closing([], (url) => url.startsWith("/api/me/open-loops/exchange") ? refused() : undefined);
+  const page = start();
+  await answer(page, /^Which pallet/, "The small one.");
+  await waitFor(() => expect(page.getAllByRole("alert").map((alert) => alert.textContent).join(" "))
+    .toContain("Couldn’t send to Orla."));
+  expect(box().value).toBe("The small one.");
+  expect(changes()).toEqual([]);
+});
+
+it("redirects a memory loop in a new thread that quotes it, and closes the loop", async () => {
+  items = [loop("m", { status: "quiet", text: "Pallet order" })];
+  exchanges = note;
+  dispatching();
+  const page = start();
+  await openStill(page);
+  fireEvent.click(page.getByRole("button", { name: /^Pallet order/ }));
+  await page.findByText("Sam did not choose.");
+  await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
+  await waitFor(() => { fireEvent.click(picker()); within(root).getByRole("menuitemradio", { name: "Bram" }); });
+  fireEvent.click(page.getByRole("menuitemradio", { name: "Bram" }));
+  expect(page.getByText("Starts a new thread with Bram and quotes this loop.")).toBeTruthy();
+  type(box("Bram"), "Take this.");
+  press("Enter");
+  await gone(page, /Pallet order/);
+  expect(threadBody().message).toBe(
+    `Take this.\n\n> **Open loop:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`);
+  expect(threadPosts()[0]!.url).toBe("/api/agents/bram/threads");
+  expect(changes().at(-1)).toEqual(handledBody(loop("m"), true));
+});
+
+it("asks for the status of a quiet loop in Main and leaves it open", async () => {
+  items = [loop("m", { status: "quiet", text: "Pallet order" })];
+  exchanges = note;
+  closing();
+  const page = start();
+  await openStill(page);
+  fireEvent.click(page.getByRole("button", { name: /^Pallet order/ }));
+  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  expect(changes()).toEqual([
+    mainSend(`Where does this stand?\n\n> **Open loop:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`),
+  ]);
+});
+
 it("is not available without continuous sessions", async () => {
   durable = false;
   routes();

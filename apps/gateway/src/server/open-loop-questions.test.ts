@@ -992,6 +992,43 @@ it("shows a question posted and asked in a room once, and ignores the same text 
   }
 }, 60_000);
 
+it("gives the memory keeper no posted item of a room, and no posted loop that does not wait", async () => {
+  const gateway = await posting({ keeper: { turns: 1 } });
+  const prompts: { openQuestions?: string[]; messages: { text: string }[] }[] = [];
+  try {
+    const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+    vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ system, prompt }) => {
+      if (system.startsWith("You read the last turn of a chat")) return null;
+      const parsed = JSON.parse(prompt);
+      if (parsed.messages) prompts.push(parsed);
+      return '{"topics":[],"drift":[]}';
+    });
+    const keeperSaw = async (text: string) => vi.waitFor(() => {
+      const found = prompts.find(({ messages }) => messages.some((message) => message.text.includes(text)));
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await list(gateway);
+    const room = await createRoom(gateway);
+    gateway.script({ tool: "open_loops_post", args: gate }, "Posted.");
+    await say(gateway, room.path, "@pilot Open a gate.");
+    await lastText(gateway, room.path, "Posted.");
+    // A private job run updates the item, which keeps its room.
+    const job = await script(gateway, "local");
+    expect((await job({ ...gate, question: "Private gate code 4417?" })).body).toMatchObject({ status: "updated" });
+    // A posted loop that does not wait, and one that does, of the private chat.
+    gateway.script({ tool: "open_loops_post", args: { key: "seeds", question: "Private seeds are late.", context: "", waiting: false } },
+      { tool: "open_loops_post", args: { key: "fence", question: "Which private fence?", context: "" } }, "Posted two.");
+    expect((await gateway.send("local", "Note two things.", { clientSendId: "note-two" })).status).toBe(202);
+    expect((await keeperSaw("Note two things.")).openQuestions).toEqual(["Which private fence?"]);
+    await turn(gateway, room.path, "@pilot Count the pears.", "Eight pears.");
+    expect((await keeperSaw("Count the pears.")).openQuestions).toBeUndefined();
+    expect((await items(gateway)).map(({ text }) => text)).toContain("Private gate code 4417?");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
 it("keeps a posted item that changes while a slow check of an older reply runs", async () => {
   const gateway = await posting();
   try {

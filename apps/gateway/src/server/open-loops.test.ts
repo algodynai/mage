@@ -1,5 +1,12 @@
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createSession, defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import path from "node:path";
+import type { ChannelInput, ExtensionContext } from "@mage/shared";
 import { expect, it, vi } from "vitest";
+import { durableStorePath } from "../durable/store-path.js";
+import { MemoryDoc } from "../durable/memory.js";
+import { MainMap } from "../durable/state.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
@@ -312,3 +319,351 @@ it("keeps a handled quiet thread away, private and room, until it gets a new mes
     await gateway.close();
   }
 }, 60_000);
+
+type MemoryLoop = Loop & { type: string; due?: string; agent: { id: string; name: string } };
+
+/** The agent saves a loop with its memory tool, in Main or where `send` puts the message. */
+async function save(gateway: Gateway, loop: object, message: string, send?: () => Promise<unknown>) {
+  gateway.script({ tool: "topics_update", args: { action: "save", ...loop } }, "Saved " + message);
+  if (send) return send();
+  expect((await gateway.send("local", message, { clientSendId: message })).status).toBe(202);
+}
+
+const memoryLoops = async (gateway: Gateway, user: User = "local") =>
+  (await loops(gateway, user) as MemoryLoop[]).filter(({ place }) => place.kind === "memory");
+const waits = async (gateway: Gateway, user: User = "local") =>
+  (await call(gateway, user, "/api/me/agent-activity")).waiting as boolean;
+const setHandled = (gateway: Gateway, id: string, handled = true, user: User = "local") =>
+  gateway.request(user, "/api/me/open-loops/handled", json("PUT", { id, at: 0, handled }));
+
+it("lists a memory loop that waits for me with its question, and the other loops as quiet", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    expect(await waits(gateway)).toBe(false);
+    await save(gateway, { title: "Gate choice", note: "Two gates are built.", waitsOn: "user", question: "Which gate opens?" }, "gate");
+    await save(gateway, { title: "Seed order", note: "Order is on hold.", waitsOn: "user", question: "Order seeds?", due: "2027-01-08" }, "seeds");
+    await save(gateway, { title: "Fence paint", note: "Paint is not here." }, "fence");
+    await save(gateway, { title: "Roof check", note: "Robin will look.", waitsOn: "Robin", question: "Is the roof dry?" }, "roof");
+
+    const items = await memoryLoops(gateway);
+    expect(items.map(({ type, status, text, due, href }) => [type, status, text, due, href])).toEqual([
+      ["loop", "waiting", "Order seeds?", "2027-01-08", "/chat/pilot"],
+      ["loop", "waiting", "Which gate opens?", undefined, "/chat/pilot"],
+      ["loop", "quiet", "Fence paint", undefined, "/chat/pilot"],
+      ["loop", "quiet", "Roof check", undefined, "/chat/pilot"],
+    ]);
+    expect(items[0]).toMatchObject({ agent: { id: "pilot" }, place: { kind: "memory", opens: "chat" }, at: expect.any(Number) });
+    expect(items[0]!.place).toEqual({ kind: "memory", opens: "chat" });
+    expect(await waits(gateway)).toBe(true);
+    const read = await (await exchange(gateway, items[0]!.id)).json();
+    expect(read).toEqual({ reply: { text: "Order is on hold.", at: items[0]!.at } });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+type Store = ReturnType<typeof createSession>;
+
+/** Reads or writes the agent's store while the gateway is stopped. */
+async function offline(gateway: Gateway, use: (store: Store) => Promise<void>) {
+  await gateway.restart(undefined, async () => {
+    const store = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
+    try {
+      await use(store);
+    } finally {
+      await store.close(BACKGROUND_CONTEXT);
+    }
+  });
+}
+
+const openTopic = (id: string, title: string, more: object = {}) =>
+  ({ id, kind: "open" as const, title, note: title + " note.", refs: [], ...more });
+
+async function storedTopics(gateway: Gateway, key = "user:local") {
+  let topics: object[] = [];
+  await offline(gateway, async (store) => {
+    await store.commit(async (tx) => {
+      topics = JSON.parse(JSON.stringify((await tx.doc(MemoryDoc, key, null)).topics));
+    }, BACKGROUND_CONTEXT);
+  });
+  return topics;
+}
+
+const memoryTopics = async (gateway: Gateway) =>
+  (await call(gateway, "local", "/api/agents/pilot/memory")).topics as { id: string; kind: string }[];
+
+const waitingFields = { waitsOn: "user", question: "Which gate opens?", due: "2027-01-08" };
+
+it("closes a memory loop and undoes the close with the same ID, fields and dates, also after a restart", async () => {
+  let now = Date.UTC(2026, 11, 29);
+  const gateway = await startDurableTestGateway({ now: () => now });
+  try {
+    await save(gateway, { title: "Gate choice", note: "Two gates are built.", ...waitingFields }, "gate");
+    const [item] = await memoryLoops(gateway);
+    const before = await storedTopics(gateway);
+    const events = await gateway.socket();
+    events.send({ type: "subscribeStatus" });
+    await events.flush();
+
+    expect((await setHandled(gateway, item!.id)).status).toBe(200);
+    await vi.waitFor(() => expect(events.events.map(({ type }) => type)).toContain("agent_activity"));
+    expect(await memoryLoops(gateway)).toEqual([]);
+    expect(await waits(gateway)).toBe(false);
+    expect((await exchange(gateway, item!.id)).status).toBe(404);
+    // A second close succeeds and changes nothing.
+    expect((await setHandled(gateway, item!.id)).status).toBe(200);
+    // The agent no longer gets the loop.
+    gateway.script({ tool: "topics_get", args: {} }, "Read.");
+    expect((await gateway.send("local", "What is open?", { clientSendId: "read" })).status).toBe(202);
+    const results = gateway.requests.at(-1)!.messages.filter(({ role }) => role === "toolResult");
+    expect(JSON.stringify(results.at(-1))).not.toContain("Gate choice");
+
+    await gateway.restart();
+    expect(await memoryLoops(gateway)).toEqual([]);
+    expect((await setHandled(gateway, item!.id, false)).status).toBe(200);
+    expect((await setHandled(gateway, item!.id, false)).status).toBe(200);
+    expect(await memoryLoops(gateway)).toEqual([item]);
+    expect(await storedTopics(gateway)).toEqual(before);
+
+    // The store drops a record only at the next close, so the Undo has its own limit of 7 days.
+    expect((await setHandled(gateway, item!.id)).status).toBe(200);
+    now += 7 * 24 * 3_600_000 + 1;
+    expect((await setHandled(gateway, item!.id, false)).status).toBe(404);
+    expect((await setHandled(gateway, item!.id)).status).toBe(404);
+    expect(await memoryLoops(gateway)).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("undoes a close when the loop became a decision, and when the store is full", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    await save(gateway, { title: "Gate choice", note: "Two gates are built.", ...waitingFields }, "gate");
+    const [item] = await memoryLoops(gateway);
+    gateway.script({ tool: "topics_update", args: { action: "resolve", id: "t_1", note: "North gate." } }, "Resolved.");
+    expect((await gateway.send("local", "North gate.", { clientSendId: "north" })).status).toBe(202);
+    expect(await memoryLoops(gateway)).toEqual([]);
+    expect((await setHandled(gateway, item!.id, false)).status).toBe(200);
+    expect((await memoryTopics(gateway)).map(({ id, kind }) => [id, kind])).toEqual([["t_1", "open"]]);
+    expect((await memoryLoops(gateway)).map(({ id }) => id)).toEqual([item!.id]);
+
+    expect((await setHandled(gateway, item!.id)).status).toBe(200);
+    // The cap is 12 open loops that wait for nobody: the old loop has no person now.
+    await offline(gateway, async (store) => {
+      await store.commit(async (tx) => {
+        const doc = await tx.doc(MemoryDoc, "user:local", null);
+        const { id, title, note, createdAt, updatedAt } = doc.closed![0]!;
+        doc.closed = [{ id, kind: "open", title, note, refs: [], createdAt, updatedAt, closed: { by: "user:local", at: Date.now() } }];
+        doc.topics = Array.from({ length: 12 }, (_, index) => openTopic("t_" + (index + 10), "Bed " + index));
+      }, BACKGROUND_CONTEXT);
+    });
+    expect((await setHandled(gateway, item!.id, false)).status).toBe(200);
+    expect(await memoryLoops(gateway)).toHaveLength(13);
+    expect((await memoryLoops(gateway)).map(({ id }) => id)).toContain(item!.id);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("lists loops from before the waiting fields, and puts a loop with no date last with no `at`", async () => {
+  const gateway = await startDurableTestGateway({ extraConfig: { maintenance: { provider: "anthropic", model: "claude-sonnet-5-5" } } });
+  try {
+    const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+    vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue(null);
+    const quietThread = await thread(gateway, "Nursery");
+    await ask(gateway, "Count the beds.", "Three beds.", quietThread);
+    const [reply] = await loops(gateway);
+    await markSeen(gateway, reply!);
+    await offline(gateway, async (store) => {
+      await store.commit(async (tx) => {
+        (await tx.doc(MemoryDoc, "user:local", null)).topics = [
+          openTopic("t_1", "Undated loop"),
+          openTopic("t_2", "Old loop", { updatedAt: 222 }),
+          openTopic("t_3", "Undated question", { waitsOn: "user", question: "Undated?" }),
+          openTopic("t_4", "Dated question", { waitsOn: "user", question: "Dated?", updatedAt: 333 }),
+          { ...openTopic("t_5", "A decision"), kind: "decision" },
+        ];
+      }, BACKGROUND_CONTEXT);
+    });
+    const items = await loops(gateway) as MemoryLoop[];
+    expect(items.map(({ status, text, at }) => [status, text, at && (at > 1_000 ? "now" : at)])).toEqual([
+      ["waiting", "Dated?", 333], ["waiting", "Undated?", undefined],
+      ["quiet", "Old loop", 222], ["quiet", "Nursery", "now"], ["quiet", "Undated loop", undefined],
+    ]);
+    for (const item of [items[1]!, items[4]!]) {
+      expect(item).not.toHaveProperty("at");
+      const read = await (await exchange(gateway, item.id)).json();
+      expect(read.reply).toEqual({ text: expect.stringContaining("note.") });
+      expect(read).not.toHaveProperty("mark");
+    }
+    expect((await setHandled(gateway, items[4]!.id)).status).toBe(200);
+  } finally {
+    await gateway.close();
+    vi.restoreAllMocks();
+  }
+}, 60_000);
+
+const savedInRoom = async (gateway: Gateway, path: string, loop: object, message: string, user: User = "local") =>
+  save(gateway, loop, message, async () => {
+    await say(gateway, path, "@pilot " + message, user);
+    await lastText(gateway, path, "Saved " + message, user);
+  });
+
+const statuses = async (gateway: Gateway, user: User = "local") =>
+  (await memoryLoops(gateway, user)).map(({ text, status }) => [text, status]).sort();
+
+const question = (title: string, waitsOn: string) => ({ title, note: title + " note.", waitsOn, question: title + "?" });
+
+it("waits for me by \"user\", full name or first name on a gateway with one user, also in a room", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    await call(gateway, "local", "/api/me/profile", "PATCH", { name: "Robin Orchard" });
+    const room = await createRoom(gateway);
+    await save(gateway, question("Private full", "Robin Orchard"), "full");
+    await save(gateway, question("Private other", "Sam"), "other");
+    await savedInRoom(gateway, room.path, question("Room user", "user"), "user");
+    await savedInRoom(gateway, room.path, question("Room first", "Robin and Sam"), "first");
+    await savedInRoom(gateway, room.path, question("Room other", "Robinson"), "robinson");
+
+    expect(await statuses(gateway)).toEqual([
+      ["Private full?", "waiting"], ["Private other", "quiet"],
+      ["Room first?", "waiting"], ["Room other", "quiet"], ["Room user?", "waiting"],
+    ]);
+    const roomItem = (await memoryLoops(gateway)).find(({ text }) => text === "Room user?")!;
+    expect(roomItem).toMatchObject({ place: { kind: "memory", opens: "room" }, href: "/rooms/" + room.id });
+    expect(roomItem.place).not.toHaveProperty("room");
+    expect((await setHandled(gateway, roomItem.id)).status).toBe(200);
+    expect(await statuses(gateway)).toHaveLength(4);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("never gives a memory loop to a person who cannot open its conversation", async () => {
+  let ctx!: ExtensionContext;
+  const gateway = await startDurableTestGateway({
+    multiUser: true,
+    extraYaml: 'webhooks:\n  dispatch:\n    credentialMode: team\n    prompt: "Body=$WEBHOOK_PAYLOAD"',
+    startChannels(context) {
+      ctx = context;
+      context.registerChannelPlaceVerifier?.("slack", () => true);
+      context.registerDeliverySink("slack", async () => ({ receipt: "1" }));
+    },
+  });
+  try {
+    for (const [user, name] of [["alice", "Alice Orchard"], ["bob", "Bob Meadow"]] as const) {
+      await call(gateway, user, "/api/auth/update-user", "POST", { name });
+    }
+    // Alice owns the room. Bob joins it later.
+    const room = await createRoom(gateway, "alice");
+    await savedInRoom(gateway, room.path, question("Room user", "user"), "user", "alice");
+    await savedInRoom(gateway, room.path, question("Room Alice", "Alice"), "alice", "alice");
+    await savedInRoom(gateway, room.path, question("Room Bob", "Bob Meadow"), "bob", "alice");
+    gateway.script({ tool: "topics_update", args: { action: "save", ...question("Alice private", "user") } }, "Saved.");
+    expect((await gateway.send("alice", "Note it.", { clientSendId: "private" })).status).toBe(202);
+
+    // A team job, a team webhook and a Slack channel without a room.
+    gateway.script("Crates counted.", "Gate checked.", "In the shed.");
+    expect(await ctx.runJobTick!({
+      agentId: "pilot", team: true, jobId: "orchard", jobName: "Orchard inventory", tickTime: 1_790_000_000_000,
+      prompt: "Count the pear crates.", signal: new AbortController().signal,
+    })).toMatchObject({ status: "done" });
+    const hook = await ctx.submitWebhookInput!({ agentId: "pilot", team: true, name: "dispatch", text: "Check the gate.", requestId: "gate" });
+    if (hook.status !== "admitted") throw new Error("Webhook was not admitted");
+    await hook.settled;
+    const actor = { surface: "slack" as const, team: "T-garden", id: "U-iris", name: "Iris" };
+    const ingress = { surface: "slack" as const, team: "T-garden", botKey: "garden-bot", channel: "C-garden" };
+    const calls = gateway.callCount();
+    expect(await ctx.submitChannelInput!({
+      kind: "channel", agentId: "pilot", surface: "slack", requestId: "slack:garden:1", actor,
+      route: { sink: "slack", destination: { channel: "C-garden" }, ingress },
+      message: { id: "100.000001", timestamp: 100_000 }, mentioned: true, text: "Where is the hose?",
+    } as ChannelInput)).toMatchObject({ status: "admitted" });
+    await vi.waitFor(() => expect(gateway.callCount()).toBeGreaterThan(calls));
+    let keys: string[] = [];
+    await offline(gateway, async (store) => {
+      await store.commit(async (tx) => {
+        const map = await tx.doc(MainMap);
+        const teams = Object.entries(map.teamParents ?? {});
+        const places = Object.values(map.parents ?? {});
+        expect([teams.map(([key]) => key).sort(), places.length]).toEqual([["hook:dispatch", "teamjob:orchard"], 1]);
+        keys = [...teams.map(([, { id }]) => "shared:" + id), "shared:" + places[0]!.id];
+        const titles = [...teams.map(([key]) => key), "Slack place"];
+        for (const [index, key] of keys.entries()) {
+          const memory = await tx.doc(MemoryDoc, key, null);
+          memory.topics = [openTopic("t_1", titles[index]!)];
+          // An older close of the same topic: Undo must give back the newest one.
+          memory.closed = [{ ...openTopic("t_1", "Old title"), closed: { by: "agent:pilot", at: Date.now() - 1000 } }];
+        }
+      }, BACKGROUND_CONTEXT);
+    });
+
+    // Alice is an admin: her own loops, those of the room and those of the team.
+    expect(await statuses(gateway, "alice")).toEqual([
+      ["Alice private?", "waiting"], ["Room Alice?", "waiting"], ["Room Bob", "quiet"], ["Room user", "quiet"],
+      ["hook:dispatch", "quiet"], ["teamjob:orchard", "quiet"],
+    ]);
+    const all = await memoryLoops(gateway, "alice");
+    const byText = (text: string) => all.find((item) => item.text === text)!;
+    expect([byText("teamjob:orchard"), byText("hook:dispatch")].map(({ place, href }) => [place, href])).toEqual([
+      [{ kind: "memory", opens: "runs" }, "/agents/pilot/schedules/orchard/runs"],
+      [{ kind: "memory", opens: "runs" }, "/agents/pilot/webhooks/dispatch/runs"],
+    ]);
+
+    // Every item that Bob must not get, and a changed ID, give 404 and change nothing.
+    const refused = async (items: MemoryLoop[]) => {
+      for (const { id } of items) {
+        expect((await exchange(gateway, id, "bob")).status).toBe(404);
+        expect((await setHandled(gateway, id, true, "bob")).status).toBe(404);
+        expect((await setHandled(gateway, id, false, "bob")).status).toBe(404);
+      }
+    };
+    expect(await memoryLoops(gateway, "bob")).toEqual([]);
+    expect(await waits(gateway, "bob")).toBe(false);
+    await refused(all);
+    const forged = (...parts: string[]) => ({ id: Buffer.from(JSON.stringify(parts)).toString("base64url") }) as MemoryLoop;
+    const slack = forged("m", "pilot", keys[2]!, "t_1");
+    await refused([slack]);
+    // A changed ID is not the item.
+    const changed = { ...byText("teamjob:orchard"), id: byText("teamjob:orchard").id + "!" };
+    expect((await exchange(gateway, changed.id, "alice")).status).toBe(404);
+    expect((await setHandled(gateway, changed.id, true, "alice")).status).toBe(404);
+    // Bob cannot undo a close, and the loop stays closed.
+    const team = byText("teamjob:orchard");
+    expect((await setHandled(gateway, team.id, true, "alice")).status).toBe(200);
+    expect((await setHandled(gateway, team.id, false, "bob")).status).toBe(404);
+    expect(await statuses(gateway, "alice")).toHaveLength(5);
+    expect((await setHandled(gateway, team.id, false, "alice")).status).toBe(200);
+    expect((await memoryLoops(gateway, "alice")).map(({ text }) => text)).toContain("teamjob:orchard");
+    expect((await exchange(gateway, slack.id, "alice")).status).toBe(404);
+    expect((await setHandled(gateway, slack.id, true, "alice")).status).toBe(404);
+    expect((await setHandled(gateway, forged("m", "pilot", "user:" + gateway.accountId("alice"), "t_99").id, true, "alice")).status).toBe(404);
+    expect(await statuses(gateway, "alice")).toHaveLength(6);
+
+    // Bob joins the room: the shared loops count for both, and his name makes one wait for him.
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob") });
+    expect(await statuses(gateway, "bob")).toEqual([
+      ["Room Alice", "quiet"], ["Room Bob?", "waiting"], ["Room user", "quiet"],
+    ]);
+    const shared = byText("Room user");
+    expect((await setHandled(gateway, shared.id, true, "bob")).status).toBe(200);
+    expect(await statuses(gateway, "alice")).toHaveLength(5);
+    expect((await setHandled(gateway, shared.id, false, "bob")).status).toBe(200);
+    expect(await statuses(gateway, "alice")).toHaveLength(6);
+
+    const roomItems = all.filter(({ place }) => (place as { opens?: string }).opens === "room");
+    await call(gateway, "alice", room.path + "/members/" + gateway.accountId("bob"), "DELETE" as "PUT");
+    expect(await memoryLoops(gateway, "bob")).toEqual([]);
+    await refused(roomItems);
+
+    await call(gateway, "alice", room.path + "/archive", "PUT", {});
+    expect(await statuses(gateway, "alice")).toHaveLength(3);
+    for (const { id } of roomItems) {
+      expect((await exchange(gateway, id, "alice")).status).toBe(404);
+      expect((await setHandled(gateway, id, true, "alice")).status).toBe(404);
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

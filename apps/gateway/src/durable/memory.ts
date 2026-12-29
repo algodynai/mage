@@ -16,7 +16,7 @@ const MAX_QUESTION_CHARS = 240;
 const CLOSED_MS = 7 * 24 * 3_600_000;
 
 const topicKind = z.enum(["open", "decision", "digest"]);
-type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[]; createdAt?: number; updatedAt?: number;
+export type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[]; createdAt?: number; updatedAt?: number;
   /** Only an open topic has these three. `waitsOn` is "user" or the name of a person. `due` is YYYY-MM-DD. */
   waitsOn?: string; question?: string; due?: string };
 type ClosedLoop = Topic & { closed: { by: string; at: number; reason?: string } };
@@ -74,6 +74,29 @@ function closedAfter(
   });
   if (!closed.length) return doc.closed;
   return [...(doc.closed ?? []).filter((record) => at - record.closed.at <= CLOSED_MS), ...closed];
+}
+
+/**
+ * A person closes an open loop, or undoes a close. `unchanged`: the loop is already there. `missing`: the
+ * document has no open loop and no record of the last 7 days. The undo skips the cap, so the loop stays.
+ */
+export function setLoopClosed(
+  doc: Memory, id: string, closed: boolean, at: number, by: `user:${string}`,
+): "changed" | "unchanged" | "missing" {
+  const open = doc.topics.some((topic) => topic.id === id && topic.kind === "open");
+  // The store removes an old record only at the next close.
+  const record = doc.closed?.filter((item) => item.id === id && at - item.closed.at <= CLOSED_MS).at(-1);
+  if (closed && open) {
+    editTopic(doc, { id, action: "drop" }, at, by);
+    return "changed";
+  }
+  if (open || (closed && record)) return "unchanged";
+  if (!record) return "missing";
+  const topic: Topic & Partial<Pick<ClosedLoop, "closed">> = { ...record, refs: [...record.refs] };
+  delete topic.closed;
+  doc.closed = doc.closed!.filter((item) => item !== record);
+  doc.topics = [...doc.topics.filter((item) => item.id !== id), topic];
+  return "changed";
 }
 
 export function emptyMemory(): Memory {

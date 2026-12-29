@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getByRole, queryByRole } from "@testing-library/dom";
 import { render } from "solid-js/web";
-import { createSignal, type JSX } from "solid-js";
+import { createSignal, Suspense, type JSX } from "solid-js";
 
 const { fetchWebhooksMock, updateWebhookMock, createWebhookMock, deleteWebhookMock, rotateWebhookMock, fetchAgentsMock, fetchAgentExtensionsMock, session, route } = vi.hoisted(
   () => ({
@@ -13,7 +13,7 @@ const { fetchWebhooksMock, updateWebhookMock, createWebhookMock, deleteWebhookMo
     rotateWebhookMock: vi.fn(),
     fetchAgentsMock: vi.fn(),
     fetchAgentExtensionsMock: vi.fn(),
-    route: { agentId: undefined as (() => string) | undefined },
+    route: { agentId: undefined as (() => string) | undefined, agentName: "Iris" },
     session: {
       user: { id: "alice", role: "user" } as {
         id: string;
@@ -58,7 +58,7 @@ import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capab
 import { WebhooksBody } from "./WebhooksConfig";
 
 /** The Webhooks view of the chat panel, for the agent that the test selects. */
-const WebhooksView = () => <WebhooksBody agentId={route.agentId?.() ?? "scribe"} />;
+const WebhooksView = () => <WebhooksBody agentId={route.agentId?.() ?? "scribe"} agentName={route.agentName} />;
 
 let container: HTMLElement;
 let dispose: (() => void) | undefined;
@@ -79,6 +79,7 @@ beforeEach(() => {
   setCapabilitiesForTests({ multiUser: true });
   session.user = { id: "alice", role: "user" };
   route.agentId = undefined;
+  route.agentName = "Iris";
   fetchWebhooksMock.mockReset().mockResolvedValue([
     {
       name: "triage",
@@ -111,6 +112,31 @@ afterEach(() => {
 });
 
 describe("WebhooksBody", () => {
+  it("does not suspend when a slow webhook list arrives", async () => {
+    let answer!: (list: unknown[]) => void;
+    fetchWebhooksMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    let fallbacks = 0;
+    const Fallback = () => { fallbacks++; return <p>Page fallback</p>; };
+    dispose = render(() => <Suspense fallback={<Fallback />}><WebhooksView /></Suspense>, container);
+    await settle();
+    answer([{ name: "triage", enabled: true, url: WEBHOOK_URL, credentialMode: "team" }]);
+    await settle();
+    expect(getByRole(container, "heading", { name: "1 webhook" })).toBeTruthy();
+    expect(fallbacks).toBe(0);
+  });
+
+  it("does not suspend while the agent list is slow", async () => {
+    fetchAgentsMock.mockReturnValue(new Promise(() => {}));
+    fetchWebhooksMock.mockReturnValue(new Promise(() => {}));
+    let fallbacks = 0;
+    const Fallback = () => { fallbacks++; return <p>Page fallback</p>; };
+    dispose = render(() => <Suspense fallback={<Fallback />}><WebhooksView /></Suspense>, container);
+    await settle();
+    expect(fallbacks).toBe(0);
+    expect(getByRole(container, "status").textContent?.trim()).toBe("Loading webhooks…");
+    expect(fetchAgentsMock).not.toHaveBeenCalled();
+  });
+
   it.each([["single-user", false], ["multi-user", true]])("sends a signed-in device to the computer and asks for no list (%s)", async (_mode, multiUser) => {
     setCapabilitiesForTests({ multiUser, remoteAccess: "device" });
     dispose = render(() => <WebhooksView />, container);
@@ -124,7 +150,7 @@ describe("WebhooksBody", () => {
   it("shows provenance and the outcome of the latest delivery", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 19, 21));
-    fetchAgentsMock.mockResolvedValue([{ id: "scribe", name: "Pif" }]);
+    route.agentName = "Pif";
     fetchWebhooksMock.mockResolvedValue([{
       name: "triage", enabled: true, credentialMode: "team", url: WEBHOOK_URL,
       askedBy: { at: new Date(2026, 11, 19, 20, 5).toISOString(), conversation: "main" },
@@ -181,6 +207,7 @@ describe("WebhooksBody", () => {
 
   it("reads a linked agent's webhooks through its gateway", async () => {
     route.agentId = () => "agent@east";
+    route.agentName = "Cedar";
     fetchAgentsMock.mockResolvedValue([{ id: "agent@east", name: "Cedar", gateway: "east" }]);
     dispose = render(() => <WebhooksView />, container);
     await settle();
@@ -758,13 +785,6 @@ describe("WebhooksBody", () => {
       expect(Array.from(container.querySelectorAll("button")).filter((b) => b.textContent?.includes("Add webhook"))).toHaveLength(1);
     });
 
-    it("falls back to the raw agent id when the agent has no name", async () => {
-      fetchAgentsMock.mockResolvedValue([]);
-      dispose = render(() => <WebhooksView />, container);
-      await settle();
-      expect(container.textContent).toContain("starts a run of scribe with");
-    });
-
     it("rejects a bad name and an empty prompt under their fields and keeps what was typed", async () => {
       dispose = render(() => <WebhooksView />, container);
       await settle();
@@ -908,7 +928,7 @@ describe("WebhooksBody", () => {
       updateWebhookMock.mockResolvedValue(hook());
       createWebhookMock.mockResolvedValue(second);
       const onListChange = vi.fn();
-      dispose = render(() => <WebhooksBody agentId="scribe" onListChange={onListChange} />, container);
+      dispose = render(() => <WebhooksBody agentName="Iris" agentId="scribe" onListChange={onListChange} />, container);
       await settle();
       expect(onListChange).toHaveBeenLastCalledWith([first]);
       await click(toggle());
@@ -1168,7 +1188,7 @@ describe("WebhooksBody", () => {
         const onListChange = vi.fn();
         const onRefreshNeeded = vi.fn();
         dispose = render(
-          () => <WebhooksBody agentId={agentId()} onListChange={onListChange} onRefreshNeeded={onRefreshNeeded} />,
+          () => <WebhooksBody agentName="Iris" agentId={agentId()} onListChange={onListChange} onRefreshNeeded={onRefreshNeeded} />,
           container,
         );
         await settle();
@@ -1207,7 +1227,7 @@ describe("WebhooksBody", () => {
 
     it("reports unsaved changes only while the form is open", async () => {
       const onDirtyChange = vi.fn();
-      dispose = render(() => <WebhooksBody agentId="scribe" onDirtyChange={onDirtyChange} />, container);
+      dispose = render(() => <WebhooksBody agentName="Iris" agentId="scribe" onDirtyChange={onDirtyChange} />, container);
       await settle();
       expect(onDirtyChange).toHaveBeenLastCalledWith(false);
       await click(button("Add webhook"));

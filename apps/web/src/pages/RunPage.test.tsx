@@ -65,7 +65,8 @@ function show(url: string, history = createMemoryHistory()) {
     <Route path="/agents/:agentId/webhooks/:name/runs" component={() => <h1>Webhook history page</h1>} />
     <Route path="/chat/:agentId" component={() => {
       const run = new URLSearchParams(history.get().split("?")[1]).get("run")!;
-      return <FeedRunPage agentId="agent/a" run={run} />;
+      const agentId = decodeURIComponent(history.get().split("?")[0]!.split("/")[2]!);
+      return <FeedRunPage agentId={agentId} run={run} />;
     }} />
   </MemoryRouter></Suspense>, root);
   return history;
@@ -283,6 +284,13 @@ it("shows the webhook Run history crumb while the run loads, decoding the name f
   expect(within(nav).getByRole("link", { name: "Run history" }).getAttribute("href")).toBe(
     "/agents/agent%2Fa/webhooks/build%2Fmain/runs",
   );
+});
+
+it("links the Webhooks crumb of a linked agent's webhook run to its Webhooks panel", async () => {
+  mocks.window.mockReturnValue(new Promise(() => {}));
+  mocks.agents.mockResolvedValue([{ id: "pom@ams", name: "Pom", gateway: "ams" }]);
+  show(`/chat/pom%40ams?run=${encodeURIComponent("webhook:bank:1")}`);
+  await waitFor(() => expect(within(getByRole(root, "navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Webhooks" }).getAttribute("href")).toBe("/chat/pom%40ams?panel=webhooks"));
 });
 
 it.each([403, 404])("shows the webhook Run history crumb and button when the run returns %s", async (status) => {

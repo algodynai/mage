@@ -149,6 +149,19 @@ describe("?panel= on a chat route", () => {
     expect(container.querySelector(".panel-surface")).toBeNull();
   });
 
+  it("opens Webhooks for a linked agent", async () => {
+    const capabilities = { multiUser: false, extensions: { webhooks: true } };
+    setCapabilitiesForTests(capabilities);
+    options = { agentId: "pom@ams", extraFetch: (path) => {
+      if (path === "/api/agents") return Response.json([{ id: "pom@ams", name: "Sage", gateway: "ams" }]);
+      if (path.endsWith("/api/capabilities")) return Response.json(capabilities);
+      return undefined;
+    } };
+    mount("/chat/pom%40ams?panel=webhooks");
+    await waitPanel("Webhooks");
+    await waitFor(() => expect(location.search).toBe(""));
+  });
+
   it("opens the Connections side with tab=connections and ignores other tabs", async () => {
     setCapabilitiesForTests({ multiUser: false });
     options = {};

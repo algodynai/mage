@@ -12,7 +12,6 @@ import {
   type WebhookPatch,
 } from "../api/webhooks";
 import { fetchThreads, type DurableThread } from "../api/durable";
-import { fetchAgents } from "../api/agents";
 import { CopyButton } from "../components/CopyButton";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Switch } from "../components/ui/Switch";
@@ -22,6 +21,7 @@ import { capabilities } from "../lib/capabilities";
 import { MODES } from "../lib/schedule-actions";
 import { SCHEDULES_STYLES } from "../lib/schedule-styles";
 import { useAgentTarget } from "../lib/agent-target";
+import { settled } from "../lib/cached-read";
 import { isSingleUser, useRequester } from "../lib/requester";
 import { fetchAgentExtensions } from "../api/extensions";
 import { gatewayKey, rawAgentId } from "../api/gateway";
@@ -163,6 +163,7 @@ function BigUrl(props: { name: string; url: string }) {
 
 type WebhooksProps = {
   agentId: string;
+  agentName: string;
   refreshVersion?: number;
   onListChange?: (list: WebhookCredentials[]) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -304,11 +305,7 @@ function WebhooksSettings(props: WebhooksProps) {
     setMenuFor(undefined);
     setSaving(false);
   }, { defer: true }));
-  const [agents] = createResource(async () => {
-    try { return await fetchAgents(); } catch { return []; }
-  });
   const rawId = () => rawAgentId(props.agentId, gateway());
-  const agentName = () => agents()?.find((agent) => agent.id === props.agentId)?.name || rawId();
 
   const isReadOnly = (webhook: WebhookCredentials) =>
     !webhook.url || (webhook.credentialMode === "owner"
@@ -490,7 +487,7 @@ function WebhooksSettings(props: WebhooksProps) {
 
   const currentList = () => {
     const scope = loadedScope();
-    return scope && sameScope(scope) ? webhooks.latest : undefined;
+    return scope && sameScope(scope) ? settled(webhooks) : undefined;
   };
   const threadAgent = createMemo(() => currentList()?.some((webhook) =>
     !isReadOnly(webhook) && webhook.askedBy?.conversation?.startsWith("thread:"),
@@ -522,7 +519,7 @@ function WebhooksSettings(props: WebhooksProps) {
         <style>{SCHEDULES_STYLES}</style>
         <style>{STYLES}</style>
         <p class="webhooks-description">
-          A webhook gives a service a private URL. Each call to it starts a run of {agentName()} with the prompt you set.
+          A webhook gives a service a private URL. Each call to it starts a run of {props.agentName} with the prompt you set.
         </p>
         <Show when={error()}>
           {(message) => (
@@ -570,8 +567,8 @@ function WebhooksSettings(props: WebhooksProps) {
           <div class="wh-empty">
             <h2>No webhooks yet</h2>
             <p>
-              Add one to let a service like GitHub, Notion or Stripe start {agentName()} when something happens.
-              You can also ask {agentName()} to set one up in chat; you'll approve it here.
+              Add one to let a service like GitHub, Notion or Stripe start {props.agentName} when something happens.
+              You can also ask {props.agentName} to set one up in chat; you'll approve it here.
             </p>
             <Show when={canCreate()}><AddButton /></Show>
           </div>
@@ -692,7 +689,7 @@ function WebhooksSettings(props: WebhooksProps) {
                       </Show>
                       <Show when={!readOnly() && webhook.askedBy}>
                         {(attribution) => <>
-                          <dt>Asked by</dt><dd>{agentName()}{askedByLocation(attribution(), requester().user?.id, threads())} · {formatWebhookTime(attribution().at)}</dd>
+                          <dt>Asked by</dt><dd>{props.agentName}{askedByLocation(attribution(), requester().user?.id, threads())} · {formatWebhookTime(attribution().at)}</dd>
                         </>}
                       </Show>
                       <Show when={!readOnly() && webhook.lastCall}>
@@ -776,7 +773,7 @@ function WebhooksSettings(props: WebhooksProps) {
                 {(form) => (
                   <WebhookForm
                     webhook={form.webhook}
-                    agentName={agentName()}
+                    agentName={props.agentName}
                     rawId={rawId()}
                     multi={multi()}
                     canUseMine={!!requester().user}
@@ -834,7 +831,7 @@ function WebhooksSettings(props: WebhooksProps) {
                   <div class="schedule-dialog" role="alertdialog" aria-modal="true" aria-labelledby="wh-c-title" aria-describedby="wh-c-desc">
                     <h3 id="wh-c-title">Delete “{confirm().webhook.name}”?</h3>
                     <p id="wh-c-desc">
-                      Calls to its URL will fail, and {agentName()} stops getting these events.
+                      Calls to its URL will fail, and {props.agentName} stops getting these events.
                       {multi() && confirm().webhook.credentialMode === "team" ? " It's a Team webhook, so this removes it for everyone." : ""}
                       {" "}This can't be undone. To stop it for a while, switch it off instead.
                     </p>

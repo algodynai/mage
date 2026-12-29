@@ -70,6 +70,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - On desktop, a line now separates the nav rail from the page when no sidebar is docked next to the rail.
 - Chats with long, image-heavy threads show their thread tabs sooner, and listing threads no longer stalls other requests. The gateway keeps a small summary of each thread. The first list after the upgrade is as slow as before.
 - Working indicators stay compact when opening an agent conversation, a run detail in Chat, or a scheduled job run directly.
+- Web chat: opening the Webhooks panel no longer blanks the chat while the panel loads. The back arrow of the webhook run history opens the Webhooks panel again.
 - A closed thread of a linked room opens again: the reopen call sends no body.
 - The memory keeper of a room no longer gets the text of posted open-loop items.
 - Chat: a jump to a message no longer leaves a large blank area below the last message.

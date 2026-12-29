@@ -79,6 +79,7 @@ import {
   createMemo,
   startTransition,
   lazy,
+  Suspense,
   For,
   onCleanup,
   onMount,
@@ -563,9 +564,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     icon: () => <Icon name="webhook" aria-hidden="true" />,
     attention: () => webhooks.waitingCount() ? `${webhooks.waitingCount()} waiting for approval` : undefined,
     dirty: webhooksDirty,
-    content: () => <WebhooksBody agentId={params.agentId} refreshVersion={webhooksRefresh()}
-      onListChange={webhooks.replaceList} onDirtyChange={setWebhooksDirty}
-      onRefreshNeeded={refreshChangedWebhooks} onFormBackdropClick={panels.dismissOverlayAt} />,
+    // The panel code is lazy: keep its first load away from the page boundary, which blanks the chat.
+    content: () => <Suspense fallback={<p class="panel-loading" role="status">Loading webhooks…</p>}>
+      <WebhooksBody agentId={params.agentId} agentName={agent.latest?.name ?? "the agent"} refreshVersion={webhooksRefresh()}
+        onListChange={webhooks.replaceList} onDirtyChange={setWebhooksDirty}
+        onRefreshNeeded={refreshChangedWebhooks} onFormBackdropClick={panels.dismissOverlayAt} />
+    </Suspense>,
   };
   const devicePanel: PanelDefinition = {
     id: "device",

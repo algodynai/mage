@@ -1,10 +1,9 @@
 import { type JSX, Show } from "solid-js";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
+import { RemoteAgentMark } from "../../components/RemoteAgentMark";
 import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Icon } from "../../components/ui/Icon";
-import type { OpenLoop } from "../../api/open-loops";
-
-type Agent = OpenLoop["agent"];
+import type { Recipient as Agent } from "./reply";
 
 function Face(props: { agent: Agent }) {
   return <span class="open-loops-avatar" style={{ "--size": "20px" }} aria-hidden="true">
@@ -39,7 +38,14 @@ export function ReplyBox(props: {
   onEscape: () => void;
 }) {
   let field!: HTMLTextAreaElement;
-  const to = () => `${props.agent!.name}${props.room ? ` in #${props.room}` : ""}`;
+  /** The gateway of a linked agent that has the name of another agent of the picker. */
+  const mark = (agent: Agent) => {
+    const listed = props.agents.find((other) => other.id === agent.id);
+    return props.agents.some((other) => other.id !== agent.id && other.name === agent.name)
+      ? listed?.gateway : undefined;
+  };
+  const room = () => props.room ? ` in #${props.room}` : "";
+  const to = () => `${props.agent!.name}${mark(props.agent!) ? ` @${mark(props.agent!)}` : ""}${room()}`;
   return <>
     {/* Always drawn, so that a screen reader hears the notice when it appears. */}
     <p class="open-loops-notice" aria-live="polite">{props.notice}</p>
@@ -69,10 +75,13 @@ export function ReplyBox(props: {
         <ActionMenu selection label={`Send to ${to()}. Change agent`} class="open-loops-to" menuClass="open-loops-picker"
           disabled={props.readOnly || props.sending}
           trigger={<>
-            <Face agent={agent()} /><span>To {to()}</span><Icon name="chevron-down" size={13} aria-hidden="true" />
+            <Face agent={agent()} />
+            <span>To {agent().name}<RemoteAgentMark gateway={mark(agent())} />{room()}</span>
+            <Icon name="chevron-down" size={13} aria-hidden="true" />
           </>}
           items={props.agents.map((other) => ({
             label: other.name,
+            suffix: <RemoteAgentMark gateway={mark(other)} />,
             leading: <Face agent={other} />,
             checked: other.id === agent().id,
             onSelect: () => { props.onPick(other); field.focus(); },

@@ -455,3 +455,32 @@ it("persists read marks even for an agent ID that is also a JavaScript property 
     await gateway.close();
   }
 }, 15_000);
+
+it.each([
+  ["says that something waits", { waiting: true }, true],
+  ["says that nothing waits", { waiting: false }, false],
+  ["is too old to say", {}, false],
+])("lights the flag when a linked gateway %s", async (_name, answer, waiting) => {
+  const gateway = await startDurableTestGateway();
+  const peer = createServer((request, response) => {
+    if (request.url === "/api/me/agent-activity?local=1") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ agents: {}, ...answer }));
+    } else response.writeHead(404).end();
+  });
+  try {
+    await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
+    const { port } = peer.address() as AddressInfo;
+    const { getRemoteGatewayStore } = await import("../relay/state.js");
+    const links = getRemoteGatewayStore();
+    links.save({ name: "studio", url: "http://127.0.0.1:" + port });
+    const read = async (query = "") => (await (await gateway.request("local", route + query)).json()).waiting;
+    expect(await read()).toBe(waiting);
+    // An answer to a linked gateway holds the flag of this gateway only, so there is no chain.
+    expect(await read("?local=1")).toBe(false);
+    links.remove("studio");
+  } finally {
+    peer.close();
+    await gateway.close();
+  }
+}, 15_000);

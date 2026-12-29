@@ -4,6 +4,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { roomMentions } from "@mage/shared/room-mentions";
 import { saveDurableMode } from "./api/durable-mode";
+import { forgetGatewayList } from "./api/gateway";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
 
@@ -86,6 +87,7 @@ function start(url = "/open-loops") {
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  forgetGatewayList();
   items = [main, roomReply, run, quiet];
   listStatus = 200;
   writes = [];
@@ -619,7 +621,7 @@ it.each([
   fireEvent.click(page.getByRole("button", { name: "Undo" }));
   await page.findByRole("region", { name: "Waiting for you 12" });
   expect(changes().slice(1)).toEqual([
-    { method: "POST", url: `${path}/${threadId}/reopen`, body: {} },
+    { method: "POST", url: `${path}/${threadId}/reopen`, ...(path.includes("/rooms/") ? {} : { body: {} }) },
     handledBody(asked(1), false), handledBody(asked(12), false),
   ]);
   // The row that was open comes back open.
@@ -2332,6 +2334,695 @@ it("opens the closed item again on Undo, also when I went to another one while i
   fireEvent.click(step("Next"));
   fireEvent.click(await within(root).findByRole("button", { name: "Undo" }));
   await waitFor(() => expect(page.getByRole("dialog", { name: main.text })).toBeTruthy());
+});
+
+// Items of the linked gateway "homelab", as the relay names them.
+const lab = "/api/relay/gateways/homelab";
+const grug = { id: "grug@homelab", name: "Grug" };
+const fromLab = <T extends object>(item: T) => ({ gateway: "homelab", ...item });
+const farReply = fromLab({ id: "i-main@homelab", type: "reply", status: "new", agent: grug, place: { kind: "main" },
+  text: "The backup is done.", at: now - 30 * min, href: "/chat/grug%40homelab" });
+const farRun = fromLab({ id: "i-run@homelab", type: "run", status: "working", agent: grug, place: { kind: "main" },
+  text: "Sweep the logs", at: now - min, href: "/chat/grug%40homelab" });
+const farQuiet = fromLab({ id: "i-quiet@homelab", type: "thread", status: "quiet", agent: grug,
+  place: { kind: "thread", thread: { id: "th_2", title: "Disk cleanup" } },
+  text: "Disk cleanup", at: now - 60 * 24 * 60 * min, href: "/chat/grug%40homelab?thread=th_2" });
+const farQuestion = fromLab({ id: "q_1@homelab", type: "question", status: "waiting", agent: grug,
+  place: { kind: "main" }, text: "Which disk?", at: now - 3 * 60 * min, href: "/chat/grug%40homelab" });
+const localQuestion = { id: "q_1", type: "question", status: "waiting", agent: orla, place: { kind: "main" },
+  text: "Which crate?", at: now - 2 * 60 * min, href: "/chat/orla" };
+
+/** What the linked gateway answers, and each call with a body or a change. */
+let far: { items: unknown; status: number; error?: string; held?: Promise<void> };
+let linkNames: string[];
+let outgoing: { method: string; url: string; body: unknown }[];
+let custom: Record<string, () => Response | Promise<Response>>;
+let farReads: number;
+
+function linked(items: unknown[]) {
+  far = { items, status: 200 };
+  linkNames = ["homelab"];
+  outgoing = [];
+  custom = {};
+  farReads = 0;
+  routes((url, init) => {
+    const method = init?.method ?? "GET";
+    if (method !== "GET") outgoing.push({ method, url, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
+    if (custom[`${method} ${url}`]) return custom[`${method} ${url}`]!();
+    if (url === "/api/relay/gateways") return Response.json({ gateways: linkNames.map((name) => ({ name })) });
+    if (url === `${lab}/api/me/open-loops`) {
+      farReads++;
+      // A held answer says what the gateway had when the read came.
+      const answer = far.status === 200 ? Response.json({ items: far.items, questionCheck: false })
+        : Response.json({ error: far.error ?? "no" }, { status: far.status });
+      return far.held ? far.held.then(() => answer) : answer;
+    }
+    if (url.startsWith(`${lab}/api/me/open-loops/exchange?id=`)) {
+      return Response.json(exchanges["homelab/" + url.split("=")[1]] ?? {});
+    }
+    return undefined;
+  });
+}
+
+it("shows linked and local items in one order, also with equal raw IDs", async () => {
+  items = [localQuestion, main, roomReply, run, quiet];
+  linked([farQuestion, farReply, farRun, farQuiet]);
+  const page = start();
+  expect(rows(await page.findByRole("region", { name: "Waiting for you 2" })))
+    .toEqual(["Which disk?Grug3 h", "Which crate?Orla2 h"]);
+  expect(rows(page.getByRole("region", { name: "New replies 3" }))).toEqual([
+    "Twelve crates.Orla12 min", "The backup is done.Grug30 min", "Use the large crates.Bram inOrchardCrate sizes1 h",
+  ]);
+  fireEvent.click(page.getByRole("button", { name: "Grug and Bram are working" }));
+  expect([...root.querySelectorAll(".open-loops-line p:first-child")].map((line) => line.textContent))
+    .toEqual(["Sweep the logs", "Count the jars"]);
+  fireEvent.click(page.getByRole("button", { name: /Still open/ }));
+  expect(rows(page.getByRole("button", { name: /Still open/ }).closest("section")!).slice(1))
+    .toEqual(["Disk cleanupthreadGrug60 d", "Ladder repairthreadOrla49 d"]);
+});
+
+it("shows the local items at once, and waits with the header line for each linked gateway", async () => {
+  items = [main];
+  linked([farQuestion]);
+  let release!: () => void;
+  far.held = new Promise<void>((resolve) => { release = resolve; });
+  const page = start();
+  await page.findByRole("region", { name: "New replies 1" });
+  expect(page.getByText("Reading your agents’ chats")).toBeTruthy();
+  expect(page.queryByText("No agent is waiting for you.")).toBeNull();
+  release();
+  await page.findByRole("region", { name: "Waiting for you 1" });
+  expect(page.queryByText("Reading your agents’ chats")).toBeNull();
+});
+
+const grugAgent = "/api/agents/grug%40homelab";
+const openThread = (id: string) => [{ id, closed: false, generation: 4 }];
+const anId = expect.stringMatching(/.+/);
+const post = (url: string, body?: object) => ({ method: "POST", url, body });
+const handledOnLab = (id: string, at: number, handled = true, more?: object) =>
+  ({ method: "PUT", url: `${lab}/api/me/open-loops/handled`, body: { id, at, handled, ...more } });
+// The read marks are not what these tests are about.
+const acts = () => outgoing.filter(({ url }) => !url.endsWith("/read") && url !== "/api/me/agent-read");
+
+it("replies to a linked question in its chat, then marks it handled on its gateway with the raw ID", async () => {
+  items = [];
+  linked([farQuestion]);
+  exchanges["homelab/q_1"] = exchange("The old disk is full.", farQuestion.at as number);
+  const page = start();
+  await answer(page, /^Which disk/, "The new one.", "Grug");
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${grugAgent}/messages`, { sessionId: "durable-main", clientSendId: anId, message: "The new one." }),
+    handledOnLab("q_1", farQuestion.at as number),
+  ]));
+});
+
+it("closes a linked item without a thread on its gateway, and Undo puts it back", async () => {
+  items = [];
+  linked([farReply]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Mark handled: The backup is done." }));
+  fireEvent.click(await page.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(acts()).toEqual([
+    handledOnLab("i-main", farReply.at as number), handledOnLab("i-main", farReply.at as number, false),
+  ]));
+});
+
+it("asks for the status of a linked thread, and closes and reopens it with the agent routes", async () => {
+  items = [];
+  linked([farQuiet]);
+  custom[`GET ${grugAgent}/threads`] = () => Response.json(openThread("th_2"));
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Disk cleanup/ }));
+  fireEvent.click(await page.findByRole("button", { name: "Ask for status" }));
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${grugAgent}/messages`, { sessionId: "thread:th_2", clientSendId: anId, message: "Where does this stand?" }),
+  ]));
+  outgoing = [];
+  // The reply hides the thread for a minute, so close another one.
+  far.items = [{ ...farQuiet, id: "i-other@homelab", text: "Old logs",
+    place: { kind: "thread", thread: { id: "th_3", title: "Old logs" } } }];
+  custom[`GET ${grugAgent}/threads`] = () => Response.json(openThread("th_3"));
+  listRead();
+  fireEvent.click(await page.findByRole("button", { name: "Close thread: Old logs" }));
+  fireEvent.click(await page.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${grugAgent}/threads/th_3/close`, { generation: 4 }), post(`${grugAgent}/threads/th_3/reopen`, {}),
+  ]));
+});
+
+const farRoom = fromLab({ id: "q_r@homelab", type: "question", status: "waiting", agent: grug,
+  place: { kind: "room-thread", room: { id: "shed@homelab", name: "Shed" }, thread: { id: "th_9", title: "Paint" } },
+  text: "Which paint?", at: now - 20 * min, href: "/rooms/homelab/shed?thread=th_9" });
+// An agent of this computer in a room of the linked gateway keeps its local ID.
+const myAgentThere = { ...farRoom, id: "q_m@homelab", agent: orla, text: "Which brush?" };
+
+it.each([["a linked agent", farRoom, "Grug", "q_r", "@grug Green."], ["a local agent", myAgentThere, "Orla", "q_m", "@orla Green."]])(
+  "replies to %s in a linked room thread with its raw ID in the mention", async (_name, item, agent, id, message) => {
+    items = [];
+    linked([item]);
+    const page = start();
+    await answer(page, /^Which/, "Green.", agent);
+    await waitFor(() => expect(acts()).toEqual([
+      post(`${lab}/api/rooms/shed/threads/th_9/messages`, { clientSendId: anId, message }),
+      handledOnLab(id, item.at as number),
+    ]));
+  });
+
+it("closes a linked room thread through its gateway, reopens it with no body and marks it read there", async () => {
+  items = [];
+  linked([farRoom]);
+  exchanges["homelab/q_r"] = exchange("Two colours are left.", farRoom.at as number, 7);
+  const [roomThread] = openThread("th_9").map((entry) => ({ ...entry, participants: [], workingAgents: [] }));
+  custom[`GET ${lab}/api/rooms/shed/threads`] = () => Response.json({ items: [roomThread] });
+  for (const act of ["close", "reopen"]) {
+    custom[`POST ${lab}/api/rooms/shed/threads/th_9/${act}`] = () => Response.json(roomThread);
+  }
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which paint/ }));
+  await waitFor(() => expect(outgoing).toContainEqual(
+    { method: "PUT", url: `${lab}/api/rooms/shed/threads/th_9/read`, body: { seq: 7 } }));
+  fireEvent.click(page.getByRole("button", { name: "Close thread: Which paint?" }));
+  fireEvent.click(await page.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${lab}/api/rooms/shed/threads/th_9/close`, { generation: 4 }),
+    post(`${lab}/api/rooms/shed/threads/th_9/reopen`),
+    handledOnLab("q_r", farRoom.at as number, false),
+  ]));
+});
+
+it("saves the new thread of a linked posted item on its own gateway", async () => {
+  items = [];
+  linked([fromLab({ id: "q_p@homelab", type: "question", status: "waiting", agent: grug, place: { kind: "none" },
+    text: "Which gate?", at: now - 5 * min, href: "/chat/grug%40homelab", key: "ORC-7" })]);
+  const page = start();
+  await answer(page, /^Which gate/, "North.", "Grug");
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${grugAgent}/threads`, { clientSendId: anId, message: expect.stringContaining("North.") }),
+    handledOnLab("q_p", now - 5 * min, true, { thread: anId }),
+  ]));
+});
+
+const noAnswer = "The gateway “homelab” did not answer.";
+const relayFailure = (code: string, status: number) => () => Response.json({ error: code, gateway: "homelab" }, { status });
+
+it.each([
+  ["gateway_offline", relayFailure("gateway_offline", 502)],
+  ["remote_timeout", relayFailure("remote_timeout", 504)],
+  ["a time limit of the page", () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError"))],
+])("names the gateway when a reply fails with %s, keeps the text and retries with the same send ID", async (_name, fail) => {
+  items = [];
+  linked([farQuestion]);
+  custom[`POST ${grugAgent}/messages`] = fail;
+  const page = start();
+  await answer(page, /^Which disk/, "The new one.", "Grug");
+  await page.findByText(noAnswer);
+  expect(box("Grug").value).toBe("The new one.");
+  expect(root.textContent).not.toMatch(/gateway_offline|remote_timeout|timed out/);
+  delete custom[`POST ${grugAgent}/messages`];
+  press("Enter");
+  await waitFor(() => expect(acts()).toHaveLength(3));
+  expect((acts()[0]!.body as { clientSendId: string }).clientSendId).toBe((acts()[1]!.body as { clientSendId: string }).clientSendId);
+});
+
+it("names the gateway when a room reply, a close and an undo fail", async () => {
+  items = [];
+  linked([farRoom]);
+  custom[`POST ${lab}/api/rooms/shed/threads/th_9/messages`] = relayFailure("gateway_offline", 502);
+  custom[`GET ${lab}/api/rooms/shed/threads`] = relayFailure("gateway_offline", 502);
+  const page = start();
+  await answer(page, /^Which paint/, "Green.", "Grug");
+  await page.findByText(noAnswer);
+  fireEvent.click(page.getByRole("button", { name: "Close thread: Which paint?" }));
+  await waitFor(() => expect(root.textContent).toContain(`Couldn’t close thread. ${noAnswer}`));
+});
+
+it("names the gateway when the undo of a linked close fails", async () => {
+  items = [];
+  linked([farReply]);
+  const page = start();
+  const circle = await page.findByRole("button", { name: "Mark handled: The backup is done." });
+  fireEvent.click(circle);
+  const undo = await page.findByRole("button", { name: "Undo" });
+  custom[`PUT ${lab}/api/me/open-loops/handled`] = relayFailure("remote_timeout", 504);
+  fireEvent.click(undo);
+  await waitFor(() => expect(page.getByRole("alert").textContent).toBe(`Couldn’t undo. ${noAnswer}`));
+});
+
+const myOrla = { id: "orla", name: "Orla", durable: true };
+const farGrug = { id: "grug@homelab", name: "Grug", durable: true, gateway: "homelab" };
+const farOrla = { id: "orla@homelab", name: "Orla", durable: true, gateway: "homelab" };
+const agentList = (...list: object[]) => { custom["GET /api/agents"] = () => Response.json(list); };
+const choices = async (from: string) => {
+  await waitFor(() => expect(picker(from).hasAttribute("disabled")).toBe(false));
+  fireEvent.click(picker(from));
+  return within(root).getAllByRole("menuitemradio").map((item) => item.textContent);
+};
+const openTask = () => fireEvent.click(newTaskButton());
+
+it("offers a linked agent only when its gateway gave its list, with a mark when two agents share a name", async () => {
+  items = [localQuestion];
+  linked([farQuestion]);
+  agentList(myOrla, farGrug, farOrla, { id: "iris@old", name: "Iris", durable: true, gateway: "old" });
+  linkNames = ["homelab", "old"];
+  custom["GET /api/relay/gateways/old/api/me/open-loops"] = () => Response.json({ error: "Not found" }, { status: 404 });
+  const page = start();
+  await page.findByRole("region", { name: "Waiting for you 2" });
+  openTask();
+  expect(await choices("Orla")).toEqual(["Orla", "Grug", "Orla@homelab"]);
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: /Orla@homelab/ }));
+  expect(picker("Orla @homelab").textContent).toBe("To Orla@homelab");
+});
+
+it("reads the agents again when a gateway answers and the page has none of its agents", async () => {
+  items = [localQuestion];
+  linked([farQuestion]);
+  far.status = 502;
+  agentList(myOrla);
+  const page = start();
+  await page.findByRole("region", { name: "Waiting for you 1" });
+  openTask();
+  expect(await choices("Orla")).toEqual(["Orla"]);
+  press("Escape");
+  agentList(myOrla, farGrug);
+  far.status = 200;
+  listRead();
+  await page.findByRole("region", { name: "Waiting for you 2" });
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/agents").length)
+    .toBeGreaterThan(1));
+  await choices("Orla");
+  await waitFor(() => expect(within(root).getAllByRole("menuitemradio").map((item) => item.textContent))
+    .toEqual(["Orla", "Grug"]));
+});
+
+it("starts a task with a linked agent on its gateway", async () => {
+  items = [];
+  linked([]);
+  agentList(myOrla, farGrug);
+  const page = start();
+  await page.findByText("No agent is waiting for you.");
+  openTask();
+  await choices("Orla");
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Grug" }));
+  type(taskBox()!, "Sweep the shed.");
+  press("Enter");
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${grugAgent}/threads`, { clientSendId: anId, message: "Sweep the shed." }),
+  ]));
+});
+
+it("redirects a local item to a linked agent, and a linked item to a local agent", async () => {
+  items = [localQuestion];
+  linked([farQuestion]);
+  agentList(myOrla, farGrug);
+  const page = start();
+  await page.findByRole("region", { name: "Waiting for you 2" });
+  fireEvent.click(page.getByRole("button", { name: /^Which crate/ }));
+  type(box(), "Take this.");
+  await choices("Orla");
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Grug" }));
+  type(box("Grug"), "Take this.");
+  press("Enter");
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${grugAgent}/threads`, { clientSendId: anId, message: expect.stringContaining(`${origin()}/chat/orla`) }),
+    { method: "PUT", url: "/api/me/open-loops/handled", body: { id: "q_1", at: localQuestion.at, handled: true } },
+  ]));
+  outgoing = [];
+  // The next item of the section is the linked one, and it opens.
+  await waitFor(() => expect(box("Grug")).toBeTruthy());
+  await choices("Grug");
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Orla" }));
+  type(box(), "You take it.");
+  press("Enter");
+  await waitFor(() => expect(acts()).toEqual([
+    post("/api/agents/orla/threads", { clientSendId: anId, message: expect.stringContaining(`${origin()}/chat/grug%40homelab`) }),
+    handledOnLab("q_1", farQuestion.at as number),
+  ]));
+});
+
+it("names the gateway of the chosen agent when a redirect to it fails", async () => {
+  items = [localQuestion];
+  linked([]);
+  agentList(myOrla, farGrug);
+  custom[`POST ${grugAgent}/threads`] = relayFailure("gateway_offline", 502);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which crate/ }));
+  await choices("Orla");
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Grug" }));
+  type(box("Grug"), "Take this.");
+  press("Enter");
+  await page.findByText(noAnswer);
+});
+
+const farItem = (name: string) => ({ ...farReply, id: `i-${name}@homelab`, agent: { id: `${name.toLowerCase()}@homelab`, name },
+  text: `${name} is done.` });
+const notes = () => [...root.querySelectorAll(".open-loops-away")].map((note) => note.querySelector("[role=status]")!.textContent);
+const tryAgain = () => within(root).getByRole("button", { name: "Try again" });
+const failLab = (status = 502, error = "gateway_offline") => { far.status = status; far.error = error; listRead(); };
+
+it("names a gateway that does not answer, shows the rest, and Try again brings its items back", async () => {
+  items = [main];
+  linked([farQuestion]);
+  const page = start();
+  await page.findByRole("region", { name: "Waiting for you 1" });
+  expect(notes()).toEqual([]);
+  failLab();
+  await waitFor(() => expect(notes()).toEqual([
+    "The gateway “homelab” did not answer. Grug’s items are missing from this list.",
+  ]));
+  expect(page.queryByRole("region", { name: /Waiting for you/ })).toBeNull();
+  expect(page.getByRole("region", { name: "New replies 1" })).toBeTruthy();
+  expect(page.getByText("No agent is waiting for you.")).toBeTruthy();
+
+  let release!: () => void;
+  far.held = new Promise<void>((resolve) => { release = resolve; });
+  const button = tryAgain();
+  button.focus();
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(button);
+  const reads = farReads;
+  fireEvent.click(button);
+  expect(farReads).toBe(reads);
+  // A screen reader hears a failed try again: the text goes and comes back.
+  const heard: string[] = [];
+  const live = root.querySelector(".open-loops-away [role=status]")!;
+  new MutationObserver(() => heard.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
+  release();
+  far.held = undefined;
+  await waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());
+  await waitFor(() => expect(heard.at(-1)).toMatch(/did not answer/));
+  expect(heard).toContain("");
+
+  // The reads of every 15 seconds say nothing.
+  heard.length = 0;
+  const before = farReads;
+  listRead();
+  await waitFor(() => expect(farReads).toBeGreaterThan(before));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(heard).toEqual([]);
+
+  far.status = 200;
+  button.focus();
+  fireEvent.click(button);
+  await page.findByRole("region", { name: "Waiting for you 1" });
+  expect(notes()).toEqual([]);
+  expect(document.activeElement).toBe(page.getByRole("button", { name: /^Which disk/ }));
+});
+
+it("says that a gateway without the list needs an update", async () => {
+  items = [main];
+  linked([]);
+  far.status = 404;
+  const page = start();
+  await waitFor(() => expect(notes()).toEqual([
+    "The gateway “homelab” needs an update. Its items are missing from this list.",
+  ]));
+  expect(page.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+it.each([
+  ["two agents", ["Grug", "Iris"], "The items of Grug and Iris are missing from this list."],
+  ["three agents", ["Grug", "Iris", "Jony"], "The items of Grug, Iris and Jony are missing from this list."],
+  ["four agents", ["Grug", "Iris", "Jony", "Pom"], "Its items are missing from this list."],
+])("names the missing items of %s", async (_name, agents, line) => {
+  items = [];
+  linked(agents.map(farItem));
+  const page = start();
+  await page.findByRole("region", { name: `New replies ${agents.length}` });
+  failLab();
+  await waitFor(() => expect(notes()).toEqual([`The gateway “homelab” did not answer. ${line}`]));
+});
+
+it("shows the note for an answer that is not a list", async () => {
+  items = [main];
+  linked("nothing" as unknown as unknown[]);
+  start();
+  await waitFor(() => expect(notes()).toHaveLength(1));
+});
+
+it.each([["unknown_gateway", 404], ["relay_unavailable", 403]])(
+  "shows no note when the relay answers %s", async (code, status) => {
+    items = [main];
+    linked([farQuestion]);
+    const page = start();
+    await page.findByRole("region", { name: "Waiting for you 1" });
+    failLab(status, code);
+    await gone(page, /Which disk/);
+    expect(notes()).toEqual([]);
+  });
+
+it("removes a gateway that is not linked any more, with its items and its note", async () => {
+  items = [main];
+  linked([farQuestion]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which disk/ }));
+  type(box("Grug"), "Not sent.");
+  linkNames = [];
+  forgetGatewayList();
+  listRead();
+  await gone(page, /Which disk/);
+  expect(notes()).toEqual([]);
+  expect(page.queryByRole("textbox")).toBeNull();
+});
+
+it("keeps the known gateways when the read of the links fails", async () => {
+  items = [main];
+  linked([farQuestion]);
+  const page = start();
+  await page.findByRole("region", { name: "Waiting for you 1" });
+  custom["GET /api/relay/gateways"] = () => Response.json({}, { status: 500 });
+  forgetGatewayList();
+  far.items = [{ ...farQuestion, text: "Which tape?" }];
+  listRead();
+  await page.findByRole("button", { name: /^Which tape/ });
+});
+
+const farMemory = fromLab({ id: "m_1@homelab", type: "loop", status: "waiting", agent: grug,
+  place: { kind: "memory", opens: "chat" }, text: "Which tape?", href: "/chat/grug%40homelab" });
+
+it.each([["a question", farQuestion, "q_1"], ["a memory loop", farMemory, "m_1"]])(
+  "keeps the open %s and its text when its gateway goes away, and names the gateway on send", async (_name, item, id) => {
+    items = [main];
+    linked([item]);
+    exchanges["homelab/" + id] = { reply: { text: "A note.", at: now } };
+    const page = start();
+    fireEvent.click(await page.findByRole("button", { name: /^Which/ }));
+    await page.findByText("A note.");
+    type(box("Grug"), "Half a thought");
+    failLab();
+    await waitFor(() => expect(notes()).toHaveLength(1));
+    expect(box("Grug").value).toBe("Half a thought");
+    custom[`POST ${grugAgent}/messages`] = relayFailure("gateway_offline", 502);
+    press("Enter");
+    await page.findByText(noAnswer);
+    expect(box("Grug").value).toBe("Half a thought");
+  });
+
+it("keeps a closed row with unsent text when its gateway goes away, and no other row of it", async () => {
+  items = [];
+  linked([farQuestion, farReply]);
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Which disk/ });
+  fireEvent.click(row);
+  type(box("Grug"), "Half a thought");
+  fireEvent.click(row);
+  failLab();
+  await gone(page, /The backup is done/);
+  expect(page.getByRole("button", { name: /^Which disk/ })).toBeTruthy();
+});
+
+it("keeps a closed linked item hidden until a later read of its own gateway", async () => {
+  items = [main];
+  linked([farReply]);
+  const page = start();
+  await page.findByRole("region", { name: "New replies 2" });
+  let release!: () => void;
+  far.held = new Promise<void>((resolve) => { release = resolve; });
+  listRead();
+  await waitFor(() => expect(farReads).toBe(2));
+  fireEvent.click(page.getByRole("button", { name: "Mark handled: The backup is done." }));
+  await gone(page, /The backup is done/);
+  // The gateway has no handled item in its later lists.
+  far.items = [];
+  items = [{ ...main, text: "Thirteen crates." }];
+  listRead();
+  await page.findByRole("button", { name: /^Thirteen crates/ });
+  expect(page.queryAllByRole("button", { name: /The backup is done/ })).toHaveLength(0);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(page.queryAllByRole("button", { name: /The backup is done/ })).toHaveLength(0);
+});
+
+it("does not close a linked memory loop when only this gateway answers", async () => {
+  items = [main];
+  linked([farMemory]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which tape/ }));
+  far.held = new Promise<void>(() => {});
+  items = [{ ...main, text: "Thirteen crates." }];
+  listRead();
+  await page.findByRole("button", { name: /^Thirteen crates/ });
+  expect(page.getByRole("button", { name: /^Which tape/ }).getAttribute("aria-expanded")).toBe("true");
+});
+
+it("checks the closed threads of one gateway without waiting for a slow one", async () => {
+  items = [{ ...localQuestion, place: { kind: "thread", thread: { id: "th_1", title: "Crates" } } }];
+  linked([farRoom]);
+  custom[`GET ${lab}/api/rooms/shed/threads`] = () => new Promise<Response>(() => {});
+  custom["GET /api/agents/orla/threads"] = () => Response.json([{ id: "th_1", closed: true, generation: 1 }]);
+  const page = start();
+  await page.findByRole("button", { name: "Mark handled: Which crate?" });
+});
+
+it("opens a linked item full screen, and keeps it with its text when its gateway goes away", async () => {
+  atPhone();
+  items = [localQuestion];
+  linked([farQuestion, { ...farQuestion, id: "q_2@homelab", text: "Which tape?", at: now - 90 * min }]);
+  exchanges["homelab/q_1"] = { reply: { text: "The old disk is full.", at: now } };
+  const page = start();
+  await page.findByRole("region", { name: "Waiting for you 3" });
+  fireEvent.click(page.getByRole("button", { name: /^Which disk/ }));
+  await page.findByText("The old disk is full.");
+  expect(inFull().getByText("1 of 3")).toBeTruthy();
+  type(box("Grug"), "The new one.");
+  failLab();
+  await waitFor(() => expect(inFull().getByText("1 of 2")).toBeTruthy());
+  expect(inFull().getByText("The old disk is full.")).toBeTruthy();
+  expect(inFull().queryByText(/did not answer/)).toBeNull();
+  custom[`POST ${grugAgent}/messages`] = relayFailure("remote_timeout", 504);
+  fireEvent.click(inFull().getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(inFull().getByRole("alert").textContent).toContain(noAnswer));
+  expect(box("Grug").value).toBe("The new one.");
+  fireEvent.click(step("Next"));
+  expect(inFull().getByText("2 of 2")).toBeTruthy();
+  fireEvent.click(back());
+  expect(notes()).toHaveLength(1);
+  expect(page.getByRole("button", { name: /^Which disk/ })).toBeTruthy();
+});
+
+const unlink = () => { linkNames = []; forgetGatewayList(); listRead(); };
+function held() {
+  let release!: (response: Response) => void;
+  const answer = new Promise<Response>((resolve) => { release = resolve; });
+  return { answer: () => answer, release };
+}
+
+it("survives the end of a link while a send to it runs", async () => {
+  items = [main];
+  linked([farQuestion]);
+  const send = held();
+  custom[`POST ${grugAgent}/messages`] = send.answer;
+  const errors: unknown[] = [];
+  const failed = (event: PromiseRejectionEvent | { reason: unknown }) => errors.push(event.reason);
+  process.on("unhandledRejection", failed);
+  const page = start();
+  await answer(page, /^Which disk/, "The new one.", "Grug");
+  unlink();
+  await gone(page, /Which disk/);
+  send.release(Response.json({ status: "accepted" }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  process.off("unhandledRejection", failed);
+  expect(errors).toEqual([]);
+});
+
+it("takes the agents of an ended link out of the picker, and keeps a chosen one for the user to change", async () => {
+  items = [];
+  linked([]);
+  agentList(myOrla, farGrug);
+  const page = start();
+  await page.findByText("No agent is waiting for you.");
+  openTask();
+  await choices("Orla");
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Grug" }));
+  type(taskBox()!, "Sweep the shed.");
+  custom[`POST ${grugAgent}/threads`] = () => Response.json({ error: "unknown_gateway" }, { status: 404 });
+  unlink();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(await choices("Grug")).toEqual(["Orla"]);
+  press("Escape");
+  fireEvent.keyDown(taskBox()!, { key: "Enter" });
+  await page.findByText(noAnswer);
+});
+
+it("keeps Try again off until its own read ends, also with a read that ran already", async () => {
+  items = [];
+  linked([farQuestion]);
+  const page = start();
+  await page.findByRole("region", { name: "Waiting for you 1" });
+  failLab();
+  await waitFor(() => expect(notes()).toHaveLength(1));
+  const background = held();
+  const own = held();
+  const reads = [background, own];
+  custom[`GET ${lab}/api/me/open-loops`] = () => reads.shift()!.answer();
+  listRead();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  fireEvent.click(tryAgain());
+  background.release(Response.json({ error: "gateway_offline" }, { status: 502 }));
+  await waitFor(() => expect(reads).toHaveLength(0));
+  expect(tryAgain().getAttribute("aria-disabled")).toBe("true");
+  own.release(Response.json({ error: "gateway_offline" }, { status: 502 }));
+  await waitFor(() => expect(tryAgain().getAttribute("aria-disabled")).toBeNull());
+});
+
+it("does not put an item of an ended link back with a late Undo", async () => {
+  items = [main];
+  linked([farReply]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Mark handled: The backup is done." }));
+  const undo = held();
+  const button = await page.findByRole("button", { name: "Undo" });
+  custom[`PUT ${lab}/api/me/open-loops/handled`] = undo.answer;
+  fireEvent.click(button);
+  unlink();
+  // The activity event waits a moment before it reads.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  undo.release(Response.json({ ok: true }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(page.queryAllByRole("button", { name: /The backup is done/ })).toHaveLength(0);
+});
+
+it("sends the same requests from the full-screen item of a phone", async () => {
+  atPhone();
+  items = [];
+  linked([farQuestion, { ...farReply, at: now - 30 * min }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which disk/ }));
+  type(box("Grug"), "The new one.");
+  fireEvent.click(inFull().getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(acts()).toHaveLength(2));
+  await waitFor(() => expect(fullItem()).toBeNull());
+  fireEvent.click(page.getByRole("button", { name: /^The backup is done/ }));
+  fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
+  await waitFor(() => expect(acts()).toEqual([
+    post(`${grugAgent}/messages`, { sessionId: "durable-main", clientSendId: anId, message: "The new one." }),
+    handledOnLab("q_1", farQuestion.at as number),
+    handledOnLab("i-main", now - 30 * min),
+  ]));
+});
+
+it("keeps the agent of a new task when its link ends after I typed", async () => {
+  items = [];
+  linked([]);
+  const farIris = { id: "iris@attic", name: "Iris", durable: true, gateway: "attic" };
+  agentList(farGrug, farIris);
+  linkNames = ["homelab", "attic"];
+  custom["GET /api/relay/gateways/attic/api/me/open-loops"] = () => Response.json({ items: [], questionCheck: false });
+  custom[`POST ${grugAgent}/threads`] = () => Response.json({ error: "unknown_gateway" }, { status: 404 });
+  const page = start();
+  await page.findByText("No agent is waiting for you.");
+  openTask();
+  await waitFor(() => expect(picker("Grug")).toBeTruthy());
+  type(taskBox()!, "Sweep the shed.");
+  linkNames = ["attic"];
+  forgetGatewayList();
+  listRead();
+  // The activity event waits a moment before it reads.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  fireEvent.keyDown(taskBox()!, { key: "Enter" });
+  await page.findByText(noAnswer);
+  expect(acts().map(({ url }) => url)).toEqual([`${grugAgent}/threads`]);
 });
 
 it("is not available without continuous sessions", async () => {

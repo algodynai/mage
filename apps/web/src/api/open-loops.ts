@@ -1,4 +1,5 @@
-import { API_BASE, apiFetch } from "./core";
+import { apiFetch } from "./core";
+import { gatewayApiPath, rawAgentId, type GatewayName } from "./gateway";
 
 export type OpenLoop = {
   id: string;
@@ -18,6 +19,8 @@ export type OpenLoop = {
   /** Absent only on a memory loop without a stored date. */
   at?: number;
   href: string;
+  /** The linked gateway that owns the item. Its item, agent and room IDs end with `@<name>`, its calls take them raw. */
+  gateway?: string;
   /** The last two only on a posted item. */
   source?: { url: string; title?: string };
   key?: string;
@@ -29,13 +32,20 @@ export type OpenLoopExchange = {
   mark?: number;
 };
 
+const path = (gateway: GatewayName, suffix: string) => gatewayApiPath(gateway, "/api/me/open-loops" + suffix);
+
+/** The relay code, when it says that the linked gateway does not answer. */
+const away = (code: unknown) => code === "gateway_offline" || code === "remote_timeout" ? code : undefined;
+
 /** Marks an item as done with, or clears the mark. `thread` becomes the place of a posted item without a chat. */
-export async function setOpenLoopHandled({ id, at }: Pick<OpenLoop, "id" | "at">, handled: boolean, thread?: string) {
-  const response = await apiFetch(API_BASE + "/me/open-loops/handled", {
+export async function setOpenLoopHandled(
+  { id, at, gateway }: Pick<OpenLoop, "id" | "at" | "gateway">, handled: boolean, thread?: string,
+) {
+  const response = await apiFetch(path(gateway, "/handled"), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     // The gateway requires `at`, and does not use it for a memory loop.
-    body: JSON.stringify({ id, at: at ?? 0, handled, thread }),
+    body: JSON.stringify({ id: rawAgentId(id, gateway), at: at ?? 0, handled, thread }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
@@ -44,13 +54,22 @@ export async function setOpenLoopHandled({ id, at }: Pick<OpenLoop, "id" | "at">
   }
 }
 
-async function read<T>(path: string): Promise<T> {
-  const response = await apiFetch(API_BASE + path, { signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) throw new Error("Open loops request failed");
+/** A failure holds the status and the error code of the answer. */
+async function read<T>(url: string): Promise<T> {
+  const response = await apiFetch(url, { signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) {
+    const { error: code } = await response.json().catch(() => ({})) as { error?: string };
+    throw Object.assign(new Error(away(code) ?? "Open loops request failed"), { status: response.status, code });
+  }
   return response.json();
 }
 
 /** `questionCheck` is false when the gateway has no maintenance model: the list then has no questions. */
-export const fetchOpenLoops = () => read<{ items: OpenLoop[]; questionCheck: boolean }>("/me/open-loops");
-export const fetchOpenLoopExchange = (id: string) =>
-  read<OpenLoopExchange>("/me/open-loops/exchange?id=" + encodeURIComponent(id));
+export type OpenLoopList = { items: OpenLoop[]; questionCheck: boolean };
+export async function fetchOpenLoops(gateway?: string) {
+  const list = await read<OpenLoopList>(path(gateway, ""));
+  if (!Array.isArray(list?.items)) throw new Error("Invalid Open loops list");
+  return list;
+}
+export const fetchOpenLoopExchange = ({ id, gateway }: Pick<OpenLoop, "id" | "gateway">) =>
+  read<OpenLoopExchange>(path(gateway, "/exchange?id=" + encodeURIComponent(rawAgentId(id, gateway))));

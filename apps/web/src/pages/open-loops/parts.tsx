@@ -111,7 +111,7 @@ export function Composer(props: {
   const agent = () => to() ?? own();
   const memory = () => props.item.place.kind === "memory";
   return <ReplyBox room={to() ? undefined : props.item.place.room?.name}
-    agent={agent()} agents={props.agents.with(own())}
+    agent={agent()} agents={props.agents.with(own(), props.item.gateway)}
     name={`Message to ${agent().name}`}
     placeholder={to() ? `Tell ${agent().name} what to do` : `Reply to ${agent().name}`}
     notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}

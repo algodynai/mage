@@ -3025,6 +3025,410 @@ it("keeps the agent of a new task when its link ends after I typed", async () =>
   expect(acts().map(({ url }) => url)).toEqual([`${grugAgent}/threads`]);
 });
 
+const day2 = 2 * day;
+const closedItem = (id: string, over: object = {}, record: object = {}) => ({ id, type: "question", agent: orla,
+  place: { kind: "main" }, text: `Closed ${id}?`, href: "/chat/orla", ...over,
+  closed: { at: Date.now() - day2, by: "agent", reason: "No longer needed.", unanswered: false, ...record } });
+
+/** This gateway with a list of closed items. `closed` is read at each list read. */
+let shut: unknown[] | undefined;
+function withClosed(handler?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
+  routes((url, init) => handler?.(url, init)
+    ?? (url === "/api/me/open-loops" ? Response.json({ items, closed: shut, questionCheck }) : undefined));
+}
+const closedRow = (page: ReturnType<typeof start>) => page.findByRole("button", { name: /^Closed by agents/ });
+
+it("counts what agents closed in a last row, closed at each visit, with the number without my answer", async () => {
+  shut = [closedItem("a", {}, { unanswered: true }), closedItem("b", {}, { unanswered: true }), closedItem("c")];
+  withClosed();
+  const page = start();
+  const group = await closedRow(page);
+  expect(group.textContent).toBe("Closed by agents32 without your answer");
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  expect(page.queryByText("Closed a?")).toBeNull();
+  expect(within(root.querySelector<HTMLElement>(".open-loops-column")!).getAllByRole("button").at(-1)).toBe(group);
+});
+
+it("shows only the count when each closed item had my answer", async () => {
+  shut = [closedItem("c")];
+  withClosed();
+  expect((await closedRow(start())).textContent).toBe("Closed by agents1");
+});
+
+it.each([["an empty list", []], ["no list", undefined]])("has no row for %s of closed items", async (_name, list) => {
+  shut = list;
+  withClosed();
+  const page = start();
+  await page.findByRole("region", { name: "New replies 2" });
+  expect(page.queryByRole("button", { name: /^Closed by agents/ })).toBeNull();
+});
+
+const openClosed = async (page: ReturnType<typeof start>) => fireEvent.click(await closedRow(page));
+const closedTexts = () => [...root.querySelectorAll(".open-loops-closed li")]
+  .map((item) => [...item.querySelectorAll("p")].map((line) => line.textContent));
+const reopenButton = (text: string) => within(root).getByRole("button", { name: `Reopen: ${text}` }) as HTMLButtonElement;
+
+it("says who closed each item, when and why, and keeps J, K and E off these items", async () => {
+  items = [main];
+  shut = [
+    closedItem("a", { text: "Which box?" }, { unanswered: true, reason: "The order went out.", at: Date.now() - 3 * 60 * min }),
+    closedItem("b", { agent: bram, text: "Order the twine", type: "loop" }, { by: "keeper", reason: undefined }),
+    closedItem("c", { text: "Nursery", type: "thread" }, { at: Date.now(), reason: "Done." }),
+  ];
+  withClosed();
+  const page = start();
+  await openClosed(page);
+  // Newest close first.
+  expect(closedTexts()).toEqual([
+    ["Nursery", "Closed by Orla just now", "Done."],
+    ["Which box?", "Closed by Orla 3 hours ago, without your answer", "The order went out."],
+    ["Order the twine", "Closed by Bram’s memory keeper 2 days ago"],
+  ]);
+  expect(reopenButton("Which box?").textContent).toBe("Reopen");
+
+  page.getByRole("button", { name: /^Closed by agents/ }).focus();
+  const row = page.getByRole("button", { name: /^Twelve crates/ });
+  press("j");
+  expect(document.activeElement).toBe(row);
+  press("j");
+  expect(document.activeElement).toBe(row);
+  press("k");
+  expect(document.activeElement).toBe(row);
+  reopenButton("Which box?").focus();
+  press("e");
+  expect(writes).toEqual([]);
+});
+
+it("is closed again at the next visit", async () => {
+  shut = [closedItem("a")];
+  withClosed();
+  const page = start();
+  await openClosed(page);
+  const rail = within(page.getByRole("navigation", { name: "Primary" }));
+  fireEvent.click(rail.getByRole("link", { name: "Agents" }));
+  await waitFor(() => expect(page.queryByRole("button", { name: /^Closed by agents/ })).toBeNull());
+  fireEvent.click(rail.getByRole("link", { name: "Open loops" }));
+  expect((await closedRow(page)).getAttribute("aria-expanded")).toBe("false");
+});
+
+const farClosed = (over: object = {}, record: object = {}) => fromLab(closedItem("q_9@homelab",
+  { agent: grug, text: "Which fan?", href: "/chat/grug%40homelab", ...over }, record));
+
+it("merges the closed items of all gateways, newest first, and drops those of a gateway that does not answer", async () => {
+  items = [];
+  shut = [closedItem("a", {}, { at: Date.now() - 2 * day }), closedItem("b", {}, { at: Date.now() - 4 * day })];
+  linked([]);
+  const before = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === "/api/me/open-loops") return Response.json({ items, closed: shut, questionCheck: true });
+    if (url === `${lab}/api/me/open-loops` && far.status === 200) {
+      return Response.json({ items: [], closed: [farClosed({}, { at: Date.now() - 3 * day })], questionCheck: false });
+    }
+    return before(input, init);
+  });
+  const page = start();
+  await openClosed(page);
+  await waitFor(() => expect(closedTexts().map(([text]) => text)).toEqual(["Closed a?", "Which fan?", "Closed b?"]));
+  far.status = 502;
+  listRead();
+  await waitFor(() => expect(closedTexts().map(([text]) => text)).toEqual(["Closed a?", "Closed b?"]));
+});
+
+it("keeps the focus on a Reopen button when a new list arrives", async () => {
+  shut = [closedItem("a")];
+  withClosed();
+  const page = start();
+  await openClosed(page);
+  reopenButton("Closed a?").focus();
+  shut = [closedItem("a"), closedItem("b", {}, { at: Date.now() - day })];
+  listRead();
+  await waitFor(() => expect(closedTexts()).toHaveLength(2));
+  expect(document.activeElement).toBe(reopenButton("Closed a?"));
+});
+
+const handledPut = (id: string, path = "") =>
+  ({ method: "PUT", url: `${path}/api/me/open-loops/handled`, body: { id, at: 0, handled: false } });
+
+it.each([
+  ["a question", "question", { kind: "main" }],
+  ["a posted item", "loop", { kind: "none" }],
+  ["a memory loop", "loop", { kind: "memory", opens: "chat" }],
+])("reopens %s with the handled call", async (_name, type, place) => {
+  shut = [closedItem("a", { type, place })];
+  requests = [];
+  withClosed((url, init) => {
+    if (init?.method && init.method !== "GET") requests.push({ method: init.method, url, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    return undefined;
+  });
+  const page = start();
+  await openClosed(page);
+  fireEvent.click(reopenButton("Closed a?"));
+  await waitFor(() => expect(changes()).toEqual([handledPut("a")]));
+});
+
+it("reopens a private thread with its reopen route", async () => {
+  shut = [closedItem("i-t", { type: "thread", text: "Nursery", place: { kind: "thread", thread: { id: "th_9", title: "Nursery" } } })];
+  requests = [];
+  withClosed((url, init) => {
+    if (init?.method === "POST") {
+      requests.push({ method: "POST", url });
+      return Response.json({});
+    }
+    return undefined;
+  });
+  const page = start();
+  await openClosed(page);
+  fireEvent.click(reopenButton("Nursery"));
+  await waitFor(() => expect(changes()).toEqual([{ method: "POST", url: "/api/agents/orla/threads/th_9/reopen" }]));
+});
+
+/** A linked gateway with closed items. */
+function linkedClosed(closed: unknown[]) {
+  items = [];
+  linked([]);
+  const before = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => String(input) === `${lab}/api/me/open-loops`
+    ? Response.json({ items: far.items, closed, questionCheck: false }) : before(input, init));
+}
+
+it("reopens a linked item on its gateway with the raw ID, and a linked thread with the linked agent ID", async () => {
+  linkedClosed([farClosed(), farClosed({ type: "thread", id: "i-t@homelab", text: "Old logs",
+    place: { kind: "thread", thread: { id: "th_3", title: "Old logs" } } })]);
+  custom[`POST ${grugAgent}/threads/th_3/reopen`] = () => Response.json({});
+  const page = start();
+  await openClosed(page);
+  fireEvent.click(await waitFor(() => reopenButton("Which fan?")));
+  await waitFor(() => expect(acts()).toEqual([handledPut("q_9", lab)]));
+  fireEvent.click(reopenButton("Old logs"));
+  await waitFor(() => expect(acts().at(-1)).toEqual(post(`${grugAgent}/threads/th_3/reopen`, {})));
+});
+
+/** A gateway where a reopen takes the item out of the closed list and puts `back` in the open list. */
+function reopening(back: unknown[], handler?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
+  requests = [];
+  withClosed((url, init) => {
+    const custom = handler?.(url, init);
+    if (custom) return custom;
+    const method = init?.method ?? "GET";
+    if (method === "GET" || url.endsWith("/read") || url === "/api/me/agent-read") return undefined;
+    requests.push({ method, url });
+    if (url !== "/api/me/open-loops/handled" && !url.endsWith("/reopen")) return undefined;
+    shut = (shut as { id: string }[]).slice(1);
+    items = [...items, ...back];
+    return Response.json({});
+  });
+}
+async function reopenClosed(page: ReturnType<typeof start>, text: string) {
+  await openClosed(page);
+  const button = reopenButton(text);
+  button.focus();
+  fireEvent.click(button);
+}
+const nursery = { kind: "thread", thread: { id: "th_9", title: "Nursery" } };
+const closedThread = closedItem("i-t", { type: "thread", text: "Nursery", place: nursery });
+const expanded = (name: RegExp) => waitFor(() =>
+  expect(within(root).getByRole("button", { name, expanded: true })).toBeTruthy());
+const opened = (id: string) => waitFor(() => expect(box().closest("li")!.dataset.id).toBe(id));
+
+it("opens the reopened question in its section, with the focus in its reply box, and says Reopened", async () => {
+  items = [ask(1)];
+  shut = [closedItem("q_2", { text: "Question 2?" })];
+  reopening([ask(2)]);
+  const page = start();
+  await reopenClosed(page, "Question 2?");
+  await opened("q_2");
+  expect(document.activeElement).toBe(box());
+  expect(box().closest("section")!.getAttribute("aria-labelledby")).toBe("open-loops-waiting");
+  expect(page.queryByRole("button", { name: /^Closed by agents/ })).toBeNull();
+  await waitFor(() => expect(status(page).textContent).toBe("Reopened"));
+  expect(root.querySelector(".open-loops-message")).toBeNull();
+});
+
+it("opens Still open for a reopened thread that is quiet", async () => {
+  items = [main];
+  shut = [closedThread];
+  reopening([{ id: "i-t", type: "thread", status: "quiet", agent: orla, place: nursery, text: "Nursery", at: now - day, href: "/chat/orla?thread=th_9" }]);
+  const page = start();
+  await reopenClosed(page, "Nursery");
+  await expanded(/^Nursery/);
+  expect(page.getByRole("button", { name: /^Still open/ }).getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(box());
+});
+
+it("opens the row of a reopened thread before a question of the same thread", async () => {
+  items = [];
+  shut = [closedThread];
+  reopening([{ ...ask(1), place: nursery },
+    { id: "i-t", type: "reply", status: "new", agent: orla, place: nursery, text: "Seeds ordered.", at: now - min, href: "/chat/orla?thread=th_9" }]);
+  const page = start();
+  await reopenClosed(page, "Nursery");
+  await expanded(/Seeds ordered\.|Nursery/);
+  expect(box().closest("section")!.getAttribute("aria-labelledby")).toBe("open-loops-replies");
+});
+
+it.each([["question", "question"], ["posted loop", "loop"]])(
+  "opens the %s that stands for a reopened thread", async (_name, type) => {
+    items = [];
+    shut = [closedThread];
+    // A memory loop and a question of another agent with the same thread ID do not stand for it.
+    reopening([{ ...ask(3), agent: bram, place: nursery }, { ...ask(1), type, place: nursery }]);
+    const page = start();
+    await reopenClosed(page, "Nursery");
+    await waitFor(() => expect(box().closest("li")!.dataset.id).toBe("q_1"));
+    expect(document.activeElement).toBe(box());
+  });
+
+it.each([
+  ["the next Reopen button", ["a", "b"], () => reopenButton("Closed b?")],
+  ["the group row", ["b", "a"], () => within(root).getByRole("button", { name: /^Closed by agents/ })],
+  ["the row above", ["a"], () => within(root).getByRole("button", { name: /^Twelve crates/ })],
+])("opens nothing when the list has no such item, and moves the focus to %s", async (_name, ids, target) => {
+  items = [main];
+  shut = ids.map((id, index) => closedItem(id, {}, { at: now - (index + 1) * day }));
+  requests = [];
+  // The item with the ID "a" is reopened.
+  withClosed((url, init) => {
+    if (init?.method !== "PUT" || !url.endsWith("/handled")) return undefined;
+    shut = (shut as { id: string }[]).filter((item) => item.id !== "a");
+    return Response.json({ ok: true });
+  });
+  const page = start();
+  await reopenClosed(page, "Closed a?");
+  await waitFor(() => expect(document.activeElement).toBe(target()));
+  expect(root.querySelector('[aria-expanded="true"].open-loops-row')).toBeNull();
+  await waitFor(() => expect(status(page).textContent).toBe("Reopened"));
+});
+
+it("tells two items with the same text apart for the focus", async () => {
+  shut = [closedItem("a", { text: "Same?" }, { at: now - day }), closedItem("b", { text: "Same?" }, { at: now - 2 * day })];
+  withClosed((url, init) => {
+    if (init?.method !== "PUT" || !url.endsWith("/handled")) return undefined;
+    shut = (shut as { id: string }[]).filter((item) => item.id !== "b");
+    return Response.json({ ok: true });
+  });
+  const page = start();
+  await openClosed(page);
+  const last = page.getAllByRole("button", { name: "Reopen: Same?" })[1]!;
+  last.focus();
+  fireEvent.click(last);
+  await waitFor(() => expect(document.activeElement).toBe(page.getByRole("button", { name: /^Closed by agents/ })));
+});
+
+it("opens nothing when the read after a reopen fails, and takes the item out of the row", async () => {
+  shut = [closedItem("a"), closedItem("b")];
+  let broken = false;
+  reopening([], (url, init) => {
+    if (init?.method === "PUT" && url.endsWith("/handled")) broken = true;
+    return broken && url === "/api/me/open-loops" ? Response.json({ error: "no" }, { status: 500 }) : undefined;
+  });
+  const page = start();
+  await reopenClosed(page, "Closed a?");
+  await waitFor(() => expect(document.activeElement).toBe(reopenButton("Closed b?")));
+  expect(page.queryByRole("button", { name: "Reopen: Closed a?" })).toBeNull();
+  expect(status(page).textContent).toBe("Reopened");
+});
+
+it("does not take a list read that started before the reopen ended", async () => {
+  items = [main];
+  shut = [closedItem("q_2", { text: "Question 2?" })];
+  let release: (() => void) | undefined;
+  let hold = false;
+  reopening([ask(2)], (url) => {
+    if (url !== "/api/me/open-loops" || !hold) return undefined;
+    hold = false;
+    // The held answer says what the gateway had when the read came.
+    const old = Response.json({ items, closed: shut, questionCheck: true });
+    return new Promise<Response>((resolve) => { release = () => resolve(old); });
+  });
+  const page = start();
+  await openClosed(page);
+  hold = true;
+  listRead();
+  await waitFor(() => expect(release).toBeTruthy());
+  fireEvent.click(reopenButton("Question 2?"));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  release!();
+  await opened("q_2");
+});
+
+it("opens a reopened item full screen at phone width", async () => {
+  atPhone();
+  items = [main];
+  shut = [closedThread];
+  reopening([{ id: "i-t", type: "thread", status: "quiet", agent: orla, place: nursery, text: "Nursery", at: now - day, href: "/chat/orla?thread=th_9" }]);
+  const page = start();
+  await reopenClosed(page, "Nursery");
+  await waitFor(() => expect(page.getByRole("dialog", { name: "Nursery" })).toBeTruthy());
+  expect(document.activeElement).toBe(back());
+  await waitFor(() => expect(inFull().getByRole("status").textContent).toBe("Reopened"));
+  fireEvent.click(back());
+  expect(document.activeElement).toBe(page.getByRole("button", { name: /^Nursery/ }));
+});
+
+it("keeps the item of a failed reopen, says why, and sends no second request while the call runs", async () => {
+  shut = [closedItem("a")];
+  let release!: (response: Response) => void;
+  reopening([], (url, init) => {
+    if (init?.method !== "PUT" || !url.endsWith("/handled")) return undefined;
+    requests.push({ method: "PUT", url });
+    return new Promise<Response>((resolve) => { release = resolve; });
+  });
+  const page = start();
+  await reopenClosed(page, "Closed a?");
+  fireEvent.click(reopenButton("Closed a?"));
+  expect(requests).toHaveLength(1);
+  release(Response.json({ error: "The agent is offline." }, { status: 503 }));
+  await waitFor(() => expect(page.getByRole("alert").textContent).toBe("Couldn’t reopen. The agent is offline."));
+  expect(reopenButton("Closed a?")).toBeTruthy();
+  fireEvent.click(reopenButton("Closed a?"));
+  expect(requests).toHaveLength(2);
+});
+
+it.each([["posted item", { kind: "none" }], ["memory loop", { kind: "memory", opens: "chat" }]])(
+  "reopens a linked %s on its gateway with the raw ID", async (_name, place) => {
+    linkedClosed([farClosed({ type: "loop", place })]);
+    const page = start();
+    await openClosed(page);
+    fireEvent.click(await waitFor(() => reopenButton("Which fan?")));
+    await waitFor(() => expect(acts()).toEqual([handledPut("q_9", lab)]));
+  });
+
+it("says that a linked gateway did not answer a reopen", async () => {
+  linkedClosed([farClosed()]);
+  custom[`PUT ${lab}/api/me/open-loops/handled`] = () => Response.json({ error: "gateway_offline" }, { status: 502 });
+  const page = start();
+  await openClosed(page);
+  fireEvent.click(await waitFor(() => reopenButton("Which fan?")));
+  await waitFor(() => expect(page.getByRole("alert").textContent).toBe("Couldn’t reopen. The gateway “homelab” did not answer."));
+});
+
+it("turns Reopen off in an impersonated session", async () => {
+  multiUser = true;
+  impersonating = true;
+  shut = [closedItem("a")];
+  withClosed();
+  const page = start();
+  await openClosed(page);
+  await waitFor(() => expect(reopenButton("Closed a?").disabled).toBe(true));
+});
+
+it("drops the closed items of a gateway whose link ended", async () => {
+  shut = [closedItem("a")];
+  linkedClosed([farClosed()]);
+  const before = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => String(input) === "/api/me/open-loops"
+    ? Response.json({ items: [], closed: shut, questionCheck: true }) : before(input, init));
+  const page = start();
+  await openClosed(page);
+  await waitFor(() => expect(closedTexts()).toHaveLength(2));
+  linkNames = [];
+  forgetGatewayList();
+  listRead();
+  await waitFor(() => expect(closedTexts().map(([text]) => text)).toEqual(["Closed a?"]));
+});
+
+// Last: the setting that it turns off stays cached for the tests after it.
 it("is not available without continuous sessions", async () => {
   durable = false;
   routes();

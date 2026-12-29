@@ -1,5 +1,5 @@
-import { createSignal, For, Show } from "solid-js";
-import type { OpenLoop } from "../api/open-loops";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import type { ClosedLoop, OpenLoop } from "../api/open-loops";
 import { useDurableMode, durableModeSettled } from "../api/durable-mode";
 import { ThreadWorking } from "../components/chat/ThreadWorking";
 import { impersonationStatus } from "../components/ImpersonationBanner";
@@ -100,6 +100,8 @@ function Page() {
     target?.focus();
   }, answered: agents.answered, unlinked: agents.unlinked });
   const full = () => isPhone() && !!state.openItem();
+  // Here, so that a reopened item can open the group.
+  const [stillOpen, setStillOpen] = createSignal(false);
   const task = createNewTask(agents, state);
   let page!: HTMLDivElement;
   let newButton: HTMLButtonElement | undefined;
@@ -142,15 +144,16 @@ function Page() {
     <Button ref={(button: HTMLButtonElement) => newButton = button} variant="primary" size="md" icon="plus"
       class="open-loops-new-button" title="New task (N)" aria-expanded={task.isOpen()} disabled={readOnly()}
       onClick={() => task.isOpen() ? task.close() : openTask()}>New task</Button>;
-  /** Over the list, or in the full-screen item: the list under it takes no input. */
-  const message = () =>
-    <Show when={state.notice()} keyed>{(notice) => <Message notice={notice} onDone={state.dismiss} />}</Show>;
+  /** Over the list, or in the full-screen item: the list under it takes no input, and a screen reader skips it. */
+  const message = () => <>
+    <p class="open-loops-sr" role="status">{state.announcement()}</p>
+    <Show when={state.notice()} keyed>{(notice) => <Message notice={notice} onDone={state.dismiss} />}</Show>
+  </>;
   return <Show when={state.loaded() || !state.failed()} fallback={
     <EmptyState variant="page" icon="inbox" title="Couldn’t load open loops" alert
       actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void state.refresh() }]} />
   }>
     <div class="open-loops" ref={page}>
-      <p class="open-loops-sr" role="status">{state.announcement()}</p>
       <Show when={full()} fallback={message()}>
         <FullItem state={state} agents={agents} message={message()} onBack={() => goBack(state, page)}
           onClose={(item) => void close(state, item, page)}
@@ -195,7 +198,8 @@ function Page() {
           <Waiting state={state} agents={agents} />
           <Replies state={state} agents={agents} />
           <Working state={state} />
-          <StillOpen state={state} agents={agents} />
+          <StillOpen state={state} agents={agents} open={stillOpen()} onOpen={setStillOpen} />
+          <ClosedByAgents state={state} onReopen={(item) => void reopen(state, item, page, () => setStillOpen(true))} />
           <p class="open-loops-keys">
             <span><kbd>J</kbd><kbd>K</kbd>Move</span>
             <span><kbd>↵</kbd>Open</span>
@@ -295,6 +299,32 @@ const reply = async (state: State, item: OpenLoop, page: HTMLElement) =>
 
 const askStatus = async (state: State, item: OpenLoop, page: HTMLElement) =>
   leaveRow(state, await state.askStatus(item), item, page);
+
+/**
+ * Reopen one item of **Closed by agents**. The row that opens gets the focus, as a row that the user opens.
+ * With no such row, the focus goes to the next Reopen button, else to the group row, else to the row above.
+ */
+async function reopen(state: State, item: ClosedLoop, page: HTMLElement, showQuiet: () => void) {
+  // By ID: two items can have the same text.
+  const rows = () => [...page.querySelectorAll<HTMLElement>(".open-loops-closed li")];
+  const ids = rows().map((row) => row.dataset.id);
+  const later = ids.slice(ids.indexOf(item.id) + 1);
+  const above = rowButtons(page).filter((button) => !button.matches(".agents"));
+  const done = await state.reopen(item);
+  if (!done || !page.isConnected) return;
+  if (done.opened !== undefined) {
+    if (state.isQuiet(done.opened)) showQuiet();
+    // The full-screen item takes the focus itself.
+    if (!phone()) focusOpen(page, done.opened);
+    return;
+  }
+  // A focus that the user moved elsewhere stays.
+  const focused = document.activeElement;
+  if (focused !== document.body && !focused?.closest(".open-loops-closed")) return;
+  (rows().find((row) => later.includes(row.dataset.id))?.querySelector("button")
+    ?? page.querySelector<HTMLButtonElement>(".open-loops-group.agents")
+    ?? above.reverse().find((button) => button.isConnected))?.focus();
+}
 
 function leaveRow(state: State, leave: Awaited<ReturnType<State["close"]>>, item: OpenLoop, page: HTMLElement) {
   if (!leave || !page.isConnected) return;
@@ -440,8 +470,54 @@ function Working(props: { state: State }) {
   </Show>;
 }
 
-function StillOpen(props: { state: State; agents: Agents }) {
+/** What agents and their memory keepers closed in the last 7 days. The rows take none of J, K and E. */
+function ClosedByAgents(props: { state: State; onReopen: (item: ClosedLoop) => void }) {
   const [open, setOpen] = createSignal(false);
+  const byId = createMemo(() => new Map(props.state.agentClosed().map((item) => [item.id, item])));
+  // By ID, so that a new list keeps each button and its focus.
+  const ids = () => [...byId().keys()];
+  const total = () => ids().length;
+  const missed = () => props.state.agentClosed().filter((item) => item.closed.unanswered).length;
+  return <Show when={total()}>
+    <section>
+      <button type="button" class="open-loops-group agents" aria-expanded={open()} onClick={(event) => {
+        setOpen(!open());
+        // The row is last: its items open below the fold.
+        if (open()) event.currentTarget.nextElementSibling?.scrollIntoView?.({ block: "nearest" });
+      }}>
+        <b>Closed by agents</b>
+        <span class="open-loops-count">{total()}</span>
+        <Show when={missed()}><span class="open-loops-note">{missed()} without your answer</span></Show>
+        <Chevron />
+      </button>
+      <Show when={open()}>
+        <ul class="open-loops-closed">
+          <For each={ids()}>{(id) => <Show when={byId().get(id)}>{(item) => {
+            const when = () => {
+              const past = span(item().closed.at, props.state.now());
+              return past ? past + " ago" : "just now";
+            };
+            return <li data-id={id}>
+              <Avatar agent={item().agent} size={24} />
+              <div>
+                <p>{item().text}</p>
+                <p>
+                  Closed by {item().agent.name}{item().closed.by === "keeper" ? "’s memory keeper" : ""} {when()}
+                  <Show when={item().closed.unanswered}>, <b>without your answer</b></Show>
+                </p>
+                <Show when={item().closed.reason}><p>{item().closed.reason}</p></Show>
+              </div>
+              <Button size="md" aria-label={`Reopen: ${item().text}`} disabled={impersonationStatus()?.active}
+                onClick={() => props.onReopen(item())}>Reopen</Button>
+            </li>;
+          }}</Show>}</For>
+        </ul>
+      </Show>
+    </section>
+  </Show>;
+}
+
+function StillOpen(props: { state: State; agents: Agents; open: boolean; onOpen: (open: boolean) => void }) {
   const total = () => props.state.quietIds().length;
   const note = () => {
     const loops = props.state.quietIds().map((id) => props.state.item(id)!).filter((item) => item.type === "loop");
@@ -453,16 +529,16 @@ function StillOpen(props: { state: State; agents: Agents }) {
   };
   return <Show when={total()}>
     <section>
-      <button type="button" class="open-loops-group still" aria-expanded={open()} onClick={() => {
-        if (open()) props.state.closeQuiet();
-        setOpen(!open());
+      <button type="button" class="open-loops-group still" aria-expanded={props.open} onClick={() => {
+        if (props.open) props.state.closeQuiet();
+        props.onOpen(!props.open);
       }}>
         <b>Still open</b>
         <span class="open-loops-count">{total()}</span>
         <span class="open-loops-note">{note()}</span>
         <Chevron />
       </button>
-      <Show when={open()}>
+      <Show when={props.open}>
         <ul>
           <For each={props.state.quietIds()}>{(id) => <Row state={props.state} agents={props.agents} id={id} quiet />}</For>
         </ul>

@@ -1,5 +1,5 @@
 import { closeThread, fetchThreads, reopenThread } from "../../api/durable";
-import { setOpenLoopHandled, type OpenLoop } from "../../api/open-loops";
+import { setOpenLoopHandled, type ClosedLoop, type OpenLoop } from "../../api/open-loops";
 import { closeRoomThread, fetchRoomThreads, reopenRoomThread } from "../../api/rooms";
 import { at, roomOf } from "./linked";
 
@@ -14,7 +14,7 @@ export type Closed = {
 export const closeWord = ({ place }: OpenLoop, threadClosed: boolean) =>
   place.kind === "memory" ? "Close loop" : place.thread && !threadClosed ? "Close thread" : "Mark handled";
 
-const sameThread = (a: OpenLoop, b: OpenLoop) => !!a.place.thread && a.place.thread.id === b.place.thread?.id &&
+export const sameThread = (a: Pick<OpenLoop, "agent" | "place">, b: Pick<OpenLoop, "agent" | "place">) => !!a.place.thread && a.place.thread.id === b.place.thread?.id &&
   a.place.room?.id === b.place.room?.id && (!!a.place.room || a.agent.id === b.agent.id);
 
 function threadApi(item: OpenLoop) {
@@ -78,3 +78,9 @@ async function closeOnItsGateway(item: OpenLoop, held: OpenLoop[]): Promise<Clos
   const text = item.place.kind === "memory" ? "Loop closed" : "Marked handled";
   return { text, left: [item], undo: () => setOpenLoopHandled(item, false) };
 }
+
+/** Opens an item again that an agent or its memory keeper closed: the calls that Undo uses. */
+export const reopenItem = (item: ClosedLoop) => at(item.gateway, async () => {
+  if (item.type === "thread") await reopenThread(item.agent.id, item.place.thread!.id);
+  else await setOpenLoopHandled(item, false);
+});

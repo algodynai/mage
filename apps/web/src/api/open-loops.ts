@@ -26,6 +26,14 @@ export type OpenLoop = {
   key?: string;
 };
 
+/** An item that an agent or its memory keeper closed in the last 7 days. */
+export type ClosedLoop = Pick<OpenLoop, "agent" | "place" | "text" | "href" | "source" | "gateway"> & {
+  /** The ID that the item has when it is open. */
+  id: string;
+  type: "question" | "loop" | "thread";
+  closed: { at: number; by: "agent" | "keeper"; reason?: string; unanswered: boolean };
+};
+
 export type OpenLoopExchange = {
   request?: { author: string; self: boolean; text: string; at: number };
   reply?: { text: string; at: number };
@@ -65,7 +73,7 @@ async function read<T>(url: string): Promise<T> {
 }
 
 /** `questionCheck` is false when the gateway has no maintenance model: the list then has no questions. */
-export type OpenLoopList = { items: OpenLoop[]; questionCheck: boolean };
+export type OpenLoopList = { items: OpenLoop[]; closed?: ClosedLoop[]; questionCheck: boolean };
 export async function fetchOpenLoops(gateway?: string) {
   const list = await read<OpenLoopList>(path(gateway, ""));
   if (!Array.isArray(list?.items)) throw new Error("Invalid Open loops list");

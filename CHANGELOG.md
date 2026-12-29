@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Open loops page: a last row, **Closed by agents**, shows what agents and the memory keeper closed in the last 7 days, who closed it, when and why, and how many were closed without your answer. **Reopen** puts an item back and opens it. Linked gateways are included.
 - Open loops API: `closed` lists what agents and the memory keeper closed in the last 7 days, with the time, the reason and whether your answer was missing. The calls of Undo reopen an item. Linked gateways are included.
 - ⚠ **BREAKING** Agents give a reason when they close: `thread_close` needs `reason`, `open_loops_withdraw` and `mage open-loops withdraw` need `reason` (`--reason`), and `topics_update` needs `note` to resolve or drop an open loop. `open_loops_list` gives the `id` of the agent's own items, and withdraw takes it.
 - Open loops: agents can read your list with `open_loops_list`, so you can ask any agent "what is open?". The list includes your linked gateways and names a gateway that did not answer. In a room that other people can read, it holds only the items of that room. A run that no person started gets no list.

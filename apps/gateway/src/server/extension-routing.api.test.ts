@@ -75,6 +75,7 @@ describe("extension route mounting", () => {
       subscribe: () => () => {},
       emit: () => {},
       logger: console,
+      registerDeliverySink: () => () => {},
     };
     for (const extension of extensions) {
       await extension.start?.(mockCtx as never);

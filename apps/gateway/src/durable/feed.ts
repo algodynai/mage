@@ -346,6 +346,7 @@ export class DurableFeed {
     }) ?? [];
   }
 
+  /** Where a fork at this message cuts the history, and the text of that message. */
   async forkPoint(conversation: Conversation, messageId: string) {
     const id = entryId(messageId);
     if (id === undefined) return;
@@ -354,7 +355,8 @@ export class DurableFeed {
     const items = feedItems(records);
     const index = items.findIndex((item) => item.id === messageId && isFeedMessage(item));
     if (index < 0) return;
-    if (items[index]?.role === "user") return id;
+    const { role, text } = items[index]!;
+    if (role === "user") return { at: id, text };
 
     const { run } = observed.live ?? {};
     if (run && !run.afterRun && run.first !== undefined && id >= run.first) {
@@ -376,7 +378,7 @@ export class DurableFeed {
         last = entry.id;
       }
     }
-    return last;
+    return { at: last, text };
   }
 
   /** The reply that ends at `answer`, and the messages of the person that its run answered. */

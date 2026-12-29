@@ -164,6 +164,16 @@ export const ReviewDoc = defineDoc<{
   checkpointWhen: (_state, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
 });
 
+/** What the thread list needs from the history. A record that has one needs no history read. */
+export type ThreadSummary = {
+  /** The first line of the first own user message. Set one time. */
+  title?: string;
+  /** The last own message, else the forked message, else empty. */
+  preview: string;
+  /** The time of the last own message. */
+  messageAt?: number;
+};
+
 export type ThreadRecord = {
   conversationId: ConversationId;
   owner: string;
@@ -189,6 +199,7 @@ export type ThreadRecord = {
   closeReason?: string;
   /** Set when the agent closed the thread. A reopen raises the generation, so it is then stale. */
   agentClose?: { reason: string; at: number; generation: number };
+  summary?: ThreadSummary;
 };
 
 export function closeRequested(thread: ThreadRecord) {

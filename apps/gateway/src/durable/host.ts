@@ -64,8 +64,8 @@ import { durableHistoryIds, durableSessionHistory, type ReadableConversation } f
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied } from "./tools.js";
 import { inputsFromRequester, isHumanInput, requesterOwner } from "./requester.js";
-import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, closeRequested, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
-import { describeThread, firstLine, SURFACE_THREAD_IDLE_MS, threadMessages, threadOrder, threadRef } from "./threads.js";
+import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, closeRequested, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type ThreadSummary, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
+import { describeThread, firstLine, SURFACE_THREAD_IDLE_MS, summarizeInput, summarizeThread, threadMessages, threadOrder, threadPreview, threadRef, updateSummary } from "./threads.js";
 import { ignoreDurableStore, prepareDurableStore } from "./store-path.js";
 import { DeliveryQueue, type DeliveryFixture } from "./outbox.js";
 import { RoomConversations, type RoomDelivery } from "./rooms.js";
@@ -1778,10 +1778,12 @@ export class DurableHost {
     if (!await this.mayReadFeed(owner, owner)) throw new ThreadError(404, "Agent not found");
     const { title, dashboardId, messageId } = options;
     const main = messageId === undefined ? undefined : await this.mainFor(owner);
-    const forkedAt = main && messageId !== undefined ? await this.feed.forkPoint(main, messageId) : undefined;
+    const fork = main && messageId !== undefined ? await this.feed.forkPoint(main, messageId) : undefined;
+    const forkedAt = fork?.at;
     if (messageId !== undefined && forkedAt === undefined) throw new ThreadError(404, "Message not found");
     const metadata = {
       owner, createdAt: Date.now(), generation: 1, closed: false,
+      summary: { preview: threadPreview(fork?.text ?? "") },
       ...(title !== undefined && { title }),
       ...(dashboardId !== undefined && { dashboardId }),
       ...(forkedAt !== undefined && { forkedAt, forkedFrom: messageId! }),
@@ -1861,6 +1863,8 @@ export class DurableHost {
         owner, conversationId: conversation.id, surfaceKey: key, createdAt: this.now(), generation: 1, closed: false,
         ...(room && { roomId: room.roomId, membershipGeneration: room.generation }),
         ...(parent && { parent }),
+        // Room and shared channel threads are in no thread list.
+        ...(!room && !parent && { summary: { preview: "" } }),
       };
       threads[id] = thread;
       return [id, conversation.id] as const;
@@ -1918,9 +1922,17 @@ export class DurableHost {
   }
 
   private async describeThread(id: string, thread: ThreadRecord) {
+    return describeThread(id, thread, thread.summary ?? (await this.readSummary(thread)).summary);
+  }
+
+  /** Builds a summary from the full history. `through` is the newest entry that it saw. */
+  private async readSummary(thread: ThreadRecord) {
     const conversation = await this.harness.conversation(thread.conversationId, context);
-    const items = conversation ? feedItems((await this.feed.read(conversation)).records) : [];
-    return describeThread(id, thread, items);
+    const read = conversation && await this.feed.read(conversation);
+    return {
+      summary: summarizeThread(thread, read ? feedItems(read.records) : []),
+      through: read?.entries.at(-1)?.id,
+    };
   }
 
   async threadTitles(owner: string): Promise<ReadonlyMap<string, string>> {
@@ -1932,8 +1944,28 @@ export class DurableHost {
   async listThreads(owner: string) {
     if (!await this.mayReadFeed(owner, owner)) throw new ThreadError(404, "Agent not found");
     const threads = await this.threadsFor(owner);
-    const descriptions = await Promise.all(Object.entries(threads).map(([id, thread]) => this.describeThread(id, thread)));
+    const built = await Promise.all(Object.entries(threads).filter(([, thread]) => !thread.summary)
+      .map(async ([id, thread]) => ({ id, thread, ...await this.readSummary(thread) })));
+    if (built.length) await this.saveSummaries(built);
+    const summaries = new Map(built.map(({ id, summary }) => [id, summary]));
+    const descriptions = Object.entries(threads).map(([id, thread]) =>
+      describeThread(id, thread, thread.summary ?? summaries.get(id)!));
     return descriptions.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  }
+
+  /** A thread that changed after its read gets no summary here. The next list builds it again. */
+  private async saveSummaries(built: { id: string; summary: ThreadSummary; through?: EntryId }[]) {
+    await this.harness.commit(async (tx) => {
+      const { threads } = await tx.doc(ThreadMap);
+      for (const { id, summary, through } of built) {
+        const thread = threads[id];
+        if (!thread || thread.summary || await tx.latestEntryId(thread.conversationId) !== through) continue;
+        // A queued input is not an entry yet. It can be the first message, which gives the title.
+        if (summary.title === undefined &&
+          (await tx.doc(InboxDoc, thread.conversationId)).items.some(({ mode }) => mode !== "write")) continue;
+        thread.summary = summary;
+      }
+    }, context);
   }
 
   async reorderThreads(owner: string, ids: string[]) {
@@ -2020,7 +2052,8 @@ export class DurableHost {
         const thread = (await tx.doc(ThreadMap)).threads[id];
         if (!thread || thread.deletedAt !== undefined) throw new ThreadError(404, "Thread not found");
         thread.title = clean;
-        return { ...thread };
+        // A nested object of a draft cannot be read after the commit.
+        return { ...thread, ...(thread.summary && { summary: { ...thread.summary } }) };
       }, context);
       this.options.agentRuns?.setThreadTitle(owner, this.agent.id, threadRef(id), clean);
       await this.publishThreadUpdate(owner, id);
@@ -2155,7 +2188,7 @@ export class DurableHost {
 
   private async finishThreadClose(id: string, thread: ThreadRecord, conversation: Conversation, deleteIfUnused = false) {
     const { records } = await this.feed.read(conversation);
-    const description = describeThread(id, thread, feedItems(records));
+    const description = describeThread(id, thread, summarizeThread(thread, feedItems(records)));
     const ownMessages = threadMessages(thread, feedItems(records.map(subagentReportAsUser)));
     // A thread closed before its first user turn leaves nothing behind: no close note, no Memory digest.
     if (!ownMessages.some(({ role }) => role === "user")) {
@@ -2425,6 +2458,12 @@ export class DurableHost {
               }
             }
           }
+          const data = source.surface === "web"
+            ? { timestamp, text, surface, sender: source.sender, route: { surface: "web", user: source.sender.id },
+                ...(files?.length && { attachments: files }), ...(source.subagent && { subagent: source.subagent }),
+                ...(source.extension && { extension: true }),
+                ...((inTurn === "steer" || inTurn === "interrupt") && { inTurn }) }
+            : { timestamp, text, surface, ...(source.owner !== undefined && { owner: source.owner }), actor: source.actor, route: source.route, ...(files?.length && { attachments: files }) };
           const submissionId = await conversation.admit(tx, {
             type: "input",
             requestId,
@@ -2433,14 +2472,15 @@ export class DurableHost {
             onAbort: "keep",
             entry: {
               kind: InputEntry.kind,
-              data: source.surface === "web"
-                ? { timestamp, text, surface, sender: source.sender, route: { surface: "web", user: source.sender.id },
-                  ...(files?.length && { attachments: files }), ...(source.subagent && { subagent: source.subagent }),
-                  ...(source.extension && { extension: true }),
-                  ...((inTurn === "steer" || inTurn === "interrupt") && { inTurn }) }
-                : { timestamp, text, surface, ...(source.owner !== undefined && { owner: source.owner }), actor: source.actor, route: source.route, ...(files?.length && { attachments: files }) },
+              data,
             },
           });
+          if (thread?.summary) {
+            const sent = summarizeInput(data);
+            updateSummary(thread.summary, sent);
+            // Only the first own user message gives the title.
+            if (sent.title !== undefined) thread.summary.title ??= sent.title;
+          }
           if (roomInput) {
             await this.deliveries.enqueue(tx, id, submissionId, roomInput.delivery, timestamp);
             const { room, route: { ingress } } = roomInput.delivery;
@@ -2911,6 +2951,8 @@ export class DurableHost {
       if (run?.afterRun && run.taskId === answeredBy) await this.harness.waitForTask(answeredBy, context);
     }
     const threadId = this.threadIds.get(conversation.id);
+    // Before any event, so a client that reloads the list gets the new values.
+    if (threadId !== undefined) await this.refreshSummary(conversation, threadId);
     if (answeredBy !== undefined && threadId !== undefined) void this.titleThread(conversation, threadId);
     if (answer !== undefined) await this.reportPrivateReply(conversation, user, answer);
     this.nudgeActivity(conversation.id, user);
@@ -2920,6 +2962,25 @@ export class DurableHost {
     if (threadId === undefined) return;
     const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
     if (thread && closeRequested(thread)) await this.closeDueThread(threadId, thread);
+  }
+
+  /** Takes the last message of a settled turn from the newest feed items. It does not throw. */
+  private async refreshSummary(conversation: Conversation, id: string) {
+    try {
+      // The lane of the input commit, so a new input cannot land between the read and the write.
+      await this.mutateConversation(conversation.id, async () => {
+        const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[id];
+        if (!thread?.summary) return;
+        const { records } = await this.feed.read(conversation, { limit: 1 });
+        const newest = summarizeThread(thread, feedItems(records));
+        await conversation.commit(async (tx) => {
+          const summary = (await tx.doc(ThreadMap)).threads[id]?.summary;
+          if (summary) updateSummary(summary, newest);
+        }, context);
+      });
+    } catch (error) {
+      logWarn("Durable thread summary update failed", { agentId: this.agent.id, sessionId: threadRef(id), error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   /** Job, webhook, agent-run and shared channel conversations are not private conversations. */
@@ -3847,7 +3908,7 @@ export class DurableHost {
       // A fork also holds the earlier Main messages. They are hits of Main only.
       const found = searchFeedMessages(threadMessages(thread, items), query, limit);
       if (!found.length) continue;
-      const { title } = describeThread(threadId, thread, items);
+      const { title } = describeThread(threadId, thread, summarizeThread(thread, items));
       hits.push(...found.map((hit) => ({ ...hit, threadId, threadTitle: title })));
     }
     return hits;
@@ -3903,7 +3964,7 @@ export class DurableHost {
     if (main) add(DURABLE_MAIN_SESSION_ID, "Durable chat (read-only)", feedItems((await this.feed.read(main)).records));
     for (const [id, thread] of Object.entries(await this.threadsFor(owner))) {
       const items = feedItems((await this.feed.read(await this.threadConversation(thread))).records);
-      add(threadRef(id), `${describeThread(id, thread, items).title} (Durable thread, read-only)`, items, thread.createdAt);
+      add(threadRef(id), `${describeThread(id, thread, summarizeThread(thread, items)).title} (Durable thread, read-only)`, items, thread.createdAt);
     }
     return rows;
   }

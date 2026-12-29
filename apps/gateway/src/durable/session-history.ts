@@ -4,7 +4,7 @@ import { DEFAULT_OUTPUT_BUDGET, DEFAULT_TEXT_LIMIT, formatTime, FULL_MESSAGE_CAP
 import { day, invalidResult, parseDate, SessionHistoryArgsSchema } from "../session-history/arguments.js";
 import { isFeedMessage, searchFeedMessages } from "./feed-projection.js";
 import type { ThreadRecord } from "./state.js";
-import { describeThread, firstLine, threadMessages } from "./threads.js";
+import { describeThread, firstLine, summarizeThread, threadMessages } from "./threads.js";
 import { entryId } from "./feed.js";
 
 const CURRENT_NOTE =
@@ -94,7 +94,7 @@ export async function durableSessionHistory(raw: unknown, audience: ReadableConv
   const rows = await Promise.all(scoped.map(async ({ ref, current, thread, read }) => {
     const { items } = await read();
     if (thread) {
-      const { title, lastActivityAt, closed } = describeThread(thread.id, thread.record, items);
+      const { title, lastActivityAt, closed } = describeThread(thread.id, thread.record, summarizeThread(thread.record, items));
       const count = threadMessages(thread.record, items).length;
       return {
         activity: lastActivityAt,

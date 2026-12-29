@@ -1,14 +1,16 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { getAgent } from "../config/index.js";
+import { getAgent, loadConfig } from "../config/index.js";
 import type { DurableWeb } from "../durable/web.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
+import { personId, postOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { listOpenLoops, openLoopExchange, setOpenLoopHandled, type OpenLoopsInput } from "./open-loops.js";
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
 const handledBody = z.object({ id: z.string().min(1), at: z.number().int().nonnegative(), handled: z.boolean(), thread: z.string().min(1).optional() });
+const outsideBody = z.object({ agent: z.string(), person: z.unknown().optional() }).passthrough();
 
 type OpenLoopDeps = {
   dataDir: string;
@@ -40,6 +42,31 @@ export function createOpenLoopRoutes(deps: OpenLoopDeps): Hono {
     return { input: await openLoopsInput(c, deps, userId) };
   }
 
+  /** A post or a withdraw outside a run: the account of the request is the person. */
+  async function outsideRun(c: Context, call: typeof postOpenLoop | typeof withdrawOpenLoop) {
+    const userId = await deps.getUserId(c);
+    if (deps.isMultiUser() && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
+    const body = outsideBody.safeParse(await c.req.json().catch(() => null)).data;
+    if (!body) return c.json({ error: "agent is required" }, 400);
+    const { agent: agentId, ...args } = body;
+    const agent = (await openLoopsInput(c, deps, userId)).agents.find(({ id }) => id === agentId);
+    if (!agent) return c.json({ error: "No agent that you can use has this ID." }, 404);
+    const run: PostingRun = { agent, config: loadConfig(), userId };
+    if (typeof args.person === "string") {
+      const named = args.person.trim();
+      const person = deps.isMultiUser() ? await personId(run, named) : named;
+      if (person !== (deps.isMultiUser() ? userId : "local")) return c.json({ error: "Outside a run, an item goes to you only." }, 403);
+    }
+    try {
+      return c.json(await call(run, args));
+    } catch (error) {
+      if ((error as { status?: unknown }).status !== 400) throw error;
+      return c.json({ error: (error as Error).message }, 400);
+    }
+  }
+
+  routes.post("/me/open-loops/posts", (c) => outsideRun(c, postOpenLoop));
+  routes.delete("/me/open-loops/posts", (c) => outsideRun(c, withdrawOpenLoop));
   routes.get("/me/open-loops", async (c) => {
     const found = await caller(c);
     if (!found) return c.json({ error: "Unauthorized" }, 401);

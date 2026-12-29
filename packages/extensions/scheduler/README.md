@@ -249,6 +249,25 @@ needs `person`, an account ID or email address:
             "source": { "url": "https://linear.example/ORC-1" } } }
 ```
 
+A host script can use the [`mage open-loops`](../../../docs/cli.md#open-loops) command
+instead. It reads the run variables itself:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+mage open-loops post --key ORC-1 --question "Which gate should open?" \
+  --context "Two gates are built." --source-url https://linear.example/ORC-1 >/dev/null
+
+# Gated jobs must finish with their wake decision.
+printf '{"wakeAgent": false}\n'
+```
+
+The line that the command prints is part of the stdout of the script. A script-only job
+delivers its stdout, so send the output to `/dev/null` for a quiet job. A gated job must
+still print its `wakeAgent` line last. The image of Mage for sandboxed agents has no `mage`
+command: scripts there call the tool with `curl`.
+
 This shell script uses curl and jq over either transport.
 
 ```bash

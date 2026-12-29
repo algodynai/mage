@@ -1017,3 +1017,67 @@ it("keeps a posted item that changes while a slow check of an older reply runs",
     await gateway.close();
   }
 }, 60_000);
+
+/** A shell outside a run: the account of the request and the route of `mage open-loops`. */
+async function outside(gateway: Gateway, user: User, body: object, method = "POST") {
+  const response = await gateway.request(user, "/api/me/open-loops/posts", json(method, body));
+  return { status: response.status, body: await response.json() as { error?: string; status?: string; person?: { name: string } } };
+}
+
+it("posts, updates and withdraws through the route outside a run, also an item of a job script", async () => {
+  const gateway = await posting({ extraConfig: {} });
+  try {
+    await list(gateway);
+    const body = { agent: "pilot", ...gate };
+    expect((await outside(gateway, "local", { ...body, source })).body).toEqual({ person: { id: "local", name: expect.any(String) }, status: "new" });
+    expect((await outside(gateway, "local", { ...body, question: "Which gate opens today?" })).body).toMatchObject({ status: "updated" });
+    expect((await items(gateway)).map(({ key, text, agent }) => [key, text, agent.id])).toEqual([["ORC-1", "Which gate opens today?", "pilot"]]);
+    expect((await outside(gateway, "local", { agent: "pilot", key: "ORC-1" }, "DELETE")).body).toEqual({ status: "withdrawn" });
+    expect(await items(gateway)).toEqual([]);
+
+    await (await script(gateway, undefined))({ ...gate, key: "ORC-2" });
+    expect((await outside(gateway, "local", { ...body, key: "ORC-2", person: "local" })).body).toMatchObject({ status: "updated" });
+
+    expect(await outside(gateway, "local", { ...body, agent: "nobody" })).toEqual({ status: 404, body: { error: "No agent that you can use has this ID." } });
+    expect(await outside(gateway, "local", { ...body, person: "bob@example.test" })).toEqual({ status: 403, body: { error: "Outside a run, an item goes to you only." } });
+    expect((await outside(gateway, "local", { agent: "pilot", key: "ORC-9" }, "DELETE")).body).toEqual({ error: "No item has this key." });
+    expect((await outside(gateway, "local", { ...body, question: "" })).status).toBe(400);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("lets a signed-in person post only to their own list with an agent that they can use", async () => {
+  const gateway = await posting({ multiUser: true });
+  try {
+    for (const user of ["alice", "bob"] as const) await list(gateway, user);
+    const body = { agent: "pilot", ...gate };
+    expect((await outside(gateway, "alice", body)).body).toMatchObject({ status: "new", person: { name: "alice" } });
+    expect((await outside(gateway, "alice", { ...body, person: "alice@example.test", question: "Which gate opens today?" })).body)
+      .toMatchObject({ status: "updated" });
+    expect((await items(gateway, "alice")).map(({ key, text }) => [key, text])).toEqual([["ORC-1", "Which gate opens today?"]]);
+
+    const refused = { status: 403, body: { error: "Outside a run, an item goes to you only." } };
+    expect(await outside(gateway, "alice", { ...body, person: "bob@example.test" })).toEqual(refused);
+    expect(await outside(gateway, "alice", { ...body, person: "nobody@example.test" })).toEqual(refused);
+    expect(await outside(gateway, "bob", { agent: "pilot", key: "ORC-1", person: gateway.accountId("alice") }, "DELETE")).toEqual(refused);
+    expect((await outside(gateway, "bob", { agent: "pilot", key: "ORC-1" }, "DELETE")).body).toEqual({ error: "No item has this key." });
+    expect(await items(gateway, "bob")).toEqual([]);
+    expect((await outside(gateway, "carol", body)).body).toEqual({ error: "This person does not use Open loops." });
+    expect((await outside(gateway, "local", body)).status).toBe(401);
+    expect((await outside(gateway, "local", { agent: "pilot", key: "ORC-1" }, "DELETE")).status).toBe(401);
+
+    await (await script(gateway, gateway.accountId("alice")))({ ...gate, key: "ORC-2" });
+    expect((await outside(gateway, "alice", { ...body, key: "ORC-2" })).body).toMatchObject({ status: "updated" });
+    expect((await outside(gateway, "alice", { agent: "pilot", key: "ORC-1" }, "DELETE")).body).toEqual({ status: "withdrawn" });
+    expect((await items(gateway, "alice")).map(({ key }) => key)).toEqual(["ORC-2"]);
+
+    const hidden = await gateway.request("alice", "/api/admin/forks/pilot/visibility", json("PATCH", { public: false }));
+    expect(hidden.status).toBe(200);
+    // Bob cannot use the agent now: it looks like an unknown agent.
+    expect(await outside(gateway, "bob", body)).toEqual({ status: 404, body: { error: "No agent that you can use has this ID." } });
+    expect(await outside(gateway, "bob", { ...body, agent: "nobody" })).toEqual({ status: 404, body: { error: "No agent that you can use has this ID." } });
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);

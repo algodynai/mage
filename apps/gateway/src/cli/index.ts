@@ -685,6 +685,10 @@ async function loadSubagentCli(program: Command): Promise<void> {
   (await import("./subagent.js")).registerSubagentCommands(program);
 }
 
+async function loadOpenLoopCli(program: Command): Promise<void> {
+  (await import("./open-loops.js")).registerOpenLoopCommands(program);
+}
+
 async function loadWebhooksCli(program: Command): Promise<void> {
   (await import("./webhooks.js")).registerWebhookCommands(program);
 }
@@ -931,6 +935,7 @@ const registrars: Record<string, (program: Command) => void | Promise<void>> = {
   heartbeat: registerAgentCommands,
   agents: loadAgentsMigrateCli,
   subagents: loadSubagentCli,
+  "open-loops": loadOpenLoopCli,
   webhooks: loadWebhooksCli,
   user: loadUserTokenCli,
   notify: loadNotifyCli,

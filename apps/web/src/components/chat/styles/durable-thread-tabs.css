@@ -752,22 +752,6 @@
   font-size: 12px;
 }
 
-/* Shared Nova indicator for thread tabs, popup rows and subagent activity. */
-.durable-thread-nova {
-  display: inline-block;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  transition: opacity 120ms;
-  --e1: var(--accent);
-  --e2: oklch(from var(--accent) calc(l + 0.1) calc(c * .75) h);
-  --e3: oklch(from var(--accent) calc(l + 0.04) calc(c * .9) h);
-}
-.durable-thread-nova canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
 /* A menu that lists every thread (rooms on a phone) marks the open one and splits Open from Closed. */
 .durable-thread-row .durable-thread-row-title {
   display: flex;

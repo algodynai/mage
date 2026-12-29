@@ -3,6 +3,7 @@ import { registerNova } from "../../lib/nova";
 import { Activity, type AgentRunMaps } from "./Activity";
 import { AssistantText } from "./ChatBlocks";
 import { feedActivityRows, lastActivityFailed, markActive, type AnswerPart } from "./FeedTranscript";
+import "./RunNova.css";
 
 /** Which steps are open, by activity line. */
 export type TraceDisclosures = Map<number, Map<string, boolean>>;

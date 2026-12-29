@@ -1,5 +1,6 @@
 import { A, useNavigate } from "@solidjs/router";
 import { createComputed, createMemo, createSignal, createUniqueId, For, Show, onCleanup } from "solid-js";
+import { useDurableMode } from "../../api/durable-mode";
 import type { ScheduleJob } from "../../api/schedules";
 import { connectHref } from "../../lib/connect-href";
 import { createLiveClock } from "../../lib/live-clock";
@@ -33,6 +34,7 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
   const actions = props.state.actions;
   const navigate = useNavigate();
   const panelId = createUniqueId();
+  const durable = useDurableMode();
   const [formOpen, setFormOpen] = createSignal(false);
   const [tab, setTab] = createSignal<Tab>("active");
   const [notice, setNotice] = createSignal<{ text: string; undo?: () => void }>();
@@ -240,7 +242,7 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
   }
 
   function row(job: ScheduleJob, inSection: boolean) {
-    const { mode, attribution, enabled, toggling, canToggle, toggleTitle, deleteTitle, modeTitle, canChangeMode } = actions.forJob(job);
+    const { alertsTitle, canChangeAlerts, mode, attribution, enabled, toggling, canToggle, toggleTitle, deleteTitle, modeTitle, canChangeMode } = actions.forJob(job);
     const ranOnce = () => !enabled() && !!job.schedule.runAt && Date.parse(job.schedule.runAt) <= Date.now();
     const switchTitle = () => canToggle() && ranOnce() ? ranOnceTitle : toggleTitle();
     const lines = createMemo(() => props.state.monitoring() ? props.state.runLines(job) : []);
@@ -274,7 +276,7 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
           </Show>
           <span title={switchTitle()}><Switch aria-label={`Run ${job.name} on schedule`} checked={enabled()} busy={toggling()} title={switchTitle()}
             disabled={!canToggle() || ranOnce()} onChange={(next) => void toggle(job, next)} /></span>
-          <ActionMenu label={`More for ${job.name}`} class="chat-toolbar-button jobs-panel-more" fitViewport selection
+          <ActionMenu label={`More for ${job.name}`} class="chat-toolbar-button jobs-panel-more" menuClass="jobs-panel-menu" fitViewport selection
             trigger={<Icon name="ellipsis" aria-hidden="true" />} items={[
               ...(isPaused(job) && props.state.canRun(job) ? [{ label: "Run now", disabled: props.state.isRunning(job), onSelect: () => void runAgain(job) }] : []),
               ...(props.state.monitoring() ? [{ label: "Run history", onSelect: () => navigate(historyHref(job)) }] : []),
@@ -283,6 +285,10 @@ export function JobsPanel(props: { agentName: string; state: ReturnType<typeof c
                 disabled: !canChangeMode(option.mode), reason: modeTitle(option.mode, option.title),
                 title: option.title, onSelect: () => void actions.changeMode(job, option.mode),
               }))),
+              ...(durable() && actions.canAlert() ? [{
+                label: "Alerts in my Open loops", toggle: true, checked: actions.alertsMe(job),
+                disabled: !canChangeAlerts(), reason: alertsTitle(), onSelect: () => void actions.toggleAlerts(job),
+              }] : []),
               {
                 label: "Delete", danger: true, disabled: !canToggle(), reason: deleteTitle(),
                 onSelect: () => actions.openDelete(job),

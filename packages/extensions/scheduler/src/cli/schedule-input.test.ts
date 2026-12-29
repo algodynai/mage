@@ -83,6 +83,10 @@ describe("jobKind", () => {
 });
 
 describe("parseDeliverFlag", () => {
+  it("takes a person of Open loops by email or ID", () => {
+    expect(parseDeliverFlag("openLoops:user:ada@example.test")).toEqual([{ target: "openLoops", user: "ada@example.test" }]);
+  });
+
   it("parses a channel target", () => {
     expect(parseDeliverFlag("slack:channel:C0123")).toEqual([
       { target: "slack", channel: "C0123" },

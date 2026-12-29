@@ -577,6 +577,7 @@ Native subagents do not get them.
   or `https`), `waiting?` (default `true`), and `person?` (account ID or email, multi-user
   only). The result is `{ person: { id, name }, status: "new" | "updated" }`.
 - `open_loops_withdraw`: `key`, `person?`.
+- A scheduled job with the delivery target `openLoops` posts an item with the key `job:<job id>`. Its context starts with the count and the time of the last run. A tool call, a job script and these routes cannot change or withdraw it, also with the same key.
 - Outside a run, `POST /api/me/open-loops/posts` posts and `DELETE` on the same path
   withdraws. The JSON body is `agent` and the fields of the tool. The result is the same.
   `agent` must be an agent that the caller can see and that can run in continuous sessions,

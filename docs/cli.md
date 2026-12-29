@@ -60,6 +60,8 @@ pnpm mage auth status
 
 ## Open loops
 
+For the alerts of a scheduled job, use `--deliver openLoops:user:<account ID or email>` on `mage scheduler add` or `update`. `--clear-deliver` removes all targets.
+
 ```bash
 mage open-loops post --agent my-agent --key ORC-1 --question "Which gate should open?" --context "Two gates are built."
 mage open-loops withdraw --agent my-agent --key ORC-1

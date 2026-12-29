@@ -230,3 +230,42 @@ describe("deliverRunResult", () => {
     ).resolves.toEqual([]);
   });
 });
+
+describe("a run that delivers nothing", () => {
+  const job = { id: "beds", name: "Digest", failed: false, startedAt: 0, url: "http://mage.test/run" };
+  const targets = [{ target: "openLoops", user: "local" }, { target: "slack", channel: "C0123" }];
+  const sinks = () => {
+    const settle = vi.fn(async () => {});
+    const openLoops: DeliverySink = Object.assign(vi.fn(async () => {}), { settle });
+    const slack = vi.fn(async () => {});
+    return { openLoops, settle, slack, ...context({ openLoops, slack }) };
+  };
+
+  it.each([{ response: "" }, { response: "NO_REPLY" }, { silentTick: true, response: "tick" }])(
+    "tells only the sink that asks for it, without an outcome: %j",
+    async (quiet) => {
+      const { ctx, openLoops, settle, slack } = sinks();
+      await expect(deliverRunResult({ ctx, agent, targets, run: run(quiet), job })).resolves.toEqual([]);
+      expect(settle).toHaveBeenCalledOnce();
+      expect(settle).toHaveBeenCalledWith({ agent, destination: { user: "local" }, job });
+      expect(openLoops).not.toHaveBeenCalled();
+      expect(slack).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([{ response: "Done." }, { status: "error" as const }])(
+    "does not call the hook for a run that delivers: %j",
+    async (loud) => {
+      const { ctx, settle } = sinks();
+      await deliverRunResult({ ctx, agent, targets, run: run(loud), job });
+      expect(settle).not.toHaveBeenCalled();
+    }
+  );
+
+  it("only warns when the hook fails", async () => {
+    const { ctx, settle, warn } = sinks();
+    settle.mockRejectedValue(new Error("store is read-only"));
+    await expect(deliverRunResult({ ctx, agent, targets, run: run(), job })).resolves.toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("store is read-only"));
+  });
+});

@@ -80,6 +80,35 @@ export function createScheduleActions(
     }
   };
 
+  // A person sets only their own view here. A single-user gateway has one person.
+  const isMyAlert = (target: NonNullable<ScheduleJob["deliver"]>[number]) => {
+    if (target.target !== "openLoops" || !target.user) return false;
+    const user = requester().user;
+    return singleUser() || target.user === user?.id || (!!user?.email && target.user?.toLowerCase() === user.email.toLowerCase());
+  };
+  const alertsMe = (job: ScheduleJob) => !!job.deliver?.some(isMyAlert);
+  /** Open loops covers the gateway of the page only, and a person must be known. */
+  const canAlert = () => requester().gateway === undefined && (singleUser() || !!requester().user?.id);
+  const toggleAlerts = async (job: ScheduleJob) => {
+    if (busy()) return;
+    const others = (job.deliver ?? []).filter((target) => !isMyAlert(target));
+    const deliver = alertsMe(job) ? others
+      : [...others, { target: "openLoops", user: singleUser() ? "local" : requester().user!.id }];
+    const run = mutation();
+    setBusy(job.id);
+    setError(null);
+    try {
+      await updateSchedule(run.agentId, job.id, { deliver }, run.gateway);
+    } catch (cause) {
+      if (run.live()) setError(cause instanceof Error ? cause.message : "Failed to update scheduled job.");
+    } finally {
+      if (run.live()) {
+        await refetch();
+        if (run.live()) setBusy(undefined);
+      }
+    }
+  };
+
   const toggleEnabled = async (job: ScheduleJob, enabled: boolean) => {
     if (job.id in pending()) return false;
     const run = mutation();
@@ -154,9 +183,11 @@ export function createScheduleActions(
     const modeTitle = (option: CredentialMode, title: string) => foreignMine() ? ownerOnlyTitle
       : lacksOwner(option) ? unconfirmedOwnerTitle : title;
     const canChangeMode = (option: CredentialMode) => !foreignMine() && !busy() && !lacksOwner(option);
-    return { mode, foreignMine, attribution, enabled, toggling, canToggle, toggleTitle, deleteTitle, modeTitle, canChangeMode };
+    const alertsTitle = () => foreignMine() ? ownerOnlyTitle : undefined;
+    const canChangeAlerts = () => !foreignMine() && !busy();
+    return { alertsTitle, canChangeAlerts, mode, foreignMine, attribution, enabled, toggling, canToggle, toggleTitle, deleteTitle, modeTitle, canChangeMode };
   }
 
-  return { isAdmin, singleUser, canOwn, error, setError, forJob, toggleEnabled, changeMode, confirming, deleting,
+  return { isAdmin, singleUser, canAlert, alertsMe, toggleAlerts, canOwn, error, setError, forJob, toggleEnabled, changeMode, confirming, deleting,
     deleteError, openDelete, closeDelete, confirmDelete };
 }

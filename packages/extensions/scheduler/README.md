@@ -471,6 +471,16 @@ strings, not IDs the scheduler interprets itself — see each extension's own RE
 [discord](../discord/README.md#scheduler-delivery-sink), [slack](../slack/README.md#scheduler-delivery),
 [telegram](../telegram/README.md#delivery-sink), [mattermost](../mattermost/README.md#delivery-sink).
 
+### Open loops
+
+`{ "target": "openLoops", "user": "<account ID or email>" }` puts the alert in the **Waiting for you** list of that person.
+
+- One job has one open item for each person. A new alert updates it, with a count and the time of the run.
+- A successful run with no text takes the item of a failure off the list. The item of a result stays.
+- A private job delivers to its owner only. A Team job names each person.
+- The person must have access to the agent and have Natural conversations on. A refusal is a delivery warning.
+- The item links to the run page with `enableCronMonitoring`, else to the Jobs panel.
+
 ### What gets delivered, and when a run stays silent
 
 | Run                                                                       | Delivered text                                                                                            |

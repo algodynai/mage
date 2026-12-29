@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Scheduled jobs can deliver to Open loops (`openLoops:user:<account ID or email>`). One job has one item with a count, and a failure leaves the list when the job works again. Turn it on in the job menu with **Alerts in my Open loops**.
 - Open loops page: posted questions and loops show with a link to their source. Your answer reaches the agent that posted, with the item quoted. An item without a chat gets its own thread.
 - Open loops: `mage open-loops post` and `mage open-loops withdraw` post and withdraw items from job scripts and from agents outside Mage (`/api/me/open-loops/posts`).
 - Open loops: agents post questions and loops straight into your view with `open_loops_post`, also from jobs, webhooks and job scripts, and take them back with `open_loops_withdraw`. `PUT /api/me/open-loops/handled` can save the thread of your answer.

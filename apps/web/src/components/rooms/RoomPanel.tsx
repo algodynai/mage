@@ -481,9 +481,9 @@ export function RoomPanel(props: {
             <div>
               <p class="room-panel-history-label">Agents can read your private chats</p>
               <p class="room-panel-history-help" id={historyHelp}>Each agent here can read your direct chat and private threads with it. People in this room can see private content in its replies. Turning this off does not erase what agents already read or posted.</p>
-              <Show when={historyError()}><p class="room-panel-error" role="alert">{historyError()}</p></Show>
             </div>
           </div>
+          <Show when={historyError()}><p class="room-panel-error" role="alert">{historyError()}</p></Show>
         </Show>
       </Group>
       <div ref={filesGroup}>

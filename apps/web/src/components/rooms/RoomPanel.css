@@ -59,7 +59,7 @@
 
 .room-panel-list { margin: 0; padding: 0; list-style: none; }
 .room-panel-history { display: flex; align-items: flex-start; gap: 12px; margin-top: 16px; }
-.room-panel-history p:not(.room-panel-error) { margin: 0; }
+.room-panel-history p { margin: 0; }
 .room-panel-history-label { font: 500 14px/20px var(--font); color: var(--ink); }
 .room-panel-history .room-panel-history-help { margin-top: 2px; font: 400 13px/18px var(--font); color: var(--ink-muted); }
 /* The 20px switch takes a 44px high touch area. */

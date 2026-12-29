@@ -66,6 +66,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - Open loops: questions from chats show in **Waiting for you** also with an OpenCode maintenance model. The question check now sends a session ID.
+- On desktop, a line now separates the nav rail from the page when no sidebar is docked next to the rail.
 - A closed thread of a linked room opens again: the reopen call sends no body.
 - The memory keeper of a room no longer gets the text of posted open-loop items.
 - Chat: a jump to a message no longer leaves a large blank area below the last message.

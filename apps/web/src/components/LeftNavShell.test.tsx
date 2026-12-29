@@ -24,7 +24,7 @@ vi.stubGlobal("WebSocket", OfflineSocket);
 const { LeftNavShell } = await import("./LeftNavShell");
 const { setCapabilitiesForTests, resetCapabilitiesForTests } = await import("../lib/capabilities");
 const { PageToolbar } = await import("./PageToolbar");
-const { setSidebarCollapsedPersistent, toggleSidebarCollapsed, sidebarCollapsed } = await import("../lib/layout");
+const { setSidebarCollapsedPersistent, toggleSidebarCollapsed, sidebarCollapsed, setZenMode } = await import("../lib/layout");
 const { sectionSidebars } = await import("./SectionSidebars");
 
 function mountShell(path: string, history = createMemoryHistory()) {
@@ -48,6 +48,7 @@ afterEach(() => {
   resetCapabilitiesForTests();
   localStorage.removeItem("mage:sidebar-collapsed");
   setSidebarCollapsedPersistent(false);
+  setZenMode(false);
 });
 
 describe("sidebar host", () => {
@@ -209,6 +210,61 @@ describe("the Skills sidebar", () => {
       toggle().click();
       expect(takesSpace()).toBe(true);
       expect(slotOf().getAttribute("aria-hidden")).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+});
+
+// The page container carries the line between the rail and the page; jsdom draws nothing, so read the state.
+const railEdge = () => document.querySelector(".left-nav-main")!.classList.contains("rail-edge");
+
+describe("the edge between the rail and the page", () => {
+  it.each(["/open-loops", "/agents", "/orchestrator"].flatMap((path) => [[path, false], [path, true]] as const))(
+    "shows on %s, a page without a sidebar (collapsed=%s)", (path, collapsed) => {
+      setCapabilitiesForTests({});
+      setSidebarCollapsedPersistent(collapsed);
+      const { dispose } = mountShell(path);
+      try {
+        expect(railEdge()).toBe(true);
+      } finally {
+        dispose();
+      }
+    });
+
+  it("shows on Chats only while the sidebar is collapsed", () => {
+    setCapabilitiesForTests({});
+    setSidebarCollapsedPersistent(true);
+    const { dispose } = mountShell("/chat/x");
+    try {
+      expect(railEdge()).toBe(true);
+      toggle().click();
+      expect(railEdge()).toBe(false);
+      toggle().click();
+      expect(railEdge()).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(["/agents", "/chat/x"])("does not show on a phone on %s", (path) => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    setCapabilitiesForTests({});
+    const { dispose } = mountShell(path);
+    try {
+      expect(railEdge()).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(["/agents", "/chat/x"])("does not show in zen mode on %s", (path) => {
+    setCapabilitiesForTests({});
+    setSidebarCollapsedPersistent(true);
+    setZenMode(true);
+    const { dispose } = mountShell(path);
+    try {
+      expect(railEdge()).toBe(false);
     } finally {
       dispose();
     }

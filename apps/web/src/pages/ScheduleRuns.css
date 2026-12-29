@@ -4,6 +4,8 @@
   border-start-start-radius: var(--r-lg);
   box-shadow: inset 1px 1px 0 var(--line);
 }
+/* This panel already draws the line, so the shell edge would double it. */
+.left-nav-main.rail-edge:has(> .schedule-runs-page) { border-left: 0; background: none; }
 
 .schedule-runs {
   box-sizing: border-box;

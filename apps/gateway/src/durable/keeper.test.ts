@@ -573,3 +573,11 @@ it("gives the daily check the whole prompt budget, so that the end of a note sta
   const { calls } = await keeperRun({ memory: { ...emptyMemory(), topics }, replies: [] });
   expect(calls[1]!.prompt.topics).toContainEqual(expect.objectContaining({ id: "t_5", note }));
 });
+
+it("clears the waiting fields from a reply without a note, and keeps the stored note", async () => {
+  const { memory, report } = await keeperRun({ memory: withGate(), replies: ['{"topics":[{"id":"t_1","waitsOn":null,"question":null,"due":null}]}'] });
+  expect(report.status).toBe("ok");
+  expect(memory.topics).toEqual([
+    { id: "t_1", kind: "open", title: "Gate", note: "Work stopped.", refs: [], updatedAt: NOW },
+  ]);
+});

@@ -171,6 +171,8 @@ const keeperResult = z.object({
   topics: z.array(z.union([
     topicChange.extend({ id: z.string().min(1), kind: topicKind.optional(), title: note.optional(), resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
     topicChange.extend({ id: z.undefined(), kind: topicKind, title: note, resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
+    // Only clears the waiting fields. A prompt can clip a note, so the keeper must not have to send it back.
+    z.object({ id: z.string().min(1), waitsOn: z.null(), question: z.unknown(), due: z.unknown(), refs: z.array(z.string()).optional() }).strict(),
   ])),
   drift: z.array(change).default([]),
 });
@@ -203,6 +205,13 @@ export function applyKeeperResult(
     if (change.id !== undefined) {
       const existing = topics.get(change.id);
       if (!existing || !editable.has(existing.id)) continue;
+      if (!("note" in change)) {
+        const next = withWaiting(existing, change);
+        if (!sameTopic(next, existing)) next.updatedAt = at;
+        topics.set(existing.id, next);
+        changed.add(existing.id);
+        continue;
+      }
       reasons.set(existing.id, change.note.slice(0, MAX_NOTE_CHARS));
       if (change.dropped) {
         topics.delete(existing.id);

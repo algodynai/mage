@@ -15,6 +15,22 @@ let held: Set<string>;
 let failed: Set<string>;
 let refusal: number | undefined;
 let requests: string[];
+let sockets: FakeSocket[];
+
+/** A socket that stays closed until a test opens it. */
+class FakeSocket {
+  static OPEN = 1;
+  readyState = 0;
+  onopen?: () => void;
+  onclose?: () => void;
+  constructor() { sockets.push(this); }
+  send() {}
+  close() { this.readyState = 3; this.onclose?.(); }
+  open() { this.readyState = 1; this.onopen?.(); }
+}
+const openSockets = () => sockets.filter((socket) => socket.readyState === 0).forEach((socket) => socket.open());
+const reads = (part: string, id = "quince") => requests.filter((path) => path === `/api/agents/${id}/${part}`).length;
+const settle = () => new Promise((done) => setTimeout(done, 400));
 let dispose: (() => void) | undefined;
 
 beforeEach(() => {
@@ -22,11 +38,12 @@ beforeEach(() => {
   failed = new Set();
   refusal = undefined;
   requests = [];
+  sockets = [];
   setCapabilitiesForTests({ multiUser: false });
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
-  vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 0; send() {} close() {} });
+  vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input), location.origin);
     requests.push(pathname);
@@ -212,4 +229,90 @@ it.each([
   expect(peekCached(key)).toBeUndefined();
   expect(feedFetch.mock.calls.filter(([input]) => String(input).includes("/feed?"))).toHaveLength(1);
   vi.restoreAllMocks();
+});
+
+it.each([
+  { path: "/chat/quince", name: "on Main" },
+  { path: "/chat/quince?thread=t_1", name: "on a thread" },
+])("asks for the thread list one time per visit $name", async ({ path }) => {
+  const view = open(path);
+  await waitFor(() => expect(view.textContent).toContain("Notes from quince"));
+  await waitFor(() => expect(reads("threads")).toBe(1));
+  openSockets();
+  await settle();
+  expect(reads("threads")).toBe(1);
+});
+
+it("shows a reply that ended after the cached answer of a thread", async () => {
+  clearCached();
+  const message = (text: string) => ({
+    items: [{ id: "m_1", role: "assistant" as const, text, timestamp: 1, toolCallCount: 0 }],
+    hasBefore: false, hasAfter: false, live: null,
+  });
+  putCached(chatFeedKey("quince", "t_1"), message("Still at work"));
+  const base = fetch;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    if (!String(input).includes("/feed?")) return base(input);
+    return Promise.resolve(json(message("Finished reply")));
+  }));
+  const view = open("/chat/quince?thread=t_1");
+  await waitFor(() => expect(view.textContent).toContain("Still at work"));
+  await waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+  await settle();
+  openSockets();
+  await waitFor(() => expect(view.textContent).toContain("Finished reply"));
+  await settle();
+  expect(reads("threads")).toBe(1);
+});
+
+it.each([
+  { path: "/chat/quince", feed: false, name: "on Main" },
+  { path: "/chat/quince?thread=t_1", feed: true, name: "on a thread" },
+])("reads again after a dropped connection $name", async ({ path, feed }) => {
+  const view = open(path);
+  await waitFor(() => expect(view.textContent).toContain("Notes from quince"));
+  await settle();
+  openSockets();
+  await settle();
+  const before = { threads: reads("threads"), feed: reads("feed") };
+  sockets.filter((socket) => socket.readyState === 1).forEach((socket) => socket.close());
+  // The client connects again after one second.
+  await new Promise((done) => setTimeout(done, 1100));
+  openSockets();
+  await waitFor(() => expect(reads("threads")).toBeGreaterThan(before.threads));
+  if (feed) await waitFor(() => expect(reads("feed")).toBeGreaterThan(before.feed));
+});
+
+it("shows the last known tabs of an agent at once on a return visit, then refreshes them", async () => {
+  clearCached();
+  const thread = (id: string, title: string) => ({ id, title, preview: "", createdAt: 1, order: 1, lastActivityAt: 1, closed: false, generation: 1 });
+  const lists: Record<string, ReturnType<typeof thread>[]> = { quince: [thread("t_1", "Jam")], medlar: [thread("t_2", "Jelly")] };
+  let answer: (() => void) | undefined;
+  let hold = false;
+  const base = fetch;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const id = new URL(String(input), location.origin).pathname.match(/^\/api\/agents\/(\w+)\/threads$/)?.[1];
+    if (!id) return base(input);
+    if (!hold) return Promise.resolve(json(lists[id]));
+    return new Promise<Response>((resolve) => { answer = () => resolve(json([thread("t_3", "Marmalade")])); });
+  }));
+  const view = open("/chat/quince");
+  const tabs = () => [...view.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent?.trim());
+  await waitFor(() => expect(tabs()).toEqual(["Main", "Jam"]));
+  getByRole(view, "link", { name: "Open Medlar" }).click();
+  await waitFor(() => expect(tabs()).toEqual(["Main", "Jelly"]));
+  hold = true;
+  getByRole(view, "link", { name: "Open Quince" }).click();
+  await waitFor(() => expect(view.textContent).toContain("Notes from quince"));
+  expect(tabs()).toEqual(["Main", "Jam"]);
+  await waitFor(() => expect(answer).toBeDefined());
+  answer!();
+  await waitFor(() => expect(tabs()).toEqual(["Main", "Marmalade"]));
+
+  // The page also shows them when it mounts again.
+  dispose?.();
+  document.body.innerHTML = "";
+  answer = undefined;
+  const again = open("/chat/quince");
+  await waitFor(() => expect([...again.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent?.trim())).toEqual(["Main", "Marmalade"]));
 });

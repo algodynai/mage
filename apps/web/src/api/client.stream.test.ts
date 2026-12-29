@@ -302,6 +302,43 @@ describe("subscribeToSession", () => {
 
     cleanup();
   });
+
+  it("reloads the history of a linked legacy chat on the first open", () => {
+    const onHistoryUpdated = vi.fn();
+    const cleanup = subscribeToSession("pom@ams", "main", { onHistoryUpdated }, undefined, true);
+
+    MockWebSocket.instances[0].open();
+
+    expect(onHistoryUpdated).toHaveBeenCalledTimes(1);
+    cleanup();
+  });
+
+  it.each([
+    { steps: ["open"], events: { first: 1, history: 0 }, name: "a clean first open" },
+    { steps: ["open", "close", "open"], events: { first: 1, history: 1 }, name: "a reconnect" },
+    { steps: ["close", "open"], events: { first: 0, history: 1 }, name: "a first attempt that failed" },
+  ])("does not reload a Durable chat that lost nothing: $name", ({ steps, events }) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", { location: { protocol: "http:", host: "localhost:5173" }, setTimeout, clearTimeout });
+    const onHistoryUpdated = vi.fn();
+    const onFirstOpen = vi.fn();
+    const onConnected = vi.fn();
+    const cleanup = subscribeToSession("agent-1", "main", { onHistoryUpdated, onFirstOpen, onConnected }, undefined, true);
+
+    for (const step of steps) {
+      const socket = MockWebSocket.instances.at(-1)!;
+      if (step === "open") socket.open();
+      else {
+        socket.close();
+        vi.advanceTimersByTime(1000);
+      }
+    }
+
+    expect({ first: onFirstOpen.mock.calls.length, history: onHistoryUpdated.mock.calls.length }).toEqual(events);
+    expect(onConnected).toHaveBeenCalledTimes(steps.filter((step) => step === "open").length);
+    cleanup();
+    vi.useRealTimers();
+  });
 });
 
 describe("subscribeToRealtime", () => {

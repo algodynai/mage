@@ -990,6 +990,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     draftActive: threads.draftActive,
     durableLive: () => feed()?.live(),
     durableThreadId: threadId,
+    // The snapshot of this read also refreshes the subagents and the agent runs.
+    onDurableThreadOpen: () => feedChat()?.watch?.refresh(true),
     onDurableSubagentChanged: (event) => feedChat()?.subagents.changed(event),
     onDurableAgentRunChanged: (event) => { feedChat()?.agentRuns.changed(event); conversations()?.changed(event); },
     onDurableEvent: (type, id) => {

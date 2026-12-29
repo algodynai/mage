@@ -1,3 +1,4 @@
+import { threadListKey } from "../../api/agents";
 import type { RoomThread } from "../../api/rooms";
 import { closeThread, deleteThread, fetchThreads, renameThread, reopenThread, saveThreadOrder, startThread, type DurableThread } from "../../api/durable";
 
@@ -26,6 +27,8 @@ export type ThreadApi = {
   allThreadsInMenu: boolean;
   /** The conversation takes no new thread (an archived room). Starting one is refused, existing threads stay readable. */
   canStart?(): boolean;
+  /** Where the last known list is kept, to show it before a new read ends. Rooms keep none. */
+  cacheKey?(key: string): string;
   list(key: string): Promise<ThreadRow[]>;
   start(key: string, messageId?: string): Promise<ThreadRow>;
   close(key: string, thread: ThreadRow): Promise<ThreadRow>;
@@ -42,6 +45,7 @@ export const durableThreadApi: ThreadApi = {
   unreadMarks: true,
   workingSource: "agent",
   allThreadsInMenu: false,
+  cacheKey: (agentId) => threadListKey(agentId),
   list: fetchThreads,
   start: startThread,
   close: closeThread,

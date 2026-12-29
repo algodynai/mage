@@ -42,6 +42,11 @@ export type SubscriptionCallbacks = {
   onConnected?: () => void;
   /** The socket closed and the page did not stop it. */
   onDisconnected?: () => void;
+  /**
+   * A Durable chat gives this. A first connection that loses nothing calls it, not `onHistoryUpdated`.
+   * The page read its data a moment before, so it needs no full reload.
+   */
+  onFirstOpen?: () => void;
 };
 
 export function subscribeToSession(
@@ -52,6 +57,8 @@ export function subscribeToSession(
   reconnect = false,
   deviceChat?: string,
 ): RealtimeSubscription {
+  // A failed or dropped connection can hide events, so each later open reloads the history.
+  let missed = false;
   return subscribeToRealtime({
     interests: [{ type: "session", agentId, sessionKey, sessionId, deviceChat },
       ...(callbacks.onSubagentChanged ? [{ type: "subagents" as const }] : []),
@@ -59,9 +66,13 @@ export function subscribeToSession(
     reconnect,
     onOpen: () => {
       callbacks.onConnected?.();
-      callbacks.onHistoryUpdated?.();
+      if (callbacks.onFirstOpen && !missed) callbacks.onFirstOpen();
+      else callbacks.onHistoryUpdated?.();
     },
-    onClose: () => callbacks.onDisconnected?.(),
+    onClose: () => {
+      missed = true;
+      callbacks.onDisconnected?.();
+    },
     onEvent: (event) => {
       if (event.type === "subagent_changed") {
         callbacks.onSubagentChanged?.(event);

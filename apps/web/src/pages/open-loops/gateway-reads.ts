@@ -43,6 +43,8 @@ export function createGatewayReads(on: {
   const again = new Set<GatewayName>();
   const counts = new Map<GatewayName, number>();
   const agents = new Map<string, Map<string, string>>();
+  /** Who waits for a list of a read with the number `from` or a later one. */
+  const waiters = new Set<{ gateway: GatewayName; from: number; done: (listed: boolean) => void }>();
   let stopped = false;
 
   const update = (gateway: string, change: Link) => setLinks((current) => {
@@ -58,6 +60,7 @@ export function createGatewayReads(on: {
     counts.set(gateway, number);
     // A read that ran already when **Try again** was pressed is not the read of the button.
     const retry = gateway !== undefined && !!links()?.get(gateway)?.retrying;
+    let listed = false;
     try {
       const list = await fetchOpenLoops(gateway);
       if (gone(gateway)) return;
@@ -71,6 +74,7 @@ export function createGatewayReads(on: {
         update(gateway, { settled: true, answers: true, down: undefined, retrying: false });
         if (!answers) on.answered(gateway);
       } else on.listed(gateway, list, number);
+      listed = true;
     } catch (error) {
       if (gone(gateway)) return;
       if (gateway === undefined) return on.failed();
@@ -87,6 +91,11 @@ export function createGatewayReads(on: {
       });
     } finally {
       busy.delete(gateway);
+      for (const waiter of [...waiters]) {
+        if (waiter.gateway !== gateway || (number < waiter.from && !gone(gateway))) continue;
+        waiters.delete(waiter);
+        waiter.done(listed);
+      }
       on.done();
       if (again.delete(gateway) && !gone(gateway)) void read(gateway);
     }
@@ -114,6 +123,11 @@ export function createGatewayReads(on: {
       void read(undefined);
       void readLinks();
     },
+    /** Reads one list again. True when a read that starts from now on gave the list. */
+    next: (gateway: GatewayName) => new Promise<boolean>((done) => {
+      waiters.add({ gateway, from: (counts.get(gateway) ?? 0) + 1, done });
+      void read(gateway);
+    }),
     retry: (gateway: string) => {
       if (links()?.get(gateway)?.retrying) return;
       update(gateway, { retrying: true });

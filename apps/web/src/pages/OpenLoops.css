@@ -143,6 +143,8 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
 .open-loops-group b { font: 600 13px/18px var(--font); }
 .open-loops-group .open-loops-count { margin-left: -2px; }
 .open-loops-note { color: var(--ink-muted); font: 400 13px/18px var(--font); }
+/* 16px between the count and the words after it. */
+.open-loops-count + .open-loops-note { margin-left: 6px; }
 .open-loops-chevron { flex: none; margin-left: auto; color: var(--ink-faint); transition: transform var(--dur-2) var(--ease); }
 .open-loops-group[aria-expanded="true"] .open-loops-chevron { transform: rotate(90deg); }
 .open-loops-stack { display: flex; flex: none; }
@@ -153,6 +155,13 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
 .open-loops-line > div { min-width: 0; }
 .open-loops-line > div > p:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open-loops-line .open-loops-place { margin-top: 0; }
+.open-loops-closed li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: 12px; align-items: start; padding: 10px 12px; }
+.open-loops-closed li > div { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.open-loops .open-loops-closed p { margin: 2px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.open-loops .open-loops-closed p:first-child { margin: 0; color: var(--ink); font: 400 14px/20px var(--font); }
+.open-loops-closed b { color: var(--ink); font-weight: 500; }
+/* The page sets the font of its buttons. */
+.open-loops .open-loops-closed .ui-button { font: 500 13px/18px var(--font); }
 
 .open-loops-skeleton > div { display: flex; align-items: center; gap: 12px; padding: 12px; }
 .open-loops-skeleton i { display: block; height: 12px; border-radius: 4px; background: var(--field); }
@@ -186,6 +195,8 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
   .open-loops-say { -webkit-line-clamp: 3; }
   .open-loops-group { min-height: 48px; }
   .open-loops-group b { white-space: nowrap; }
+  .open-loops .open-loops-closed p:first-child { font-size: 15px; line-height: 21px; }
+  .open-loops .open-loops-closed .ui-button { height: 44px; }
   .open-loops .open-loops-more { height: 44px; margin-left: 35px; }
   .open-loops-links { margin-top: 0; }
   /* 16px: a phone does not zoom in. */

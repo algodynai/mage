@@ -241,6 +241,8 @@ Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** s
 
 The header counts the questions and memory loops that wait. A dot on the **Open loops** rail icon shows on every page while one of them waits. Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
 
+**Closed by agents** is the last row, and it is closed at each visit. It counts the items that agents and their memory keepers [closed](api.md#closed-by-agents) in the last 7 days, newest first, from this gateway and the linked ones. It also says how many were closed without your answer. Open, each item shows who closed it, when and why, with **Reopen**. **Reopen** puts a question, a posted item or a memory loop back in its section, and reopens a thread. The page then opens the item, and **Still open** when the item is there. When the reopened thread has no row, a question or a posted loop of that thread opens. A thread that you handled after its last message does not show again. A failed reopen keeps the item and says why. **Reopen** is off in an impersonated session. **J**, **K** and **E** skip these items.
+
 **Phone width** (768 px and below): the page title and **New task** are in the top bar, and the summary line stays below it while the list scrolls. A tap on an item opens it full screen, as a dialog:
 
 - The bar has **Back**, the position in the section ("1 of 27"), **Previous**, **Next** and the close action. **Previous** and **Next** stop at the ends of the section.

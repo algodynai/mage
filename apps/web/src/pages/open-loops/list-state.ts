@@ -1,12 +1,12 @@
 import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
-import { fetchOpenLoopExchange, setOpenLoopHandled, type OpenLoop, type OpenLoopExchange, type OpenLoopList } from "../../api/open-loops";
+import { fetchOpenLoopExchange, setOpenLoopHandled, type ClosedLoop, type OpenLoop, type OpenLoopExchange, type OpenLoopList } from "../../api/open-loops";
 import type { GatewayName } from "../../api/gateway";
 import { markRoomRead } from "../../api/rooms";
 import { impersonationStatus, refetchImpersonationStatus } from "../../components/ImpersonationBanner";
 import { capabilities } from "../../lib/capabilities";
 import { markAgentReadAt } from "../../lib/agent-activity";
 import { refreshRooms } from "../../lib/rooms";
-import { closeItem, closeWord, inClosedThreads } from "./close";
+import { closeItem, closeWord, inClosedThreads, reopenItem, sameThread } from "./close";
 import { createGatewayReads } from "./gateway-reads";
 import { roomOf } from "./linked";
 import { attempt, sendRedirect, sendReply, type Recipient, type Sending } from "./reply";
@@ -78,6 +78,11 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   const [lists, setLists] = createSignal<ReadonlyMap<GatewayName, OpenLoop[]>>(new Map());
   const list = createMemo(() => [...lists()].sort(([a], [b]) => (a ?? "").localeCompare(b ?? "")).flatMap(([, items]) => items));
   const setList = (gateway: GatewayName, items: OpenLoop[]) => setLists((current) => new Map(current).set(gateway, items));
+  // What agents closed, as each gateway gave it.
+  const [closes, setCloses] = createSignal<ReadonlyMap<GatewayName, ClosedLoop[]>>(new Map());
+  const setClosesOf = (gateway: GatewayName, items: ClosedLoop[]) =>
+    setCloses((current) => new Map(current).set(gateway, items));
+  const agentClosed = createMemo(() => [...closes().values()].flat().sort((a, b) => b.closed.at - a.closed.at));
   const [questionCheck, setQuestionCheck] = createSignal(true);
   const [failed, setFailed] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
@@ -153,7 +158,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   };
 
   /** A list of one gateway. It changes nothing of the items of another one. */
-  const apply = (gateway: GatewayName, { items, questionCheck }: OpenLoopList, read: number) => {
+  const apply = (gateway: GatewayName, { items, closed = [], questionCheck }: OpenLoopList, read: number) => {
     const focused = document.activeElement;
     // A row that is drawn again leaves the document, so its item ID is read first.
     const id = focused?.closest<HTMLElement>(".open-loops-item")?.dataset.id;
@@ -161,6 +166,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       setClosed((current) => new Map([...current]
         .filter(([, hidden]) => hidden.gateway !== gateway || hidden.last >= read)));
       setList(gateway, items);
+      setClosesOf(gateway, closed);
       if (gateway === undefined) {
         setQuestionCheck(questionCheck);
         setFailed(false);
@@ -232,6 +238,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     const others = <T extends Open>(rows: ReadonlyMap<string, T>) =>
       new Map([...rows].filter(([, row]) => row.item.gateway !== gateway));
     setLists((current) => new Map([...current].filter(([name]) => name !== gateway)));
+    setCloses((current) => new Map([...current].filter(([name]) => name !== gateway)));
     setDrafts(others);
     setKept(others);
     setClosing(others);
@@ -245,7 +252,10 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     },
     // The next read repairs the list of this gateway.
     failed: () => setFailed(true),
-    silent: (gateway) => setList(gateway, []),
+    silent: (gateway) => batch(() => {
+      setList(gateway, []);
+      setClosesOf(gateway, []);
+    }),
     removed: (gateway) => {
       unlinked(gateway);
       forget(gateway);
@@ -436,6 +446,42 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     }
   };
 
+  /** The row that shows a reopened item. A question or a posted loop can stand for a thread without a row. */
+  const rowOf = (item: ClosedLoop) => {
+    const listed = (lists().get(item.gateway) ?? []).filter(({ status }) => status !== "working");
+    return listed.find(({ id }) => id === item.id) ?? (item.type !== "thread" ? undefined : listed.find((other) =>
+      (other.type === "question" || (other.type === "loop" && other.place.kind !== "memory")) && sameThread(item, other)));
+  };
+
+  const reopening = new Set<string>();
+  /** Undefined when nothing was reopened. `opened` is the ID of the row that opened. */
+  const reopen = async (item: ClosedLoop): Promise<{ opened?: string } | undefined> => {
+    if (reopening.has(item.id)) return;
+    reopening.add(item.id);
+    try {
+      await reopenItem(item);
+      // The reason of a try that failed is no more true.
+      setNotice((shown) => shown?.failed ? undefined : shown);
+      // A read that runs already can be older than the reopen.
+      const listed = await reads.next(item.gateway);
+      if (disposed) return;
+      // Without a new list the item still leaves: it is open again.
+      if (!listed) {
+        setClosesOf(item.gateway, (closes().get(item.gateway) ?? []).filter(({ id }) => id !== item.id));
+      }
+      const found = listed ? rowOf(item) : undefined;
+      if (found) openRow({ item: found, section: sectionOf(found) });
+      setAnnouncement("");
+      queueMicrotask(() => setAnnouncement("Reopened"));
+      return { opened: found?.id };
+    } catch (error) {
+      show({ text: `Couldn’t reopen. ${reason(error)}`, failed: true });
+      void refresh();
+    } finally {
+      reopening.delete(item.id);
+    }
+  };
+
   const type = (item: OpenLoop, text: string) => {
     const section = open()?.item.id === item.id ? open()!.section : sectionOf(item);
     setDrafts((current) => {
@@ -522,6 +568,8 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     isQuiet: (id: string) => rows().quiet.some((item) => item.id === id),
     item: (id: string) => rows().byId.get(id),
     working: () => rows().working,
+    agentClosed,
+    reopen,
     isOpen: (id: string) => open()?.item.id === id,
     /** Where the open item is in its section, and the items before and after it. */
     position: () => {

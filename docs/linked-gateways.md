@@ -26,7 +26,7 @@ See [remote configuration transport](relay-configuration.md) for the API and pag
 ## Open loops of a linked gateway
 
 The [Open loops page](web-ui.md#open-loops) shows the items of each linked gateway. You can reply to an item,
-close it, undo that, give it to an agent of another gateway and start a task with a linked agent
+close it, undo that, reopen what its agents closed, give it to an agent of another gateway and start a task with a linked agent
 ([API](api.md#linked-gateways)). The rail dot also shows when only a linked item waits. The linked gateway shows only what the account of your link can see there.
 The list read sends nothing of this computer to it. A redirect or a new task sends your text to the gateway of
 the agent that you pick, and a redirect also sends the quote and its link. A reply that you read here in the chat of a linked agent is read there too.

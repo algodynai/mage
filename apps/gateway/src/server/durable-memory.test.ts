@@ -50,7 +50,7 @@ it("drops an open loop from the caller's memory and keeps it gone after restart"
   }
 }, 20_000);
 
-it("rejects an unknown topic and a stale confirmation for a reused topic ID", async () => {
+it("rejects an unknown topic and a stale confirmation for a dropped topic ID", async () => {
   const gateway = await startDurableTestGateway({ keeper: { turns: 1 } });
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete")
@@ -73,12 +73,12 @@ it("rejects an unknown topic and a stale confirmation for a reused topic ID", as
 
     expect((await gateway.send("local", "The inspection is done. The roof needs repair.", { clientSendId: "repair" })).status).toBe(202);
     await vi.waitFor(async () => expect(await memory()).toMatchObject({
-      topics: [{ id: "t_1", title: "Roof repair" }],
+      topics: [{ id: "t_2", title: "Roof repair" }],
     }));
     const stale = await dropTopic(gateway, "local", "t_1", "Lantern inspection");
     expect(stale.status).toBe(409);
     expect(await stale.json()).toEqual({ error: "Topic changed or gone" });
-    expect(await memory()).toMatchObject({ topics: [{ id: "t_1", title: "Roof repair" }] });
+    expect(await memory()).toMatchObject({ topics: [{ id: "t_2", title: "Roof repair" }] });
   } finally {
     await gateway.close();
     complete.mockRestore();
@@ -603,6 +603,7 @@ it("keeps agent drops and resolutions when a pending keeper reply edits the same
     .mockResolvedValueOnce(JSON.stringify({ topics: [
       { kind: "open", title: "Old order", note: "Waiting for a cancellation." },
       { kind: "open", title: "Delivery gate", note: "A gate needs choosing." },
+      { kind: "open", title: "Seed bags", note: "Waiting for a count.", waitsOn: "user", question: "How many bags?" },
     ] }))
     .mockResolvedValueOnce('{"topics":[]}')
     .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
@@ -611,7 +612,8 @@ it("keeps agent drops and resolutions when a pending keeper reply edits the same
     gateway.script("Both items are pending.", "I checked the inventory.",
       { tool: "topics_update", id: "drop-order", args: { id: "t_1", action: "drop" } },
       { tool: "topics_update", id: "resolve-gate", args: { id: "t_2", action: "resolve", note: "Use the south gate." } },
-      "Updated both items.",
+      { tool: "topics_update", id: "ask-bags", args: { id: "t_3", action: "save", question: "How many large bags?" } },
+      "Updated the items.",
     );
     expect((await send("Track the order and gate.", "track")).status).toBe(202);
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"]]));
@@ -623,11 +625,13 @@ it("keeps agent drops and resolutions when a pending keeper reply edits the same
     release(JSON.stringify({ topics: [
       { id: "t_1", kind: "open", note: "Keep tracking the order." },
       { id: "t_2", kind: "open", note: "Keep looking for a gate." },
+      { id: "t_3", note: "Waiting for a count.", waitsOn: null },
       { kind: "open", title: "Crate count", note: "Waiting for a count." },
     ] }));
     await vi.waitFor(() => expect(onBatch.mock.calls).toEqual([["committed"], ["committed"], ["committed"]]));
     expect(await (await gateway.request("local", "/api/agents/pilot/memory")).json()).toMatchObject({ topics: [
-      { id: "t_1", kind: "open", title: "Crate count" },
+      { id: "t_4", kind: "open", title: "Crate count" },
+      { id: "t_3", kind: "open", title: "Seed bags", waitsOn: "user", question: "How many large bags?" },
       { id: "t_2", kind: "decision", title: "Delivery gate", note: "Use the south gate." },
     ] });
   } finally {
@@ -1686,6 +1690,13 @@ it("legacy memory docs load unchanged and the memory API falls back to stored ti
       const memory = await gatewayMemory(gateway) as { topics: { id: string; updatedAt: number | null }[] };
       expect(memory.topics.find(({ id }) => id === "t_1")?.updatedAt).toEqual(expect.any(Number));
     });
+    expect((await dropTopic(gateway, "local", "t_2", "Stamped loop")).status).toBe(204);
+    expect((await gatewayMemory(gateway) as { topics: { id: string }[] }).topics.map(({ id }) => id)).toEqual(["t_1"]);
+    expect(await gatewayMemory(gateway)).not.toHaveProperty("closed");
+    expect((await storedMemoryDoc(gateway))?.closed).toEqual([{
+      id: "t_2", kind: "open", title: "Stamped loop", note: "Seeded with a stored date.", refs: [], createdAt: 111, updatedAt: 222,
+      closed: { by: "user:local", at: expect.any(Number) },
+    }]);
   } finally {
     await gateway.close();
     complete.mockRestore();
@@ -1725,6 +1736,92 @@ it("manual keeper run: Alice's run never reads or changes Bob's memory", async (
     expect(JSON.stringify(report)).not.toContain("Bob loop");
     expect(await gatewayMemory(gateway, "alice")).toMatchObject({ topics: [{ title: "Alice loop" }] });
     expect(await gatewayMemory(gateway, "bob")).toMatchObject({ topics: [{ title: "Bob loop" }] });
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("saves a loop that waits for a person and keeps only a record once the agent closes it", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { turns: 1 } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const prompts: string[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    prompts.push(prompt);
+    return '{"topics":[]}';
+  });
+  const loop = {
+    title: "Gate choice", note: "The order waits for a gate.",
+    waitsOn: "user", question: "Which gate do we use?", due: "2027-01-08",
+  };
+  const stored = { id: "t_1", kind: "open", refs: [], ...loop };
+  try {
+    gateway.script(
+      { tool: "topics_update", id: "save", args: { action: "save", ...loop } },
+      { tool: "topics_get", id: "get" },
+      "Saved.",
+    );
+    expect((await gateway.send("local", "Choose a gate later.", { clientSendId: "save" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(toolValue(gateway, "get")).toMatchObject({ topics: [stored] });
+    expect(await gatewayMemory(gateway)).toMatchObject({ topics: [{ id: "t_1", ...loop }] });
+
+    gateway.script(
+      { tool: "topics_update", id: "close", args: { id: "t_1", action: "drop", note: "The south gate is built." } },
+      { tool: "topics_get", id: "after" },
+      "Closed.",
+    );
+    const seen = prompts.length;
+    expect((await gateway.send("local", "The south gate is built.", { clientSendId: "close" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(toolValue(gateway, "after")).toEqual({ topics: [] });
+    await vi.waitFor(() => expect(prompts.slice(seen).some((prompt) => JSON.parse(prompt).messages)).toBe(true));
+    for (const prompt of prompts.slice(seen)) expect(JSON.parse(prompt).topics).toEqual([]);
+
+    await gateway.restart();
+    expect((await storedMemoryDoc(gateway))?.closed).toMatchObject([
+      { ...stored, closed: { by: "agent", at: expect.any(Number), reason: "The south gate is built." } },
+    ]);
+  } finally {
+    await gateway.close();
+    complete.mockRestore();
+  }
+}, 20_000);
+
+it("gives the keeper only the open questions of its own audience", async () => {
+  const gateway = await startDurableTestGateway({
+    multiUser: true, keeper: { turns: 1 }, extraConfig: { maintenance: { provider: "faux", model: "fixture" } },
+  });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  const { applyQuestionCheck } = await import("../durable-mode/question-store.js");
+  const { audienceQuestions } = await import("../durable-mode/questions.js");
+  const prompts: { openQuestions?: string[] }[] = [];
+  const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ prompt }: { prompt: string }) => {
+    const input = JSON.parse(prompt);
+    if (input.messages) prompts.push(input);
+    return input.agentReply === undefined ? '{"topics":[]}' : '{"kind":"none","question":null,"due":null,"answered":[]}';
+  });
+  const ask = (userId: string, where: ["a" | "r", string, null], agentId: string, text: string) =>
+    applyQuestionCheck(gateway.home, userId, where, { answered: [], question: { text } }, {
+      agentId, agentName: agentId, replyKey: text, exchange: { reply: { text, at: 1 }, mark: 1 },
+    });
+  const alice = gateway.accountId("alice");
+  const bob = gateway.accountId("bob");
+  try {
+    await ask(alice, ["a", "pilot", null], "pilot", "Alice private question?");
+    await ask(bob, ["a", "pilot", null], "pilot", "Bob private question?");
+    await ask(alice, ["a", "other", null], "other", "Other agent question?");
+    await ask(bob, ["r", "orchard", null], "pilot", "Orchard room question?");
+    await ask(alice, ["r", "packing", null], "pilot", "Packing room question?");
+
+    gateway.script("Noted.");
+    expect((await gateway.send("alice", "Count the pears.", { clientSendId: "count" })).status).toBe(202);
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    expect(await audienceQuestions(gateway.home, "pilot", "user:" + alice)).toEqual(["Alice private question?"]);
+    expect(prompts[0]!.openQuestions).toEqual(["Alice private question?"]);
+
+    expect(await audienceQuestions(gateway.home, "pilot", "room:orchard")).toEqual(["Orchard room question?"]);
+    expect(await audienceQuestions(gateway.home, "pilot", "shared:7")).toEqual([]);
   } finally {
     await gateway.close();
     complete.mockRestore();

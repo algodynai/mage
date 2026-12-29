@@ -56,7 +56,7 @@ import { activityInstructions, askAgentsBlock, durableInstructions, durablePromp
 import { ensureWorkspaceFiles } from "../agents/workspace.js";
 import { buildRuntimeSystemPrompt } from "../sdk/system-prompt.js";
 import { turnPlanTools } from "./turn-plan.js";
-import { MemoryKeeper, type KeeperOptions, type TeamOutcomes } from "./keeper.js";
+import { MemoryKeeper, type KeeperOptions, type ReadOpenQuestions, type TeamOutcomes } from "./keeper.js";
 import { packTeamOutcomes } from "./team-outcomes.js";
 import { createMemoryTools, runMemoryTool, type KeeperRunArgs, type MemoryAccess } from "./memory-tools.js";
 import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, threadDigest } from "./memory.js";
@@ -168,6 +168,8 @@ export type DurableHostOptions = {
   onActivity?: (owner: string) => void;
   /** A reply of Main or of a private thread settled. */
   onPrivateReply?: (reply: { userId: string; threadId: string | null; replyKey: string; read(): Promise<PrivateTurn | undefined> }) => void;
+  /** The questions that this agent already asks in the chats of a memory audience. */
+  openQuestions?: ReadOpenQuestions;
   deliveryFixture?: DeliveryFixture;
   receipts?: ReceiptLedger;
   maintenance?: MaintenancePause;
@@ -312,7 +314,7 @@ export class DurableHost {
     this.keeper = new MemoryKeeper(harness, this.feed, models, agent.id,
       { ...options.keeper, now: options.keeper?.now ?? (() => this.now()) }, (key, id) =>
       this.threadIds.has(id) && this.rooms?.sessionRef(id) === key && this.rooms.mayRun(id) === true,
-      (owner, since, maxBytes) => this.readTeamOutcomes(owner, since, maxBytes));
+      (owner, since, maxBytes) => this.readTeamOutcomes(owner, since, maxBytes), options.openQuestions);
     if (roomStore) this.rooms = new RoomConversations(harness, roomStore, agent.id, {
       active: () => durableAgentEligible(getAgent(agent.id)),
       name: () => (getAgent(agent.id) ?? agent).name,
@@ -3261,7 +3263,7 @@ export class DurableHost {
       const topic = doc.topics.find((item) => item.id === id);
       if (topic?.title !== title) return "stale" as const;
       if (topic.kind !== "open") return "not_open" as const;
-      editTopic(doc, { id, action: "drop" }, this.now());
+      editTopic(doc, { id, action: "drop" }, this.now(), `user:${owner}`);
       return "dropped" as const;
     }, context);
   }
@@ -3313,7 +3315,7 @@ export class DurableHost {
     const access: MemoryAccess = {
       audienceOf: (conversationId) => this.memoryKey(conversationId),
       read: async (key) => (await this.harness.snapshot(MemoryDoc, key, context)) ?? emptyMemory(),
-      edit: async (key, input, at) => this.harness.commit(async (tx) => editTopic(await tx.doc(MemoryDoc, key, null), input, at), context),
+      edit: async (key, input, at) => this.harness.commit(async (tx) => editTopic(await tx.doc(MemoryDoc, key, null), input, at, "agent"), context),
       keeperRun: (conversationId, runArgs) => this.runMemoryKeeper(conversationId, runArgs),
       now: () => this.now(),
     };

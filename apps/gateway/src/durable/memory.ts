@@ -9,17 +9,71 @@ const MAX_TITLE_CHARS = 100;
 const MAX_DRIFT = 8;
 const MAX_PLAN_ITEMS = 12;
 const MAX_PLAN_ITEM_CHARS = 250;
+const MAX_WAITS_ON_CHARS = 100;
+/** The length that the open-loops list uses for its excerpts. */
+const MAX_QUESTION_CHARS = 240;
+/** How long the record of a closed loop stays. */
+const CLOSED_MS = 7 * 24 * 3_600_000;
 
 const topicKind = z.enum(["open", "decision", "digest"]);
-type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[]; createdAt?: number; updatedAt?: number };
+type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[]; createdAt?: number; updatedAt?: number;
+  /** Only an open topic has these three. `waitsOn` is "user" or the name of a person. `due` is YYYY-MM-DD. */
+  waitsOn?: string; question?: string; due?: string };
+type ClosedLoop = Topic & { closed: { by: string; at: number; reason?: string } };
 type Drift = { note: string; at: number; refs: string[] };
 type Plan = { goals: string[]; nextSteps: string[]; updatedAt: number | null };
 type MemorySource = { through: EntryId | null; last: EntryId; name: string; qualifiedThrough?: EntryId };
-type Memory = { topics: Topic[]; drift: Drift[]; plan: Plan; through: EntryId | null; sources?: Record<number, MemorySource>; teamDigestsThrough?: number; hygieneAt?: number };
+type Memory = { topics: Topic[]; drift: Drift[]; plan: Plan; through: EntryId | null; sources?: Record<number, MemorySource>; teamDigestsThrough?: number; hygieneAt?: number; closed?: ClosedLoop[] };
+/** Caps each kind. A loop that waits for a person always stays and does not count. */
 function keepTopics(topics: Topic[], changed: ReadonlySet<string>): Topic[] {
-  return topicKind.options.flatMap((kind) => topics.filter((topic) => topic.kind === kind)
-    .sort((a, b) => Number(changed.has(b.id)) - Number(changed.has(a.id)))
-    .slice(0, MAX_TOPICS_BY_KIND[kind]));
+  return topicKind.options.flatMap((kind) => {
+    let count = 0;
+    return topics.filter((topic) => topic.kind === kind)
+      .sort((a, b) => Number(changed.has(b.id)) - Number(changed.has(a.id)))
+      .filter((topic) => topic.waitsOn !== undefined || count++ < MAX_TOPICS_BY_KIND[kind]);
+  });
+}
+
+const dueDate = z.string().date();
+
+/** Applies the waiting fields of a change. A field left out keeps its value, and a bad value is ignored. */
+function withWaiting(topic: Topic, patch: { waitsOn?: unknown; question?: unknown; due?: unknown }): Topic {
+  const { waitsOn, question, due, ...rest } = topic;
+  if (topic.kind !== "open" || patch.waitsOn === null) return rest;
+  const line = (value: unknown, max: number, previous?: string) =>
+    (typeof value === "string" ? oneLine(value).slice(0, max) : "") || previous;
+  const next = {
+    waitsOn: line(patch.waitsOn, MAX_WAITS_ON_CHARS, waitsOn),
+    question: line(patch.question, MAX_QUESTION_CHARS, question),
+    due: dueDate.safeParse(patch.due).data ?? due,
+  };
+  return { ...rest, ...Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)) };
+}
+
+/** An ID that no topic and no closed record has, so that an undo stays safe. */
+function newIds(doc: Readonly<Memory>) {
+  const used = new Set([...doc.topics, ...doc.closed ?? []].map(({ id }) => id));
+  let sequence = 1;
+  return () => {
+    while (used.has("t_" + sequence)) sequence++;
+    return "t_" + sequence++;
+  };
+}
+
+/**
+ * The records after a change: each open loop that is no longer an open topic gets one, with the loop as it was.
+ * Call it before the cap, because a capped loop is not closed.
+ */
+function closedAfter(
+  doc: Readonly<Memory>, next: readonly Topic[], by: string, at: number, reason: (id: string) => string | undefined,
+): ClosedLoop[] | undefined {
+  const open = new Set(next.filter(({ kind }) => kind === "open").map(({ id }) => id));
+  const closed = doc.topics.filter(({ id, kind }) => kind === "open" && !open.has(id)).map((topic) => {
+    const why = reason(topic.id);
+    return { ...topic, refs: [...topic.refs], closed: { by, at, ...(why && { reason: why }) } };
+  });
+  if (!closed.length) return doc.closed;
+  return [...(doc.closed ?? []).filter((record) => at - record.closed.at <= CLOSED_MS), ...closed];
 }
 
 export function emptyMemory(): Memory {
@@ -62,36 +116,63 @@ export function applyPlan(doc: Readonly<Memory>, input: unknown, at: number): Me
   return { ...doc, plan: { ...planInput.parse(input), updatedAt: at } };
 }
 
-const topicEdit = z.object({ id: z.string().min(1), action: z.enum(["resolve", "drop"]), note: z.string().optional() }).strict();
+const topicEdit = z.object({
+  id: z.string().min(1).optional(), action: z.enum(["resolve", "drop", "save"]), note: z.string().optional(), title: z.string().optional(),
+  waitsOn: z.unknown(), question: z.unknown(), due: z.unknown(),
+}).strict();
+const nullableString = (maxLength?: number) => ({ anyOf: [{ type: "string", ...(maxLength && { maxLength }) }, { type: "null" }] });
 export const topicEditParameters = {
   type: "object",
-  properties: { id: { type: "string", minLength: 1 }, action: { type: "string", enum: ["resolve", "drop"] }, note: { type: "string" } },
-  required: ["id", "action"],
+  properties: {
+    id: { type: "string", minLength: 1 },
+    action: { type: "string", enum: ["resolve", "drop", "save"] },
+    note: { type: "string" },
+    title: { type: "string" },
+    waitsOn: nullableString(),
+    question: { type: "string" },
+    due: { type: "string", description: "YYYY-MM-DD" },
+  },
+  required: ["action"],
   additionalProperties: false,
 } as const;
 
-export function editTopic(doc: Memory, input: unknown, at: number) {
-  const { id, action, note } = topicEdit.parse(input);
-  const topic = doc.topics.find((item) => item.id === id);
-  if (!topic) throw new Error(`Unknown memory topic: ${id}`);
-  if (action === "drop") {
-    doc.topics = doc.topics.filter((item) => item.id !== id);
-  } else {
-    if (topic.kind !== "open") throw new Error(`Memory topic ${id} is not open.`);
-    topic.kind = "decision";
-    topic.updatedAt = at;
-    if (note !== undefined) topic.note = note.slice(0, MAX_NOTE_CHARS);
-    doc.topics = keepTopics([...doc.topics], new Set([id]));
+/** One edit by an agent or a person. The gateway sets `by`. */
+export function editTopic(doc: Memory, input: unknown, at: number, by: "agent" | `user:${string}`) {
+  const edit = topicEdit.parse(input);
+  const { action, note } = edit;
+  const topic = doc.topics.find((item) => item.id === edit.id);
+  if (edit.id !== undefined ? !topic : action !== "save") throw new Error(`Unknown memory topic: ${edit.id}`);
+  if (topic && action !== "drop" && topic.kind !== "open") throw new Error(`Memory topic ${topic.id} is not open.`);
+  const id = topic?.id ?? newIds(doc)();
+  let next: Topic | undefined;
+  if (action === "resolve") {
+    next = withWaiting({ ...topic!, kind: "decision", updatedAt: at, ...(note !== undefined && { note: note.slice(0, MAX_NOTE_CHARS) }) }, {});
+  } else if (action === "save") {
+    const title = oneLine(edit.title ?? "").slice(0, MAX_TITLE_CHARS) || topic?.title;
+    const text = note?.slice(0, MAX_NOTE_CHARS).trim() || topic?.note;
+    if (!title || !text) throw new Error("A new loop needs a title and a note.");
+    const base: Topic = topic ?? { id, kind: "open", title, note: text, refs: [], createdAt: at };
+    next = withWaiting({ ...base, title, note: text, updatedAt: at }, edit);
   }
+  const topics = next
+    ? topic ? doc.topics.map((item) => item.id === id ? next : item) : [...doc.topics, next]
+    : doc.topics.filter((item) => item.id !== id);
+  const closed = closedAfter(doc, topics, by, at, () => oneLine(note ?? "").slice(0, MAX_NOTE_CHARS));
+  if (closed) doc.closed = closed;
+  doc.topics = next ? keepTopics([...topics], new Set([id])) : topics;
   return { id, action };
 }
 
 const note = z.string().transform(oneLine).pipe(z.string().min(1));
 const change = z.object({ note, refs: z.array(z.string()).default([]) });
+// Read leniently: a bad value must not reject the reply.
+const topicChange = change.extend({ waitsOn: z.unknown(), question: z.unknown(), due: z.unknown() });
 const keeperResult = z.object({
   topics: z.array(z.union([
-    change.extend({ id: z.string().min(1), kind: topicKind.optional(), title: note.optional(), resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
-    change.extend({ id: z.undefined(), kind: topicKind, title: note, resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
+    topicChange.extend({ id: z.string().min(1), kind: topicKind.optional(), title: note.optional(), resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
+    topicChange.extend({ id: z.undefined(), kind: topicKind, title: note, resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
+    // Only clears the waiting fields. A prompt can clip a note, so the keeper must not have to send it back.
+    z.object({ id: z.string().min(1), waitsOn: z.null(), question: z.unknown(), due: z.unknown(), refs: z.array(z.string()).optional() }).strict(),
   ])),
   drift: z.array(change).default([]),
 });
@@ -100,9 +181,10 @@ export function parseKeeperResult(result: unknown) {
   return keeperResult.parse(result);
 }
 
-function sameTopic(live: Topic, previous: Topic | undefined) {
+export function sameTopic(live: Topic, previous: Topic | undefined) {
   return previous !== undefined && live.kind === previous.kind && live.title === previous.title
-    && live.note === previous.note && live.refs.length === previous.refs.length
+    && live.note === previous.note && live.waitsOn === previous.waitsOn && live.question === previous.question
+    && live.due === previous.due && live.refs.length === previous.refs.length
     && live.refs.every((ref, index) => ref === previous.refs[index]);
 }
 
@@ -117,44 +199,50 @@ export function applyKeeperResult(
     ? [...new Set([...existing, ...refs.filter((ref) => mainRefs.has(ref))])].slice(-MAX_REFS)
     : [];
   const changed = new Set<string>();
-  let sequence = 1;
+  const newId = newIds(doc);
+  const reasons = new Map<string, string>();
   for (const change of update.topics) {
     if (change.id !== undefined) {
       const existing = topics.get(change.id);
       if (!existing || !editable.has(existing.id)) continue;
+      if (!("note" in change)) {
+        const next = withWaiting(existing, change);
+        if (!sameTopic(next, existing)) next.updatedAt = at;
+        topics.set(existing.id, next);
+        changed.add(existing.id);
+        continue;
+      }
+      reasons.set(existing.id, change.note.slice(0, MAX_NOTE_CHARS));
       if (change.dropped) {
         topics.delete(existing.id);
         editable.delete(existing.id);
         continue;
       }
-      const next: Topic = {
-        id: existing.id,
+      const next = withWaiting({
+        ...existing,
         kind: existing.kind === "open" && change.resolved ? "decision" : change.kind ?? existing.kind,
         title: change.title?.slice(0, MAX_TITLE_CHARS) ?? existing.title,
         note: change.note.slice(0, MAX_NOTE_CHARS),
         refs: publicRefs(change.refs, existing.refs),
-        ...(existing.createdAt !== undefined && { createdAt: existing.createdAt }),
-      };
-      const topicChanged = next.kind !== existing.kind || next.title !== existing.title || next.note !== existing.note
-        || next.refs.length !== existing.refs.length || next.refs.some((ref, index) => ref !== existing.refs[index]);
-      const stamp = topicChanged ? at : existing.updatedAt;
-      if (stamp !== undefined) next.updatedAt = stamp;
+      }, change);
+      if (!sameTopic(next, existing)) next.updatedAt = at;
       topics.set(existing.id, next);
       changed.add(existing.id);
     } else {
-      while (topics.has("t_" + sequence)) sequence++;
-      const id = "t_" + sequence++;
-      topics.set(id, {
+      const id = newId();
+      topics.set(id, withWaiting({
         id, kind: change.kind, title: change.title.slice(0, MAX_TITLE_CHARS),
         note: change.note.slice(0, MAX_NOTE_CHARS), refs: publicRefs(change.refs), createdAt: at, updatedAt: at,
-      });
+      }, change));
       changed.add(id);
     }
   }
   const drift = [...doc.drift, ...update.drift.map(({ note, refs }) => ({
     note: note.slice(0, MAX_NOTE_CHARS), at, refs: publicRefs(refs),
   }))].slice(-MAX_DRIFT);
-  return { ...doc, topics: keepTopics([...topics.values()], changed), drift };
+  const next = [...topics.values()];
+  const closed = closedAfter(doc, next, "keeper", at, (id) => reasons.get(id));
+  return { ...doc, topics: keepTopics(next, changed), drift, ...(closed && { closed }) };
 }
 
 export function renderMemory(doc: Readonly<Memory>, maxChars: number): string | undefined {

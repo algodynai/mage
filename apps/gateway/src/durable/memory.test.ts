@@ -157,7 +157,7 @@ it("within a full kind, changed items win and the oldest unchanged one is evicte
 
 it("resolving an open loop into a decision with editTopic keeps it at full open and decision caps", () => {
   const doc = fullMemory();
-  editTopic(doc, { action: "resolve", id: "open-11", note: "Settled." }, 200);
+  editTopic(doc, { action: "resolve", id: "open-11", note: "Settled." }, 200, "agent");
   expect(countKinds(doc.topics)).toEqual({ open: 11, decision: 12, digest: 8 });
   expect(doc.topics.find(({ kind }) => kind === "decision")).toMatchObject({ id: "open-11", note: "Settled." });
   expect(doc.topics.some(({ id }) => id === "decision-11")).toBe(false);
@@ -188,7 +188,7 @@ it("trims a legacy 32-loop document to the open cap on the next keeper apply but
   const legacy = { ...emptyMemory(), topics };
   expect(apply(legacy, { topics: [] }, new Set()).topics).toEqual(topics.slice(0, 12));
 
-  editTopic(legacy, { action: "drop", id: "loop-0" }, 200);
+  editTopic(legacy, { action: "drop", id: "loop-0" }, 200, "agent");
   expect(legacy.topics).toEqual(topics.slice(1));
 });
 
@@ -227,7 +227,7 @@ it("stamps updatedAt when editTopic resolves a loop", () => {
     ...emptyMemory(),
     topics: [{ id: "t_1", kind: "open" as const, title: "Gate", note: "Waiting.", refs: [], createdAt: 100, updatedAt: 100 }],
   };
-  editTopic(doc, { action: "resolve", id: "t_1", note: "Done." }, 300);
+  editTopic(doc, { action: "resolve", id: "t_1", note: "Done." }, 300, "agent");
   expect(doc.topics).toEqual([{ id: "t_1", kind: "decision", title: "Gate", note: "Done.", refs: [], createdAt: 100, updatedAt: 300 }]);
 });
 
@@ -243,4 +243,100 @@ it("loads an old memory without a team digest watermark and keeps it out of the 
   expect(old.teamDigestsThrough).toBeUndefined();
   const withMark = { ...old, teamDigestsThrough: 1_790_000_000_000 };
   expect(renderMemory(withMark, 2_000)).toBe(renderMemory(old, 2_000));
+});
+
+const waiting = { waitsOn: "user", question: "Which gate do we use?", due: "2027-01-08" };
+
+it("saves a waiting loop, keeps fields left out, clears them with null, and drops them on resolve", () => {
+  const doc = emptyMemory();
+  expect(editTopic(doc, { action: "save", title: "Gate", note: "Work stopped.", ...waiting }, 100, "agent"))
+    .toEqual({ id: "t_1", action: "save" });
+  editTopic(doc, { action: "save", id: "t_1", note: "Still stopped." }, 200, "agent");
+  expect(doc.topics).toEqual([{ id: "t_1", kind: "open", title: "Gate", note: "Still stopped.", refs: [], ...waiting, createdAt: 100, updatedAt: 200 }]);
+  editTopic(doc, { action: "save", id: "t_1", waitsOn: null }, 300, "agent");
+  expect(doc.topics).toEqual([{ id: "t_1", kind: "open", title: "Gate", note: "Still stopped.", refs: [], createdAt: 100, updatedAt: 300 }]);
+  editTopic(doc, { action: "save", id: "t_1", ...waiting }, 400, "agent");
+  editTopic(doc, { action: "resolve", id: "t_1" }, 500, "agent");
+  expect(doc.topics).toEqual([{ id: "t_1", kind: "decision", title: "Gate", note: "Still stopped.", refs: [], createdAt: 100, updatedAt: 500 }]);
+});
+
+it("requires a title and a note for a new loop and refuses to save a decision", () => {
+  const doc = emptyMemory();
+  expect(() => editTopic(doc, { action: "save", title: "Gate" }, 100, "agent")).toThrow();
+  expect(() => editTopic(doc, { action: "drop" }, 100, "agent")).toThrow();
+  doc.topics = [{ id: "t_1", kind: "decision", title: "Gate", note: "South.", refs: [] }];
+  expect(() => editTopic(doc, { action: "save", id: "t_1", note: "North." }, 100, "agent")).toThrow("not open");
+});
+
+it("ignores a bad due date and keeps one-line bounded waiting fields", () => {
+  const doc = emptyMemory();
+  editTopic(doc, { action: "save", title: "Gate", note: "Stopped.", waitsOn: "Casey\n" + "x".repeat(200), question: "Which\ngate? " + "y".repeat(300), due: "next Friday" }, 100, "agent");
+  expect(doc.topics[0]!.waitsOn).toBe("Casey " + "x".repeat(94));
+  expect(doc.topics[0]!.question).toBe("Which gate? " + "y".repeat(228));
+  expect(doc.topics[0]).not.toHaveProperty("due");
+
+  const merged = apply(doc, { topics: [{ id: "t_1", note: "Stopped.", question: "North or south?", due: "2027-02-30" }] }, new Set());
+  expect(merged.topics[0]).toMatchObject({ question: "North or south?" });
+  expect(merged.topics[0]).not.toHaveProperty("due");
+});
+
+it("lets the keeper set, keep and clear the waiting fields", () => {
+  const added = apply(emptyMemory(), { topics: [{ kind: "open", title: "Gate", note: "Stopped.", ...waiting }] }, new Set());
+  expect(added.topics[0]).toMatchObject(waiting);
+  const kept = apply(added, { topics: [{ id: "t_1", note: "Stopped again." }] }, new Set());
+  expect(kept.topics[0]).toMatchObject(waiting);
+  const cleared = apply(kept, { topics: [{ id: "t_1", note: "Answered.", waitsOn: null }] }, new Set());
+  expect(cleared.topics[0]).toEqual({ id: "t_1", kind: "open", title: "Gate", note: "Answered.", refs: [], createdAt: 200, updatedAt: 200 });
+});
+
+const loop = { id: "t_1", kind: "open" as const, title: "Gate", note: "Stopped.", refs: ["m_1"], ...waiting };
+const gateDoc = () => ({ ...emptyMemory(), topics: [{ ...loop, refs: [...loop.refs] }] });
+
+it.each([
+  ["drop", "Built.", { at: 500, by: "agent", reason: "Built." }],
+  ["resolve", "Use the south gate.", { at: 500, by: "agent", reason: "Use the south gate." }],
+  ["drop", undefined, { at: 500, by: "agent" }],
+] as const)("records a %s by an agent with the loop as it was (note: %s)", (action, note, closed) => {
+  const doc = gateDoc();
+  editTopic(doc, { id: "t_1", action, ...(note && { note }) }, 500, "agent");
+  expect(doc.closed).toEqual([{ ...loop, closed }]);
+});
+
+it.each([
+  ["drop", { dropped: true }],
+  ["resolve", { resolved: true }],
+  ["change of kind", { kind: "digest" }],
+])("records a %s by the keeper", (_name, change) => {
+  const merged = apply(gateDoc(), { topics: [{ id: "t_1", note: "Finished.", ...change }] }, new Set());
+  expect(merged.closed).toEqual([{ ...loop, closed: { by: "keeper", at: 200, reason: "Finished." } }]);
+  expect(merged.topics.filter(({ kind }) => kind === "open")).toEqual([]);
+  expect(merged.topics[0] ?? {}).not.toHaveProperty("waitsOn");
+});
+
+it("writes no record for a dropped decision", () => {
+  const doc = { ...emptyMemory(), topics: [{ id: "t_1", kind: "decision" as const, title: "Gate", note: "South.", refs: [] }] };
+  editTopic(doc, { id: "t_1", action: "drop" }, 500, "agent");
+  expect(doc.closed).toBeUndefined();
+});
+
+it("removes records older than 7 days at the next close and does not reuse the ID of a record", () => {
+  const day = 24 * 3_600_000;
+  const doc = emptyMemory();
+  const add = (at: number) => editTopic(doc, { action: "save", title: "Gate", note: "Stopped." }, at, "agent").id;
+  add(0);
+  editTopic(doc, { id: "t_1", action: "drop" }, 0, "agent");
+  expect(add(day)).toBe("t_2");
+  expect(apply(doc, { topics: [{ kind: "open", title: "Roof", note: "Waiting." }] }, new Set()).topics.map(({ id }) => id)).toContain("t_3");
+  editTopic(doc, { id: "t_2", action: "drop" }, 7 * day + 1, "agent");
+  expect(doc.closed!.map(({ id }) => id)).toEqual(["t_2"]);
+});
+
+it("keeps every loop that waits and caps the other loops at 12", () => {
+  const topics = Array.from({ length: 26 }, (_, i): Topic => ({
+    id: `loop-${i}`, kind: "open", title: `Loop ${i}`, note: "Stored.", refs: [], ...(i % 2 === 0 && { waitsOn: "user" }),
+  }));
+  const kept = apply({ ...emptyMemory(), topics }, { topics: [] }, new Set()).topics;
+  expect(kept.filter(({ waitsOn }) => waitsOn)).toHaveLength(13);
+  expect(kept.filter(({ waitsOn }) => !waitsOn)).toHaveLength(12);
+  expect(kept).toHaveLength(25);
 });

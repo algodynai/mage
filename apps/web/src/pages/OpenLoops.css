@@ -119,6 +119,7 @@
   .open-loops-row, .open-loops-group, .open-loops .open-loops-link { min-height: 44px; }
   .open-loops-entry { grid-template-columns: 44px minmax(0, 1fr); column-gap: 4px; padding-left: 0; }
   .open-loops-row { column-gap: 4px; }
+  .open-loops-row:not(.open-loops-quiet) { padding-block: 12px; }
   .open-loops-what { padding-left: 6px; }
   .open-loops-when { padding-left: 8px; }
   .open-loops .open-loops-circle, .open-loops .open-loops-entry.quiet .open-loops-circle { width: 44px; height: 48px; margin-top: 0; }

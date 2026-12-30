@@ -1016,3 +1016,19 @@ it("keeps a read thread read when an older answer arrives late, and lights it ag
   await vi.advanceTimersByTimeAsync(60_000);
   expect(rowDot(view)).not.toBeNull();
 });
+
+it("moves no row when a new message arrives", async () => {
+  entries = { local: { ...idle, lastResponseAt: responseAt }, "linked@studio": { ...idle, lastResponseAt: responseAt } };
+  const view = mount();
+  await flush();
+  const order = () => [...view.querySelectorAll('[data-key^="agent/"]')].map((row) => row.getAttribute("data-key"));
+  const before = order();
+  expect(before).toHaveLength(3);
+  const last = "linked@studio";
+  expect(before[0]).not.toBe("agent/" + last);
+  entries = { ...entries, [last]: { ...idle, unread: true, lastResponseAt: responseAt + 60_000, excerpt: "New reply." } };
+  Socket.instances[0].nudge(last);
+  await flush();
+  expect(view.textContent).toContain("New reply.");
+  expect(order()).toEqual(before);
+});

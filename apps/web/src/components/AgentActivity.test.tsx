@@ -231,7 +231,7 @@ it("summarizes a collapsed group and keeps the agent being read in view", async 
   const view = mount();
   await flush();
   const group = within(getByRole(view, "region", { name: "Research" }));
-  expect(group.getByRole("button", { name: /Research.*an agent is working.*1 with new messages/, expanded: false })).toBeTruthy();
+  expect(group.getByRole("button", { name: /Research.*something is working.*1 with new messages/, expanded: false })).toBeTruthy();
   expect(group.getByRole("link", { name: /Local role/ })).toBeTruthy();
   expect(group.getAllByRole("link")).toHaveLength(1);
 });
@@ -247,12 +247,11 @@ it("shows pinned members in their group's summary while keeping their links on t
   const view = mount();
   await flush();
   const group = within(getByRole(view, "region", { name: "Research" }));
-  const heading = group.getByRole("button", { name: /Research.*an agent is working.*1 with new messages/, expanded: false });
-  expect(within(heading).getAllByAltText("")).toHaveLength(2);
+  const heading = group.getByRole("button", { name: /Research.*something is working.*1 with new messages/, expanded: false });
 
   heading.click();
   expect(group.getByRole("button", { name: "Research", expanded: true })).toBeTruthy();
-  expect(group.queryByText(/Empty\. Drag agents here/)).toBeNull();
+  expect(group.getByText("2 pinned above")).toBeTruthy();
   expect(group.queryByRole("link")).toBeNull();
   expect(getByRole(view, "link", { name: /New.*Working/ })).toBeTruthy();
 });
@@ -857,7 +856,7 @@ it("selects the clicked row at once and shares the lookup that the pointer start
   const view = mount();
   await flush();
   const link = getByRole(view, "link", { name: /^Local/ });
-  link.closest("[data-agent-id]")!.dispatchEvent(new MouseEvent("pointerenter"));
+  link.closest("[data-key]")!.dispatchEvent(new MouseEvent("pointerenter"));
   await vi.advanceTimersByTimeAsync(50);
   expect(focusRequests()).toBe(1);
   expect(link.getAttribute("aria-current")).toBeNull();
@@ -914,29 +913,8 @@ it("shows the last agents and scroll position in the first frame of a return vis
   setCacheViewer(undefined);
 });
 
-it("reserves the place of the empty rooms message when the last visit had no rooms", async () => {
-  const user = { id: crypto.randomUUID() };
-  setCapabilitiesForTests({ multiUser: true, user });
-  localStorage.setItem("mage:rooms-empty:" + user.id, "1");
-  const answer = globalThis.fetch;
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!String(input).startsWith("/api/rooms")) return answer(input, init);
-    await held;
-    return new Response(null, { status: 503 });
-  }));
-  const view = mount();
-  await flush();
-  expect(view.textContent).toContain("No rooms yet");
-  release();
-  await flush();
-  // A failed read does not confirm that there are no rooms.
-  expect(view.textContent).not.toContain("No rooms yet");
-});
-
 const thread = (id: string, state: Partial<Thread>): Thread => ({ id, unread: false, working: false, ...state });
-const agentRow = (view: HTMLElement, name = "Local") => view.querySelector<HTMLElement>(`[data-agent-id="${name === "Local" ? "local" : "linked@studio"}"]`)!;
+const agentRow = (view: HTMLElement, name = "Local") => view.querySelector<HTMLElement>(`[data-key="agent/${name === "Local" ? "local" : "linked@studio"}"]`)!;
 const rowDot = (view: HTMLElement) => agentRow(view).querySelector(".durable-agent-dot");
 
 it("shows the spinner of a working thread and the dot of another unread thread on one agent row", async () => {
@@ -1037,4 +1015,20 @@ it("keeps a read thread read when an older answer arrives late, and lights it ag
   unreadAt(responseAt + 1_000);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(rowDot(view)).not.toBeNull();
+});
+
+it("moves no row when a new message arrives", async () => {
+  entries = { local: { ...idle, lastResponseAt: responseAt }, "linked@studio": { ...idle, lastResponseAt: responseAt } };
+  const view = mount();
+  await flush();
+  const order = () => [...view.querySelectorAll('[data-key^="agent/"]')].map((row) => row.getAttribute("data-key"));
+  const before = order();
+  expect(before).toHaveLength(3);
+  const last = "linked@studio";
+  expect(before[0]).not.toBe("agent/" + last);
+  entries = { ...entries, [last]: { ...idle, unread: true, lastResponseAt: responseAt + 60_000, excerpt: "New reply." } };
+  Socket.instances[0].nudge(last);
+  await flush();
+  expect(view.textContent).toContain("New reply.");
+  expect(order()).toEqual(before);
 });

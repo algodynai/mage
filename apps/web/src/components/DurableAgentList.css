@@ -17,39 +17,14 @@
   gap: 0;
 }
 
-.durable-agent-heading,
 .durable-group-header {
   position: relative;
   flex: none;
 }
 
-.durable-agent-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 30px;
-  padding: 0 4px 0 8px;
-  margin-top: 6px;
-  color: var(--ink);
-}
-
-.durable-agent-heading h2 {
-  margin: 0;
-  font-size: var(--type-sm);
-  line-height: var(--leading-sm);
-  font-weight: 600;
-}
-
-.durable-agent-list .durable-agent-heading .session-actions,
 .durable-group-header:is(:hover, :focus-within) .session-actions {
   opacity: 1;
   pointer-events: auto;
-}
-
-.durable-agent-heading .session-actions {
-  position: static;
-  padding: 0;
-  background: none;
 }
 
 .durable-group-header .session-actions {
@@ -57,28 +32,8 @@
   background: none;
 }
 
-.durable-section-add {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-md);
-  background: transparent;
-  color: var(--ink-faint);
-  font-size: 16px;
-  cursor: pointer;
-}
-
-.durable-section-add:is(:hover, :focus-visible) {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.durable-section-add:focus-visible,
-.durable-section-toggle:focus-visible,
-button.durable-group-heading:focus-visible {
+button.durable-group-heading:focus-visible,
+.durable-group-tile > .session-row:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -123,21 +78,76 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 
 .durable-agent-group.collapsed .durable-group-chevron { transform: rotate(-90deg); }
 
-.durable-group-status,
-.durable-group-faces {
+.durable-group-status {
   display: flex;
   flex: none;
   align-items: center;
 }
 
-.durable-group-status { gap: 6px; }
-.durable-group-faces .session-avatar {
-  --av: 18px;
-  box-shadow: 0 0 0 2px var(--row-bg);
+.durable-group-count { font-variant-numeric: tabular-nums; }
+
+.durable-group-body { padding-left: 16px; }
+
+/* The New row: its plus is in the 28px column of the avatars. */
+.durable-new-row { flex: none; }
+.durable-new-row .session-actions {
+  position: static;
+  display: block;
+  padding: 0;
+  opacity: 1;
+  pointer-events: auto;
+  background: none;
+}
+.durable-new-row .session-actions summary {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  color: var(--ink-muted);
+  font-size: var(--type-md);
+}
+.durable-new-row .session-actions summary:hover { background: var(--hover); }
+.durable-new-icon { display: grid; width: 28px; place-items: center; }
+
+.durable-group-menu-item { gap: 8px; }
+.durable-small-face {
+  display: grid;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  overflow: hidden;
+  color: var(--ink-muted);
   font-size: 10px;
 }
-.durable-group-faces .session-avatar + .session-avatar { margin-left: -5px; }
-.durable-group-more { margin-left: 4px; font-size: 11px; color: var(--ink-faint); }
+.durable-agent-list .durable-small-face.session-avatar,
+.session-menu .durable-small-face.session-avatar { width: 14px; height: 14px; }
+.durable-small-face .lucide { width: 12px; height: 12px; }
+
+.durable-group-avatar { position: relative; display: flex; flex: none; --av: 36px; }
+.durable-group-mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, 14px);
+  place-content: center;
+  gap: 2px;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-lg);
+  background: var(--selected);
+}
+.durable-group-tile > .session-row {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.durable-agent-list .durable-group-tile { --row-bg: var(--canvas); }
+.durable-agent-list .durable-group-tile:is(:hover, :focus-within) { --row-bg: var(--hover); }
+.durable-group-tile > .session-row { background: var(--row-bg); border-radius: var(--r-md); }
 
 .durable-group-rename {
   flex: 1;
@@ -184,34 +194,25 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 .durable-group-header.durable-drop-into > .durable-group-heading { background: transparent; }
 
 .durable-agent-drop-line {
-  position: absolute;
-  z-index: 4;
+  position: fixed;
+  z-index: 51;
   background: var(--dnd-accent);
   border-radius: 2px;
   pointer-events: none;
 }
 
+/* The pins and New stay in place: only the list below them scrolls. */
 .durable-pinned-shelf {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--canvas);
-  /* The hairline and the gap below it both mask the scrolling list. */
-  background-image: linear-gradient(var(--line), var(--line));
-  background-position: left 10px bottom 8px;
-  background-repeat: no-repeat;
-  background-size: calc(100% - 24px) 1px;
+  flex: 0 1 auto;
+  max-height: 50%;
+  overflow-y: auto;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-content: start;
   gap: 2px;
-  padding: 10px 14px 20px 10px;
-  margin-inline: -6px -10px;
+  padding: 10px 0 8px;
+  border-bottom: 1px solid var(--line);
 }
-
-.durable-pinned-shelf-scrolls { position: static; }
-
-/* The shelf already includes the gap below its hairline. */
-.durable-pinned-shelf + .durable-agent-heading { margin-top: 0; }
 
 :is(.durable-agent-list .durable-pinned-tile > .session-row, .session-row.durable-pinned-card) {
   position: relative;
@@ -648,7 +649,8 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 }
 
 @media (hover: none) {
-  :is(.durable-agent-row, .durable-group-header) .session-actions { opacity: 1; pointer-events: auto; }
+  :is(.durable-agent-row, .durable-room-row, .durable-group-header) .session-actions { opacity: 1; pointer-events: auto; }
+  .durable-agent-list .durable-room-row:not(.durable-pinned-tile) > .durable-room-link { padding-right: 34px; }
   .durable-agent-list .durable-agent-row:not(.durable-pinned-tile) > .durable-agent-link { padding-right: 34px; }
   .durable-agent-row > .session-actions { padding-left: 0; }
   .durable-group-heading { padding-right: 33px; }
@@ -781,13 +783,7 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 /* In the two right columns, the field grows to the left to stay inside the sidebar. */
 .durable-pinned-tile:nth-of-type(4n + 3) .durable-room-line > .durable-group-rename,
 .durable-pinned-tile:nth-of-type(4n) .durable-room-line > .durable-group-rename { right: 0; left: auto; }
-
-.durable-pinned-tile.durable-room-row > .session-actions {
-  display: flex;
-  bottom: auto;
-  padding: 0;
-  border-radius: var(--r-md);
-}
+.durable-group-tile .durable-group-rename { width: 100%; min-width: 0; }
 
 .durable-room-hash {
   width: 16px;
@@ -808,25 +804,6 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
   border-radius: var(--r-full);
   background: var(--accent);
 }
-
-.durable-section-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 26px;
-  margin-left: -4px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: var(--r-md);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.durable-section-toggle:hover { background: var(--hover); }
-.durable-section-toggle .durable-group-chevron { color: var(--ink-faint); }
-.durable-section-toggle[aria-expanded="false"] .durable-group-chevron { transform: rotate(-90deg); }
 
 .sidebar-empty {
   flex: none;
@@ -865,3 +842,5 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
   width: 13px;
   height: 13px;
 }
+
+.durable-group-tile .durable-agent-name { max-width: 100%; }

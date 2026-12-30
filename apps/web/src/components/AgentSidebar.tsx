@@ -179,12 +179,22 @@ export function AgentSidebar(props: AgentSidebarProps) {
           <Portal>
             <div class="session-menu" role="group" aria-label={`${menuProps.label} actions`} onClick={closeMenu} ref={(element) => {
               menuPanel = element;
-              queueMicrotask(() => {
-                if (!element.isConnected || !menuAnchor) return;
+              const place = () => {
+                if (!element.isConnected || !menuAnchor) return false;
                 const trigger = menuAnchor.getBoundingClientRect();
                 const position = positionSidebarMenu(trigger, element.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
                 element.style.left = `${position.left}px`;
                 element.style.top = `${position.top}px`;
+                return true;
+              };
+              // The content of a menu can change, for example to the groups of Move to group.
+              if (typeof ResizeObserver !== "undefined") {
+                const resize = new ResizeObserver(place);
+                resize.observe(element);
+                onCleanup(() => resize.disconnect());
+              }
+              queueMicrotask(() => {
+                if (!place()) return;
                 element.querySelector<HTMLElement>("a, button:not(:disabled)")?.focus({ preventScroll: true });
               });
             }}>
@@ -899,10 +909,6 @@ export function AgentSidebar(props: AgentSidebarProps) {
           display: flex;
           flex-direction: column;
           gap: 16px;
-        }
-
-        .sidebar-content:has(.durable-pinned-shelf) {
-          padding-top: 0;
         }
 
         .sidebar-sessions {

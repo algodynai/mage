@@ -144,7 +144,13 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 Press **Stop** to interrupt a reply. Any text already streamed stays in the
 chat, marked **Stopped**, and is still there after you reload the page.
 
-Drag an agent row in the sidebar to reorder it. You can also use Option+↑/↓ or the row menu.
+With Natural conversations on, the sidebar is one list of agents, rooms and groups. You put it in your order, and new messages move no row. New agents and rooms come in at the top. **New** adds an agent, a room or a group.
+
+- **Move:** drag a row, a group heading or a pinned tile with the mouse. You can also press Option+↑/↓, or use **Move up** and **Move down** in the row menu.
+- **Group:** drag an agent or a room into a group, or use **Move to group** in its menu. **Ungroup** leaves the items at the place of the group.
+- **Pin:** use **Pin** in the menu of an agent, a room or a group, or drag it to the top. **Unpin** puts it back at its old place. A click on a pinned group shows its items.
+
+The gateway saves the order for each person, so it is the same on all your devices.
 Local and linked agent rows show a Nova orb and the name of the active thread
 while an agent works. When the turn ends, the row shows the latest message time
 and a plain-text excerpt from Main or the newest thread reply. A row with an
@@ -345,7 +351,7 @@ A run of an agent on a linked gateway shows its steps and files in the run detai
 
 ### Rooms
 
-The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu or from the Room panel to keep it near the top. A new agent shows first under Agents. If a pin, move or group change cannot be saved, the row goes back and Mage tells you. While an agent works in a room or in one of its threads, the room shows a spinner on its `#`. An unread reply in the room or in an open thread gives the room a dot, also while the spinner shows. A closed group of agents shows the spinner, else the dot.
+Rooms are in the one list of the sidebar. Use **New** then **New room** to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu or from the Room panel to keep it at the top. A new agent or room shows first in the list. If a pin, move or group change cannot be saved, the row goes back and Mage tells you. While an agent works in a room or in one of its threads, the room shows a spinner on its `#`. An unread reply in the room or in an open thread gives the room a dot, also while the spinner shows. A closed group of agents shows the spinner, else the dot.
 
 The owner renames a room with **Rename** in its row menu, also on a pinned tile. A text field takes the place of the name. Enter or a click outside saves, and Escape cancels. An empty name keeps the old one. The name has at most 200 characters. Everyone in the room sees the new name without a reload. It also works for a room on a linked gateway. If that gateway is too old, the old name stays and a message asks you to update it.
 

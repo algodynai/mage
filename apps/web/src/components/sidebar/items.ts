@@ -1,0 +1,74 @@
+/* What the one list of the sidebar knows about an item. The list has no code for a kind of item. */
+import type { JSX } from "solid-js";
+import type { IconName } from "../ui/Icon";
+
+export type SidebarFace = "hash" | { icon: IconName } | { avatar: () => JSX.Element };
+
+export type SidebarAction = { label: string; icon: IconName; danger?: boolean; disabled?: boolean; note?: string; run: () => void };
+
+/** The fields are read where they show, so a getter keeps its row current. */
+export type SidebarItem = {
+  readonly key: string;
+  readonly name: string;
+  readonly face: SidebarFace;
+  readonly href: string;
+  /** The second line. An item with it has a row of two lines. */
+  readonly line?: () => JSX.Element;
+  readonly time?: { at: number; label: string };
+  readonly gateway?: string;
+  readonly unread: boolean;
+  readonly working: boolean;
+  /** The unread state for its group, when the row holds its own one back. */
+  readonly news?: boolean;
+  /** What a screen reader hears after the name, about the work and the news. */
+  readonly status?: string;
+  /** The text of a pinned tile on hover. */
+  readonly tooltip?: string;
+  /** The page of this item is open. */
+  readonly selected: boolean;
+  /** The end of a run: the spinner fades out, then the line and the dot come in. */
+  readonly phase?: "closing" | "released";
+  readonly actions?: SidebarAction[];
+  rename?: (name: string) => void;
+  onClick?: (event: MouseEvent) => void;
+  /** The pointer or the focus is on the row. `now` is false for a pointer that can pass by. */
+  onIntent?: (now: boolean) => void;
+  onIntentEnd?: () => void;
+  /** Content that takes the place of the row for a time. */
+  readonly replacement?: () => JSX.Element;
+  /** Content under the row. */
+  readonly footnote?: () => JSX.Element;
+};
+
+export type SidebarEntry = { label: string; icon: IconName; order: number; href?: string; run?: () => void };
+
+/** The items of one kind. */
+export type SidebarSource = {
+  /** The keys of the items that show, in their order before the arrangement places them. */
+  keys: () => string[];
+  item: (key: string) => SidebarItem | undefined;
+  /** The load state, at the top of the list. */
+  notice?: () => JSX.Element;
+  entries?: () => SidebarEntry[];
+  /** Dialogs. */
+  overlay?: () => JSX.Element;
+};
+
+/** What the list does for a source. */
+export type SidebarHost = {
+  root: () => HTMLElement;
+  /** A save of the arrangement runs. */
+  saving: () => boolean;
+  /** No move and no read while an item goes away. */
+  lock: (locked: boolean) => void;
+  /** Animates the rows of an item out. Gives the next or previous key that `accept` takes. */
+  leave: (key: string, accept: (key: string) => boolean, gone: (neighbour?: string) => void) => void;
+  /** For an item that is gone for good. */
+  forget: (key: string) => void;
+  focus: (key: string) => void;
+  announce: (message: string) => void;
+  dismissMenu: () => void;
+  refresh: () => void;
+};
+
+export type SidebarSourceFactory = (host: SidebarHost) => SidebarSource;

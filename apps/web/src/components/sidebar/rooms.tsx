@@ -1,0 +1,127 @@
+/* The rooms as items of the sidebar. */
+import { createResource, createSignal, lazy, Show, Suspense } from "solid-js";
+import { useNavigate } from "@solidjs/router";
+import { archiveRoom, deleteRoom, renameRoom, roomHref } from "../../api/rooms";
+import { knownAgents, loadAgents } from "../../lib/agent-list";
+import { cacheRoomName, refreshRooms, removeSidebarRoom, roomListLoaded, sidebarRooms, watchSidebarRooms, type SidebarRoom } from "../../lib/rooms";
+import { roomPinKey } from "../../lib/sidebar-room-key";
+import { showToast } from "../../lib/toast";
+import { roomUnread, type Screen } from "../../lib/unread";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
+import type { SidebarItem, SidebarSourceFactory } from "./items";
+
+const LazyNewRoomDialog = lazy(async () => ({ default: (await import("../NewRoomDialog")).NewRoomDialog }));
+
+export function roomSource(props: {
+  selectedPath: string;
+  visible: boolean;
+  screen: Screen;
+  onSelect?: () => void;
+}): SidebarSourceFactory {
+  return (host) => {
+    const navigate = useNavigate();
+    watchSidebarRooms(() => props.visible);
+    const rooms = () => new Map(sidebarRooms().map((room) => [roomPinKey(room), room]));
+    const [creating, setCreating] = createSignal(false);
+    const [deleting, setDeleting] = createSignal<SidebarRoom>();
+    const [deleteError, setDeleteError] = createSignal("");
+    const [agents] = createResource(creating, () => loadAgents().catch(() => []), { initialValue: knownAgents() ?? [] });
+
+    async function rename(target: SidebarRoom, name: string) {
+      try {
+        const saved = await renameRoom(target, name);
+        cacheRoomName(target, saved.name);
+        void refreshRooms();
+      } catch (reason) {
+        showToast((reason as Error).message, "error");
+      }
+    }
+    async function archive(target: SidebarRoom) {
+      try {
+        await archiveRoom(target, true);
+        removeSidebarRoom(target);
+        void refreshRooms();
+        showToast("Room archived", "success");
+      } catch {
+        showToast("Room could not be archived.", "error");
+      }
+    }
+    async function confirmDeletion(target: SidebarRoom) {
+      setDeleteError("");
+      try {
+        await deleteRoom(target);
+      } catch (reason) {
+        setDeleteError(reason instanceof Error ? reason.message : "Could not delete the room.");
+        return;
+      }
+      setDeleting(undefined);
+      removeSidebarRoom(target);
+      if (props.selectedPath === roomHref(target)) navigate("/", { replace: true });
+      void refreshRooms();
+    }
+
+    const items = new Map<string, SidebarItem>();
+    function roomItem(key: string, first: SidebarRoom): SidebarItem {
+      // A removed room keeps its last data until its row is gone.
+      let last = first;
+      const room = () => last = rooms().get(key) ?? last;
+      // An unreadable gateway keeps its last list on screen, so its run flag is stale.
+      const working = () => room().working === true && roomListLoaded(room().gateway);
+      return {
+        key,
+        face: "hash",
+        get name() { return room().name; },
+        get href() { return roomHref(room()); },
+        get gateway() { return room().gateway; },
+        get unread() { return roomUnread(room(), props.screen); },
+        get working() { return working(); },
+        get status() { return working() ? ", an agent is working" : undefined; },
+        get selected() { return props.selectedPath === roomHref(room()); },
+        get rename() { return room().role === "owner" ? (name: string) => void rename(room(), name) : undefined; },
+        get actions() {
+          if (room().role !== "owner") return undefined;
+          return [
+            { label: "Archive", icon: "archive" as const, run: () => { host.dismissMenu(); void archive(room()); } },
+            { label: "Delete room…", icon: "trash" as const, danger: true, run: () => {
+              setDeleteError("");
+              setDeleting(room());
+              host.dismissMenu();
+            } },
+          ];
+        },
+        onClick: () => props.onSelect?.(),
+      };
+    }
+
+    return {
+      keys: () => sidebarRooms().map(roomPinKey),
+      item: (key) => {
+        const known = items.get(key);
+        if (known) return known;
+        const room = rooms().get(key);
+        if (!room) return;
+        const item = roomItem(key, room);
+        items.set(key, item);
+        return item;
+      },
+      entries: () => [{ label: "New room", icon: "hash", order: 2, run: () => { host.dismissMenu(); setCreating(true); } }],
+      overlay: () => (<>
+        <Show when={deleting()}>{(target) =>
+          <ConfirmDialog title="Delete room?" description="This permanently deletes the room and all its history."
+            confirmLabel="Delete room" danger error={deleteError()}
+            onCancel={() => setDeleting(undefined)} onConfirm={() => confirmDeletion(target())} />
+        }</Show>
+        <Show when={creating()}>
+          <Suspense>
+            <LazyNewRoomDialog agents={agents.latest} onClose={() => setCreating(false)} onCreate={(room) => {
+              setCreating(false);
+              void refreshRooms();
+              navigate(roomHref(room));
+              props.onSelect?.();
+            }} />
+          </Suspense>
+        </Show>
+      </>),
+    };
+  };
+}

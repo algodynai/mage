@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addGroup, keepLeftOut, moveGroup, orderedGroups, reorder } from "./arrangement";
+import { addGroup, keepLeftOut, orderedGroups, move, reorder, step, ungroup } from "./arrangement";
 
 describe("sidebar arrangement changes", () => {
   it("moves the items on screen in their own slots, and other keys keep their places", () => {
@@ -42,18 +42,60 @@ describe("sidebar arrangement changes", () => {
     });
   });
 
-  it("orders the groups by their keys in the items, puts a new group last, and one without a place first", () => {
+  it("orders the groups by their keys in the items, and one without a place first", () => {
     const lab = { id: "lab", name: "Lab", items: [] };
     const den = { id: "den", name: "Den", items: [] };
-    const start = { items: ["group/den", "agent/ada", "group/lab"], pinned: [], groups: [lab, den] };
-    const names = (value: Parameters<typeof orderedGroups>[0]) => orderedGroups(value).map((group) => group.name);
-    expect(names(start)).toEqual(["Den", "Lab"]);
-    const added = addGroup(start, { id: "new", name: "New" }, "agent/ada");
-    expect(names(added)).toEqual(["Den", "Lab", "New"]);
-    expect(added.items.at(-1)).toBe("group/new");
-    expect(added.groups.at(-1)!.items).toEqual(["agent/ada"]);
-    const moved = moveGroup(added, "new", -1);
-    expect(moved.items).toEqual(["group/den", "agent/ada", "group/new", "group/lab"]);
-    expect(names({ ...start, items: ["agent/ada", "group/lab"] })).toEqual(["Den", "Lab"]);
+    const names = (items: string[]) => orderedGroups({ items, pinned: [], groups: [lab, den] }).map((group) => group.name);
+    expect(names(["group/den", "agent/ada", "group/lab"])).toEqual(["Den", "Lab"]);
+    expect(names(["agent/ada", "group/lab"])).toEqual(["Den", "Lab"]);
+  });
+});
+
+describe("changes of the one list", () => {
+  const lab = { id: "lab", name: "Lab", items: ["room//den", "agent/cy"] };
+  const start = { items: ["agent/ada", "group/lab", "agent/cy", "agent/bo", "room//den"], pinned: ["agent/cy"], groups: [lab] };
+
+  it("leaves the items of an ungrouped group at its place, in their order, with their pins", () => {
+    expect(ungroup(start, "lab")).toEqual({
+      items: ["agent/ada", "room//den", "agent/cy", "agent/bo"], pinned: ["agent/cy"], groups: [],
+    });
+  });
+
+  it("puts a new group at the top, or at the place of the item that it takes", () => {
+    const group = { id: "den", name: "Den" };
+    expect(addGroup(start, group).items[0]).toBe("group/den");
+    const taken = addGroup(start, group, "agent/bo");
+    expect(taken.items).toEqual(["agent/ada", "group/lab", "agent/cy", "group/den", "agent/bo", "room//den"]);
+    expect(taken.groups.at(-1)).toEqual({ id: "den", name: "Den", items: ["agent/bo"] });
+    // A group cannot be in a group: the new one comes after the group that had the item.
+    const fromGroup = addGroup(start, group, "agent/cy");
+    expect(fromGroup.items.slice(1, 3)).toEqual(["group/lab", "group/den"]);
+    expect(fromGroup.groups[0]!.items).toEqual(["room//den"]);
+  });
+
+  it("steps an item past the next row, into an open group, out at its edge, and past a closed group", () => {
+    const view = { pinned: ["agent/p", "group/x"], top: ["agent/ada", "group/lab", "agent/bo"], groups: { lab: ["room//den", "agent/cy"] } };
+    const go = (key: string, by: -1 | 1, closed: string[] = []) => step(view, key, by, new Set(closed));
+    expect(go("agent/ada", 1)).toEqual({ to: { group: "lab" }, order: ["agent/ada", "room//den", "agent/cy"] });
+    expect(go("agent/bo", -1)).toEqual({ to: { group: "lab" }, order: ["room//den", "agent/cy", "agent/bo"] });
+    expect(go("agent/ada", 1, ["lab"])).toEqual({ to: {}, order: ["group/lab", "agent/ada", "agent/bo"] });
+    expect(go("room//den", 1)).toEqual({ to: { group: "lab" }, order: ["agent/cy", "room//den"] });
+    expect(go("room//den", -1)).toEqual({ to: {}, order: ["agent/ada", "room//den", "group/lab", "agent/bo"] });
+    expect(go("agent/cy", 1)).toEqual({ to: {}, order: ["agent/ada", "group/lab", "agent/cy", "agent/bo"] });
+    expect(go("group/lab", 1)).toEqual({ to: {}, order: ["agent/ada", "agent/bo", "group/lab"] });
+    expect(go("group/x", -1)).toEqual({ to: "pinned", order: ["group/x", "agent/p"] });
+    expect(go("agent/ada", -1)).toBeUndefined();
+    expect(go("agent/p", -1)).toBeUndefined();
+  });
+
+  it("moves a key to the pins, into a group and back to the list", () => {
+    const pinned = move(start, "group/lab", "pinned", ["group/lab", "agent/cy"]);
+    expect(pinned.pinned).toEqual(["group/lab", "agent/cy"]);
+    const grouped = move(start, "agent/cy", { group: "lab" }, ["agent/cy", "room//den"]);
+    expect(grouped.pinned).toEqual([]);
+    expect(grouped.groups[0]!.items).toEqual(["agent/cy", "room//den"]);
+    const out = move(start, "room//den", {}, ["room//den", "agent/ada", "group/lab", "agent/bo"]);
+    expect(out.groups[0]!.items).toEqual(["agent/cy"]);
+    expect(out.items).toEqual(["room//den", "agent/ada", "agent/cy", "group/lab", "agent/bo"]);
   });
 });

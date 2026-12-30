@@ -421,6 +421,83 @@ describe("desktop relay: chat relay", () => {
     }
   });
 
+  it("keeps the places of an offline gateway and pushes it only the agent layout", async () => {
+    let online = true;
+    const peer = await startFakeGateway((request, response) => {
+      const path = request.url!.split("?")[0];
+      const body = path === "/api/agents" ? [{ id: "ivy", name: "Ivy" }]
+        : path === "/api/rooms" ? { items: [{ id: "shed", name: "Shed", pinned: true }] }
+          : { agentIds: [] };
+      response.writeHead(online ? 200 : 503, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    });
+    saveGateway({ name: "far", url: peer.url });
+    const route = localBase + "/api/me/sidebar-arrangement";
+    const call = async (body?: object) => {
+      const response = await fetch(route, {
+        ...(body && { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(7_000),
+      });
+      expect(response.status).toBe(200);
+      return response.json() as Promise<{ items: string[]; pinned: string[]; groups: { id: string; name: string; items: string[] }[] }>;
+    };
+    const theirs = ["agent/ivy@far", "room/far/shed"];
+    try {
+      const first = await call();
+      expect(first.items).toEqual(expect.arrayContaining(theirs));
+      expect(first.pinned).toContain("room/far/shed");
+      const others = first.items.filter((key) => !theirs.includes(key) && !key.startsWith("group/"));
+      // Earlier tests of this file leave groups. Start without them.
+      await call({ items: first.items, pinned: first.pinned, groups: [] });
+      const arranged = {
+        items: ["agent/ivy@far", others[0], "group/bed", "room/far/shed", ...others.slice(1)],
+        pinned: ["room/far/shed"],
+        groups: [{ id: "bed", name: "Bed", items: ["agent/ivy@far"] }],
+      };
+      expect(await call(arranged)).toMatchObject(arranged);
+      online = false;
+      const offline = await call();
+      expect(offline.items.filter((key) => theirs.includes(key))).toEqual([]);
+      expect(offline.pinned).not.toContain("room/far/shed");
+      expect(offline.groups).toContainEqual({ id: "bed", name: "Bed", items: [] });
+      await call({ items: offline.items, pinned: offline.pinned, groups: offline.groups });
+      online = true;
+      expect(await call()).toMatchObject(arranged);
+
+      const pushed = peer.requests.filter(({ method }) => method === "PUT").map(({ url, body }) => ({ url, body: JSON.parse(body) }));
+      expect(pushed.length).toBeGreaterThan(0);
+      for (const { url, body } of pushed) {
+        expect(url).toBe("/api/me/sidebar-order");
+        expect(Object.keys(body).sort()).toEqual(["agentIds", "groups", "pinned", "updatedAt"]);
+        const ids = [...body.agentIds, ...body.pinned, ...body.groups.flatMap((group: { agentIds: string[] }) => group.agentIds)];
+        expect(ids.every((id: string) => id === "ivy")).toBe(true);
+      }
+      expect(pushed.at(-1)!.body.groups).toContainEqual({ id: "bed", name: "Bed", agentIds: ["ivy"] });
+    } finally {
+      removeGateway("far");
+      peer.close();
+    }
+  }, 30_000);
+
+  it("waits one time limit for a stalled gateway, also when a save comes during the read", async () => {
+    const stalled = await startFakeGateway(() => {});
+    saveGateway({ name: "mute", url: stalled.url });
+    try {
+      const start = performance.now();
+      const read = fetch(localBase + "/api/me/sidebar-arrangement", { signal: AbortSignal.timeout(10_000) })
+        .then(async (response) => ({ status: response.status, took: performance.now() - start }));
+      await waitFor(() => stalled.requests.some(({ url }) => url === "/api/rooms"));
+      await sidebarOrder(localBase, { agentIds: ["twin", "local"] });
+      const { status, took } = await read;
+      expect(status).toBe(200);
+      // The list time limit is 1 second in this file.
+      expect(took).toBeLessThan(1_800);
+    } finally {
+      removeGateway("mute");
+      stalled.close();
+    }
+  }, 15_000);
+
   it("keeps a saved sidebar order when a linked gateway stalls", async () => {
     const stalled = await startFakeGateway((_request, response) => {
       response.writeHead(200, { "content-type": "application/json" });

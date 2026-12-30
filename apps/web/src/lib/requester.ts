@@ -1,6 +1,7 @@
 import { batch, createMemo, createResource, useContext, type Accessor } from "solid-js";
 import { createStore } from "solid-js/store";
 import { dropCached, peekCached, putCached } from "../api/cache";
+import { useLocalProfile } from "../api/local-profile";
 import { gatewayLinksRevision } from "../api/relay-link";
 import type { CapabilitiesResponse } from "../api/types";
 import { PageNavigationContext } from "../api/core";
@@ -111,8 +112,15 @@ export function useRequester(gateway: Accessor<GatewayName>, linkRevision: Acces
   });
 }
 
-/** The photo of the signed-in user, for the person with this name. A single-user gateway has none. */
+/** The photo of the viewer, for the person with this name. A single-user gateway takes it from the local profile. */
 export function useViewerImage() {
   const viewer = useRequester(() => undefined);
-  return (name: string | undefined) => viewer().user?.name === name ? viewer().user?.image ?? undefined : undefined;
+  const profile = useLocalProfile();
+  return (name: string | undefined) => {
+    if (isSingleUser(viewer())) {
+      const local = profile();
+      return (local?.name ?? undefined) === name ? local?.photoUrl ?? local?.gravatarUrl ?? undefined : undefined;
+    }
+    return viewer().user?.name === name ? viewer().user?.image ?? undefined : undefined;
+  };
 }

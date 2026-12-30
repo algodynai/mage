@@ -49,7 +49,7 @@ mage/
 
 ### `apps/gateway`
 
-The single-user profile lives in the optional root `localUser` config and `$MAGE_HOME/local-user/`. `src/local-user/` owns profile writes and photo serving through `/api/me/profile` and `/api/me/profile/photo`. Desktop setup, General settings and the account menu share the web client’s profile state.
+The single-user profile lives in the optional root `localUser` config and `$MAGE_HOME/local-user/`. `src/local-user/` owns profile writes and photo serving through `/api/me/profile` and `/api/me/profile/photo`. Desktop setup, General settings and the account menu share the web client’s profile state. Agent Conversations also shows this photo for the single user (`useViewerImage`).
 
 Core TypeScript/Node.js process. Main ownership:
 

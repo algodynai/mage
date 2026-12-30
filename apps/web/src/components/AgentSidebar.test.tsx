@@ -885,7 +885,7 @@ describe("AgentSidebar", () => {
       expect(sidebar.queryByText(/No rooms yet\./)).toBeNull();
       stalled.resolve(Response.json({ items: [] }));
       expect(within(orchard).getByLabelText("Unread")).toBeTruthy();
-      expect(within(sidebar.getByRole("link", { name: /#\s*Grove/ })).queryByLabelText("Unread")).toBeNull();
+      expect(within(sidebar.getByRole("link", { name: /#\s*Grove/ })).getByLabelText("Unread")).toBeTruthy();
       sidebar.getByLabelText("Orchard menu").click();
       (await within(document.body).findByRole("button", { name: "Pin to top" })).click();
       const shelf = within(sidebar.getByRole("region", { name: "Pinned" }));

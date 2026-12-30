@@ -3,6 +3,7 @@ import { roomMentionId } from "@mage/shared/room-mentions";
 import type { ChatProjectFile } from "./chat-projects";
 import type { DashboardRecipient, DashboardShare } from "./dashboards";
 import type { FeedSelector } from "./feed";
+import { noteRoomRead, refreshingActivity } from "../lib/agent-activity";
 import { apiFetch } from "./core";
 import { gatewayApiPath, qualifiedAgentId, rawAgentId, type GatewayName } from "./gateway";
 
@@ -171,7 +172,10 @@ export async function fetchRoomMessage(room: RoomScope, id: string, signal: Abor
   return normalizeRoomMessage(item, room.gateway);
 }
 export const markRoomRead = (room: RoomScope, seq: number) =>
-  roomRequest<{ ok: true }>(scopedPath(room, "/read"), json("PUT", { seq }));
+  roomRequest<{ ok: true }>(scopedPath(room, "/read"), json("PUT", { seq })).then((saved) => {
+    noteRoomRead(qualifiedAgentId(room.id, room.gateway), room.threadId);
+    return saved;
+  });
 export const postRoomMessage = (room: RoomScope, clientSendId: string, message: string, attachments?: { fileId: string }[]) =>
   roomRequest<{ id: string; seq: number; duplicate: boolean }>(scopedPath(room, "/messages"), json("POST", { clientSendId, message, attachments }));
 export const fetchRoomRun = (room: RoomScope, agentId: string, runId: string, signal: AbortSignal) =>
@@ -291,8 +295,10 @@ export async function startRoomThread(room: RoomRef, messageId?: string) {
   return rawRoomThread(await roomRequest<RoomThread>(roomPath(room, "/threads"), json("POST", messageId ? { messageId } : {})), room.gateway);
 }
 export async function closeRoomThread(room: RoomRef, { id, generation }: Pick<RoomThread, "id" | "generation">) {
-  return rawRoomThread(await roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/close`), json("POST", { generation })), room.gateway);
+  const closed = roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/close`), json("POST", { generation }));
+  return rawRoomThread(await refreshingActivity(closed), room.gateway);
 }
 export async function reopenRoomThread(room: RoomRef, id: string) {
-  return rawRoomThread(await roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/reopen`), { method: "POST" }), room.gateway);
+  const reopened = roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/reopen`), { method: "POST" });
+  return rawRoomThread(await refreshingActivity(reopened), room.gateway);
 }

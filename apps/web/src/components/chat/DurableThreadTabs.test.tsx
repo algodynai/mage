@@ -395,20 +395,21 @@ it("shares an open tab’s end slot between unread status and its close control"
   expect(threads.close.mock.calls).toEqual([[thread]]);
 });
 
-it.each([100, 0])("lights a tab when its reply finishes and clears it on return (initial Main reply: %i)", async (main) => {
-  localStorage.clear();
-  const agentId = `studio-${main}`;
+it("takes the dots of Main and of thread tabs from the gateway, not from browser marks", async () => {
+  localStorage.setItem('mage:durable-reply-seen:["local","studio",null]', "1");
+  const agentId = "studio";
   const thread = { ...first, closed: false };
-  let replies = { main, threads: { glaze: 0 } as Record<string, number> };
+  let mainUnread = false;
+  let open = { id: "glaze", agentId, unread: false, working: false };
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
     if (path === `/api/agents/${agentId}/threads`) return Response.json([thread]);
     if (path === "/api/me/agent-activity") {
-      return Response.json({ agents: { [agentId]: { running: false, lastResponseAt: 1, replies, excerpt: "", unread: false } } });
+      return Response.json({ agents: { [agentId]: { running: false, lastResponseAt: 200, excerpt: "", unread: true, mainUnread,
+        replies: { main: 200, threads: { glaze: 300 } } } }, threads: [open] });
     }
     return new Response(null, { status: 500 });
   }));
-  const received = vi.fn();
-  const activity = startAgentActivity(received);
+  const activity = startAgentActivity(() => {});
   const [active, select] = createSignal<string | undefined>("glaze");
   dispose = render(() => {
     const threads = createDurableThreads(() => agentId, active, select);
@@ -416,29 +417,21 @@ it.each([100, 0])("lights a tab when its reply finishes and clears it on return 
   }, document.body);
   const dot = (name: string | RegExp) => queryByRole(
     getByRole(document.body, "tab", { name }).closest(".durable-thread-item") as HTMLElement, "img", { name: "Unread messages" });
-  const update = async (next: typeof replies) => {
-    replies = next;
-    await activity.refresh();
-  };
   try {
-    await vi.waitFor(() => expect(received).toHaveBeenCalledOnce());
-    // Neither an older Main reply nor the absence of one is news on a fresh device.
+    await activity.refresh();
+    await vi.waitFor(() => expect(getByRole(document.body, "tab", { name: /Matte glaze/ })).toBeTruthy());
     expect(dot("Main")).toBeNull();
+    expect(dot(/Matte glaze/)).toBeNull();
 
-    await update({ main: 200, threads: { glaze: 0 } });
+    mainUnread = true;
+    open = { ...open, unread: true };
+    await activity.refresh();
     await vi.waitFor(() => expect(dot("Main")).toBeTruthy());
-    select(undefined);
-    await vi.waitFor(() => expect(dot("Main")).toBeNull());
-
-    // The thread's first reply is still running: no dot until it finishes.
-    await update({ main: 200, threads: { glaze: 0 } });
+    // The thread is on the screen.
     expect(dot(/Matte glaze/)).toBeNull();
-    await update({ main: 200, threads: { glaze: 300 } });
+    select(undefined);
     await vi.waitFor(() => expect(dot(/Matte glaze/)).toBeTruthy());
-    select("glaze");
-    await vi.waitFor(() => expect(dot(/Matte glaze/)).toBeNull());
-    select(undefined);
-    expect(dot(/Matte glaze/)).toBeNull();
+    expect(dot("Main")).toBeNull();
   } finally {
     activity.stop();
   }
@@ -879,4 +872,30 @@ it("keeps a change that was saved after the page closed when an older read is re
   refuse(Response.json({ error: "No" }, { status: 403 }));
   await new Promise((done) => setTimeout(done, 20));
   expect(renderCached(() => new Promise<Response>(() => {})).names()).toEqual(["Main", "Cone six"]);
+});
+
+it("reads the activity again after an agent thread closes and after it reopens", async () => {
+  let thread = { ...first, closed: false };
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path === "/api/agents/studio/threads") return Response.json([thread]);
+    if (path === "/api/me/agent-activity") { reads++; return Response.json({ agents: {}, threads: [] }); }
+    thread = { ...thread, closed: path.endsWith("/close") };
+    return Response.json(thread);
+  }));
+  const activity = startAgentActivity(() => {});
+  dispose = render(() => {
+    const threads = createDurableThreads(() => "studio", () => undefined, () => {});
+    return <DurableThreadTabs agentId="studio" threads={threads} />;
+  }, document.body);
+  try {
+    await vi.waitFor(() => expect(reads).toBe(1));
+    (await vi.waitFor(() => getByRole(document.body, "button", { name: `Close ${thread.title}` }))).click();
+    await vi.waitFor(() => expect(reads).toBe(2));
+    getByRole(document.body, "button", { name: /^Threads/ }).click();
+    (await vi.waitFor(() => getByRole(document.body, "menuitem", { name: new RegExp(thread.title) }))).click();
+    await vi.waitFor(() => expect(reads).toBe(3));
+  } finally {
+    activity.stop();
+  }
 });

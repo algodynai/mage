@@ -695,25 +695,18 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
   background: none;
 }
 
-/* A room has no avatar: the Nova takes the place of the unread dot, with no ring. */
-.durable-agent-energy.durable-room-energy {
-  position: static;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin-left: auto;
-  padding: 0;
-  background: none;
+/* A room has no avatar: the badge sits on a 20px box around its hash, and leaves the name clear.
+   The offset and the row gap put the ring just right of the glyph. */
+.durable-room-hash .durable-agent-energy {
+  --av: 20px;
+  right: calc(var(--off) - 6px);
+  bottom: calc(50% - 10px + var(--off));
 }
 
-/* On a tile, the Nova is centered where the unread dot is centered. */
-:is(.durable-pinned-tile, .durable-pinned-card) .durable-agent-energy.durable-room-energy {
-  position: absolute;
-  top: 3px;
-  left: calc(50% + 9px);
-  margin: 0;
-  background: var(--row-bg);
-  box-shadow: 0 0 0 2px var(--row-bg);
+:is(.durable-pinned-tile, .durable-pinned-card) .durable-room-hash .durable-agent-energy {
+  --av: 36px;
+  right: var(--off);
+  bottom: var(--off);
 }
 
 .durable-agent-drag-card .durable-agent-energy {
@@ -750,7 +743,7 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 
 .durable-agent-list .durable-room-row:not(.durable-pinned-tile) > .durable-room-link {
   display: flex;
-  gap: 6px;
+  gap: 10px;
   min-height: 34px;
   align-items: center;
   padding: 0 8px;
@@ -804,6 +797,7 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
   font-size: var(--type-md);
   font-weight: 400;
   line-height: 1;
+  position: relative;
 }
 
 .durable-room-unread {

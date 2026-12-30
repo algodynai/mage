@@ -894,3 +894,158 @@ it("opens the link of a thread whose tab the user closed before", async () => {
   await page.findByText("Large crates only.");
   expect(location.search).toBe("?thread=th_1");
 });
+
+const openThread = (id: string, patch: object = {}) =>
+  ({ id, roomId: "orchard", title: "Pear count " + id, lastActivityAt: now, unread: false, working: false, ...patch });
+const roomNudge = () => { for (const socket of Socket.sockets) socket.frame({ type: "room_activity" }); };
+const tabDot = (tab: HTMLElement) =>
+  within(tab.closest(".durable-thread-item") as HTMLElement).queryByRole("img", { name: "Unread messages" });
+const rowUnread = () => within(root.querySelector<HTMLElement>(".durable-room-link")!).queryByLabelText("Unread");
+
+it("gives a new reply in a room thread a dot on its tab and on the room row, from the room push", async () => {
+  let threads = [openThread("th_3")];
+  routes((url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3")] });
+    if (url === "/api/me/agent-activity") return Response.json({ agents: {}, threads });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const tab = await page.findByRole("tab", { name: "Pear count th_3" });
+  await waitFor(() => expect(root.querySelector(".durable-room-link")).toBeTruthy());
+  expect(tabDot(tab)).toBeNull();
+  expect(rowUnread()).toBeNull();
+
+  threads = [openThread("th_3", { unread: true })];
+  roomNudge();
+  await waitFor(() => expect(tabDot(tab)).toBeTruthy());
+  expect(rowUnread()).toBeTruthy();
+});
+
+/** A read that the test answers later, as a slow gateway does. */
+function held(body: () => object) {
+  let release!: () => void;
+  const answer = body();
+  const response = new Promise<Response>((resolve) => { release = () => resolve(Response.json(answer)); });
+  return { response, release };
+}
+
+it.each([
+  ["thread", "?thread=th_3"],
+  ["room log", ""],
+])("keeps the %s read when an answer that started before the mark arrives late", async (where, query) => {
+  const inThread = where === "thread";
+  let unread = true;
+  const slow: ReturnType<typeof held>[] = [];
+  let hold = false;
+  const marks: string[] = [];
+  const activity = () => ({ agents: {}, threads: [openThread("th_3", { unread: inThread && unread })] });
+  const rooms = () => ({ items: [{ ...room, pinned: false, working: false, unread: !inThread && unread }] });
+  let mark!: () => void;
+  const marked = new Promise<void>((resolve) => { mark = resolve; });
+  history.replaceState({}, "", "/rooms/orchard" + (inThread ? "" : "?thread=th_4"));
+  routes((url, init) => {
+    if (init?.method === "PUT" && url.endsWith("/read")) {
+      marks.push(url);
+      // The log of the other thread is not under test.
+      if (url === path + (inThread ? "/threads/th_3/read" : "/read")) return marked.then(() => Response.json({ ok: true }));
+      return Response.json({ ok: true });
+    }
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3"), thread("th_4")] });
+    const read = url === "/api/me/agent-activity" && inThread ? activity : url === "/api/rooms" && !inThread ? rooms : undefined;
+    if (url === "/api/me/agent-activity" && !inThread) return Response.json(activity());
+    if (url === "/api/rooms" && inThread) return Response.json(rooms());
+    if (read) {
+      if (!hold) return Response.json(read());
+      const late = held(read);
+      slow.push(late);
+      return late.response;
+    }
+    if (url.startsWith(path + "/threads/th_3/feed?")) return Response.json({ ...feed, items: [{ ...answer, id: "t_2" }] });
+    if (url.startsWith(path + "/threads/th_4/feed?")) return Response.json(feed);
+    if (url.startsWith(path + "/feed?")) return Response.json({ ...feed, items: [{ ...answer, id: "r_2" }] });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const tab = await page.findByRole("tab", { name: inThread ? "Pear count th_3" : "Room" });
+  await waitFor(() => expect(tabDot(tab)).toBeTruthy());
+  expect(rowUnread()).toBeTruthy();
+
+  // This read starts before the mark, and it ends after it.
+  hold = true;
+  roomNudge();
+  await waitFor(() => expect(slow).toHaveLength(1));
+  history.pushState({}, "", "/rooms/orchard" + query);
+  dispatchEvent(new PopStateEvent("popstate"));
+  await waitFor(() => expect(marks).toContain(path + (inThread ? "/threads/th_3/read" : "/read")));
+  hold = false;
+  unread = false;
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === (inThread ? "/api/me/agent-activity" : "/api/rooms")).length;
+  const before = reads();
+  mark();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  history.pushState({}, "", "/rooms/orchard?thread=th_4");
+  dispatchEvent(new PopStateEvent("popstate"));
+  await waitFor(() => expect(tabDot(tab)).toBeNull());
+  expect(rowUnread()).toBeNull();
+  slow[0]!.release();
+  // The mark also asks for a fresh answer.
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(tabDot(tab)).toBeNull();
+  expect(rowUnread()).toBeNull();
+});
+
+it("takes the spinner of a room thread from the activity item, and shows no dot beside it", async () => {
+  routes((url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3", { working: false }), thread("th_4", { working: true })] });
+    if (url === "/api/me/agent-activity") return Response.json({ agents: {}, threads: [openThread("th_3", { working: true, unread: true })] });
+  });
+  dispose = render(() => <App />, root);
+  const tabs = within(await within(root).findByRole("tablist", { name: "Room and threads" }));
+  const fromItem = await tabs.findByRole("tab", { name: "Pear count th_3" });
+  await waitFor(() => expect(within(fromItem).getByRole("img", { name: "An agent is working" })).toBeTruthy());
+  expect(tabDot(fromItem)).toBeNull();
+  // Without an item, the thread row tells.
+  expect(within(tabs.getByRole("tab", { name: "Pear count th_4" })).getByRole("img", { name: "An agent is working" })).toBeTruthy();
+});
+
+it("shows the room log's dot on the Room tab while a thread is open", async () => {
+  history.replaceState({}, "", "/rooms/orchard?thread=th_3");
+  routes((url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3")] });
+    if (url === "/api/rooms") return Response.json({ items: [{ ...room, pinned: false, working: false, unread: true }] });
+  });
+  dispose = render(() => <App />, root);
+  const roomTab = await within(root).findByRole("tab", { name: "Room" });
+  await waitFor(() => expect(tabDot(roomTab)).toBeTruthy());
+});
+
+it("marks an unread thread in the Threads menu on a phone", async () => {
+  window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener() {}, removeEventListener() {} });
+  routes((url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3"), thread("th_4")] });
+    if (url === "/api/me/agent-activity") return Response.json({ agents: {}, threads: [openThread("th_3", { unread: true }), openThread("th_4")] });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  (await page.findByRole("button", { name: /^Threads/ })).click();
+  const menu = within(page.getByRole("menu", { name: "Threads" }));
+  await waitFor(() => expect(within(menu.getByRole("menuitem", { name: /Pear count th_3/ })).getByRole("img", { name: "Unread messages" })).toBeTruthy());
+  expect(within(menu.getByRole("menuitem", { name: /Pear count th_4/ })).queryByRole("img", { name: "Unread messages" })).toBeNull();
+});
+
+it("drops the row dot at once after I close an unread room thread", async () => {
+  let threads = [openThread("th_3", { unread: true })];
+  routes((url, init) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3")] });
+    if (url === path + "/threads/th_3/close" && init?.method === "POST") {
+      threads = [];
+      return Response.json(thread("th_3", { closed: true }));
+    }
+    if (url === "/api/me/agent-activity") return Response.json({ agents: {}, threads });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await waitFor(() => expect(rowUnread()).toBeTruthy());
+  (await page.findByRole("button", { name: "Close Pear count th_3" })).click();
+  await waitFor(() => expect(rowUnread()).toBeNull());
+});

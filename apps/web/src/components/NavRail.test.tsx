@@ -947,3 +947,34 @@ it("has no Agent Conversations item while the feature is off, also with a linked
     dispose();
   }
 });
+
+it.each([
+  ["another unread thread of the open agent", { id: "kiln", agentId: "sage" }, true],
+  ["the open thread", { id: "glaze", agentId: "sage" }, false],
+  ["an unread room thread", { id: "ladders", roomId: "orchard" }, false],
+])("lights Chats for %s: %#", async (_name, thread, lit) => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: `rail-thread-${thread.id}` } });
+  const history = createMemoryHistory();
+  history.set({ value: "/chat/sage?thread=glaze" });
+  const dispose = mountShell((path) => {
+    if (path.endsWith("/top-extensions")) return { extensions: [], mcp: [] };
+    if (path.endsWith("/me/durable-mode")) return { enabled: true };
+    if (path.endsWith("/me/sidebar-order")) return { agentIds: ["sage"] };
+    if (path.endsWith("/agents")) return [{ id: "sage", name: "Sage" }];
+    if (path.endsWith("/me/agent-activity")) return {
+      agents: { sage: { running: false, unread: false, mainUnread: false, lastResponseAt: 1, excerpt: "Ready." } },
+      threads: [{ ...thread, title: "Glaze", lastActivityAt: 1, unread: true, working: false }],
+    };
+    return { items: [] };
+  }, history);
+  const activity = startAgentActivity(() => {});
+  try {
+    getByRole(document.body, "button", { name: "Toggle sidebar" }).click();
+    await activity.refresh();
+    const rail = within(getByRole(document.body, "navigation", { name: "Primary" }));
+    await vi.waitFor(() => expect(rail.queryByRole("img", { name: "New messages" }) !== null).toBe(lit));
+  } finally {
+    activity.stop();
+    dispose();
+  }
+});

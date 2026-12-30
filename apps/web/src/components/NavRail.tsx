@@ -3,7 +3,7 @@ import { Tooltip } from "./ui/Tooltip";
 import { useLocation, type Location } from "@solidjs/router";
 import { For, Show, Suspense, createUniqueId, lazy, type Accessor } from "solid-js";
 import { capabilities, configuredPlatformName, isExtensionEnabled } from "../lib/capabilities";
-import { mainChatReadingAgentId, stripBase, withBase } from "../lib/path";
+import { stripBase, withBase } from "../lib/path";
 import { sectionForPath, sectionHome, type SectionId } from "../lib/sections";
 import { artifactsHref } from "../lib/artifacts-scope";
 import { dashboardHref, scopeForGateway } from "../lib/dashboard-scope";
@@ -12,7 +12,8 @@ import { skillsPath } from "../lib/skills-path";
 import { useLocalProfile } from "../api/local-profile";
 import { UserAvatar } from "./UserAvatar";
 import { useDurableMode } from "../api/durable-mode";
-import { hasUnreadAgent, hasWaitingQuestion } from "../lib/agent-activity";
+import { hasWaitingQuestion } from "../lib/agent-activity";
+import { anyAgentUnread, screenConversation } from "../lib/unread";
 import { anyScheduleAlert } from "../lib/schedule-alerts";
 import { ScheduleAlertDot } from "./ScheduleAlertDot";
 import { openSessionSearch } from "./SessionSearch";
@@ -47,7 +48,7 @@ export function NavRail(props: {
   const noProfile = () => !profile()?.name && !profile()?.email;
   const unread = () => {
     if (!props.showUnread || !durable() || props.peekedSection === "chats") return false;
-    return hasUnreadAgent(mainChatReadingAgentId(location.pathname, location.search));
+    return anyAgentUnread(screenConversation(location.pathname, location.search));
   };
   const scheduleAlertId = createUniqueId();
   const path = () => stripBase(activeLocation().pathname);

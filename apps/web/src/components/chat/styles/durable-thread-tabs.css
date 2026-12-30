@@ -758,6 +758,9 @@
   align-items: center;
   gap: 6px;
 }
+.durable-thread-row-title > .durable-thread-dot {
+  flex: none;
+}
 .durable-thread-row-text {
   min-width: 0;
   overflow: hidden;

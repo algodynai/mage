@@ -1,16 +1,18 @@
 import { closeRoomThread, fetchRoomThreads, reopenRoomThread, startRoomThread, type RoomRef } from "../../api/rooms";
+import { roomConversationUnread, roomThreadWorking } from "../../lib/unread";
 import type { ThreadApi } from "../chat/thread-scope";
 
 /**
- * Room threads on the shared thread bar: a "Room" first tab, no unread marks, no rename, delete or reorder
+ * Room threads on the shared thread bar: a "Room" first tab, no rename, delete or reorder
  * (the gateway has none of them). The bar's key is ignored because one room view serves one room.
  */
 export function roomThreadApi(room: RoomRef, canStart: () => boolean): ThreadApi {
   return {
     rootLabel: "Room",
     tablistLabel: "Room and threads",
-    unreadMarks: false,
+    unread: (_key, threadId) => roomConversationUnread(room, threadId),
     workingSource: "room",
+    listedWorking: (threadId) => roomThreadWorking(room, threadId),
     allThreadsInMenu: true,
     canStart,
     list: () => fetchRoomThreads(room),

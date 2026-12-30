@@ -2,7 +2,6 @@ import { Icon } from "../ui/Icon";
 import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, runWithOwner, Show, type Accessor } from "solid-js";
 import { agentActivity } from "../../lib/agent-activity";
 import { prefetchChat } from "../../lib/chat-prefetch";
-import { durableUnread, markDurableSeen, seedDurableSeen } from "../../lib/durable-activity";
 import { dropCachedKey, loadCached, peekCached, putCached, watchCached } from "../../api/cache";
 import { isRefusal } from "../../lib/cached-read";
 import { impersonationStatus } from "../ImpersonationBanner";
@@ -120,42 +119,24 @@ export function createDurableThreads(
     setError("");
   });
 
-  // Finished-reply times come from the agent activity snapshot, refreshed whenever a run starts or ends.
-  // They stay 0 while a run is going, so a tab lights up when its reply lands, not when the run starts.
+  // Runs of an agent come from the activity snapshot.
   const activity = () => {
     const id = agentId();
     return id ? agentActivity(id) : undefined;
   };
   const working = (threadId?: string) => {
     if (api.workingSource === "room") {
-      return threadId !== undefined && Boolean(items().find(({ id }) => id === threadId)?.working);
+      if (threadId === undefined) return false;
+      return api.listedWorking?.(threadId) ?? Boolean(items().find(({ id }) => id === threadId)?.working);
     }
     const entry = activity();
     if (threadId !== undefined) return entry?.working?.threads.includes(threadId) ?? false;
     return entry?.working?.main ?? Boolean(entry?.running && !entry.workingThread);
   };
-  const replies = () => api.unreadMarks ? activity()?.replies : undefined;
-  const replyAt = (threadId?: string) => {
-    const known = replies();
-    return threadId === undefined ? known?.main : known?.threads[threadId];
-  };
-  createEffect(() => {
-    const id = agentId();
-    const known = replies();
-    if (!id || !known) return;
-    const current = active();
-    // The open tab always gets a mark, even before its first reply, so that reply can light it up later.
-    if (!draftActive()) seedDurableSeen(id, replyAt(current) ?? 0, current);
-    // A background tab with no reply still needs a baseline for its first reply.
-    for (const [threadId, at] of [[undefined, known.main] as const, ...Object.entries(known.threads)]) {
-      if (shown(threadId)) markDurableSeen(id, at, threadId);
-      else seedDurableSeen(id, at, threadId);
-    }
-  });
   const unread = (threadId?: string) => {
     const id = agentId();
-    const at = replyAt(threadId);
-    return !!id && !shown(threadId) && !!at && durableUnread(id, at, threadId);
+    // A spinner takes the place of the dot.
+    return !!id && !shown(threadId) && !working(threadId) && api.unread(id, threadId);
   };
 
   async function change(action: (id: string) => Promise<ThreadRow>, next?: (thread: ThreadRow) => void, onError: (message: string) => void = setError, onMissing?: () => void) {
@@ -326,7 +307,7 @@ function ClosedThreadMenu(props: {
   all: Accessor<boolean>;
   current: Accessor<string | undefined>;
   canChange: Accessor<boolean>;
-  threads: Pick<ReturnType<typeof createDurableThreads>, "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working">;
+  threads: Pick<ReturnType<typeof createDurableThreads>, "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread">;
 }) {
   const menuId = createUniqueId();
   const [open, setOpen] = createSignal(false);
@@ -611,6 +592,9 @@ function ClosedThreadMenu(props: {
                           <Show when={here()}><Icon name="check" class="durable-thread-here" role="img" aria-label="Open now" /></Show>
                           <span class="durable-thread-row-text">{highlight()}</span>
                           <Show when={props.threads.working(id)}><ThreadWorking /></Show>
+                          <Show when={!thread().closed && props.threads.unread(id)}>
+                            <span class="durable-thread-dot" role="img" aria-label="Unread messages" />
+                          </Show>
                         </span>
                         <span class="durable-thread-age">
                           <Show when={opening() === id} fallback={<>

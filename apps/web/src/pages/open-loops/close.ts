@@ -5,6 +5,8 @@ import { at, roomOf } from "./linked";
 
 export type Closed = {
   text: "Thread closed" | "Marked handled" | "Loop closed";
+  /** What the row says before it leaves. It comes from the result: the list can be older than the thread. */
+  word: "Closed" | "Handled";
   /** The items that leave the list. */
   left: OpenLoop[];
   undo: () => Promise<void>;
@@ -67,7 +69,7 @@ async function closeOnItsGateway(item: OpenLoop, held: OpenLoop[]): Promise<Clos
     if (!thread.closed) {
       await threads.close(thread);
       const left = [item, ...together.filter((other) => other.id !== item.id)];
-      return { text: "Thread closed", left, undo: async () => {
+      return { text: "Thread closed", word: "Closed", left, undo: async () => {
         await threads.reopen(thread.id);
         // The close handled the questions and posted loops of the thread. Older handled ones stay so.
         await Promise.all(left.filter(stays).map((other) => setOpenLoopHandled(other, false)));
@@ -75,8 +77,8 @@ async function closeOnItsGateway(item: OpenLoop, held: OpenLoop[]): Promise<Clos
     }
   }
   await setOpenLoopHandled(item, true);
-  const text = item.place.kind === "memory" ? "Loop closed" : "Marked handled";
-  return { text, left: [item], undo: () => setOpenLoopHandled(item, false) };
+  const memory = item.place.kind === "memory";
+  return { text: memory ? "Loop closed" : "Marked handled", word: memory ? "Closed" : "Handled", left: [item], undo: () => setOpenLoopHandled(item, false) };
 }
 
 /** Opens an item again that an agent or its memory keeper closed: the calls that Undo uses. */

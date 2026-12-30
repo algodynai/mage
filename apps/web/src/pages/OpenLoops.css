@@ -57,6 +57,10 @@
 .open-loops-when { display: flex; align-items: center; gap: 8px; padding-left: 12px; color: var(--ink-faint); font: 400 12px/21px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .open-loops-entry:hover .open-loops-when { color: var(--ink-muted); }
 
+/* What a row says in the place of its age: a send or a close takes it away, or its send failed. */
+.open-loops-entry .open-loops-when.open-loops-word { color: var(--ink); font-weight: 500; }
+.open-loops-entry .open-loops-when.open-loops-word.unsent { color: var(--danger); }
+
 section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { font-weight: 500; }
 /* The head of an open memory row keeps its question. */
 .open-loops-item.open .open-loops-row:not(.open-loops-quiet) .open-loops-say { -webkit-line-clamp: 6; }
@@ -222,6 +226,11 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
 .open-loops .open-loops-icon:disabled { opacity: .35; cursor: default; }
 .open-loops-position { flex: 1; min-width: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .open-loops .open-loops-close { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); white-space: nowrap; }
+/* The word of a row that leaves takes the place of the close button, with the full check of a row. */
+.open-loops .open-loops-close.done { color: var(--ink); cursor: default; }
+.open-loops-close .open-loops-tick { display: grid; place-items: center; }
+.open-loops-close.done .open-loops-tick { width: 18px; height: 18px; border-radius: var(--r-full); background: var(--ink); color: var(--on-ink); }
+.open-loops-close.done svg { stroke-width: 2.75; }
 .open-loops-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 20px 24px; }
 .open-loops-who { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .open-loops-who > div { min-width: 0; }

@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
-import { fetchOpenLoopExchange, setOpenLoopHandled, type ClosedLoop, type OpenLoop, type OpenLoopExchange, type OpenLoopList } from "../../api/open-loops";
+import { fetchOpenLoopExchange, type ClosedLoop, type OpenLoop, type OpenLoopExchange, type OpenLoopList } from "../../api/open-loops";
 import type { GatewayName } from "../../api/gateway";
 import { markRoomRead } from "../../api/rooms";
 import { impersonationStatus, refetchImpersonationStatus } from "../../components/ImpersonationBanner";
@@ -9,33 +9,40 @@ import { refreshRooms } from "../../lib/rooms";
 import { closeItem, closeWord, inClosedThreads, reopenItem, sameThread } from "./close";
 import { createGatewayReads } from "./gateway-reads";
 import { roomOf } from "./linked";
-import { attempt, sendRedirect, sendReply, type Recipient, type Sending } from "./reply";
+import { connect, drafts, drop, hushed, patch, post, running, setDrafts, threadKey, type Draft, type Open, type Section } from "./outbox";
+import { refuseStop, type Recipient } from "./reply";
 
-type Section = "waiting" | "replies" | "quiet";
-/** The open row. It stays in its section also when the server no longer lists it there. */
-type Open = { item: OpenLoop; section: Section };
 /** The message after a close or an undo. */
 export type Notice = { text: string; failed?: boolean; undo?: () => void };
 /** A closed row leaves: the items that go, and the row below in the same section. */
 export type Leaving = { ids: string[]; next?: string; opened: boolean };
 /** The items that are done with, and the message. A close has an Undo, a reply has none. */
 type Done = { text: string; left: OpenLoop[]; undo?: () => Promise<void> };
-/** The unsent reply to one item. */
-export type Draft = Open & Sending & {
-  text: string;
-  /** The agent of the row when the text started. A room row can change its agent while the user types. */
-  agent: OpenLoop["agent"];
-  /** Another agent than that of the item: the send starts a new thread with it. */
-  to?: Recipient;
-};
-
 /** What "Ask for status" sends. */
 const statusQuestion = "Where does this stand?";
 
-/** The time that the full check shows before a closed row leaves. */
-const closingMs = 220;
-const pause = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  ? undefined : new Promise<void>((resolve) => setTimeout(resolve, closingMs));
+/** How long a row shows its word, and then how long it takes to collapse. */
+const confirmMs = 400;
+export const collapseMs = 250;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const moves = () => "animate" in Element.prototype && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** A row that a send or a close takes away. It keeps its section and its place until it leaves. */
+type Going = Open & {
+  close?: boolean;
+  /** The rows over it when it started to leave: items with the same date do not change places. */
+  above: string[];
+  /**
+   * `held` only keeps the row in place while a close of its thread runs. The check is full from `pending`, and the
+   * word shows from `confirm`.
+   */
+  phase: "held" | "pending" | "confirm" | "collapse";
+  word?: "Sent" | "Closed" | "Handled";
+  /** Marks the wait that moves this row on. A later send of the same row starts its own. */
+  wait?: object;
+  /** The draft as it went out: the box shows it until the row leaves. */
+  draft?: Draft;
+};
 const reason = (error: unknown) => error instanceof Error ? error.message : "";
 
 async function sendMark(item: OpenLoop, mark: number): Promise<boolean> {
@@ -49,12 +56,6 @@ async function sendMark(item: OpenLoop, mark: number): Promise<boolean> {
 /** Only a multi-user gateway has impersonation. There, an unknown status sends no mark. */
 const sectionOf = ({ status }: OpenLoop): Section =>
   status === "waiting" ? "waiting" : status === "new" ? "replies" : "quiet";
-
-/** How long a thread stays out of Still open after a reply: the run starts after the room post returns. */
-const hushMs = 60_000;
-const threadKey = ({ agent, place }: OpenLoop) => place.thread && `${place.room?.id ?? agent.id}/${place.thread.id}`;
-/** What hides after a reply. A memory loop has no thread, so it hides by its own ID. */
-const hushKey = (item: OpenLoop) => item.place.kind === "memory" ? item.id : threadKey(item);
 
 /** A memory loop can have no date. It comes after all dated items. */
 const since = ({ at }: OpenLoop) => at ?? Number.MAX_SAFE_INTEGER;
@@ -70,8 +71,10 @@ const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active =
  * It reads the lists only while the page is open. This gateway keeps the last good one, and a linked gateway
  * that does not answer keeps only the rows that the page holds.
  */
-export function createOpenLoops({ full, restored, answered, unlinked }: {
+export function createOpenLoops({ full, restored, showQuiet, answered, unlinked }: {
   full: () => boolean; restored: (id: string) => void;
+  /** Opens **Still open**: a failed row is in it. */
+  showQuiet: () => void;
   answered: (gateway: string) => void; unlinked: (gateway: string) => void;
 }) {
   // One list for each gateway, this one without a name.
@@ -93,33 +96,17 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   // Replies that are read and that the list can still name as new.
   const [read, setRead] = createSignal<ReadonlyMap<string, number>>(new Map());
   const [visible, setVisible] = createSignal(!document.hidden);
-  // The rows that a close still runs for. They stay, also when the server no longer lists them.
-  const [closing, setClosing] = createSignal<ReadonlyMap<string, Open>>(new Map());
+  // The rows that leave. They stay, also when the server no longer lists them.
+  const [going, setGoing] = createSignal<ReadonlyMap<string, Going>>(new Map());
+  const hold = (id: string, row: Going) => setGoing((current) => new Map(current).set(id, row));
+  const release = (ids: string[]) => setGoing((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
   // Closed items, each with its gateway and the number of its last list read that can still name it.
   const [closed, setClosed] = createSignal<ReadonlyMap<string, { gateway: GatewayName; last: number }>>(new Map());
   const [notice, setNotice] = createSignal<Notice>();
   const [announcement, setAnnouncement] = createSignal("");
   const [threadClosed, setThreadClosed] = createSignal<ReadonlySet<string>>(new Set());
-  // One draft for each item, while the page is open.
-  const [drafts, setDrafts] = createSignal<ReadonlyMap<string, Draft>>(new Map());
-  const patch = (id: string, change: Partial<Draft>) => setDrafts((current) => {
-    const draft = current.get(id);
-    return draft ? new Map(current).set(id, { ...draft, ...change }) : current;
-  });
   /** A row with unsent text, or with a send that runs, stays in its section. */
-  const holds = (draft: Draft) => draft.text !== "" || !!draft.sending;
-  // The threads that got a reply a moment ago.
-  const [hushed, setHushed] = createSignal<ReadonlySet<string>>(new Set());
-  const hushTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const hush = (item: OpenLoop) => {
-    const key = hushKey(item);
-    if (!key) return;
-    setHushed((current) => new Set(current).add(key));
-    // A later reply in the same thread starts the time again.
-    clearTimeout(hushTimers.get(key));
-    hushTimers.set(key,
-      setTimeout(() => setHushed((current) => new Set([...current].filter((other) => other !== key))), hushMs));
-  };
+  const holds = (draft: Draft) => draft.text !== "" || !!draft.sending || draft.error !== undefined;
   const word = (item: OpenLoop) => closeWord(item, threadClosed().has(item.id));
   const sent = new Map<string, number>();
   let request = 0;
@@ -184,7 +171,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       setDrafts((current) => new Map([...current].map(([id, draft]) =>
         [id, { ...draft, ...(gone(draft) && holds(draft) ? still(draft) : listed(draft)) }])));
       const row = untrack(open);
-      if (row && gone(row) && !untrack(closing).has(row.item.id)) {
+      if (row && gone(row) && !untrack(going).has(row.item.id)) {
         const draft = untrack(drafts).get(row.item.id);
         setOpen(draft && holds(draft) ? still(row) : undefined);
         return;
@@ -241,7 +228,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     setCloses((current) => new Map([...current].filter(([name]) => name !== gateway)));
     setDrafts(others);
     setKept(others);
-    setClosing(others);
+    setGoing(others);
     if (untrack(open)?.item.gateway === gateway) openRow(undefined);
   });
 
@@ -304,6 +291,16 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   });
 
   onMount(() => {
+    onCleanup(connect({
+      sent: (item) => {
+        // A list read that runs already can still have the item.
+        hide([item]);
+        void refresh();
+      },
+      failed: sendFailed,
+    }));
+    // The sends that failed while the page was away.
+    for (const draft of drafts().values()) if (draft.error !== undefined && !draft.sending) comeBack(draft);
     let burst: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
       setVisible(!document.hidden);
@@ -331,10 +328,13 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     const held = new Map<string, Open>([
       ...kept(),
       ...[...drafts()].filter(([, draft]) => holds(draft)),
-      ...closing(),
+      ...going(),
       ...(row ? [[row.item.id, row] as const] : []),
     ]);
-    const items = list().filter((item) => item.status === "working" || !closed().has(item.id));
+    // A send that runs takes its row away, also before the gateway has the message.
+    for (const [id, draft] of drafts()) if (draft.sending && !going().has(id)) held.delete(id);
+    const items = list().filter((item) => item.status === "working"
+      || (!closed().has(item.id) && (!drafts().get(item.id)?.sending || going().has(item.id))));
     const waiting: OpenLoop[] = [], replies: OpenLoop[] = [], quiet: OpenLoop[] = [];
     const sections = { waiting, replies, quiet };
     const left = new Map(held);
@@ -348,12 +348,20 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       } else if (item.status === "new" ? !((read().get(item.id) ?? -1) >= (item.at ?? 0))
         // A posted loop is not the thread that got the reply.
         : !(item.status === "quiet" && (item.type === "thread" || item.place.kind === "memory")
-          && hushed().has(hushKey(item) ?? ""))) sections[sectionOf(item)].push(item);
+          && hushed(item))) sections[sectionOf(item)].push(item);
     }
     for (const { item, section } of left.values()) sections[section].push(item);
     waiting.sort(byDue);
     replies.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     quiet.sort((a, b) => since(a) - since(b));
+    for (const [id, { section, above }] of going()) {
+      const ids = sections[section].map((item) => item.id);
+      const from = ids.indexOf(id);
+      if (from < 0) continue;
+      const [row] = sections[section].splice(from, 1);
+      const rest = ids.filter((other) => other !== id);
+      sections[section].splice(1 + Math.max(-1, ...above.map((other) => rest.indexOf(other))), 0, row!);
+    }
     // Newest first.
     const working = items.filter((item) => item.status === "working").sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     return {
@@ -379,13 +387,42 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   };
 
   const sectionIds = (section: Section) => rows()[section].map((item) => item.id);
+  /** A row that starts to leave, with its place. */
+  const leavingRow = (item: OpenLoop, section: Section) => {
+    const ids = sectionIds(section);
+    return { item, section, above: ids.slice(0, Math.max(0, ids.indexOf(item.id))) };
+  };
+  /** The section where the row of an item shows now. */
+  const sectionFor = (item: OpenLoop) =>
+    (["waiting", "replies", "quiet"] as const).find((section) => sectionIds(section).includes(item.id)) ?? sectionOf(item);
+
+  /** The items stay away until a list read that starts from now on. */
+  const hide = (items: OpenLoop[]) => setClosed((current) => new Map([...current, ...items.map(({ id, gateway }) =>
+    [id, { gateway, last: reads.count(gateway) }] as const)]));
+
+  /** Shows the word on the rows, then collapses them. False when they do not leave any more. */
+  const confirm = async (ids: string[], word: Going["word"]) => {
+    const token = {};
+    const change = (phase: Going["phase"]) => setGoing((current) => new Map([...current].map(([id, row]) =>
+      [id, ids.includes(id) ? { ...row, word, phase, wait: token } : row])));
+    const stays = () => !disposed && ids.every((id) => going().get(id)?.wait === token);
+    change("confirm");
+    await wait(confirmMs);
+    if (!stays()) return false;
+    change("collapse");
+    // The full-screen item covers the list: there is nothing to see.
+    const covered = full() && ids.includes(open()?.item.id ?? "");
+    if (moves() && !covered) await wait(collapseMs);
+    return stays();
+  };
 
   /** The closed rows leave. Returns what the page needs to place the focus. */
   const leave = ({ text, left, undo }: Done, item: OpenLoop, section: Section, wasOpen?: Open): Leaving => {
+    // Without an Undo it is a send: it can still run, and then it keeps the item away.
     const ids = left.map((other) => other.id);
     const before = sectionIds(section);
     const at = before.indexOf(item.id);
-    const next = [...before.slice(at + 1), ...before.slice(0, at)].find((id) => !ids.includes(id));
+    const next = [...before.slice(at + 1), ...before.slice(0, at)].find((id) => !ids.includes(id) && !going().has(id));
     const nextItem = next === undefined ? undefined : rows().byId.get(next);
     const row = open();
     const opened = row?.item.id === item.id;
@@ -406,14 +443,12 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       restored(item.id);
     };
     batch(() => {
-      setClosed((current) => new Map([...current, ...left.map(({ id, gateway }) =>
-        [id, { gateway, last: reads.count(gateway) }] as const)]));
-      setClosing((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
+      if (undo) hide(left);
+      release(ids);
       setKept((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
       if (opened) openRow(nextItem && { item: nextItem, section });
       else if (row && ids.includes(row.item.id)) openRow(undefined);
     });
-    setDrafts((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
     show({ text, undo: undo && (() => {
       setNotice(undefined);
       void undo().then(() => { if (!disposed) restore(); void refresh(); },
@@ -423,24 +458,52 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     return { ids, next, opened };
   };
 
-  /** Undefined when the close failed or already runs. */
+  /**
+   * Undefined when the close failed, already runs, or waited for a send that failed. It gives the word to each row
+   * that it takes away, after the gateway.
+   */
   const close = async (item: OpenLoop): Promise<(() => Leaving) | undefined> => {
-    // The close of a thread takes all its items, also one with a send that runs.
+    if (going().has(item.id)) return;
     const thread = threadKey(item);
-    if (closing().has(item.id) || [...drafts()].some(([id, draft]) =>
-      draft.sending && (id === item.id || (!!thread && threadKey(draft.item) === thread)))) return;
+    const inThread = (other: OpenLoop) => !!thread && threadKey(other) === thread;
     const wasOpen = open()?.item.id === item.id ? open() : undefined;
-    const section = wasOpen?.section ?? sectionOf(item);
-    const held = [...list().filter((other) => other.status !== "working"), ...rows().byId.values()];
-    setClosing((current) => new Map([...current, [item.id, { item, section }]]));
+    const section = wasOpen?.section ?? sectionFor(item);
+    // The rows of the thread stay in place: the list can drop them before the close answers.
+    const others = [...rows().byId.values()].filter((other) =>
+      other.id !== item.id && inThread(other) && !going().has(other.id));
+    const mine = [item, ...others].map(({ id }) => id);
+    const before = drafts();
+    batch(() => {
+      for (const other of others) {
+        hold(other.id, { ...leavingRow(other, sectionFor(other)), close: true, phase: "held" });
+      }
+      hold(item.id, { ...leavingRow(item, section), close: true, phase: "pending" });
+    });
     try {
-      const [done] = await Promise.all([
-        closeItem(item, [...new Map(held.map((other) => [other.id, other])).values()]), pause(),
-      ]);
+      // The close of the thread takes a row with a send that runs. It waits, and does not close after a failure.
+      const sends = running(inThread);
+      if (sends.length && !(await Promise.all(sends)).every(Boolean)) return void release(mine);
+      const held = [...list().filter((other) => other.status !== "working"), ...rows().byId.values()];
+      const done = await closeItem(item, [...new Map(held.map((other) => [other.id, other])).values()]);
+      const left = done.left.map(({ id }) => id);
+      const leaving = mine.filter((id) => left.includes(id));
+      release(mine.filter((id) => !left.includes(id)));
+      // The gateway closed them: their unsent text goes now, also when the page goes during the word. The rows
+      // that leave show it until then.
+      batch(() => {
+        setGoing((current) => new Map([...current].map(([id, row]) =>
+          [id, leaving.includes(id) ? { ...row, draft: drafts().get(id) } : row])));
+        // Not a text or a send of a later visit: this close can end after the page went and came back.
+        drop(left.filter((id) => {
+          const was = before.get(id), now = drafts().get(id);
+          return was?.born === now?.born && was?.text === now?.text && was?.ids === now?.ids && was?.to === now?.to;
+        }));
+      });
+      if (!await confirm(leaving, done.word)) return;
       // Full screen, Undo opens the item again also after a step to another one. Desktop rows stay as they are.
-      return disposed ? undefined : () => leave(done, item, section, full() ? wasOpen : undefined);
+      return () => leave(done, item, section, full() ? wasOpen : undefined);
     } catch (error) {
-      setClosing((current) => new Map([...current].filter(([id]) => id !== item.id)));
+      release(mine);
       show({ text: `Couldn’t ${word(item).toLowerCase()}. ${reason(error)}`, failed: true });
       void refresh();
     }
@@ -487,13 +550,33 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     setDrafts((current) => {
       const draft = current.get(item.id);
       const agent = draft?.text ? draft.agent : item.agent;
-      return new Map(current).set(item.id, { ...draft, item, section, agent, text });
+      return new Map(current).set(item.id, { ...draft, born: draft?.born ?? {}, item, section, agent, text });
     });
+  };
+
+  /** A failed row comes back: it shows in its group, and opens when no other row is open above phone width. */
+  const comeBack = (draft: Draft) => {
+    if (draft.section === "quiet") showQuiet();
+    if (!open() && !full()) openRow(draft);
+  };
+
+  /** A send failed: its row stops, or comes back. The focus does not move. */
+  const sendFailed = (id: string, agent: OpenLoop["agent"], why: string) => {
+    const confirming = going().has(id);
+    release([id]);
+    // The open row shows the reason above its box.
+    if (!confirming || open()?.item.id !== id) show({ text: `Couldn’t send to ${agent.name}. ${why}`, failed: true });
+    // A row that the link took away does not come back.
+    const draft = drafts().get(id);
+    if (!confirming && draft) comeBack(draft);
+    // The user can have closed the group while the word showed.
+    else if (draft?.section === "quiet") showQuiet();
+    void refresh();
   };
 
   /**
    * Sends the draft of an item. With `fixed`, that text goes out and the box stays as it is.
-   * Undefined when nothing was sent. The send goes on also when the page goes.
+   * The row leaves without a wait for the gateway. Undefined when nothing leaves.
    */
   const send = async (item: OpenLoop, fixed?: string): Promise<(() => Leaving) | undefined> => {
     if (fixed && !drafts().has(item.id)) type(item, "");
@@ -501,43 +584,32 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     const text = fixed ?? draft?.text.trim();
     // A close of the thread takes this item too.
     const thread = threadKey(item);
-    if (!draft || !text || draft.sending || [...closing()].some(([id, row]) =>
-      id === item.id || (!!thread && threadKey(row.item) === thread))) return;
+    if (!draft || !text || draft.sending || [...going()].some(([id, row]) =>
+      id === item.id || (row.close && !!thread && threadKey(row.item) === thread))) return;
+    // Here, before the word: such a text shows its error and never "Sent".
+    try {
+      refuseStop(text);
+    } catch (error) {
+      return void patch(item.id, { error: reason(error) });
+    }
     const to = fixed ? undefined : draft.to;
     // A status goes to the agent that the row has now.
     const agent = to ?? (fixed ? item.agent : draft.agent);
     // The exchange that the open row shows, unless it can be old.
     const shown = open()?.item.id === item.id && !exchangeReading && !exchangeFailed ? exchange().data : undefined;
-    // The new thread of a posted item without a chat. A redirect has none: its thread is of another agent.
-    let started: string | undefined;
-    const sent = await attempt(draft, (change) => patch(item.id, change), agent.id, text, (id) => {
-      if (to) return sendRedirect({ ...item, agent: draft.agent }, to, text, id, shown);
-      if (item.place.kind === "none") started = id;
-      return sendReply({ ...item, agent }, text, id, shown);
+    const section = sectionFor(item);
+    batch(() => {
+      const snapshot = { ...draft, sending: true, error: undefined };
+      hold(item.id, { ...leavingRow(item, section), phase: "confirm", word: "Sent", draft: snapshot });
+      post({ ...draft, item, section }, { text, agent, to, fixed: !!fixed, shown });
     });
-    if (!sent) {
-      if (disposed) return;
-      // The open row shows the reason above its box.
-      if (open()?.item.id !== item.id) show({ text: `Couldn’t send to ${agent.name}`, failed: true });
-      void refresh();
-      return;
-    }
-    if (!disposed && !to) hush(item);
-    // The message is sent: a mark that fails is no error. The item can come back at a later read.
-    // A redirect leaves the source thread open, so also a quiet item is handled.
-    // A handled memory loop is closed: a reply closes only one that waited for me.
-    const handled = to || (item.place.kind === "memory" ? item.status === "waiting" : item.type !== "thread");
-    if (handled) await setOpenLoopHandled(item, true, started).catch(() => {});
-    if (disposed) return;
-    // The row can be in another section by now, or gone with its link.
-    const row = drafts().get(item.id);
-    if (!row) return void show({ text: `Sent to ${agent.name}` });
-    return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, row.section);
+    if (!await confirm([item.id], "Sent")) return;
+    return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, section);
   };
 
   return {
     send,
-    draft: (id: string) => drafts().get(id),
+    draft: (id: string) => going().get(id)?.draft ?? drafts().get(id),
     type,
     askStatus: (item: OpenLoop) => send(item, statusQuestion),
     /** The agent of the item brings the normal reply back. */
@@ -548,7 +620,14 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     show,
     close,
     closeWord: word,
-    isClosing: (id: string) => closing().has(id),
+    going: (id: string) => going().get(id),
+    /** Each row of the section collapses, also one below "Show more": the section goes with them. */
+    collapses: (section: Section) => {
+      const ids = sectionIds(section);
+      return ids.length > 0 && ids.every((id) => going().get(id)?.phase === "collapse");
+    },
+    /** A send of this row failed, and its text waits. */
+    failedSend: (id: string) => drafts().get(id)?.error !== undefined && !drafts().get(id)!.sending,
     openItem: () => open()?.item,
     notice,
     dismiss: () => setNotice(undefined),

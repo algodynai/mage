@@ -110,6 +110,8 @@ export function Composer(props: {
   const to = () => draft()?.to;
   const agent = () => to() ?? own();
   const memory = () => props.item.place.kind === "memory";
+  /** A send runs, or a close takes the row away. */
+  const locked = () => draft()?.sending || !!props.state.going(props.item.id);
   return <ReplyBox room={to() ? undefined : props.item.place.room?.name}
     agent={agent()} agents={props.agents.with(own(), props.item.gateway)}
     name={`Message to ${agent().name}`}
@@ -117,10 +119,10 @@ export function Composer(props: {
     notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}
     actions={<Show when={props.state.isQuiet(props.item.id) && !to()}>
       <Button variant="ghost" size="md" class="open-loops-status"
-        disabled={impersonationStatus()?.active || draft()?.sending || !!draft()?.text}
+        disabled={impersonationStatus()?.active || locked() || !!draft()?.text}
         onClick={() => props.onStatus()}>Ask for status</Button>
     </Show>}
-    text={draft()?.text ?? ""} sending={draft()?.sending} error={draft()?.error}
+    text={draft()?.text ?? ""} sending={locked()} error={draft()?.error}
     readOnly={impersonationStatus()?.active}
     onEscape={props.onEscape}
     onPick={(other) => props.state.pick(props.item, other)}

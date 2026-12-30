@@ -46,6 +46,7 @@ export function ToastNotification(props: {
     <div
       ref={root}
       data-testid={`toast-${variant()}`}
+      role={variant() === "error" ? "alert" : undefined}
       style={{
         position: "fixed",
         top: "24px",

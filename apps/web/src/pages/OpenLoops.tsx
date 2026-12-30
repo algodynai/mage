@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { ClosedLoop, OpenLoop } from "../api/open-loops";
 import { useDurableMode, durableModeSettled } from "../api/durable-mode";
 import { createFileDrop } from "../components/chat/file-drop";
@@ -7,7 +7,7 @@ import { impersonationStatus } from "../components/ImpersonationBanner";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
 import { Button } from "../components/ui/Button";
-import { createOpenLoops } from "./open-loops/list-state";
+import { collapseMs, createOpenLoops } from "./open-loops/list-state";
 import { createKeys } from "./open-loops/keys";
 import { createAgents } from "./open-loops/agents";
 import { createNewTask } from "./open-loops/new-task";
@@ -23,6 +23,7 @@ import "../components/chat/styles/chat-attachments.css";
 import "./OpenLoops.css";
 
 type State = ReturnType<typeof createOpenLoops>;
+type Section = Parameters<State["collapses"]>[0];
 type Agents = ReturnType<typeof createAgents>;
 
 export function OpenLoops() {
@@ -93,6 +94,8 @@ function Skeleton() {
 function Page() {
   const isPhone = useIsPhone();
   const agents = createAgents();
+  // Here, so that a reopened item and a failed send can open the group.
+  const [stillOpen, setStillOpen] = createSignal(false);
   // An undone close gives the focus to Back of the full-screen item, else to its row.
   const state = createOpenLoops({ full: isPhone, restored: (id) => {
     const page = document.querySelector(".open-loops");
@@ -100,10 +103,8 @@ function Page() {
     const target = page.querySelector<HTMLButtonElement>(".open-loops-back")
       ?? entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row");
     target?.focus();
-  }, answered: agents.answered, unlinked: agents.unlinked });
+  }, showQuiet: () => setStillOpen(true), answered: agents.answered, unlinked: agents.unlinked });
   const full = () => isPhone() && !!state.openItem();
-  // Here, so that a reopened item can open the group.
-  const [stillOpen, setStillOpen] = createSignal(false);
   const task = createNewTask(agents, state);
   let page!: HTMLDivElement;
   let newButton: HTMLButtonElement | undefined;
@@ -356,9 +357,29 @@ function leaveRow(state: State, leave: Awaited<ReturnType<State["close"]>>, item
   else if (button) focusAfter(page, before, button);
 }
 
-function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean }) {
+/** Takes the height of an element to nothing while `leaving`, so that all below it slides up. */
+function collapse(element: () => HTMLElement, leaving: () => boolean) {
+  // A change of another row must not start the collapse again.
+  const active = createMemo(leaving);
+  createEffect(() => {
+    if (!active()) return;
+    const target = element();
+    if (!target.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const { marginTop, marginBottom } = getComputedStyle(target);
+    const animation = target.animate([
+      { height: target.offsetHeight + "px", marginTop, marginBottom, opacity: 1, overflow: "hidden" },
+      { height: "0px", marginTop: "0px", marginBottom: "0px", opacity: 0, overflow: "hidden" },
+    ], { duration: collapseMs, easing: "ease-out", fill: "forwards" });
+    // A send that fails stops the row.
+    onCleanup(() => animation.cancel());
+  });
+}
+
+function Row(props: { state: State; agents: Agents; section: Section; id: string }) {
   const isPhone = useIsPhone();
+  const quiet = () => props.section === "quiet";
   return <Show when={props.state.item(props.id)}>{(item) => {
+    let element!: HTMLLIElement;
     // At phone width, the open item is full screen and its row stays closed: the list keeps its height.
     const expanded = () => !isPhone() && props.state.isOpen(props.id);
     // A memory loop has no chat: its open row keeps the head of the closed row.
@@ -367,18 +388,26 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
       const due = item().due;
       return due ? "Due " + dueWords(due, props.state.now()) : age(item().at, props.state.now());
     };
-    return <li class="open-loops-item" data-id={props.id}
+    const going = () => props.state.going(props.id);
+    const word = () => {
+      if (going()) return going()!.word;
+      // An open row shows the reason of a failed send above its box.
+      return !expanded() && props.state.failedSend(props.id) ? "Not sent" : undefined;
+    };
+    collapse(() => element, () => going()?.phase === "collapse" && !props.state.collapses(props.section));
+    return <li ref={element} class="open-loops-item" data-id={props.id}
       classList={{ open: expanded() }}>
-      <div class="open-loops-entry" classList={{ quiet: props.quiet, done: props.state.isClosing(props.id) }}>
+      <div class="open-loops-entry" classList={{ quiet: quiet(), done: !!going() && going()!.phase !== "held" }}>
       <button type="button" class="open-loops-circle" title={props.state.closeWord(item())}
         aria-label={`${props.state.closeWord(item())}: ${item().text}`}
         onClick={(event) => void close(props.state, item(), event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
         <span><Icon name="check" size={11} aria-hidden="true" /></span>
       </button>
-      <button type="button" class="open-loops-row" classList={{ "open-loops-quiet": props.quiet }}
+      <button type="button" class="open-loops-row" classList={{ "open-loops-quiet": quiet() }}
         aria-expanded={expanded()} onClick={(event) => press(props.state, item(), event.currentTarget)}>
-        <Show when={!props.quiet} fallback={<>
+        <Show when={!quiet()} fallback={<>
           <span class="open-loops-say">{item().text}</span>
+          <Show when={!word()} fallback={<span class="open-loops-when open-loops-word" classList={{ unsent: !going() }}>{word()}</span>}>
           <span class="open-loops-when">
             <Show when={!isPhone()}>
               <span>{item().place.kind === "memory" ? "memory" : item().type === "loop" ? "loop" : "thread"}</span>
@@ -387,6 +416,7 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
             <span class="open-loops-sr">{item().agent.name}</span>
             <span>{when() || <span class="open-loops-sr">no date</span>}</span>
           </span>
+          </Show>
         </>}>
           <Avatar agent={item().agent} size={28} />
           <span class="open-loops-what">
@@ -398,9 +428,11 @@ function Row(props: { state: State; agents: Agents; id: string; quiet?: boolean 
               <Place item={item()} />
             </Show>
           </span>
-          <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>
-            {when() || <span class="open-loops-sr">no date</span>}
-          </span>
+          <Show when={!word()} fallback={<span class="open-loops-when open-loops-word" classList={{ unsent: !going() }}>{word()}</span>}>
+            <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>
+              {when() || <span class="open-loops-sr">no date</span>}
+            </span>
+          </Show>
         </Show>
       </button>
       </div>
@@ -416,18 +448,21 @@ function Waiting(props: { state: State; agents: Agents }) {
   const [all, setAll] = createSignal(false);
   const isPhone = useIsPhone();
   const ids = () => props.state.waitingIds();
-  // An open row that moves below the cap stays in view.
-  const shown = () => all() ? ids() : ids().filter((id, index) => index < cap || (!isPhone() && props.state.isOpen(id)));
+  // An open row that moves below the cap stays in view, as a row with a failed send.
+  const shown = () => all() ? ids() : ids().filter((id, index) =>
+    index < cap || (!isPhone() && props.state.isOpen(id)) || props.state.failedSend(id));
   const hidden = () => ids().length - shown().length;
   const hasDue = () => ids().some((id) => props.state.item(id)?.due);
+  let section!: HTMLElement;
+  collapse(() => section, () => props.state.collapses("waiting"));
   return <Show when={ids().length}>
-    <section aria-labelledby="open-loops-waiting">
+    <section ref={section} aria-labelledby="open-loops-waiting">
       <div class="open-loops-section-head">
         <h2 id="open-loops-waiting">Waiting for you <span>{ids().length}</span></h2>
         <p>{hasDue() ? "Due first, then longest wait" : "Longest wait first"}</p>
       </div>
       <ul>
-        <For each={shown()}>{(id) => <Row state={props.state} agents={props.agents} id={id} />}</For>
+        <For each={shown()}>{(id) => <Row state={props.state} agents={props.agents} section="waiting" id={id} />}</For>
       </ul>
       <Show when={hidden()}>
         <button type="button" class="open-loops-more" onClick={(event) => {
@@ -443,14 +478,16 @@ function Waiting(props: { state: State; agents: Agents }) {
 
 function Replies(props: { state: State; agents: Agents }) {
   const total = () => props.state.replyIds().length;
+  let section!: HTMLElement;
+  collapse(() => section, () => props.state.collapses("replies"));
   return <Show when={total()}>
-    <section aria-labelledby="open-loops-replies">
+    <section ref={section} aria-labelledby="open-loops-replies">
       <div class="open-loops-section-head">
         <h2 id="open-loops-replies">New replies <span>{total()}</span></h2>
         <Show when={props.state.questionCheck()}><p>Nothing to answer</p></Show>
       </div>
       <ul>
-        <For each={props.state.replyIds()}>{(id) => <Row state={props.state} agents={props.agents} id={id} />}</For>
+        <For each={props.state.replyIds()}>{(id) => <Row state={props.state} agents={props.agents} section="replies" id={id} />}</For>
       </ul>
     </section>
   </Show>;
@@ -540,8 +577,10 @@ function StillOpen(props: { state: State; agents: Agents; open: boolean; onOpen:
     return [memory && count(memory, "memory loop"), posted && count(posted, "posted loop"),
       threads && count(threads, "quiet thread")].filter(Boolean).join(", ");
   };
+  let section!: HTMLElement;
+  collapse(() => section, () => props.state.collapses("quiet"));
   return <Show when={total()}>
-    <section>
+    <section ref={section}>
       <button type="button" class="open-loops-group still" aria-expanded={props.open} onClick={() => {
         if (props.open) props.state.closeQuiet();
         props.onOpen(!props.open);
@@ -553,7 +592,7 @@ function StillOpen(props: { state: State; agents: Agents; open: boolean; onOpen:
       </button>
       <Show when={props.open}>
         <ul>
-          <For each={props.state.quietIds()}>{(id) => <Row state={props.state} agents={props.agents} id={id} quiet />}</For>
+          <For each={props.state.quietIds()}>{(id) => <Row state={props.state} agents={props.agents} section="quiet" id={id} />}</For>
         </ul>
       </Show>
     </section>

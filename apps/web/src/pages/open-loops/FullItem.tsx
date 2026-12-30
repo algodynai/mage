@@ -61,6 +61,7 @@ export function FullItem(props: {
     if (!document.activeElement?.matches(".open-loops-step:enabled")) backButton.focus({ preventScroll: true });
   }, { defer: true }));
 
+  const word = () => props.state.going(item().id)?.word;
   const place = () => item().place.kind;
   const when = () => {
     const { at } = item();
@@ -95,8 +96,10 @@ export function FullItem(props: {
         onClick={(event) => step(event.currentTarget, props.state.position().next!)}>
         <Icon name="chevron-down" size={20} aria-hidden="true" />
       </button>
-      <button type="button" class="open-loops-close" onClick={() => props.onClose(item())}>
-        <Icon name="check" size={16} aria-hidden="true" />{props.state.closeWord(item())}
+      {/* The same button, so that it keeps the focus. A click on a row that leaves does nothing. */}
+      <button type="button" class="open-loops-close" classList={{ done: !!word() }} onClick={() => props.onClose(item())}>
+        <span class="open-loops-tick"><Icon name="check" size={word() ? 11 : 16} aria-hidden="true" /></span>
+        {word() ?? props.state.closeWord(item())}
       </button>
     </div>
     <div class="open-loops-scroll" ref={scroller}>

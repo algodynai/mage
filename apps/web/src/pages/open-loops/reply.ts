@@ -12,7 +12,7 @@ import { at, roomOf } from "./linked";
 export type Recipient = OpenLoop["agent"] & { gateway?: string };
 
 /** The gateway takes these as a stop, and no message of this page is one. */
-function refuseStop(text: string) {
+export function refuseStop(text: string) {
   if (/^\/(stop|abort)$/.test(text)) throw new Error("Use this command in the chat.");
 }
 

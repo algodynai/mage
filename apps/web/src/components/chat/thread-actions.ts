@@ -1,11 +1,11 @@
-/* Starts, renames, closes and reopens a thread of an agent or a room, on any gateway. */
+/* Renames, closes and reopens a thread of an agent or a room, on any gateway. */
 import { peekCached, putCached } from "../../api/cache";
 import type { OpenThread } from "../../lib/agent-activity";
 import { rawAgentId, type GatewayName } from "../../api/gateway";
 import { namesSentence } from "../../lib/names-sentence";
 import { roomHref } from "../../api/rooms";
 import { restoreKey, type Arrangement } from "../../lib/arrangement";
-import { putAtTopOfGroup, sidebarArrangement } from "../../lib/sidebar-arrangement";
+import { sidebarArrangement } from "../../lib/sidebar-arrangement";
 import { showToast } from "../../lib/toast";
 import { roomThreadApi } from "../rooms/room-threads";
 import { durableThreadApi, type ThreadRow } from "./thread-scope";
@@ -19,12 +19,15 @@ export type ThreadTarget = { id: string; gateway?: GatewayName } &
   ({ agentId: string; agentName: string; roomId?: undefined } | { roomId: string; agentId?: undefined; agentName?: undefined });
 
 /** `conversation` is the agent ID or the room href: the key of the thread list of a page. */
-export type ThreadChange = { conversation: string; id: string } & (
+export type ThreadChange = { conversation: string } & (
+  /** A click on the agent or room in the sidebar: its page leaves a draft. */
+  | { state: "owner-clicked"; id?: undefined }
+  | ({ id: string } & (
   /** `kept`: the gateway refused the close, or it failed. */
-  | { state: "started" | "renamed"; thread: ThreadRow }
+  | { state: "renamed"; thread: ThreadRow }
   | { state: "closing" | "kept" }
   | { state: "closed"; thread: ThreadRow; fromHeader?: boolean }
-  | { state: "reopened"; thread: ThreadRow; open: boolean });
+  | { state: "reopened"; thread: ThreadRow; open: boolean })));
 
 /** A page answers true when the closed thread was on its screen. */
 type Listener = (change: ThreadChange) => boolean | void;
@@ -58,37 +61,13 @@ const reason = (error: unknown) => error instanceof Error ? error.message : "The
 
 const closing = new Set<string>();
 
-let starting = false;
-let started: string | undefined;
-
-/** True once, for the page of a thread that this app just started: its composer then takes the focus. */
-export function takeStartedThread(id: string) {
-  if (started !== id) return false;
-  started = undefined;
-  return true;
-}
-
 /**
- * Creates a thread and opens its page. With `group`, its item is first in that group. A call while a start
- * runs does nothing.
+ * A plain click on the row or tile of an agent or room, with its threads in the sidebar. Its page can be at
+ * that address already, with a draft on it.
  */
-export async function startThread(owner: ThreadOwner, { group, open }: { group?: string; open: (href: string) => void }) {
-  if (starting) return;
-  starting = true;
-  try {
-    const { api, conversation } = scopeOf(owner);
-    const thread = await api.start(conversation);
-    // Before the address changes: the room page leaves a thread that its list does not have.
-    publish({ conversation, id: thread.id, state: "started", thread });
-    if (group) void putAtTopOfGroup(threadKey({ ...owner, id: thread.id }), group, "the new thread");
-    started = thread.id;
-    const page = owner.agentId !== undefined ? `/chat/${encodeURIComponent(owner.agentId)}` : conversation;
-    open(page + "?" + new URLSearchParams({ thread: thread.id }));
-  } catch (error) {
-    showToast(reason(error), "error", { announce: true });
-  } finally {
-    starting = false;
-  }
+export function clickOwner(event: MouseEvent, conversation: string) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  publish({ conversation, state: "owner-clicked" });
 }
 
 /** A failed rename says why, and the name stays. */

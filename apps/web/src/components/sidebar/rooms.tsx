@@ -12,6 +12,7 @@ import { roomLogUnread, roomUnread, type Screen } from "../../lib/unread";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import type { SidebarItem, SidebarSourceFactory } from "./items";
 import { newThreadAction, useNewThread } from "./new-thread";
+import { clickOwner } from "../chat/thread-actions";
 
 const LazyNewRoomDialog = lazy(async () => ({ default: (await import("../NewRoomDialog")).NewRoomDialog }));
 
@@ -111,7 +112,10 @@ export function roomSource(props: {
             } },
           ];
         },
-        onClick: () => props.onSelect?.(),
+        onClick: (event) => {
+          if (apart()) clickOwner(event, roomHref(room()));
+          props.onSelect?.();
+        },
       };
     }
 

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-// ALG-1245: start and rename threads from the sidebar, against a fake gateway.
+// ALG-1245, ALG-1259: start and rename threads from the sidebar, against a fake gateway. No agent or room page
+// is mounted, so a start stops at the address of the page. App.thread-start.test.tsx has the draft.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
-import { Route, Router, useLocation } from "@solidjs/router";
-import { createMemo, createResource, createSignal, Show, Suspense, type ParentProps } from "solid-js";
+import { Route, Router } from "@solidjs/router";
+import { createSignal, Show } from "solid-js";
 import { saveDurableMode } from "../../api/durable-mode";
 import { clearCached } from "../../api/cache";
 import { startAgentActivity } from "../../lib/agent-activity";
@@ -41,7 +42,6 @@ let threadGateways: Record<string, boolean>;
 let stored: Arrangement;
 let posted: { url: string; method: string; body: unknown }[];
 let failWrites: string | undefined;
-let held: Promise<void> | undefined;
 let dispose: (() => void) | undefined;
 let feed: ReturnType<typeof startAgentActivity> | undefined;
 
@@ -65,7 +65,6 @@ async function threadRoutes(url: string, init?: RequestInit) {
   }
   const body = JSON.parse(String(init.body ?? "{}")) as { title?: string };
   posted.push({ url, method: init.method, body });
-  await held;
   if (failWrites) return Response.json({ error: failWrites }, { status: 500 });
   if (verb) {
     const row = threads.find((entry) => entry.id === id)!;
@@ -89,7 +88,6 @@ beforeEach(() => {
   stored = { items: [], pinned: [], groups: [] };
   posted = [];
   failWrites = undefined;
-  held = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const answer = await threadRoutes(url, init);
@@ -158,15 +156,16 @@ async function mount(tabs = false) {
 }
 
 describe("start from a row", () => {
-  it("is first in the menu of an agent and of a room, opens the thread and shows it at the top", async () => {
+  it("is first in the menu of an agent and of a room, and opens its page without a create", async () => {
     const { view, names, menu, actions } = await mount();
+    const before = names();
     expect(actions("Connie menu")[0]).toBe("New thread");
     expect(actions("website menu")[0]).toBe("New thread");
     expect(view.queryByRole("button", { name: "New thread" })).toBeNull();
     menu("Connie menu").getByRole("button", { name: "New thread" }).click();
-    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/connie?thread=new-1"));
-    await vi.waitFor(() => expect(names()[0]).toBe("New thread"));
-    expect(posted).toEqual([{ url: "/api/agents/connie/threads", method: "POST", body: {} }]);
+    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/connie"));
+    expect(names()).toEqual(before);
+    expect(posted).toEqual([]);
   });
 });
 
@@ -191,8 +190,8 @@ describe("start from New", () => {
     expect(scout.getAttribute("title")).toBe("Runs on Studio (linked gateway)");
     await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Connie"));
     view.getByRole("button", { name: /website$/ }).click();
-    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/rooms/website?thread=new-1"));
-    expect(posted).toEqual([{ url: "/api/rooms/website/threads", method: "POST", body: {} }]);
+    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/rooms/website"));
+    expect(posted).toEqual([]);
   });
 
   it("searches by a part of the name, without regard to case, with more than 6 agents and rooms", async () => {
@@ -228,11 +227,11 @@ describe("start from New", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("starts a thread of an agent of a linked gateway", async () => {
+  it("opens the page of an agent of a linked gateway", async () => {
     const { view } = await openList();
     view.getByRole("button", { name: "Scout, on Studio" }).click();
-    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/scout%40Studio?thread=new-1"));
-    expect(posted[0]!.url).toBe("/api/agents/scout%40Studio/threads");
+    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/scout%40Studio"));
+    expect(posted).toEqual([]);
   });
 
   it("has no New thread with tabs on, and none when nothing takes a thread", async () => {
@@ -268,26 +267,8 @@ describe("who takes a thread", () => {
   });
 });
 
-describe("a start that does not go through", () => {
-  it("opens nothing and says why, and a second click while it runs does nothing", async () => {
-    failWrites = "The agent is not ready.";
-    let release = () => {};
-    held = new Promise((resolve) => { release = resolve; });
-    const { names, menu } = await mount();
-    const before = names();
-    menu("Connie menu").getByRole("button", { name: "New thread" }).click();
-    menu("website menu").getByRole("button", { name: "New thread" }).click();
-    release();
-    await vi.waitFor(() => expect(errorShown()).toContain("The agent is not ready."));
-    expect(location.pathname).toBe("/");
-    expect(names()).toEqual(before);
-    expect(posted.map((post) => post.url)).toEqual(["/api/agents/connie/threads"]);
-    failWrites = undefined;
-    menu("website menu").getByRole("button", { name: "New thread" }).click();
-    await vi.waitFor(() => expect(location.pathname).toBe("/rooms/website"));
-  });
-
-  it("is not offered while an admin views the app as another person", async () => {
+describe("an admin who views the app as another person", () => {
+  it("has no New thread", async () => {
     setImpersonationStatus({ active: true, target: { id: "u1", name: "Ada", email: "ada@e2e.test" } } as never);
     const { actions } = await mount();
     expect(actions("New")).not.toContain("New thread");
@@ -297,9 +278,7 @@ describe("a start that does not go through", () => {
 });
 
 describe("start from Add on a group page", () => {
-  const places = () => stored.groups[0]?.items;
-
-  it("lists the agents and rooms in place of all the content, and puts the thread first in the group", async () => {
+  it("lists the agents and rooms in place of all the content, and opens the page", async () => {
     stored = { items: ["group/g", "agent/connie"], pinned: [], groups: [{ id: "g", name: "Launch", items: ["room//website"] }] };
     await setTabs(false);
     feed = startAgentActivity(() => {});
@@ -316,8 +295,9 @@ describe("start from Add on a group page", () => {
     expect(menu().queryByRole("searchbox")).toBeNull();
     fireEvent.click(menu().getByRole("button", { name: "Connie" }));
     expect(view.queryByRole("group", { name: "Add to group" })).toBeNull();
-    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/connie?thread=new-1"));
-    await vi.waitFor(() => expect(places()).toEqual(["thread//agent/connie/new-1", "room//website"]));
+    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/connie"));
+    expect((history.state as { newThread?: unknown }).newThread).toEqual({ group: "g" });
+    expect(posted).toEqual([]);
   });
 });
 
@@ -380,45 +360,18 @@ describe("rename from the row", () => {
   });
 });
 
-it("selects the row of a new thread that comes while its page still loads", async () => {
-  let release = () => {};
-  const loading = new Promise<string>((resolve) => { release = () => resolve("Connie's page"); });
-  await setTabs(false);
-  feed = startAgentActivity(() => {});
-  const Shell = (shell: ParentProps) => {
-    const location = useLocation();
-    const screen = createMemo(() => screenConversation(location.pathname, location.search));
-    return <>
-      <DurableAgentList selectedPath={location.pathname} screen={screen()} {...props} Menu={Menu} dismissMenu={() => {}} announceFinish={() => {}} />
-      <Suspense>{shell.children}</Suspense>
-    </>;
-  };
-  // The router waits for this read before it ends the page change.
-  const AgentPage = () => { const [page] = createResource(() => loading); return <p>{page()}</p>; };
-  const container = document.body.appendChild(document.createElement("div"));
-  dispose = render(() => <Router root={Shell}><Route path="/" /><Route path="/chat/:id" component={AgentPage} /></Router>, container);
-  const view = within(container);
-  fireEvent.click(await view.findByRole("button", { name: "Connie menu" }));
-  view.getByRole("button", { name: "New thread" }).click();
-  const row = await view.findByRole("link", { name: /^New thread, thread with Connie/ });
-  release();
-  await view.findByText("Connie's page");
-  await vi.waitFor(() => expect(row.getAttribute("aria-current")).toBe("page"));
-  expect(row.classList.contains("active")).toBe(true);
-});
-
-it("starts a thread from a pinned tile of an agent and of a room, with its menu opened by the keyboard", async () => {
+it("opens the page of an agent and of a room from a pinned tile, with its menu opened by the keyboard", async () => {
   stored = { items: [], pinned: ["agent/connie", "room//website"], groups: [] };
   const { view } = await mount();
   const tiles = within(view.getByRole("region", { name: "Pinned" }));
-  const start = async (name: RegExp, id: string) => {
+  const start = async (name: RegExp, path: string) => {
     fireEvent.keyDown(tiles.getByRole("link", { name }), { key: "F10", shiftKey: true });
     const first = within(view.getByRole("group", { name: /menu actions$/ })).getAllByRole("button")[0]!;
     expect(first.textContent).toBe("New thread");
     first.click();
-    await vi.waitFor(() => expect(location.search).toBe("?thread=" + id));
+    await vi.waitFor(() => expect(location.pathname).toBe(path));
   };
-  await start(/^Connie/, "new-1");
-  await start(/website/, "new-2");
-  expect(posted.map((post) => post.url)).toEqual(["/api/agents/connie/threads", "/api/rooms/website/threads"]);
+  await start(/^Connie/, "/chat/connie");
+  await start(/website/, "/rooms/website");
+  expect(posted).toEqual([]);
 });

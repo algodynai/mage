@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Added
+
+- **Show threads as tabs** in Settings > General, on by default. When it is off, each open thread is its own item in the sidebar that you can move, group and pin. Agent and room pages then have no tab bar, and their **Threads** menu is in the header. A linked gateway that sends no thread list keeps its tabs.
+
 ### Changed
 - The sidebar is one list of agents, rooms and groups that you arrange. Rooms can be in groups, groups can be pinned, one **New** menu adds agents, rooms and groups, and row menus have **Move to group**. The fixed Rooms and Agents sections are gone. Rows, groups, pins, drag marks and menus have a new look, also on a phone. Room rows show the time of their last message (`lastMessageAt` in `GET /api/rooms`). A click on a group or a pinned group opens its page: its items with their last message (`lastMessage` in `GET /api/rooms`) and state, and an **Add** menu that creates an agent or a room in the group or moves an item into it. The arrow of the heading opens and closes the group. A right click opens the menu of an item. On a touch screen you can drag items after a short hold, and a hold without a move opens the menu.
 

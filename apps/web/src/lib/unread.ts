@@ -51,6 +51,14 @@ export function roomThreadWorking(room: { id: string; gateway?: string }, thread
   return openThreads().items.find((thread) => thread.roomId === roomId && thread.id === threadId)?.working;
 }
 
+/** Main of the agent is unread, for an agent whose threads have their own rows. */
+export const mainChatUnread = (id: string, screen: Screen = {}) =>
+  conversationUnread(id) && !(screen.agentId === id && !screen.thread);
+
+/** The room log is unread, for a room whose threads have their own rows. */
+export const roomLogUnread = (room: SidebarRoom, screen: Screen = {}) =>
+  unreadLog(room) && !(screen.roomId === threadRoomId(room) && !screen.thread);
+
 /**
  * Main or an open thread of the agent is unread. A gateway without `mainUnread` keeps the rule of the agent mark:
  * no dot while a run is live, or while the agent is open.
@@ -70,7 +78,7 @@ export function agentUnread(id: string, screen: Screen = {}) {
 export function roomUnread(room: SidebarRoom, screen: Screen = {}) {
   const id = threadRoomId(room);
   const open = screen.roomId === id;
-  return (unreadLog(room) && !(open && !screen.thread))
+  return roomLogUnread(room, screen)
     || unreadRoomThreads(id).some((thread) => !(open && screen.thread === thread.id));
 }
 

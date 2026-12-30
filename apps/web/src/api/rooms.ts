@@ -11,7 +11,9 @@ import { gatewayApiPath, qualifiedAgentId, rawAgentId, type GatewayName } from "
 export type RoomRef = { id: string; gateway?: string };
 export type RoomRole = "owner" | "write" | "read";
 export type RoomSummary = { id: string; name: string; role: RoomRole; ownerUserId: string; archived?: boolean };
-export type RoomListRow = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; archivedAt?: number; lastMessageAt?: number;
+export type RoomListRow = RoomSummary & { pinned: boolean; unread: boolean; working: boolean;
+  /** An agent works in the room itself, not in a thread. Absent from an older linked gateway. */
+  roomWorking?: boolean; archivedAt?: number; lastMessageAt?: number;
   /** `null` without a message. Absent from an older linked gateway. */
   lastMessage?: { author: string; text: string; own?: boolean } | null };
 

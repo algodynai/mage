@@ -25,7 +25,9 @@ import { AgentConversationRun } from "../components/chat/AgentConversationRun";
 import { agentConversationsHint } from "../components/chat/AgentConversationsPanel";
 import { RoomThreadFork, RoomThreadLink } from "../components/rooms/RoomThreadParts";
 import { roomThreadApi } from "../components/rooms/room-threads";
-import { createDurableThreads, DurableThreadTabs } from "../components/chat/DurableThreadTabs";
+import { createDurableThreads, DurableThreadTabs, HeaderThreadsMenu } from "../components/chat/DurableThreadTabs";
+import { ThreadCrumb } from "../components/chat/ThreadCrumb";
+import { threadsInSidebar } from "../lib/thread-items";
 import { impersonationStatus } from "../components/ImpersonationBanner";
 import { namesSentence } from "../lib/names-sentence";
 import { copyTranscriptCode } from "./run-page/copy-code";
@@ -190,6 +192,12 @@ function RoomView(props: { room: RoomRef }) {
     if (thread && !closedHere.has(id)) showToast("That thread was closed. Find it under Threads.");
     switchThread();
   });
+  /** The threads of this room are items of the sidebar, so the page has no tabs. */
+  const threadsApart = () => threadsInSidebar(room.gateway);
+  /** The title of the thread or draft on screen, when the header says where it is. */
+  const threadCrumb = () => !threadsApart() ? undefined
+    : threads.draftActive() ? "New thread" : threadParam() ? activeThread()?.title ?? "Thread" : undefined;
+  const roomName = () => detail()?.name ?? roomRow()?.name ?? "Room";
   const archivedNotice = (context: NonNullable<ReturnType<typeof detail>>) =>
     <div class="room-archived" role="status">
       <span><Icon name="archive" aria-hidden="true" /> This room is archived.</span>
@@ -351,7 +359,8 @@ function RoomView(props: { room: RoomRef }) {
     removeSidebarRoom(room);
     const current = roomHref(room);
     const first = [...document.querySelectorAll<HTMLAnchorElement>(".durable-agent-list a.session-row")]
-      .find((link) => stripBase(link.getAttribute("href") ?? "") !== current);
+      // With threads in the sidebar, a row can be a thread of this room: its path is the path of the room.
+      .find((link) => stripBase(link.getAttribute("href") ?? "").split("?")[0] !== current);
     const next = sidebarRooms().find((item) => roomHref(item) !== current);
     const href = first?.getAttribute("href");
     navigate(href ? stripBase(href) : next ? roomHref(next) : "/", { replace: true });
@@ -427,23 +436,30 @@ function RoomView(props: { room: RoomRef }) {
     <style>{chatViewStyles}</style>
     <PageToolbar>
       <div class="room-toolbar">
-        <Show when={isPhone() && activeThread()}>
+        <Show when={isPhone() && activeThread() && !threadsApart()}>
           <Tooltip label="Back to room" placement="bottom">
             <Button variant="ghost" class="chat-toolbar-button" aria-label="Back to room" onClick={() => threads.select()}>
               <Icon name="arrow-left" aria-hidden="true" />
             </Button>
           </Tooltip>
         </Show>
+        <Show when={threadCrumb()} fallback={<>
         <h1 classList={{ "room-toolbar-heading-in-thread": !!activeThread() }}>
           <span class="room-toolbar-hash" aria-hidden="true">#</span>
-          <span class="room-toolbar-name">{detail()?.name ?? roomRow()?.name ?? "Room"}</span>
+          <span class="room-toolbar-name">{roomName()}</span>
           <Show when={room.gateway}>{(gateway) => <span class="room-toolbar-gateway">{"@" + gateway()}</span>}</Show>
           <Show when={activeThread()}>{(thread) => <>
             <span class="room-toolbar-chevron"><Icon name="chevron-right" size={14} aria-hidden="true" /></span>
             <span class="room-toolbar-thread">{thread().title}</span>
           </>}</Show>
         </h1>
+        </>}>
+          <ThreadCrumb href={roomHref(room)} name={roomName()} gateway={room.gateway} title={threadCrumb()!}
+            leave={() => void threads.select()}
+            face={<span class="thread-crumb-face" aria-hidden="true">#</span>} />
+        </Show>
         <div class="chat-toolbar-tools room-toolbar-tools">
+          <Show when={threadsApart() && !threadCrumb()}><HeaderThreadsMenu threads={barThreads} /></Show>
           <Tooltip label={facesLabel()} placement="bottom">
             <button ref={roomButton} type="button" class="room-faces-button"
               aria-label={requester().multiUser ? "Room: people, agents and files" : "Room: agents and files"}
@@ -485,7 +501,7 @@ function RoomView(props: { room: RoomRef }) {
     <Show when={detail()} fallback={<Show when={!detailError()}><p class="page-loading" role="status">Loading room…</p></Show>}>
       {(context) => <div class="chat-view hero-sent room-view">
         <main class="chat-main" ref={setChatColumn}>
-          <DurableThreadTabs threads={barThreads} />
+          <DurableThreadTabs threads={barThreads} inSidebar={threadsApart()} />
           <div class="room-conversation">
           <Show when={paneKey()} keyed
             fallback={<p role="status" class="room-thread-loading">Loading thread…</p>}>{(_generation) => {

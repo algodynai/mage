@@ -2,7 +2,7 @@ import { createEffect, createSignal } from "solid-js";
 import { capabilities } from "../lib/capabilities";
 import { API_BASE, apiFetch } from "./core";
 
-type DurableMode = { enabled: boolean; updatedAt?: string; unsynced?: string[] };
+type DurableMode = { enabled: boolean; updatedAt?: string; unsynced?: string[]; threadsAsTabs: boolean };
 const account = () => capabilities.multiUser ? capabilities.user?.id : "local";
 const [mode, setMode] = createSignal<{ owner: string; data: DurableMode }>();
 const [settledOwner, setSettledOwner] = createSignal<string>();
@@ -10,18 +10,19 @@ const [durableModeVersion, setDurableModeVersion] = createSignal(0);
 let pendingRead: { owner: string; request: Promise<DurableMode> } | undefined;
 let pendingSave: Promise<void> | undefined;
 
-async function requestDurableMode(enabled?: boolean): Promise<DurableMode> {
+async function requestDurableMode(change?: { enabled: boolean } | { threadsAsTabs: boolean }): Promise<DurableMode> {
   const response = await apiFetch(`${API_BASE}/me/durable-mode`, {
     signal: AbortSignal.timeout(15_000),
-    ...(enabled === undefined ? {} : {
+    ...(change && {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(change),
     }),
   });
   if (!response.ok) throw new Error("Durable mode request failed");
   const data: DurableMode = await response.json();
-  return { enabled: data?.enabled === true, updatedAt: data?.updatedAt, unsynced: data?.unsynced };
+  // A gateway without the setting keeps the tabs.
+  return { enabled: data?.enabled === true, updatedAt: data?.updatedAt, unsynced: data?.unsynced, threadsAsTabs: data?.threadsAsTabs !== false };
 }
 
 export function getDurableMode(): Promise<DurableMode> {
@@ -54,7 +55,7 @@ export function useDurableMode() {
 
 export function saveDurableMode(enabled: boolean) {
   const owner = account();
-  const request = requestDurableMode(enabled).then((data) => {
+  const request = requestDurableMode({ enabled }).then((data) => {
     if (owner && owner === account()) {
       setMode({ owner, data });
       setSettledOwner(owner);
@@ -68,6 +69,23 @@ export function saveDurableMode(enabled: boolean) {
     if (pendingSave === settled) pendingSave = undefined;
   });
   return request;
+}
+
+/** Each open thread is its own item of the sidebar: Natural conversations is on and "Show threads as tabs" is off. */
+export function threadsAsItems(): boolean {
+  const result = mode();
+  return result?.owner === account() && result?.data.enabled === true && !result.data.threadsAsTabs;
+}
+
+/** Saves "Show threads as tabs". The sidebar and the pages follow at once. */
+export async function saveThreadsAsTabs(threadsAsTabs: boolean): Promise<DurableMode> {
+  const owner = account();
+  const saved = await requestDurableMode({ threadsAsTabs });
+  const known = mode();
+  if (owner && owner === account() && known?.owner === owner) {
+    setMode({ owner, data: { ...known.data, threadsAsTabs: saved.threadsAsTabs } });
+  }
+  return saved;
 }
 
 export function pendingDurableModeSave() {

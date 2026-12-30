@@ -37,7 +37,9 @@ import { DashboardDialogs } from "./chat/DashboardDialogs";
 import { artifactChatHref } from "./chat/artifactChatHref";
 import { createArtifactList } from "./chat/artifactList";
 import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
-import { DurableThreadTabs, createDurableThreads } from "./chat/DurableThreadTabs";
+import { DurableThreadTabs, HeaderThreadsMenu, createDurableThreads } from "./chat/DurableThreadTabs";
+import { ThreadCrumb } from "./chat/ThreadCrumb";
+import { threadsInSidebar } from "../lib/thread-items";
 import { watchThreadFeed } from "./chat/thread-feed";
 import "./chat/styles/durable-header.css";
 import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed, type FeedSelector } from "../api/feed";
@@ -126,7 +128,7 @@ import { ChatSettingsMenu } from "./ChatSettingsMenu";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
 import { WarningBox } from "./ui/Notice";
-import { agentActivity, agentExitPhase, markAgentRead } from "../lib/agent-activity";
+import { agentActivity, agentExitPhase, mainWorking, markAgentRead } from "../lib/agent-activity";
 import { registerNova } from "../lib/nova";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { createWebhookAttention } from "../extensions/webhooks/attention";
@@ -1982,6 +1984,18 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     beforeUserOpen: showArtifact,
   };
   const backLabel = () => projectId() ? "Back to project" : "Go back";
+  /** The threads of this agent are items of the sidebar, so the page has no tabs. */
+  const threadsApart = () => shell() && threadsInSidebar(agent()?.gateway);
+  // With the threads in the sidebar, the avatars of this page are about Main only, as the row is.
+  const shownWorking = () => threadsApart() ? mainWorking(agentActivity(params.agentId)) : agentWorking();
+  const shownClosing = () => agentClosing() && !(threadsApart() && agentExitPhase(params.agentId)?.thread);
+  /** The title of the thread or draft on screen, when the header says where it is. */
+  const threadCrumb = () => {
+    if (!threadsApart()) return undefined;
+    if (threads.draftActive()) return "New thread";
+    const id = threadId();
+    return id ? threads.items().find((thread) => thread.id === id)?.title ?? "Thread" : undefined;
+  };
   let toolbarRef!: HTMLDivElement;
   const toolbar = () => (
     <div class="chat-toolbar" ref={toolbarRef}>
@@ -1990,19 +2004,20 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <Icon name="arrow-left" />
         </A>
       </Tooltip>
+      <Show when={threadCrumb()} fallback={<>
       <div class="agent-info">
         <div class="agent-avatar-wrap">
           <div class="agent-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
-              label={agent()?.avatar ? agent()?.name : undefined} state={agentWorking() ? "working" : "idle"} />
+              label={agent()?.avatar ? agent()?.name : undefined} state={shownWorking() ? "working" : "idle"} />
           </div>
-          <Show when={agentWorking() || agentClosing()}>
-            <span class="agent-energy" classList={{ closing: agentClosing() }} aria-hidden="true">
+          <Show when={shownWorking() || shownClosing()}>
+            <span class="agent-energy" classList={{ closing: shownClosing() }} aria-hidden="true">
               <canvas ref={(canvas) => onCleanup(registerNova(canvas, toolbarRef))} />
             </span>
           </Show>
           <span class="agent-working-sr" role="status">
-            {agentWorking() ? `${agent()?.name ?? "Agent"} is working` : ""}
+            {shownWorking() ? `${agent()?.name ?? "Agent"} is working` : ""}
           </span>
         </div>
         <div class="agent-info-text">
@@ -2016,6 +2031,14 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           </Show>
         </div>
       </div>
+        <Show when={threadsApart()}><HeaderThreadsMenu threads={threads} /></Show>
+      </>}>
+        <ThreadCrumb href={`/chat/${encodeURIComponent(params.agentId)}`} name={agent()?.name ?? "Agent"}
+          gateway={agent()?.gateway} title={threadCrumb()!} leave={() => void threads.select()}
+          face={<span class="thread-crumb-face" aria-hidden="true">
+            <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji" />
+          </span>} />
+      </Show>
       <Show when={!isPhone()}>
         <div class="chat-toolbar-tools">
           <PanelButtons host={panels} leading />
@@ -2066,7 +2089,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     >
       <div class="chat-main" inert={isPhone() && (viewsCovered() || appViews.tabs().length > 0)}>
       <Show when={shell()}>
-        <DurableThreadTabs agentId={params.agentId} threads={threads} />
+        <DurableThreadTabs agentId={params.agentId} threads={threads} inSidebar={threadsApart()} />
       </Show>
       <Show when={firstChat.readError()}><p role="status">{configuredPlatformName()} could not check the first turn. {configuredPlatformName()} will try again.</p></Show>
       <ArchivedSessionBanner
@@ -2081,7 +2104,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <div class="hero" aria-hidden={linked() ? !heroShown() : undefined}>
           <div class="hero-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
-              label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={agentWorking() ? "working" : "idle"} />
+              label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={shownWorking() ? "working" : "idle"} />
           </div>
           <h1 class="hero-one-liner">{heroOneLiner()}</h1>
         </div>

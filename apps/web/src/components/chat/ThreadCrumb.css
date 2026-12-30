@@ -1,0 +1,32 @@
+.thread-crumb { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.thread-crumb-owner {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 26px;
+  max-width: 40%;
+  height: 30px;
+  margin: 0 -4px 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--r-md);
+  color: var(--ink-muted);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.thread-crumb-owner:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
+.thread-crumb-face { display: grid; flex: none; width: 26px; height: 26px; place-items: center; overflow: hidden; border-radius: var(--r-full); }
+.thread-crumb-face img { width: 100%; height: 100%; object-fit: cover; }
+.thread-crumb-name, .thread-crumb-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-crumb-gateway { color: var(--ink-faint); font-size: var(--type-sm); }
+.thread-crumb-slash { flex: none; color: var(--ink-faint); }
+.thread-crumb .thread-crumb-title { display: block; flex: 0 1 auto; min-width: 0; margin: 0; color: var(--ink); font-size: 15px; font-weight: 600; line-height: 20px; }
+
+@media (max-width: 768px) {
+  /* On a phone, the avatar or `#` stands for the agent or room. */
+  .thread-crumb-owner { justify-content: center; min-width: 44px; height: 44px; margin: 0 -7px; padding: 0; }
+  .thread-crumb-name, .thread-crumb-gateway { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

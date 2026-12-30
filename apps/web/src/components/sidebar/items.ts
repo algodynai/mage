@@ -11,6 +11,8 @@ export type SidebarItem = {
   readonly key: string;
   readonly name: string;
   readonly face: SidebarFace;
+  /** The face of its tile and of the group page, with a small badge. A spinner takes the place of the badge. */
+  readonly big?: { face: SidebarFace; badge: IconName };
   /** What the item is, in a word or two. The group page shows it. */
   readonly about?: string;
   /** Its last message, for the group page. Absent when the message is not known. */
@@ -57,6 +59,8 @@ export type SidebarSource = {
   notice?: (group?: string) => JSX.Element;
   /** The entries of the New menu. From the Add menu of a group page, the new item goes to that group. */
   entries?: (group?: string) => SidebarEntry[];
+  /** The text for a group whose items the source holds back. Undefined for a key that it does not hold back. */
+  heldBack?: (key: string) => string | undefined;
   /** Dialogs. */
   overlay?: () => JSX.Element;
 };

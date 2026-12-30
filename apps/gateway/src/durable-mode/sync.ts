@@ -5,9 +5,12 @@ import { durableModeTime, type DurableMode, type DurableModeStore } from "./stor
 const route = "/api/me/durable-mode";
 const links = createLinkedSync();
 
+/** Linked gateways get only these two. `threadsAsTabs` stays on this gateway. */
+const synced = ({ enabled, updatedAt }: DurableMode) => ({ enabled, updatedAt });
+
 export const durableModeSync = {
   pushToLinks(local: DurableMode) {
-    return links.pushToLinks((gateway, signal) => writeLinkedSetting(gateway, route, local, signal));
+    return links.pushToLinks((gateway, signal) => writeLinkedSetting(gateway, route, synced(local), signal));
   },
   reconcile(store: DurableModeStore, options?: ReconcileOptions) {
     return links.reconcile(async (gateway, signal) => {
@@ -20,7 +23,7 @@ export const durableModeSync = {
       if (remoteTime > localTime) {
         await setDurableMode(store, remote.enabled, remote.updatedAt);
       } else if (localTime > remoteTime) {
-        await writeLinkedSetting(gateway, route, local, signal);
+        await writeLinkedSetting(gateway, route, synced(local), signal);
       }
     }, options);
   },

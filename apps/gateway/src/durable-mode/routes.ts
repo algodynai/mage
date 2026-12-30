@@ -27,7 +27,11 @@ export function createDurableModeRoutes(deps: DurableModeRouteDeps): Hono {
   routes.put("/me/durable-mode", async (c) => {
     const store = await storeFor(c);
     if (!store) return c.json({ error: "Unauthorized" }, 401);
-    const body = await c.req.json().catch(() => null) as { enabled?: unknown; updatedAt?: unknown } | null;
+    const body = await c.req.json().catch(() => null) as { enabled?: unknown; updatedAt?: unknown; threadsAsTabs?: unknown } | null;
+    if (body?.enabled === undefined && body?.threadsAsTabs !== undefined) {
+      if (typeof body.threadsAsTabs !== "boolean") return c.json({ error: "ThreadsAsTabs must be a boolean" }, 400);
+      return c.json(await store.setThreadsAsTabs(body.threadsAsTabs));
+    }
     if (typeof body?.enabled !== "boolean") return c.json({ error: "Enabled must be a boolean" }, 400);
     const { enabled, updatedAt } = body;
     if (updatedAt !== undefined && (typeof updatedAt !== "string" || durableModeTime(updatedAt) === -Infinity)) {

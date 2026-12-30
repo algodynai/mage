@@ -60,8 +60,8 @@ it("lists each open private and room thread, also an empty, a quiet and a people
     expect(threads).toEqual(expect.arrayContaining([
       item(empty, "New thread", { agentId: "pilot" }),
       item(named, "Nursery", { agentId: "pilot" }),
-      item(summarized, "Count the beds.", { agentId: "pilot" }),
-      item(people, "Pears are ripe.", { roomId: orchard.id }),
+      item(summarized, "Count the beds.", { agentId: "pilot", excerpt: "Three beds." }),
+      item(people, "Pears are ripe.", { roomId: orchard.id, excerpt: "Pears are ripe.", ownExcerpt: true }),
       item(bare, "New thread", { roomId: orchard.id }),
     ]));
   } finally {
@@ -325,7 +325,9 @@ it("adds the threads of linked gateways with qualified IDs, and an old or silent
   const theirs = { title: "Kiln", lastActivityAt: 7, unread: true, working: false };
   const peers = {
     studio: await peer({ agents: { clay: entry }, threads: [
-      { id: "a", agentId: "clay", ...theirs },
+      { id: "a", agentId: "clay", ...theirs, excerpt: "Fire it.", ownExcerpt: true },
+      // A bad value drops the field, not the thread.
+      { id: "d", agentId: "clay", ...theirs, excerpt: "x".repeat(121), ownExcerpt: "yes" },
       { id: "broken", agentId: "clay", ...theirs, unread: "yes" },
       { id: "nowhere", ...theirs },
       null,
@@ -334,6 +336,8 @@ it("adds the threads of linked gateways with qualified IDs, and an old or silent
       { id: "b", roomId: "barn", ...theirs, working: true, unread: false },
     ] }),
     older: await peer({ agents: { clay: entry } }),
+    // What a gateway with Natural conversations off answers.
+    off: await peer({ agents: {}, waiting: false }),
     silent: await peer(),
   };
   const { getRemoteGatewayStore } = await import("../relay/state.js");
@@ -343,10 +347,12 @@ it("adds the threads of linked gateways with qualified IDs, and an old or silent
     for (const [name, server] of Object.entries(peers)) {
       links.save({ name, url: "http://127.0.0.1:" + (server.address() as AddressInfo).port });
     }
-    const { agents, threads } = await activity(gateway);
+    const { agents, threads, threadGateways } = await activity(gateway);
+    expect(threadGateways).toEqual({ studio: true, older: false, off: false });
     expect(threads).toEqual([
       { id: nursery, agentId: "pilot", title: "Nursery", lastActivityAt: expect.any(Number), unread: false, working: false },
-      { id: "a", agentId: "clay@studio", gateway: "studio", ...theirs },
+      { id: "a", agentId: "clay@studio", gateway: "studio", ...theirs, excerpt: "Fire it.", ownExcerpt: true },
+      { id: "d", agentId: "clay@studio", gateway: "studio", ...theirs },
       { id: "b", roomId: "barn@studio", gateway: "studio", ...theirs, working: true, unread: false },
     ]);
     expect(agents["clay@studio"].mainUnread).toBe(true);
@@ -355,6 +361,7 @@ it("adds the threads of linked gateways with qualified IDs, and an old or silent
     const local = await call(gateway, "local", "/api/me/agent-activity?local=1");
     expect(local.threads.map(({ id }: { id: string }) => id)).toEqual([nursery]);
     expect(local.agents.pilot.mainUnread).toBe(false);
+    expect(local).not.toHaveProperty("threadGateways");
   } finally {
     for (const name of Object.keys(peers)) links.remove(name);
     await Promise.all(Object.values(peers).map(close));
@@ -394,8 +401,76 @@ it("lists no thread while Natural conversations are off", async () => {
   try {
     const orchard = await room(gateway, "local");
     await roomThread(gateway, "local", orchard.path);
-    expect(await activity(gateway)).toEqual({ agents: {}, waiting: false, threads: [] });
+    expect(await activity(gateway)).toEqual({ agents: {}, waiting: false, threads: [], threadGateways: {} });
+    // Over a link, an empty list would say that all threads are closed.
+    expect(await call(gateway, "local", "/api/me/agent-activity?local=1")).toEqual({ agents: {}, waiting: false });
   } finally {
     await gateway.close();
   }
 }, 20_000);
+
+const lastMessages = async (gateway: Gateway, user: User = "local") => Object.fromEntries((await listed(gateway, user))
+  .map(({ id, excerpt, ownExcerpt }: { id: string; excerpt?: string; ownExcerpt?: true }) => [id, { excerpt, ownExcerpt }]));
+
+it("gives the last message of each private thread, says if the caller wrote it, and nothing for an empty one", async () => {
+  let answer!: (text: string) => void;
+  const held = new Promise<string>((resolve) => { answer = resolve; });
+  const gateway = await startDurableTestGateway();
+  try {
+    const empty = await privateThread(gateway, "local");
+    const nursery = await privateThread(gateway, "local", "Nursery");
+    const kiln = await privateThread(gateway, "local", "Kiln");
+    await activity(gateway);
+    gateway.script("**Three** beds.\nAll are dry.");
+    expect((await gateway.send("local", "Count the beds.", { sessionId: "thread:" + nursery, clientSendId: "beds" })).status).toBe(202);
+    await expect.poll(async () => (await lastMessages(gateway))[nursery]).toEqual({ excerpt: "Three beds. All are dry." });
+    gateway.script(() => held);
+    const sent = gateway.send("local", "Check the [heat](https://example.test).", { sessionId: "thread:" + kiln, clientSendId: "heat" });
+    await expect.poll(async () => (await lastMessages(gateway))[kiln]).toEqual({ excerpt: "Check the heat.", ownExcerpt: true });
+    expect((await lastMessages(gateway))[empty]).toEqual({});
+    answer("It is warm.");
+    await sent;
+    const file = path.join(gateway.home, "media", "inbound", "beds.csv");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "bed,plants\n1,3\n");
+    gateway.script({ errorMessage: "Provider is not configured: faux" });
+    expect((await gateway.send("local", "", {
+      sessionId: "thread:" + empty, clientSendId: "bed-file",
+      attachments: [{ path: file, mimeType: "text/csv", filename: "beds.csv" }],
+    })).status).toBe(202);
+    await expect.poll(async () => (await lastMessages(gateway))[empty]).toEqual({ excerpt: "Sent beds.csv", ownExcerpt: true });
+  } finally {
+    answer("Released.");
+    await gateway.close();
+  }
+}, 30_000);
+
+it("gives the last message of each room thread as the room feed shows it, and says if the caller wrote it", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true });
+  try {
+    const orchard = await sharedRoom(gateway);
+    const id = await roomThread(gateway, "alice", orchard.path);
+    const empty = await roomThread(gateway, "alice", orchard.path);
+    const thread = orchard.path + "/threads/" + id;
+    const of = async (user: User) => (await lastMessages(gateway, user))[id];
+    expect((await lastMessages(gateway, "alice"))[empty]).toEqual({});
+    await call(gateway, "bob", thread + "/messages", "POST",
+      { clientSendId: "long", message: "# Pick the **ripe** pears.\n" + "Then sort them. ".repeat(12) });
+    const long = ("Pick the ripe pears. " + "Then sort them. ".repeat(12)).slice(0, 120);
+    expect(await of("alice")).toEqual({ excerpt: long });
+    expect(await of("bob")).toEqual({ excerpt: long, ownExcerpt: true });
+    gateway.script("The baskets are ready.");
+    await say(gateway, "alice", thread, "@pilot Get the baskets.");
+    await expect.poll(async () => of("alice")).toEqual({ excerpt: "The baskets are ready." });
+    const body = new FormData();
+    body.set("file", new File(["Pear forecast"], "forecast.txt", { type: "text/plain" }));
+    const upload = await gateway.request("alice", orchard.path + "/files", { method: "POST", body });
+    expect(upload.status).toBe(201);
+    const { id: fileId } = await upload.json() as { id: string };
+    await call(gateway, "alice", thread + "/messages", "POST", { clientSendId: "files", message: "", attachments: [{ fileId }] });
+    expect(await of("alice")).toEqual({ excerpt: "Sent forecast.txt", ownExcerpt: true });
+    expect(await of("bob")).toEqual({ excerpt: "Sent forecast.txt" });
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

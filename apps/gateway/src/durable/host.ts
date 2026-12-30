@@ -3572,6 +3572,9 @@ export class DurableHost {
         lastActivityAt: thread.lastActivityAt ?? activity.lastMessageAt ?? thread.createdAt,
         running: activity.running,
         finishedReply: activity.finishedReply,
+        lastMessage: activity.excerpt
+          ? { excerpt: activity.excerpt, ...(activity.ownExcerpt && { ownExcerpt: true as const }) }
+          : {},
       })),
       mainReply: { running: mainActivity.running, finishedReply: mainActivity.finishedReply },
       running: mainActivity.running || workingThread !== undefined,
@@ -3589,6 +3592,7 @@ export class DurableHost {
       ...(workingThread !== undefined && { workingThread }),
       ...(threadReply && { threadReply }),
       ...(lastMessageAt !== undefined && { lastMessageAt }),
+      ...(mainActivity.lastMessageAt !== undefined && { mainMessageAt: mainActivity.lastMessageAt }),
     };
   }
 

@@ -400,13 +400,20 @@ Use `packages/shared` stream schemas and `apps/gateway/src/server/ws-broker.ts`;
 ### Account setting
 
 `GET /api/me/durable-mode` returns `{ enabled: boolean, updatedAt?: string,
-unsynced?: string[] }`. The setting defaults to off. Existing settings
+threadsAsTabs: boolean, unsynced?: string[] }`. The setting defaults to off. Existing settings
 without a timestamp omit `updatedAt`. Single-user gateways store one setting.
 Multi-user gateways require authentication and use the caller's account,
 including when a link key authenticates the caller.
 
-`PUT /api/me/durable-mode` accepts `{ enabled: boolean, updatedAt?: string }`
-and returns the stored setting. A change of `enabled` fences the user's new
+`threadsAsTabs` says whether the caller wants threads as tabs. It is `true` when
+nothing valid is saved. `PUT /api/me/durable-mode` with `{ threadsAsTabs: boolean }`
+and no `enabled` saves only this field and returns the stored setting. It starts
+no flip, keeps `updatedAt`, and calls no linked gateway. A value that is not a
+boolean returns 400. The sync with linked gateways sends and reads only
+`enabled` and `updatedAt`.
+
+`PUT /api/me/durable-mode` accepts `{ enabled: boolean, updatedAt?: string }`,
+ignores `threadsAsTabs`, and returns the stored setting. A change of `enabled` fences the user's new
 events, waits up to 30 seconds for the old backend to go quiet, writes the
 setting and releases the fence ([Durable operations](durable-operations.md)).
 If an admission does not finish within 30 seconds, the setting is unchanged and
@@ -492,14 +499,18 @@ local gateway is an empty part.
 Only keys that the account can open now are returned. All other keys are hidden:
 they keep their places, groups and pins in the file. This covers items without
 access, archived rooms, items of an offline linked gateway, threads while
-Natural conversations is off, threads of linked gateways and extension items
+Natural conversations is off (here or on their linked gateway), threads of a
+linked gateway that sends no thread list, and extension items
 that the last [read of the items](#sidebar-items-of-extensions) did not have.
 All groups are returned, also when their items are hidden.
 
 A `GET` puts each new item at the top: threads, then rooms, then agents, then
 extension items.
 Activity moves nothing. A closed or deleted thread leaves the list, its group
-and the pins. These changes keep `updatedAt`. The first `GET` makes the list
+and the pins. For a thread of a linked gateway, this needs an answer of that
+gateway with `threads` that does not have the thread, and the agent (in `agents`
+of that answer) or the room (in its room list). In all other cases the key stays
+hidden. A `PUT` only hides a key. These changes keep `updatedAt`. The first `GET` makes the list
 from the sidebar order: rooms, agents, groups, with open threads above. The pin
 flag of a room counts only when the room gets its first place.
 
@@ -547,7 +558,7 @@ account that loses access to an item can get its key until the next read.
 
 ### Sidebar activity
 
-`GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } }, waiting, threads }`
+`GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } }, waiting, threads, threadGateways }`
 for visible continuous-session agents. Beside `agents`, `waiting` is `true` while the
 open-loops list of the caller has a question or a memory loop that waits, or while a linked gateway says so with its
 own `waiting`. An answer to a linked gateway (`?local=1`) has the flag of this gateway only. An older gateway sends
@@ -570,6 +581,7 @@ Entries also include these optional fields when applicable:
 - `threadReply` is `{ thread, text, at }` for the newest reply in an open thread
   when it is newer than the last Main message. Inherited fork history is excluded.
 - `lastMessageAt` is the timestamp of the latest Main message or displayed thread reply.
+- `mainMessageAt` is the timestamp of the latest Main message. Thread replies do not change it.
 - `ownExcerpt: true` marks a user-authored Main excerpt. The excerpt omits `You: `.
 - `focusThread` is the thread that opens with the agent, or `null` for Main: the same answer as `GET /api/me/agent-focus?agentId=`.
   It is absent if a linked gateway does not send `focus`.
@@ -596,13 +608,22 @@ type OpenThread = {
   lastActivityAt: number; // epoch milliseconds
   unread: boolean; // false while the thread works
   working: boolean;
+  excerpt?: string; // the last message, as the agent `excerpt`
+  ownExcerpt?: true; // the caller wrote that message
 };
 ```
 
 It has each open private thread of the caller with each visible agent, and each open thread of each live room that
 the caller can open. It includes empty threads, quiet threads and threads with only people. It does not include
 closed or deleted threads, archived rooms or copies of rooms that a linked gateway hosts. The list is empty when
-continuous-session mode is off. The title is the stored title, else the first line of the first own message, else
+continuous-session mode is off. An answer to `?local=1` then has no `threads`, so that a linked gateway does not
+read the threads as closed.
+
+`excerpt` is plain text of at most 120 characters, and `Sent <file>` for a message with only files. A thread without
+an own message has none. In a room thread it is the newest message of a person or an agent. Thread summaries and
+subagent reports are not messages.
+
+The title is the stored title, else the first line of the first own message, else
 `New thread`.
 
 - A private thread, and Main (`mainUnread`), is unread when its newest finished reply is newer than the read mark
@@ -616,7 +637,12 @@ continuous-session mode is off. The title is the stored title, else the first li
 
 The threads of linked gateways have `gateway`, and a qualified `agentId` or `roomId` (`<id>@<name>`). Their state
 uses the read marks of the account of the link on that gateway. A linked gateway that does not answer in time, or
-that sends no `threads` (version 0.34 or older), gives no threads and no `mainUnread`. All other items stay.
+that sends no `threads` (version 0.34 or older, or Natural conversations off there), gives no threads and no
+`mainUnread`. All other items stay.
+
+`threadGateways: { [name]: boolean }` has each linked gateway that answered: `true` when its threads are in
+`threads`, `false` when it sent no thread list. A gateway that did not answer is not in it. It is `{}` when no linked
+gateway was asked. An answer to `?local=1` does not have this field.
 
 `PUT /api/me/agent-read` accepts `{ agentId, seenAt }` and returns `{ ok: true }`.
 Seen timestamps are in milliseconds and only move forward. The serving gateway
@@ -1525,7 +1551,7 @@ available independently of the Durable mode preference.
 
 | Request | Body | Success (200) |
 | --- | --- | --- |
-| `GET /api/rooms` | | `{ items: [{ id, name, role, ownerUserId, archived, pinned, unread, working, lastMessageAt? }] }`. Lists live rooms only. `lastMessageAt` (ms) is the time of the newest message in the room from a person or an agent. Thread summaries, subagent reports and messages in threads do not count. A room without messages has no `lastMessageAt`. `?archived=1` lists only archived rooms, each with `archivedAt` (ms). |
+| `GET /api/rooms` | | `{ items: [{ id, name, role, ownerUserId, archived, pinned, unread, working, roomWorking, lastMessageAt? }] }`. Lists live rooms only. `working` is `true` for a run in the room or in one of its threads, and `roomWorking` only for a run in the room itself. `lastMessageAt` (ms) is the time of the newest message in the room from a person or an agent. Thread summaries, subagent reports and messages in threads do not count. A room without messages has no `lastMessageAt`. `?archived=1` lists only archived rooms, each with `archivedAt` (ms). |
 | `POST /api/rooms` | `{ name, agentIds? }` | `{ id, name, role, ownerUserId, archived }` (201) |
 | `GET /api/rooms/borrowable-agents` | | `{ items: [{ id, name, description?, avatar? }] }` for the caller's connected lending gateways. A stored image avatar is a URL to `borrowable-avatar`, never image bytes. |
 | `GET /api/rooms/borrowable-avatar?agent=<id>@<gateway>&v=<version>` | | The lent agent's image, fetched from the lender over the link (`Cache-Control: private, max-age=3600`). Only for the user who owns the link. 404 with `no-store` when the lender is offline or the file is unusable. |

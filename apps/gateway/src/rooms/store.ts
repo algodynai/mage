@@ -26,7 +26,7 @@ type Room = { id: string; ownerUserId: string; hostPeer?: string | null; archive
 export type RoomAccessMode = "read" | "write";
 export type RoomShare = { kind: "user"; id: string; mode: RoomAccessMode } | { kind: "all"; mode: RoomAccessMode };
 export type RoomSummary = Room & { name: string; role: "owner" | RoomAccessMode; archived: boolean };
-type RoomListItem = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; lastMessageAt?: number };
+type RoomListItem = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; lastMessageAt?: number; roomWorking: boolean };
 export type RoomMembership = {
   roomId: string; ownerUserId: string; agentId: string; generation: number; joinSeq: number;
   peer?: string | null; hostPeer?: string | null;
@@ -594,6 +594,7 @@ export class RoomStore {
       `).pluck().get(id) as number | undefined;
       const { archivedAt, ...metadata } = room;
       return [{ ...metadata, pinned: !!state.pinned, unread, working: this.runs.has(id) || this.threadWorking(id),
+        roomWorking: this.runs.has(id),
         ...(lastMessageAt !== undefined && { lastMessageAt }),
         ...(archivedAt != null && { archivedAt }) }];
     });
@@ -1426,6 +1427,13 @@ export class RoomStore {
       .all(roomId) as Pick<StoredThread, "id" | "title" | "lastActivityAt">[];
     return rows.map(({ id, title, lastActivityAt }) =>
       ({ id, title: title ?? "New thread", lastActivityAt, working: this.runs.has("thread:" + id) }));
+  }
+
+  /** The newest message of a person or an agent in a thread. Digests and subagent reports are not messages. */
+  lastThreadMessage(threadId: string): RoomMessage | undefined {
+    const row = this.open().prepare("SELECT * FROM room_thread_log WHERE threadId = ? AND authorKind IN ('user', 'agent') ORDER BY seq DESC LIMIT 1")
+      .get(threadId) as StoredMessage | undefined;
+    return row && decode(row);
   }
 
   threadClosed(roomId: string, threadId: string): boolean | undefined {

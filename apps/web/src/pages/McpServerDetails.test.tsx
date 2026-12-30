@@ -125,7 +125,7 @@ describe("local MCP sign-in", () => {
     expect(window.location.href).toBe(here);
   });
 
-  it("lets the user retry after closing the sign-in window", async () => {
+  it("lets the user cancel and retry after closing the sign-in window", async () => {
     const popup = createFakePopup();
     vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
     await mount();
@@ -136,8 +136,13 @@ describe("local MCP sign-in", () => {
     expect(container.textContent).toContain(pendingMessage);
 
     popup.close();
-    await vi.waitFor(() => expect(container.textContent).not.toContain(pendingMessage), { timeout: 5_000 });
-    expect(button("Connect Docs")?.disabled).toBe(false);
+    button("Cancel")!.click();
+    await vi.waitFor(() => expect(container.textContent).not.toContain(pendingMessage));
+    const second = createFakePopup();
+    vi.mocked(window.open).mockReturnValue(second as unknown as Window);
+    button("Connect Docs")!.click();
+    await vi.waitFor(() => expect(second.location.href).not.toBe(""));
+    expect(container.textContent).toContain(pendingMessage);
   });
 
   it("shows Connected after the MCP callback returns", async () => {

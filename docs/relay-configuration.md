@@ -357,8 +357,9 @@ The pages follow this contract. See [OAuth popups](#oauth-popups) for the implem
 5. Close the popup and refresh the remote configuration after the status confirms success.
 
 The page must detect a blocked popup before it starts a grant.
-It must show start failures, poll failures, denied scopes, popup closure, and a finite timeout.
-Popup closure is not proof of success. Existing connected status alone is not proof of a successful reconnect.
+It must show start failures, poll failures, denied scopes, failed attempts, and a finite timeout.
+Popup closure before the navigation to the provider ends the flow. After that navigation, the page must not read `popup.closed`.
+A provider page with `Cross-Origin-Opener-Policy` cuts the link to the popup, and `closed` then reads true while the window is open. Existing connected status alone is not proof of a successful reconnect.
 A reconnect needs a fresh status comparison, such as connection time, when the remote response supplies it.
 The page must not claim a reconnect result that status cannot prove.
 It must not trust a message from an arbitrary popup origin.
@@ -412,7 +413,9 @@ The standalone Connections page keeps the redirect flow for local agents. The Ex
    A custom MCP add (`POST /mcp/servers`) opens the popup first and uses the `authorizationUrl` of the add result. It does not start a second grant. Without an URL it closes the popup and refreshes the list. After an add error it reads the remote list again.
 3. The popup navigates to the returned web address. The whole flow has one budget of 5 minutes that starts at the click. The baseline read, the start request, each pause, and each poll share it, and each wait ends at the remaining time. The flow polls the remote status every 2 seconds. The baseline read and the start request each have a 30 second limit inside that budget (the add has 50 seconds). An answer that arrives after the budget ends never reports success.
 4. The flow trusts no `postMessage`. It decides only from fresh status of the same gateway, agent, provider or server, and scope. A new connection needs a state change, or a new `connectedAt` for core status. MCP status has no connection time, so a connected server cannot prove a reconnect and the flow reports "unconfirmed" instead of success.
-5. Success closes the popup and refreshes the status. Blocked, closed, cancelled, failed, denied, unconfirmed, and timed-out flows show a visible message. A newer flow, a changed agent, gateway, provider, or scope, a Cancel click, or the end of the page ends the old flow and closes its popup. A late status of an old flow changes nothing.
+5. Success closes the popup and refreshes the status. Blocked, failed, denied, unconfirmed, and timed-out flows show a visible message. A Cancel click ends the flow with no message.
+   After the popup goes to the provider, window closure does not end the wait, because a `Cross-Origin-Opener-Policy` header makes `popup.closed` unreliable. A window that the user closed shows "Waiting for sign-in…" until Cancel or the 5-minute limit. Cancel cannot close a window whose link the header cut. The "closed" message shows only when the user closes the window while it is still blank.
+   A denied or failed MCP sign-in ends the flow at the next status read: `GET /mcp/oauth/status` gives `failedAttempts`, and an entry for the URL of this server with a new `at` shows "Sign-in failed. Try again.". Without a server URL or `failedAttempts` (an old MCP extension), the flow keeps waiting. The core OAuth status reports no failed attempts. A newer flow, a changed agent, gateway, provider, or scope, a Cancel click, or the end of the page ends the old flow and closes its popup. A late status of an old flow changes nothing.
 
 ### Global controls
 

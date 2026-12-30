@@ -1,10 +1,9 @@
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack } from "solid-js";
 import { normalizeMcpServerUrl } from "@mage/shared/mcp-url";
-import { fetchMcpStatus, type McpServerStatus } from "../api/connections";
 import { gatewayKey, type GatewayName } from "../api/gateway";
 import { OAuthClientRequiredError, fetchMcpOAuthStatus, type McpOAuthStatus } from "../api/mcp-oauth-client";
 import { addMcpServer, mcpDisplayName, type McpScope, type McpServerList } from "../api/mcp-servers";
-import { createOAuthPopupFlow, type OAuthVerdict } from "../lib/oauth-popup-flow";
+import { createOAuthPopupFlow, newMcpFailedAttempt, type OAuthVerdict } from "../lib/oauth-popup-flow";
 import { McpOAuthStep } from "./McpOAuthApp";
 import { Button } from "./ui/Button";
 import { WarningBox } from "./ui/Notice";
@@ -202,12 +201,21 @@ export function AddCustomExtension(props: {
     const scope = mcpScope();
     let addedName: string | undefined;
     let firstRead = true;
-    const stateOf = (statuses: McpServerStatus[]) => statuses.find((item) => item.name === addedName)?.state;
-    void addFlow.begin<McpServerStatus[]>({
-      // The server does not exist before the add, so the first snapshot is empty and needs no request.
+    // The first status that was read. Its failed sign-ins are old.
+    let baseline: McpOAuthStatus | undefined;
+    void addFlow.begin<McpOAuthStatus | undefined>({
+      // The add must not depend on the first read. A later read then gives the baseline.
       read: async (signal) => {
-        if (firstRead) { firstRead = false; return []; }
-        return fetchMcpStatus(targetId, scope, host, signal);
+        const first = firstRead;
+        firstRead = false;
+        try {
+          const status = await fetchMcpOAuthStatus(targetId, scope, host, signal);
+          baseline ??= status;
+          return status;
+        } catch (cause) {
+          if (first) return undefined;
+          throw cause;
+        }
       },
       start: async () => {
         attempt.submitted = true;
@@ -225,7 +233,12 @@ export function AddCustomExtension(props: {
       },
       // The add call can run longer than the default deadline: the remote discovers the server first.
       startTimeoutMs: 50_000,
-      verdict: (_before, now): OAuthVerdict => (stateOf(now) === "connected" ? "connected" : "pending"),
+      verdict: (_before, now): OAuthVerdict => {
+        const added = now?.servers.find((item) => item.name === addedName);
+        const failed = now && newMcpFailedAttempt(added?.url, baseline, now);
+        if (failed) return { failed: failed.kind };
+        return added?.state === "connected" ? "connected" : "pending";
+      },
       canProve: () => true,
       onConnected: async () => {
         if (!attemptLive(attempt)) return;
@@ -253,7 +266,6 @@ export function AddCustomExtension(props: {
     const secret = oauthSecret();
     const wanted = normalizeMcpServerUrl(step.url);
     const sameServer = (url: string) => normalizeMcpServerUrl(url) === wanted;
-    const failureAt = (status: McpOAuthStatus) => status.failedAttempts.find((item) => sameServer(item.url));
     let addedName: string | undefined;
     void addFlow.begin<McpOAuthStatus>({
       read: (signal) => fetchMcpOAuthStatus(targetId, scope, host, signal),
@@ -272,8 +284,8 @@ export function AddCustomExtension(props: {
       startTimeoutMs: 50_000,
       // A newer failure of this URL wins over a connected status: an older grant can survive a failed attempt.
       verdict: (before, now): OAuthVerdict => {
-        const failed = failureAt(now);
-        if (failed && failed.at !== failureAt(before)?.at) return { failed: failed.kind };
+        const failed = newMcpFailedAttempt(step.url, before, now);
+        if (failed) return { failed: failed.kind };
         return now.servers.some((server) => server.name === addedName && server.url !== undefined && sameServer(server.url) && server.state === "connected") ? "connected" : "pending";
       },
       canProve: () => true,

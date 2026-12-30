@@ -78,19 +78,72 @@ describe("OAuth popup flow", () => {
     const done = flow.begin(request);
     await vi.advanceTimersByTimeAsync(0);
     popup.closed = true;
-    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(OAUTH_FLOW_TIMEOUT_MS);
     expect(await done).toMatchObject({ phase: "failed", reason: "unconfirmed" });
   });
 
-  it("treats a closed window as a failure after one more status read, never as success", async () => {
+  // A provider page with Cross-Origin-Opener-Policy makes `closed` read true while the window is open.
+  it("keeps waiting when the window reads closed after the navigation, and connects later", async () => {
+    const { popup, request, flow, onConnected, setStatus } = setup();
+    const done = flow.begin(request);
+    await vi.advanceTimersByTimeAsync(0);
+    popup.closed = true;
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS * 3);
+    expect(flow.state()).toEqual({ phase: "waiting" });
+    setStatus({ connected: true, at: 5 });
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    expect(await done).toEqual({ phase: "connected" });
+    expect(onConnected).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on when one status read fails while the window reads closed", async () => {
+    let fail = false;
+    let connected = false;
+    const { popup, request, flow } = setup({
+      read: async () => {
+        if (fail) { fail = false; throw new Error("offline"); }
+        return { connected, at: 1 };
+      },
+    });
+    const done = flow.begin(request);
+    await vi.advanceTimersByTimeAsync(0);
+    popup.closed = true;
+    fail = true;
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    expect(flow.state()).toEqual({ phase: "waiting" });
+    connected = true;
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    expect(await done).toEqual({ phase: "connected" });
+  });
+
+  it("ends at the flow limit when the window reads closed and nothing happens", async () => {
     const { popup, request, flow } = setup();
     const done = flow.begin(request);
     await vi.advanceTimersByTimeAsync(0);
-    const reads = vi.mocked(request.read).mock.calls.length;
+    popup.closed = true;
+    await vi.advanceTimersByTimeAsync(OAUTH_FLOW_TIMEOUT_MS - OAUTH_POLL_INTERVAL_MS);
+    expect(flow.state()).toEqual({ phase: "waiting" });
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    expect(await done).toMatchObject({ phase: "failed", reason: "timed_out" });
+  });
+
+  it("lets Cancel end the wait when the window reads closed", async () => {
+    const { popup, request, flow } = setup();
+    const done = flow.begin(request);
+    await vi.advanceTimersByTimeAsync(0);
     popup.closed = true;
     await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    flow.cancel();
+    await done;
+    expect(flow.state()).toEqual({ phase: "idle" });
+  });
+
+  it("reports a window that the user closed before the navigation to the provider", async () => {
+    const { popup, request, flow } = setup();
+    const done = flow.begin(request);
+    popup.closed = true;
     expect(await done).toMatchObject({ phase: "failed", reason: "closed" });
-    expect(vi.mocked(request.read).mock.calls.length).toBeGreaterThan(reads);
+    expect(popup.location.href).toBe("");
   });
 
   it("counts a grant that finished at the moment of closure", async () => {

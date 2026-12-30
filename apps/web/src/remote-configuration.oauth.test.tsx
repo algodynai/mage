@@ -148,13 +148,31 @@ describe("MCP sign-in of a remote agent", () => {
     expect(popup.closed).toBe(true);
   });
 
-  it("does not report success when the window closes with no new connection", async () => {
+  it("keeps waiting with no error when the window reads closed, until Cancel", async () => {
     await connectMcp();
     await vi.waitFor(() => expect(popup.location.href).toBe(PROVIDER_URL));
     popup.closed = true;
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS * 2);
+    expect(text()).toContain("Finish the sign-in in the new window.");
+    expect(text()).not.toContain("closed before the connection finished");
+    button("Cancel")!.click();
+    await tick();
+    expect(button("Connect Docs")?.disabled).toBe(false);
+  });
+
+  it("ends the wait when the gateway reports a new failed sign-in for this server", async () => {
+    const url = "https://docs.example.test/mcp";
+    let failedAttempts = [{ url, kind: "other", at: 1 }];
+    gateways.on("GET", `${east}/api/mcp/oauth/status?agent=${agent}&scope=personal`, () => ({
+      json: { servers: [{ name: "docs", url, auth: "oauth", state: "disconnected" }], failedAttempts },
+    }));
+    await connectMcp();
+    await vi.waitFor(() => expect(popup.location.href).toBe(PROVIDER_URL));
     await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
-    await vi.waitFor(() => expect(text()).toContain("The sign-in window closed before the connection finished."));
-    expect(button("Disconnect")).toBeUndefined();
+    expect(text()).toContain("Finish the sign-in in the new window.");
+    failedAttempts = [{ url: `${url}/`, kind: "other", at: 2 }];
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    await vi.waitFor(() => expect(text()).toContain("Sign-in failed. Try again."));
     expect(button("Connect Docs")?.disabled).toBe(false);
   });
 
@@ -283,9 +301,11 @@ describe("core sign-in of a remote agent", () => {
     await vi.waitFor(() => expect(popup.location.href).toBe(PROVIDER_URL));
     popup.closed = true;
     await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
-    await vi.waitFor(() => expect(text()).toContain("closed before the connection finished"));
-    expect(button("Reconnect")?.disabled).toBe(false);
+    expect(text()).not.toContain("closed before the connection finished");
     expect(text()).not.toContain("Connected");
+    button("Cancel")!.click();
+    await tick();
+    expect(button("Reconnect")?.disabled).toBe(false);
   });
 
   it("starts no status refresh after the settings close during a core disconnect", async () => {

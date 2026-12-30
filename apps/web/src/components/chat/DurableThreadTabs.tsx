@@ -5,7 +5,8 @@ import { prefetchChat } from "../../lib/chat-prefetch";
 import { dropCachedKey, loadCached, peekCached, putCached, watchCached } from "../../api/cache";
 import { isRefusal } from "../../lib/cached-read";
 import { impersonationStatus } from "../ImpersonationBanner";
-import { onThreadChange } from "./thread-actions";
+import { onThreadChange, type ThreadOwner } from "./thread-actions";
+import { useNewThread } from "../sidebar/new-thread";
 import { ThreadWorking } from "./ThreadWorking";
 import { durableThreadApi, type ThreadApi, type ThreadRow } from "./thread-scope";
 import "./styles/durable-thread-tabs.css";
@@ -201,16 +202,18 @@ export function createDurableThreads(
 
   /** The page left its thread for a close from the header: the Threads button gets the focus. */
   let focusThreads = false;
-  // A close or an Undo from the sidebar or the header. The page learns of it before its next read.
+  // A start, a close or an Undo from the sidebar or the header. The page learns of it before its next read.
   onCleanup(onThreadChange((change) => {
     const id = agentId();
-    if (change.conversation !== id || (change.state !== "closed" && change.state !== "reopened")) return false;
+    // Only a change that has the thread changes the list.
+    if (change.conversation !== id || !("thread" in change)) return false;
+    const { thread } = change;
     const onScreen = change.state === "closed" && active() === change.id && !draftActive();
     if (onScreen) {
       focusThreads = !!change.fromHeader;
       selectThread(undefined, { replace: true });
     }
-    show(id, (items) => [...items.filter((item) => item.id !== change.id), change.thread]);
+    show(id, (items) => [...items.filter((item) => item.id !== change.id), thread]);
     if (change.state === "reopened" && change.open) select(change.id);
     void reread(true);
     return onScreen;
@@ -668,27 +671,45 @@ function ClosedThreadMenu(props: {
               }}</For>
             </Show>
           </div>
-          <div class="durable-thread-pop-foot">
-            <button type="button" role="menuitem" tabIndex={-1} class="durable-thread-new-row" ref={footer} disabled={disabled() || !props.threads.canStart()}
-              onClick={() => { props.threads.openDraft(); closePopup(); }}>
-              <Icon name="plus" aria-hidden="true" /> New thread
-            </button>
-          </div>
+          {/* In a header, "New thread" creates the thread at once, so an admin who views the app as another person has none. */}
+          <Show when={!props.header || !impersonationStatus()?.active}>
+            <div class="durable-thread-pop-foot">
+              <button type="button" role="menuitem" tabIndex={-1} class="durable-thread-new-row" ref={footer} disabled={disabled() || !props.threads.canStart()}
+                onClick={() => { props.threads.openDraft(); closePopup(); }}>
+                <Icon name="plus" aria-hidden="true" /> New thread
+              </button>
+            </div>
+          </Show>
         </div>
       </div>
     </Show>
   </div>;
 }
 
-/** The Threads menu of the header of an agent or a room, in place of the thread bar. */
+/**
+ * The Threads menu of the header of an agent or a room, in place of the thread bar, and its "New thread"
+ * button. Both create the thread at once.
+ */
 export function HeaderThreadsMenu(props: {
   threads: Pick<ReturnType<typeof createDurableThreads>,
     "items" | "busy" | "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread" | "takeFocus">;
+  owner: ThreadOwner;
 }) {
+  const newThread = useNewThread();
+  const start = () => newThread(props.owner);
   const items = () => [...props.threads.items()]
     .sort((a, b) => Number(a.closed) - Number(b.closed) || b.lastActivityAt - a.lastActivityAt);
-  return <ClosedThreadMenu header items={items} all={() => true} current={() => undefined}
-    canChange={() => !props.threads.busy() && !impersonationStatus()?.active} threads={props.threads} />;
+  return <>
+    <ClosedThreadMenu header items={items} all={() => true} current={() => undefined}
+      canChange={() => !props.threads.busy() && !impersonationStatus()?.active}
+      threads={{ ...props.threads, openDraft: start }} />
+    {/* On a phone the Threads menu has the same action. */}
+    <Show when={props.threads.canStart() && !impersonationStatus()?.active}>
+      <button type="button" class="thread-header-new" onClick={start}>
+        <Icon name="message-square-plus" aria-hidden="true" /><span>New thread</span>
+      </button>
+    </Show>
+  </>;
 }
 
 export function DurableThreadTabs(props: {

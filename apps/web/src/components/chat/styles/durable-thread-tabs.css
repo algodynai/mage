@@ -803,7 +803,8 @@
 
 /* The Threads button of a page header, with the threads in the sidebar. */
 .thread-header-threads { flex: none; margin-left: auto; }
-.thread-header-threads .durable-thread-trigger {
+.thread-header-threads .durable-thread-trigger,
+.thread-header-new {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -817,12 +818,16 @@
   cursor: pointer;
 }
 .thread-header-threads .durable-thread-trigger:hover,
+.thread-header-new:hover,
 .thread-header-threads .durable-thread-trigger[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
-.thread-header-threads .durable-thread-trigger .lucide { width: 16px; height: 16px; }
+.thread-header-threads .durable-thread-trigger .lucide,
+.thread-header-new .lucide { width: 16px; height: 16px; }
+.thread-header-new { flex: none; white-space: nowrap; }
 .thread-header-threads .durable-thread-pop { right: 0; left: auto; }
 @media (max-width: 768px) {
   .thread-header-threads .durable-thread-trigger { justify-content: center; width: 44px; height: 44px; padding: 0; }
   .thread-header-threads .durable-thread-trigger span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .thread-header-new { display: none; }
 }
 
 /* "Close thread" of an open thread, at the right of the header. It looks as the Threads button. */

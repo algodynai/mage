@@ -14,6 +14,7 @@ import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Button, ButtonLink } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import type { SidebarItem, SidebarSourceFactory } from "./items";
+import { newThreadAction, useNewThread } from "./new-thread";
 
 const prefix = "agent/";
 
@@ -42,6 +43,7 @@ export function agentSource(props: {
 }): SidebarSourceFactory {
   return (host) => {
   const navigate = useNavigate();
+  const newThread = useNewThread(props.onSelect);
   const canCreateAgent = createCanCreateAgent();
   // The row shows as selected from the click on, before the page is ready to change.
   const [opening, setOpening] = createSignal<string>();
@@ -315,6 +317,10 @@ export function agentSource(props: {
         <Show when={subtitle().who}>{(who) => <span class="durable-agent-who">{who()}</span>}</Show>
         {subtitle().tail}
       </>),
+      get first() {
+        return apart() && agent()?.durable
+          ? newThreadAction(() => newThread({ agentId: id, gateway: gateway() })) : undefined;
+      },
       get actions() {
         if (!agent()?.canDelete) return undefined;
         return [{

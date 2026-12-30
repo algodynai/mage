@@ -538,16 +538,45 @@ items, in parallel. It returns `{ extensions: [...] }`, one entry for each:
   2 s or returned data of the wrong shape.
 
 An extension that is off, removed or without sidebar items is not in the list.
+`extensions` has the extensions of this gateway only.
+
+**Linked gateways.** The gateway also asks each
+[linked gateway](linked-gateways.md#extension-items-of-a-linked-gateway), at the
+same time, with `?local=1` and a three-second deadline. Their answers are in
+`linked`:
+
+```json
+"linked": [
+  { "gateway": "Studio", "status": "ok", "extensions": [] },
+  { "gateway": "Attic", "status": "unavailable" }
+]
+```
+
+- Each extension has the shape above. This gateway checks it again, and also
+  drops a path that the [proxy for linked pages](relay-configuration.md#extension-view-proxy)
+  does not accept.
+- This gateway makes the `key` of each item with the name of the link, for
+  example `ext/Studio/pantry/jar/jar-1`.
+- A gateway without the route, or without a list of extensions, is `ok` with an
+  empty list. Each other failure is `unavailable`.
+- The field is absent when there is no linked gateway to ask: none is linked,
+  the request may not use linked gateways, or the request has `local=1`.
+
+A request with `local=1` gets only the extensions of this gateway.
 
 **Read the items before the order.** The sidebar arrangement never asks an
 extension. It returns only the `ext/` keys of the last read of the items for this
 account. After a gateway restart, these keys are hidden until the first read.
+It returns the `ext/` keys of a linked gateway only while that gateway is linked,
+and only to a request that may use linked gateways. The keys of an
+`unavailable` gateway are hidden.
 A hidden `ext/` key keeps its place, group and pin, and is never removed. An
 account that loses access to an item can get its key until the next read.
 
 `POST /api/me/sidebar-extensions/action` takes
 `{ extension, type, id, rename }` or `{ extension, type, id, action }`, where
-`action` is the ID of a row action. It returns `{ ok: true }`, or `{ error }`:
+`action` is the ID of a row action. For an item of a linked gateway, send the same
+body to `/api/relay/gateways/:name/api/me/sidebar-extensions/action`. It returns `{ ok: true }`, or `{ error }`:
 
 | Status | Meaning |
 | ------ | ------- |

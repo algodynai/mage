@@ -2315,6 +2315,56 @@ describe("desktop relay: chat relay", () => {
     }
   }, 15_000);
 
+  it("forwards a rename and an action of a linked extension item, and passes the answer unchanged", async () => {
+    const route = "/api/me/sidebar-extensions/action";
+    const relayed = localBase + "/api/relay/gateways/shed" + route;
+    const target = { extension: "garden", type: "bed", id: "roses" };
+    const send = (url: string, body: object) => fetch(url, {
+      method: "POST", headers: { "content-type": "application/json", Origin: "http://localhost:3000" },
+      body: JSON.stringify(body),
+    });
+    await withFakeGateway("shed", (_req, res, { body }) => {
+      const failed = body.includes("clear");
+      res.writeHead(failed ? 502 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(failed ? { error: "The bed is frozen." } : { ok: true }));
+    }, async (fake) => {
+      const renamed = await send(relayed, { ...target, rename: "Red roses" });
+      expect([renamed.status, await renamed.json()]).toEqual([200, { ok: true }]);
+      const cleared = await send(relayed, { ...target, action: "clear" });
+      expect([cleared.status, await cleared.json()]).toEqual([502, { error: "The bed is frozen." }]);
+      // Without the prefix the route stays local.
+      expect((await send(localBase + route, { ...target, action: "clear" })).status).toBe(404);
+      expect(fake.requests.map(({ method, url, body }) => [method, url, JSON.parse(body)])).toEqual([
+        ["POST", route, { ...target, rename: "Red roses" }],
+        ["POST", route, { ...target, action: "clear" }],
+      ]);
+    }, "shed-token");
+    saveGateway({ name: "shed", url: "http://127.0.0.1:1" });
+    try {
+      const offline = await send(relayed, { ...target, action: "clear" });
+      expect([offline.status, await offline.json()]).toEqual([502, { error: "gateway_offline", gateway: "shed" }]);
+    } finally {
+      removeGateway("shed");
+    }
+  });
+
+  it("passes \"sidebar changed\" of a linked gateway to a page that subscribed to status", async () => {
+    await withFakeGateway("shed", undefined, async (fake) => {
+      const page = await openPage(localBase);
+      const events: WsEvent[] = [];
+      page.on("message", (raw) => events.push(JSON.parse(raw.toString()) as WsEvent));
+      try {
+        page.send(JSON.stringify({ type: "subscribeStatus" }));
+        await waitFor(() => fake.socketMessages.some(({ type }) => type === "subscribeStatus"));
+        fake.sockets[0]!.send(JSON.stringify({ type: "sidebar_changed" }));
+        await waitFor(() => events.some(({ type }) => type === "sidebar_changed"));
+        expect(events).toContainEqual({ type: "sidebar_changed" });
+      } finally {
+        page.close();
+      }
+    });
+  });
+
   it("carries qualified room IDs across the relay and preserves room file downloads", async () => {
     const remote = await startRemoteGateway(path.join(tmpDir, "rooms"), path.join(tmpDir, "room-turn-gate"));
     saveGateway({ name: "orchard", url: "http://127.0.0.1:" + remote.port });

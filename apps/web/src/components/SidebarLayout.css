@@ -209,6 +209,14 @@
   color: var(--ink-faint);
 }
 
+/* `--accent-ink` keeps 3:1 contrast on the selected row in light mode. */
+.sidebar-item-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-ink); }
+[data-theme="dark"] .sidebar-item-dot { background: var(--accent); }
+.sidebar-item .sidebar-item-dot { margin-right: 4px; }
+
+.sidebar-item[aria-disabled],
+.sidebar-item[aria-disabled] .sidebar-item-icon { color: var(--ink-faint); cursor: default; }
+
 .sidebar-child {
   min-height: 32px;
   padding-left: 30px;

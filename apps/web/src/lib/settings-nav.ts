@@ -1,7 +1,8 @@
 import type { IconName } from "../components/ui/Icon";
-import { mapArray } from "solid-js";
+import { createEffect, mapArray } from "solid-js";
 import type { GatewayName } from "../api/gateway";
 import { gatewayLinksRevision } from "../api/relay-link";
+import { heldRequester, holdRequester } from "./gateway-update";
 import { adminGatewayFromSearch, useGatewayDirectory } from "./gateway-choice";
 import { stripBase } from "./path";
 import { useRequester, type Requester } from "./requester";
@@ -15,6 +16,7 @@ const teams: SettingsItem = { page: "teams", label: "Teams", icon: "users" };
 const agentManagement: SettingsItem = { page: "agent-management", label: "Agent management", icon: "bot" };
 const features: SettingsItem = { page: "features", label: "Features", icon: "toggle-right" };
 const serverClis: SettingsItem = { page: "server-clis", label: "Server CLIs", icon: "terminal" };
+const updates: SettingsItem = { page: "updates", label: "Updates", icon: "refresh-cw" };
 const linkedItems: SettingsItem[] = [
   { page: "extensions", label: "Extensions", icon: "blocks" },
   { page: "mcp-servers", label: "MCP servers", icon: "plug" },
@@ -65,7 +67,9 @@ export function adminItems(requester?: Requester): SettingsItem[] {
   if (role === "Single-user") return [...linkedItems, ...quotaItems];
   if (role === "Admin") return [users, teams];
   const conversations = isPageOff(agentConversations.page, requester!.isExtensionEnabled) ? [] : [agentConversations];
-  return [users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...conversations, ...quotaItems];
+  // Only a linked gateway has the Updates page.
+  const updateItems = requester?.gateway !== undefined && requester.gatewayUpdate ? [updates] : [];
+  return [...updateItems, users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...conversations, ...quotaItems];
 }
 
 export { adminGatewayFromSearch };
@@ -78,7 +82,7 @@ export function adminHref(page: string, gateway?: GatewayName) {
 /** The same Administration page on a gateway when its role allows it, else that gateway's first page. */
 export function adminPathFor(requester: Requester, page?: string) {
   const items = adminItems(requester);
-  const target = items.find((item) => item.page === page) ?? items[0];
+  const target = items.find((item) => item.page === page) ?? items.find((item) => item.page !== updates.page);
   return target ? adminHref(target.page, requester.gateway) : `${settingsHome}/general`;
 }
 
@@ -92,7 +96,15 @@ export function useAdminGateways() {
   const linked = mapArray(() => {
     const list = directory();
     return list?.state === "ready" ? list.names : [];
-  }, (name) => ({ name, requester: useRequester(() => name, gatewayLinksRevision) }));
+  }, (name) => {
+    const live = useRequester(() => name, gatewayLinksRevision);
+    createEffect(() => {
+      const value = live();
+      if (value.ready && !value.unknown && value.gatewayUpdate) holdRequester(name, value);
+    });
+    // A gateway that restarts for an update cannot answer. It keeps its place and its rights.
+    return { name, requester: () => heldRequester(name, live()) ?? live() };
+  });
   const requesterFor = (name?: GatewayName) => name === undefined ? local() : linked().find((item) => item.name === name)?.requester();
   return {
     requesterFor,

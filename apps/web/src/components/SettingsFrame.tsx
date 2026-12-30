@@ -1,5 +1,6 @@
 import { useLocation, type RouteSectionProps } from "@solidjs/router";
 import { Show, createSignal } from "solid-js";
+import { useGatewayUpdatePolling } from "../lib/gateway-update-polling";
 import { settingsRoute } from "../lib/settings-nav";
 import { useIsPhone } from "../lib/viewport";
 import { SettingsBackLink, SettingsFrameContext } from "./settings/SettingsPage";
@@ -15,6 +16,7 @@ export function SettingsFrame(props: RouteSectionProps) {
   const phone = useIsPhone();
   const [ownBackLinks, setOwnBackLinks] = createSignal(0);
   const hasPage = () => !!settingsRoute(location.pathname)?.page;
+  useGatewayUpdatePolling();
 
   return <SettingsFrameContext.Provider value={{
     claimBackLink: () => {

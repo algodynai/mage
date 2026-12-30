@@ -86,6 +86,7 @@ const LazyUpdateCard = lazy(async () => ({ default: (await import("./components/
 const LazyExtensionUpdatesList = lazy(async () => ({ default: (await import("./components/ExtensionUpdatesList")).ExtensionUpdatesList }));
 const LazySettingsFrame = lazy(async () => ({ default: (await import("./components/SettingsFrame")).SettingsFrame }));
 const LazySettingsIndexRoute = lazyPage(() => import("./pages/SettingsRoutes"), (m) => m.SettingsIndexRoute);
+const LazyGatewayUpdatesPage = lazyPage(() => import("./pages/GatewayUpdates"), (m) => m.GatewayUpdatesPage);
 const LazyServerClisPage = lazyPage(() => import("./pages/SettingsRoutes"), (m) => m.ServerClisPage);
 const LazyLegacyAdminRoute = lazyPage(() => import("./pages/SettingsRoutes"), (m) => m.LegacyAdminRoute);
 const LazyLegacyLocalClisRoute = lazyPage(() => import("./pages/SettingsRoutes"), (m) => m.LegacyLocalClisRoute);
@@ -525,6 +526,7 @@ export default function App() {
           <Route path="/agent-conversations" component={settingsPage(LazyConfigurationRoute, "agent-conversations", LazyAgentConversationsSettingsPage)} preload={preloadSettings("agent-conversations")} />
           <Route path="/subagents" component={settingsPage(LazyConfigurationRoute, "subagents", LazySubagentsPage)} preload={preloadSettings("subagents")} />
           <Route path="/quota" component={settingsPage(LazyConfigurationRoute, "quota", LazyAdminQuotaPage)} preload={preloadSettings("quota")} />
+          <Route path="/admin/updates" component={settingsPage(LazyAdministrationRoute, "updates", LazyGatewayUpdatesPage)} />
           <Route path="/admin/users" component={settingsPage(LazyAdministrationRoute, "users", LazyAdminUsersPage)} preload={preloadSettings("users")} />
           <Route path="/admin/teams" component={settingsPage(LazyAdministrationRoute, "teams", LazyAdminTeamsPage)} preload={preloadSettings("teams")} />
           <Route path="/admin/agent-management" component={settingsPage(LazyAdministrationRoute, "agent-management", LazyAgentManagementPage)} preload={preloadSettings("agent-management")} />

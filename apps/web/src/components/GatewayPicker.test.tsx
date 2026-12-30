@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, getByRole, queryByRole, within } from "@testing-library/dom";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { GatewayPicker } from "./GatewayPicker";
@@ -69,4 +70,22 @@ it("reports an explicit choice of the displayed gateway and lists member-only ga
   expect(onChange.mock.calls).toEqual([["lookout"]]);
   trigger().click();
   expect(within(document.body).getByText("You're a member on beach and dune, so they aren't listed.")).toBeTruthy();
+});
+
+it("keeps the keyboard focus when the options are read again", async () => {
+  const [current, setCurrent] = createSignal(options);
+  render(() => <GatewayPicker value="lookout" options={current()} onChange={vi.fn()} />, document.body);
+  fireEvent.keyDown(getByRole(document.body, "button", { name: "Gateway to administer: lookout" }), { key: "ArrowDown" });
+  await Promise.resolve();
+  const focused = document.activeElement!;
+  setCurrent(options.map((option) => ({ ...option, update: option.name === "lookout" })));
+  expect(document.activeElement).toBe(focused);
+  expect(focused.textContent).toBe("lookoutUpdate available");
+  fireEvent.keyDown(focused, { key: "ArrowDown" });
+  expect(document.activeElement?.textContent).toBe("quaySingle-user");
+});
+
+it("names the update of another gateway on the trigger", () => {
+  render(() => <GatewayPicker value="lookout" options={[{ name: "harbor", update: true }, { name: "lookout" }]} onChange={vi.fn()} />, document.body);
+  expect(getByRole(document.body, "button", { name: "Gateway to administer: lookout. Another gateway has an update" })).toBeTruthy();
 });

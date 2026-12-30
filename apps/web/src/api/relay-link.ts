@@ -9,7 +9,13 @@ const CONTROL_HEADER = "x-link-control";
 const [gatewayLinksRevision, setGatewayLinksRevision] = createSignal(0);
 export { gatewayLinksRevision };
 
-function linksChanged() {
+const linkRevisions = new Map<string, number>();
+
+/** Changes only when this name gets a new link or loses its link. */
+export const gatewayLinkRevision = (name: string) => linkRevisions.get(name) ?? 0;
+
+function linksChanged(name: string) {
+  linkRevisions.set(name, gatewayLinkRevision(name) + 1);
   // The same name can now belong to another gateway or account, so its old answers must go.
   // The list of links itself stays on the settings page while it is read again.
   clearCached(gatewayKey(undefined, "linked-gateways"));
@@ -77,7 +83,7 @@ export async function startLink(remote: string, name?: string): Promise<StartedL
     post({ remote, ...(name ? { name } : {}) })
   );
   if (answer.status === "linked" && answer.name) {
-    linksChanged();
+    linksChanged(answer.name);
     return { kind: "linked", name: answer.name };
   }
   if (!answer.attemptId || !answer.controlToken || !answer.consentUrl || !answer.expiresAt) {
@@ -88,13 +94,13 @@ export async function startLink(remote: string, name?: string): Promise<StartedL
 
 export async function fetchLinkStatus(attemptId: string, controlToken: string): Promise<LinkAttemptView> {
   const view = await call<LinkAttemptView>(`/status/${encodeURIComponent(attemptId)}`, { headers: { [CONTROL_HEADER]: controlToken } });
-  if (view.status === "linked") linksChanged();
+  if (view.status === "linked") linksChanged(view.name);
   return view;
 }
 
 export async function cancelLink(attemptId: string, controlToken: string): Promise<LinkAttemptView> {
   const view = await call<LinkAttemptView>("/cancel", post({ attemptId }, { [CONTROL_HEADER]: controlToken }));
-  if (view.status === "linked") linksChanged();
+  if (view.status === "linked") linksChanged(view.name);
   return view;
 }
 
@@ -119,7 +125,7 @@ export async function fetchLinkRows(): Promise<LinkRow[]> {
 
 export async function disconnectLink(name: string, localOnly = false): Promise<{ name: string; revoked: string }> {
   const result = await call<{ name: string; revoked: string }>("/disconnect", post({ name, localOnly }));
-  linksChanged();
+  linksChanged(name);
   return result;
 }
 

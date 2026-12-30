@@ -1,3 +1,4 @@
+import path from "node:path";
 import { platformName } from "@mage/shared/branding";
 import { defaultModel, freeModel, modelReadiness, pickerModel } from "./model-picker.js";
 import { Hono } from "hono";
@@ -111,6 +112,14 @@ async function listDeviceRuntimeModels(hidden: ReadonlySet<string>, fresh: Reado
   return groups.flat();
 }
 
+/** A masked hint for a saved API key. `key` is the raw saved value: this never resolves it. */
+function keyHint(key: string | undefined) {
+  // Typed as boolean: the type guard would otherwise narrow every other key to `never`.
+  const subscription: boolean = isAnthropicOAuthToken(key);
+  if (subscription || !isLiteralKey(key) || key.length < 12) return undefined;
+  return key.length < 20 ? `…${key.slice(-2)}` : `${key.slice(0, 4)}…${key.slice(-4)}`;
+}
+
 type ModelAccessDeps = {
   createAuth?: typeof createModelAuth;
   checkKey?: typeof checkLiteralModelKey;
@@ -149,7 +158,14 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
   routes.onError((_error, c) => c.json({ error: "model_access_failed", message: "The model access request failed." }, 500));
   routes.get("/", async (c) => {
     const { runtime } = await getAuth();
-    const owned = (await runtime.listCredentials()).filter((entry) => runtime.getProvider(entry.providerId));
+    const { readStoredCredential } = await import("@earendil-works/pi-coding-agent");
+    const owned = (await runtime.listCredentials()).flatMap((entry) => {
+      const provider = runtime.getProvider(entry.providerId);
+      if (!provider) return [];
+      const saved = readStoredCredential(entry.providerId, path.join(home, "auth.json"));
+      const hint = entry.type === "api_key" && saved?.type === "api_key" ? keyHint(saved.key) : undefined;
+      return [{ ...entry, name: provider.name, ...(hint && { keyHint: hint }) }];
+    });
     const apiKeyProviders = runtime.getProviders()
       .filter((provider) => !API_KEY_LOGIN_REQUIRES_MORE_INPUT.has(provider.id) && provider.auth.apiKey?.login && defaultModel(runtime.getModels(provider.id)))
       .map(({ id, name }) => ({ id, name }));

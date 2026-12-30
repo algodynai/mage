@@ -226,6 +226,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
   const modelList = () => data()?.models ?? [];
   const ownedReady = (type: string, provider?: string) => modelList().some((model) => model.source === "owned" &&
     (!provider || model.provider === provider) && data()?.access.owned.some((row) => row.providerId === model.provider && row.type === type));
+  const savedKeys = () => data()?.access.owned.filter((row) => row.type === "api_key") ?? [];
   const cliRuntimes = () => data()?.access.cliRuntimes ?? [];
   const cliRuntime = (id: string) => cliRuntimes().find((row) => row.id === id);
   const pageClis = () => [...cliRuntimes()].sort((a, b) => {
@@ -333,6 +334,11 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
       <Show when={rowError(row.id)}>
         {(message) => <p class="setup-row-note" role="alert"><Icon name="circle-alert" aria-hidden="true" />{message()}</p>}
       </Show>
+      <Show when={row.id === "key" && savedKeys().length > 0}>
+        <ul class="setup-saved-keys" aria-label="Saved API keys">
+          <For each={savedKeys()}>{(saved) => <li><span>{saved.name}</span><Show when={saved.keyHint}><code>{saved.keyHint}</code></Show></li>}</For>
+        </ul>
+      </Show>
       <Show when={attempt()}>
         {(active) => <div class="setup-row-detail">
           <p role="status"><Icon name="external-link" aria-hidden="true" />Finish the sign-in in your browser.</p>
@@ -389,7 +395,7 @@ export function ModelAccess(props: { onContinue: (models: Model[]) => void; edit
           <details class="wzfold" open={keyOpen()} onToggle={(event) => setKeyOpen(event.currentTarget.open)}>
             <summary>
               <span>Add an API key</span>
-              <Show when={ready("key")}><span class="wzfold-s">1 ready</span></Show>
+              <Show when={savedKeys().length > 0}><span class="wzfold-s">{savedKeys().length} saved</span></Show>
               <Icon name="chevron-down" aria-hidden="true" />
             </summary>
             <div class="malist">{renderRow({ id: "key", name: "A key from any provider" })}</div>

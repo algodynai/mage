@@ -25,7 +25,9 @@ import { AgentConversationRun } from "../components/chat/AgentConversationRun";
 import { agentConversationsHint } from "../components/chat/AgentConversationsPanel";
 import { RoomThreadFork, RoomThreadLink } from "../components/rooms/RoomThreadParts";
 import { roomThreadApi } from "../components/rooms/room-threads";
+import { CloseThreadButton } from "../components/chat/CloseThreadButton";
 import { createDurableThreads, DurableThreadTabs, HeaderThreadsMenu } from "../components/chat/DurableThreadTabs";
+import { onThreadChange } from "../components/chat/thread-actions";
 import { ThreadCrumb } from "../components/chat/ThreadCrumb";
 import { threadsInSidebar } from "../lib/thread-items";
 import { impersonationStatus } from "../components/ImpersonationBanner";
@@ -116,13 +118,23 @@ function RoomView(props: { room: RoomRef }) {
   const route = useLocation<{ feedSearch?: number }>();
   /** The message of a `#m=` link, as a search hit gives it. */
   const linkedMessage = () => new URLSearchParams(route.hash.slice(1)).get("m") || undefined;
-  function switchThread(id?: string) {
+  function switchThread(id?: string, options?: { replace: boolean }) {
     if (id === threadParam()) return;
     const query = new URLSearchParams(location.search);
     if (id) query.set("thread", id);
     else query.delete("thread");
-    navigate(location.pathname + (query.size ? `?${query}` : ""), { scroll: false });
+    navigate(location.pathname + (query.size ? `?${query}` : ""), { scroll: false, ...options });
   }
+  /**
+   * The threads that a close from the sidebar or the header takes away. The page leaves one without a message.
+   * This listens before the thread list does, to know of the close before the list shows it.
+   */
+  const leaving = new Set<string>();
+  onCleanup(onThreadChange((change) => {
+    if (change.conversation !== roomHref(room)) return;
+    if (change.state === "closing") leaving.add(change.id);
+    else if (change.state !== "closed") leaving.delete(change.id);
+  }));
   const threads = createDurableThreads(() => roomHref(room), threadParam, switchThread, undefined, roomThreadApi(room, () => !detail()?.archived,
     () => !!detail() && detail()!.role !== "read"));
   let roomAnchor: string | undefined;
@@ -186,7 +198,9 @@ function RoomView(props: { room: RoomRef }) {
   createEffect(() => {
     for (const thread of threads.items()) if (!thread.closed) closedHere.delete(thread.id);
     const id = threadParam();
-    if (!id || !threads.known()) return;
+    // Once the page is away from a closed thread, a later close of it is news again.
+    for (const thread of threads.items()) if (thread.closed && thread.id !== id) leaving.delete(thread.id);
+    if (!id || !threads.known() || leaving.has(id)) return;
     const thread = threads.items().find((item) => item.id === id);
     if (thread && (!thread.closed || linkedMessage())) return;
     if (thread && !closedHere.has(id)) showToast("That thread was closed. Find it under Threads.");
@@ -457,6 +471,9 @@ function RoomView(props: { room: RoomRef }) {
           <ThreadCrumb href={roomHref(room)} name={roomName()} gateway={room.gateway} title={threadCrumb()!}
             leave={() => void threads.select()}
             face={<span class="thread-crumb-face" aria-hidden="true">#</span>} />
+          <Show when={!threads.draftActive() && activeThread() && !activeThread()!.closed && threadParam()} keyed>{(id) =>
+            <CloseThreadButton thread={{ id, gateway: room.gateway, roomId: room.id }} />
+          }</Show>
         </Show>
         <div class="chat-toolbar-tools room-toolbar-tools">
           <Show when={threadsApart() && !threadCrumb()}><HeaderThreadsMenu threads={barThreads} /></Show>

@@ -101,7 +101,9 @@ it("shows the agent page without tabs, with its threads under a Threads button",
   expect(menu.getByText("In the sidebar")).toBeTruthy();
   expect(menu.getByText("Closed")).toBeTruthy();
   expect(menu.getByRole("menuitem", { name: "New thread" })).toBeTruthy();
-  expect(menu.getByRole("button", { name: "Delete Pear count" })).toBeTruthy();
+  // The gateway deletes only closed threads.
+  expect(menu.getByRole("button", { name: "Delete Old orchard map" })).toBeTruthy();
+  expect(menu.queryByRole("button", { name: "Delete Pear count" })).toBeNull();
   expect(page.queryByRole("tablist", { name: "Conversation and threads" })).toBeNull();
   fireEvent.click(menu.getByRole("menuitem", { name: /Pear count/ }));
   await waitFor(() => expect(location.search).toBe("?thread=th_1"));

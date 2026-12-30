@@ -1,10 +1,11 @@
 import { Icon } from "../ui/Icon";
-import { untrack, batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, runWithOwner, Show, type Accessor } from "solid-js";
+import { untrack, batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, runWithOwner, Show, type Accessor } from "solid-js";
 import { agentActivity } from "../../lib/agent-activity";
 import { prefetchChat } from "../../lib/chat-prefetch";
 import { dropCachedKey, loadCached, peekCached, putCached, watchCached } from "../../api/cache";
 import { isRefusal } from "../../lib/cached-read";
 import { impersonationStatus } from "../ImpersonationBanner";
+import { onThreadChange } from "./thread-actions";
 import { ThreadWorking } from "./ThreadWorking";
 import { durableThreadApi, type ThreadApi, type ThreadRow } from "./thread-scope";
 import "./styles/durable-thread-tabs.css";
@@ -13,7 +14,7 @@ import "./styles/durable-thread-tabs.css";
 const latestReads = new Map<string, symbol>();
 
 export function createDurableThreads(
-  agentId: Accessor<string | undefined>, active: Accessor<string | undefined>, selectThread: (id?: string) => void, onRemoved?: (id: string) => void,
+  agentId: Accessor<string | undefined>, active: Accessor<string | undefined>, selectThread: (id?: string, options?: { replace: boolean }) => void, onRemoved?: (id: string) => void,
   api: ThreadApi = durableThreadApi,
 ) {
   const [actionError, setError] = createSignal("");
@@ -198,10 +199,32 @@ export function createDurableThreads(
     return saved;
   }
 
+  /** The page left its thread for a close from the header: the Threads button gets the focus. */
+  let focusThreads = false;
+  // A close or an Undo from the sidebar or the header. The page learns of it before its next read.
+  onCleanup(onThreadChange((change) => {
+    const id = agentId();
+    if (change.conversation !== id || (change.state !== "closed" && change.state !== "reopened")) return false;
+    const onScreen = change.state === "closed" && active() === change.id && !draftActive();
+    if (onScreen) {
+      focusThreads = !!change.fromHeader;
+      selectThread(undefined, { replace: true });
+    }
+    show(id, (items) => [...items.filter((item) => item.id !== change.id), change.thread]);
+    if (change.state === "reopened" && change.open) select(change.id);
+    void reread(true);
+    return onScreen;
+  }));
+
   return {
     items, active, select, error, busy, openTabs, hasDraft, draftActive, openDraft,
     unread, working,
     settled, known,
+    takeFocus: () => {
+      const focus = focusThreads;
+      focusThreads = false;
+      return focus;
+    },
     rootLabel: api.rootLabel,
     tablistLabel: api.tablistLabel,
     allThreadsInMenu: api.allThreadsInMenu,
@@ -309,7 +332,8 @@ function ClosedThreadMenu(props: {
   canChange: Accessor<boolean>;
   /** The menu is the Threads button of a page header, with the open threads in the sidebar. */
   header?: boolean;
-  threads: Pick<ReturnType<typeof createDurableThreads>, "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread">;
+  threads: Pick<ReturnType<typeof createDurableThreads>, "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread">
+    & Partial<Pick<ReturnType<typeof createDurableThreads>, "takeFocus">>;
 }) {
   const menuId = createUniqueId();
   const [open, setOpen] = createSignal(false);
@@ -359,7 +383,7 @@ function ClosedThreadMenu(props: {
   const row = (id: string) => document.getElementById(menuId + "-" + id);
 
   function confirm(id: string) {
-    if (disabled() || !props.threads.canRemove) return;
+    if (disabled() || !props.threads.canRemove || !matches().get(id)?.closed) return;
     setFailed(undefined);
     setConfirming({ id, height: row(id)?.offsetHeight ?? 0 });
     document.getElementById(menuId + "-delete-" + id)?.focus();
@@ -503,6 +527,8 @@ function ClosedThreadMenu(props: {
     }
   }
 
+  onMount(() => queueMicrotask(() => { if (props.header && props.threads.takeFocus?.()) trigger.focus(); }));
+
   createEffect(() => {
     if (!open()) return;
     const outside = (event: MouseEvent) => {
@@ -585,7 +611,7 @@ function ClosedThreadMenu(props: {
                         aria-current={here() ? "true" : undefined}
                         disabled={disabled()} onClick={() => void reopen(id)}
                         onKeyDown={(event) => {
-                          if (props.threads.canRemove && !event.isComposing && (event.key === "Backspace" || event.key === "Delete")) {
+                          if (props.threads.canRemove && thread().closed && !event.isComposing && (event.key === "Backspace" || event.key === "Delete")) {
                             event.preventDefault();
                             event.stopPropagation();
                             confirm(id);
@@ -609,7 +635,7 @@ function ClosedThreadMenu(props: {
                         </span>
                         <Show when={thread().preview}><span class="durable-thread-preview">{thread().preview}</span></Show>
                       </button>
-                      <Show when={props.threads.canRemove && !disabled()}>
+                      <Show when={props.threads.canRemove && thread().closed && !disabled()}>
                         <button type="button" class="durable-thread-delete" tabIndex={-1}
                           aria-label={`Delete ${thread().title}`} title="Delete thread (⌫)" onClick={() => confirm(id)}>
                           <Icon name="trash" aria-hidden="true" />
@@ -657,7 +683,7 @@ function ClosedThreadMenu(props: {
 /** The Threads menu of the header of an agent or a room, in place of the thread bar. */
 export function HeaderThreadsMenu(props: {
   threads: Pick<ReturnType<typeof createDurableThreads>,
-    "items" | "busy" | "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread">;
+    "items" | "busy" | "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread" | "takeFocus">;
 }) {
   const items = () => [...props.threads.items()]
     .sort((a, b) => Number(a.closed) - Number(b.closed) || b.lastActivityAt - a.lastActivityAt);

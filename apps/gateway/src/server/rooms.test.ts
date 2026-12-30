@@ -119,7 +119,7 @@ it("admits only current members, lets them catch up, and reserves management for
 
     const summary = { id: project.id, name: "Orchard", role: "read", ownerUserId: gateway.accountId("alice") };
     expect(await (await gateway.request("bob", "/api/rooms")).json()).toEqual({ items: [
-      { ...summary, archived: false, pinned: false, unread: false, working: false },
+      { ...summary, archived: false, pinned: false, unread: false, working: false, lastMessageAt: expect.any(Number) },
     ] });
     expect(await (await gateway.request("bob", room)).json()).toMatchObject({ ...summary, shares: [{ kind: "user", id: bobId, mode: "read" }], agents: [] });
     expect((await gateway.request("bob", "/api/chat-projects/" + project.id)).status).toBe(404);

@@ -146,11 +146,14 @@ chat, marked **Stopped**, and is still there after you reload the page.
 
 With Natural conversations on, the sidebar is one list of agents, rooms and groups. You put it in your order, and new messages move no row. New agents and rooms come in at the top. **New** adds an agent, a room or a group.
 
-- **Move:** drag a row, a group heading or a pinned tile with the mouse. You can also press Option+↑/↓, or use **Move up** and **Move down** in the row menu.
+- **Move:** drag a row, a group heading or a pinned tile with the mouse. On a touch screen, hold the item for a moment, then move your finger. You can also press Option+↑/↓, or use **Move up** and **Move down** in the row menu.
+- **Menu:** right click a row, a group heading or a pinned tile. On a touch screen, hold the item and release without a move. With a mouse, **⋯** also shows on the row.
 - **Group:** drag an agent or a room into a group, or use **Move to group** in its menu. **Ungroup** leaves the items at the place of the group.
 - **Pin:** use **Pin** in the menu of an agent, a room or a group, or drag it to the top. **Unpin** puts it back at its old place. A click on a pinned group shows its items.
 
 The gateway saves the order for each person, so it is the same on all your devices.
+
+Agent and room rows show the time of the last message. A dot takes its place when there is something unread. Messages in threads do not change the time of a room. A room of an older linked gateway shows no time.
 Local and linked agent rows show a Nova orb and the name of the active thread
 while an agent works. When the turn ends, the row shows the latest message time
 and a plain-text excerpt from Main or the newest thread reply. A row with an

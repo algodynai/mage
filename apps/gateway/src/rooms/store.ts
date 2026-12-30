@@ -26,7 +26,7 @@ type Room = { id: string; ownerUserId: string; hostPeer?: string | null; archive
 export type RoomAccessMode = "read" | "write";
 export type RoomShare = { kind: "user"; id: string; mode: RoomAccessMode } | { kind: "all"; mode: RoomAccessMode };
 export type RoomSummary = Room & { name: string; role: "owner" | RoomAccessMode; archived: boolean };
-type RoomListItem = RoomSummary & { pinned: boolean; unread: boolean; working: boolean };
+type RoomListItem = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; lastMessageAt?: number };
 export type RoomMembership = {
   roomId: string; ownerUserId: string; agentId: string; generation: number; joinSeq: number;
   peer?: string | null; hostPeer?: string | null;
@@ -588,8 +588,13 @@ export class RoomStore {
         SELECT 1 FROM room_log WHERE roomId = ? AND seq > ?
         AND (authorKind = 'agent' OR (authorKind = 'user' AND authorId != ?)) LIMIT 1
       `).get(id, state.readSeq, userId);
+      // The newest message of a person or an agent. Thread summaries and subagent reports are not messages.
+      const lastMessageAt = db.prepare(`
+        SELECT timestamp FROM room_log WHERE roomId = ? AND authorKind IN ('user', 'agent') ORDER BY seq DESC LIMIT 1
+      `).pluck().get(id) as number | undefined;
       const { archivedAt, ...metadata } = room;
       return [{ ...metadata, pinned: !!state.pinned, unread, working: this.runs.has(id) || this.threadWorking(id),
+        ...(lastMessageAt !== undefined && { lastMessageAt }),
         ...(archivedAt != null && { archivedAt }) }];
     });
   }

@@ -156,12 +156,14 @@ export function AgentSidebar(props: AgentSidebarProps) {
   }));
   const SidebarMenu = (menuProps: SidebarMenuProps) => {
     let owner!: HTMLDetailsElement;
-    const showMenu = () => {
-      if (openMenu() === owner) return;
+    let point: { x: number; y: number } | undefined;
+    const showMenu = (item?: HTMLElement, at?: { x: number; y: number }) => {
+      if (openMenu() === owner && !item) return;
       closeMenu();
       hideTooltip();
+      point = at;
       owner.open = true;
-      menuAnchor = menuProps.anchor?.() ?? owner.querySelector("summary") ?? undefined;
+      menuAnchor = item ?? owner.querySelector("summary") ?? undefined;
       setOpenMenu(owner);
     };
     menuProps.openWith?.(showMenu);
@@ -172,17 +174,24 @@ export function AgentSidebar(props: AgentSidebarProps) {
           showMenu();
         } else if (openMenu() === owner) closeMenu();
       }}>
-        <summary aria-label={menuProps.label} hidden={!!menuProps.openWith} tabIndex={menuProps.openWith ? -1 : undefined}>
+        <summary aria-label={menuProps.label} hidden={menuProps.noTrigger} tabIndex={menuProps.noTrigger ? -1 : undefined}>
           {menuProps.trigger ?? <Icon name="ellipsis" size={16} aria-hidden="true" />}
         </summary>
         <Show when={openMenu() === owner}>
           <Portal>
-            <div class="session-menu" role="group" aria-label={`${menuProps.label} actions`} onClick={closeMenu} ref={(element) => {
+            <div class="session-menu" classList={{ "durable-menu": menuProps.list }} role="group" aria-label={`${menuProps.label} actions`} onClick={closeMenu} ref={(element) => {
               menuPanel = element;
               const place = () => {
                 if (!element.isConnected || !menuAnchor) return false;
-                const trigger = menuAnchor.getBoundingClientRect();
-                const position = positionSidebarMenu(trigger, element.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
+                const size = element.getBoundingClientRect();
+                let trigger: { top: number; bottom: number; right: number } = menuAnchor.getBoundingClientRect();
+                if (menuProps.list) {
+                  // The list opens its menus to the right: from the pointer, else with the left edges in line.
+                  const box = menuAnchor.getBoundingClientRect();
+                  const edge = point ? { top: point.y - 4, bottom: point.y - 4 } : box;
+                  trigger = { top: edge.top, bottom: edge.bottom, right: (point?.x ?? box.left) + size.width };
+                }
+                const position = positionSidebarMenu(trigger, size, { width: window.innerWidth, height: window.innerHeight });
                 element.style.left = `${position.left}px`;
                 element.style.top = `${position.top}px`;
                 return true;

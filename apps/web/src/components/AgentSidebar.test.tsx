@@ -220,7 +220,7 @@ describe("AgentSidebar", () => {
     }
   });
 
-  it("shows age only on the idle, read agent row", async () => {
+  it("shows the age of a row also during work, and the dot in its place when unread", async () => {
     const { startAgentActivity } = await import("../lib/agent-activity");
     const timestamp = Date.now() - 3 * 60_000;
     const { close, sidebar } = await mountDurableOrder(undefined, undefined, undefined, (url) => {
@@ -242,7 +242,7 @@ describe("AgentSidebar", () => {
       expect(within(unread).getByText("Draft ready")).toBeTruthy();
       expect(within(unread).queryByText("3m")).toBeNull();
       expect(within(working).getByText("Working…")).toBeTruthy();
-      expect(within(working).queryByText("3m")).toBeNull();
+      expect(within(working).getByText("3m")).toBeTruthy();
     } finally {
       activity.stop();
       close();
@@ -876,7 +876,7 @@ describe("AgentSidebar", () => {
     const dispose = render(() => <AgentSidebar collapsed={() => false} />, container);
     try {
       const sidebar = within(await within(container).findByRole("region", { name: "Your agents" }));
-      const orchard = await sidebar.findByRole("link", { name: /#\s*Orchard.*@MS/ });
+      const orchard = await sidebar.findByRole("link", { name: /#\s*Orchard.*on Mac-Studio/ });
       expect(orchard.getAttribute("href")).toBe("/rooms/Mac-Studio/orchard");
       expect(sidebar.queryAllByRole("heading")).toEqual([]);
       stalled.resolve(Response.json({ items: [] }));
@@ -894,6 +894,81 @@ describe("AgentSidebar", () => {
       expect(sidebar.getByRole("status").textContent).toBe("Orchard unpinned.");
     } finally {
       stalled.resolve(Response.json({ items: [] }));
+      dispose();
+      container.remove();
+      resetCapabilitiesForTests();
+      fetch.mockRestore();
+    }
+  });
+
+  it("shows the time of the last message on a room row, and no time without one", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    fetchAgentsMock.mockResolvedValue([]);
+    const room = (id: string, name: string, more: object) =>
+      ({ id, name, role: "owner", ownerUserId: "owner", pinned: false, unread: false, working: false, ...more });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/me/durable-mode") return Response.json({ enabled: true });
+      if (url === "/api/me/sidebar-arrangement") return Response.json(toArrangement({ agentIds: [] }));
+      if (url === "/api/rooms") return Response.json({ items: [
+        room("orchard", "Orchard", { lastMessageAt: Date.now() - 5.5 * 60_000 }),
+        room("grove", "Grove", { lastMessageAt: Date.now() - 2.5 * 3_600_000, unread: true }),
+        room("meadow", "Meadow", { working: true }),
+      ] });
+      return Response.json({ items: [] });
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <AgentSidebar collapsed={() => false} />, container);
+    try {
+      const sidebar = within(await within(container).findByRole("region", { name: "Your agents" }));
+      const row = (name: RegExp) => sidebar.getByRole("link", { name });
+      await sidebar.findByRole("link", { name: /Orchard/ });
+      expect(row(/Orchard/).querySelector("time")?.textContent).toBe("5m");
+      expect(row(/Grove/).querySelector("time")).toBeNull();
+      expect(within(row(/Grove/)).getByLabelText("Unread")).toBeTruthy();
+      expect(row(/Meadow/).querySelector("time")).toBeNull();
+    } finally {
+      dispose();
+      container.remove();
+      resetCapabilitiesForTests();
+      fetch.mockRestore();
+    }
+  });
+
+  it("opens the same menu at the pointer on a right click on a row, a heading and a tile", async () => {
+    setCapabilitiesForTests({ multiUser: false });
+    fetchAgentsMock.mockResolvedValue([{ id: "cedar", name: "Cedar" }, { id: "birch", name: "Birch" }]);
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/me/durable-mode") return Response.json({ enabled: true });
+      if (url === "/api/me/sidebar-arrangement") return Response.json({
+        items: ["agent/cedar", "group/farm"], pinned: ["agent/birch"], groups: [{ id: "farm", name: "Farm", items: [] }],
+      });
+      return Response.json({ items: [] });
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <AgentSidebar collapsed={() => false} />, container);
+    try {
+      const sidebar = within(await within(container).findByRole("region", { name: "Your agents" }));
+      const body = within(document.body);
+      const rightClick = async (target: HTMLElement, label: string, x: number, y: number) => {
+        // The browser menu must not show.
+        expect(fireEvent.contextMenu(target, { clientX: x, clientY: y })).toBe(false);
+        const menu = await body.findByRole("group", { name: label });
+        await vi.waitFor(() => expect([menu.style.left, menu.style.top]).toEqual([`${x}px`, `${y}px`]));
+        expect(body.getAllByRole("group", { name: / menu actions$/ })).toHaveLength(1);
+        return within(menu);
+      };
+      const row = await sidebar.findByRole("link", { name: /^Cedar/ });
+      (await rightClick(row, "Cedar menu actions", 40, 90)).getByRole("button", { name: "Move to group" });
+      (await rightClick(sidebar.getByRole("button", { name: /^Farm(?! group)/ }), "Farm group menu actions", 60, 140))
+        .getByRole("button", { name: "Ungroup" });
+      const tile = within(sidebar.getByRole("region", { name: "Pinned" })).getByRole("link", { name: /Birch/ });
+      (await rightClick(tile, "Birch menu actions", 70, 30)).getByRole("button", { name: "Unpin" });
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+      expect(await body.findByRole("group", { name: "Cedar menu actions" })).toBeTruthy();
+    } finally {
       dispose();
       container.remove();
       resetCapabilitiesForTests();
@@ -950,7 +1025,7 @@ describe("AgentSidebar", () => {
     }
   });
 
-  it("shortens a pinned linked agent's gateway to initials on its tile", async () => {
+  it("names a pinned linked agent's gateway in the tooltip and spoken name of its tile only", async () => {
     setCapabilitiesForTests({ multiUser: true, user: { id: "sidebar-tile-gateway-dummy" } });
     fetchAgentsMock.mockResolvedValue([
       { id: "pom@Mac-Studio", name: "Pom", gateway: "Mac-Studio", durable: true },
@@ -967,10 +1042,8 @@ describe("AgentSidebar", () => {
       const shelf = within(await sidebar.findByRole("region", { name: "Pinned" }));
       const tile = (await shelf.findByRole("link", { name: /Pom/ })).closest(".durable-pinned-tile")!;
       expect(tile).not.toBeNull();
-      const label = tile.querySelector(".durable-agent-gateway");
-      expect(label?.textContent).toBe("@MS");
-      expect(label?.previousElementSibling?.textContent).toBe("Pom");
-      expect(label?.getAttribute("title")).toBe("Runs on Mac-Studio (linked gateway)");
+      expect(tile.textContent).not.toMatch(/@/);
+      expect(tile.querySelector("a")!.getAttribute("title")).toContain("Runs on Mac-Studio (linked gateway)");
       expect(tile.querySelector(".durable-agent-sr-only")?.textContent).toBe(", on Mac-Studio");
     } finally {
       dispose();

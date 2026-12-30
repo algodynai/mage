@@ -11,7 +11,7 @@ import { gatewayApiPath, qualifiedAgentId, rawAgentId, type GatewayName } from "
 export type RoomRef = { id: string; gateway?: string };
 export type RoomRole = "owner" | "write" | "read";
 export type RoomSummary = { id: string; name: string; role: RoomRole; ownerUserId: string; archived?: boolean };
-export type RoomListRow = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; archivedAt?: number };
+export type RoomListRow = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; archivedAt?: number; lastMessageAt?: number };
 
 export function roomHref({ id, gateway }: RoomRef) {
   return `/rooms/${gateway === undefined ? "" : encodeURIComponent(gateway) + "/"}${encodeURIComponent(id)}`;

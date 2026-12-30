@@ -4,10 +4,13 @@ import { fireEvent, getAllByRole, getByRole, getByText, queryByRole, queryByText
 import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentConversation, AgentConversationRunsResponse, AgentConversationsResponse, AgentRun } from "@mage/shared/types";
+import type { LocalProfile } from "@mage/shared/local-profile";
 import { AgentConversations } from "./AgentConversations";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+import { resetLocalProfileForTests, saveLocalPhoto } from "../api/local-profile";
 
 let signedIn: { name: string; image: string } | undefined;
+let profile: LocalProfile;
 vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: signedIn ? { user: { id: "u1", ...signedIn } } : null }) }));
 
 const minute = 60_000;
@@ -76,6 +79,7 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
   requests = [];
   signedIn = undefined;
+  profile = { name: "Thinh Dinh", email: null, photoUrl: null, gravatarUrl: null };
   links = [];
   remoteResponse = () => ({ running: [], items: [] });
   stopped = [];
@@ -90,6 +94,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), location.origin);
     const path = decodeURIComponent(url.pathname);
+    if (path.startsWith("/api/me/profile")) return Response.json(profile);
     if (path === "/api/relay/gateways") return Response.json({ gateways: links.map((name) => ({ name })) });
     if (path.startsWith("/api/relay/gateways/Mac-Studio/api/agent-conversations")) {
       requests.push(path + url.search);
@@ -120,6 +125,8 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   container.remove();
+  resetCapabilitiesForTests();
+  resetLocalProfileForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -129,6 +136,7 @@ const text = (element: Element) => element.textContent!.replace(/\s+/g, " ").tri
 const group = (name: string) => getByRole(container, "region", { name: new RegExp(`^${name}`) });
 const title = (name: string) => queryByRole(container, "link", { name }) ?? getByRole(container, "button", { name });
 const entry = (name: string) => title(name).closest("article")!;
+const who = () => entry("Get Rooms ready to launch").querySelector(".agent-conversations-page-who")!;
 const loaded = () => waitFor(() => title("Get Rooms ready to launch"));
 
 describe("Conversations view", () => {
@@ -246,9 +254,66 @@ describe("URL and views", () => {
   });
 
   it("shows the photo of the signed-in user on their conversations", async () => {
+    setCapabilitiesForTests({ multiUser: true, extensions: { agentConversations: true } });
     signedIn = { name: "Thinh Dinh", image: "data:image/png;base64,dGQ=" };
     mount();
     await waitFor(() => expect(container.querySelector(`.agent-conversations-page-who img[src="${signedIn!.image}"]`)).toBeTruthy());
+  });
+
+  it("shows the local photo on the conversations of a single user", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { agentConversations: true } });
+    profile.photoUrl = "data:image/png;base64,bG9jYWw=";
+    mount();
+    await waitFor(() => expect(who().querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,bG9jYWw="));
+  });
+
+  it("shows the Gravatar photo of a single user without an uploaded photo", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { agentConversations: true } });
+    profile.gravatarUrl = "https://gravatar.com/avatar/abc?d=404";
+    mount();
+    await waitFor(() => expect(who().querySelector("img")?.getAttribute("src")).toBe("https://gravatar.com/avatar/abc?d=404"));
+  });
+
+  it("shows the photo of a single user who has no name next to You", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { agentConversations: true } });
+    profile = { ...profile, name: null, photoUrl: "data:image/png;base64,bm9uYW1l" };
+    listResponse = () => ({ running: [rooms()], items: [], user: undefined });
+    mount();
+    await waitFor(() => expect(who().querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,bm9uYW1l"));
+    expect(text(who())).toContain("You in Iris · Main");
+  });
+
+  it("shows the initial of a single user without a photo", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { agentConversations: true } });
+    mount();
+    await loaded();
+    await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(who().querySelector("img")).toBeNull();
+    expect(who().querySelector("[aria-hidden=\"true\"]")?.textContent).toBe("TD");
+  });
+
+  it("does not give the local photo to a person with another name", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { agentConversations: true } });
+    profile = { ...profile, name: "Ada Lovelace", photoUrl: "data:image/png;base64,YWRh" };
+    mount();
+    await loaded();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(who().querySelector("img")).toBeNull();
+    expect(who().querySelector("[aria-hidden=\"true\"]")?.textContent).toBe("TD");
+  });
+
+  it("shows a new photo from Settings, and removes it, on an open page", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { agentConversations: true } });
+    mount();
+    await loaded();
+    await vi.advanceTimersByTimeAsync(50);
+    profile = { ...profile, photoUrl: "data:image/png;base64,bmV3" };
+    await saveLocalPhoto(new File(["new"], "new.png", { type: "image/png" }));
+    await waitFor(() => expect(who().querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,bmV3"));
+    profile = { ...profile, photoUrl: null };
+    await saveLocalPhoto();
+    await waitFor(() => expect(who().querySelector("img")).toBeNull());
   });
 
   it("shows the avatar of the agent from a copied address in the agent button", async () => {

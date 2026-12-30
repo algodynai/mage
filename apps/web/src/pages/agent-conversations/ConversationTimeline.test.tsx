@@ -5,6 +5,8 @@ import { Route, Router } from "@solidjs/router";
 import { render } from "solid-js/web";
 import type { AgentConversationDetail, AgentConversationRow, AgentConversationTimeline } from "@mage/shared/types";
 import { ConversationPage } from "./ConversationPage";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../../lib/capabilities";
+import { resetLocalProfileForTests } from "../../api/local-profile";
 
 vi.mock("../../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
 
@@ -88,6 +90,9 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), location.origin);
+    if (url.pathname === "/api/me/profile") {
+      return Response.json({ name: "Thinh Dinh", email: null, photoUrl: "data:image/png;base64,bG9jYWw=", gravatarUrl: null });
+    }
     if (url.pathname === "/api/agent-conversations/c1") {
       requests.push(url.search);
       if (typeof conversation === "number") return Response.json({}, { status: conversation });
@@ -106,6 +111,8 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   container.remove();
+  resetCapabilitiesForTests();
+  resetLocalProfileForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -127,6 +134,16 @@ const person = () => container.querySelector<HTMLElement>(".timeline-person")!;
 const dots = () => [...person().querySelectorAll(".timeline-dot")].map((element) => element.textContent);
 
 describe("conversation timeline", () => {
+  it("shows the local photo of a single user in the You row, the header and the request row", async () => {
+    setCapabilitiesForTests({ multiUser: false, extensions: { agentConversations: true } });
+    stored_timeline();
+    mount();
+    await lanes();
+    await waitFor(() => expect(person().querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,bG9jYWw="));
+    fireEvent.click(radio("Outline"));
+    await waitFor(() => expect(container.querySelectorAll('img[src="data:image/png;base64,bG9jYWw="]')).toHaveLength(2));
+  });
+
   it("starts as Outline, changes to Timeline, keeps selection, detail and focus, and remembers the choice", async () => {
     mount("/agent-conversations/c1?run=pom1");
     await waitFor(() => expect(run()).toEqual(["Pom’s run"]));

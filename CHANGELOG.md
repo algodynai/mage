@@ -34,6 +34,10 @@ Breaking changes are marked **⚠ BREAKING**.
 - Extensions can give their own sidebar items, New and Add entries and row actions to the gateway (`GET /api/me/sidebar-extensions`), and the saved order accepts these items. No screen changes yet. ([Extensions](docs/extensions.md#sidebar-items))
 - Thread tabs, agent rows, room rows and pinned tiles now show unread dots and working spinners from the gateway, also both at the same time. Room threads get dots, and a read on one device clears the dot on your other devices. ([Web UI](docs/web-ui.md))
 
+### Fixed
+
+- On a single-user gateway, Agent Conversations shows your photo from Settings in place of your initial.
+
 ## v0.34.0 — Open loops and remote access
 
 _Released 2026-12-30._

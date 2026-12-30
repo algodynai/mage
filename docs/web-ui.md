@@ -270,7 +270,17 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 
 **Posted items:** an agent can [post a question or a loop](api.md#posted-items). It looks like a question from a chat. An item without a chat names its source in place of the chat, and the open row links to the source in a new tab. Your message to its agent has your text, then a quote of the item, its source link and its key. A name in the quote starts no other agent. The first answer to an item without a chat starts a new thread, and later answers on that item stay there. **Ask for status** on a posted loop also marks it handled, and the agent can post it again.
 
-A row of **Waiting for you**, **New replies** or **Still open** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. After the send, the item leaves and the next item of the section opens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. A failed send keeps the item and your text, and says why. Unsent text stays while the page is open, and its row stays in its section. A thread does not show in **Still open** for one minute after your reply. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
+A row of **Waiting for you**, **New replies** or **Still open** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. A thread does not show in **Still open** for one minute after your reply. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
+
+**Send:** the page does not wait for the gateway. The row shows a full check and **Sent** at once, then it collapses, and the next item of the section opens. The message goes out in the background. A redirect and **Ask for status** work in the same way.
+
+**A send that fails:** the row comes back in its place with your text and the reason. A retry of the same text to the same agent gives one message only.
+
+- When the row is still open, it stays open and you can change the text.
+- When you are in another row, the failed row stays closed with **Not sent**, and a message gives the reason. The focus does not move. The row opens again only when no other row is open, above phone width.
+- When you left the page, a message says so. The row and your text are there at your next visit. A reload clears them.
+
+Unsent text stays while the page is open, and its row stays in its section. The text of a failed send also stays when you leave the page.
 
 **Redirect:** the **To <agent>** button of a reply box picks another agent, among those with continuous sessions. An agent of a linked gateway is in the list only after that gateway gave its Open loops list. When two agents have the same name, the linked one shows `@<gateway>`. The send then starts a new thread with that agent. The thread has your text, a quote of the last exchange and a link to the source. The item leaves the list, the source thread stays open and gets no message.
 
@@ -282,7 +292,9 @@ Add files to a new task with the paperclip button, or drop them on the page whil
 
 Above phone width, a row opens in place with the last exchange and a link to its chat, thread or room. A question row shows the exchange that asked it, then the question. An open row marks only its conversation read. A reply row leaves **New replies** when you close it. A question row stays until the question has its answer.
 
-**Close** takes an item off the list: the circle on a row, or **Close thread** or **Mark handled** in the open row. The close of a thread item closes the thread, with all its items. A room thread closes for all members. A Main or room item is only marked as handled, and its chat stays as it is. A question of a thread that is already closed is also only marked. After the close of an open row, the next item of the section opens, with the focus in its reply box. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
+**Close** takes an item off the list: the circle on a row, or **Close thread** or **Mark handled** in the open row. The close of a thread item closes the thread, with all its items. A room thread closes for all members. A Main or room item is only marked as handled, and its chat stays as it is. A question of a thread that is already closed is also only marked. A close waits for the gateway. Then the row says **Closed**, or **Handled** when the item is only marked, on each row of a closed thread. The rows collapse, and the rows below slide up. A close in a thread with a send that runs starts after that send, and does not run when the send failed. A failed close keeps the row and says why. With reduced motion, the word shows and nothing moves.
+
+After the close of an open row, the next item of the section opens, with the focus in its reply box. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
 
 Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** starts a task, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
 
@@ -295,7 +307,7 @@ The header counts the questions and memory loops that wait. A dot on the **Open 
 - The bar has **Back**, the position in the section ("1 of 27"), **Previous**, **Next** and the close action. **Previous** and **Next** stop at the ends of the section.
 - The agent, the place and the age come next, then the exchange and the links. A memory loop or a posted loop shows its text as a title.
 - The reply box stays at the bottom, above the on-screen keyboard. **Ask for status** is in it for a quiet item.
-- After a reply or a close, the next item of the section opens. After the last one, the list shows.
+- After a reply or a close, the bar shows the check and the word in place of the close action. Then the next item of the section opens. After the last one, the list shows.
 - A reply that you open here stays in **New replies** until you go back to the list, so **Previous** can return to it.
 - **Back** or **Escape** shows the list at the same scroll position. Unsent text stays.
 - The focus goes to **Back** when an item opens, and stays on **Previous** or **Next** after a step. **Back** gives it to the row.

@@ -31,6 +31,9 @@ export function reportToastBottom(key: symbol, bottom: number): void {
   setToastBottom(max);
 }
 
+/** A message stays when its host goes. A test starts without one. */
+export const dismissToastForTests = () => close();
+
 export function setToastBottomForTests(bottom: number): void {
   toastBottoms.clear();
   if (bottom > 0) toastBottoms.set(hostToastKey, bottom);

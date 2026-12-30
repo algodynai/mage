@@ -3349,7 +3349,7 @@ export class DurableHost {
     const ref = agent && primaryModel(agent);
     const model = ref?.provider && this.models.getModel(ref.provider, ref.modelId);
     return {
-      topics: topics.map(({ refs: ids, createdAt: _createdAt, updatedAt: storedUpdatedAt, ...topic }) => {
+      topics: topics.map(({ refs: ids, createdAt: _createdAt, updatedAt: storedUpdatedAt, fullNote, ...topic }) => {
         const refs = ids.flatMap((id) => {
           const message = messages.get(id);
           if (!message) return [];
@@ -3362,6 +3362,8 @@ export class DurableHost {
         const threadId = topic.kind === "digest" && topic.id.startsWith("th_") ? topic.id.slice(3) : undefined;
         return {
           ...topic, refs,
+          // A person reads this panel, so it gets the full text.
+          note: fullNote ?? topic.note,
           updatedAt: refs.length ? Math.max(...refs.map(({ timestamp }) => timestamp)) : storedUpdatedAt ?? null,
           ...(threadId !== undefined && Object.hasOwn(threads, threadId) ? { threadId } : {}),
         };

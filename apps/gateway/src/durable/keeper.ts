@@ -9,7 +9,7 @@ import { getAgent, loadConfig } from "../config/index.js";
 import { logInfo, logWarn } from "../logging.js";
 import { MaintenanceCompletion, type MaintenanceOutcome } from "../maintenance/completion.js";
 import { transcriptBytes, type DurableFeed, type MemoryTranscript } from "./feed.js";
-import { applyDailyCheck, applyKeeperResult, emptyMemory, MemoryDoc, parseKeeperResult, sameTopic } from "./memory.js";
+import { applyDailyCheck, applyKeeperResult, emptyMemory, MAX_NOTE_CHARS, MAX_QUESTION_CHARS, MAX_TITLE_CHARS, MemoryDoc, parseKeeperResult, sameTopic, shorten } from "./memory.js";
 
 const { version: gatewayVersion } = createRequire(import.meta.url)("../../package.json") as { version: string };
 const IDLE_MS = 30_000;
@@ -27,6 +27,7 @@ const SYSTEM = [
   'Decisions guide future work, not one-off actions or status moves. Set "dropped": true for settled, shipped, replaced, or closed topics with no lasting decision.',
   'Use kind "open" only for unresolved questions, commitments, or follow-ups waiting on the user or agent here. An ongoing brainstorm or discussion is a digest, never open. A status fact is not open. Do not mirror trackers, PRs, background jobs, subagents, or lanes. Once filed or handed off, unless the user explicitly asked to follow up here, set "dropped": true for stored loops and omit new ones.',
   'For a new topic omit "id"; include "kind" (open, decision, or digest), "title", "note", and public "refs".',
+  `Keep "note" within ${MAX_NOTE_CHARS} characters and "title" within ${MAX_TITLE_CHARS}.`,
   'An assistant offer ("Want me to ...?") is not an open loop unless the user accepts it or asks for follow-up.',
   "Merge related durable facts into one topic.",
   'Record drift only away from a plan goal, with a one-line "note" and public "refs".',
@@ -34,7 +35,7 @@ const SYSTEM = [
 ].join("\n");
 // Left out of a prompt too small for it, so that a small maintenance context still keeps memory.
 const WAITING_RULES = [
-  'Open topics may carry "waitsOn", "question" (one self-contained sentence) and "due" (YYYY-MM-DD, only a date given for the answer).',
+  `Open topics may carry "waitsOn", "question" (one self-contained sentence, at most ${MAX_QUESTION_CHARS} characters) and "due" (YYYY-MM-DD, only a date given for the answer).`,
   "Set them only when the assistant's own work waits for a person, not for questions between others. An omitted field keeps its value.",
   'After the person answers, drop a finished loop, else set "waitsOn": null (clears all three).',
   'Drop any loop shown as finished; "note" is the one-line reason.',
@@ -195,7 +196,7 @@ function promptMemory({ topics, plan }: ReturnType<typeof emptyMemory>, maxBytes
   const bytes = () => Buffer.byteLength(JSON.stringify(view));
   for (let width = 128; width >= 8 && bytes() > maxBytes; width /= 2) {
     clipWidth = width;
-    const clip = (text: string) => text.slice(0, width);
+    const clip = (text: string) => shorten(text, width);
     view = {
       topics: topics.map((topic) => promptTopic(topic, clip)),
       plan: { ...plan, goals: plan.goals.map(clip), nextSteps: plan.nextSteps.map(clip) },
@@ -699,6 +700,7 @@ export class MemoryKeeper {
         if (clipWidth !== undefined) line.clipWidth = clipWidth;
         const shown = new Set(view.topics.map(({ id: topicId }) => topicId));
         const shownTopics = new Map(memory.topics.filter(({ id: topicId }) => shown.has(topicId)).map((topic) => [topic.id, topic]));
+        const shownTexts = new Map(view.topics.map((topic) => [topic.id, topic]));
         const fed = teamFeed;
         if (fed) line.teamOutcomes = fed.outcomes.length;
         const text = await MaintenanceCompletion.complete({
@@ -734,7 +736,7 @@ export class MemoryKeeper {
           // Reset: the harness may rerun this callback.
           diff.added = []; diff.resolved = []; diff.dropped = []; diff.notesChanged = 0;
           const before = new Map(doc.topics.map((topic) => [topic.id, { kind: topic.kind, note: topic.note }]));
-          const update = applyKeeperResult(doc, result, mainRefs, this.now(), shownTopics);
+          const update = applyKeeperResult(doc, result, mainRefs, this.now(), shownTopics, shownTexts);
           saveChange(doc, update);
           if (fed) doc.teamDigestsThrough = Math.max(doc.teamDigestsThrough ?? 0, fed.through);
           const after = new Map(doc.topics.map((topic) => [topic.id, { kind: topic.kind, note: topic.note }]));
@@ -774,6 +776,7 @@ export class MemoryKeeper {
         const { view } = promptMemory(hygieneMemory, hygieneBytes - askedCost);
         const shown = new Set(view.topics.map(({ id: topicId }) => topicId));
         const shownTopics = new Map(hygieneMemory.topics.filter(({ id: topicId }) => shown.has(topicId)).map((topic) => [topic.id, topic]));
+          const shownTexts = new Map(view.topics.map((topic) => [topic.id, topic]));
           const commitHygiene = async (applyTopics: ((doc: MemoryDocState) => void) | undefined) => {
           phase = "commit";
           const mutate = (doc: MemoryDocState) => {
@@ -824,7 +827,7 @@ export class MemoryKeeper {
             }
             if (result) {
               await commitHygiene((doc) => {
-                const update = applyDailyCheck(doc, result, this.now(), shownTopics);
+                const update = applyDailyCheck(doc, result, this.now(), shownTopics, shownTexts);
                 saveChange(doc, update);
               });
               report.hygiene = { outcome: "committed" };

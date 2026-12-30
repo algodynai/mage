@@ -149,7 +149,14 @@ With Natural conversations on, the sidebar is one list of agents, rooms and grou
 - **Move:** drag a row, a group heading or a pinned tile with the mouse. On a touch screen, hold the item for a moment, then move your finger. You can also press Option+↑/↓, or use **Move up** and **Move down** in the row menu.
 - **Menu:** right click a row, a group heading or a pinned tile. On a touch screen, hold the item and release without a move. With a mouse, **⋯** also shows on the row.
 - **Group:** drag an agent or a room into a group, or use **Move to group** in its menu. **Ungroup** leaves the items at the place of the group.
-- **Pin:** use **Pin** in the menu of an agent, a room or a group, or drag it to the top. **Unpin** puts it back at its old place. A click on a pinned group shows its items.
+- **Pin:** use **Pin** in the menu of an agent, a room or a group, or drag it to the top. **Unpin** puts it back at its old place. A click on a pinned group opens its page.
+- **Open and close:** the arrow of a group heading opens and closes the group in the list.
+
+### Group page
+
+A click on a group heading or on a pinned group opens `/groups/<groupId>`. The page shows all items of the group in their sidebar order, with the pinned ones. Each row shows what the item is, its last message, the unread dot, and the time or **Working**. A click opens the same place as a click in the sidebar. A group of another person and a deleted group both show "This group is gone". The page needs Natural conversations.
+
+**Add** has the entries of the **New** menu, so a new agent or room goes to the top of this group. **New agent** shows only if you can create agents. Under **Move to this group**, find an item of your sidebar and click it. It goes to the top of the group, out of its old group and out of the pins. **Ungroup** on the open page takes you to the first item of the group, or to the home page. On a phone, the button at the left of the header opens the list.
 
 The gateway saves the order for each person, so it is the same on all your devices.
 

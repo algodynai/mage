@@ -36,7 +36,7 @@
 }
 
 /* A held finger lifts an item: it must not select text or open the preview of a link. */
-.durable-agent-list :is(.session-row-wrap, .session-row, .durable-group-header, .durable-group-heading) {
+.durable-agent-list :is(.session-row-wrap, .session-row, .durable-group-header, .durable-group-heading, .durable-group-link, .durable-group-arrow) {
   touch-action: pan-y;
   -webkit-user-select: none;
   user-select: none;
@@ -47,7 +47,7 @@
 
 /* The touched element must stay in the page during a drag: live text in a row is never the target. */
 @media (any-pointer: coarse) {
-  .durable-agent-list :is(a.session-row, button.session-row, button.durable-group-heading) > * { pointer-events: none; }
+  .durable-agent-list :is(a.session-row, button.session-row, a.durable-group-link, button.durable-group-arrow) > * { pointer-events: none; }
 }
 
 .durable-agent-list.sidebar-sessions :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile) > .session-row,
@@ -238,9 +238,36 @@
   font: inherit;
 }
 
-button.durable-group-heading { cursor: pointer; }
+/* The arrow and the name fill the heading: the arrow takes the face column, and the name keeps its place. */
+.durable-group-heading.open { background: var(--selected); }
+.durable-group-arrow {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  cursor: pointer;
+}
+.durable-group-arrow:hover { background: var(--hover); }
+.durable-group-heading.open > .durable-group-arrow:hover { background: var(--raised); }
+.durable-group-link {
+  display: flex;
+  grid-column: 2 / -1;
+  gap: 10px;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.durable-group-link:hover { color: inherit; text-decoration: none; }
+.durable-group-link > .durable-group-name { flex: 1; }
 
-button.durable-group-heading:focus-visible,
+.durable-group-arrow:focus-visible,
+.durable-group-link:focus-visible,
 .durable-group-tile > .session-row:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
@@ -456,7 +483,6 @@ button.durable-group-heading:focus-visible,
   background: var(--selected);
 }
 
-.durable-group-menu-item { gap: 8px; }
 .durable-small-face {
   display: grid;
   flex: none;
@@ -907,6 +933,10 @@ button.durable-group-heading:focus-visible,
   .durable-agent-drag-card:not(.durable-pinned-card) .durable-agent-name { font-size: 16px; line-height: 20px; }
   .durable-agent-list .durable-agent-description { font-size: 13px; line-height: 18px; }
   .durable-group-name { font-size: 14px; }
+  .durable-group-arrow { width: 44px; height: 44px; margin-left: -8px; }
+  /* The arrow is wider than its column, and the name keeps its place. */
+  .durable-group-arrow + .durable-group-link { margin-left: 0; }
+  .durable-group-heading.open { background: var(--row-bg); }
   /* The list is a page of its own on a phone: no row is the open one. */
   .durable-agent-list.sidebar-sessions :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile):has(> .session-row.active) { --row-bg: var(--canvas); }
   .session-menu.durable-menu .session-action { min-height: 44px; }

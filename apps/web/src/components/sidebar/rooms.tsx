@@ -3,8 +3,9 @@ import { createResource, createSignal, lazy, Show, Suspense } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { archiveRoom, deleteRoom, renameRoom, roomHref } from "../../api/rooms";
 import { knownAgents, loadAgents } from "../../lib/agent-list";
-import { cacheRoomName, refreshRooms, removeSidebarRoom, roomListLoaded, sidebarRooms, watchSidebarRooms, type SidebarRoom } from "../../lib/rooms";
+import { cacheRoomName, refreshRooms, removeSidebarRoom, roomListLoaded, roomListsRead, sidebarRooms, watchSidebarRooms, type SidebarRoom } from "../../lib/rooms";
 import { roomPinKey } from "../../lib/sidebar-room-key";
+import { putAtTopOfGroup } from "../../lib/sidebar-arrangement";
 import { showToast } from "../../lib/toast";
 import { roomUnread, type Screen } from "../../lib/unread";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -24,10 +25,11 @@ export function roomSource(props: {
     const navigate = useNavigate();
     watchSidebarRooms(() => props.visible);
     const rooms = () => new Map(sidebarRooms().map((room) => [roomPinKey(room), room]));
-    const [creating, setCreating] = createSignal(false);
+    /** The open New room dialog, and the group that the room goes to. */
+    const [creating, setCreating] = createSignal<{ group?: string }>();
     const [deleting, setDeleting] = createSignal<SidebarRoom>();
     const [deleteError, setDeleteError] = createSignal("");
-    const [agents] = createResource(creating, () => loadAgents().catch(() => []), { initialValue: knownAgents() ?? [] });
+    const [agents] = createResource(() => !!creating(), () => loadAgents().catch(() => []), { initialValue: knownAgents() ?? [] });
 
     async function rename(target: SidebarRoom, name: string) {
       try {
@@ -75,6 +77,13 @@ export function roomSource(props: {
         get name() { return room().name; },
         get href() { return roomHref(room()); },
         get gateway() { return room().gateway; },
+        about: "Room",
+        get preview() {
+          const last = room().lastMessage;
+          // An older linked gateway leaves the field out, which is not the same as no message.
+          if (last === undefined) return undefined;
+          return last ? `${last.own ? "You" : last.author}: ${last.text}` : "No messages yet";
+        },
         get unread() { return roomUnread(room(), props.screen); },
         get working() { return working(); },
         get time() {
@@ -110,7 +119,8 @@ export function roomSource(props: {
         items.set(key, item);
         return item;
       },
-      entries: () => [{ label: "New room", icon: "hash", order: 2, run: () => { host.dismissMenu(); setCreating(true); } }],
+      loaded: roomListsRead,
+      entries: (group) => [{ label: "New room", icon: "hash", order: 2, run: () => { host.dismissMenu(); setCreating({ group }); } }],
       overlay: () => (<>
         <Show when={deleting()}>{(target) =>
           <ConfirmDialog title="Delete room?" description="This permanently deletes the room and all its history."
@@ -119,8 +129,10 @@ export function roomSource(props: {
         }</Show>
         <Show when={creating()}>
           <Suspense>
-            <LazyNewRoomDialog agents={agents.latest} onClose={() => setCreating(false)} onCreate={(room) => {
-              setCreating(false);
+            <LazyNewRoomDialog agents={agents.latest} onClose={() => setCreating(undefined)} onCreate={(room) => {
+              const group = creating()?.group;
+              setCreating(undefined);
+              if (group) void putAtTopOfGroup(roomPinKey(room), group, "the new room");
               void refreshRooms();
               navigate(roomHref(room));
               props.onSelect?.();

@@ -187,3 +187,14 @@ export function removeKey(current: Arrangement, key: string): Arrangement {
     groups: leaveGroups(current.groups, key),
   };
 }
+
+/** Puts `key` first in the group, out of its old group and the pins. Without the group, nothing changes. */
+export function toTopOfGroup(current: Arrangement, key: string, groupId: string): Arrangement {
+  if (!current.groups.some((group) => group.id === groupId)) return current;
+  return {
+    items: withPlaces(current.items, [key]),
+    pinned: without(current.pinned, key),
+    groups: leaveGroups(current.groups, key)
+      .map((group) => group.id === groupId ? { ...group, items: [key, ...group.items] } : group),
+  };
+}

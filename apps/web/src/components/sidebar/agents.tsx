@@ -36,7 +36,8 @@ export function agentSource(props: {
   now: number;
   relativeTime: (timestamp: number, now: number) => string;
   onSelect?: () => void;
-  announceFinish: (text: string) => void;
+  /** Only the sidebar says when a run ends. */
+  announceFinish?: (text: string) => void;
 }): SidebarSourceFactory {
   return (host) => {
   const navigate = useNavigate();
@@ -99,20 +100,26 @@ export function agentSource(props: {
 
   const [agentsLoaded, setAgentsLoaded] = createSignal(knownAgents() !== undefined);
   const [agentsLoadFailed, setAgentsLoadFailed] = createSignal(false);
+  /** For each read under way, the agents that were deleted since it started. Its answer can still have them. */
+  const reads = new Set<Set<string>>();
   const [agents, { refetch, mutate }] = createResource(async () => {
+    const deleted = new Set<string>();
+    reads.add(deleted);
     try {
-      const items = await loadAgents();
+      const items = (await loadAgents()).filter((agent) => !deleted.has(agent.id));
       setAgentsLoaded(true);
       setAgentsLoadFailed(false);
       return items;
-    } catch { /* Show the read failure and retry on focus. */ }
+    } catch { /* Show the read failure and retry on focus. */ } finally {
+      reads.delete(deleted);
+    }
     setAgentsLoadFailed(true);
     return [];
   }, { initialValue: knownAgents() ?? [] });
   // `latest`: a read of the pending resource would replace the whole app with its loading fallback.
   const agentList = () => agents.latest;
   createEffect(on(finishedAgentTurns, (finished) => {
-    if (!finished.length) return;
+    if (!props.announceFinish || !finished.length) return;
     const names = new Map(agentList().map(({ id, name }) => [id, name]));
     props.announceFinish(finished.map((id) =>
       (names.get(id) ?? id) + " finished." + (agentUnread(id, props.screen) ? " New message." : "")
@@ -139,7 +146,14 @@ export function agentSource(props: {
   window.addEventListener("focus", onFocus);
   window.addEventListener("chat-projects-changed", onAgentsChanged);
   window.addEventListener("main-agent-changed", onMainAgentChanged);
+  const onAgentDeleted = (event: Event) => {
+    const id = (event as CustomEvent<string>).detail;
+    for (const deleted of reads) deleted.add(id);
+    mutate((items) => items.filter((agent) => agent.id !== id));
+  };
+  window.addEventListener("agent-deleted", onAgentDeleted);
   onCleanup(() => {
+    window.removeEventListener("agent-deleted", onAgentDeleted);
     window.removeEventListener("focus", onFocus);
     window.removeEventListener("chat-projects-changed", onAgentsChanged);
     window.removeEventListener("main-agent-changed", onMainAgentChanged);
@@ -177,6 +191,8 @@ export function agentSource(props: {
     setDeletion(undefined);
     host.lock(false);
     host.announce(`${name} deleted.`);
+    // A group page holds its own agent list.
+    window.dispatchEvent(new CustomEvent("agent-deleted", { detail: id }));
     if (props.selectedId === id) navigate(neighbour ? `/chat/${encodeURIComponent(neighbour.slice(prefix.length))}` : "/agents");
     if (neighbour) host.focus(neighbour);
     host.refresh();
@@ -264,6 +280,14 @@ export function agentSource(props: {
       href: `/chat/${encodeURIComponent(id)}`,
       get name() { return name(); },
       get gateway() { return gateway(); },
+      get about() { return agent()?.role?.trim() || "Agent"; },
+      get preview() {
+        const activity = entry();
+        if (!activity) return undefined;
+        if (activity.threadReply) return `${activity.threadReply.thread}: ${activity.threadReply.text}`;
+        if (activity.excerpt) return (activity.ownExcerpt ? "You: " : "") + activity.excerpt;
+        return "No messages yet";
+      },
       get unread() { return unread(); },
       get news() { return agentUnread(id, props.screen); },
       get working() { return working(); },
@@ -321,14 +345,16 @@ export function agentSource(props: {
       items.set(key, item);
       return item;
     },
-    entries: () => canCreateAgent() ? [{ label: "New agent", icon: "bot", order: 1, href: "/agents/new" }] : [],
-    notice: () => (<>
+    loaded: () => agentsLoaded() || agentsLoadFailed(),
+    entries: (group) => canCreateAgent() ? [{ label: "New agent", icon: "bot", order: 1,
+      href: "/agents/new" + (group ? "?group=" + encodeURIComponent(group) : "") }] : [],
+    notice: (group) => (<>
       <Show when={agentsLoadFailed()}>
         <SidebarEmptyRow role="alert" icon="cloud-off" text="Couldn’t load your agents.">
           <Button size="sm" icon="rotate-cw" onClick={refreshAgents}>Try again</Button>
         </SidebarEmptyRow>
       </Show>
-      <Show when={!agentsLoadFailed() && agentsLoaded() && agentList().length === 0}>
+      <Show when={!group && !agentsLoadFailed() && agentsLoaded() && agentList().length === 0}>
         <SidebarEmptyRow text="No agents yet. An agent has its own memory, tools and chat.">
           <Show when={canCreateAgent()}>
             <ButtonLink size="sm" icon="plus" href="/agents/new">New agent</ButtonLink>

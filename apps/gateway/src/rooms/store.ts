@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { isNoReply, NO_REPLY_TOKEN, roomMentionId, roomMentions, type ChannelAddress, type ChannelMessage, type ChannelSurface, type FeedDetail, type FeedWindow, type RoomMention, type RoomRunStatus, type SubagentCompletion } from "@mage/shared";
-import type { FeedSelector } from "../durable/feed.js";
+import { activityExcerpt, type FeedSelector } from "../durable/feed.js";
 import type { RoomDeliveryRoute } from "../durable/delivery.js";
 import { snapshotDatabase } from "../durable-mode/backup.js";
 import type { WebSender } from "../durable/contract.js";
@@ -26,7 +26,9 @@ type Room = { id: string; ownerUserId: string; hostPeer?: string | null; archive
 export type RoomAccessMode = "read" | "write";
 export type RoomShare = { kind: "user"; id: string; mode: RoomAccessMode } | { kind: "all"; mode: RoomAccessMode };
 export type RoomSummary = Room & { name: string; role: "owner" | RoomAccessMode; archived: boolean };
-type RoomListItem = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; lastMessageAt?: number; roomWorking: boolean };
+type RoomListItem = RoomSummary & { pinned: boolean; unread: boolean; working: boolean; lastMessageAt?: number; roomWorking: boolean;
+  /** The newest message of a person or an agent. `own`: the viewer wrote it. */
+  lastMessage: { author: string; text: string; own?: true } | null };
 export type RoomMembership = {
   roomId: string; ownerUserId: string; agentId: string; generation: number; joinSeq: number;
   peer?: string | null; hostPeer?: string | null;
@@ -589,13 +591,18 @@ export class RoomStore {
         AND (authorKind = 'agent' OR (authorKind = 'user' AND authorId != ?)) LIMIT 1
       `).get(id, state.readSeq, userId);
       // The newest message of a person or an agent. Thread summaries and subagent reports are not messages.
-      const lastMessageAt = db.prepare(`
-        SELECT timestamp FROM room_log WHERE roomId = ? AND authorKind IN ('user', 'agent') ORDER BY seq DESC LIMIT 1
-      `).pluck().get(id) as number | undefined;
+      const last = this.newestMessage(id, undefined, "any");
       const { archivedAt, ...metadata } = room;
       return [{ ...metadata, pinned: !!state.pinned, unread, working: this.runs.has(id) || this.threadWorking(id),
         roomWorking: this.runs.has(id),
-        ...(lastMessageAt !== undefined && { lastMessageAt }),
+        ...(last && { lastMessageAt: last.timestamp }),
+        lastMessage: last ? {
+          author: last.authorName,
+          // Without text, the projected message names its files.
+          text: activityExcerpt(last.text.trim() ? last.text : projectRoomMessage(last).text),
+          // A post that an agent made for the viewer has an agent ID, so it is not their own.
+          ...(last.authorKind === "user" && !last.agentId && last.authorId === userId && { own: true as const }),
+        } : null,
         ...(archivedAt != null && { archivedAt }) }];
     });
   }

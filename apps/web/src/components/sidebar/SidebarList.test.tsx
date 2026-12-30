@@ -50,6 +50,7 @@ afterEach(() => {
   dispose = undefined;
   document.body.innerHTML = "";
   localStorage.clear();
+  history.replaceState(null, "", "/");
   resetSidebarArrangementForTests();
   resetCapabilitiesForTests();
   vi.restoreAllMocks();
@@ -69,7 +70,9 @@ async function mount(arrangement: Arrangement, source: SidebarSource) {
     view.getByRole("button", { name: label }).click();
     return within(view.getByRole("group", { name: label + " actions" }));
   };
-  return { view, shown, menu };
+  /** The arrow of a group, which opens and closes it in the list. */
+  const arrow = (group: string) => view.getByRole("button", { name: "Show items of " + group });
+  return { view, shown, menu, arrow };
 }
 
 const soups = () => recipes([{ id: "soup", name: "Soup" }, { id: "pie", name: "Pie", unread: true }, { id: "tart", name: "Tart" }]);
@@ -87,12 +90,12 @@ describe("SidebarList with a kind of item that the app does not have", () => {
   });
 
   it("lights its closed group, and else shows the number of its items", async () => {
-    const { view, shown } = await mount({ ...arranged(), groups: [baking, { id: "plain", name: "Plain", items: ["recipe/soup", "recipe/tart"] }] }, soups());
-    const group = await view.findByRole("button", { name: /^Baking(?! group)/ });
-    group.click();
+    const { view, shown, arrow } = await mount({ ...arranged(), groups: [baking, { id: "plain", name: "Plain", items: ["recipe/soup", "recipe/tart"] }] }, soups());
+    const group = await view.findByRole("link", { name: /^Baking(?! group)/ });
+    arrow("Baking").click();
     expect(group.querySelector(".durable-agent-dot")).toBeTruthy();
-    const plain = view.getByRole("button", { name: /^Plain(?! group)/ });
-    plain.click();
+    const plain = view.getByRole("link", { name: /^Plain(?! group)/ });
+    arrow("Plain").click();
     expect(plain.querySelector(".durable-group-count")?.textContent).toBe("2");
     expect(shown()).not.toContain("Pie");
   });
@@ -110,10 +113,10 @@ describe("row menus", () => {
     expect(shown().filter((name) => name === "Soup")).toHaveLength(1);
     expect(view.queryByRole("region", { name: "Baking" })).toBeNull();
 
-    // A click on a pinned group opens its items.
-    pins.getByRole("button", { name: /^Baking(?! group)/ }).click();
-    const tileMenu = within(view.getByRole("group", { name: "Baking group menu actions" }));
-    expect(tileMenu.getByRole("link", { name: /Pie/ }).getAttribute("href")).toBe("/recipes/pie");
+    // A click on a pinned group opens its page, so its menu has no items.
+    expect(pins.getByRole("link", { name: /^Baking(?! group)/ }).getAttribute("href")).toBe("/groups/baking");
+    const tileMenu = menu("Baking group menu");
+    expect(tileMenu.queryByRole("link", { name: /Pie/ })).toBeNull();
     tileMenu.getByRole("button", { name: "Unpin" }).click();
     menu("Soup menu").getByRole("button", { name: "Unpin" }).click();
     await vi.waitFor(() => expect(shown()).toEqual(["Tart", "Baking", "Pie", "Soup"]));
@@ -178,11 +181,11 @@ describe("keyboard and failed saves", () => {
     press(tart(), "ArrowUp");
     expect(shown()).toEqual(["Tart", "Baking", "Pie", "Soup"]);
     expect(view.getByRole("status").textContent).toBe("Tart moved to position 1 of 3.");
-    view.getByRole("button", { name: /^Baking(?! group)/ }).click();
+    view.getByRole("button", { name: "Show items of Baking" }).click();
     press(tart(), "ArrowDown");
     expect(shown()).toEqual(["Baking", "Tart", "Soup"]);
     // A group passes everything.
-    press(view.getByRole("button", { name: /^Baking(?! group)/ }), "ArrowDown");
+    press(view.getByRole("link", { name: /^Baking(?! group)/ }), "ArrowDown");
     expect(shown()).toEqual(["Tart", "Baking", "Soup"]);
     await vi.waitFor(() => expect(view.getByRole("list", { busy: false })).toBeTruthy());
   });
@@ -235,7 +238,7 @@ describe("mouse drag", () => {
       { pointerId: 1, pointerType: "mouse", isPrimary: true }));
     const drag = (name: string, to: number, finish: "drop" | "escape" | "hold" = "drop") => {
       layOut();
-      const source = row(name).querySelector("a, button")!;
+      const source = row(name).querySelector("a, button:not(.durable-group-arrow)")!;
       const from = row(name).getBoundingClientRect().top + 20;
       pointer(source, "pointerdown", from);
       pointer(source, "pointermove", from + 8);
@@ -265,7 +268,7 @@ describe("mouse drag", () => {
 
   it("puts an item last in a closed group and drags a group between rows", async () => {
     const { drag, shown, view } = await mounted();
-    view.getByRole("button", { name: /^Baking(?! group)/ }).click();
+    view.getByRole("button", { name: "Show items of Baking" }).click();
     drag("Tart", 60);
     await vi.waitFor(() => expect(writes.at(-1)?.groups[0]!.items).toEqual(["recipe/pie", "recipe/tart"]));
     drag("Baking", 75);
@@ -285,7 +288,7 @@ describe("mouse drag", () => {
     const pointer = (target: Element, type: string, clientY: number) => fireEvent(target, Object.assign(
       new MouseEvent(type, { bubbles: true, button: 0, clientX: 20, clientY }),
       { pointerId: 1, pointerType: "mouse", isPrimary: true }));
-    const heading = view.getByRole("button", { name: /^Baking(?! group)/ });
+    const heading = view.getByRole("link", { name: /^Baking(?! group)/ });
     heading.parentElement!.setPointerCapture = () => {};
     pointer(heading, "pointerdown", 60);
     pointer(heading, "pointermove", 75);
@@ -294,7 +297,7 @@ describe("mouse drag", () => {
     pointer(heading, "pointermove", 520);
     pointer(heading, "pointerup", 520);
     await vi.waitFor(() => expect(writes.at(-1)?.pinned).toEqual(["group/baking"]));
-    const tile = view.getByRole("button", { name: /^Baking(?! group)/ });
+    const tile = view.getByRole("link", { name: /^Baking(?! group)/ });
     tile.parentElement!.setPointerCapture = () => {};
     tile.parentElement!.releasePointerCapture = () => {};
     const tart = view.getByRole("link", { name: /Tart/ }).parentElement!;
@@ -353,11 +356,11 @@ describe("drag and focus edge cases", () => {
 
   it("closes a group again when a drag that opened it is cancelled", async () => {
     const { view } = await mount(arranged(), soups());
-    const heading = await view.findByRole("button", { name: /^Baking(?! group)/ });
+    const heading = await view.findByRole("button", { name: "Show items of Baking" });
     heading.click();
     const soup = view.getByRole("link", { name: /Soup/ });
     box(view.getByRole("list"), 0, 300);
-    box(heading.parentElement!, 40);
+    box(heading.closest("[data-key]")!, 40);
     box(soup.parentElement!, 120);
     vi.useFakeTimers();
     drag(soup, 140, 60);
@@ -366,7 +369,7 @@ describe("drag and focus edge cases", () => {
     vi.advanceTimersByTime(1);
     expect(heading.getAttribute("aria-expanded")).toBe("true");
     fireEvent.keyDown(soup, { key: "Escape" });
-    expect(view.getByRole("button", { name: /^Baking(?! group)/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(view.getByRole("button", { name: "Show items of Baking" }).getAttribute("aria-expanded")).toBe("false");
     vi.useRealTimers();
   });
 
@@ -394,7 +397,7 @@ describe("touch", () => {
     const target = (name: string) => {
       layOut();
       const row = all().find((element) => element.querySelector(".durable-agent-name, .durable-group-name")!.textContent === name)!;
-      return row.querySelector<HTMLElement>("a, button")!;
+      return row.querySelector<HTMLElement>("a, button:not(.durable-group-arrow)")!;
     };
     const pointer = (element: Element, type: string, y: number, pointerId = 1) => fireEvent(element, Object.assign(
       new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 100, clientY: y }),
@@ -588,3 +591,47 @@ type Touched = {
   release: (element: Element, y: number) => unknown;
   target: (name: string) => HTMLElement;
 };
+
+describe("the group page from the list", () => {
+  it("opens the page by the name, opens and closes by the arrow, and marks the open group", async () => {
+    history.replaceState(null, "", "/groups/baking");
+    const { view, shown, arrow } = await mount(arranged(), soups());
+    await vi.waitFor(() => expect(shown()).toContain("Pie"));
+    const heading = view.getByRole("link", { name: /^Baking(?! group)/ });
+    expect(heading.getAttribute("href")).toBe("/groups/baking");
+    expect(heading.getAttribute("aria-current")).toBe("page");
+    expect(arrow("Baking").getAttribute("aria-expanded")).toBe("true");
+    arrow("Baking").click();
+    expect(arrow("Baking").getAttribute("aria-expanded")).toBe("false");
+    expect(shown()).not.toContain("Pie");
+    expect(location.pathname).toBe("/groups/baking");
+  });
+
+  it("marks the open pinned group", async () => {
+    history.replaceState(null, "", "/groups/baking");
+    const { view } = await mount({ ...arranged(), pinned: ["group/baking"] }, soups());
+    const tile = await view.findByRole("link", { name: /^Baking(?! group)/ });
+    expect(tile.getAttribute("aria-current")).toBe("page");
+    expect(tile.classList.contains("active")).toBe(true);
+  });
+
+  it.each([
+    ["to its first item", ["recipe/pie"], "/recipes/pie"],
+    ["to the home page when it is empty", [], "/"],
+  ])("leaves the open page on Ungroup, %s, and replaces the address", async (_name, items, path) => {
+    history.replaceState(null, "", "/groups/baking");
+    const length = history.length;
+    const { menu } = await mount({ ...arranged(), groups: [{ ...baking, items }] }, soups());
+    await vi.waitFor(() => menu("Baking group menu").getByRole("button", { name: "Ungroup" }).click());
+    await vi.waitFor(() => expect(location.pathname).toBe(path));
+    expect(history.length).toBe(length);
+  });
+
+  it("changes no address on Ungroup from another page", async () => {
+    history.replaceState(null, "", "/recipes/soup");
+    const { menu } = await mount(arranged(), soups());
+    await vi.waitFor(() => menu("Baking group menu").getByRole("button", { name: "Ungroup" }).click());
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(location.pathname).toBe("/recipes/soup");
+  });
+});

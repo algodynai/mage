@@ -204,7 +204,8 @@ describe("AgentSidebar", () => {
       if (url === "/api/rooms") return Response.json({ items: [{ id: "garden", name: "Garden" }, { id: "den", name: "Den" }] });
       if (url.endsWith("/api/agent-management/permissions")) return Response.json({ canCreate: true });
     });
-    const shown = () => sidebar().getAllByRole("link").map((row) => row.getAttribute("href"));
+    // The link of a group heading is not an item.
+    const shown = () => sidebar().getAllByRole("link").map((row) => row.getAttribute("href")!).filter((href) => !href.startsWith("/groups/"));
     const mixed = ["/chat/alpha", "/rooms/garden", "/chat/birch", "/chat/cedar", "/rooms/den"];
     try {
       await vi.waitFor(() => expect(shown()).toEqual(mixed));
@@ -756,7 +757,7 @@ describe("AgentSidebar", () => {
       const research = sidebar().getByRole("textbox", { name: "Group name" });
       fireEvent.input(research, { target: { value: "Research" } });
       fireEvent.keyDown(research, { key: "Enter" });
-      expect(sidebar().getByRole("button", { name: "Research", expanded: true })).toBeTruthy();
+      expect(sidebar().getByRole("button", { name: "Show items of Research", expanded: true })).toBeTruthy();
 
       await menuAction("Cedar menu", "Move to group");
       within(within(document.body).getByRole("group", { name: "Cedar menu actions" })).getByRole("button", { name: "Research" }).click();
@@ -788,8 +789,8 @@ describe("AgentSidebar", () => {
       groups: [{ id: "research", name: "Research", agentIds: [] }],
     });
     try {
-      const header = sidebar().getByRole("button", { name: "Research" });
-      header.parentElement!.getBoundingClientRect = () => new DOMRect(0, 190, 240, 30);
+      const header = sidebar().getByRole("link", { name: "Research" });
+      header.closest<HTMLElement>("[data-key]")!.getBoundingClientRect = () => new DOMRect(0, 190, 240, 30);
       const alpha = link("Alpha");
       expect(sidebar().queryByText("Drop here to pin")).toBeNull();
       agentPointer(alpha, "pointerdown", 24);
@@ -961,7 +962,7 @@ describe("AgentSidebar", () => {
       };
       const row = await sidebar.findByRole("link", { name: /^Cedar/ });
       (await rightClick(row, "Cedar menu actions", 40, 90)).getByRole("button", { name: "Move to group" });
-      (await rightClick(sidebar.getByRole("button", { name: /^Farm(?! group)/ }), "Farm group menu actions", 60, 140))
+      (await rightClick(sidebar.getByRole("link", { name: /^Farm(?! group)/ }), "Farm group menu actions", 60, 140))
         .getByRole("button", { name: "Ungroup" });
       const tile = within(sidebar.getByRole("region", { name: "Pinned" })).getByRole("link", { name: /Birch/ });
       (await rightClick(tile, "Birch menu actions", 70, 30)).getByRole("button", { name: "Unpin" });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addGroup, keepLeftOut, orderedGroups, move, reorder, step, ungroup } from "./arrangement";
+import { addGroup, keepLeftOut, orderedGroups, move, reorder, step, ungroup, toTopOfGroup } from "./arrangement";
 
 describe("sidebar arrangement changes", () => {
   it("moves the items on screen in their own slots, and other keys keep their places", () => {
@@ -97,5 +97,23 @@ describe("changes of the one list", () => {
     const out = move(start, "room//den", {}, ["room//den", "agent/ada", "group/lab", "agent/bo"]);
     expect(out.groups[0]!.items).toEqual(["agent/cy"]);
     expect(out.items).toEqual(["room//den", "agent/ada", "agent/cy", "group/lab", "agent/bo"]);
+  });
+});
+
+describe("toTopOfGroup", () => {
+  const current = {
+    items: ["group/a", "group/b", "agent/x"], pinned: ["agent/x"],
+    groups: [{ id: "a", name: "A", items: ["room/1"] }, { id: "b", name: "B", items: ["agent/x", "agent/y"] }],
+  };
+
+  it("puts the key first in the group, out of its old group and the pins", () => {
+    expect(toTopOfGroup(current, "agent/x", "a")).toEqual({
+      items: ["group/a", "group/b", "agent/x"], pinned: [],
+      groups: [{ id: "a", name: "A", items: ["agent/x", "room/1"] }, { id: "b", name: "B", items: ["agent/y"] }],
+    });
+  });
+
+  it("changes nothing when the group is gone", () => {
+    expect(toTopOfGroup(current, "agent/x", "gone")).toBe(current);
   });
 });

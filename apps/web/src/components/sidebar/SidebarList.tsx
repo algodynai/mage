@@ -2,11 +2,12 @@
  * The one list of the sidebar: pins, the New row, then items and groups in the order of the arrangement.
  * It works on items and groups only. A source owns what is special to its kind.
  */
-import { A } from "@solidjs/router";
+import { A, useLocation, useNavigate } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { peekCached, putCached } from "../../api/cache";
 import { addGroup, groupKey, move, orderedGroups, pin, renameGroup, step, ungroup, unpin, type Arrangement, type ArrangementGroup, type List, type View } from "../../lib/arrangement";
 import { registerNova } from "../../lib/nova";
+import { stripBase } from "../../lib/path";
 import { sidebarArrangement } from "../../lib/sidebar-arrangement";
 import { Icon, type IconName } from "../ui/Icon";
 import type { SidebarEntry, SidebarHost, SidebarItem, SidebarSourceFactory } from "./items";
@@ -44,6 +45,9 @@ const collapsedGroupsKey = "mage:collapsed-agent-groups";
 const orderLoadError = "Agent order could not be loaded.";
 const isGroup = (key: string) => key.startsWith(groupKey(""));
 const groupId = (key: string) => key.slice(groupKey("").length);
+const groupHref = (id: string) => "/groups/" + encodeURIComponent(id);
+/** The part of an item that a press, a menu and the focus act on. The arrow of a group is not one. */
+const itemControl = "a.session-row, button.session-row, a.durable-group-link";
 
 function readCollapsedGroups(): Set<string> {
   try {
@@ -60,6 +64,9 @@ export function SidebarList(props: {
   Menu: (props: SidebarMenuProps) => JSX.Element;
   dismissMenu: () => void;
 }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pageOpen = (id: string) => stripBase(location.pathname) === groupHref(id);
   let root!: HTMLElement;
   let list!: HTMLDivElement;
   const saves = sidebarArrangement();
@@ -136,7 +143,7 @@ export function SidebarList(props: {
 
   const rowFor = (key: string) =>
     Array.from(root.querySelectorAll<HTMLElement>("[data-key]")).find((row) => row.dataset.key === key);
-  const focusRow = (key: string) => rowFor(key)?.querySelector<HTMLElement>("a, button")?.focus({ preventScroll: true });
+  const focusRow = (key: string) => rowFor(key)?.querySelector<HTMLElement>("a, button:not(.durable-group-arrow)")?.focus({ preventScroll: true });
 
   async function refreshOrder() {
     if (drag || locked()) return;
@@ -264,7 +271,7 @@ export function SidebarList(props: {
           { transform: "none", zIndex },
         ], moving));
       }
-      const link = row === lead && row.querySelector("a");
+      const link = row === lead && row.querySelector("a.session-row");
       if (link) {
         running.push(link.animate([
           { transform: "scale(var(--lift-scale))", backgroundColor: "var(--dnd-lift-bg)", boxShadow: "var(--dnd-lift-shadow)" },
@@ -421,7 +428,7 @@ export function SidebarList(props: {
     // The card shows the face, the name and the gateway.
     card.querySelectorAll(".durable-agent-description, .durable-agent-meta, .durable-agent-energy, .durable-group-status, .durable-agent-sr-only")
       .forEach((element) => element.remove());
-    card.classList.remove("active");
+    card.classList.remove("active", "open");
     card.classList.add("durable-agent-drag-card");
     if (pinned().has(key)) card.classList.add("durable-pinned-card");
     card.setAttribute("aria-hidden", "true");
@@ -514,7 +521,7 @@ export function SidebarList(props: {
     if (event.button !== 0 || !event.isPrimary || press) return;
     const target = event.target as Element;
     // The menu is elsewhere in the page.
-    if (!row.contains(target) || target.closest(".session-actions, .durable-agent-delete-error, input")) return;
+    if (!row.contains(target) || target.closest(".session-actions, .durable-agent-delete-error, .durable-group-arrow, input")) return;
     press = { key, row, open, touch, pointerId: event.pointerId, x: event.clientX, y: event.clientY, pointerX: event.clientX, pointerY: event.clientY };
     if (touch) press.timer = setTimeout(hold, 300);
   }
@@ -540,7 +547,7 @@ export function SidebarList(props: {
     if (!press.held || drag?.moving) return finishDrag(true);
     const { row, open } = press;
     clearDrag();
-    const item = row.querySelector<HTMLElement>("a.session-row, button.session-row, button.durable-group-heading");
+    const item = row.querySelector<HTMLElement>(itemControl);
     if (item) open?.(item);
   };
   const pointerCancel = (event: PointerEvent) => { if (event.pointerId === press?.pointerId) finishDrag(false); };
@@ -647,6 +654,11 @@ export function SidebarList(props: {
   function ungroupGroup(group: ArrangementGroup) {
     setGroupCollapsed(group.id, false);
     const first = shownMembers(group.id)[0];
+    // The open page goes away with its group: it gives its place in the history to the first item.
+    if (pageOpen(group.id)) {
+      const member = membersOf(group.id)[0];
+      navigate(member ? itemOf(member)!.href : "/", { replace: true });
+    }
     save((current) => ungroup(current, group.id), `${group.name} ungrouped. Its items moved back to the list.`,
       `Couldn't ungroup ${group.name}.`);
     if (first) focusRow(first);
@@ -684,7 +696,7 @@ export function SidebarList(props: {
     event.preventDefault();
     // Android also sends this event during a long press.
     if (press?.touch) return;
-    const item = event.currentTarget.querySelector<HTMLElement>("a.session-row, button.session-row, button.durable-group-heading");
+    const item = event.currentTarget.querySelector<HTMLElement>(itemControl);
     if (item) open?.(item, { x: event.clientX, y: event.clientY });
   }
   function onItemKey(event: KeyboardEvent & { currentTarget: HTMLElement }, key: string, open: OpenMenu | undefined) {
@@ -750,17 +762,6 @@ export function SidebarList(props: {
   function GroupMenu(menu: { group: ArrangementGroup }) {
     const key = groupKey(menu.group.id);
     return (<>
-      <Show when={pinned().has(key)}>
-        <For each={membersOf(menu.group.id)}>{(member) => {
-          const item = itemOf(member)!;
-          return (
-            <A class="session-action durable-group-menu-item" href={item.href} onClick={(event) => item.onClick?.(event)}>
-              {smallFace(item)}{item.name}
-            </A>
-          );
-        }}</For>
-        {separator()}
-      </Show>
       {pinAction(key)}
       {moveActions(key)}
       {separator()}
@@ -933,26 +934,31 @@ export function SidebarList(props: {
           onPointerDown={(event) => pointerDown(event, groupKey(id), event.currentTarget, openMenu)}
           onContextMenu={(event) => contextMenu(event, openMenu)}>
           <Show when={editing()?.id !== id} fallback={<div class="durable-group-heading">{chevron()}{groupField(group())}</div>}>
-          <button type="button" class="durable-group-heading" data-group-heading={id} data-group-drop={id}
-            aria-expanded={!collapsed()} aria-controls={bodyId}
-            onClick={() => setGroupCollapsed(id, !collapsed())}
-            onDblClick={() => setEditing({ id })}
-            onKeyDown={(event) => onItemKey(event, groupKey(id), openMenu)}>
-            {chevron()}
-            <span class="durable-group-name">{group().name}</span>
-            <Show when={collapsed()}>
-              <span class="durable-group-status" aria-hidden="true">
-                <Show when={working()} fallback={
-                  <Show when={news()} fallback={<span class="durable-group-count">{members().length}</span>}>
-                    <span class="durable-agent-dot" />
-                  </Show>
-                }>{spinner()}</Show>
-              </span>
-              <span class="durable-agent-sr-only">
-                {working() ? ", something is working" : ""}{news() ? `, ${news()} with new messages` : ""}
-              </span>
-            </Show>
-          </button>
+          <div class="durable-group-heading" classList={{ open: pageOpen(id) }}>
+            <button type="button" class="durable-group-arrow" aria-label={`Show items of ${group().name}`}
+              aria-expanded={!collapsed()} aria-controls={bodyId}
+              onClick={() => setGroupCollapsed(id, !collapsed())}>
+              {chevron()}
+            </button>
+            <A class="durable-group-link" href={groupHref(id)} draggable={false} data-group-heading={id} data-group-drop={id}
+              aria-current={pageOpen(id) ? "page" : undefined}
+              onDblClick={() => setEditing({ id })}
+              onKeyDown={(event) => onItemKey(event, groupKey(id), openMenu)}>
+              <span class="durable-group-name">{group().name}</span>
+              <Show when={collapsed()}>
+                <span class="durable-group-status" aria-hidden="true">
+                  <Show when={working()} fallback={
+                    <Show when={news()} fallback={<span class="durable-group-count">{members().length}</span>}>
+                      <span class="durable-agent-dot" />
+                    </Show>
+                  }>{spinner()}</Show>
+                </span>
+                <span class="durable-agent-sr-only">
+                  {working() ? ", something is working" : ""}{news() ? `, ${news()} with new messages` : ""}
+                </span>
+              </Show>
+            </A>
+          </div>
           <props.Menu list label={`${group().name} group menu`} openWith={(open) => { openMenu = open; }}>
             <GroupMenu group={group()} />
           </props.Menu>
@@ -975,15 +981,14 @@ export function SidebarList(props: {
   function renderGroupTile(id: string) {
     const group = createMemo((previous: ArrangementGroup) => groups().get(id) ?? previous, groups().get(id)!);
     const { members, working, news } = state(group);
-    let tile!: HTMLButtonElement;
     let openMenu: OpenMenu | undefined;
     return (
       <div class="session-row-wrap durable-pinned-tile durable-group-tile" data-key={groupKey(id)}
         onPointerDown={(event) => pointerDown(event, groupKey(id), event.currentTarget, openMenu)}
         onContextMenu={(event) => contextMenu(event, openMenu)}>
         <Show when={editing()?.id !== id} fallback={<div class="session-row">{groupField(group())}</div>}>
-          <button ref={tile} type="button" class="session-row" aria-haspopup="true"
-            onClick={() => openMenu?.(tile)}
+          <A href={groupHref(id)} draggable={false} class="session-row" classList={{ active: pageOpen(id) }}
+            aria-current={pageOpen(id) ? "page" : undefined}
             onKeyDown={(event) => onItemKey(event, groupKey(id), openMenu)}>
             <span class="durable-group-avatar">
               <span class="durable-group-mosaic">
@@ -994,7 +999,7 @@ export function SidebarList(props: {
             <span class="durable-agent-name">{group().name}</span>
             <Show when={!working() && news()}><span class="durable-agent-meta"><span class="durable-agent-dot" aria-hidden="true" /></span></Show>
             <span class="durable-agent-sr-only">{working() ? ", something is working" : ""}{news() ? `, ${news()} with new messages` : ""}</span>
-          </button>
+          </A>
         </Show>
         <props.Menu list noTrigger label={`${group().name} group menu`} openWith={(open) => { openMenu = open; }}>
           <GroupMenu group={group()} />

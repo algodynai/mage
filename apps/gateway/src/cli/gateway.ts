@@ -17,6 +17,7 @@ import {
   stopCurrentExtensions,
 } from "../extensions/registry.js";
 import { resetActiveTurns } from "../agents/active-turns.js";
+import { getGatewayUpdater } from "../update/gateway.js";
 import { cleanupOrphanScriptContainers, cleanupOrphanScriptContainersInBackground } from "../agents/container.js";
 import { bindExtensionContext, createExtensionContext } from "../extensions/context.js";
 import {
@@ -105,6 +106,8 @@ async function startLockedGateway(opts: GatewayCommandOptions, homeLock: HomeLoc
   // Move each store into its workspace before an extension can open one.
   await prepareDurableStores(CONFIG_DIR, config.agents);
   resetActiveTurns();
+  // Read the result of an update at start, so that it stays for this version only.
+  getGatewayUpdater();
   if (config.agents.some((agent) => agent.sandbox?.enabled)) {
     // Recover containers from a previous gateway before the scheduler arms jobs.
     try {

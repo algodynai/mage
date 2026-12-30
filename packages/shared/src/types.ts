@@ -1394,6 +1394,8 @@ const GatewayCommonFields = {
   notifications: NotificationsConfigSchema.optional(),
   dream: DreamGatewayConfigSchema.optional(),
   env: z.record(z.string(), z.string()).optional(), // Env vars to set (only if not already set)
+  // A superadmin can update the gateway from its settings. Missing or false: the host manages updates.
+  selfUpdate: z.boolean().optional(),
 };
 
 export const GatewayRootConfigSchema = z.object({
@@ -2473,6 +2475,8 @@ export const CapabilitiesResponseSchema = z.object({
   multiUser: z.boolean(),
   /** True only for a superadmin on a multi-user gateway that allows CLI runtimes: shows the Local CLIs page. */
   localClis: z.boolean().optional(),
+  /** True only for a superadmin on a multi-user gateway that has the gateway update routes. */
+  gatewayUpdate: z.boolean().optional(),
   authMethods: z
     .object({ google: z.boolean(), emailAndPassword: z.boolean() })
     .optional(),

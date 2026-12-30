@@ -23,6 +23,10 @@ Known limitations:
 
 See [remote configuration transport](relay-configuration.md) for the API and page contract.
 
+## Update a linked gateway
+
+A superadmin of the linked gateway can [update it](self-hosting.md#update-from-the-ui) through the link, from this computer or from a signed-in device. The linked gateway must allow it with `selfUpdate: true`.
+
 ## Thread marks of a linked gateway
 
 The sidebar activity of this gateway lists the open agent and room threads of each linked gateway, with their

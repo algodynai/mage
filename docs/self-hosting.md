@@ -126,6 +126,34 @@ Then restart gateway. Review `CHANGELOG.md` before upgrade and back up data/conf
 
 Model context-window metadata (used by the web UI) is a build-time snapshot, not fetched at runtime. To refresh it on a prod install, run `pnpm update-models` before the build steps above (see `docs/models-and-skills.md`).
 
+### Update from the UI
+
+A superadmin of a multi-user gateway can start the update through [the API](api.md#gateway-update), also through a [linked gateway](linked-gateways.md). Allow it in `mage.json`:
+
+```json
+{ "selfUpdate": true }
+```
+
+Without this key the host manages the updates. The gateway reads it on each request.
+
+The update does these steps:
+
+1. It gets the release tag from the public repository and builds it in `$MAGE_HOME/run/update-build`. The gateway stays online.
+2. It waits for all running work, with no time limit. You can cancel until the restart starts.
+3. It shuts down, moves the checkout to the release, installs offline and puts the new build in place.
+4. It replaces its own process. The PID stays the same, so launchd, systemd or a terminal needs no change.
+
+Limits:
+
+- The gateway must run the compiled CLI from a Git checkout. The desktop app and `pnpm dev` cannot update themselves.
+- Tracked files must have no local changes, and the checkout must have no local commits.
+- `git` and `pnpm` must be on the `PATH` of the gateway. Your service definition sets that `PATH`.
+- Linux and macOS only.
+- A failed install, build or swap leaves the old version in service. If the new version starts and then fails, Mage does not go back. Read the gateway log on the server.
+- Read the release notes first. Make a [Durable backup](durable-operations.md#back-up-durable) when they ask for one.
+
+For tests, the server environment variable `MAGE_UPDATE_SOURCE` names another release source. It is a URL or a file with `tag_name`, `html_url` and `repository`.
+
 ## Backups
 
 Back up:

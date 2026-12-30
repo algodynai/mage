@@ -200,6 +200,32 @@ Unknown/revoked tokens and deleted sessions return 404. The share store is
 `$MAGE_HOME/chat-shares.json`; it never contributes to agent prompts.
 Media download permissions are unchanged: the shared UI renders filenames only.
 
+## Gateway update
+
+A superadmin of a multi-user gateway only. Other accounts get 403. A single-user gateway refuses too. The writes read no input. All three pass through a [linked gateway](linked-gateways.md).
+
+| Route | Result |
+|---|---|
+| `GET /api/admin/gateway-update` | The status |
+| `POST /api/admin/gateway-update/start` | The status, or a refusal |
+| `POST /api/admin/gateway-update/cancel` | The status, or 409 `restarting` |
+
+```ts
+type GatewayUpdateStatus = {
+  current: string;
+  selfUpdate: boolean;                               // false: managed by its host
+  latest?: { version: string; notesUrl: string };    // missing when the check failed
+  available: boolean;
+  phase: "idle" | "preparing" | "waiting" | "restarting" | "updated" | "failed";
+  target?: string;
+  workingAgents: { id: string; name: string }[];
+  busy: boolean;                                     // any active work
+  error?: { code: string; message: string };         // with "failed"
+};
+```
+
+A refusal is `{ error, message }`: 403 `managed_by_host`, or 409 `no_update`, `not_a_checkout`, `local_changes`, `local_commits`. `GET /api/capabilities` has `gatewayUpdate: true` for a superadmin of a multi-user gateway. See [update from the UI](self-hosting.md#update-from-the-ui).
+
 ## Ops metrics
 
 `GET /api/ops/metrics` returns counters and the latest Durable delivery and restore metrics.

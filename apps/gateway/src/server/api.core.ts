@@ -159,6 +159,7 @@ import { deviceCookie, isDeviceRequest, requestAccess, type RemoteAccessBindings
 import { userRemoteAccess } from "../remote-access/user-routes.js";
 import { createAgentConversationsSettingsRoutes, createSubagentsSettingsRoutes } from "./subagents-settings.js";
 import { createFeaturesRoutes } from "./features.js";
+import { createGatewayUpdateRoutes } from "./gateway-update.js";
 import { createMultiUserSetupRoutes } from "./multi-user-setup.js";
 import { createAgentConversationRoutes } from "./agent-conversations.js";
 
@@ -994,6 +995,7 @@ api.get("/capabilities", async (c) => {
     agents: agents.map((agent) => agent.id),
     multiUser: isMultiUserEnabled,
     ...(isMultiUserEnabled ? { localClis: await showsLocalClis(c) } : {}),
+    ...(isMultiUserEnabled && await isSuperadminRequest(c) ? { gatewayUpdate: true } : {}),
     desktopSetup: access?.class !== "device" && desktopSetupAllowed(c, isMultiUserEnabled, config.ui?.port ?? 3000),
     ...(remoteAccess ? { remoteAccess } : {}),
     ribbonAvatars: true,
@@ -1060,6 +1062,12 @@ export async function dashboardSessionExists(userId: string, agentId: string, se
 api.route("/", createMcpAppRoutes({ getConfig: loadConfig, getRuntime: getExtensionRuntime, getUserId: getRequestUserId, resolveHistoryFile: resolveExistingSessionHistoryFile }));
 
 api.route("/", createFeaturesRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
+
+api.route("/", createGatewayUpdateRoutes({
+  // A single user passes the superadmin check, so the routes also need a multi-user gateway.
+  isSuperadmin: async (c) => isExtensionLoaded("multiUser") && isSuperadminRequest(c),
+  checkWriteOrigin: checkManagementWriteOrigin,
+}));
 
 api.route("/", createMultiUserSetupRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 

@@ -916,3 +916,22 @@ describe("linked extension catalog", () => {
     expect(records).toHaveLength(0);
   });
 });
+
+it("relays the gateway update routes of a linked gateway, the writes with no body", async () => {
+  const call = (method: string, path: string, body?: string) => app.request(`${origin}${prefix()}${path}`, {
+    method, body, headers: { origin, ...(body ? { "content-type": "application/json", "content-length": String(body.length) } : {}) },
+  });
+  expect((await call("GET", "/api/admin/gateway-update")).status).toBe(200);
+  expect((await call("POST", "/api/admin/gateway-update/start")).status).toBe(200);
+  expect((await call("POST", "/api/admin/gateway-update/cancel")).status).toBe(200);
+  expect(records.map((record) => `${record.init.method} ${record.url.pathname}`)).toEqual([
+    "GET /api/admin/gateway-update", "POST /api/admin/gateway-update/start", "POST /api/admin/gateway-update/cancel",
+  ]);
+  for (const [method, path, body] of [
+    ["GET", "/api/admin/gateway-update/start"], ["POST", "/api/admin/gateway-update"],
+    ["DELETE", "/api/admin/gateway-update/cancel"], ["POST", "/api/admin/gateway-update/start", '{"version":"9.9.9"}'],
+  ] as const) {
+    expect((await call(method, path, body)).status).toBeGreaterThanOrEqual(400);
+  }
+  expect(records).toHaveLength(3);
+});

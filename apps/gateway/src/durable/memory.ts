@@ -105,6 +105,22 @@ export function setLoopClosed(
   return "changed";
 }
 
+/** What an agent does to one open loop from the Open loops list, also one of another conversation. */
+export type LoopChange =
+  | { action: "drop"; note: string; answered?: boolean }
+  /** `waitsOn: null` clears all three waiting fields. A `due` left out keeps the stored date. */
+  | { action: "tag"; waitsOn: string | null; question?: string; due?: string };
+
+/** False when the document has no open loop with this ID. */
+export function changeLoop(doc: Memory, id: string, change: LoopChange, at: number): boolean {
+  const topic = doc.topics.find((topic) => topic.id === id && topic.kind === "open");
+  if (!topic) return false;
+  if (change.action === "drop") editTopic(doc, { id, ...change }, at, "agent");
+  // No cap here: a tag must not remove another loop.
+  else doc.topics = doc.topics.map((item) => item === topic ? withWaiting({ ...topic, updatedAt: at }, change) : item);
+  return true;
+}
+
 export function emptyMemory(): Memory {
   return { topics: [], drift: [], plan: { goals: [], nextSteps: [], updatedAt: null }, through: null };
 }

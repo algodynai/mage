@@ -1,6 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createSession } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { MemoryDoc } from "../durable/memory.js";
+import { MainMap } from "../durable/state.js";
+import { durableStorePath } from "../durable/store-path.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
@@ -409,3 +415,156 @@ it("keeps a question of the chat that has the same text as a job alert", async (
     await gateway.close();
   }
 }, 60_000);
+
+// ALG-1248: the seams of the "Testing Decisions" of the issue.
+/** A job run has no memory tool: puts one loop into the memory of each team job while the gateway is stopped. */
+async function saveJobLoops(gateway: Gateway, jobs: [jobId: string, title: string][]) {
+  await gateway.restart(undefined, async () => {
+    const store = createSession(await openNodeSqliteStorage(durableStorePath(path.join(gateway.home, "agents", "pilot"))));
+    try {
+      await store.commit(async (tx) => {
+        for (const [jobId, title] of jobs) {
+          const parent = (await tx.doc(MainMap)).teamParents!["teamjob:" + jobId]!.id;
+          const { topics } = await tx.doc(MemoryDoc, "shared:" + parent, null);
+          topics.push({ id: "t_" + (topics.length + 1), kind: "open", title, note: title + " note.", refs: [] });
+        }
+      }, BACKGROUND_CONTEXT);
+    } finally {
+      await store.close(BACKGROUND_CONTEXT);
+    }
+  });
+}
+
+type Listed = { id?: string; text: string; note?: string; job?: string };
+let asked = 0;
+const loadTools = { tool: "tool_search", args: { query: "open_loops_list open_loops_withdraw open_loops_tag", limit: 5 } };
+/** One private run of alice with these tool calls. Returns the text of each result. */
+async function privateRun(gateway: Gateway, calls: { tool: string; args: Record<string, string> }[]) {
+  const n = ++asked;
+  const steps = calls.map((step, index) => ({ ...step, id: `private-${n}-${index}` }));
+  const thread = (await call(gateway, "alice", "/api/agents/pilot/threads", "POST", { title: "Tidy " + n })) as { id: string };
+  gateway.script(loadTools, ...steps, "Tidied " + n);
+  const response = await gateway.send("alice", "Tidy up " + n, { clientSendId: "tidy-" + n, sessionId: "thread:" + thread.id });
+  expect(response.status).toBe(202);
+  return steps.map(({ id }) => {
+    const message = gateway.requests.flatMap(({ messages }) => messages)
+      .find((item) => item.role === "toolResult" && item.toolCallId === id) as
+      { content: { text?: string }[] };
+    return message.content.map(({ text }) => text ?? "").join("");
+  });
+}
+const listedLoops = async (gateway: Gateway) =>
+  (JSON.parse((await privateRun(gateway, [{ tool: "open_loops_list", args: {} }]))[0]!) as { items: Listed[] }).items
+    .filter(({ note }) => note);
+const marks = (all: Listed[]) => Object.fromEntries(all.map(({ text, job }) => [text, job ?? "none"]));
+
+it("marks the loops of a disabled or deleted team job, and closes and tags them in one private run", async () => {
+  // A large context: the test model otherwise compacts the loaded tools away between two calls of one run.
+  const gateway = await start({ multiUser: true, fauxLimits: { contextWindow: 200_000, maxTokens: 8_000 } });
+  for (const user of ["alice", "bob"] as const) await items(gateway, user);
+  try {
+    const message = { payload: { message: "Count the beds." }, deliver: [] };
+    const ids: string[] = [];
+    for (const name of ["Active", "Paused", "Gone", "Private"]) {
+      const id = await job(gateway, [], "alice", { ...message, name });
+      gateway.script("Counted.");
+      await run(gateway, id, "alice");
+      ids.push(id);
+    }
+    const [active, paused, gone, mine] = ids as [string, string, string, string];
+    await saveJobLoops(gateway, [[active, "Active loop"], [active, "Active old"], [paused, "Paused loop"], [gone, "Gone loop"],
+      [gone, "Gone old"], [mine, "Private loop"]]);
+    const save = (title: string, note: string) => ({ tool: "topics_update", args: { action: "save", title, note } });
+    gateway.script(save("Own loop", "Own note."), save("Own old", "Old note."), "Saved.");
+    expect((await gateway.send("alice", "Note it.", { clientSendId: "own-note" })).status).toBe(202);
+    const room = (await call(gateway, "alice", "/api/chat-projects", "POST", { name: "Orchard" })) as { id: string };
+    await call(gateway, "alice", `/api/rooms/${room.id}/agents`, "POST", { agentId: "pilot" });
+    gateway.script(save("Room loop", "Room note."), save("Room old", "Old note."), "Saved in room.");
+    await call(gateway, "alice", `/api/rooms/${room.id}/messages`, "POST", { clientSendId: "room-note", message: "@pilot Note it." });
+    await vi.waitFor(async () => expect((await items(gateway, "alice")).map(({ text }) => text)).toContain("Room old"), { timeout: 15_000 });
+
+    await call(gateway, "alice", "/api/schedules/pilot/" + paused, "PATCH", { enabled: false });
+    expect((await gateway.request("alice", "/api/schedules/pilot/" + gone, { method: "DELETE" })).ok).toBe(true);
+    await call(gateway, "alice", "/api/schedules/pilot/" + mine, "PATCH", { credentialMode: "owner", enabled: false });
+
+    const found = await listedLoops(gateway);
+    expect(marks(found)).toEqual({ "Active loop": "none", "Active old": "none", "Paused loop": "disabled",
+      "Gone loop": "deleted", "Gone old": "deleted", "Private loop": "none", "Own loop": "none", "Own old": "none",
+      "Room loop": "none", "Room old": "none" });
+
+    const id = (text: string) => found.find((item) => item.text === text)!.id!;
+    const tagCall = (text: string) => ({ tool: "open_loops_tag",
+      args: { id: id(text), waitsOn: "user", question: text + "?", due: "2027-01-08" } });
+    const closeCall = (text: string) => ({ tool: "open_loops_withdraw", args: { id: id(text), reason: text + " is settled." } });
+    // One private run lists, tags and closes loops of each place.
+    const tagged = ["Own loop", "Room loop", "Active loop", "Gone loop"];
+    const closed = ["Own old", "Room old", "Active old", "Gone old", "Paused loop"];
+    const results = await privateRun(gateway, [
+      { tool: "open_loops_list", args: {} }, ...tagged.map(tagCall), ...closed.map(closeCall),
+      { tool: "open_loops_list", args: {} },
+    ]);
+    expect(Object.keys(marks((JSON.parse(results[0]!) as { items: Listed[] }).items.filter(({ note }) => note)))).toHaveLength(10);
+    expect(results.slice(1, -1)).toEqual([...tagged.map(() => '{"status":"tagged"}'), ...closed.map(() => '{"status":"withdrawn"}')]);
+    expect(marks((JSON.parse(results.at(-1)!) as { items: Listed[] }).items.filter(({ note }) => note))).toEqual(
+      { "Own loop?": "none", "Room loop?": "none", "Active loop?": "none", "Gone loop?": "deleted", "Private loop": "none" });
+
+    const page = (await call(gateway, "alice", "/api/me/open-loops")) as
+      { items: (Loop & { due?: string })[]; closed: { text: string }[] };
+    // On a gateway with several users, a team job loop tagged for "user" waits for the person of the run.
+    expect(page.items.filter(({ status }) => status === "waiting").map(({ text, due }) => [text, due]).sort())
+      .toEqual(tagged.map((text) => [text + "?", "2027-01-08"]).sort());
+    expect(page.closed.map(({ text }) => text).sort()).toEqual([...closed].sort());
+
+    // In a room that others read, the run cannot reach a team job loop.
+    await call(gateway, "alice", `/api/rooms/${room.id}/members`, "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    const teamLoop = id("Active loop");
+    const from = gateway.requests.length;
+    gateway.script(loadTools, { tool: "open_loops_list", args: {}, id: "shared-list" },
+      { tool: "open_loops_withdraw", args: { id: teamLoop, reason: "Settled." }, id: "shared-close" },
+      { tool: "open_loops_tag", args: { id: teamLoop, waitsOn: null }, id: "shared-tag" }, "Refused.");
+    await call(gateway, "alice", `/api/rooms/${room.id}/messages`, "POST", { clientSendId: "shared", message: "@pilot Tidy up." });
+    const [shared, ...refused] = await vi.waitFor(() => ["shared-list", "shared-close", "shared-tag"].map((callId) => {
+      const message = gateway.requests.slice(from).flatMap(({ messages }) => messages)
+        .find((item) => item.role === "toolResult" && item.toolCallId === callId) as { content: { text?: string }[] } | undefined;
+      expect(message).toBeDefined();
+      return message!.content.map(({ text }) => text ?? "").join("");
+    }), { timeout: 15_000 });
+    expect((JSON.parse(shared!) as { items: (Listed & { type: string })[] }).items.filter(({ type }) => type === "loop")
+      .map(({ text }) => text)).toEqual(["Room loop?"]);
+    expect(refused).toEqual(Array(2).fill("<harness>\n[error] No item has this id.\n</harness>"));
+    expect(await items(gateway, "alice")).toEqual(expect.arrayContaining([expect.objectContaining({ id: teamLoop, status: "waiting" })]));
+  } finally {
+    await gateway.close();
+  }
+}, 180_000);
+
+it("gives the ID and the note of a loop that opens while the tool reads the list", async () => {
+  const gateway = await start({ multiUser: true, fauxLimits: { contextWindow: 200_000, maxTokens: 8_000 } });
+  try {
+    await items(gateway, "alice");
+    gateway.script({ tool: "topics_update", args: { action: "save", title: "Late loop", note: "Late note." } }, "Saved.");
+    expect((await gateway.send("alice", "Note it.", { clientSendId: "late-note" })).status).toBe(202);
+    const teamJob = await job(gateway, [], "alice", { payload: { message: "Count." }, deliver: [] });
+    gateway.script("Counted.");
+    await run(gateway, teamJob, "alice");
+    await saveJobLoops(gateway, [[teamJob, "Team loop"]]);
+    const late = (await items(gateway, "alice")).find(({ text }) => text === "Late loop")!;
+    const handled = (done: boolean) => call(gateway, "alice", "/api/me/open-loops/handled", "PUT", { id: late.id, at: 0, handled: done });
+    await handled(true);
+
+    // The loop opens again between two reads of the tool: the scheduler answers in the middle of them.
+    const { getScheduler } = await import("@mage/extension-scheduler");
+    const scheduler = getScheduler();
+    const list = scheduler.list.bind(scheduler);
+    const spy = vi.spyOn(scheduler, "list").mockImplementationOnce(async (agentId) => {
+      await handled(false);
+      return list(agentId);
+    });
+    const found = await listedLoops(gateway);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    expect(found.find(({ text }) => text === "Late loop")).toMatchObject({ id: late.id, note: "Late note." });
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

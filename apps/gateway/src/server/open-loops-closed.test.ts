@@ -28,7 +28,7 @@ const start = (options: Parameters<typeof startDurableTestGateway>[0] = {}) =>
 
 let sent = 0;
 /** A person asks in a private chat, and the model calls one tool. Returns the text of its result. */
-async function tool(gateway: Gateway, name: string, args: Record<string, string | boolean>, user: User = "local", threadId?: string) {
+async function tool(gateway: Gateway, name: string, args: Record<string, string | boolean | null>, user: User = "local", threadId?: string) {
   const id = "call-" + ++sent;
   // Each call starts in a new thread: the small context of the test model then never compacts a loaded tool away.
   threadId ??= (await call(gateway, user, "/api/agents/pilot/threads", "POST", { title: id }) as { id: string }).id;
@@ -83,26 +83,34 @@ const listed = async (gateway: Gateway, user: User = "local") =>
 const texts = (all: { text: string }[]) => all.map(({ text }) => text).sort();
 
 /** A real run of the other agent: one tool call, and the text of its result. */
-async function scoutTool(gateway: Gateway, args: Record<string, string | boolean>) {
+async function scoutTool(gateway: Gateway, args: Record<string, string | boolean | null>, name = "open_loops_withdraw") {
   const id = "scout-" + ++sent;
+  const reply = sent;
   const from = gateway.requests.length;
-  gateway.script({ tool: "tool_search", args: { query: "open_loops_withdraw", limit: 1 } }, { tool: "open_loops_withdraw", args, id }, "Told " + sent);
-  await call(gateway, "local", "/api/agents/scout/messages", "POST", { message: "Tidy up " + sent, clientSendId: id });
-  return await vi.waitFor(() => {
+  // Each call starts in a new thread, so no call reaches the turn or the loaded tools of an earlier one.
+  const thread = await call(gateway, "local", "/api/agents/scout/threads", "POST", { title: id }) as { id: string };
+  gateway.script({ tool: "tool_search", args: { query: name, limit: 1 } }, { tool: name, args, id }, "Told " + reply);
+  await call(gateway, "local", "/api/agents/scout/messages", "POST",
+    { message: "Tidy up " + reply, clientSendId: id, sessionId: "thread:" + thread.id });
+  const result = await vi.waitFor(() => {
     const message = gateway.requests.slice(from).flatMap(({ messages }) => messages)
       .find((item) => item.role === "toolResult" && item.toolCallId === id) as { content: { text?: string }[] } | undefined;
     expect(message).toBeDefined();
     return message!.content.map(({ text }) => text ?? "").join("");
   }, { timeout: 15_000 });
+  // The turn must take its last scripted reply before the next script.
+  await vi.waitFor(async () => expect((await call(gateway, "local", "/api/agents/scout/feed?thread=" + thread.id))
+    .items.at(-1)).toMatchObject({ text: "Told " + reply }), { timeout: 15_000 });
+  return result;
 }
 
 /** A call from a job script: a run of the agent with no person. */
-async function script(gateway: Gateway, args: object, sessionId = "scheduler:beds:1") {
+async function script(gateway: Gateway, args: object, sessionId = "scheduler:beds:1", name = "open_loops_withdraw") {
   const { createExtensionContext } = await import("../extensions/context.js");
   const { loadConfig } = await import("../config/index.js");
   const { token } = createExtensionContext(loadConfig()).mintToolToken!({ agentId: "pilot", sessionId, runId: "1" });
   const response = await gateway.request("local", "/internal/tools",
-    json("POST", { tool: "open_loops_withdraw", args, agentId: "pilot", agentToken: token, sessionId, runId: "1" }));
+    json("POST", { tool: name, args, agentId: "pilot", agentToken: token, sessionId, runId: "1" }));
   return JSON.stringify(await response.json());
 }
 
@@ -143,7 +151,7 @@ it("withdraws by id only the agent's own item that the list of the run shows", a
 }, 90_000);
 
 /** One message to the agent of a room, with one tool call. Returns the text of its result. */
-async function inRoom(gateway: Gateway, path: string, name: string, args: Record<string, string | boolean>, user: User) {
+async function inRoom(gateway: Gateway, path: string, name: string, args: Record<string, string | boolean | null>, user: User) {
   const id = "room-" + ++sent;
   const from = gateway.requests.length;
   const reply = "Done " + sent;
@@ -523,8 +531,12 @@ it("lets a room run with no person close the loops of the room, and withdraw not
     await inRoom(gateway, room.path, "topics_update", { action: "save", title: "Shed roof", note: "It leaks." }, "local");
     await inRoom(gateway, room.path, "open_loops_post", { key: "shed", question: "Which shed?", context: "" }, "local");
 
+    const roof = (await loopRows(gateway)).find(({ text }) => text === "Shed roof")!;
     const from = gateway.requests.length;
-    gateway.script({ tool: "topics_update", id: "drop", args: { id: "t_1", action: "drop", note: "Fixed." } },
+    gateway.script({ tool: "tool_search", args: { query: "open_loops_withdraw open_loops_tag", limit: 5 } },
+      { tool: "open_loops_withdraw", id: "close-id", args: { id: roof.id, reason: "Settled." } },
+      { tool: "open_loops_tag", id: "tag-id", args: { id: roof.id, waitsOn: "user", question: "Mine?" } },
+      { tool: "topics_update", id: "drop", args: { id: "t_1", action: "drop", note: "Fixed." } },
       { tool: "tool_search", args: { query: "open_loops_withdraw", limit: 1 } },
       { tool: "open_loops_withdraw", id: "take", args: { key: "shed", reason: "Settled." } }, "Told the channel.");
     const place = { surface: "slack", team: "T-orchard", botKey: "pilot", channel: "C-planning" } as const;
@@ -541,6 +553,11 @@ it("lets a room run with no person close the loops of the room, and withdraw not
       return JSON.stringify(found);
     }, { timeout: 15_000 });
     expect(refusal).toContain("No item has this key.");
+    for (const callId of ["close-id", "tag-id"]) {
+      const result = gateway.requests.slice(from).flatMap(({ messages }) => messages)
+        .find((item) => item.role === "toolResult" && item.toolCallId === callId);
+      expect(JSON.stringify(result)).toContain("No item has this id.");
+    }
     await vi.waitFor(async () => expect((await loops(gateway)).closed).toMatchObject([{ text: "Shed roof", closed: { reason: "Fixed." } }]));
     expect((await items(gateway)).map(({ text }) => text)).toContain("Which shed?");
   } finally {
@@ -581,3 +598,166 @@ it("does not withdraw an item that a private run moves while the room run reads 
     await gateway.close();
   }
 }, 60_000);
+
+// ALG-1248: the seams of the "Testing Decisions" of the issue.
+const listedId = async (gateway: Gateway, text: string, user: User = "local") =>
+  (await listed(gateway, user)).items.find((item) => item.text === text)!.id!;
+
+it("closes its own memory loop by ID with a reason, from a chat that did not save it, and reopens it", async () => {
+  const gateway = await start();
+  try {
+    await loops(gateway);
+    await update(gateway, { action: "save", title: "Gate choice", note: "Two gates.", waitsOn: "user", question: "Which gate?", due: "2027-01-08" });
+    const [loop] = await memory(gateway);
+    const id = await listedId(gateway, "Which gate?");
+    expect(id).toBe(loop!.id);
+    const stored = async () => (await call(gateway, "local", "/api/agents/pilot/memory")).topics;
+    const before = await stored();
+    expect(before).toEqual([expect.objectContaining({ title: "Gate choice", note: "Two gates.", waitsOn: "user",
+      question: "Which gate?", due: "2027-01-08" })]);
+
+    expect(await withdraw(gateway, { id })).toContain("reason");
+    expect(await withdraw(gateway, { id, reason: "  " })).toContain("reason");
+    expect(await memory(gateway)).toEqual([loop]);
+
+    expect(await withdraw(gateway, { id, reason: "The east gate\nis chosen." })).toContain('{"status":"withdrawn"}');
+    expect(await memory(gateway)).toEqual([]);
+    expect((await loops(gateway)).closed).toEqual([expect.objectContaining({
+      id, type: "loop", agent: { id: "pilot", name: "pilot" }, text: "Which gate?",
+      closed: { at: expect.any(Number), by: "agent", reason: "The east gate is chosen.", unanswered: true },
+    })]);
+    expect(await withdraw(gateway, { id, reason: "Again." })).toContain("No item has this id.");
+
+    expect((await handle(gateway, id, false)).status).toBe(200);
+    expect(await memory(gateway)).toEqual([loop]);
+    expect(await stored()).toEqual(before);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+const tag = (gateway: Gateway, args: Record<string, string | boolean | null>, user: User = "local") =>
+  tool(gateway, "open_loops_tag", args, user);
+const loopRows = async (gateway: Gateway, user: User = "local") =>
+  (await loops(gateway, user)).items.filter(({ id }) => !id.startsWith("q_")).filter(({ type }) => type === "loop") as
+    (Item & { status: string })[];
+const row = ({ id, text, status, due }: Item & { status: string }) => ({ id, text, status, due });
+
+it("tags its own memory loop as waiting, keeps a stored date, clears the tag, and refuses bad arguments", async () => {
+  const gateway = await start();
+  try {
+    await loops(gateway);
+    await update(gateway, { action: "save", title: "Gate choice", note: "Two gates." });
+    await post(gateway, "paint", "Which paint?");
+    const id = await listedId(gateway, "Gate choice");
+    const [question] = (await items(gateway)).filter(({ id }) => id.startsWith("q_"));
+    const quiet = { id, text: "Gate choice", status: "quiet", due: undefined };
+
+    const ask = { id, waitsOn: "user", question: "Which gate opens?", due: "2027-01-08" };
+    for (const [bad, reason] of [
+      [{ id, question: "Which gate?" }, "waitsOn"],
+      [{ id, waitsOn: "user" }, "question"],
+      [{ ...ask, waitsOn: "a".repeat(101) }, "waitsOn"],
+      [{ ...ask, question: "a".repeat(241) }, "question"],
+      [{ ...ask, due: "2027-02-30" }, "due"],
+    ] as const) expect(await tag(gateway, bad)).toContain(reason);
+    expect(await tag(gateway, { ...ask, id: question!.id })).toContain("No item has this id.");
+    expect((await loopRows(gateway)).map(row)).toEqual([quiet]);
+
+    expect(await tag(gateway, ask)).toContain('{"status":"tagged"}');
+    const waiting = { id, text: "Which gate opens?", status: "waiting", due: "2027-01-08" };
+    expect((await loopRows(gateway)).map(row)).toEqual([waiting]);
+
+    await tag(gateway, { id, waitsOn: "user", question: "Which gate now?" });
+    expect((await loopRows(gateway)).map(row)).toEqual([{ ...waiting, text: "Which gate now?" }]);
+
+    expect(await tag(gateway, { id, waitsOn: null })).toContain('{"status":"tagged"}');
+    expect((await loopRows(gateway)).map(row)).toEqual([quiet]);
+    const stored = (await call(gateway, "local", "/api/agents/pilot/memory")).topics as Record<string, unknown>[];
+    expect(stored).toEqual([expect.objectContaining({ title: "Gate choice", note: "Two gates." })]);
+    expect(Object.keys(stored[0]!)).not.toEqual(expect.arrayContaining(["waitsOn"]));
+    expect(Object.keys(stored[0]!)).not.toEqual(expect.arrayContaining(["question"]));
+    expect(Object.keys(stored[0]!)).not.toEqual(expect.arrayContaining(["due"]));
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+it("refuses a memory loop of another agent with the text of an unknown ID", async () => {
+  const gateway = await start({ additionalAgents: [scout] });
+  try {
+    await loops(gateway);
+    await update(gateway, { action: "save", title: "Gate choice", note: "Two gates." });
+    const id = await listedId(gateway, "Gate choice");
+    const forged = Buffer.from(JSON.stringify(["m", "scout", "user:local", "t_1"])).toString("base64url");
+    const other = Buffer.from(JSON.stringify(["m", "pilot", "user:other", "t_1"])).toString("base64url");
+    const noId = "<harness>\n[error] No item has this id.\n</harness>";
+    const tagged = { waitsOn: "user", question: "Mine now?" };
+
+    expect(await scoutTool(gateway, { id, reason: "Mine now." })).toBe(noId);
+    expect(await scoutTool(gateway, { id, ...tagged }, "open_loops_tag")).toBe(noId);
+    // The tool takes no agent argument: the refusal is the same for this loop and for an unknown ID.
+    for (const [name, args] of [["open_loops_withdraw", { reason: "Mine now." }], ["open_loops_tag", tagged]] as const) {
+      const foreign = await scoutTool(gateway, { ...args, id, agentId: "pilot" }, name);
+      expect(foreign).toContain("agentId: unknown field");
+      expect((await scoutTool(gateway, { ...args, id: "unknown", agentId: "pilot" }, name)).replace('"unknown"', `"${id}"`))
+        .toBe(foreign);
+    }
+    for (const unknown of [forged, other, "unknown"]) {
+      expect(await withdraw(gateway, { id: unknown, reason: "Settled." })).toBe(noId);
+      expect(await tag(gateway, { id: unknown, ...tagged })).toBe(noId);
+    }
+    // A run without a person has no list.
+    expect(await script(gateway, { id, reason: "Settled." })).toContain("No item has this id.");
+    expect(await script(gateway, { id, ...tagged }, "scheduler:beds:1", "open_loops_tag")).toContain("No item has this id.");
+    expect((await loopRows(gateway)).map(row)).toEqual([{ id, text: "Gate choice", status: "quiet", due: undefined }]);
+    expect((await loops(gateway)).closed).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+it("tags a room loop for the person of the run, and keeps a shared room run to the loops of its room", async () => {
+  const gateway = await start({ multiUser: true });
+  try {
+    await loops(gateway, "bob");
+    await loops(gateway, "alice");
+    const orchard = await createRoom(gateway, "alice");
+    const shed = await createRoom(gateway, "alice");
+    const save = (title: string) => ({ action: "save", title, note: title + " note." });
+    await tool(gateway, "topics_update", save("Private loop"), "alice");
+    await inRoom(gateway, orchard.path, "topics_update", save("Orchard loop"), "alice");
+    await inRoom(gateway, shed.path, "topics_update", save("Shed loop"), "alice");
+    const [mine, here, there] = (await loopRows(gateway, "alice")).sort((a, b) => "POS".indexOf(a.text[0]!) - "POS".indexOf(b.text[0]!))
+      .map(({ id }) => id);
+
+    // From a private chat: the list reads a name in a room memory, so "user" becomes the name of the person.
+    expect(await tag(gateway, { id: there!, waitsOn: "user", question: "Which shed?", due: "2027-01-08" }, "alice")).toContain("tagged");
+    expect((await loopRows(gateway, "alice")).find(({ id }) => id === there))
+      .toMatchObject({ status: "waiting", text: "Which shed?", due: "2027-01-08" });
+
+    await call(gateway, "alice", orchard.path + "/members", "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    const list = JSON.parse(await inRoom(gateway, orchard.path, "open_loops_list", {}, "alice")) as
+      { items: { id?: string; type: string; text: string }[] };
+    expect(list.items.filter(({ type }) => type === "loop").map(({ id, text }) => [id, text])).toEqual([[here, "Orchard loop"]]);
+    for (const id of [mine!, there!]) {
+      expect(await inRoom(gateway, orchard.path, "open_loops_withdraw", { id, reason: "Settled." }, "alice")).toContain("No item has this id.");
+      expect(await inRoom(gateway, orchard.path, "open_loops_tag", { id, waitsOn: null }, "alice")).toContain("No item has this id.");
+    }
+    expect((await loops(gateway, "alice")).closed).toEqual([]);
+    expect((await loopRows(gateway, "alice")).find(({ id }) => id === there)).toMatchObject({ status: "waiting" });
+
+    expect(await inRoom(gateway, orchard.path, "open_loops_tag", { id: here!, waitsOn: "user", question: "Which tree?" }, "alice"))
+      .toContain("tagged");
+    expect((await loopRows(gateway, "alice")).find(({ id }) => id === here)).toMatchObject({ status: "waiting", text: "Which tree?" });
+    // The loop waits for the person of the run, not for each reader.
+    expect((await loopRows(gateway, "bob")).find(({ id }) => id === here)).toMatchObject({ status: "quiet", text: "Orchard loop" });
+    expect(await inRoom(gateway, orchard.path, "open_loops_withdraw", { id: here!, reason: "The pear tree." }, "alice")).toContain("withdrawn");
+    for (const user of ["alice", "bob"] as const) {
+      expect((await loops(gateway, user)).closed.map(({ id, closed }) => [id, closed.by, closed.reason]))
+        .toEqual([[here, "agent", "The pear tree."]]);
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 180_000);

@@ -487,3 +487,72 @@ it("gives no list to a room turn that includes a subagent report", async () => {
     await gateway.close();
   }
 }, 60_000);
+
+// ALG-1248: the seams of the "Testing Decisions" of the issue.
+type MemoryItem = { id?: string; note?: string; waitsOn?: string; job?: string; agentId: string; text: string; status: string };
+
+it("gives the ID and the note of each own memory loop, and neither for a loop of another agent", async () => {
+  const gateway = await start({ additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }] });
+  try {
+    await list(gateway);
+    const save = (title: string, note: string, more: object = {}) =>
+      ({ tool: "topics_update", args: { action: "save", title, note, ...more } });
+    gateway.script(save("Gate choice", "Two gates.", { waitsOn: "user", question: "Which gate?" }),
+      save("Fence paint", "Paint is late."), "Saved.");
+    expect((await gateway.send("local", "Note these.", { clientSendId: "note-own" })).status).toBe(202);
+    gateway.script(save("Bed count", "Three beds."), "Counted.");
+    await call(gateway, "local", "/api/agents/scout/messages", "POST", { message: "Note the beds.", clientSendId: "note-scout" });
+    await vi.waitFor(async () => expect((await list(gateway)).map(({ text }) => text)).toContain("Bed count"), { timeout: 15_000 });
+
+    const page = await list(gateway);
+    const id = (text: string) => page.find((item) => item.text === text)!.id;
+    const result = await read(gateway) as unknown as { items: MemoryItem[] };
+    const fields = (text: string) => {
+      const item = result.items.find((item) => item.text === text)!;
+      return { id: item.id, note: item.note, waitsOn: item.waitsOn, job: item.job };
+    };
+    expect(fields("Which gate?")).toEqual({ id: id("Which gate?"), note: "Two gates.", waitsOn: "user", job: undefined });
+    expect(fields("Fence paint")).toEqual({ id: id("Fence paint"), note: "Paint is late.", waitsOn: undefined, job: undefined });
+    expect(fields("Bed count")).toEqual({ id: undefined, note: undefined, waitsOn: undefined, job: undefined });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("closes and tags in a private scheduled job, and refuses both in a team job", async () => {
+  const { gateway, inputs } = await withInputs({ multiUser: true, fauxLimits: { contextWindow: 200_000, maxTokens: 8_000 } });
+  try {
+    await list(gateway, "alice");
+    const save = (title: string) => ({ tool: "topics_update", args: { action: "save", title, note: title + " note." } });
+    gateway.script(save("Gate choice"), save("Fence paint"), "Saved.");
+    expect((await gateway.send("alice", "Note these.", { clientSendId: "note-job" })).status).toBe(202);
+    const page = await list(gateway, "alice");
+    const id = (text: string) => page.find((item) => item.text === text)!.id;
+
+    /** One job run with a tag and a close. Returns the text of both results. */
+    const jobRun = async (jobId: string, more: { team: true } | { owner: string }) => {
+      gateway.requests.length = 0;
+      gateway.script({ tool: "tool_search", args: { query: "open_loops_withdraw open_loops_tag", limit: 5 } },
+        { tool: "open_loops_tag", args: { id: id("Gate choice"), waitsOn: "user", question: "Which gate?" }, id: jobId + "-tag" },
+        { tool: "open_loops_withdraw", args: { id: id("Fence paint"), reason: "Painted." }, id: jobId + "-close" }, "Told.");
+      await inputs.runJobTick!({ ...tick(jobId), ...more, signal: new AbortController().signal });
+      return vi.waitFor(() => [jobId + "-tag", jobId + "-close"].map((callId) => {
+        const message = gateway.requests.flatMap(({ messages }) => messages)
+          .find((item) => item.role === "toolResult" && item.toolCallId === callId) as { content: { text?: string }[] } | undefined;
+        expect(message).toBeDefined();
+        return message!.content.map(({ text }) => text ?? "").join("");
+      }), { timeout: 15_000 });
+    };
+
+    const refusal = "<harness>\n[error] No item has this id.\n</harness>";
+    expect(await jobRun("team", { team: true })).toEqual([refusal, refusal]);
+    expect(rows(await list(gateway, "alice")).filter(([type]) => type === "loop"))
+      .toEqual([["loop", "quiet", "Gate choice"], ["loop", "quiet", "Fence paint"]]);
+
+    expect(await jobRun("mine", { owner: gateway.accountId("alice") })).toEqual(['{"status":"tagged"}', '{"status":"withdrawn"}']);
+    expect(rows(await list(gateway, "alice")).filter(([type]) => type === "loop"))
+      .toEqual([["loop", "waiting", "Which gate?"]]);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

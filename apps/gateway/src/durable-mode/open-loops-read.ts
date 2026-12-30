@@ -1,15 +1,17 @@
+import { getScheduler, hasSchedulerContext } from "@mage/extension-scheduler";
 import type { ExtensionAgentToolContext } from "@mage/shared";
 import { z } from "zod";
 import { agentsVisibleTo } from "../agent-management/visible-agents.js";
 import { CONFIG_DIR, getActiveAgents } from "../config/index.js";
+import type { LoopChange } from "../durable/memory.js";
 import { suffixOpenLoops } from "../relay/open-loops.js";
 import { fetchRemoteJson } from "../relay/remote.js";
 import { getLinkedGateways } from "../relay/state.js";
 import type { RemoteGateway } from "../relay/store.js";
-import { canUseRooms } from "../rooms/access.js";
+import { canUseRooms, roomPerson } from "../rooms/access.js";
 import { resolveWebBaseUrl } from "../util/web-url.js";
 import { assertMayGet, openLoopHost, refuse } from "./open-loop-post.js";
-import { compareOpenLoops, listOpenLoops, type OpenLoop, type OpenLoopsInput } from "./open-loops.js";
+import { compareOpenLoops, listOpenLoops, memoryDocument, memoryId, type MemoryLoopDetails, type OpenLoop, type OpenLoopsInput } from "./open-loops.js";
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible } from "./resolve.js";
 
@@ -39,14 +41,36 @@ function age(since: number, now: number) {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
+/**
+ * The team jobs of an agent that are off, and a check for one that is gone, by the `teamParent` of a memory
+ * document. A job that is now private gets no mark: its state belongs to its owner.
+ */
+async function jobMarks(agentId: string) {
+  if (!hasSchedulerContext()) return () => undefined;
+  const jobs = new Map((await getScheduler().list(agentId)).map((job) => [job.id, job]));
+  return (teamParent: string | undefined) => {
+    if (!teamParent?.startsWith("teamjob:")) return;
+    const job = jobs.get(teamParent.slice("teamjob:".length));
+    if (!job) return "deleted" as const;
+    return job.enabled || job.credentialMode === "owner" ? undefined : "disabled" as const;
+  };
+}
+
 type ListedLoop = OpenLoop & { gateway?: string };
+type LoopDetails = Map<string, MemoryLoopDetails>;
 
 /** One item as the agent reads it: names in place of IDs, and a full link. */
-function resultItem(item: ListedLoop, agentId: string, baseUrl: string, now: number) {
+function resultItem(item: ListedLoop, agentId: string, details: LoopDetails,
+  jobMark: Awaited<ReturnType<typeof jobMarks>>, baseUrl: string, now: number) {
   const { id, type, status, agent, gateway, place: { kind, room, thread }, text, due, at, href, source } = item;
+  const own = agent.id === agentId && !gateway;
+  const loop = own ? details.get(id) : undefined;
+  const job = jobMark(loop?.teamParent);
   return {
-    // Only what the agent can withdraw by ID: its own questions and posted items on this gateway.
-    ...(agent.id === agentId && !gateway && id.startsWith("q_") && { id }),
+    // Only what the agent can withdraw by ID: its own questions, posted items and memory loops on this gateway.
+    ...(own && (id.startsWith("q_") || loop) && { id }),
+    ...(loop && { note: loop.note, ...(loop.waitsOn !== undefined && { waitsOn: loop.waitsOn }) }),
+    ...(job && { job }),
     type, status, agent: agent.name, agentId: agent.id, ...(gateway && { gateway }),
     place: { kind, ...(room && { room: room.name }), ...(thread && { thread: thread.title }) },
     text, ...(due && { due }),
@@ -110,6 +134,26 @@ export async function shownInRun({ agent, config }: Pick<ExtensionAgentToolConte
 }
 
 /**
+ * Closes or tags one memory loop of the agent of the run, which the list of that run can show. `userId` is the
+ * person of the run. False for each other ID.
+ */
+export async function changeMemoryLoop(
+  run: Pick<ExtensionAgentToolContext, "agent" | "config">, userId: string, roomId: string | undefined, id: string, change: LoopChange,
+) {
+  const memory = memoryId(id);
+  if (memory?.agentId !== run.agent.id || !(await shownInRun(run, userId, roomId))?.has(id)) return false;
+  const input = await listInput(userId, run.config.extensions?.multiUser?.enabled === true);
+  const document = await memoryDocument(input, memory.agentId, memory.key);
+  if (!document) return false;
+  // Both checks run in the commit: the room can change while the list is read.
+  const allowed = () => document.stillOpen() && (!othersRead(roomId, userId) || document.roomId === roomId);
+  // Outside the private memory of the person, "user" names nobody on a shared gateway: store the name.
+  const named = change.action === "tag" && change.waitsOn === "user" && userId !== "local" && memory.key !== "user:" + userId
+    ? { ...change, waitsOn: roomPerson(userId).name } : change;
+  return openLoopHost()!.web.changeMemoryLoop(document.agent, memory.key, memory.topicId, named, allowed);
+}
+
+/**
  * The Open loops list for the person of a tool call. The host alone says who that is: nothing of it comes from the
  * arguments. Read only.
  */
@@ -125,7 +169,10 @@ export async function readOpenLoops({ agent, config, run }: ExtensionAgentToolCo
   // A room that others can read takes nothing from a linked gateway, so no request goes there.
   const linked = othersRead(roomId, userId) ? { items: [], missing: [] } : await linkedLoops();
   // The local list comes last: its access checks then hold for the answer, also after a slow linked gateway.
-  const local: ListedLoop[] = await listOpenLoops(await listInput(userId, multiUser));
+  const jobMark = await jobMarks(agent.id);
+  const details: LoopDetails = new Map();
+  const local: ListedLoop[] = await listOpenLoops({ ...await listInput(userId, multiUser),
+    onMemoryLoop: (id, loop) => details.set(id, loop) });
   // Who reads the room is checked after the reads, just before the answer.
   const shared = othersRead(roomId, userId);
   const items = shared ? local.filter((item) => ofRoom(item, roomId!)) : [...local, ...linked.items].sort(compareOpenLoops);
@@ -142,7 +189,7 @@ export async function readOpenLoops({ agent, config, run }: ExtensionAgentToolCo
   const now = Date.now();
   const baseUrl = resolveWebBaseUrl(config);
   return {
-    items: part.map((item) => resultItem(item, agent.id, baseUrl, now)),
+    items: part.map((item) => resultItem(item, agent.id, details, jobMark, baseUrl, now)),
     total: items.length, counts, remaining, missingGateways, questionCheck: questionCheckOn(),
     ...(notes.length > 0 && { note: notes.join(" ") }),
   };

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { applyKeeperResult, editTopic, emptyMemory, parseKeeperResult, putThreadDigest, renderMemory, threadDigest } from "./memory.js";
+import { applyKeeperResult, changeLoop, editTopic, emptyMemory, parseKeeperResult, putThreadDigest, renderMemory, threadDigest } from "./memory.js";
 
 function apply(doc: ReturnType<typeof emptyMemory>, reply: unknown, refs: ReadonlySet<string>) {
   return applyKeeperResult(doc, parseKeeperResult(reply), refs, 200);
@@ -347,4 +347,22 @@ it("keeps every loop that waits and caps the other loops at 12", () => {
   expect(kept.filter(({ waitsOn }) => waitsOn)).toHaveLength(13);
   expect(kept.filter(({ waitsOn }) => !waitsOn)).toHaveLength(12);
   expect(kept).toHaveLength(25);
+});
+
+it("tags a loop in a memory with more than 12 quiet loops, and removes none", () => {
+  const doc = {
+    ...emptyMemory(),
+    topics: Array.from({ length: 14 }, (_, index) =>
+      ({ id: "t_" + index, kind: "open" as const, title: "Bed " + index, note: "Dry.", refs: [] })),
+  };
+  const ids = doc.topics.map(({ id }) => id);
+
+  // Each quiet loop stays, also after the tag makes one quiet again.
+  expect(changeLoop(doc, "t_13", { action: "tag", waitsOn: "user", question: "Water it?" }, 300)).toBe(true);
+  expect(doc.topics.map(({ id }) => id)).toEqual(ids);
+  expect(doc.topics[13]).toEqual({ id: "t_13", kind: "open", title: "Bed 13", note: "Dry.", refs: [], updatedAt: 300,
+    waitsOn: "user", question: "Water it?" });
+  expect(changeLoop(doc, "t_13", { action: "tag", waitsOn: null }, 400)).toBe(true);
+  expect(doc.topics.map(({ id }) => id)).toEqual(ids);
+  expect(changeLoop(doc, "t_99", { action: "tag", waitsOn: null }, 400)).toBe(false);
 });

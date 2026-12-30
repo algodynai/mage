@@ -870,6 +870,9 @@ Slack and Mattermost places that are not a room have no page, so their loops are
   for 7 days. `at` in the body has no effect.
 - An agent closes a loop of the memory of its own conversation with `topics_update`. `resolve` and `drop`
   of an open loop need `note`, the reason, and take `answered`.
+- In a run with a person, an agent also closes and tags each of its own memory loops that
+  [the list of the run](#read-the-list-in-a-run) holds, from each conversation: `open_loops_withdraw` with `id`,
+  and `open_loops_tag`. A close by ID shows in `closed` and Undo puts it back.
 - A repeated close or Undo succeeds and changes nothing. An unknown ID and a forbidden ID
   both give 404.
 - Memory loops need no `maintenance` model.
@@ -901,10 +904,16 @@ Each item has `type`, `status`, `agent`, `agentId`, `gateway`, `place`, `text`, 
 `source`. `total` and `counts` cover the whole list. A question or posted item of the agent of the run on
 this gateway also has `id`, for `open_loops_withdraw`. The list has no closed items.
 
+A memory loop of the agent of the run on this gateway also has `id` and `note`, and `waitsOn` when it is set. A loop
+in the memory of a team job also has `job: "disabled"` or `job: "deleted"` when the job is off or gone. A paused job
+and a finished one-time job are `disabled`. A pause can end by itself, so the mark is a hint. A job that is now
+private gets no mark. A private job, and each job of a single-user gateway, saves its loops in the private memory of
+its owner, without the job, so these loops get no mark.
+
 #### Post and withdraw
 
 An agent posts a question or a loop with the `open_loops_post` tool, and withdraws it with
-`open_loops_withdraw`. A job script calls the same tools on `POST /internal/tools`, or uses
+`open_loops_withdraw`. It tags a memory loop with `open_loops_tag`. A job script calls the same tools on `POST /internal/tools`, or uses
 [`mage open-loops`](cli.md#open-loops). The tools exist for agents that can run in continuous sessions.
 Native subagents do not get them.
 
@@ -916,9 +925,19 @@ Native subagents do not get them.
   `person?`. `answered: true` says that the person answered the question, here or elsewhere. The item goes to
   `closed` with the reason.
   - By `id`: only an item that `open_loops_list` can show in this run. A run without a person cannot use `id`.
+    `id` also takes the ID of a memory loop of the agent. The gateway closes it in memory, with the reason. Each
+    person who can open a room or team memory can read the reason.
   - By `key`: from any run of the agent. In a room that other people can read, only an item that the list of
     the run shows. A room run without a person withdraws nothing.
   - An unknown item, an item of another agent and a hidden item give the same message.
+- `open_loops_tag`: `id` (a memory loop of the list), `waitsOn` (`user` for the person of the run, the name of
+  another person, or `null` to clear all three waiting fields, at most 100 characters), `question` (one sentence, at
+  most 240 characters, required unless `waitsOn` is `null`) and `due?` (`YYYY-MM-DD`; left out, the stored date
+  stays). The result is `{ status: "tagged" }`.
+  - It changes only the waiting fields and the date of the loop. It removes no other loop.
+  - Outside the private memory of the person, a multi-user gateway stores their name in place of `user`.
+  - Each person who can open a room or team memory can read the question.
+  - Only a run with a person can use it. It follows the access rules of a withdraw by `id`.
 - A scheduled job with the delivery target `openLoops` posts an item with the key `job:<job id>`. Its context starts with the count and the time of the last run. A tool call, a job script and these routes cannot change or withdraw it, also with the same key.
 - Outside a run, `POST /api/me/open-loops/posts` posts and `DELETE` on the same path
   withdraws. The JSON body is `agent` and the fields of the tool (a withdraw takes no `id`). The result is the same.

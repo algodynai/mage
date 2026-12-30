@@ -1,7 +1,7 @@
 import type { DeliverySink, Extension, ExtensionAgentToolContext } from "@mage/shared";
 import { z } from "zod";
 import { readOpenLoops } from "./open-loops-read.js";
-import { openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
+import { openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, tagOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { durableAgentEligible } from "./resolve.js";
 
 const postDescription =
@@ -13,7 +13,8 @@ const postDescription =
 
 const listDescription =
   "Read the open loops of the person who started this run: what waits for them, what is new, who works and what is open. " +
-  "Use it for \"what is open?\" and \"what waits for me?\". It changes nothing.";
+  "Use it for \"what is open?\" and \"what waits for me?\". It changes nothing. " +
+  "Close one of your items by id with open_loops_withdraw, or tag one of your memory loops with open_loops_tag.";
 
 const text = (maxLength: number, description?: string) => ({ type: "string", maxLength, ...(description && { description }) });
 const key = text(200, "Names the topic, for example the Linear issue.");
@@ -97,13 +98,33 @@ export const openLoopsExtension: Extension = {
       },
       {
         name: "open_loops_withdraw",
-        description: "Withdraw your item when it is settled: one that you posted, by key, or a question of open_loops_list, by id. " +
-          "The person reads the reason.",
+        description: "Withdraw your item when it is settled: one that you posted, by key, or a question or a memory loop of open_loops_list, by id. " +
+          "The person reads the reason. Other people who can open a room or team memory can read it too, so write no private detail there.",
         parameters: parameters(["reason"], {
           key, id: { type: "string", description: "From open_loops_list, instead of key." }, reason: text(2_000, "One line."),
           answered: { type: "boolean", description: "True when the person answered it, here or elsewhere." },
         }, multiUser),
         execute: async (args, call) => withdrawOpenLoop(postingRun(call), args),
+      },
+      {
+        name: "open_loops_tag",
+        description: "Set who one of your memory loops of open_loops_list waits for, by id. Use it when an old loop needs a person. " +
+          "Other people who can open a room or team memory can read the question, so write no private detail there.",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "A memory loop from open_loops_list." },
+            waitsOn: {
+              anyOf: [{ type: "string", maxLength: 100 }, { type: "null" }],
+              description: "\"user\" for the person of this run, the name of another person, or null to clear the tag.",
+            },
+            question: text(240, "One sentence that makes sense without the chat. Required unless waitsOn is null."),
+            due: { type: "string", description: "YYYY-MM-DD. Left out, the stored date stays." },
+          },
+          required: ["id", "waitsOn"],
+          additionalProperties: false,
+        },
+        execute: async (args, call) => tagOpenLoop(postingRun(call), args),
       },
     ];
   },

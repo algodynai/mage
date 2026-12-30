@@ -845,7 +845,7 @@ Node tests use synthetic agents, fake bearers, disposable `MAGE_HOME` directorie
 
 ## Extension view proxy
 
-Chat can display a linked gateway's captured extension page inline or in the side panel. The locally resolved chat agent supplies the gateway and the captured frame supplies the extension ID and page path. The path must be within `/x/<extensionId>` and contain neither a query string nor a fragment.
+Chat can display a linked gateway's captured extension page inline or in the side panel. The locally resolved chat agent supplies the gateway and the captured frame supplies the extension ID and page path. The page of a linked [sidebar item](web-ui.md#items-of-extensions), and of a New entry, also opens in the main area. There the open address supplies the gateway and the extension, and the item list supplies the page path. The path must be within `/x/<extensionId>` and contain neither a query string nor a fragment.
 
 | Route | Contract |
 | --- | --- |

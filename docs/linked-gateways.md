@@ -34,6 +34,7 @@ the list stays. See [open threads](api.md#open-threads). Their places, groups an
 ## Extension items of a linked gateway
 
 This gateway reads the [sidebar items of extensions](api.md#sidebar-items-of-extensions) of each linked gateway.
+The sidebar and the group page show these items with the name of their gateway. See [items of extensions](web-ui.md#items-of-extensions).
 The linked gateway gives only its own extensions. It gives only the items of the account of the link, or of `local`
 when it has no sign-in. Renames and row actions go to that gateway, which checks them there.
 

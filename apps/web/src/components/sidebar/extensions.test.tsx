@@ -296,3 +296,193 @@ describe("an extension that changes its answer", () => {
     expect(row("Plum jam").textContent).toBe("Plum jam");
   });
 });
+
+const studio = (items: object[] = [{ ...plum, key: "ext/Mac-Studio/pantry/jar/plum%20jam" }], rest: object = {}) =>
+  ({ gateway: "Mac-Studio", status: "ok", extensions: [{ ...pantry(items), ...rest }] });
+const away = { gateway: "Mac-Studio", status: "unavailable" };
+const giveBoth = (local: object[], ...linked: object[]) => { answer = () => Response.json({ extensions: local, linked }); };
+
+describe("items of a linked gateway", () => {
+  it("shows the name of the gateway, with a row of its own for the same ID", async () => {
+    giveBoth([pantry([plum])], studio());
+    const { view } = await mount("/items/Mac-Studio/pantry/jar/plum%20jam");
+    await vi.waitFor(() => expect(view.getAllByRole("link", { name: /^Plum jam/ }).length).toBeGreaterThan(0));
+    const rows = view.getAllByRole("link", { name: /^Plum jam/ });
+    expect(rows.map((row) => [row.getAttribute("href"), row.textContent, row.getAttribute("aria-current")])).toEqual([
+      ["/items/pantry/jar/plum%20jam", "Plum jam1h", null],
+      ["/items/Mac-Studio/pantry/jar/plum%20jam", "Plum jam@Mac-Studio, on Mac-Studio1h", "page"],
+    ]);
+  });
+});
+
+describe("following a linked gateway", () => {
+  it("drops the items of a gateway that goes offline, and brings them back, without a reload", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    giveBoth([], studio());
+    const { view, shown } = await mount();
+    await shown("Plum jam");
+    // Nothing tells the browser that the gateway went away: only the timer can.
+    giveBoth([], away);
+    vi.advanceTimersByTime(15_000);
+    await vi.waitFor(() => expect(view.queryByRole("link", { name: /^Plum jam/ })).toBeNull());
+    giveBoth([], studio());
+    vi.advanceTimersByTime(15_000);
+    await shown("Plum jam");
+  });
+});
+
+describe("a read with the same answer", () => {
+  it("leaves the open New menu and its focus", async () => {
+    giveBoth([pantry([])], studio([]));
+    const { menu } = await mount();
+    await vi.waitFor(() => expect(calls).toContain("/api/me/sidebar-extensions"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const create = menu("New");
+    const entry = create.getAllByText("New jar")[0]!.closest<HTMLElement>("a, button")!;
+    entry.focus();
+    const reads = calls.filter((url) => url === "/api/me/sidebar-extensions").length;
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(calls.filter((url) => url === "/api/me/sidebar-extensions").length).toBe(reads + 1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.activeElement).toBe(entry);
+    expect(entry.isConnected).toBe(true);
+  });
+});
+
+const newJar = "/items/new?entry=%2Fx%2Fpantry%2Fnew";
+
+describe("New with linked gateways", () => {
+  async function open(local: object[], ...linked: object[]) {
+    giveBoth(local, ...linked);
+    const mounted = await mount();
+    await vi.waitFor(() => expect(calls).toContain("/api/me/sidebar-extensions"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return mounted;
+  }
+
+  it("asks for the gateway when several have the entry, and starts again after a close", async () => {
+    const { view, menu } = await open([pantry([])], studio([], { entries: [{ name: "New crock", icon: "plus", path: "/x/pantry/new" }] }));
+    const create = menu("New");
+    expect(create.queryByRole("link", { name: "New jar" })).toBeNull();
+    expect(create.queryByText("New crock")).toBeNull();
+    create.getByRole("button", { name: "New jar" }).click();
+    expect(create.getByText("New jar on")).toBeTruthy();
+    expect(create.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["This computer", newJar], ["Mac-Studio", newJar + "&gateway=Mac-Studio"],
+    ]);
+    expect(create.queryByRole("button", { name: "New group" })).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("This computer"));
+    view.getByRole("button", { name: "New" }).click();
+    expect(menu("New").getByRole("button", { name: "New jar" })).toBeTruthy();
+  });
+
+  it("opens the page at once when only one gateway has the entry", async () => {
+    const { menu } = await open([], studio([]));
+    expect(menu("New").getByRole("link", { name: "New jar" }).getAttribute("href")).toBe(newJar + "&gateway=Mac-Studio");
+  });
+});
+
+describe("Add with linked gateways", () => {
+  it("asks in place of all its content, with the group in each address, also after a read", async () => {
+    stored = { items: [], pinned: [], groups: [{ id: "g1", name: "Autumn", items: [] }] };
+    giveBoth([pantry([plum])], studio([]));
+    await saveDurableMode(true);
+    const container = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => <Router><Route path="*" component={() =>
+      <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><GroupPage groupId="g1" sources={sidebarSources({
+        selectedPath: "/groups/g1", visible: true, screen: {}, now: Date.now(), relativeTime: () => "1h",
+      })} /></>}</PageToolbarSlot>} /></Router>, container);
+    (await within(container).findByRole("button", { name: "Add" })).click();
+    const add = within(await within(document.body).findByRole("group", { name: "Add to group" }));
+    (await add.findByRole("button", { name: "New jar" })).click();
+    expect(add.queryByRole("searchbox")).toBeNull();
+    expect(add.queryByText("Move to this group")).toBeNull();
+    expect(add.getByText("New jar on")).toBeTruthy();
+    const choices = () => add.getAllByRole("link").map((link) => link.getAttribute("href"));
+    expect(choices()).toEqual([newJar + "&group=g1", newJar + "&gateway=Mac-Studio&group=g1"]);
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("This computer"));
+    // A changed answer keeps the question.
+    giveBoth([pantry([figs])], studio([], { entries: [] }));
+    const reads = calls.filter((url) => url === "/api/me/sidebar-extensions").length;
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(calls.filter((url) => url === "/api/me/sidebar-extensions").length).toBe(reads + 1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(add.getByText("New jar on")).toBeTruthy();
+  });
+});
+
+describe("row actions of a linked item", () => {
+  const relay = "/api/relay/gateways/Mac-Studio/api/me/sidebar-extensions/action";
+  const silent = "The gateway “Mac-Studio” did not answer.";
+
+  async function linked(response: () => Response) {
+    giveBoth([], studio([{ ...plum, key: "ext/Mac-Studio/pantry/jar/plum%20jam" }]));
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== relay) return base(input, init);
+      calls.push(relay);
+      posts.push(JSON.parse(String(init!.body)));
+      return response();
+    }));
+    const mounted = await mount();
+    await mounted.shown("Plum jam");
+    return mounted;
+  }
+
+  it("renames through the gateway of the item", async () => {
+    const { view, menu } = await linked(() => Response.json({ ok: true }));
+    menu("Plum jam menu").getByRole("button", { name: "Rename" }).click();
+    const field = view.getByRole("textbox", { name: "Jar name" }) as HTMLInputElement;
+    field.value = "Quince";
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(posts).toEqual([{ extension: "pantry", type: "jar", id: "plum jam", rename: "Quince" }]));
+    expect(calls).toContain(relay);
+  });
+
+  it("says that the gateway did not answer, and never shows a code", async () => {
+    let error = "gateway_offline";
+    const { view, menu } = await linked(() => Response.json({ error }, { status: 502 }));
+    menu("Plum jam menu").getByRole("button", { name: "Throw out" }).click();
+    const dialog = within(view.getByRole("alertdialog", { name: "Throw this jar out?" }));
+    const confirm = () => dialog.getByRole("button", { name: "Throw out" }).click();
+    confirm();
+    await vi.waitFor(() => expect(dialog.getByRole("alert").textContent).toBe(silent));
+    error = "This jar is stuck.";
+    confirm();
+    await vi.waitFor(() => expect(dialog.getByRole("alert").textContent).toBe("This jar is stuck."));
+    error = "invalid_request";
+    confirm();
+    await vi.waitFor(() => expect(dialog.getByRole("alert").textContent).toBe("The action failed."));
+  });
+
+  it("says the same when no answer comes", async () => {
+    const { view, menu } = await linked(() => { throw new TypeError("Failed to fetch"); });
+    menu("Plum jam menu").getByRole("button", { name: "Throw out" }).click();
+    const dialog = within(view.getByRole("alertdialog", { name: "Throw this jar out?" }));
+    dialog.getByRole("button", { name: "Throw out" }).click();
+    await vi.waitFor(() => expect(dialog.getByRole("alert").textContent).toBe(silent));
+  });
+});
+
+describe("one gateway that lists an entry twice", () => {
+  it("still opens the page without a question", async () => {
+    const entry = { name: "New jar", icon: "plus", path: "/x/pantry/new" };
+    giveBoth([{ ...pantry([]), entries: [entry, entry] }]);
+    const { menu } = await mount();
+    await vi.waitFor(() => expect(calls).toContain("/api/me/sidebar-extensions"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(menu("New").getByRole("link", { name: "New jar" }).getAttribute("href")).toBe(newJar);
+  });
+});
+
+describe("the failure text of a local action", () => {
+  it("shows as the extension wrote it", async () => {
+    const { view, menu, shown } = await mount();
+    await shown("Plum jam");
+    actionError = "shelf_full";
+    menu("Plum jam menu").getByRole("button", { name: "Throw out" }).click();
+    const dialog = within(view.getByRole("alertdialog", { name: "Throw this jar out?" }));
+    dialog.getByRole("button", { name: "Throw out" }).click();
+    await vi.waitFor(() => expect(dialog.getByRole("alert").textContent).toBe("shelf_full"));
+  });
+});

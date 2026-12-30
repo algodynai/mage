@@ -135,10 +135,16 @@
 /* The name is cut after the gateway name. */
 .durable-agent-gateway {
   flex: 0 1000 auto;
-  min-width: 0;
+  min-width: 2.5em;
   margin-left: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The name is cut only when it leaves the gateway no room. A shared shrink cuts it for a part of a pixel. */
+.durable-agent-line:has(.durable-agent-gateway) .durable-agent-name {
+  flex: none;
+  max-width: calc(100% - 2.5em - 5px);
 }
 
 .durable-agent-list .remote-agent-mark,

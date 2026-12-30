@@ -5,7 +5,7 @@ import { showToast } from "../../lib/toast";
 import { impersonationStatus } from "../ImpersonationBanner";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { iconName } from "../ui/Icon";
-import type { SidebarItem, SidebarSourceFactory } from "./items";
+import type { SidebarEntry, SidebarItem, SidebarSourceFactory } from "./items";
 
 type Found = { extension: AnsweredExtension; item: ExtensionItem };
 
@@ -27,6 +27,20 @@ export function extensionSource(props: {
     const [askError, setAskError] = createSignal("");
     const failed = (reason: unknown) => (reason as Error).message;
 
+    /** Entries with the same extension and path are one entry. The local one comes first, so it names it. */
+    const menu = createMemo(() => {
+      const merged = new Map<string, { name: string; icon: string; path: string; gateways: (string | undefined)[] }>();
+      for (const extension of answeredExtensions()) {
+        for (const entry of extension.entries) {
+          const key = JSON.stringify([extension.id, entry.path]);
+          const known = merged.get(key);
+          if (known) { if (!known.gateways.includes(extension.gateway)) known.gateways.push(extension.gateway); }
+          else merged.set(key, { name: entry.name, icon: entry.icon, path: entry.path, gateways: [extension.gateway] });
+        }
+      }
+      return [...merged.values()];
+    }, undefined, { equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next) });
+
     const items = new Map<string, SidebarItem>();
     function extensionItem(key: string, first: Found): SidebarItem {
       // A hidden item keeps its last data until its row is gone.
@@ -34,14 +48,15 @@ export function extensionSource(props: {
       const found = () => last = listed().get(key) ?? last;
       const item = () => found().item;
       const type = () => found().extension.types.find(({ id }) => id === item().type);
-      const target = () => ({ extension: found().extension.id, type: item().type, id: item().id });
-      const href = () => extensionItemHref(found().extension.id, item().type, item().id);
+      const target = () => ({ gateway: found().extension.gateway, extension: found().extension.id, type: item().type, id: item().id });
+      const href = () => extensionItemHref(found().extension.id, item().type, item().id, found().extension.gateway);
       return {
         key,
         get face() { return { icon: iconName(type()?.icon) }; },
         get name() { return item().title; },
         get about() { return type()?.name; },
         get preview() { return item().lastMessage; },
+        get gateway() { return found().extension.gateway; },
         get href() { return href(); },
         get unread() { return item().unread === true; },
         get working() { return item().working === true; },
@@ -93,12 +108,13 @@ export function extensionSource(props: {
         return item;
       },
       loaded: () => extensionAnswers() !== undefined,
-      entries: (group) => readOnly() ? [] : answeredExtensions().flatMap((extension) => extension.entries.map((entry) => ({
-        label: entry.name,
-        icon: iconName(entry.icon),
-        order: 3,
-        href: "/items/new?" + new URLSearchParams({ entry: entry.path, ...(group ? { group } : {}) }),
-      }))),
+      entries: (group) => readOnly() ? [] : menu().map(({ name, icon, path, gateways }): SidebarEntry => {
+        const href = (gateway?: string) => "/items/new?" + new URLSearchParams(
+          { entry: path, ...(gateway === undefined ? {} : { gateway }), ...(group ? { group } : {}) });
+        const entry = { label: name, icon: iconName(icon), order: 3 };
+        if (gateways.length === 1) return { ...entry, href: href(gateways[0]) };
+        return { ...entry, title: `${name} on`, choices: gateways.map((gateway) => ({ label: gateway ?? "This computer", href: href(gateway) })) };
+      }),
       overlay: () => (
         <Show when={asking()}>{(ask) =>
           <ConfirmDialog title={ask().question} confirmLabel={ask().label} error={askError()}

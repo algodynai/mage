@@ -42,7 +42,7 @@ export type FrameViewProps = {
   stage?: boolean;
   /** A remote dashboard link of the same gateway. Without it, the frame shows the new dashboard itself. */
   onNavigate?: (next: { id: string; query: string }) => void;
-  /** A message that the window of this local frame sends. Its origin is opaque, so the window is the check. */
+  /** A message that the window of this frame sends. Its origin is opaque, so the window is the check. A linked dashboard sends none. */
   onMessage?: (data: unknown) => void;
 };
 
@@ -62,7 +62,8 @@ export function FrameView(props: FrameViewProps) {
         {(target) => <RemoteFrameView {...props} target={target()} />}
       </Match>
       <Match when={remoteExtension()}>
-        {(target) => <RemoteExtensionFrameView target={target()} mode={props.mode} onExpand={props.onExpand} onCollapse={props.onCollapse} />}
+        {(target) => <RemoteExtensionFrameView target={target()} mode={props.mode} onExpand={props.onExpand} onCollapse={props.onCollapse}
+          renderHeader={props.renderHeader} onMessage={props.onMessage} />}
       </Match>
     </Switch>
   );

@@ -26,17 +26,32 @@ let writes: Arrangement[];
 let durable: boolean;
 let dispose: (() => void) | undefined;
 const give = (...extensions: object[]) => { answer = () => Response.json({ extensions }); };
+const studio = (items: object[] = [jar("plum", "Studio plum"), jar("figs", "Studio figs")], rest: object = {}) =>
+  ({ gateway: "Mac-Studio", status: "ok", extensions: [{ ...pantry(items), ...rest }] });
+const away = { gateway: "Mac-Studio", status: "unavailable" };
+const giveBoth = (local: object[], ...linked: object[]) => { answer = () => Response.json({ extensions: local, linked }); };
+const views = "/api/relay/extension-views";
+/** The linked page that the local gateway prepared for the nth view. */
+const viewOf = (n: number, path: string) => `${views}/${String(n).repeat(43)}${path}`;
+let prepared: { gateway: string; extensionId: string; url: string }[];
 
 beforeEach(() => {
   setCapabilitiesForTests({ multiUser: false });
   stored = { items: [], pinned: [], groups: [{ id: "g1", name: "Autumn", items: ["agent/connie"] }] };
   writes = [];
+  prepared = [];
   durable = true;
   give(pantry());
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/me/durable-mode") return Response.json({ enabled: durable, threadsAsTabs: true });
     if (url === "/api/me/sidebar-extensions") return answer();
+    if (url === views) {
+      const body = JSON.parse(String(init!.body));
+      prepared.push(body);
+      const pageUrl = viewOf(prepared.length, body.url);
+      return Response.json({ handle: pageUrl.split("/")[4], pageUrl, gateway: body.gateway, expiresAt: "2030-01-01T00:00:00.000Z" }, { status: 201 });
+    }
     if (url === "/api/me/sidebar-arrangement") {
       if (init?.method === "PUT") writes.push(stored = JSON.parse(String(init.body)));
       return Response.json(stored);
@@ -62,7 +77,7 @@ async function mount(path: string) {
   await saveDurableMode(durable);
   history.replaceState(null, "", path);
   const container = document.body.appendChild(document.createElement("div"));
-  dispose = render(() => <><ToastHost /><Router><Route path={["/items/new", "/items/:extension/:type/:id"]} component={() =>
+  dispose = render(() => <><ToastHost /><Router><Route path={["/items/new", "/items/:extension/:type/:id", "/items/:gateway/:extension/:type/:id"]} component={() =>
     <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><ExtensionItem /></>}</PageToolbarSlot>} /></Router></>, container);
   const view = within(container);
   const frame = () => container.querySelector("iframe");
@@ -229,5 +244,81 @@ describe("the messages of a page", () => {
     window.dispatchEvent(new PopStateEvent("popstate"));
     await settle();
     expect(location.pathname).toBe("/items/pantry/jar/other");
+  });
+});
+
+describe("the page of a linked item", () => {
+  const path = "/items/Mac-Studio/pantry/jar/plum";
+
+  it("shows the title, the gateway, Reload, and the page of that gateway", async () => {
+    giveBoth([pantry()], studio());
+    const { view, container, frame, framed } = await mount(path);
+    await framed(viewOf(1, "/x/pantry/jar/plum"));
+    expect(prepared).toEqual([{ gateway: "Mac-Studio", extensionId: "pantry", url: "/x/pantry/jar/plum" }]);
+    const header = within(container.querySelector("header")!);
+    expect(header.getByRole("heading", { name: "Studio plum" })).toBeTruthy();
+    expect(header.getByText("@Mac-Studio")).toBeTruthy();
+    expect(view.getAllByRole("button", { name: "Reload" })).toHaveLength(1);
+    expect(frame()!.getAttribute("title")).toBe("Studio plum view");
+    header.getByRole("button", { name: "Reload" }).click();
+    await framed(viewOf(2, "/x/pantry/jar/plum"));
+  });
+
+  it("opens the local item with the same ID at the local address", async () => {
+    giveBoth([pantry()], studio());
+    const { view, framed } = await mount("/items/pantry/jar/plum");
+    await framed("/x/pantry/jar/plum");
+    expect(view.getByRole("heading", { name: "Plum jam" })).toBeTruthy();
+    expect(view.queryByText("@Mac-Studio")).toBeNull();
+    expect(view.queryByRole("button", { name: "Reload" })).toBeNull();
+  });
+
+  it("keeps the open page over a missed read of its gateway or its extension", async () => {
+    giveBoth([], studio());
+    const { frame, framed } = await mount(path);
+    await framed(viewOf(1, "/x/pantry/jar/plum"));
+    const first = frame();
+    for (const missed of [away, studio([], { status: "unavailable" })]) {
+      giveBoth([pantry()], missed);
+      changed();
+      await settle();
+      expect(frame()).toBe(first);
+    }
+    expect(prepared).toHaveLength(1);
+  });
+
+  it("says that the gateway of a missing item can be offline", async () => {
+    giveBoth([pantry()], away);
+    const { view } = await mount(path);
+    await vi.waitFor(() => expect(view.getByText(unavailable)).toBeTruthy());
+    expect(view.getByText("Its gateway can be offline, its extension can be off or not answering, or you can’t open it.")).toBeTruthy();
+  });
+
+  it("opens an item of the same gateway and extension on navigate", async () => {
+    giveBoth([pantry()], studio());
+    const { framed, post } = await mount(path);
+    await framed(viewOf(1, "/x/pantry/jar/plum"));
+    const other = document.body.appendChild(document.createElement("iframe"));
+    post({ type: "mage:navigate", item: { type: "jar", id: "figs" } }, other.contentWindow);
+    await settle();
+    expect(location.pathname).toBe(path);
+    post({ type: "mage:navigate", item: { type: "jar", id: "figs" }, gateway: "elsewhere" });
+    await framed(viewOf(2, "/x/pantry/jar/figs"));
+    expect(location.pathname).toBe("/items/Mac-Studio/pantry/jar/figs");
+  });
+
+  it("replaces the entry page of a gateway with a created item, first in the group", async () => {
+    giveBoth([pantry()], studio([{ ...jar("figs", "Studio figs"), key: "ext/Mac-Studio/pantry/jar/figs" }]));
+    history.pushState(null, "", path);
+    const before = history.length;
+    const { view, framed, post } = await mount("/items/new?entry=%2Fx%2Fpantry%2Fnew&gateway=Mac-Studio&group=g1");
+    await framed(viewOf(1, "/x/pantry/new"));
+    expect(view.getByRole("heading", { name: "New jar" })).toBeTruthy();
+    expect(view.getByText("@Mac-Studio")).toBeTruthy();
+    post({ type: "mage:created", item: { type: "jar", id: "figs" } });
+    await framed(viewOf(2, "/x/pantry/jar/figs"));
+    expect(location.pathname).toBe("/items/Mac-Studio/pantry/jar/figs");
+    expect(history.length).toBe(before);
+    expect(writes.at(-1)!.groups[0]!.items).toEqual(["ext/Mac-Studio/pantry/jar/figs", "agent/connie"]);
   });
 });

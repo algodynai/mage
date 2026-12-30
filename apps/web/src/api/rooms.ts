@@ -52,7 +52,7 @@ export async function listRooms(gateway: GatewayName, { archived = false } = {})
 
 
 // Codes of the relay for a linked gateway that it cannot reach.
-const linkedAway = ["gateway_offline", "remote_timeout", "unknown_gateway", "relay_unavailable"];
+export const linkedAway = ["gateway_offline", "remote_timeout", "unknown_gateway", "relay_unavailable"];
 
 /** Throws an error whose message is ready to show. It never contains an error code. */
 async function rename<T>(room: RoomRef, what: "room" | "thread", suffix: string, init: RequestInit): Promise<T> {

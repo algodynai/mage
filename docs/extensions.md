@@ -334,8 +334,19 @@ An extension can give items of its own to the sidebar: items for each person,
 entries for the New and Add menus, and row actions. It gives data, and Mage draws
 the row. The gateway serves the items on
 [`/api/me/sidebar-extensions`](api.md#sidebar-items-of-extensions). The web app
-shows the items of this gateway in the sidebar and on the group page. A click
-opens the page of the item in the frame of the main area.
+shows the items of this gateway and of [linked gateways](linked-gateways.md#extension-items-of-a-linked-gateway)
+in the sidebar and on the group page. A click opens the page of the item in the
+frame of the main area.
+
+**A page on a linked gateway.** The local gateway loads it through the
+[proxy for linked pages](relay-configuration.md#extension-view-proxy), which is
+strict:
+
+- The page is one exact address without a query. A write goes one segment below it.
+- A link to another page does not load. Use [*navigate*](#pages-in-the-frame).
+- Scripts and styles must be inline, or come from the assets that Mage gives to
+  dashboards (`/d-assets/`). Images must be `data:` or `blob:`.
+- The page gets no `mage-theme` cookie, so it has the theme of the system.
 
 **Access.** The gateway cannot check who may see an item, because it does not
 know the items. `getSidebar` must return only what that person may open. The page

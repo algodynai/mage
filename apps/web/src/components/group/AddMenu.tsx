@@ -1,8 +1,8 @@
 /* The Add menu of a group page: the entries of the sources, then the items that can move into the group. */
-import { A } from "@solidjs/router";
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { positionSidebarMenu } from "../AgentSidebar";
+import { EntryMenu } from "../sidebar/EntryMenu";
 import type { SidebarEntry, SidebarItem } from "../sidebar/items";
 import { Icon } from "../ui/Icon";
 
@@ -69,31 +69,22 @@ export function AddMenu(props: { entries: SidebarEntry[]; candidates: Candidate[
               (element.querySelector<HTMLElement>("input") ?? element.querySelector<HTMLElement>("a, button"))?.focus({ preventScroll: true });
             });
           }}>
-          <For each={props.entries}>{(entry) => (
-            <Show when={entry.href} fallback={
-              <button type="button" class="session-action" onClick={() => { close(); entry.run?.(); }}>
-                <Icon name={entry.icon} aria-hidden="true" />{entry.label}
-              </button>
-            }>{(href) =>
-              <A class="session-action" href={href()} onClick={() => close()}>
-                <Icon name={entry.icon} aria-hidden="true" />{entry.label}
-              </A>
-            }</Show>
-          )}</For>
-          <Show when={props.candidates.length}>
-            <hr class="session-menu-separator" />
-            <div class="durable-group-menu-label">Move to this group</div>
-            <input type="search" class="group-add-search" aria-label="Find in the sidebar" placeholder="Find in the sidebar"
-              autocomplete="off" spellcheck={false} onInput={(event) => setQuery(event.currentTarget.value)} />
-            <For each={found()}>{(candidate) => (
-              <button type="button" class="session-action group-add-item"
-                onClick={() => { close(true); props.move(candidate.item); }}>
-                {face(candidate.item)}
-                <span class="group-add-name">{candidate.item.name}</span>
-                <Show when={candidate.group}><span class="group-add-group">{candidate.group}</span></Show>
-              </button>
-            )}</For>
-          </Show>
+          <EntryMenu entries={props.entries} onPick={() => close()} onAsk={place}>
+            <Show when={props.candidates.length}>
+              <hr class="session-menu-separator" />
+              <div class="durable-group-menu-label">Move to this group</div>
+              <input type="search" class="group-add-search" aria-label="Find in the sidebar" placeholder="Find in the sidebar"
+                autocomplete="off" spellcheck={false} onInput={(event) => setQuery(event.currentTarget.value)} />
+              <For each={found()}>{(candidate) => (
+                <button type="button" class="session-action group-add-item"
+                  onClick={() => { close(true); props.move(candidate.item); }}>
+                  {face(candidate.item)}
+                  <span class="group-add-name">{candidate.item.name}</span>
+                  <Show when={candidate.group}><span class="group-add-group">{candidate.group}</span></Show>
+                </button>
+              )}</For>
+            </Show>
+          </EntryMenu>
         </div>
       </Portal>
     </Show>

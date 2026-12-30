@@ -2,7 +2,7 @@
 import { useLocation, useNavigate, useParams } from "@solidjs/router";
 import { createEffect, createMemo, Match, onCleanup, Show, Switch } from "solid-js";
 import { durableModeSettled, useDurableMode } from "../api/durable-mode";
-import { FrameView } from "../components/chat/FrameView";
+import { FrameView, type FrameControls } from "../components/chat/FrameView";
 import { impersonationStatus } from "../components/ImpersonationBanner";
 import { PageToolbar } from "../components/PageToolbar";
 import { Button } from "../components/ui/Button";
@@ -10,7 +10,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { Icon, iconName, type IconName } from "../components/ui/Icon";
 import { capabilities } from "../lib/capabilities";
 import { buildTitle } from "../lib/document-title";
-import { answeredExtensions, extensionAnswers, extensionItemHref, extensionReadFailed, readExtensionItems, watchExtensionItems } from "../lib/extension-items";
+import { answeredExtensions, awayGateways, extensionAnswers, extensionItemHref, extensionReadFailed, readExtensionItems, watchExtensionItems } from "../lib/extension-items";
 import { decodeRouteParam } from "../lib/path";
 import { putAtTopOfGroup, sidebarArrangement } from "../lib/sidebar-arrangement";
 import { showToast } from "../lib/toast";
@@ -23,7 +23,7 @@ function parseMessage(data: unknown) {
   return { created: type === "mage:created", type: item.type, id: item.id };
 }
 
-type Page = { address: string; extension: string; title: string; icon: IconName; url: string };
+type Page = { address: string; gateway?: string; extension: string; title: string; icon: IconName; url: string };
 
 export function ExtensionItem() {
   const durable = useDurableMode();
@@ -41,32 +41,41 @@ export function ExtensionItem() {
 
 function ItemPage() {
   const location = useLocation();
-  const params = useParams<{ extension?: string; type?: string; id?: string }>();
+  const params = useParams<{ gateway?: string; extension?: string; type?: string; id?: string }>();
   watchExtensionItems(() => true);
 
   const entryPath = () => params.extension === undefined ? String(location.query.entry ?? "") : undefined;
-  const address = () => entryPath() ?? JSON.stringify([params.extension, params.type, params.id].map((part) => decodeRouteParam(part!)));
+  /** The linked gateway of the open address. Absent for a local page. */
+  const gateway = (): string | undefined => {
+    if (entryPath() !== undefined) return location.query.gateway === undefined ? undefined : String(location.query.gateway);
+    return params.gateway === undefined ? undefined : decodeRouteParam(params.gateway);
+  };
+  const address = () => JSON.stringify([gateway() ?? null,
+    ...(entryPath() !== undefined ? [entryPath()] : [params.extension, params.type, params.id].map((part) => decodeRouteParam(part!)))]);
   /** The page of the open address in the last answer. */
   const answered = (): Page | undefined => {
     const path = entryPath();
     for (const extension of answeredExtensions()) {
+      if (extension.gateway !== gateway()) continue;
+      const shared = { address: address(), gateway: extension.gateway, extension: extension.id };
       if (path !== undefined) {
         // The server refuses a change while a person is viewed as another one.
         if (impersonationStatus()?.active) return;
         const entry = extension.entries.find((other) => other.path === path);
-        if (entry) return { address: address(), extension: extension.id, title: entry.name, icon: iconName(entry.icon), url: entry.path };
+        if (entry) return { ...shared, title: entry.name, icon: iconName(entry.icon), url: entry.path };
       } else if (extension.id === decodeRouteParam(params.extension!)) {
         const item = extension.items.find((other) => other.type === decodeRouteParam(params.type!) && other.id === decodeRouteParam(params.id!));
         const type = item && extension.types.find(({ id }) => id === item.type);
-        if (item) return { address: address(), extension: extension.id, title: item.title, icon: iconName(type?.icon), url: item.path };
+        if (item) return { ...shared, title: item.title, icon: iconName(type?.icon), url: item.path };
       }
     }
   };
-  // An open page stays while its extension misses a read, so the person keeps what they typed.
+  // An open page stays while its gateway or its extension misses a read, so the person keeps what they typed.
   const page = createMemo((previous: Page | undefined): Page | undefined => {
     const next = answered();
     if (next || previous?.address !== address()) return next;
-    const missed = extensionAnswers()?.some((entry) => entry.id === previous.extension && entry.status === "unavailable");
+    const missed = (previous.gateway !== undefined && awayGateways().includes(previous.gateway)) ||
+      extensionAnswers()?.some((entry) => entry.gateway === previous.gateway && entry.id === previous.extension && entry.status === "unavailable");
     return missed ? previous : undefined;
   });
 
@@ -79,7 +88,7 @@ function ItemPage() {
   let gone = false;
   onCleanup(() => { gone = true; });
 
-  async function onMessage(extension: string, data: unknown) {
+  async function onMessage({ extension, gateway }: Page, data: unknown) {
     const message = parseMessage(data);
     if (!message) return;
     const from = location.pathname + location.search;
@@ -88,7 +97,7 @@ function ItemPage() {
     const left = () => gone || location.pathname + location.search !== from;
     // This read starts after the message, so it has a new item.
     await readExtensionItems();
-    const answer = extensionReadFailed() ? undefined : answeredExtensions().find(({ id }) => id === extension);
+    const answer = extensionReadFailed() ? undefined : answeredExtensions().find((other) => other.id === extension && other.gateway === gateway);
     const item = answer?.items.find((other) => other.type === message.type && other.id === message.id);
     if (!item) {
       if (!left()) showToast("This item is not available.", "error");
@@ -101,31 +110,41 @@ function ItemPage() {
       if (group) await putAtTopOfGroup(item.key, group, item.title);
     }
     if (left()) return;
-    navigate(extensionItemHref(extension, item.type, item.id), { replace: message.created && fromEntry });
+    navigate(extensionItemHref(extension, item.type, item.id, gateway), { replace: message.created && fromEntry });
   }
+
+  /** The header of the frame that shows. A linked page can expire or fail, so it can be loaded again. */
+  const header = (controls: FrameControls) => (
+    <Show when={page()}>{(shown) =>
+      <PageToolbar>
+        <div class="item-toolbar">
+          <span class="item-tile" aria-hidden="true"><Icon name={shown().icon} /></span>
+          <h1>{shown().title}</h1>
+          <Show when={shown().gateway}>{(host) => <>
+            <span class="item-gateway">{"@" + host()}</span>
+            <Button variant="ghost" class="item-reload" icon="rotate-cw" aria-label="Reload" title="Reload"
+              disabled={controls.loading()} onClick={controls.reload}>{null}</Button>
+          </>}</Show>
+        </div>
+      </PageToolbar>
+    }</Show>
+  );
 
   return (
     <div class="item-page">
-      <Show when={page()}>{(shown) =>
-        <PageToolbar>
-          <div class="item-toolbar">
-            <span class="item-tile" aria-hidden="true"><Icon name={shown().icon} /></span>
-            <h1>{shown().title}</h1>
-          </div>
-        </PageToolbar>
-      }</Show>
       <Switch>
         <Match when={page()}>
           {/* Each address gets a new frame, so that one press on Back leaves the item. */}
           <Show when={JSON.stringify([page()!.address, page()!.url])} keyed>
-            <FrameView mode="panel" renderHeader={() => null} onMessage={(data) => void onMessage(page()!.extension, data)}
-              target={{ kind: "extension", extensionId: page()!.extension, key: page()!.address, url: page()!.url, title: page()!.title }} />
+            <FrameView mode="panel" renderHeader={header} onMessage={(data) => void onMessage(page()!, data)}
+              target={{ kind: "extension", gateway: page()!.gateway, extensionId: page()!.extension, key: page()!.address, url: page()!.url, title: page()!.title }} />
           </Show>
         </Match>
         <Match when={extensionAnswers()}>
           <EmptyState variant="page" icon="map-pin-off" title="This item is not available"
             actions={[{ label: "Go to Chats", href: "/" }]}>
-            Its extension can be off or not answering, or you can’t open it.
+            {gateway() === undefined ? "Its extension can be off or not answering, or you can’t open it."
+              : "Its gateway can be offline, its extension can be off or not answering, or you can’t open it."}
           </EmptyState>
         </Match>
         <Match when={extensionReadFailed()}>

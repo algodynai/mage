@@ -90,3 +90,31 @@ it("recovers from a hung prepare with Reload", async () => {
   getByRole(container, "button", { name: "Reload" }).click();
   expect((await findByTitle(container, "Project choices view")).getAttribute("src")).toContain(`/${handle}/`);
 });
+
+it("gives its reload to a custom header, which takes the place of the toolbar", async () => {
+  const views = [response(handle), response(laterHandle)];
+  fetchMock.mockImplementation((path) => Promise.resolve(path === NS ? views.shift()! : new Response('{"ok":true}')));
+  dispose = render(() => <RemoteExtensionFrameView target={target} mode="panel"
+    renderHeader={(controls) => <button type="button" disabled={controls.loading()} onClick={controls.reload}>Again</button>} />, container);
+  const frame = await findByTitle(container, "Project choices view");
+  expect(queryByRole(container, "button", { name: "Reload" })).toBeNull();
+  expect(container.textContent).not.toContain("Project choices");
+  getByRole(container, "button", { name: "Again" }).click();
+  await vi.waitFor(() => expect(container.querySelector("iframe")?.getAttribute("src")).toBe(`${NS}/${laterHandle}${target.url}`));
+  expect(frame.isConnected).toBe(false);
+  expect(releases()).toEqual([handle]);
+});
+
+it("takes a message only from the window of its own frame", async () => {
+  fetchMock.mockResolvedValueOnce(response(handle));
+  const onMessage = vi.fn();
+  dispose = render(() => <RemoteExtensionFrameView target={target} mode="panel" onMessage={onMessage} />, container);
+  const frame = await findByTitle(container, "Project choices view") as HTMLIFrameElement;
+  const other = document.body.appendChild(document.createElement("iframe"));
+  const post = (data: unknown, source: Window | null) => window.dispatchEvent(new MessageEvent("message", { data, source }));
+  post("other", other.contentWindow);
+  post("page", window);
+  post("own", frame.contentWindow);
+  other.remove();
+  expect(onMessage.mock.calls).toEqual([["own"]]);
+});

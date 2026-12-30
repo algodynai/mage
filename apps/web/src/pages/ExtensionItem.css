@@ -16,6 +16,7 @@
 
 .item-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
 .item-toolbar h1 {
+  min-width: 0;
   overflow: hidden;
   margin: 0;
   font-size: 15px;
@@ -35,9 +36,36 @@
   color: var(--ink-muted);
 }
 
+.item-gateway {
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: var(--type-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item-toolbar .item-reload {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-muted);
+}
+.item-toolbar .item-reload:enabled:hover { background: var(--hover); color: var(--ink); }
+
 .item-note { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px 32px; color: var(--ink-muted); }
 .item-note p { margin: 0; }
 
 @media (max-width: 768px) {
   .item-page { padding: 0; border-radius: 0; box-shadow: none; }
+  .item-toolbar .item-reload { width: 44px; height: 44px; }
 }

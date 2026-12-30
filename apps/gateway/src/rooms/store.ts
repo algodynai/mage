@@ -1468,6 +1468,13 @@ export class RoomStore {
     return this.thread(roomId, threadId);
   }
 
+  /** A person's title. It is never replaced: the first message fills only a missing title. */
+  renameThread(roomId: string, threadId: string, title: string): RoomThreadDescription | undefined {
+    this.open().prepare("UPDATE room_threads SET title = ? WHERE id = ? AND roomId = ?").run(title, threadId, roomId);
+    this.emit({ type: "renamed", roomId });
+    return this.thread(roomId, threadId);
+  }
+
   /**
    * Closes a thread and writes its digest into the room log. The digest producer is keyed by thread and generation,
    * so a retry or a repeated sweep never writes it twice.

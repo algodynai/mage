@@ -53,22 +53,24 @@ export function setRoomPin(room: RoomRef, pinned: boolean) {
 const linkedAway = ["gateway_offline", "remote_timeout", "unknown_gateway", "relay_unavailable"];
 
 /** Throws an error whose message is ready to show. It never contains an error code. */
-export async function renameRoom(room: RoomRef, name: string): Promise<RoomSummary> {
+async function rename<T>(room: RoomRef, what: "room" | "thread", suffix: string, init: RequestInit): Promise<T> {
   const { gateway } = room;
-  const failed = "Room could not be renamed.";
+  const failed = `${what === "room" ? "Room" : "Thread"} could not be renamed.`;
   const silent = gateway === undefined ? failed : `The gateway “${gateway}” did not answer.`;
-  const response = await apiFetch(roomPath(room, ""), { signal: AbortSignal.timeout(15_000), ...json("PATCH", { name }) })
+  const response = await apiFetch(roomPath(room, suffix), { signal: AbortSignal.timeout(15_000), ...init })
     .catch(() => { throw new Error(silent); });
-  const body = await response.json().catch(() => undefined) as (RoomSummary & { error?: string }) | undefined;
+  const body = await response.json().catch(() => undefined) as (T & { error?: string }) | undefined;
   if (response.ok && body) return body;
   const error = body?.error;
   if (gateway !== undefined && !error && (response.status === 404 || response.status === 405)) {
-    throw new Error(`The gateway “${gateway}” is too old to rename a room. Update it, then try again.`);
+    throw new Error(`The gateway “${gateway}” is too old to rename a ${what}. Update it, then try again.`);
   }
   if (error && linkedAway.includes(error)) throw new Error(silent);
   // A message of a gateway has words. One word alone, or words joined by "_", is a code.
   throw new Error(error && /\s/.test(error) ? `${failed} ${error}` : failed);
 }
+
+export const renameRoom = (room: RoomRef, name: string) => rename<RoomSummary>(room, "room", "", json("PATCH", { name }));
 
 export function archiveRoom(room: RoomRef, archived: boolean) {
   return roomRequest<{ archived: boolean }>(roomPath(room, "/archive"), { method: archived ? "PUT" : "DELETE" });
@@ -297,6 +299,10 @@ export async function startRoomThread(room: RoomRef, messageId?: string) {
 export async function closeRoomThread(room: RoomRef, { id, generation }: Pick<RoomThread, "id" | "generation">) {
   const closed = roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/close`), json("POST", { generation }));
   return rawRoomThread(await refreshingActivity(closed), room.gateway);
+}
+export async function renameRoomThread(room: RoomRef, id: string, title: string) {
+  const renamed = await rename<RoomThread>(room, "thread", `/threads/${encodeURIComponent(id)}/rename`, json("POST", { title }));
+  return rawRoomThread(renamed, room.gateway);
 }
 export async function reopenRoomThread(room: RoomRef, id: string) {
   const reopened = roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/reopen`), { method: "POST" });

@@ -2433,6 +2433,7 @@ describe("desktop relay: chat relay", () => {
         ["POST", thread + "/messages", { clientSendId: "one", message: "@pom hi" }, "/api/rooms/orchard/threads/th-1/messages"],
         ["POST", thread + "/close", { generation: 1 }, "/api/rooms/orchard/threads/th-1/close"],
         ["POST", thread + "/reopen", undefined, "/api/rooms/orchard/threads/th-1/reopen"],
+        ["POST", thread + "/rename", { title: "Frost notes" }, "/api/rooms/orchard/threads/th-1/rename"],
         ["POST", thread + "/agents/pom%40fake/stop", { runId: "run-1" }, "/api/rooms/orchard/threads/th-1/agents/pom/stop"],
         ["POST", thread + "/agents/pom%40fake/stop", undefined, "/api/rooms/orchard/threads/th-1/agents/pom/stop"],
         ["GET", thread + "/agents/pom%40fake/run", undefined, "/api/rooms/orchard/threads/th-1/agents/pom/run"],

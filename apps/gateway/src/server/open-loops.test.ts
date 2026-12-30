@@ -196,6 +196,8 @@ it("lists room and room thread replies, runs and quiet threads, and reads each o
       ["new", "room", "Eight pears.", href],
     ]);
     expect(items[2]).toMatchObject({ agent: { id: "pilot", name: "pilot" }, place: { room: { id: room.id, name: "Orchard" } } });
+    await call(gateway, "local", `${room.path}/threads/${herbs}/rename`, "POST", { title: "Drying shed" });
+    expect((await loops(gateway))[0]).toMatchObject({ place: { thread: { id: herbs, title: "Drying shed" } } });
     await call(gateway, "local", room.path, "PATCH", { name: "Apple orchard" });
     expect((await loops(gateway))[2]).toMatchObject({ place: { room: { id: room.id, name: "Apple orchard" } } });
     expect(await (await exchange(gateway, items[1]!.id)).json()).toMatchObject({

@@ -740,3 +740,94 @@ it("validates room file ownership and projects stored metadata in the thread fee
     await gateway.close();
   }
 }, 20_000);
+
+async function threadRooms(gateway: Gateway) {
+  const room = await roomFor(gateway, "alice");
+  await post(gateway, "alice", room.path + "/members", { userId: gateway.accountId("bob"), mode: "write" });
+  const { id } = await post(gateway, "alice", room.path + "/threads", {}, 201) as { id: string };
+  const thread = room.path + "/threads/" + id;
+  const rename = (user: User, body: object, target = thread) => gateway.request(user, target + "/rename", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  return { room, id, thread, rename };
+}
+
+it("renames a room thread for a member who can write and keeps the name after the first message", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, enableDurableMode: false });
+  try {
+    const { room, id, thread, rename } = await threadRooms(gateway);
+    const before = (await get(gateway, "alice", room.path + "/threads")).items[0];
+    const renamed = await rename("bob", { title: "  Harvest plan  " });
+    expect(renamed.status).toBe(200);
+    expect(await renamed.json()).toEqual({ ...before, title: "Harvest plan" });
+
+    await post(gateway, "alice", thread + "/messages", { clientSendId: "a1", message: "When do we pick the pears?" });
+    expect((await get(gateway, "bob", room.path + "/threads")).items).toMatchObject([{ id, title: "Harvest plan" }]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("refuses a thread rename without the right or a title, and cuts a long title to its first line", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, enableDurableMode: false });
+  try {
+    const { room, rename } = await threadRooms(gateway);
+    await post(gateway, "alice", room.path + "/members", { userId: gateway.accountId("dave"), mode: "read" });
+    expect((await rename("dave", { title: "Dave's plan" })).status).toBe(403);
+    expect((await rename("carol", { title: "Carol's plan" })).status).toBe(404);
+    const unknown = await rename("alice", { title: "Plan" }, room.path + "/threads/missing");
+    expect([unknown.status, await unknown.json()]).toEqual([404, { error: "Thread not found" }]);
+    for (const body of [{}, { title: "" }, { title: "   " }, { title: 7 }]) {
+      expect([body, (await rename("alice", body)).status]).toEqual([body, 400]);
+    }
+    expect((await get(gateway, "alice", room.path + "/threads")).items[0]).toMatchObject({ title: "New thread" });
+
+    expect((await rename("alice", { title: "\nsecond line" })).status).toBe(400);
+    expect(await (await rename("alice", { title: "  Plum jam \nsecond line" })).json()).toMatchObject({ title: "Plum jam" });
+    expect(await (await rename("alice", { title: "a".repeat(81) + "\nsecond line" })).json()).toMatchObject({ title: "a".repeat(80) });
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("tells the room about a new thread name, and renames a closed thread without moving its 24 hour close", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, enableDurableMode: false });
+  try {
+    const { room, thread, rename } = await threadRooms(gateway);
+    const [member, outsider] = [await gateway.socket("bob"), await gateway.socket("carol")];
+    for (const socket of [member, outsider]) {
+      socket.send({ type: "subscribeStatus" });
+      await socket.flush();
+    }
+    const nudges = (socket: typeof member) => socket.events.filter(({ type }) => type === "room_activity");
+    expect(nudges(member)).toEqual([]);
+    const closed = await post(gateway, "bob", thread + "/close", { generation: 1 });
+    await member.flush();
+    const before = nudges(member).length;
+
+    expect(await (await rename("alice", { title: "Frost notes" })).json()).toEqual({ ...closed, title: "Frost notes" });
+    await vi.waitFor(() => expect(nudges(member).length).toBeGreaterThan(before));
+    await outsider.flush();
+    expect(nudges(outsider)).toEqual([]);
+    expect(await post(gateway, "bob", thread + "/reopen")).toMatchObject({ title: "Frost notes", closed: false, generation: 2 });
+    expect((await feed(gateway, "alice", room.path)).items).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("starts no agent turn for a thread name that mentions an agent", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: false });
+  try {
+    const room = await roomFor(gateway, "local", true);
+    const { id } = await post(gateway, "local", room.path + "/threads", {}, 201);
+    const thread = room.path + "/threads/" + id;
+    expect(await post(gateway, "local", thread + "/rename", { title: "@pilot weigh the crates" }))
+      .toMatchObject({ title: "@pilot weigh the crates", working: false, workingAgents: [] });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(gateway.callCount()).toBe(0);
+    expect((await feed(gateway, "local", thread)).items).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);

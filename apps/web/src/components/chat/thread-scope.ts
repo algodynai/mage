@@ -30,6 +30,8 @@ export type ThreadApi = {
   allThreadsInMenu: boolean;
   /** The conversation takes no new thread (an archived room). Starting one is refused, existing threads stay readable. */
   canStart?(): boolean;
+  /** Says who may use `rename`. It can change after the bar exists, so the bar asks each time. */
+  canRename?(): boolean;
   /** Where the last known list is kept, to show it before a new read ends. Rooms keep none. */
   cacheKey?(key: string): string;
   list(key: string): Promise<ThreadRow[]>;

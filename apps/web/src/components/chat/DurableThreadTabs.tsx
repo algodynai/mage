@@ -1,5 +1,5 @@
 import { Icon } from "../ui/Icon";
-import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, runWithOwner, Show, type Accessor } from "solid-js";
+import { untrack, batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, runWithOwner, Show, type Accessor } from "solid-js";
 import { agentActivity } from "../../lib/agent-activity";
 import { prefetchChat } from "../../lib/chat-prefetch";
 import { dropCachedKey, loadCached, peekCached, putCached, watchCached } from "../../api/cache";
@@ -205,7 +205,7 @@ export function createDurableThreads(
     rootLabel: api.rootLabel,
     tablistLabel: api.tablistLabel,
     allThreadsInMenu: api.allThreadsInMenu,
-    canRename: !!api.rename,
+    canRename: () => !!api.rename && (api.canRename?.() ?? true),
     canRemove: !!api.remove,
     canStart,
     canReorder: !!api.reorder,
@@ -658,7 +658,7 @@ export function DurableThreadTabs(props: {
     & Partial<Pick<ReturnType<typeof createDurableThreads>, "rootLabel" | "tablistLabel" | "allThreadsInMenu" | "canRename" | "canRemove" | "canReorder" | "canStart" | "working">>;
 }) {
   // A bar given no scope facts is the agent chat's: Main, rename, delete and reorder.
-  const threads = { rootLabel: "Main", tablistLabel: "Conversation and threads", allThreadsInMenu: false, canRename: true, canRemove: true, canReorder: true, canStart: () => true, working: (_threadId?: string) => false, ...props.threads };
+  const threads = { rootLabel: "Main", tablistLabel: "Conversation and threads", allThreadsInMenu: false, canRename: () => true, canRemove: true, canReorder: true, canStart: () => true, working: (_threadId?: string) => false, ...props.threads };
   const phone = createPhone();
   const menuAll = () => threads.allThreadsInMenu && phone();
   const mainId = createUniqueId();
@@ -712,14 +712,17 @@ export function DurableThreadTabs(props: {
   }
 
   function startRename(id: string) {
-    if (canChange() && threads.canRename) setRenaming(id);
+    if (canChange() && threads.canRename()) setRenaming(id);
   }
+  // A member who loses the right while the field is open saves nothing.
+  createEffect(() => { if (!threads.canRename()) setRenaming(undefined); });
 
   function finishRename(thread: ThreadRow, input: HTMLInputElement, save: boolean, refocus: boolean) {
     if (renaming() !== thread.id) return;
     setRenaming(undefined);
     const title = input.value.trim();
-    if (save && title && title !== thread.title) void threads.rename(thread, title);
+    // An unchanged field saves nothing, so it keeps a name that another member gave meanwhile.
+    if (save && title && title !== input.defaultValue.trim() && title !== thread.title) void threads.rename(thread, title);
     if (refocus) queueMicrotask(() => document.getElementById(mainId + thread.id)?.focus());
   }
 
@@ -804,7 +807,7 @@ export function DurableThreadTabs(props: {
               <button id={mainId + id} type="button" class="durable-thread-tab" role="tab"
                 aria-label={thread().title} aria-describedby={working() ? mainId + "-working-" + id : undefined}
                 aria-selected={active()} tabIndex={active() ? 0 : -1}
-                title={thread().title + (threads.canRename ? "\nDouble-click to rename" : thread().startedBy ? "\nStarted by " + thread().startedBy!.name : "")}
+                title={thread().title + (threads.canRename() ? "\nDouble-click to rename" : thread().startedBy ? "\nStarted by " + thread().startedBy!.name : "")}
                 aria-keyshortcuts={threads.canReorder ? "Control+Shift+ArrowLeft Control+Shift+ArrowRight F2" : undefined}
                 draggable={canChange() && threads.canReorder}
                 onDragStart={(event) => {
@@ -821,8 +824,12 @@ export function DurableThreadTabs(props: {
               </button>
             }>
               <input class="durable-thread-rename" type="text" aria-label="Rename thread" maxLength={80}
-                autocomplete="off" spellcheck={false} value={thread().title}
-                ref={(input) => queueMicrotask(() => { input.focus(); input.select(); })}
+                autocomplete="off" spellcheck={false}
+                ref={(input) => {
+                  // Read one time: each list read gives a new row, which must not replace the typed text.
+                  input.defaultValue = untrack(() => thread().title);
+                  queueMicrotask(() => { input.focus(); input.select(); });
+                }}
                 onKeyDown={(event) => {
                   if (event.isComposing) return;
                   if (event.key === "Enter") finishRename(thread(), event.currentTarget, true, true);

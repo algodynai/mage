@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toArrangement } from "./test-arrangement";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
@@ -47,7 +48,7 @@ function routes(handler?: (url: string, init?: RequestInit) => Response | undefi
     if (custom) return custom;
     if (url === "/api/capabilities") return Response.json({ multiUser: false, extensions: { agentConversations: true }, agents: [], version: 2 });
     if (url === "/api/me/durable-mode") return Response.json({ enabled: true });
-    if (url === "/api/me/sidebar-order") return Response.json({ agentIds: [] });
+    if (url === "/api/me/sidebar-arrangement") return Response.json(toArrangement({ agentIds: [] }));
     if (url === "/api/me/agent-activity") return Response.json({ agents: {} });
     if (url === "/api/relay/gateways") return Response.json({ gateways: [] });
     if (url === "/api/rooms") return Response.json({ items: [{ ...room, pinned: false, unread: false, working: false }] });

@@ -16,7 +16,8 @@ import { AgentAvatarFill } from "./AgentAvatarFill";
 import { peekCached, putCached } from "../api/cache";
 import { archiveRoom, deleteRoom, renameRoom, roomHref } from "../api/rooms";
 import { cacheRoomName, refreshRooms, removeSidebarRoom, roomsExpectedEmpty, roomsLoaded, sidebarRooms, watchSidebarRooms, roomListLoaded, type SidebarRoom } from "../lib/rooms";
-import { completePins, readOrder, saverForViewer, setSidebarRoomPin, type SidebarGroup, type SidebarLayout } from "../lib/sidebar-order";
+import { addGroup as addToGroups, moveGroup as moveGroupKey, moveToGroup as moveKeyToGroup, orderedGroups, pin, renameGroup, reorder, ungroup as ungroupKey, unpin, type Arrangement } from "../lib/arrangement";
+import { setRoomPinned, sidebarArrangement } from "../lib/sidebar-arrangement";
 import { roomPinKey, roomPinPrefix } from "../lib/sidebar-room-key";
 import { showToast } from "../lib/toast";
 import { createCanCreateAgent } from "../lib/can-create-agent";
@@ -64,18 +65,19 @@ function readCollapsedGroups(): Set<string> {
 }
 
 type RelativeAgent = { id: string; after: boolean };
+/** A group as the list draws it: its agents only. */
+type SidebarGroup = { id: string; name: string; agentIds: string[] };
 
-function insertAgent(ids: string[], id: string, relative?: RelativeAgent) {
-  const index = relative ? ids.indexOf(relative.id) : -1;
-  const at = index < 0 ? ids.length : index + Number(relative?.after);
+// Rows carry the ID of an agent or the key of a room. The arrangement holds keys only.
+const agentPrefix = "agent/";
+const keyOf = (id: string) => id.startsWith(roomPinPrefix) ? id : agentPrefix + id;
+const idOf = (key: string) => key.startsWith(agentPrefix) ? key.slice(agentPrefix.length) : key;
+const beside = (relative?: RelativeAgent) => relative && { key: keyOf(relative.id), after: relative.after };
+
+function insertAgent(ids: string[], id: string, relative: RelativeAgent) {
+  const index = ids.indexOf(relative.id);
+  const at = index < 0 ? ids.length : index + Number(relative.after);
   return [...ids.slice(0, at), id, ...ids.slice(at)];
-}
-
-function changeGroup(groups: SidebarGroup[], id: string, destination?: string, relative?: RelativeAgent): SidebarGroup[] {
-  return groups.map((group) => {
-    const members = group.agentIds.filter((member) => member !== id);
-    return { ...group, agentIds: group.id === destination ? insertAgent(members, id, relative) : members };
-  });
 }
 
 type Press = {
@@ -135,13 +137,14 @@ export function DurableAgentList(props: {
   watchSidebarRooms(() => props.visible);
   const rooms = createMemo(() => new Map(sidebarRooms().map((room) => [roomHref(room), room])));
   const showEmptyRooms = () => (roomsLoaded() || roomsExpectedEmpty()) && rooms().size === 0;
-  const unpinnedRoomPaths = () => [...rooms()].filter(([path, room]) => !room.pinned && (!roomsCollapsed() || path === props.selectedPath)).map(([path]) => path);
-  const roomPins = createMemo(() => new Map(sidebarRooms().filter((room) => room.pinned).map((room) => [roomPinKey(room), room])));
+  const unpinnedRoomPaths = () => [...rooms()].filter(([path, room]) => !pinned().has(roomPinKey(room)) && (!roomsCollapsed() || path === props.selectedPath)).map(([path]) => path);
+  const roomsByKey = createMemo(() => new Map(sidebarRooms().map((room) => [roomPinKey(room), room])));
 
   function renderRoom(id: string, tile = false) {
-    const lookup = () => (tile ? roomPins() : rooms()).get(id);
+    const lookup = () => (tile ? roomsByKey() : rooms()).get(id);
     const room = createMemo((previous: SidebarRoom) => lookup() ?? previous, lookup()!);
     const href = roomHref(room());
+    const isPinned = () => pinned().has(roomPinKey(room()));
     // An unreadable gateway keeps its last list on screen, so its run flag is stale.
     const working = () => room().working && roomListLoaded(room().gateway);
     if (tile) onCleanup(() => { if (press?.id === id) clearDrag(); });
@@ -219,17 +222,18 @@ export function DurableAgentList(props: {
         </A>
         </Show>
         <props.Menu label={room().name + " menu"}>
-          <button type="button" class="session-action" onClick={async () => {
+          <button type="button" class="session-action" disabled={!ready()} onClick={async () => {
             const target = room();
+            const next = !isPinned();
             props.dismissMenu();
             try {
-              await setSidebarRoomPin(target, !target.pinned);
+              await setRoomPinned(target, next);
             } catch {
               showToast("Room pin could not be updated.", "error");
             }
           }}>
-            <Icon name={room().pinned ? "pin-off" : "pin"} aria-hidden="true" />
-            {room().pinned ? "Unpin" : "Pin to top"}
+            <Icon name={isPinned() ? "pin-off" : "pin"} aria-hidden="true" />
+            {isPinned() ? "Unpin" : "Pin to top"}
           </button>
           <Show when={room().role === "owner"}>
             <button type="button" class="session-action" onClick={() => {
@@ -334,7 +338,7 @@ export function DurableAgentList(props: {
     });
   }
 
-  const saves = saverForViewer();
+  const saves = sidebarArrangement();
   const initialSave = saves.current();
   const [error, setError] = createSignal("");
   const [saveError, setSaveError] = createSignal(initialSave.failed?.error ?? "");
@@ -361,7 +365,7 @@ export function DurableAgentList(props: {
       (names.get(id) ?? id) + " finished." + (agentUnread(id, props.screen) ? " New message." : "")
     ).join(" "));
   }, { defer: true }));
-  const [layout, setLayout] = createSignal(initialSave.layout);
+  const [layout, setLayout] = createSignal(initialSave.arrangement);
   const [mainAgent, { refetch: refreshMainAgent }] = createResource(
     () => agentList().some((agent) => agent.canDelete && !agent.gateway),
     () => fetchMainAgentPreference().catch(() => null),
@@ -384,49 +388,56 @@ export function DurableAgentList(props: {
   let suppressClick = false;
   const animations = new WeakMap<HTMLElement, Animation[]>();
   const [pendingSaves, setPendingSaves] = createSignal(initialSave.pending);
-  let orderRead = 0;
   async function refreshOrder() {
-    if (pendingSaves() || drag || deletionBusy()) return;
-    const request = ++orderRead;
+    if (drag || deletionBusy()) return;
     try {
-      const next = await readOrder();
-      if (request !== orderRead) return;
-      saves.acceptRead(next);
-      setLayout(next);
-      setReady(true);
-      setError((previous) => previous === orderLoadError ? "" : previous);
+      await saves.read();
     } catch {
-      if (request === orderRead) setError(orderLoadError);
+      setError(orderLoadError);
     }
   }
-  void refreshOrder();
 
   const displayed = createMemo(() => {
     const remaining = new Map(agentList().map((agent) => [agent.id, agent]));
     const ordered = [];
-    for (const id of layout().agentIds) {
-      const agent = remaining.get(id);
+    for (const key of layout().items) {
+      const agent = remaining.get(idOf(key));
       if (!agent) continue;
       ordered.push(agent);
-      remaining.delete(id);
+      remaining.delete(agent.id);
     }
-    return [...ordered, ...remaining.values()];
+    // An agent without a place is first, so that a new agent is in view.
+    return [...remaining.values(), ...ordered];
   }, [], {
     equals: (before, after) => before.length === after.length && before.every((agent, index) => agent === after[index]),
   });
   const displayedIds = createMemo(() => displayed().map(({ id }) => id));
+
+  // A listed item without a place can be new, or its gateway was slow. Read again, once for each key.
+  const reread = new Set<string>();
+  createEffect(() => {
+    if (!ready() || pendingSaves() || dragging() || deletionBusy()) return;
+    const placed = new Set(layout().items);
+    const unknown = [...agentList().map(({ id }) => keyOf(id)), ...sidebarRooms().map(roomPinKey)]
+      .filter((key) => !placed.has(key) && !reread.has(key));
+    if (!unknown.length) return;
+    for (const key of unknown) reread.add(key);
+    void untrack(refreshOrder);
+  });
   const agentsById = createMemo(() => new Map(agentList().map((agent) => [agent.id, agent])));
-  const orderedPins = createMemo(() => completePins(layout().pinned));
+  const orderedPins = createMemo(() => layout().pinned.map(idOf));
   const pinned = createMemo(() => new Set(orderedPins()));
 
   const groups = createMemo(() => {
     const fresh = editing()?.fresh;
-    if (!fresh) return layout().groups;
-    const member = fresh.agentIds[0];
-    return [...(member ? changeGroup(layout().groups, member) : layout().groups), fresh];
+    const shown: Arrangement = fresh
+      ? addToGroups(layout(), fresh, fresh.agentIds[0] && keyOf(fresh.agentIds[0]))
+      : layout();
+    return orderedGroups(shown).map(({ id, name, items }): SidebarGroup =>
+      ({ id, name, agentIds: items.filter((key) => key.startsWith(agentPrefix)).map(idOf) }));
   });
   const groupFor = createMemo(() => new Map(groups().flatMap((group) => group.agentIds.map((id) => [id, group] as const))));
-  const shownPins = createMemo(() => orderedPins().filter((id) => agentsById().has(id) || roomPins().has(id)));
+  const shownPins = createMemo(() => orderedPins().filter((id) => agentsById().has(id) || roomsByKey().has(id)));
   function syncShelfInset() {
     const shelf = pinShelf;
     if (!shelf?.isConnected) {
@@ -469,7 +480,6 @@ export function DurableAgentList(props: {
   window.addEventListener("chat-projects-changed", onAgentsChanged);
   window.addEventListener("main-agent-changed", onMainAgentChanged);
   onCleanup(() => {
-    orderRead++;
     window.removeEventListener("focus", onFocus);
     window.removeEventListener("chat-projects-changed", onAgentsChanged);
     window.removeEventListener("main-agent-changed", onMainAgentChanged);
@@ -525,18 +535,9 @@ export function DurableAgentList(props: {
       });
       await Promise.allSettled(animations);
     }
-    ++orderRead;
-    const remaining = (ids: string[]) => ids.filter((item) => item !== id);
-    const current = layout();
-    const afterDelete = {
-      agentIds: remaining(current.agentIds),
-      pinned: remaining(current.pinned),
-      groups: current.groups.map((group) => ({ ...group, agentIds: remaining(group.agentIds) })),
-    };
     mutate((items) => items.filter((agent) => agent.id !== id));
     setKnownAgents(agentList());
-    saves.acceptRead(afterDelete);
-    setLayout(afterDelete);
+    saves.remove(keyOf(id));
     setDeletion(undefined);
     setAnnouncement(`${name} deleted.`);
     if (props.selectedId === id) navigate(neighbour ? `/chat/${encodeURIComponent(neighbour)}` : "/agents");
@@ -648,24 +649,11 @@ export function DurableAgentList(props: {
     const next = [...ids];
     next.splice(from, 1);
     next.splice(index, 0, id);
-    const name = (agentsById().get(id) ?? roomPins().get(id))?.name ?? id;
-    const sectionIds = new Set(ids);
-    const replace = (stored: string[], replacement = next) => {
-      let index = 0;
-      return stored.map((item) => sectionIds.has(item) ? replacement[index++] : item);
-    };
+    const name = (agentsById().get(id) ?? roomsByKey().get(id))?.name ?? id;
     const group = groupFor().get(id);
-    const oldAgents = ids.filter((item) => agentsById().has(item));
-    const newAgents = next.filter((item) => agentsById().has(item));
-    const agentsMoved = newAgents.some((item, index) => item !== oldAgents[index]);
-    const nextLayout = {
-      agentIds: agentsMoved ? replace(displayedIds(), newAgents) : displayedIds(),
-      pinned: pinned().has(id) ? replace(orderedPins()) : layout().pinned,
-      groups: !pinned().has(id) && group
-        ? layout().groups.map((item) => item.id === group.id ? { ...item, agentIds: replace(item.agentIds) } : item)
-        : layout().groups,
-    };
-    save(nextLayout, `${name} moved to position ${index + 1} of ${ids.length}.`, id, first,
+    const where = pinned().has(id) ? "pinned" : group && { group: group.id };
+    save((current) => reorder(current, next.map(keyOf), keyOf(id), where),
+      `${name} moved to position ${index + 1} of ${ids.length}.`, id, first,
       `Couldn't save the new order. ${name} went back to its place.`);
     return true;
   }
@@ -676,28 +664,22 @@ export function DurableAgentList(props: {
     move(id, section(id).indexOf(id) + (event.key === "ArrowUp" ? -1 : 1));
   }
 
-  function save(next: SidebarLayout, message: string, id?: string, first = snapshot(), error = "Couldn't save the sidebar layout.") {
+  function save(change: (current: Arrangement) => Arrangement, message: string, id?: string, first = snapshot(), error = "Couldn't save the sidebar layout.") {
     if (deletionBusy()) return;
-    orderRead++;
-    next = { ...next, pinned: completePins(next.pinned) };
-    setLayout(next);
+    void saves.change(change, { message, movedId: id, error });
     const row = id ? rowFor(id) : undefined;
     if (row) {
       row.querySelector("a")?.focus({ preventScroll: true });
       reveal(row);
     }
     if (id) flip(first, id, true);
-    setAnnouncement(message);
-    void saves.submit({ layout: next, message, movedId: id, error });
   }
 
   function togglePin(id: string) {
     const name = agentsById().get(id)?.name ?? id;
     const wasPinned = pinned().has(id);
-    save({
-      ...layout(), agentIds: displayedIds(),
-      pinned: wasPinned ? layout().pinned.filter((item) => item !== id) : [...orderedPins(), id],
-    }, wasPinned ? `${name} unpinned.` : `${name} pinned to the top.`, id);
+    save((current) => wasPinned ? unpin(current, keyOf(id)) : pin(current, keyOf(id)),
+      wasPinned ? `${name} unpinned.` : `${name} pinned to the top.`, id);
     const group = groupFor().get(id);
     if (wasPinned && group && !rowFor(id)) focusGroup(group.id);
   }
@@ -726,10 +708,12 @@ export function DurableAgentList(props: {
     if (!edit) return;
     const original = groups().find((group) => group.id === edit.id);
     const name = value?.trim().slice(0, 40) || original?.name;
-    const next = groups().map((group) => group.id === edit.id && name ? { ...group, name } : group);
     setEditing(undefined);
     if (original && name && (edit.fresh ? value !== undefined || original.agentIds.length > 0 : original.name !== name)) {
-      save({ ...layout(), agentIds: displayedIds(), groups: next },
+      const member = edit.fresh?.agentIds[0];
+      save((current) => edit.fresh
+        ? addToGroups(current, { id: edit.id, name }, member && keyOf(member))
+        : renameGroup(current, edit.id, name),
         edit.fresh ? `${name} created.` : `${original.name} renamed to ${name}.`);
     }
     if (focus) focusGroup(edit.id);
@@ -739,59 +723,58 @@ export function DurableAgentList(props: {
     if (groupFor().get(id)?.id === destination?.id && !pinned().has(id)) return;
     if (destination && id !== props.selectedId) setGroupCollapsed(destination.id, false);
     const name = agentsById().get(id)?.name ?? id;
-    save({
-      ...layout(),
-      agentIds: relative ? insertAgent(displayedIds().filter((item) => item !== id), id, relative) : displayedIds(),
-      pinned: layout().pinned.filter((item) => item !== id),
-      groups: changeGroup(layout().groups, id, destination?.id, relative),
-    }, destination ? `${name} moved to ${destination.name}.` : `${name} moved back to the list.`, id, first);
+    // A drop beside a row orders the section where it lands, in the slots of that section.
+    const section = destination ? shownMembers(destination) : ungrouped();
+    const order = relative && insertAgent(section.filter((item) => item !== id), id, relative).map(keyOf);
+    save((current) => {
+      const moved = moveKeyToGroup(current, keyOf(id), destination?.id);
+      return order ? reorder(moved, order, keyOf(id), destination && { group: destination.id }) : moved;
+    },
+      destination ? `${name} moved to ${destination.name}.` : `${name} moved back to the list.`, id, first);
   }
 
   function moveGroup(group: SidebarGroup, step: number) {
-    const next = [...layout().groups];
-    const from = next.findIndex((item) => item.id === group.id);
-    const to = from + step;
-    if (to < 0 || to >= next.length) return;
-    next.splice(from, 1);
-    next.splice(to, 0, group);
-    save({ ...layout(), agentIds: displayedIds(), groups: next }, `${group.name} moved to position ${to + 1} of ${next.length}.`);
+    const to = groups().findIndex((item) => item.id === group.id) + step;
+    if (to < 0 || to >= groups().length) return;
+    save((current) => moveGroupKey(current, group.id, step), `${group.name} moved to position ${to + 1} of ${groups().length}.`);
     focusGroup(group.id);
   }
 
   function ungroup(group: SidebarGroup) {
     setGroupCollapsed(group.id, false);
-    save({ ...layout(), agentIds: displayedIds(), groups: layout().groups.filter((item) => item.id !== group.id) },
+    save((current) => ungroupKey(current, group.id),
       `${group.name} ungrouped. Its agents moved back to the list.`, shownMembers(group)[0]);
   }
 
-  onCleanup(saves.subscribe({
-    ready,
-    onAnnouncement: setAnnouncement,
-    onSave({ layout: next, message, pending, failed }) {
-      orderRead++;
-      setPendingSaves(pending);
-      if (saves.hasLayout()) setReady(true);
-      if (pending || !failed) {
-        setLayout(next);
-        setAnnouncement(message);
-        setSaveError(failed?.error ?? "");
-        if (!failed) setError((previous) => previous === orderLoadError ? "" : previous);
-        return;
-      }
-      const first = snapshot();
-      const focused = document.activeElement;
-      clearDrag();
+  onCleanup(saves.subscribe(({ arrangement: next, message, pending, failed }, cause) => {
+    setPendingSaves(pending);
+    if (saves.answered()) setReady(true);
+    if (cause === "read") {
       setLayout(next);
-      if (focused instanceof HTMLAnchorElement && list.contains(focused)) focused.focus({ preventScroll: true });
+      setError((previous) => previous === orderLoadError ? "" : previous);
+      return;
+    }
+    if (pending || !failed) {
+      setLayout(next);
       setAnnouncement(message);
-      setSaveError(failed.error);
-      if (failed.movedId) {
-        const row = rowFor(failed.movedId);
-        if (row) reveal(row);
-        flip(first, failed.movedId, true);
-      }
-    },
+      setSaveError(failed?.error ?? "");
+      if (!failed) setError((previous) => previous === orderLoadError ? "" : previous);
+      return;
+    }
+    const first = snapshot();
+    const focused = document.activeElement;
+    clearDrag();
+    setLayout(next);
+    if (focused instanceof HTMLAnchorElement && list.contains(focused)) focused.focus({ preventScroll: true });
+    setAnnouncement(message);
+    setSaveError(failed.error);
+    if (failed.movedId) {
+      const row = rowFor(failed.movedId);
+      if (row) reveal(row);
+      flip(first, failed.movedId, true);
+    }
   }));
+  void refreshOrder();
 
   function positionDrag() {
     if (!press || !drag) return;
@@ -888,7 +871,7 @@ export function DurableAgentList(props: {
     const { row, pointerId } = press;
     props.dismissMenu();
     const origin = row.getBoundingClientRect();
-    orderRead++;
+    saves.hold();
     for (const item of rows()) animations.get(item)?.forEach((animation) => animation.cancel());
     const card = row.querySelector("a")!.cloneNode(true) as HTMLElement;
     card.classList.remove("active");
@@ -949,7 +932,7 @@ export function DurableAgentList(props: {
     const relative = target.kind === "row" ? target.relative : undefined;
     if (target.kind === "pin" || (relative && pinned().has(relative.id) && !pinned().has(id))) {
       const name = agentsById().get(id)?.name ?? id;
-      save({ ...layout(), agentIds: displayedIds(), pinned: insertAgent(orderedPins(), id, relative) },
+      save((current) => pin(current, keyOf(id), beside(relative)),
         `${name} pinned to the top.`, id, first);
       return;
     }

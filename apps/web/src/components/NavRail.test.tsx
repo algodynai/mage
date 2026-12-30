@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toArrangement } from "../test-arrangement";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, findByRole, getByRole, queryByRole, within } from "@testing-library/dom";
 import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
@@ -88,7 +89,7 @@ it.each([false, true])("toggles the sidebar and presents unread news on the desk
   setCapabilitiesForTests({ multiUser: true, user: { id: `rail-unread-${mobile}` } });
   const dispose = mountShell((path) => {
     if (path.endsWith("/me/durable-mode")) return { enabled: true };
-    if (path.endsWith("/me/sidebar-order")) return { agentIds: ["sage"] };
+    if (path.endsWith("/me/sidebar-arrangement")) return toArrangement({ agentIds: ["sage"] });
     if (path.endsWith("/agents")) return [{ id: "sage", name: "Sage" }];
     if (path.endsWith("/me/agent-activity")) return {
       agents: { sage: { running: false, unread: true, lastResponseAt: 1, excerpt: "Ready." } },
@@ -134,7 +135,7 @@ it.each([
     if (init?.method === "PUT" && path.endsWith("/me/agent-read")) { calls.push(String(init.body)); return Response.json({}); }
     if (path.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [] });
     if (path.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
-    if (path.endsWith("/me/sidebar-order")) return Response.json({ agentIds: ["sage"] });
+    if (path.endsWith("/me/sidebar-arrangement")) return Response.json(toArrangement({ agentIds: ["sage"] }));
     if (path.endsWith("/threads") || path.endsWith("/links")) return Response.json([]);
     if (path.endsWith("/agents/sage")) return Response.json({ id: "sage", name: "Sage", durable: true });
     if (path.endsWith("/agents")) return Response.json([{ id: "sage", name: "Sage" }]);
@@ -813,7 +814,7 @@ describe("collapsed rail hover peek", () => {
     const { dispose, history } = mountCollapsed(path, (request) => {
       if (request.endsWith("/top-extensions")) return { extensions: [], mcp: [] };
       if (request.endsWith("/me/durable-mode")) return { enabled: true };
-      if (request.endsWith("/me/sidebar-order")) return { agentIds: ["cedar", "birch@remote"] };
+      if (request.endsWith("/me/sidebar-arrangement")) return toArrangement({ agentIds: ["cedar", "birch@remote"] });
       if (request.endsWith("/agents")) return [
         { id: "cedar", name: "Cedar", durable: true },
         { id: "birch@remote", name: "Birch", gateway: "remote", durable: true },
@@ -959,7 +960,7 @@ it.each([
   const dispose = mountShell((path) => {
     if (path.endsWith("/top-extensions")) return { extensions: [], mcp: [] };
     if (path.endsWith("/me/durable-mode")) return { enabled: true };
-    if (path.endsWith("/me/sidebar-order")) return { agentIds: ["sage"] };
+    if (path.endsWith("/me/sidebar-arrangement")) return toArrangement({ agentIds: ["sage"] });
     if (path.endsWith("/agents")) return [{ id: "sage", name: "Sage" }];
     if (path.endsWith("/me/agent-activity")) return {
       agents: { sage: { running: false, unread: false, mainUnread: false, lastResponseAt: 1, excerpt: "Ready." } },

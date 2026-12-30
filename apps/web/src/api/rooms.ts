@@ -45,9 +45,7 @@ export async function listRooms(gateway: GatewayName, { archived = false } = {})
   return gateway === undefined ? items : items.map((room) => ({ ...room, id: rawAgentId(room.id, gateway) }));
 }
 
-export function setRoomPin(room: RoomRef, pinned: boolean) {
-  return roomRequest<{ pinned: boolean }>(roomPath(room, "/pin"), { method: pinned ? "PUT" : "DELETE" });
-}
+
 
 // Codes of the relay for a linked gateway that it cannot reach.
 const linkedAway = ["gateway_offline", "remote_timeout", "unknown_gateway", "relay_unavailable"];

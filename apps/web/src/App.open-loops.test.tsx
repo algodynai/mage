@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toArrangement } from "./test-arrangement";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
@@ -65,7 +66,7 @@ function routes(handler?: (url: string, init?: RequestInit) => Response | Promis
       ...(multiUser && { user: { id: "u1", name: "Sam", email: "sam@example.test", role: "user", approved: true } }) });
     if (url.startsWith("/api/auth/get-session")) return Response.json({ session: { id: "s1" }, user: { id: "u1", approved: true } });
     if (url === "/api/me/durable-mode") return Response.json({ enabled: durable });
-    if (url === "/api/me/sidebar-order") return Response.json({ agentIds: [] });
+    if (url === "/api/me/sidebar-arrangement") return Response.json(toArrangement({ agentIds: [] }));
     if (url === "/api/me/agent-activity") return Response.json({ agents: {}, waiting });
     if (url === "/api/impersonation/status") return Response.json(impersonating
       ? { active: true, target: { id: "u2", name: "Robin" } } : { active: false });

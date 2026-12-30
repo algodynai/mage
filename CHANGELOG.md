@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Changed
+
+- The sidebar now saves your pins, groups and order in the new mixed order. A new agent shows first under Agents. A move among the pins no longer changes the place of an agent after Unpin. A room pin that cannot be saved goes back, and you can pin a room only after the sidebar order loads.
+
 ### Added
 
 - The sidebar activity API (`GET /api/me/agent-activity`) now lists all open threads of your agents, rooms and linked gateways, with the unread and working state of each, and the unread state of Main. A read of a thread on one device now tells your other devices at once. Replies from before the update do not count as unread. ([API](docs/api.md#open-threads))

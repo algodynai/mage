@@ -383,6 +383,24 @@ it("opens the draft of a start from the sidebar after a pending delete of a thre
   expect(posted).toEqual([]);
 });
 
+it.each([
+  ["a room from the page of an agent", "/chat/pilot", "Orchard", "/rooms/orchard"],
+  ["an agent from the page of a room", "/rooms/orchard", "Pilot", "/chat/pilot"],
+])("focuses the composer of a draft of %s, from the menu of its row", async (_, from, name, to) => {
+  const page = open(from);
+  await page.findByRole("button", { name: "Threads" });
+  fireEvent.click(await waitFor(() => page.getByLabelText(name + " menu")));
+  // The action of the open row menu, not the button of the header.
+  fireEvent.click(await waitFor(() => {
+    const action = page.getAllByRole("button", { name: "New thread" }).find((entry) => !entry.classList.contains("thread-header-new"));
+    expect(action).toBeTruthy();
+    return action!;
+  }));
+  await waitFor(() => expect(at()).toBe(to));
+  await page.findByRole("heading", { name: "New thread" });
+  await waitFor(() => expect(composer()).toBe(true));
+});
+
 it("does not focus the composer on a phone", async () => {
   phone = true;
   const page = open("/chat/pilot");

@@ -957,6 +957,7 @@ it.each([
   const history = createMemoryHistory();
   history.set({ value: "/chat/sage?thread=glaze" });
   const dispose = mountShell((path) => {
+    if (path.endsWith("/top-extensions")) return { extensions: [], mcp: [] };
     if (path.endsWith("/me/durable-mode")) return { enabled: true };
     if (path.endsWith("/me/sidebar-order")) return { agentIds: ["sage"] };
     if (path.endsWith("/agents")) return [{ id: "sage", name: "Sage" }];

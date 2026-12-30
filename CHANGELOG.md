@@ -9,92 +9,104 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+## v0.34.0 — Open loops and remote access
+
+_Released 2026-12-30._
+
+The new Open loops page shows in one place what waits for you, what is new and what your agents work on, across all your agents and linked gateways. Remote access lets you sign in a phone or another computer with a one-time link. You can also add to a request while an agent works on it, let agents work with your rooms, and search messages in threads and rooms.
+
+**Upgrade (all gateways):** take a [Durable backup](https://github.com/algodynai/mage/blob/v0.34.0/docs/durable-operations.md#back-up-durable) before you update. It does not include the `data` folders of agents. A backup of `$MAGE_HOME` alone does not include the data of an agent with an external workspace, so back up that workspace too. You do not need to rebuild the sandbox image.
+
+**Upgrade (single-user gateway on loopback):** when both the gateway and UI listen on loopback, Mage now checks the host, forwarded addresses and browser origin before treating a request as local. Public routes such as incoming webhooks still work on any host. Until you first set a host name for [Remote access](https://github.com/algodynai/mage/blob/v0.34.0/docs/self-hosting.md#remote-access-single-user), a proxy can still reach the gateway without device sign-in on any non-loopback host name in `server.baseUrl` or `web.baseUrl`, regardless of port. Other remote hosts cannot use the private API. Have your HTTPS proxy preserve the host and add `X-Forwarded-For` so remote requests cannot look local. This check does not apply to LAN, tailnet, built-in Tailscale Serve or multi-user setups.
+
+**Upgrade (sandboxed agents):** the data folder of a sandboxed agent is now `<workspace>/data`, and uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. Mage moves the old folders from `$MAGE_HOME/agents/<id>` at the start. If both data folders have files, the sandbox of that agent does not start until you keep one. Your backup must include the workspace of each external agent and `$MAGE_HOME`. See [Data and upload folders](https://github.com/algodynai/mage/blob/v0.34.0/docs/data-layout.md#data-and-upload-folders).
+
+**Upgrade (agent instructions):** an agent must now give a reason in `note` when it resolves or drops an open loop with `topics_update`. Change instructions that call it without a note.
+
+**Upgrade (linked gateways):** update the linked gateway first, then yours. Both need this version for linked chat and room search, additions to running requests, linked Open loops, separate read marks for chats and threads, and letting a linked room agent read the room owner’s private chats with it.
+
+**Upgrade (Open loops):** the page is for Natural conversations only. To find the agent replies that wait for your answer, set a `maintenance` model. The other parts of the page work without it.
+
+**Upgrade (Remote access):** after you lose a signed-in device, sign out all devices and [rotate each webhook URL](https://github.com/algodynai/mage/blob/v0.34.0/docs/webhooks.md#rotate-url-secret) by hand. Sign-out does not change webhook URLs.
+
+**Upgrade (going back to v0.33.0):** v0.33.0 has no device sign-in, so first remove the proxy that you set up for Remote access. It does not deliver job results to Open loops, so remove these deliveries from your jobs. It also looks for the folders of sandboxed external agents in `$MAGE_HOME/agents/<id>`, so move them back there.
+
+**Upgrade (Mac app):** this version arrives inside the app.
+
 ### Added
 
-- Rooms: the owner can turn on **Agents can read your private chats** in the Room panel. Each agent in the room can then read your direct chat and private threads with it, and people in the room can see that content in its replies. It is off by default, and Slack, Mattermost and Discord turns never have this access.
-- Open loops page: a last row, **Closed by agents**, shows what agents and the memory keeper closed in the last 7 days, who closed it, when and why, and how many were closed without your answer. **Reopen** puts an item back and opens it. Linked gateways are included.
-- Open loops API: `closed` lists what agents and the memory keeper closed in the last 7 days, with the time, the reason and whether your answer was missing. The calls of Undo reopen an item. Linked gateways are included.
-- ⚠ **BREAKING** Agents give a reason when they close: `thread_close` needs `reason`, `open_loops_withdraw` and `mage open-loops withdraw` need `reason` (`--reason`), and `topics_update` needs `note` to resolve or drop an open loop. `open_loops_list` gives the `id` of the agent's own items, and withdraw takes it.
-- Open loops: agents can read your list with `open_loops_list`, so you can ask any agent "what is open?". The list includes your linked gateways and names a gateway that did not answer. In a room that other people can read, it holds only the items of that room. A run that no person started gets no list.
-- Open loops page: the items of linked gateways show in the same sections, with the same actions, also on a phone. A gateway that does not answer is named in a note with **Try again**. The rail dot also shows for a linked item (`waiting` in `GET /api/me/agent-activity`).
-- Open loops API: your gateway can read the list of each linked gateway, open an item, and mark it as handled or undo that. Names, avatars and links work on this gateway. A reply or a room thread that you read here is read on the linked gateway too. A linked gateway of version 0.33 or older moves its sidebar mark for your account instead.
-- Open loops page on a phone: an item opens full screen, with its position, Previous and Next, the close action at the top and the reply box above the keyboard. The next item opens after a reply or a close. New task is in the top bar.
-- Open loops API: the loops that agents keep in memory are in the list, the exchange, `handled` (close and Undo) and the rail dot signal. A person gets only the loops of conversations that they can open.
-- Scheduled jobs can deliver to Open loops (`openLoops:user:<account ID or email>`). One job has one item with a count, and a failure leaves the list when the job works again. Turn it on in the job menu with **Alerts in my Open loops**.
-- Open loops page: posted questions and loops show with a link to their source. Your answer reaches the agent that posted, with the item quoted. An item without a chat gets its own thread.
-- Open loops: `mage open-loops post` and `mage open-loops withdraw` post and withdraw items from job scripts and from agents outside Mage (`/api/me/open-loops/posts`).
-- Open loops: agents post questions and loops straight into your view with `open_loops_post`, also from jobs, webhooks and job scripts, and take them back with `open_loops_withdraw`. `PUT /api/me/open-loops/handled` can save the thread of your answer.
-- Agent memory: an open loop can say who it waits for, the question and a due date. Agents save it with `topics_update` (`action: "save"`), and the memory keeper fills it from the conversation. A closed loop keeps a record of who closed it, when and why for 7 days. A loop that waits for a person is not dropped by the limit of 12 open loops.
-- Agent memory: the memory keeper closes finished loops with a reason. It no longer drops an offer or a follow-up only because it is older than 14 days, and no longer adds a date to a loop without one.
-- Open loops page: give an item to another agent from its reply box, start a task with **New task** (or N), and ask a quiet thread for its status. `POST /api/agents/:id/threads` can take the first message (`message`, `clientSendId`), so a failed send leaves no empty thread. A handled quiet thread stays away until it gets a new message.
-- Open loops page: answer an item in its open row. The reply goes to its Main chat, thread or room, the item leaves and the next one opens.
-- Remote access on a multi-user gateway has its page. Each user shows a QR code in **Settings › Remote access**, and the device signs in as that user with no password. A superadmin also sets the host name there. A signed-in device can only sign itself out. It cannot make API keys, gateway links, account pairings, webhooks or skill import tokens, change account security, approve accounts, change roles, or view the app as another user. The skill import token limit also applies on a single-user gateway.
-- Remote access on a multi-user gateway, API only: each user can make a one-time link that signs a device in as themselves, and sign out all such devices at once. A superadmin can set the host name, and a public `server.baseUrl` works with no setup.
-- Remote access, the computer side: **Settings › Remote access** replaces the `curl` commands. The gateway checks that it can reach its own host name, and the desktop app keeps its UI port while a host name is set.
-- Open loops page: close an item with the circle on its row or from the open row, with Undo. An item of an open thread closes the thread; all other items are marked as handled (`PUT /api/me/open-loops/handled`). J and K move, Enter opens and E closes.
-- Open loops page: a **Waiting for you** section comes first and holds each agent question that you did not answer, and a dot on the rail icon shows on every page that one waits. A conversation that only waits for you is no longer also a new reply or a quiet thread.
-- Open loops, questions: with a `maintenance` model set, the gateway finds the agent replies that wait for your answer. `GET /api/me/open-loops` lists them first as `waiting` items until you answer in their chat, and `GET /api/me/agent-activity` says if something waits
-- ⌘K search finds messages in agent threads, rooms and room threads, also closed ones, and in the chats and rooms of linked gateways. A result opens the conversation at the message, and the palette names a linked gateway that does not answer. Linked gateways need this version too.
-- Remote access: a signed-in device has the agents of linked gateways, as the computer does: chats, rooms, files, dashboards, extension pages and device-tool approvals. Sign-out ends the open views of the device. Only the computer links a gateway.
-- An agent of a linked gateway can add to a request that an agent on your computer still works on (`ask_agent` `steer`). You get a card for each addition, and the agent gets it only after you allow it.
-- Remote access, the screens on the device: a one-time link signs a phone or another computer in with no button, and the web app works there, with local dashboards and their edits. A device that is not signed in says how to get a new link, and **Settings › Remote access** signs it out. A `localhost` dashboard link in a chat opens on the device.
-- Open loops page: a new rail entry (Natural conversations only) shows your new replies, the agents that work and your quiet threads across all your agents on this gateway. A row opens in place with the last exchange and marks only that conversation read.
-- Open loops, gateway part: `GET /api/me/open-loops` lists your new replies, working agents and quiet open threads, and gives the last exchange of an item. Each conversation now has its own read mark: a read in a chat, thread or room clears only that conversation.
-- Remote access, gateway part: a single-user gateway on loopback accepts one host name (`remoteAccess.hostName`). Another device signs in with a one-time link and then uses the API and WebSocket, except the actions that stay on the computer.
-- Remote access: webhooks are managed only on the computer. A signed-in device cannot list, create, change, delete or rotate them, and its Webhooks panel says so. After you lose a device, rotate the webhook URLs, because an agent can still show them in a chat.
-- **⚠ BREAKING** A single-user gateway on loopback now refuses a request that does not come from the computer itself: another host name, a remote forwarded address, or a foreign `Origin`. A gateway behind your own proxy keeps working at `server.baseUrl` or `web.baseUrl` until you set the first host name. LAN, tailnet, Tailscale serve and multi-user gateways do not change.
-- An agent on your computer can add to a request that an agent of a linked gateway still works on (`ask_agent` `steer`). If the link drops, the addition goes out again and arrives only once. If it did not arrive, the report and the run detail say why.
-- An agent can add to a request while the other agent still works on it (`ask_agent` with the action `steer`). The other agent continues the same run and gives one report. The run detail shows each addition where the agent got it, with the time when it read it.
-- An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result.
-- A Pi SDK subagent that is blocked ends its run with a short question. The agent answers it with `resume`.
-- In Main and private threads, agents can now list, read, post to, create and archive your rooms (`room_list`, `room_read`, `room_post`, `room_create`, `room_archive`). The tools follow your room access. A post shows the agent as author, and an `@` mention in it starts that room agent.
+- **Open loops page.** A new rail entry (Natural conversations only) shows your new replies, the agents that work and your quiet threads across all your agents. A **Waiting for you** section comes first and holds each agent question that you did not answer. A row opens in place with the last exchange and marks only that conversation read. The header counts what waits, and a dot on the rail icon shows on every page while a question waits.
+- **Open loops, questions.** With a `maintenance` model set, the gateway finds the agent replies that wait for your answer. A conversation that only waits for you is not also listed as a new reply or a quiet thread.
+- **Open loops actions.** Answer an item in its open row: the reply goes to its Main chat, thread or room, the item leaves and the next one opens. Close an item with the circle on its row or from the open row, with Undo. An item of an open thread closes the thread; all other items are marked as handled. J and K move, Enter opens and E closes. A handled quiet thread stays away until it gets a new message.
+- **Open loops tasks.** Give an item to another agent from its reply box, start a task with **New task** (or N), and ask a quiet thread for its status.
+- **Open loops on a phone.** An item opens full screen, with its position, Previous and Next, the close action at the top and the reply box above the keyboard. The next item opens after a reply or a close. New task is in the top bar.
+- **Open loops of linked gateways.** The items of linked gateways show in the same sections, with the same actions, also on a phone. A gateway that does not answer is named in a note with **Try again**. The rail dot also shows for a linked item. Names, avatars and links work on this gateway. Reading a reply or room thread here marks it read on a linked gateway running this version. On v0.33 or older, reading an agent chat moves that agent’s sidebar mark for your account. Reading a room thread sends no mark that the older gateway can save.
+- **Open loops from agents and scripts.** Agents post questions and loops into your view with `open_loops_post`, also from jobs, webhooks and job scripts, and take them back with `open_loops_withdraw`. Job scripts and agents outside Mage use `mage open-loops post` and `mage open-loops withdraw` (`/api/me/open-loops/posts`). A withdraw needs a reason (`reason`, or `--reason` on the command). A posted item shows a link to its source. Your answer reaches the agent that posted, with the item quoted. An item without a chat gets its own thread.
+- **Open loops for agents to read.** Ask any agent "what is open?": it reads your list with `open_loops_list`. The list includes your linked gateways and names a gateway that did not answer. In a room that other people can read, it holds only the items of that room. A run that no person started gets no list. The list gives the `id` of the agent's own items, and withdraw takes it.
+- **Closed by agents.** A last row on the Open loops page shows what agents and the memory keeper closed in the last 7 days, who closed it, when and why, and how many were closed without your answer. **Reopen** puts an item back and opens it. Linked gateways are included.
+- **Open loops from agent memory.** The loops that agents keep in memory are in the list. A person gets only the loops of conversations that they can open. An open loop can say who it waits for, the question and a due date. Agents save it with `topics_update` (`action: "save"`), and the memory keeper fills it from the conversation. A closed loop keeps a record of who closed it, when and why for 7 days. A loop that waits for a person is not dropped by the limit of 12 open loops.
+- **Job alerts in Open loops.** Scheduled jobs can deliver to Open loops (`openLoops:user:<account ID or email>`). One job has one item with a count, and a failure leaves the list when the job works again. Turn it on in the job menu with **Alerts in my Open loops**.
+- **Open loops API.** `GET /api/me/open-loops` lists new replies, working agents and quiet open threads, with `waiting` items first until you answer in their chat, and gives the last exchange of an item. `PUT /api/me/open-loops/handled` marks an item as handled or undoes that, and can save the thread of your answer. `closed` lists what agents and the memory keeper closed in the last 7 days, with the time, the reason and whether your answer was missing; the calls of Undo reopen an item. Memory loops are in the list, the exchange, `handled` and the rail dot signal (`waiting` in `GET /api/me/agent-activity`). Your gateway can also read the list of each linked gateway, open an item, and mark it as handled or undo that. `POST /api/agents/:id/threads` can take the first message (`message`, `clientSendId`), so a failed send leaves no empty thread.
+- **Remote access, single user.** A single-user gateway on loopback accepts one host name (`remoteAccess.hostName`). Set it in **Settings › Remote access**. The gateway checks that it can reach its own host name, and the Mac app keeps its UI port while a host name is set. Another device signs in with a one-time link and then uses the app, the API and WebSocket, except the actions that stay on the computer.
+- **Remote access, multi-user.** Each user shows a QR code in **Settings › Remote access**, and the device signs in as that user with no password. A superadmin sets the host name there, and a public `server.baseUrl` works with no setup. Each user can also use the API to make a one-time link and to sign out all such devices at once. A signed-in device can only sign itself out. It cannot make API keys, gateway links, account pairings, webhooks or skill import tokens, change account security, approve accounts, change roles, or view the app as another user. The skill import token limit also applies on a single-user gateway.
+- **Remote access on the device.** A one-time link signs a phone or another computer in with no button, and the web app works there, with local dashboards and their edits. A `localhost` dashboard link in a chat opens on the device. A device that is not signed in says how to get a new link, and **Settings › Remote access** signs it out.
+- **Linked gateways on a signed-in device.** The device has the agents of linked gateways, as the computer does: chats, rooms, files, dashboards, extension pages and device-tool approvals. Sign-out ends the open views of the device. Only the computer links a gateway.
+- **Webhooks stay on the computer.** A signed-in device cannot list, create, change, delete or rotate webhooks, and its Webhooks panel says so. After you lose a device, rotate the webhook URLs, because an agent can still show them in a chat.
+- **Add to a running request.** An agent can add to a request while the other agent still works on it (`ask_agent` with the action `steer`). The other agent continues the same run and gives one report. The run detail shows each addition where the agent got it, with the time when it read it.
+- **Additions across linked gateways.** This works in both directions. An agent on your computer can add to a request on a linked gateway: if the link drops, the addition goes out again and arrives only once, and if it did not arrive, the report and the run detail say why. For an addition from a linked agent to a request on your computer, you get a card each time, and your agent gets it only after you allow it. While it waits, the chat, the conversation page and the run detail say that it is an addition, and the run detail and the steps of the asking agent do not show it as arrived.
+- **Subagents.** An agent can send a message to a running Pi SDK subagent with the `subagent` action `steer`. The subagent reads it at its next step, and the run still gives one result. A Pi SDK subagent that is blocked ends its run with a short question, and the agent answers it with `resume`.
+- **Room tools.** In Main and private threads, agents can list, read, post to, create and archive your rooms (`room_list`, `room_read`, `room_post`, `room_create`, `room_archive`). The tools follow your room access. A post shows the agent as author, and an `@` mention in it starts that room agent.
+- **Private chats in rooms.** The room owner can turn on **Agents can read your private chats** in the Room panel. Each agent in the room can then read your direct chat and private threads with it, and people in the room can see that content in its replies. It is off by default, and Slack, Mattermost and Discord turns never have this access.
+- **Dashboards in rooms.** The dashboard tools use the access of the member who started the turn. That member can find, update and create dashboards from the room. Deletion from a room is still not possible.
 - A room in the sidebar shows a spinner while an agent works in it or in one of its threads.
-- In a direct chat, you can ask your agent to close threads, also the one you are in. The agent has a `thread_close` tool in Main and in private threads. The current thread closes after the reply, and a new message from you keeps it open.
+- In a direct chat, you can ask your agent to close threads, also the one you are in. The agent has a `thread_close` tool in Main and in private threads, and gives a `reason`. The current thread closes after the reply, and a new message from you keeps it open.
+- ⌘K search finds messages in agent threads, rooms and room threads, also closed ones, and in the chats and rooms of linked gateways. A result opens the conversation at the message, and the palette names a linked gateway that does not answer. Linked gateways need this version too.
 - The Jobs panel has a search by job name. It filters the Active and Disabled tabs together, and each tab shows its number of matches.
-- In a room, the dashboard tools use the access of the member who started the turn. That member can find, update and create dashboards from the room. Deletion from a room is still not possible.
 
 ### Changed
-- **⚠ BREAKING** The data folder of a sandboxed agent is now `<workspace>/data`, and the agent can read and write it also when the workspace is read-only. Uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. At the start, Mage moves the old folders from `$MAGE_HOME/agents/<id>`. If both data folders have files, the sandbox of that agent does not start until you keep one. A backup of `$MAGE_HOME` alone does not include the data of an external agent.
-- While an addition to a request waits for your OK, the chat, the conversation page and the run detail now say that it is an addition. The run detail and the steps of the asking agent do not show it as arrived.
-- Room names in the sidebar start closer to the `#`, so long names show more text.
-- The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
 
+- **⚠ BREAKING** On a single-user loopback gateway, a non-local host, remote forwarded address or foreign `Origin` can now block access to the private API. The proxy exception for host names in `server.baseUrl` or `web.baseUrl` ends when you first set a Remote access host name. Public routes such as incoming webhooks stay reachable. LAN, tailnet, built-in Tailscale Serve and multi-user setups keep their previous access rules.
+- **⚠ BREAKING** The data folder of a sandboxed agent is now `<workspace>/data`, and the agent can read and write it also when the workspace is read-only. Uploads of an external agent are in `$MAGE_HOME/uploads/<id>`. At the start, Mage moves the old folders from `$MAGE_HOME/agents/<id>`. If both data folders have files, the sandbox of that agent does not start until you keep one. A backup of `$MAGE_HOME` alone does not include the data of an external agent.
+- **⚠ BREAKING** An agent must give a `note` when it resolves or drops an open loop with `topics_update`.
+- Each conversation now has its own read mark: a read in a chat, thread or room clears only that conversation.
+- The memory keeper closes finished loops with a reason. It no longer drops an offer or a follow-up only because it is older than 14 days, and no longer adds a date to a loop without one.
 - The Jobs panel opens on an **Active** tab, and switched-off jobs are under **Disabled**. Jobs that need attention are on top, with the reason and the fix. Runs are hidden until you select **Show runs**, and rows keep their place while the panel is open. A switch off or on has an **Undo**.
 - The Jobs dot now also shows a job that is paused for a reconnect, and ignores jobs that you switched off.
-- In a Room, a click on a file card or a listed file now opens the file in the side panel, beside the conversation.
 - A scheduled job that paused to reconnect an account now runs again by itself after the reconnect, or after a successful **Run now**. The chat banner has no **Resume** button.
+- The Jobs panel schedule text is shorter: "Every 4 hours", "Day 1 of the month at 09:00 AM".
+- In a room, a click on a file card or a listed file now opens the file in the side panel, beside the conversation.
+- Room names in the sidebar start closer to the `#`, so long names show more text.
 
 ### Fixed
 
-- A Durable chat asks for the thread list one time per visit, not two times. A return visit shows the last known tabs of the agent at once, then refreshes them. ([ALG-1220](https://linear.app/algodyn/issue/ALG-1220))
-- Open loops: questions from chats show in **Waiting for you** also with an OpenCode maintenance model. The question check now sends a session ID.
-- On desktop, a line now separates the nav rail from the page when no sidebar is docked next to the rail.
+- Open loops: questions from chats show in **Waiting for you** also with an OpenCode maintenance model.
+- The memory keeper of a room no longer gets the text of posted Open loops items.
+- A Durable chat asks for the thread list one time per visit, not two times. A return visit shows the last known tabs of the agent at once, then refreshes them.
 - Chats with long, image-heavy threads show their thread tabs sooner, and listing threads no longer stalls other requests. The gateway keeps a small summary of each thread. The first list after the upgrade is as slow as before.
-- Working indicators stay compact when opening an agent conversation, a run detail in Chat, or a scheduled job run directly.
-- Web chat: opening the Webhooks panel no longer blanks the chat while the panel loads. The back arrow of the webhook run history opens the Webhooks panel again.
-- A closed thread of a linked room opens again: the reopen call sends no body.
-- The memory keeper of a room no longer gets the text of posted open-loop items.
-- Chat: a jump to a message no longer leaves a large blank area below the last message.
-- HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
-- In a room, a file that an agent sends with `send_file` now goes to the room files and shows a card under the reply. A file type or size that the room refuses is now an error.
-- Sandboxed agents with an external workspace see their `data` folder and dashboards again, and the legacy sandbox starts on a read-only workspace without `data` or `uploads` folders.
-- Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
 - A compaction in the middle of a task no longer silently cuts the running request to 500 characters. The request stays up to 3,000 characters when the summary has the space, and a cut request says how much is missing and how to read it.
 - Agent runs and private job and webhook runs can now list, search and read their own current conversation with `session_history`.
+- Sandboxed agents with an external workspace see their `data` folder and dashboards again, and the legacy sandbox starts on a read-only workspace without `data` or `uploads` folders.
+- Agent steps with only blank lines between them now stay in one "Worked" group, live and after a reload. This affected Antigravity agents in particular.
+- Chat: a jump to a message no longer leaves a large blank area below the last message.
+- A deleted or missing thread no longer flashes old messages when you visit it again.
+- Unsent Durable chat drafts now stay when you visit a run page before a restart for a Mac app update. A thread that is created late no longer leaks drafts.
+- Run details hide the name, task and reply of agents you cannot use. If you cannot see every configured agent, run details also omit the pending activity label (`steps.live.activity`), even for a visible run. The first agent on a linked gateway keeps its display name. Viewers who can use every agent also see refused `ask_agent` calls.
+- Run details in rooms no longer give users who are not superadmins the full view, on all four routes.
+- In a room, a file that an agent sends with `send_file` now goes to the room files and shows a card under the reply. A file type or size that the room refuses is now an error.
+- A closed thread of a linked room opens again.
+- "Copy code" buttons now work in the run panel of a room and on the conversation page.
+- HTML file previews now load Google Fonts and libraries from jsDelivr, cdnjs and unpkg, as in Direct Chat.
+- Web chat: opening the Webhooks panel no longer blanks the chat while the panel loads. The back arrow of the webhook run history opens the Webhooks panel again.
+- Links in the path at the top of webhook and run pages now open the Webhooks or Jobs panel, as their tooltips say.
 - The scheduler keeps the last result of each job after a reload and a restart, so the Jobs dot no longer stays on after a job works again.
 - Only an agent manager can switch a paused Team job on or off.
-- The details of an agent run no longer show the name, task or reply of an agent that you cannot use. A first agent on a linked gateway keeps its display name, and a viewer who can use each agent also sees refused `ask_agent` calls.
-- Durable store migration verifies `agent.sqlite-wal` matches before deleting `.moving/` during cross-volume recovery, preventing WAL data loss on interrupted moves.
-- Live `steps.live.activity` is omitted from `visibleTree().steps` when an agent can be hidden from the viewer, matching the conversation timeline.
-- Scheduler first-start cleanup no longer writes `scheduler-state.json` or arms stale past one-shot jobs when disabling them fails.
-- Desktop updater background checks no longer overwrite an active update download back to `available`.
-- All four room run detail routes now consistently return `fullView: false` for non-superadmins.
-- Saving an unchanged feature toggle no longer writes a redundant no-op `features.update` audit log entry.
-- Unsent Durable chat drafts now survive visiting a run page (`?run=...`) before a desktop update restart, and late thread creation no longer leaks drafts after unmount.
-- Deleted or missing threads returning 404 invalidate their cached feed tail (including across paging and shared prefetches) instead of flashing stale messages on revisit.
-- Desktop setup sign-in polling now aborts/times out stalled status requests cleanly and preserves failed Submit code / Cancel action alerts until resolved.
-- "Copy code" buttons now work inside `RoomRunPanel` and `ConversationPage`.
-- Webhook and run-page breadcrumbs now append `?panel=webhooks` or `?panel=jobs` to match their tooltips.
+- At the first start of the scheduler, a failure to turn off old one-time jobs no longer writes `scheduler-state.json` or arms those jobs.
+- On desktop, a line now separates the nav rail from the page when no sidebar is docked next to the rail.
+- Working indicators stay compact when you open an agent conversation, a run detail in Chat, or a scheduled job run directly.
+- A move of a Durable store to another disk that was interrupted no longer loses recent writes (`agent.sqlite-wal`).
+- The Mac app update check no longer replaces an active download with "available".
+- The setup sign-in in the Mac app no longer hangs on a stalled status request, and a failed **Submit code** or **Cancel** keeps its error until it is solved.
+- Saving a feature switch without a change no longer adds an entry to the audit log.
 
 ## v0.33.0 — Agents that work together
 

@@ -1,8 +1,10 @@
 import { roomMentionId, roomMentions } from "@mage/shared/room-mentions";
 import { reopenThread, sendMainMessage, sendThreadMessage, startThreadWithMessage } from "../../api/durable";
+import { uploadFiles } from "../../api/media";
 import { fetchOpenLoopExchange, type OpenLoop, type OpenLoopExchange } from "../../api/open-loops";
 import { postRoomMessage } from "../../api/rooms";
 import { rawAgentId } from "../../api/gateway";
+import type { PendingFile } from "../../lib/chat-runtime";
 import { withBase } from "../../lib/path";
 import { at, roomOf } from "./linked";
 
@@ -18,15 +20,16 @@ export type Sending = {
   sending?: boolean;
   /** Why the last send failed. */
   error?: string;
-  /** The send ID of each text that went out to an agent. A retry of that text to that agent uses it again. */
+  /** The send ID of each message that went out to an agent. A retry of it to that agent uses it again. */
   ids?: ReadonlyMap<string, string>;
 };
 
 /** One send of a draft, with its sending state, its error and its send ID. False when it failed. */
 export async function attempt(
   draft: Sending, patch: (change: Sending) => void, agentId: string, text: string, send: (id: string) => Promise<void>,
+  fileIds: string[] = [],
 ): Promise<boolean> {
-  const key = JSON.stringify([agentId, text]);
+  const key = JSON.stringify([agentId, text, ...fileIds]);
   const id = draft.ids?.get(key) ?? crypto.randomUUID();
   patch({ sending: true, ids: new Map(draft.ids).set(key, id), error: undefined });
   try {
@@ -76,10 +79,13 @@ async function replyTo(item: OpenLoop, text: string, clientSendId: string, shown
   }
 }
 
-/** Starts a new thread with an agent for a task. */
-export async function sendTask(to: Recipient, text: string, clientSendId: string): Promise<void> {
+/** Starts a new thread with an agent for a task. The files go to the gateway of that agent first. */
+export async function sendTask(to: Recipient, text: string, clientSendId: string, files: PendingFile[]): Promise<void> {
   refuseStop(text);
-  await at(to.gateway, () => startThreadWithMessage(to.id, text, clientSendId));
+  await at(to.gateway, async () => {
+    const attachments = files.length ? await uploadFiles(files.map(({ file }) => file), to.id) : undefined;
+    await startThreadWithMessage(to.id, text || "Attached file(s).", clientSendId, attachments);
+  });
 }
 
 /** An `@name` that the gateway would read as a mention. */

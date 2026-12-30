@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
@@ -67,6 +69,49 @@ it("leaves no thread after a refused message, and takes the same send ID later",
     await answered(gateway);
   } finally {
     vi.restoreAllMocks();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("gives the files of a first message to the model and the feed, and takes no file from outside", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const inbound = path.join(gateway.home, "media", "inbound");
+    await fs.mkdir(inbound, { recursive: true });
+    const note = path.join(inbound, "pears.txt");
+    const leaf = path.join(inbound, "leaf.png");
+    const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpJzQAAAABJRU5ErkJggg==";
+    await fs.writeFile(note, "The pear crate holds eight pears.");
+    await fs.writeFile(leaf, Buffer.from(pixel, "base64"));
+    const attachments = [
+      { path: note, mimeType: "text/plain", filename: "pears.txt" },
+      { path: leaf, mimeType: "image/png", filename: "leaf.png" },
+    ];
+
+    const outside = path.join(gateway.home, "secret.txt");
+    await fs.writeFile(outside, "Not for the model.");
+    const refused = await start(gateway, { ...first, attachments: [{ path: outside, mimeType: "text/plain" }] });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "Attachment is missing or outside the inbound media directory." });
+    expect(await threads(gateway)).toEqual([]);
+
+    // The web app sends a text for files without one.
+    expect((await start(gateway, { ...first, message: "", attachments })).status).toBe(400);
+    expect(await threads(gateway)).toEqual([]);
+
+    gateway.script("Eight pears.");
+    const body = { ...first, attachments };
+    expect((await start(gateway, body)).status).toBe(201);
+    const shown = ["Count the pears.\n\nAttachments: pears.txt, leaf.png", "Eight pears."];
+    await vi.waitFor(async () => expect(await texts(gateway, sendId)).toEqual(shown), { timeout: 20_000 });
+    const input = JSON.stringify(gateway.requests.at(-1)!.messages);
+    expect(input).toContain("The pear crate holds eight pears.");
+    expect(input).toContain(JSON.stringify({ type: "image", mimeType: "image/png", data: pixel }).slice(1, -1));
+
+    expect((await start(gateway, body)).status).toBe(201);
+    expect((await threads(gateway)).map(({ id }) => id)).toEqual([sendId]);
+    expect(await texts(gateway, sendId)).toEqual(shown);
+  } finally {
     await gateway.close();
   }
 }, 60_000);

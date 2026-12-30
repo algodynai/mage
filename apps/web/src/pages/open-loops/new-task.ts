@@ -1,4 +1,5 @@
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
+import { createChatAttachmentRuntime } from "../../lib/chat-runtime";
 import type { createAgents } from "./agents";
 import type { createOpenLoops } from "./list-state";
 import { attempt, sendTask, type Recipient, type Sending } from "./reply";
@@ -10,17 +11,21 @@ type TaskDraft = Sending & {
   agent?: Recipient;
 };
 
-/** The New task box of the page. Its text and agent stay while the page is open. */
+/** The New task box of the page. Its text, files and agent stay while the page is open. */
 export function createNewTask(
   agents: ReturnType<typeof createAgents>, state: Pick<ReturnType<typeof createOpenLoops>, "show" | "refresh">,
 ) {
   const [open, setOpen] = createSignal(false);
   const [draft, setDraft] = createSignal<TaskDraft>({ text: "" });
   const patch = (change: Partial<TaskDraft>) => setDraft((current) => ({ ...current, ...change }));
-  const agent = () => draft().to ?? (draft().text ? draft().agent : undefined) ?? agents.first();
+  const files = createChatAttachmentRuntime();
+  onCleanup(files.clearFiles);
+  const started = () => draft().text || files.pendingFiles().length;
+  const agent = () => draft().to ?? (started() ? draft().agent : undefined) ?? agents.first();
   return {
     isOpen: open,
     draft,
+    files,
     agent,
     open: () => {
       if (!open() && agents.failed()) void agents.load();
@@ -28,18 +33,32 @@ export function createNewTask(
     },
     close: () => setOpen(false),
     type: (text: string) => patch({ text, agent: agent() }),
+    attach: (added: FileList) => {
+      const to = agent();
+      files.attachFiles(added);
+      patch({ agent: to });
+    },
     pick: (to: Recipient) => patch({ to, error: undefined }),
     /** True when the task started. The send goes on also when the page goes. */
     send: async () => {
       const { sending, ...current } = draft();
       const text = current.text.trim();
       const to = agent();
-      if (sending || !text || !to) return false;
-      if (!await attempt(current, patch, to.id, text, (id) => sendTask(to, text, id))) {
+      const pending = files.pendingFiles();
+      if (sending || (!text && !pending.length) || !to) return false;
+      files.setUploadingFiles(true);
+      files.setUploadError("");
+      const sent = await attempt(current, patch, to.id, text, (id) => sendTask(to, text, id, pending),
+        pending.map(({ id }) => id));
+      files.setUploadingFiles(false);
+      // A refused drop told to wait for this send.
+      files.setUploadError("");
+      if (!sent) {
         // The open box shows the reason.
         if (!open()) state.show({ text: `Couldn’t send to ${to.name}`, failed: true });
         return false;
       }
+      files.clearFiles();
       setDraft({ text: "" });
       setOpen(false);
       state.show({ text: `Sent to ${to.name}` });

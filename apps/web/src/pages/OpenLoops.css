@@ -202,6 +202,7 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
   /* 16px: a phone does not zoom in. */
   .open-loops-box textarea { font-size: 16px; }
   .open-loops .open-loops-send { position: relative; width: 40px; height: 40px; }
+  .open-loops .open-loops-box .attach-btn { width: 44px; height: 44px; }
   /* The buttons keep the size of the mockup. The touch area around them is 44px high or more. */
   .open-loops .open-loops-send::after, .open-loops .open-loops-message button::after { content: ""; position: absolute; inset: -5px -2px; }
   /* Inside its 1px border, New task is 32px high. */

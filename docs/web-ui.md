@@ -274,7 +274,9 @@ A row of **Waiting for you**, **New replies** or **Still open** opens with a rep
 
 **Redirect:** the **To <agent>** button of a reply box picks another agent, among those with continuous sessions. An agent of a linked gateway is in the list only after that gateway gave its Open loops list. When two agents have the same name, the linked one shows `@<gateway>`. The send then starts a new thread with that agent. The thread has your text, a quote of the last exchange and a link to the source. The item leaves the list, the source thread stays open and gets no message.
 
-**New task:** the **New task** button, or **N**, opens a box at the top. Pick the agent (the main agent comes first) and send. The task starts in a new thread. **Cancel** and **Escape** close the box and keep the text.
+**New task:** the **New task** button, or **N**, opens a box at the top. Pick the agent (the main agent comes first) and send. The task starts in a new thread. **Cancel** and **Escape** close the box and keep the text and the files.
+
+Add files to a new task with the paperclip button, or drop them on the page while the box is open. Each file shows above the text, and **X** removes it. You can send files without text: the message is then `Attached file(s).`. The file types and the 25 MB limit are those of the chat. After a failed send, the text and the files stay. A linked gateway must have this version to take files. The reply boxes of the list take no files.
 
 **Ask for status:** an open row in **Still open** has this button. It sends "Where does this stand?" to the agent of the item, in the same thread, or in Main for a memory loop. It is off while the box has text.
 

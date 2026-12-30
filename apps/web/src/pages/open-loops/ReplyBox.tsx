@@ -1,8 +1,12 @@
 import { type JSX, Show } from "solid-js";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
+import { PendingAttachments, ComposerAttachmentNotices } from "../../components/chat/PendingAttachments";
 import { RemoteAgentMark } from "../../components/RemoteAgentMark";
 import { ActionMenu } from "../../components/ui/ActionMenu";
+import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
+import { FILE_INPUT_ACCEPT } from "../../lib/attachments";
+import type { createChatAttachmentRuntime } from "../../lib/chat-runtime";
 import type { Recipient as Agent } from "./reply";
 
 function Face(props: { agent: Agent }) {
@@ -30,6 +34,8 @@ export function ReplyBox(props: {
   sending?: boolean;
   /** Why the last send failed. */
   error?: string;
+  /** The files of the message. Without them, the box takes none. */
+  attach?: { files: ReturnType<typeof createChatAttachmentRuntime>; add: (files: FileList) => void; drop: boolean };
   /** An impersonated session cannot send: the gateway refuses each write. */
   readOnly?: boolean;
   onPick: (agent: Agent) => void;
@@ -38,6 +44,7 @@ export function ReplyBox(props: {
   onEscape: () => void;
 }) {
   let field!: HTMLTextAreaElement;
+  let fileInput!: HTMLInputElement;
   /** The gateway of a linked agent that has the name of another agent of the picker. */
   const mark = (agent: Agent) => {
     const listed = props.agents.find((other) => other.id === agent.id);
@@ -54,7 +61,17 @@ export function ReplyBox(props: {
         <span class="open-loops-sr">Couldn’t send to {props.agent?.name}. </span>{props.error}
       </p>
     </Show>
+    <Show when={props.attach}>{(attach) => <>
+      <ComposerAttachmentNotices drop={attach().drop} dropText="Drop files into the new task."
+        error={attach().files.uploadError()} />
+      <input type="file" ref={fileInput} hidden multiple accept={FILE_INPUT_ACCEPT} aria-label="Choose attachments"
+        disabled={props.readOnly || props.sending} onChange={(event) => {
+          if (event.currentTarget.files?.length) attach().add(event.currentTarget.files);
+          event.currentTarget.value = "";
+        }} />
+    </>}</Show>
     <form class="open-loops-box" onSubmit={(event) => { event.preventDefault(); props.onSend(); }}>
+    <Show when={props.attach}>{(attach) => <PendingAttachments files={attach().files} />}</Show>
     <textarea ref={field} rows="1" aria-label={props.name}
       placeholder={props.readOnly ? "Read-only — exit impersonation to send." : props.placeholder}
       value={props.text} readOnly={props.sending} disabled={props.readOnly}
@@ -71,6 +88,12 @@ export function ReplyBox(props: {
         }
       }} />
     <div class="open-loops-box-bar">
+      <Show when={props.attach}>
+        <Button variant="ghost" class="pill-btn attach-btn" aria-label="Attach files"
+          disabled={props.readOnly || props.sending} onClick={() => fileInput.click()}>
+          <Icon name="paperclip" aria-hidden="true" />
+        </Button>
+      </Show>
       <Show when={props.agent}>{(agent) =>
         <ActionMenu selection label={`Send to ${to()}. Change agent`} class="open-loops-to" menuClass="open-loops-picker"
           disabled={props.readOnly || props.sending}
@@ -90,7 +113,8 @@ export function ReplyBox(props: {
       <span class="open-loops-box-space" />
       {props.actions}
       <button type="submit" class="open-loops-send" aria-label="Send"
-        disabled={!props.agent || props.readOnly || props.sending || !props.text.trim()}>
+        disabled={!props.agent || props.readOnly || props.sending
+          || (!props.text.trim() && !props.attach?.files.pendingFiles().length)}>
         <Icon name="arrow-up" aria-hidden="true" />
       </button>
     </div>

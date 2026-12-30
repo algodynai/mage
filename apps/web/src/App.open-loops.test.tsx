@@ -541,7 +541,8 @@ function closing(threads: Thread[] = [], fail?: (url: string) => Response | Prom
   };
   routes((url, init) => {
     const method = init?.method ?? "GET";
-    if (method !== "GET") requests.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    if (method !== "GET") requests.push({ method, url,
+      ...(init?.body ? { body: typeof init.body === "string" ? JSON.parse(init.body) : init.body } : {}) });
     const failed = fail?.(url);
     if (failed) return failed;
     if (method === "GET" && url.endsWith("/threads")) return Response.json(url.startsWith("/api/rooms/") ? { items: threads } : threads);
@@ -2368,7 +2369,7 @@ function linked(items: unknown[]) {
   farReads = 0;
   routes((url, init) => {
     const method = init?.method ?? "GET";
-    if (method !== "GET") outgoing.push({ method, url, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
+    if (method !== "GET") outgoing.push({ method, url, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body });
     if (custom[`${method} ${url}`]) return custom[`${method} ${url}`]!();
     if (url === "/api/relay/gateways") return Response.json({ gateways: linkNames.map((name) => ({ name })) });
     if (url === `${lab}/api/me/open-loops`) {
@@ -3003,7 +3004,10 @@ it("sends the same requests from the full-screen item of a phone", async () => {
   ]));
 });
 
-it("keeps the agent of a new task when its link ends after I typed", async () => {
+it.each([
+  ["I typed", () => type(taskBox()!, "Sweep the shed.")],
+  ["I added a file", () => choose(plan())],
+])("keeps the agent of a new task when its link ends after %s", async (_name, startDraft) => {
   items = [];
   linked([]);
   const farIris = { id: "iris@attic", name: "Iris", durable: true, gateway: "attic" };
@@ -3015,7 +3019,9 @@ it("keeps the agent of a new task when its link ends after I typed", async () =>
   await page.findByText("No agent is waiting for you.");
   openTask();
   await waitFor(() => expect(picker("Grug")).toBeTruthy());
-  type(taskBox()!, "Sweep the shed.");
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:leaf"), revokeObjectURL: vi.fn() });
+  custom["POST /api/media/upload?agentId=grug%40homelab"] = () => Response.json({ error: "unknown_gateway" }, { status: 404 });
+  startDraft();
   linkNames = ["attic"];
   forgetGatewayList();
   listRead();
@@ -3023,7 +3029,8 @@ it("keeps the agent of a new task when its link ends after I typed", async () =>
   await new Promise((resolve) => setTimeout(resolve, 400));
   fireEvent.keyDown(taskBox()!, { key: "Enter" });
   await page.findByText(noAnswer);
-  expect(acts().map(({ url }) => url)).toEqual([`${grugAgent}/threads`]);
+  const sent = attached().length ? "/api/media/upload?agentId=grug%40homelab" : `${grugAgent}/threads`;
+  expect(acts().map(({ url }) => url)).toEqual([sent]);
 });
 
 const day2 = 2 * day;
@@ -3427,6 +3434,264 @@ it("drops the closed items of a gateway whose link ended", async () => {
   forgetGatewayList();
   listRead();
   await waitFor(() => expect(closedTexts().map(([text]) => text)).toEqual(["Closed a?"]));
+});
+
+const picture = () => new File(["leaf"], "leaf.png", { type: "image/png" });
+const plan = () => new File(["Plan"], "plan.txt", { type: "text/plain" });
+/** The answer of the upload route: the file under its name in the inbound directory. */
+const uploaded = (init?: RequestInit) => {
+  const file = (init!.body as FormData).get("file") as File;
+  return Response.json({ path: `/inbound/${file.name}`, filename: file.name, mimeType: file.type, size: file.size });
+};
+const stored = (name: string, mimeType: string, size = 4) => ({ path: `/inbound/${name}`, mimeType, filename: name, size });
+
+/** A gateway with agents that also takes uploads. `answer` can replace the answer of an upload or of a thread. */
+function filing(answer: (url: string) => Response | undefined = () => undefined) {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:leaf"), revokeObjectURL: vi.fn() });
+  dispatching();
+  const before = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith("/api/media/upload")) {
+      const sent = await before(input, init);
+      return (init?.method === "POST" && url.endsWith("/threads") && answer(url)) || sent;
+    }
+    requests.push({ method: "POST", url });
+    return answer(url) ?? uploaded(init);
+  });
+}
+
+const form = () => within(root.querySelector<HTMLElement>(".open-loops-new")!);
+const choose = (...files: File[]) => fireEvent.change(form().getByLabelText("Choose attachments"), { target: { files } });
+const attached = () => [...root.querySelectorAll(".open-loops-new .attachment-name")].map((name) => name.textContent);
+const sendButton = () => form().getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+async function openFiling(answer?: Parameters<typeof filing>[0]) {
+  items = [main];
+  filing(answer);
+  const page = start();
+  await page.findByRole("button", { name: /^Twelve crates/ });
+  press("n");
+  await waitFor(() => expect(picker("Bram")).toBeTruthy());
+  return page;
+}
+
+it("shows picked files, removes one, and starts a task with files only", async () => {
+  await openFiling();
+  expect(sendButton().disabled).toBe(true);
+  const clicked = vi.spyOn(form().getByLabelText("Choose attachments") as HTMLInputElement, "click");
+  fireEvent.click(form().getByRole("button", { name: "Attach files" }));
+  expect(clicked).toHaveBeenCalled();
+  choose(picture(), plan());
+  expect(attached()).toEqual(["leaf.png", "plan.txt"]);
+  expect(root.querySelector(".open-loops-new img.attachment-thumb")!.getAttribute("src")).toBe("blob:leaf");
+  fireEvent.click(form().getByRole("button", { name: "Remove plan.txt" }));
+  expect(attached()).toEqual(["leaf.png"]);
+  expect(sendButton().disabled).toBe(false);
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(taskBox()).toBeNull());
+  expect(changes()).toEqual([
+    { method: "POST", url: "/api/media/upload?agentId=bram" },
+    { method: "POST", url: "/api/agents/bram/threads",
+      body: { message: "Attached file(s).", clientSendId: anyId, attachments: [stored("leaf.png", "image/png")] } },
+  ]);
+  press("n");
+  expect(attached()).toEqual([]);
+});
+
+const dragged = (...files: File[]) => ({ dataTransfer: { types: ["Files"], files } });
+const dropText = "Drop files into the new task.";
+
+it("takes a drop anywhere on the page only while the New task form is open", async () => {
+  items = [main];
+  filing();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Twelve crates/ });
+  fireEvent.click(row);
+  const reply = box();
+  fireEvent.dragEnter(reply, dragged(plan()));
+  expect(page.queryByText(dropText)).toBeNull();
+  fireEvent.drop(reply, dragged(plan()));
+  fireEvent.click(newTaskButton());
+  await waitFor(() => expect(taskBox()).toBeTruthy());
+  expect(attached()).toEqual([]);
+
+  fireEvent.dragEnter(row, dragged(plan()));
+  expect(page.getByText(dropText)).toBeTruthy();
+  fireEvent.drop(row, dragged(plan()));
+  expect(page.queryByText(dropText)).toBeNull();
+  expect(attached()).toEqual(["plan.txt"]);
+  fireEvent.drop(reply, dragged(picture()));
+  expect(attached()).toEqual(["plan.txt", "leaf.png"]);
+  // Only the New task form takes files.
+  expect(page.getAllByRole("button", { name: "Attach files" })).toHaveLength(1);
+  expect(within(reply.closest("form")!).queryByRole("button", { name: "Attach files" })).toBeNull();
+  expect(reply.closest("form")!.querySelector(".attachment-pill")).toBeNull();
+  // Nor does the same box as a redirect to another agent.
+  await waitFor(() => expect(picker("Orla").hasAttribute("disabled")).toBe(false));
+  fireEvent.click(picker("Orla"));
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Bram" }));
+  const redirect = box("Bram").closest("form")!;
+  fireEvent.drop(redirect, dragged(plan()));
+  expect(within(redirect).queryByRole("button", { name: "Attach files" })).toBeNull();
+  expect(redirect.querySelector(".attachment-pill")).toBeNull();
+});
+
+it("takes a drop also after a failed first load", async () => {
+  items = [main];
+  listStatus = 500;
+  filing();
+  const page = start();
+  const again = await page.findByRole("button", { name: "Try again" });
+  listStatus = 200;
+  fireEvent.click(again);
+  await page.findByRole("button", { name: /^Twelve crates/ });
+  press("n");
+  await waitFor(() => expect(taskBox()).toBeTruthy());
+  fireEvent.drop(taskBox()!, dragged(plan()));
+  expect(attached()).toEqual(["plan.txt"]);
+});
+
+it("adds nothing on a drop in an impersonated session", async () => {
+  items = [main];
+  multiUser = true;
+  impersonating = true;
+  filing();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Twelve crates/ });
+  await waitFor(() => expect(newTaskButton().disabled).toBe(true));
+  press("n");
+  expect(taskBox()).toBeNull();
+  fireEvent.dragEnter(row, dragged(plan()));
+  expect(page.queryByText(dropText)).toBeNull();
+  fireEvent.drop(row, dragged(plan()));
+  expect(root.querySelector(".attachment-pill")).toBeNull();
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith("/api/media/upload"))).toBe(false);
+});
+
+const uploads = () => requests.filter(({ url }) => url.startsWith("/api/media/upload"));
+const threadSends = () => threadPosts().map(({ body }) => body as { message: string; clientSendId: string; attachments?: unknown });
+
+it("keeps the text and the files after a failed upload or send, and retries with the same send ID until the files change", async () => {
+  let fail: "upload" | "thread" | undefined = "upload";
+  const page = await openFiling((url) => fail && url.includes(fail === "upload" ? "/media/upload" : "/threads")
+    ? Response.json({ error: `The ${fail} failed.` }, { status: 500 }) : undefined);
+  type(taskBox()!, "Count these.");
+  choose(plan());
+  press("Enter");
+  await page.findByText("The upload failed.");
+  expect(threadSends()).toEqual([]);
+  expect([taskBox()!.value, attached()]).toEqual(["Count these.", ["plan.txt"]]);
+
+  fail = "thread";
+  fireEvent.click(sendButton());
+  await page.findByText("The thread failed.");
+  fireEvent.click(page.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(newTaskButton());
+  press("Escape");
+  fireEvent.click(newTaskButton());
+  expect([taskBox()!.value, attached()]).toEqual(["Count these.", ["plan.txt"]]);
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(threadSends()).toHaveLength(2));
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  expect(threadSends()[1]!.clientSendId).toBe(threadSends()[0]!.clientSendId);
+
+  choose(picture());
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(threadSends()).toHaveLength(3));
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  expect(threadSends()[2]!.clientSendId).not.toBe(threadSends()[0]!.clientSendId);
+
+  fail = undefined;
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(taskBox()).toBeNull());
+  expect(threadSends()[3]).toEqual({ message: "Count these.", clientSendId: threadSends()[2]!.clientSendId,
+    attachments: [stored("plan.txt", "text/plain"), stored("leaf.png", "image/png")] });
+});
+
+it("locks the files while a task goes out, and takes no file for a stop command", async () => {
+  items = [main];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  filing();
+  const before = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (String(input).startsWith("/api/media/upload")) await held;
+    return before(input, init);
+  });
+  const page = start();
+  await page.findByRole("button", { name: /^Twelve crates/ });
+  press("n");
+  await waitFor(() => expect(picker("Bram")).toBeTruthy());
+  type(taskBox()!, "/stop");
+  choose(plan());
+  press("Enter");
+  await page.findByText("Use this command in the chat.");
+  expect(uploads()).toEqual([]);
+
+  type(taskBox()!, "");
+  fireEvent.click(sendButton());
+  await page.findByText("Uploading…");
+  expect((form().getByRole("button", { name: "Attach files" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((form().getByRole("button", { name: "Remove plan.txt" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(taskBox()!.readOnly).toBe(true);
+  fireEvent.drop(taskBox()!, dragged(picture()));
+  expect(page.getByText("Wait for the current upload to finish before attaching files.")).toBeTruthy();
+  expect(attached()).toEqual(["plan.txt"]);
+  release();
+  await waitFor(() => expect(taskBox()).toBeNull());
+  expect(threadSends()).toHaveLength(1);
+  fireEvent.click(newTaskButton());
+  expect(form().queryByRole("alert")).toBeNull();
+});
+
+it("shows the error texts of the chat for a wrong type and a file above 25 MB", async () => {
+  const page = await openFiling();
+  choose(new File(["x"], "tool.exe", { type: "application/x-msdownload" }));
+  expect(page.getByRole("alert").textContent).toBe("Unsupported file type: tool.exe");
+  const large = new File(["x"], "large.txt", { type: "text/plain" });
+  Object.defineProperty(large, "size", { value: 26 * 1024 * 1024 });
+  fireEvent.drop(taskBox()!, dragged(large));
+  expect(page.getByRole("alert").textContent).toBe("large.txt is too large (26.0 MB). The limit is 25 MB.");
+  expect(attached()).toEqual([]);
+});
+
+it("starts a task with files with a linked agent on its gateway, and names a gateway that does not answer", async () => {
+  items = [];
+  linked([]);
+  agentList(myOrla, farGrug);
+  let away = true;
+  const before = vi.mocked(fetch).getMockImplementation()!;
+  const urls: string[] = [];
+  const sent: unknown[] = [];
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.startsWith("/api/media/upload")) {
+      urls.push(url);
+      return away ? Response.json({ error: "gateway_offline" }, { status: 502 }) : uploaded(init);
+    }
+    if (init?.method === "POST" && url.endsWith("/threads")) {
+      urls.push(url);
+      sent.push(JSON.parse(String(init.body)));
+      return Response.json({ id: "th_new" }, { status: 201 });
+    }
+    return before(input, init);
+  });
+  const page = start();
+  await page.findByText("No agent is waiting for you.");
+  openTask();
+  await choices("Orla");
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Grug" }));
+  choose(plan());
+  fireEvent.click(sendButton());
+  await page.findByText("The gateway “homelab” did not answer.");
+  away = false;
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(sent).toEqual([
+    { message: "Attached file(s).", clientSendId: anId, attachments: [stored("plan.txt", "text/plain")] },
+  ]));
+  const upload = "/api/media/upload?agentId=grug%40homelab";
+  expect(urls).toEqual([upload, upload, `${grugAgent}/threads`]);
 });
 
 // Last: the setting that it turns off stays cached for the tests after it.

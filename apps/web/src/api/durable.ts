@@ -59,8 +59,11 @@ export const sendThreadMessage = (
 export const sendMainMessage = (agentId: string, message: string, clientSendId: string) =>
   request<{ status: "accepted" }>(agentId, "/messages", { sessionId: "durable-main", clientSendId, message }, 5 * 60_000);
 /** A new thread that starts with this message. The send ID is a UUID: a retry gives the same thread. */
-export const startThreadWithMessage = (agentId: string, message: string, clientSendId: string) =>
-  request<DurableThread>(agentId, "/threads", { message, clientSendId }, 5 * 60_000);
+export const startThreadWithMessage = (
+  agentId: string, message: string, clientSendId: string, attachments?: FileAttachment[],
+) => request<DurableThread>(agentId, "/threads", {
+  message, clientSendId, ...(attachments?.length ? { attachments } : {}),
+}, 5 * 60_000);
 export const fetchMemory = (agentId: string) => request<AgentMemory>(agentId, "/memory");
 
 export async function dropMemoryTopic(agentId: string, topicId: string, title: string) {

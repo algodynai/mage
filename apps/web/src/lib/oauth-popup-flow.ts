@@ -2,9 +2,12 @@ import { createSignal, getOwner, onCleanup } from "solid-js";
 import { normalizeMcpServerUrl } from "@mage/shared/mcp-url";
 import { fetchMcpOAuthStatus, type McpFailedAttempt, type McpOAuthServerStatus, type McpOAuthStatus } from "../api/mcp-oauth-client";
 import type { GatewayName } from "../api/gateway";
-import { oauthAuthorizeUrl, readOAuthStatus, startRemoteOAuth, type OAuthScope, type OAuthStatus } from "../api/oauth";
+import { isDesktopWindow } from "./desktop-window";
+import { oauthAuthorizeUrl, readOAuthStatus, startLocalOAuth, startRemoteOAuth, type OAuthScope, type OAuthStatus } from "../api/oauth";
 
 const POPUP_FEATURES = "width=520,height=640";
+/** What a control shows in the desktop app while the sign-in runs in the default browser. */
+export const DESKTOP_SIGN_IN_WAITING = "Finish sign-in in your browser…";
 /** Total time of one flow, from the click to the verdict. */
 export const OAUTH_FLOW_TIMEOUT_MS = 5 * 60_000;
 export const OAUTH_POLL_INTERVAL_MS = 2_000;
@@ -50,9 +53,9 @@ export function coreOAuthPopupRequest(
     read: (signal) => readOAuthStatus(agent, provider, scope, gateway, signal),
     start: (signal) => withScopes((scopes) => {
       required = scopes;
-      return gateway === undefined
-        ? new URL(oauthAuthorizeUrl(agent, provider, scope, scopes), window.location.origin).href
-        : startRemoteOAuth(gateway, agent, scope, { kind: "core", provider, scopes }, signal);
+      if (gateway !== undefined) return startRemoteOAuth(gateway, agent, scope, { kind: "core", provider, scopes }, signal);
+      if (isDesktopWindow()) return startLocalOAuth(agent, scope, { kind: "core", provider, scopes }, signal);
+      return new URL(oauthAuthorizeUrl(agent, provider, scope, scopes), window.location.origin).href;
     }),
     verdict: (before, now) => {
       if (!connected(now) || (connected(before) && (before.connectedAt === undefined || before.connectedAt === now.connectedAt))) return "pending";
@@ -87,9 +90,12 @@ export function mcpOAuthPopupRequest(
       const selected = findServer(status);
       return { ...status, servers: selected ? [selected] : [] };
     } : read,
-    start: async (signal) => gateway === undefined
-      ? new URL(`/api/mcp/oauth/authorize?${new URLSearchParams({ agent, server, scope })}`, window.location.origin).href
-      : startRemoteOAuth(gateway, agent, scope, { kind: "mcp", server }, signal),
+    start: async (signal) => {
+      if (gateway !== undefined) return startRemoteOAuth(gateway, agent, scope, { kind: "mcp", server }, signal);
+      // The default browser has no session here, so the desktop app asks for the provider URL itself.
+      if (isDesktopWindow()) return startLocalOAuth(agent, scope, { kind: "mcp", server }, signal);
+      return new URL(`/api/mcp/oauth/authorize?${new URLSearchParams({ agent, server, scope })}`, window.location.origin).href;
+    },
     verdict: (before, now) => {
       const failed = newMcpFailedAttempt(findServer(now)?.url, before, now);
       if (failed) return { failed: failed.kind };
@@ -143,8 +149,9 @@ let flowCounter = 0;
 
 /**
  * One sign-in flow at a time for one control. Call `begin` from the click
- * handler: it opens the blank popup before any asynchronous work. The flow
- * trusts no message from the popup. It decides only from fresh remote status
+ * handler: on the web it opens the blank popup before any asynchronous work.
+ * The desktop app opens no popup, only the provider page in the default browser.
+ * The flow trusts no message from the popup. It decides only from fresh remote status
  * that it reads through the relay. A newer `begin`, `cancel`, or disposal ends
  * the older flow, and the older flow changes nothing after that.
  */
@@ -177,9 +184,11 @@ export function createOAuthPopupFlow() {
     const controller = new AbortController();
     abort = controller;
     flowCounter += 1;
-    // The blank window opens inside the click event. Later steps only navigate it.
-    const opened = window.open("", `mage-oauth-${flowCounter}`, POPUP_FEATURES);
-    if (!opened) return finish({ phase: "failed", reason: "popup_blocked", message: MESSAGES.popup_blocked });
+    // The desktop app signs in with the default browser, which has the sessions of the user.
+    const desktop = isDesktopWindow();
+    // On the web, the blank window opens inside the click event. Later steps only navigate it.
+    const opened = desktop ? null : window.open("", `mage-oauth-${flowCounter}`, POPUP_FEATURES);
+    if (!desktop && !opened) return finish({ phase: "failed", reason: "popup_blocked", message: MESSAGES.popup_blocked });
     popup = opened;
     setState({ phase: "preparing" });
     const fail = (reason: OAuthFlowFailure, message = MESSAGES[reason], detail?: string): OAuthFlowState => {
@@ -219,10 +228,13 @@ export function createOAuthPopupFlow() {
       return fail("start_failed", "The remote gateway returned an unusable authorization address.");
     }
     try {
-      if (opened.closed) return fail("closed");
-      opened.location.href = url;
+      // With `noopener` the answer is always `null`, so it says nothing about a blocked window.
+      if (!opened) window.open(url, "_blank", "noopener,noreferrer");
+      else if (opened.closed) return fail("closed");
+      else opened.location.href = url;
     } catch {
-      return fail("closed");
+      // The desktop app has no sign-in window, so none can be closed.
+      return fail(desktop ? "start_failed" : "closed");
     }
     setState({ phase: "waiting" });
     let failures = 0;

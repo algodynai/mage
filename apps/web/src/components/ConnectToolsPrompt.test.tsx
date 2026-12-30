@@ -163,6 +163,8 @@ describe("ConnectToolsPrompt", () => {
     dispose?.();
     container.remove();
     resetCapabilitiesForTests();
+    document.documentElement.removeAttribute("data-mage-desktop");
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -225,6 +227,39 @@ describe("ConnectToolsPrompt", () => {
     window.dispatchEvent(new MessageEvent("message", { data: { type: "mage-oauth" } }));
     await flush();
     expect(m.patchAgentExtension).toHaveBeenCalledWith("scribe", "gmail", { credentialScope: "personal", config: {} });
+  });
+
+  it("in the desktop app, opens the provider page in the default browser and enables the extension on return", async () => {
+    document.documentElement.setAttribute("data-mage-desktop", "");
+    const providerUrl = "https://provider.example.test/authorize?state=abc";
+    const fetchMock = vi.fn(async (_url: string) => Response.json({ authorizationUrl: providerUrl }));
+    vi.stubGlobal("fetch", fetchMock);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await mount();
+    container.querySelector<HTMLButtonElement>('[data-row="ext:gmail"] button')!.click();
+    await flush();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/oauth/google/authorize?agent=scribe&scopes=p&scope=personal"]);
+    expect(open.mock.calls).toEqual([[providerUrl, "_blank", "noopener,noreferrer"]]);
+    expect(container.querySelector(".connect-prompt-error")).toBeNull();
+    m.fetchAgentExtensions.mockResolvedValue([
+      ext({ id: "gmail", displayName: "Gmail", enabled: false, oauth: { provider: "google", scopes: [] }, oauthConnected: true }),
+    ]);
+    m.fetchOAuthScopeState.mockImplementation(async (_a: string, _p: string, scope: string) => (scope === "personal" ? "connected" : "disconnected"));
+    m.patchAgentExtension.mockResolvedValue([]);
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(m.patchAgentExtension).toHaveBeenCalledWith("scribe", "gmail", { credentialScope: "personal", config: {} });
+  });
+
+  it("in the desktop app, shows a refused start and opens no page", async () => {
+    document.documentElement.setAttribute("data-mage-desktop", "");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "authorize_failed", message: "Google is not configured." }, { status: 400 })));
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await mount();
+    container.querySelector<HTMLButtonElement>('[data-row="ext:gmail"] button')!.click();
+    await flush();
+    expect(container.querySelector(".connect-prompt-error")?.textContent).toBe("Google is not configured.");
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("stays hidden once seen", async () => {

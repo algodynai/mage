@@ -173,6 +173,65 @@ describe("local MCP sign-in", () => {
   });
 });
 
+describe("local MCP sign-in in the desktop app", () => {
+  const providerUrl = "https://provider.example.test/authorize?state=abc";
+  let state: "disconnected" | "needs_reconnect" | "connected";
+  const serverStatus = () => ({
+    canConfigureTeam: true,
+    servers: [{ name: "docs", type: "http", url: "https://docs.test/mcp", auth: "oauth", state, teamState: state, readOnly: false }],
+  });
+  const starts: string[] = [];
+  let answer: () => Response;
+
+  beforeEach(() => {
+    document.documentElement.setAttribute("data-mage-desktop", "");
+    setCapabilitiesForTests({ multiUser: false });
+    state = "disconnected";
+    starts.length = 0;
+    answer = () => Response.json({ authorizationUrl: providerUrl });
+    fetchMcpServersMock.mockImplementation(async () => serverStatus());
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (!url.startsWith("/api/mcp/oauth/authorize")) return Response.json(serverStatus());
+      starts.push(url);
+      return answer();
+    }));
+  });
+  afterEach(() => document.documentElement.removeAttribute("data-mage-desktop"));
+
+  it.each([
+    { label: "Connect Docs", start: "disconnected" },
+    { label: "Reconnect", start: "needs_reconnect" },
+  ] as const)("opens $label in the default browser, then shows the connection", async ({ label, start }) => {
+    state = start;
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await mount();
+
+    button(label)!.click();
+
+    await vi.waitFor(() => expect(open.mock.calls).toEqual([[providerUrl, "_blank", "noopener,noreferrer"]]));
+    expect(starts).toEqual(["/api/mcp/oauth/authorize?agent=scribe&server=docs&scope=team"]);
+    expect(container.textContent).toContain("Finish sign-in in your browser…");
+    expect(container.textContent).not.toContain("new window");
+    expect(button("Waiting for sign-in…")?.disabled).toBe(true);
+    expect(button("Cancel")).toBeDefined();
+    state = "connected";
+    await vi.waitFor(() => expect(container.textContent).not.toContain("Finish sign-in"), { timeout: 4_000 });
+    expect(button("Disconnect")).toBeDefined();
+    expect(button("Connect Docs") ?? button("Reconnect")).toBeUndefined();
+  });
+
+  it("asks to update an old MCP extension and opens no page", async () => {
+    answer = () => ({ type: "opaqueredirect", ok: false, status: 0 }) as Response;
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await mount();
+
+    button("Connect Docs")!.click();
+
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toBe("Update the MCP extension, then try again."));
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
 describe("McpServerDetails", () => {
   it("connects, disconnects only the selected scope, and removes after confirmation", async () => {
     const server = { name: "docs", type: "http", url: "https://docs.test/mcp", auth: "oauth", state: "connected", personalState: "connected", teamState: "disconnected", readOnly: false };

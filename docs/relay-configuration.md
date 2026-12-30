@@ -364,6 +364,8 @@ A reconnect needs a fresh status comparison, such as connection time, when the r
 The page must not claim a reconnect result that status cannot prove.
 It must not trust a message from an arbitrary popup origin.
 
+The desktop app differs from this contract in steps 1, 3, and 5. It opens no blank popup. It opens only the returned `authorizationUrl` with `window.open(url, "_blank", "noopener,noreferrer")`, which sends it to the default browser. It has no window to detect as blocked, to close, or to read. See [OAuth popups](#oauth-popups).
+
 MCP add can start OAuth itself.
 Remote `POST /mcp/servers` therefore uses the same Origin and JSON checks as the start endpoint.
 The relay removes body `returnTo` and checks any returned `authorizationUrl`.
@@ -406,7 +408,7 @@ The pages in `apps/web` use the routes above. They add no new transport route.
 
 ### OAuth popups
 
-The standalone Connections page keeps the redirect flow for local agents. The Extensions panel and **Add custom extension** use the popup flow on local gateways too. A remote agent uses `lib/oauth-popup-flow.ts`:
+In a browser, the standalone Connections page keeps the redirect flow for local agents. The Extensions panel and **Add custom extension** use the popup flow on local gateways too. A remote agent uses `lib/oauth-popup-flow.ts`:
 
 1. The click opens a blank popup (`window.open("", "mage-oauth-<n>")`) before any asynchronous work. A blocked popup shows a message and starts no grant.
 2. The flow reads the status through the relay (the baseline), then starts the grant with `POST /api/relay/oauth/start` (`api/oauth.ts` `startRemoteOAuth`). The request holds the gateway, the qualified agent, the kind, the provider or server, the explicit scope, and the provider scopes. It holds no return path.
@@ -416,6 +418,14 @@ The standalone Connections page keeps the redirect flow for local agents. The Ex
 5. Success closes the popup and refreshes the status. Blocked, failed, denied, unconfirmed, and timed-out flows show a visible message. A Cancel click ends the flow with no message.
    After the popup goes to the provider, window closure does not end the wait, because a `Cross-Origin-Opener-Policy` header makes `popup.closed` unreliable. A window that the user closed shows "Waiting for sign-in…" until Cancel or the 5-minute limit. Cancel cannot close a window whose link the header cut. The "closed" message shows only when the user closes the window while it is still blank.
    A denied or failed MCP sign-in ends the flow at the next status read: `GET /mcp/oauth/status` gives `failedAttempts`, and an entry for the URL of this server with a new `at` shows "Sign-in failed. Try again.". Without a server URL or `failedAttempts` (an old MCP extension), the flow keeps waiting. The core OAuth status reports no failed attempts. A newer flow, a changed agent, gateway, provider, or scope, a Cancel click, or the end of the page ends the old flow and closes its popup. A late status of an old flow changes nothing.
+
+**Desktop app** (`isDesktopWindow()`). Each MCP and extension sign-in runs in the default browser, which has the sessions of the user. This covers local and linked agents, and also the standalone Connections page, which stays in place.
+
+- The flow opens no blank popup. After the baseline read and the start, it opens the provider URL with `window.open(url, "_blank", "noopener,noreferrer")`. The answer is always `null`, so no "blocked" or "closed" result exists.
+- A local agent gets the URL from `startLocalOAuth` (`api/oauth.ts`): the local authorize route with `Accept: application/json`, an explicit scope, `redirect: "manual"`, and no return path. An old MCP extension answers with a redirect, and the page shows "Update the MCP extension, then try again.". Linked agents and custom adds already have the URL.
+- The waiting text is "Finish sign-in in your browser…". The status polls, the 5-minute limit, and Cancel stay the same. Cancel does not close the browser tab.
+- The **Connect tools** prompt opens the URL the same way. It has no wait state: it reads its rows again when the app gets the focus.
+- The Google sign-in of Mage stays in the app window named `mage-oauth-sign-in`, because it needs the cookie of that window.
 
 ### Global controls
 

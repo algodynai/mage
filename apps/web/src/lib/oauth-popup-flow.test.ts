@@ -328,3 +328,56 @@ describe("OAuth popup flow", () => {
     expect(flow.state()).toEqual({ phase: "idle" });
   });
 });
+
+describe("OAuth sign-in in the desktop app", () => {
+  const PROVIDER = "https://provider.example.test/authorize?state=abc";
+  beforeEach(() => document.documentElement.setAttribute("data-mage-desktop", ""));
+  afterEach(() => document.documentElement.removeAttribute("data-mage-desktop"));
+  /** With `noopener`, a browser always returns `null`. */
+  function desktop() {
+    const flow = setup();
+    flow.open.mockReturnValue(null);
+    return flow;
+  }
+
+  it("opens only the provider URL, after the start, for the default browser", async () => {
+    const { open, request, flow, onConnected, setStatus } = desktop();
+    const done = flow.begin(request);
+    expect(open).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open.mock.calls).toEqual([[PROVIDER, "_blank", "noopener,noreferrer"]]);
+    expect(open.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(request.start).mock.invocationCallOrder[0]);
+    expect(flow.state()).toEqual({ phase: "waiting" });
+    setStatus({ connected: true, at: 1 });
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    expect(await done).toEqual({ phase: "connected" });
+    expect(onConnected).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets Cancel end the wait, and a second try connects", async () => {
+    const { open, request, flow, setStatus } = desktop();
+    void flow.begin(request);
+    await vi.advanceTimersByTimeAsync(0);
+    flow.cancel();
+    expect(flow.state()).toEqual({ phase: "idle" });
+    const second = flow.begin(request);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(2);
+    setStatus({ connected: true, at: 1 });
+    await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
+    expect(await second).toEqual({ phase: "connected" });
+  });
+
+  it("never reports a closed window when the page cannot open", async () => {
+    const { open, request, flow } = desktop();
+    open.mockImplementation(() => { throw new Error("denied"); });
+    expect(await flow.begin(request)).toMatchObject({ phase: "failed", reason: "start_failed", message: "Failed to start the connection." });
+  });
+
+  it("opens no page when the start is refused", async () => {
+    const { open, request, flow } = desktop();
+    request.start = async () => { throw new Error("Google is not configured."); };
+    expect(await flow.begin(request)).toMatchObject({ phase: "failed", message: "Google is not configured." });
+    expect(open).not.toHaveBeenCalled();
+  });
+});

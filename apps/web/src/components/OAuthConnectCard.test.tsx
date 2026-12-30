@@ -18,6 +18,11 @@ function Card(props: Omit<ComponentProps<typeof OAuthConnectCard>, "requester">)
   return <OAuthConnectCard {...props} requester={requester} />;
 }
 
+function selectScopeOrSegment(panel: boolean) {
+  if (panel) getByRole(document.body, "radio", { name: "Just me" }).click();
+  else selectScope(document, "personal");
+}
+
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 let dispose: (() => void) | undefined;
 beforeEach(() => setCapabilitiesForTests({ multiUser: true }));
@@ -206,4 +211,47 @@ it("opens the popup before reading the baseline and uses the scopes returned by 
   expect(saveSettings).toHaveBeenCalledOnce();
   expect(popup.location.href).toBe(window.location.origin + "/api/oauth/google/authorize?agent=probe&scopes=write&scope=team");
   expect(popup.close).toHaveBeenCalledOnce();
+});
+
+describe("OAuthConnectCard in the desktop app", () => {
+  const providerUrl = "https://provider.example.test/authorize?state=abc";
+  afterEach(() => document.documentElement.removeAttribute("data-mage-desktop"));
+
+  it.each([
+    { layout: "the standalone page", popup: false, panel: false },
+    { layout: "the settings card", popup: true, panel: false },
+    { layout: "the panel section", popup: true, panel: true },
+    { layout: "the standalone page Reconnect", popup: false, panel: false, reconnect: true },
+  ])("opens $layout sign-in in the default browser and stays in place", async ({ popup, panel, reconnect }) => {
+    document.documentElement.setAttribute("data-mage-desktop", "");
+    let connected = false;
+    const starts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      if (input.startsWith("/api/oauth/google/authorize")) {
+        starts.push(input);
+        return Response.json({ authorizationUrl: providerUrl });
+      }
+      return Response.json({ connected, state: connected ? "connected" : reconnect ? "needs_reconnect" : "disconnected", provider: "google", scopes: [] });
+    }));
+    const assign = vi.fn();
+    vi.stubGlobal("location", { href: "http://localhost/connections", origin: "http://localhost", pathname: "/connections", search: "", hash: "", assign });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    dispose = render(() => <Card agentId="probe" provider="google" label="Google" popup={popup}
+      panel={panel ? { result: () => undefined, guard: (proceed) => proceed(), hasEdits: () => false, onChanged: () => undefined } : undefined} />, document.body);
+    await flush();
+    selectScopeOrSegment(panel);
+    await flush();
+
+    getByRole(document.body, "button", { name: reconnect ? "Reconnect" : "Connect Google" }).click();
+
+    await waitFor(() => expect(open.mock.calls).toEqual([[providerUrl, "_blank", "noopener,noreferrer"]]));
+    expect(starts).toEqual(["/api/oauth/google/authorize?agent=probe&scope=personal"]);
+    expect(assign).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Finish sign-in in your browser…");
+    expect(document.body.textContent).not.toContain("new window");
+    expect(getByRole(document.body, "button", { name: "Cancel" })).toBeTruthy();
+    connected = true;
+    await waitFor(() => expect(queryByRole(document.body, "button", { name: /Connect Google|Reconnect|Waiting for sign-in/ })).toBeNull(), { timeout: 4_000 });
+    expect(document.body.textContent).not.toContain("Finish sign-in");
+  });
 });

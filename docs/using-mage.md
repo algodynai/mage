@@ -68,6 +68,8 @@ Use an agent's **My connections** tab to inspect and disconnect your personal co
 
 Connecting an OAuth extension from settings takes you to the provider in the same tab and returns to the page with a connection result. Pending extension settings are saved before leaving. Chat's **Connect tools** prompt keeps its popup so the conversation stays open.
 
+The desktop app opens each MCP and extension sign-in in your default browser, so your existing sessions work. Mage shows **Finish sign-in in your browser…** and then the connection. Go back to the app yourself. **Cancel** ends the wait but does not close the browser tab. Make sure that the browser is signed in with the account that you want.
+
 ## Rooms, projects and files
 
 Enable `enableCronMonitoring` to see running jobs and elapsed time in the automatically refreshing Scheduled jobs tab, browse run history, follow live traces,

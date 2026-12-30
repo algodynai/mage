@@ -472,3 +472,32 @@ test("another add error keeps its own text and marks the field", async () => {
   await waitFor(() => expect(getByRole(root, "alert").textContent).toBe("MCP server URL must be HTTP or HTTPS without embedded credentials"));
   expect(field().getAttribute("aria-invalid")).toBe("true");
 });
+
+test("in the desktop app, a custom extension signs in with the default browser, with and without its own OAuth app", async () => {
+  document.documentElement.setAttribute("data-mage-desktop", "");
+  try {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const authorized = () => Response.json({ server: { ...server, auth: "oauth" }, authorizationUrl: "https://accounts.example/x" });
+    mount({ add: (gateway) => { gateway.added(); return authorized(); } });
+    await openAdd();
+    submitUrl();
+    await waitFor(() => expect(open.mock.calls).toEqual([["https://accounts.example/x", "_blank", "noopener,noreferrer"]]));
+    expect(getByText(root, "Finish sign-in in your browser…").getAttribute("role")).toBe("status");
+    expect(queryByText(root, "Finish the sign-in in the new window.")).toBeNull();
+    fireEvent.click(button("Cancel"));
+    expect(queryByText(root, "Finish sign-in in your browser…")).toBeNull();
+
+    dispose!();
+    document.body.replaceChildren();
+    open.mockClear();
+    mount({ add: appGateway() });
+    await openStep();
+    fillApp();
+    await save();
+    await waitFor(() => expect(open.mock.calls).toEqual([["https://accounts.example/x", "_blank", "noopener,noreferrer"]]));
+    getByText(root, "Finish sign-in in your browser…");
+    getByRole(root, "button", { name: "Cancel" });
+  } finally {
+    document.documentElement.removeAttribute("data-mage-desktop");
+  }
+});

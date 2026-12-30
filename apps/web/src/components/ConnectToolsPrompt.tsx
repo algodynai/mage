@@ -17,7 +17,8 @@ import { settled } from "../lib/cached-read";
 import { capabilities, capabilitiesReady } from "../lib/capabilities";
 import { chatRouteSession } from "../lib/path";
 import { ExtensionConfigForm } from "../pages/ExtensionConfigForm";
-import { oauthAuthorizeUrl } from "../api/oauth";
+import { oauthAuthorizeUrl, startLocalOAuth } from "../api/oauth";
+import { isDesktopWindow } from "../lib/desktop-window";
 import { onOAuthReturn, openOAuthPopup } from "../lib/oauth-popup";
 
 export type ConnectRowState = "connected" | "team" | "enable" | "grant" | "connect" | "setup";
@@ -266,13 +267,27 @@ export function ConnectToolsPrompt() {
     });
   });
 
+  /** The desktop app signs in with the default browser. A focus of the app then reads the rows again. */
+  const connectInBrowser = async (agentId: string, row: ConnectRow) => {
+    setError(undefined);
+    try {
+      const url = await startLocalOAuth(agentId, "personal", row.kind === "mcp"
+        ? { kind: "mcp", server: row.id }
+        : { kind: "core", provider: row.oauth!.provider, scopes: row.oauth!.scopes });
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (cause) {
+      if (shownFor() === agentId) setError(cause instanceof Error ? cause.message : "Failed to start the connection.");
+    }
+  };
+
   const connect = (agentId: string, row: ConnectRow) => {
+    connecting = row.key;
+    if (isDesktopWindow()) return void connectInBrowser(agentId, row);
     // Popup opens synchronously in the click handler so browsers don't block it.
     const url =
       row.kind === "mcp"
         ? `/api/mcp/oauth/authorize?agent=${encodeURIComponent(agentId)}&server=${encodeURIComponent(row.id)}&scope=personal`
         : oauthAuthorizeUrl(agentId, row.oauth!.provider, "personal", row.oauth!.scopes);
-    connecting = row.key;
     openOAuthPopup(url);
   };
 

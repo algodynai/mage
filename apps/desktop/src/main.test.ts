@@ -182,7 +182,7 @@ it("uses a Chrome user agent only in OAuth child windows", async () => {
   function openChild(url: string, frameName: string): object {
     const details = { url, frameName, features: "", disposition: "new-window" as const, referrer: { url: uiUrl, policy: "default" } };
     expect(open(details).action).toBe("allow");
-    const webContents = {};
+    const webContents = { on: vi.fn() };
     opener.emit("did-create-window", { webContents }, details);
     return webContents;
   }
@@ -197,8 +197,11 @@ it("uses a Chrome user agent only in OAuth child windows", async () => {
   }
 
   const chromeUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36";
-  expect(sendRequest(openChild("https://idp.example/auth", "mage-oauth"))).toEqual({ "User-Agent": chromeUA, Accept: "text/html" });
-  expect(sendRequest(openChild("about:blank", "mage-oauth-1"), "user-agent")).toEqual({ "user-agent": chromeUA, Accept: "text/html" });
+  expect(sendRequest(openChild("https://idp.example/auth", "mage-oauth-sign-in"))).toEqual({ "User-Agent": chromeUA, Accept: "text/html" });
+  expect(sendRequest(openChild("about:blank", "mage-oauth-sign-in"), "user-agent")).toEqual({ "user-agent": chromeUA, Accept: "text/html" });
+  for (const frameName of ["mage-oauth", "mage-oauth-1"]) {
+    expect(open({ url: "https://idp.example/auth", frameName, features: "", disposition: "new-window", referrer: { url: uiUrl, policy: "default" } })).toEqual({ action: "deny" });
+  }
   expect(sendRequest(openChild("about:blank", "mage-file-1"))).toEqual({ "User-Agent": desktopUA, Accept: "text/html" });
   expect(sendRequest(opener)).toEqual({ "User-Agent": desktopUA, Accept: "text/html" });
 });
@@ -607,7 +610,7 @@ it("closes only the sign-in window and reloads its opener when it goes to the UI
   expect(signIn.close).toHaveBeenCalledTimes(1);
   expect(opener.reload).toHaveBeenCalledTimes(1);
 
-  const connect = openChild("mage-oauth");
+  const connect = openChild("mage-oauth-1");
   redirect(connect, `${uiUrl}/`);
   expect(connect.close).not.toHaveBeenCalled();
   expect(opener.reload).toHaveBeenCalledTimes(1);

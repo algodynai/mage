@@ -99,6 +99,40 @@ export async function startRemoteOAuth(
   return body.authorizationUrl;
 }
 
+/**
+ * Starts a local grant, core or MCP, and returns the provider URL. The desktop app
+ * opens that URL in the default browser, which has no session of this gateway.
+ */
+export async function startLocalOAuth(
+  agentId: string,
+  scope: OAuthScope,
+  target: OAuthStartTarget,
+  signal?: AbortSignal
+): Promise<string> {
+  const url = target.kind === "core"
+    ? oauthAuthorizeUrl(agentId, target.provider, scope, target.scopes ?? [])
+    : `/api/mcp/oauth/authorize?${new URLSearchParams({ agent: agentId, server: target.server, scope })}`;
+  const res = await fetch(url, { headers: { Accept: "application/json" }, redirect: "manual", signal });
+  if (res.type === "opaqueredirect") throw new Error("Update the MCP extension, then try again.");
+  if (!res.ok) throw new Error(await startRefusal(res, target.kind));
+  const body = (await res.json().catch(() => undefined)) as { authorizationUrl?: unknown } | undefined;
+  if (typeof body?.authorizationUrl !== "string" || !body.authorizationUrl) throw new Error(START_FAILED);
+  return body.authorizationUrl;
+}
+
+const START_FAILED = "Failed to start the connection.";
+
+/** The core route refuses with `message` in JSON, the MCP route with a plain text body. */
+async function startRefusal(res: Response, kind: OAuthStartTarget["kind"]): Promise<string> {
+  if (kind === "core") {
+    const body = (await res.json().catch(() => undefined)) as { message?: unknown } | undefined;
+    return typeof body?.message === "string" && body.message ? body.message : START_FAILED;
+  }
+  // The gateway itself can refuse in JSON or HTML. Only a text body is a message for the user.
+  if (!res.headers.get("content-type")?.startsWith("text/plain")) return START_FAILED;
+  return (await res.text().catch(() => "")) || START_FAILED;
+}
+
 /** Authorize URL for host OAuth. `scopes` are the provider scopes to request. */
 export function oauthAuthorizeUrl(
   agentId: string,

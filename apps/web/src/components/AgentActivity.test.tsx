@@ -33,10 +33,12 @@ const idle: { running: boolean; lastResponseAt: number; lastResponseThread?: str
   { running: false, lastResponseAt: 0, lastResponseThread: null, excerpt: "", unread: false };
 let entries: Record<string, typeof idle & {
   focusThread?: string | null; workingThread?: string; threadReply?: { thread: string; text: string; at: number };
-  lastMessageAt?: number; ownExcerpt?: true;
+  lastMessageAt?: number; ownExcerpt?: true; mainUnread?: boolean;
   replies?: { main: number; threads: Record<string, number> };
   replyStarts?: { main: number; threads: Record<string, number> };
 }>;
+type Thread = { id: string; agentId?: string; roomId?: string; unread: boolean; working: boolean };
+let threads: Thread[];
 let reads: { agentId: string; seenAt: number; thread?: string | null }[];
 let fetches: number;
 let feedResponse: (thread: string | null) => Response;
@@ -84,6 +86,7 @@ beforeEach(() => {
   rooms = [];
   linkedRooms = [];
   entries = {};
+  threads = [];
   reads = [];
   fetches = 0;
   feedResponse = (thread) => {
@@ -109,7 +112,7 @@ beforeEach(() => {
     if (path.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [] });
     if (path.endsWith("/me/agent-activity")) {
       fetches++;
-      return Response.json({ agents: entries });
+      return Response.json({ agents: entries, threads: threads.map((thread) => ({ title: thread.id, lastActivityAt: responseAt, ...thread })) });
     }
     if (path.endsWith("/me/agent-read") && init?.method === "PUT") {
       reads.push(JSON.parse(String(init.body)));
@@ -164,7 +167,7 @@ it("spins on a room from the push at the start of a run until the push at its en
   expect(queryByRole(view, "link", { name: /Orchard.*an agent is working/ })).toBeNull();
 });
 
-it("shows the spinner instead of the unread dot, and brings the dot back when the run ends", async () => {
+it("shows the spinner and the unread dot of a room together", async () => {
   rooms = [room("orchard", "Orchard", { unread: true })];
   const view = mount();
   await flush();
@@ -175,13 +178,18 @@ it("shows the spinner instead of the unread dot, and brings the dot back when th
   Socket.instances[0].roomNudge();
   await vi.advanceTimersByTimeAsync(1_000);
   expect(spinner(link())).not.toBeNull();
-  expect(within(link()).queryByLabelText("Unread")).toBeNull();
-
-  rooms = [room("orchard", "Orchard", { unread: true })];
-  Socket.instances[0].roomNudge();
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(spinner(link())).toBeNull();
   expect(within(link()).getByLabelText("Unread")).toBeTruthy();
+});
+
+it("shows the dot of an unread thread on its room row, also for a room of a linked gateway", async () => {
+  rooms = [room("orchard", "Orchard")];
+  linkedRooms = [room("grove", "Grove")];
+  threads = [thread("ladders", { roomId: "grove@studio", unread: true })];
+  const view = mount();
+  await flush();
+  const link = (name: RegExp) => getByRole(view, "link", { name });
+  expect(within(link(/Grove/)).getByLabelText("Unread")).toBeTruthy();
+  expect(within(link(/Orchard/)).queryByLabelText("Unread")).toBeNull();
 });
 
 it("spins on pinned and linked rooms, and stops when the linked list cannot be read", async () => {
@@ -922,4 +930,108 @@ it("reserves the place of the empty rooms message when the last visit had no roo
   await flush();
   // A failed read does not confirm that there are no rooms.
   expect(view.textContent).not.toContain("No rooms yet");
+});
+
+const thread = (id: string, state: Partial<Thread>): Thread => ({ id, unread: false, working: false, ...state });
+const agentRow = (view: HTMLElement, name = "Local") => view.querySelector<HTMLElement>(`[data-agent-id="${name === "Local" ? "local" : "linked@studio"}"]`)!;
+const rowDot = (view: HTMLElement) => agentRow(view).querySelector(".durable-agent-dot");
+
+it("shows the spinner of a working thread and the dot of another unread thread on one agent row", async () => {
+  entries = { local: { ...idle, running: true, workingThread: "Glaze", mainUnread: false } };
+  threads = [thread("glaze", { agentId: "local", working: true }), thread("kiln", { agentId: "local", unread: true })];
+  const view = mount();
+  await flush();
+  expect(spinner(agentRow(view))).not.toBeNull();
+  expect(rowDot(view)).not.toBeNull();
+  expect(getByRole(view, "link", { name: /Local.*Working in Glaze, New messages/ })).toBeTruthy();
+});
+
+it("keeps the dot of another thread through the finish of a run", async () => {
+  entries = { local: { ...idle, running: true, workingThread: "Glaze", mainUnread: false } };
+  threads = [thread("glaze", { agentId: "local", working: true }), thread("kiln", { agentId: "local", unread: true })];
+  const view = mount();
+  await flush();
+  const dot = rowDot(view);
+  expect(dot).not.toBeNull();
+  entries = { local: { ...idle, mainUnread: false } };
+  threads = [thread("glaze", { agentId: "local", unread: true }), thread("kiln", { agentId: "local", unread: true })];
+  Socket.instances[0].nudge("local");
+  await flush();
+  expect(spinner(agentRow(view))).not.toBeNull();
+  expect(rowDot(view)).toBe(dot);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(spinner(agentRow(view))).toBeNull();
+  expect(rowDot(view)).toBe(dot);
+});
+
+it.each([
+  ["/chat/local", { main: false, kiln: true, herbs: true }],
+  ["/chat/local?session=durable-main", { main: false, kiln: true, herbs: true }],
+  ["/chat/local?run=job%3Anightly%3A1", { main: true, kiln: true, herbs: true }],
+  ["/chat/local?thread=kiln", { main: true, kiln: false, herbs: true }],
+])("gives no dot for the conversation on the screen at %s only", async (path, lit) => {
+  window.history.replaceState(null, "", path);
+  const view = mount();
+  await flush();
+  for (const only of ["main", "kiln", "herbs"] as const) {
+    entries = { local: { ...idle, mainUnread: only === "main" } };
+    threads = only === "main" ? [] : [thread(only, { agentId: "local", unread: true })];
+    Socket.instances[0].nudge("local");
+    await vi.advanceTimersByTimeAsync(300);
+    expect({ only, dot: rowDot(view) !== null }).toEqual({ only, dot: lit[only] });
+  }
+});
+
+it("keeps today's rule for an agent of an older linked gateway, which has no unread state of Main", async () => {
+  entries = { "linked@studio": { ...idle, lastResponseAt: responseAt, unread: true } };
+  const view = mount();
+  await flush();
+  const dot = () => agentRow(view, "Linked").querySelector(".durable-agent-dot");
+  expect(dot()).not.toBeNull();
+  entries = { "linked@studio": { ...idle, lastResponseAt: responseAt, unread: true, running: true } };
+  Socket.instances[0].nudge("linked@studio");
+  await flush();
+  expect(dot()).toBeNull();
+  await navigate("/chat/linked%40studio?thread=kiln");
+  entries = { "linked@studio": { ...idle, lastResponseAt: responseAt, unread: true } };
+  Socket.instances[0].nudge("linked@studio");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(dot()).toBeNull();
+});
+
+it.each([
+  ["/rooms/orchard", false, true],
+  ["/rooms/orchard?thread=ladders", true, false],
+])("gives a room row no dot for the conversation on the screen at %s", async (path, logDot, threadDot) => {
+  window.history.replaceState(null, "", path);
+  rooms = [room("orchard", "Orchard", { unread: true })];
+  const view = mount();
+  await flush();
+  const dot = () => within(getByRole(view, "link", { name: /Orchard/ })).queryByLabelText("Unread") !== null;
+  expect(dot()).toBe(logDot);
+  rooms = [room("orchard", "Orchard")];
+  threads = [thread("ladders", { roomId: "orchard", unread: true })];
+  Socket.instances[0].roomNudge();
+  Socket.instances[0].nudge("local");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(dot()).toBe(threadDot);
+});
+
+it("keeps a read thread read when an older answer arrives late, and lights it again for a new reply", async () => {
+  window.history.replaceState(null, "", "/chat/local?thread=kiln");
+  const unreadAt = (at: number) => {
+    const replies = { main: 0, threads: { kiln: at } };
+    entries = { local: { ...idle, lastResponseAt: at, lastResponseThread: "kiln", mainUnread: false, replies, replyStarts: replies } };
+    threads = [thread("kiln", { agentId: "local", unread: true })];
+  };
+  unreadAt(responseAt);
+  const view = await mountChat();
+  await vi.waitFor(() => expect(reads.map(({ thread }) => thread)).toContain("kiln"));
+  await navigate("/");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(rowDot(view)).toBeNull();
+
+  unreadAt(responseAt + 1_000);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(rowDot(view)).not.toBeNull();
 });

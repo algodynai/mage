@@ -20,20 +20,55 @@ type Activity = {
   ownExcerpt?: true;
   /** The conversation that a click on the agent opens, null for Main. Older gateways omit it. */
   focusThread?: string | null;
+  /** Older linked gateways omit it, and they have no items in the thread list. */
+  mainUnread?: boolean;
 };
 type Activities = Record<string, Activity>;
+/** An open thread of an agent or of a room. A linked gateway's IDs are qualified. */
+export type OpenThread = { id: string; agentId?: string; roomId?: string; unread: boolean; working: boolean };
 
 const [snapshot, setSnapshot] = createSignal<Activities>({});
+const [threads, setThreads] = createSignal<{ items: OpenThread[]; stamp: number }>({ items: [], stamp: 0 });
+/** The open threads of the last answer, and the stamp of the start of its read. */
+export const openThreads = threads;
+const conversationKey = (id: string, thread: string | null) => JSON.stringify([id, thread]);
+/** The newest saved mark of each private conversation: it is read here up to that reply. */
+const [savedReads, setSavedReads] = createSignal<ReadonlyMap<string, number>>(new Map());
+/** An answer can still call a conversation unread for a reply that the saved mark covers. */
+export function readHere(id: string, thread: string | null) {
+  const replies = agentActivity(id)?.replies;
+  const replyAt = thread === null ? replies?.main : replies?.threads[thread];
+  return !!replyAt && replyAt <= (savedReads().get(conversationKey(id, thread)) ?? 0);
+}
+/** Orders a read against a saved room mark: the mark is a sequence number that the answers do not have. */
+let clock = 0;
+export const readStamp = () => ++clock;
+/** When the mark of each room log and room thread was saved here. */
+const [roomReads, setRoomReads] = createSignal<ReadonlyMap<string, number>>(new Map());
+/** The room conversation got a saved mark after the read that started at `stamp`. */
+export const roomReadSince = (roomId: string, threadId: string | undefined, stamp: number) =>
+  (roomReads().get(conversationKey(roomId, threadId ?? null)) ?? 0) > stamp;
+let refreshActivity: (() => Promise<void>) | undefined;
+/** Reads the activity again, after this device changed what it lists. */
+export const refreshAgentActivity = () => { void refreshActivity?.(); };
+/** A change of the open threads: the activity answer follows it at once. */
+export const refreshingActivity = <T>(change: Promise<T>) => change.then((value) => {
+  refreshAgentActivity();
+  return value;
+});
+export function noteRoomRead(roomId: string, threadId?: string) {
+  setRoomReads((current) => new Map(current).set(conversationKey(roomId, threadId ?? null), readStamp()));
+  refreshAgentActivity();
+}
+export const activityAgentIds = () => Object.keys(snapshot());
 const [hasWaitingQuestion, setWaitingQuestion] = createSignal(false);
 /** An agent question waits for the viewer. */
 export { hasWaitingQuestion };
-const [finishedAgentTurns, setFinishedAgentTurns] = createSignal<{ id: string; unread: boolean }[]>([]);
+const [finishedAgentTurns, setFinishedAgentTurns] = createSignal<string[]>([]);
 type Exit = { closing: boolean; thread?: string };
 const [exits, setExits] = createSignal(new Map<string, Exit>());
 export const agentExitPhase = (id: string) => exits().get(id);
 export { finishedAgentTurns };
-export const hasUnreadAgent = (readingId?: string) => Object.entries(snapshot()).some(([id, entry]) =>
-  id !== readingId && !entry.running && entry.unread);
 export const agentActivity = (id: string) => Object.hasOwn(snapshot(), id) ? snapshot()[id] : undefined;
 let snapshotReadAt = 0;
 /** When the read behind the current snapshot started. A change after that moment is not in it. */
@@ -111,24 +146,24 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
     }
     fetching = true;
     const readAt = performance.now();
+    const stamp = readStamp();
     try {
       const result = await apiFetch(API_BASE + "/me/agent-activity", { signal: signal() });
       if (!result.ok) return;
-      const { agents, waiting }: { agents: Activities; waiting?: boolean } = await result.json();
+      const { agents, waiting, threads = [] }: { agents: Activities; waiting?: boolean; threads?: OpenThread[] } = await result.json();
       if (controller.signal.aborted) return;
       setWaitingQuestion(!!waiting);
       onSnapshot(agents);
       const next = Object.fromEntries(Object.entries(agents).map(([id, entry]) => [
         id, entry.lastResponseAt <= (marks.get(id) ?? 0) ? { ...entry, unread: false } : entry,
       ]));
-      const finished = Object.entries(next)
-        .filter(([id, entry]) => previous?.[id]?.running && !entry.running)
-        .map(([id, { unread }]) => ({ id, unread }));
+      const finished = Object.keys(next).filter((id) => previous?.[id]?.running && !next[id].running);
       batch(() => {
         updateExits(next);
         previous = next;
         snapshotReadAt = readAt;
         setSnapshot(next);
+        setThreads({ items: threads, stamp });
         if (finished.length) setFinishedAgentTurns(finished);
       });
       markFinished();
@@ -171,7 +206,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
   };
   const conversationMarks = new Map<string, number>();
   const markConversation = async (id: string, thread: string | null, seenAt: number) => {
-    const key = JSON.stringify([id, thread]);
+    const key = conversationKey(id, thread);
     const sent = conversationMarks.get(key) ?? 0;
     if (seenAt <= sent) return true;
     conversationMarks.set(key, seenAt);
@@ -180,7 +215,10 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ agentId: id, thread, seenAt }), signal: signal(),
       });
-      if (result.ok) return true;
+      if (result.ok) {
+        setSavedReads((current) => new Map(current).set(key, Math.max(seenAt, current.get(key) ?? 0)));
+        return true;
+      }
     } catch {
       // A later snapshot or visibility change can retry the mark.
     }
@@ -199,13 +237,14 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
       else finishedReads.delete(key);
     }
   }
+  refreshActivity = refresh;
   saveRead = mark;
   saveConversationRead = markConversation;
   saveFinishedRead = async (id, thread, finishedAt) => {
     const saved = await markConversation(id, thread, finishedAt);
     if (saved) {
       // An older save can end last: the newest reply of the conversation wins.
-      const key = JSON.stringify([id, thread]);
+      const key = conversationKey(id, thread);
       if (finishedAt > (finishedReads.get(key)?.finishedAt ?? 0)) finishedReads.set(key, { id, thread, finishedAt });
       markFinished();
     }
@@ -245,10 +284,14 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
       document.removeEventListener("visibilitychange", update);
       if (saveRead === mark) {
         saveRead = undefined;
+        refreshActivity = undefined;
         saveConversationRead = undefined;
         saveFinishedRead = undefined;
         batch(() => {
           setSnapshot({});
+          setThreads({ items: [], stamp: 0 });
+          setRoomReads(new Map());
+          setSavedReads(new Map());
           setWaitingQuestion(false);
           setExits(new Map());
           setFinishedAgentTurns([]);

@@ -7,6 +7,7 @@ import { deleteAgent } from "../api/agents";
 import { fetchMainAgentPreference } from "../api/main-agent";
 import { useGatewayModes } from "../lib/account-teams";
 import { agentActivity, agentExitPhase, finishedAgentTurns } from "../lib/agent-activity";
+import { agentUnread, roomUnread, type Screen } from "../lib/unread";
 import { agentsChanged, knownAgents, loadAgents, setKnownAgents } from "../lib/agent-list";
 import { prefetchChat } from "../lib/chat-prefetch";
 import { registerNova } from "../lib/nova";
@@ -105,7 +106,8 @@ export function DurableAgentList(props: {
   selectedId?: string;
   selectedPath: string;
   visible: boolean;
-  readingId?: string;
+  /** The conversation on the screen. */
+  screen: Screen;
   now: number;
   relativeTime: (timestamp: number, now: number) => string;
   Menu: (props: SidebarMenuProps) => JSX.Element;
@@ -194,22 +196,25 @@ export function DurableAgentList(props: {
           aria-current={props.selectedPath === href ? "page" : undefined}
           aria-keyshortcuts={tile ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
           onKeyDown={(event) => { if (tile) reorderWithKeyboard(event, id); }}>
-          <span class="durable-room-hash">#</span>
+          <span class="durable-room-hash">
+            #
+            <Show when={working()}>
+              <span class="durable-agent-energy" aria-hidden="true">
+                <canvas ref={(canvas) => onCleanup(registerNova(canvas, list))} />
+              </span>
+            </Show>
+          </span>
           <span class="durable-room-line">
             <span class="durable-agent-name">{room().name}</span>
             <Show when={room().gateway}>{(gateway) =>
               <span class="remote-agent-mark" title={`Runs on ${gateway()} (linked gateway)`}>@{gatewayInitials(gateway())}</span>
             }</Show>
           </span>
-          <Show when={working()} fallback={
-            <Show when={room().unread}>
-              <span class="durable-room-unread" role="img" aria-label="Unread" />
-            </Show>
-          }>
-            <span class="durable-agent-energy durable-room-energy" aria-hidden="true">
-              <canvas ref={(canvas) => onCleanup(registerNova(canvas, list))} />
-            </span>
+          <Show when={working()}>
             <span class="durable-agent-sr-only">, an agent is working</span>
+          </Show>
+          <Show when={roomUnread(room(), props.screen)}>
+            <span class="durable-room-unread" role="img" aria-label="Unread" />
           </Show>
         </A>
         </Show>
@@ -352,8 +357,8 @@ export function DurableAgentList(props: {
   createEffect(on(finishedAgentTurns, (finished) => {
     if (!finished.length) return;
     const names = new Map(agentList().map(({ id, name }) => [id, name]));
-    props.announceFinish(finished.map(({ id, unread }) =>
-      (names.get(id) ?? id) + " finished." + (unread && props.readingId !== id ? " New message." : "")
+    props.announceFinish(finished.map((id) =>
+      (names.get(id) ?? id) + " finished." + (agentUnread(id, props.screen) ? " New message." : "")
     ).join(" "));
   }, { defer: true }));
   const [layout, setLayout] = createSignal(initialSave.layout);
@@ -1031,9 +1036,10 @@ export function DurableAgentList(props: {
     const active = () => !!entry()?.running;
     const working = () => active() || closing();
     const thread = () => closing() ? exit()?.thread : entry()?.workingThread;
-    const unread = () => !working() && !!entry()?.unread && props.readingId !== id;
-    const status = () => active() ? (thread() ? `, Working in ${thread()}` : ", Working")
-      : unread() ? ", New messages" : "";
+    // While the spinner fades, the dot stays as before the end of the run.
+    const unread = createMemo((held: boolean) => closing() ? held : agentUnread(id, props.screen), false);
+    const status = () => (active() ? (thread() ? `, Working in ${thread()}` : ", Working") : "")
+      + (unread() ? ", New messages" : "");
     const subtitle = createMemo(() => {
       if (working()) return thread() ? { text: "Working in ", where: thread() } : { text: "Working…" };
       const activity = entry();
@@ -1207,10 +1213,7 @@ export function DurableAgentList(props: {
       return target?.kind === "group" && target.groupId === id;
     };
     const working = () => members().some((member) => agentActivity(member)?.running);
-    const news = () => members().filter((member) => {
-      const activity = agentActivity(member);
-      return member !== props.readingId && activity?.unread && !activity.running;
-    }).length;
+    const news = () => members().filter((member) => agentUnread(member, props.screen)).length;
     const bodyId = createUniqueId();
     const chevron = () => <Icon name="chevron-down" size={13} class="durable-group-chevron" aria-hidden="true" />;
     const rename = () => setEditing({ id });

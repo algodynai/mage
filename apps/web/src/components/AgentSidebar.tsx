@@ -12,6 +12,7 @@ import {
   onCleanup,
   onMount,
   on,
+  createMemo,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { Portal } from "solid-js/web";
@@ -21,7 +22,8 @@ import { DurableAgentList, type SidebarMenuProps } from "./DurableAgentList";
 import { capabilities } from "../lib/capabilities";
 import { openConnectPrompt } from "./connect-prompt-state";
 import { EMPTY_TOP_EXTENSIONS, fetchTopExtensions } from "../api/top-extensions";
-import { chatRouteSession, mainChatReadingAgentId, runRouteAgentId, stripBase } from "../lib/path";
+import { chatRouteSession, runRouteAgentId, stripBase } from "../lib/path";
+import { screenConversation } from "../lib/unread";
 import {
   deleteAgentSession,
   fetchAgentSessions,
@@ -306,7 +308,7 @@ export function AgentSidebar(props: AgentSidebarProps) {
     sessionsInSection(pinned).filter((session) => groupLabel(session.lastActivity, currentTime()) === label);
 
   const currentChat = () => chatRouteSession(location.pathname, location.search);
-  const readingId = () => mainChatReadingAgentId(location.pathname, location.search);
+  const screen = createMemo(() => screenConversation(location.pathname, location.search));
   const selectSession = (session: SessionSummary) => {
     navigate(`/chat/${encodeURIComponent(session.agentId)}?session=${encodeURIComponent(session.sessionId)}`);
     props.onSelect?.();
@@ -555,7 +557,7 @@ export function AgentSidebar(props: AgentSidebarProps) {
           </section>
           }>
             <DurableAgentList selectedId={selectedChat().agentId ?? runRouteAgentId(selectedLocation().pathname)} selectedPath={selectedPath()} visible={!props.collapsed()}
-              readingId={readingId()}
+              screen={screen()}
               now={currentTime()} relativeTime={relativeTime} Menu={SidebarMenu} dismissMenu={closeMenu}
               onSelect={props.onSelect} announceFinish={(text) => setFinishedAnnouncement({ text })} />
           </Show>

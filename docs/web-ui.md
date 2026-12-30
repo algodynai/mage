@@ -147,9 +147,14 @@ chat, marked **Stopped**, and is still there after you reload the page.
 Drag an agent row in the sidebar to reorder it. You can also use Option+↑/↓ or the row menu.
 Local and linked agent rows show a Nova orb and the name of the active thread
 while an agent works. When the turn ends, the row shows the latest message time
-and a plain-text excerpt from Main or the newest thread reply. Unread replies
-get a dot and full-contrast text, and the collapsed Agents icon shows a dot
-when any agent has new messages. Open Main or a thread to mark that agent read.
+and a plain-text excerpt from Main or the newest thread reply. A row with an
+unread reply in Main or in an open thread gets a dot and full-contrast text, and
+can show the dot and the orb at the same time. The collapsed Chats icon shows a
+dot when any agent has an unread reply. Thread tabs show the same dots and orbs.
+Open a conversation to read it: the other conversations keep their dots. A read
+on one device clears the dot on your other devices. The conversation on the
+screen has no dot. A row of an agent on a linked gateway of version 0.34 or
+older follows one mark for the whole agent, and its thread tabs have no dots.
 With reduced motion, the orb is still and the row updates immediately. The chat
 sound toggle also controls the continuous-session finish chime.
 
@@ -340,7 +345,7 @@ A run of an agent on a linked gateway shows its steps and files in the run detai
 
 ### Rooms
 
-The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top. While an agent works in a room or in one of its threads, the room shows a spinner in place of the unread dot.
+The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top. While an agent works in a room or in one of its threads, the room shows a spinner on its `#`. An unread reply in the room or in an open thread gives the room a dot, also while the spinner shows. A closed group of agents shows the spinner, else the dot.
 
 The owner renames a room with **Rename** in its row menu, also on a pinned tile. A text field takes the place of the name. Enter or a click outside saves, and Escape cancels. An empty name keeps the old one. The name has at most 200 characters. Everyone in the room sees the new name without a reload. It also works for a room on a linked gateway. If that gateway is too old, the old name stays and a message asks you to update it.
 
@@ -350,7 +355,7 @@ Mention a room agent in the composer to request a reply. Agents can mention each
 
 A bar under the room header holds the **Room** tab, one tab per open thread, **+** and a **Threads** menu. Every member sees every thread. **+** opens a Draft tab, and the first message creates the thread. **Reply in thread**, in the action row under any room message (a person's or an agent's), opens a thread from that message. The thread shows the source message, muted, above its feed. A message that already has a thread offers no second one. Once the thread has replies, a link under the source message shows who replied, the reply count, and either who is working or the time of the last reply. It opens the thread, and reopens a closed one.
 
-A thread feed follows the room rules: mention pills with live status, the hover card, **Open run**, **Stop** for the run starter or the owner, and **Cancel request** for the message author or the owner. The Room panel then reads "Status in this thread". Threads take no attachments. A thread has its own read mark, which only the [Open loops list](api.md#open-loops) uses, so the room's unread stays about the room log. A chat also marks the open Main or private thread read by itself. Each tab keeps its own unsent text, and the open thread lives in the URL as `?thread=<id>`. An unknown or closed thread falls back to the Room tab.
+A thread feed follows the room rules: mention pills with live status, the hover card, **Open run**, **Stop** for the run starter or the owner, and **Cancel request** for the message author or the owner. The Room panel then reads "Status in this thread". Threads take no attachments. A thread has its own read mark. Its tab has a dot while it is unread, and on a phone the Threads menu shows the dot beside its title. The Room tab has a dot for an unread room log. A chat also marks the open Main, private thread or room thread read by itself. Each tab keeps its own unsent text, and the open thread lives in the URL as `?thread=<id>`. An unknown or closed thread falls back to the Room tab.
 
 Close a thread with the **x** on its tab. Closing is refused while an agent runs or a mention waits in the thread. A thread idle for 24 hours closes by itself, leaves one digest row in the room log, and moves to the Threads menu, which also reopens closed threads. Without a push event for the thread list, the page re-reads it on open, on window focus, every 15 seconds and after each action. On a phone the tab strip shows only the Room tab and the open thread, the Threads menu lists every thread (open and closed, the open one checked), and the header names the open thread.
 

@@ -1,4 +1,5 @@
 import { threadListKey } from "../../api/agents";
+import { conversationUnread } from "../../lib/unread";
 import type { RoomThread } from "../../api/rooms";
 import { closeThread, deleteThread, fetchThreads, renameThread, reopenThread, saveThreadOrder, startThread, type DurableThread } from "../../api/durable";
 
@@ -19,10 +20,12 @@ export type ThreadApi = {
   rootLabel: string;
   /** Accessible name of the tab list. */
   tablistLabel: string;
-  /** Show agent unread marks. Rooms have none. */
-  unreadMarks: boolean;
+  /** The first tab (no thread) or a thread has a reply that I did not read. */
+  unread(key: string, threadId?: string): boolean;
   /** Agent chats track runs in the activity snapshot. Rooms use their thread rows. */
   workingSource: "agent" | "room";
+  /** Room threads: what the activity answer says, ahead of the thread row. */
+  listedWorking?(threadId: string): boolean | undefined;
   /** On a phone the Threads menu lists open threads too, because the tab strip is hidden. */
   allThreadsInMenu: boolean;
   /** The conversation takes no new thread (an archived room). Starting one is refused, existing threads stay readable. */
@@ -42,7 +45,7 @@ export type ThreadApi = {
 export const durableThreadApi: ThreadApi = {
   rootLabel: "Main",
   tablistLabel: "Conversation and threads",
-  unreadMarks: true,
+  unread: conversationUnread,
   workingSource: "agent",
   allThreadsInMenu: false,
   cacheKey: (agentId) => threadListKey(agentId),

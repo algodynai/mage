@@ -1,9 +1,11 @@
 import { batch, createEffect, createSignal, onCleanup, runWithOwner, untrack } from "solid-js";
 import { fetchGatewayList, type GatewayName } from "../api/gateway";
 import { listRooms, type RoomListRow, type RoomRef } from "../api/rooms";
+import { readStamp } from "./agent-activity";
 import { capabilities } from "./capabilities";
 
-export type SidebarRoom = RoomListRow & { gateway?: string };
+/** `readStamp` orders the list read against a saved mark. */
+export type SidebarRoom = RoomListRow & { gateway?: string; readStamp?: number };
 const owner = () => capabilities.multiUser ? capabilities.user?.id : "local";
 const [snapshot, setSnapshot] = createSignal<{
   owner: string; lists: Map<GatewayName, SidebarRoom[]>; loaded: Set<GatewayName>;
@@ -52,10 +54,11 @@ async function readLists(account: string) {
     });
   };
   const publish = async (gateway: GatewayName) => {
+    const stamp = readStamp();
     try {
       const rows = await listRooms(gateway);
       update((lists, loaded) => {
-        lists.set(gateway, rows.map((row) => ({ ...row, gateway })));
+        lists.set(gateway, rows.map((row) => ({ ...row, gateway, readStamp: stamp })));
         loaded.add(gateway);
       });
       return true;
@@ -94,7 +97,7 @@ async function readLists(account: string) {
 }
 
 /** Archived rooms of the default gateway and every linked gateway. A linked gateway that fails is named in `failed`. */
-export async function listArchivedRooms(): Promise<{ rooms: SidebarRoom[]; failed: string[] }> {
+export async function listArchivedRooms(): Promise<{ rooms: (RoomListRow & { gateway?: string })[]; failed: string[] }> {
   const [local, links] = await Promise.all([
     listRooms(undefined, { archived: true }),
     fetchGatewayList(AbortSignal.timeout(10_000)).catch(() => undefined),
@@ -104,7 +107,7 @@ export async function listArchivedRooms(): Promise<{ rooms: SidebarRoom[]; faile
   // An unreadable gateway list is a failure too: linked gateways may hold archived rooms.
   const failed: string[] = links ? [] : ["linked gateways"];
   const rooms = [local, ...linked.map((result, index) => {
-    if (result.status === "fulfilled") return result.value.map((room): SidebarRoom => ({ ...room, gateway: names[index] }));
+    if (result.status === "fulfilled") return result.value.map((room) => ({ ...room, gateway: names[index] }));
     failed.push(names[index]!);
     return [];
   })].flat();

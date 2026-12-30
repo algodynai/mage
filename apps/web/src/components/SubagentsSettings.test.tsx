@@ -235,3 +235,27 @@ it("retries a failed model catalog in the edit dialog", async () => {
   expect(picker.disabled).toBe(false);
   expect(reads).toBe(2);
 });
+
+it("shows the provider mark on Claude and OpenAI rows and the key icon on other gateway rows", async () => {
+  open({ ...initial, profiles: [
+    { name: "claude", runtime: "pi-sdk", provider: "anthropic", model: "haiku" },
+    { name: "openai", runtime: "pi-sdk", provider: "openai", model: "terra" },
+    { name: "chatgpt", runtime: "pi-sdk", provider: "openai-codex", model: "astra" },
+    { name: "routed", runtime: "pi-sdk", provider: "openrouter", model: "anthropic/opus" },
+  ] }, () => Response.json({}), [
+    { provider: "anthropic", model: "haiku", name: "Claude Haiku", source: "owned", credentialType: "oauth" },
+    { provider: "openai-codex", model: "astra", name: "GPT Astra", source: "owned", credentialType: "oauth" },
+  ]);
+  const row = async (name: string) => (await findByRole(document.body, "button", { name })).closest("li")!;
+  const mark = async (name: string) => (await row(name)).querySelector(".model-source-icon svg")?.outerHTML;
+  // The marks of the rail tabs are the reference.
+  fireEvent.click(await findByRole(document.body, "button", { name: "Add profile" }));
+  const dialog = within(await findByRole(document.body, "dialog", { name: "Add profile" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Model: Select a model" }));
+  const [openai, claude] = ["ChatGPT", "Claude"].map((tab) => dialog.getByRole("tab", { name: tab }).querySelector("svg")!.outerHTML);
+  expect(await mark("claude")).toBe(claude);
+  expect(await mark("openai")).toBe(openai);
+  expect(await mark("chatgpt")).toBe(openai);
+  expect(await mark("routed")).toBeUndefined();
+  expect((await row("routed")).querySelector(".lucide-key-round")).toBeTruthy();
+});

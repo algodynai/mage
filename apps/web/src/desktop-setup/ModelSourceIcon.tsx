@@ -14,6 +14,10 @@ const icons = {
   "opencode": () => <svg width="20" height="20" aria-hidden="true" fill="currentColor" fill-rule="evenodd" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M16 6H8v12h8V6zm4 16H4V2h16v20z"></path></svg>,
 };
 
+/** The source mark of a provider that has its own logo. The match is on the exact provider id. */
+export const providerMark = (provider: string) =>
+  provider === "anthropic" ? "claude" : provider === "openai" || provider === "openai-codex" ? "chatgpt" : undefined;
+
 /**
  * `image` is an extension's own icon (a data URI). It is drawn as is on a small white tile, as in the
  * extension catalog: a vendor mark may be black only, colored, or an opaque PNG.

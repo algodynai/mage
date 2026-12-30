@@ -6,7 +6,7 @@ import { fetchSubagentModels, removeSubagentProfile, saveBuiltinModels } from ".
 import { createCachedRead } from "../lib/cached-read";
 import { subagentsQuery } from "../lib/page-reads";
 import { resolveModelChoice } from "../desktop-setup/api";
-import { ModelSourceIcon } from "../desktop-setup/ModelSourceIcon";
+import { ModelSourceIcon, providerMark } from "../desktop-setup/ModelSourceIcon";
 import { reasoningLabel } from "./agent-management/ModelField";
 import { cliTargets, profileModel, profileReasoning, SubagentProfileDialog } from "./SubagentProfileDialog";
 import { providerBrand } from "../desktop-setup/ModelPicker";
@@ -86,6 +86,8 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
               const name = () => profile().name;
               const cli = () => profile().cli;
               const target = () => { const runner = cli(); return runner ? cliTargets[runner] : undefined; };
+              // A profile stores no credential source, so a gateway model is marked by its provider alone.
+              const mark = () => cli() ? target()?.icon : providerMark(profile().provider ?? "");
               const broken = () => { const runner = cli(); return runner && data().clis[runner] === "not-installed"; };
               const modelName = () => (models.state === "pending" || models.error ? undefined : resolveModelChoice(models.latest ?? [], profileModel(profile()))?.name)
                 ?? profile().model;
@@ -93,9 +95,9 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
               return <ListRow
                 name={<button type="button" class="subagents-profile-name" onClick={() => setEditing(name())}>{name() || "Unnamed profile"}</button>}
                 description={profile().description ? <span title={profile().description}>{profile().description}</span> : undefined}
-                icon={target() ? undefined : "key-round"}
-                tile={target() ? <span class="subagents-cli-tile" classList={{ "subagents-cli-tile--unavailable": !!broken() }}>
-                  <ModelSourceIcon source={target()!.icon} />
+                icon={mark() ? undefined : "key-round"}
+                tile={mark() ? <span class="subagents-cli-tile" classList={{ "subagents-cli-tile--unavailable": !!broken() }}>
+                  <ModelSourceIcon source={mark()!} />
                 </span> : undefined}
                 meta={<>
                   <Show when={cli()} fallback={<span>{modelName()}</span>}>

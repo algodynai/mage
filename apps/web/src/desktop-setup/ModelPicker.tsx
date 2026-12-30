@@ -8,7 +8,7 @@ import { Button } from "../components/ui/Button";
 import { isDesktopWindow } from "../lib/desktop-window";
 import { Loading } from "../components/ui/Loading";
 import { modelKey, type Access, type Model } from "./api";
-import { ModelSourceIcon } from "./ModelSourceIcon";
+import { ModelSourceIcon, providerMark } from "./ModelSourceIcon";
 import "./ModelPicker.css";
 
 const rail = [
@@ -62,7 +62,9 @@ function accountType(model: Model) {
 function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; gone?: boolean; isDefault?: boolean; hideReady?: boolean; inPanel?: boolean }) {
   return <>
     <Show when={props.fieldTrigger} fallback={<Show when={props.tab}>{(tab) => <ModelSourceIcon source={tab()} image={props.icon} />}</Show>}>
-      <Icon name={props.gone ? "circle-alert" : "cpu"} class={props.gone ? "model-picker-warning" : undefined} aria-hidden="true" />
+      <Show when={!props.gone && props.tab} fallback={<Icon name={props.gone ? "circle-alert" : "cpu"} class={props.gone ? "model-picker-warning" : undefined} aria-hidden="true" />}>
+        {(tab) => <span class="model-picker-field-icon"><ModelSourceIcon source={tab()} image={props.icon} /></span>}
+      </Show>
     </Show>
     <span class="model-picker-name" title={props.name}>
       <Show when={props.isDefault} fallback={<strong>{props.name}</strong>}>
@@ -177,6 +179,14 @@ export function ModelPicker(props: {
       ? tabFor(saved.provider, source, saved.credentialType ?? "oauth") : undefined;
     return selectedTab() ?? ownedTab ?? (source === "owned" ? "keys" : source);
   };
+  // The closed field names the provider by its logo, also for a key. The rail and the subtitle tell the access type.
+  const fieldMark = () => {
+    const model = props.selected;
+    const current = selectedTab();
+    if (!model || !current) return;
+    return model.runtime ? current : providerMark(model.provider) ?? current;
+  };
+  const triggerTab = () => props.fieldTrigger ? fieldMark() : summaryTab();
   const openTab = () => {
     setError("");
     const saved = summaryTab();
@@ -280,7 +290,7 @@ export function ModelPicker(props: {
     selectionLabel={props.loadError ? "Couldn’t load models" : waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
     summary={props.loadError ? <><Icon name="circle-alert" aria-hidden="true" /><span>Couldn’t load models</span></>
       : waiting() ? <Loading class="model-picker-loading" label="Loading models" announce={false} />
-      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={summaryTab()} icon={icon(summaryTab())} model={props.selected} fieldTrigger={props.fieldTrigger} gone={!!gone()} hideReady={props.inlineSummary}
+      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={triggerTab()} icon={icon(triggerTab())} model={props.selected} fieldTrigger={props.fieldTrigger} gone={!!gone()} hideReady={props.inlineSummary}
         isDefault={props.defaultKey !== undefined && !!props.selected && modelKey(props.selected) === props.defaultKey} />
       : props.fieldTrigger ? <><Icon name="cpu" aria-hidden="true" /><span class="search-picker-muted">Select a model</span></> : undefined}
     onOpen={openTab} onSelect={props.onSelect} panel={{ minWidth: props.preferBelow ? 0 : 380, preferBelow: props.preferBelow, class: "model-picker-panel", layout: renderPanel }}

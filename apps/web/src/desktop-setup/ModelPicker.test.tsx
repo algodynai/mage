@@ -340,3 +340,72 @@ it.each([
     root.remove();
   }
 });
+
+const claude: Model = { ...gptAstra, provider: "anthropic", model: "opus", name: "Claude Opus" };
+
+/** The icon drawn in the closed field, and the icon of a rail tab, to compare the two marks. */
+function withField(models: Model[], selected: Model | undefined, check: (field: HTMLElement, railIcon: (tab: string) => string) => void) {
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <ModelPicker models={models} selected={selected} fieldTrigger disabled={false} onSelect={() => undefined} />, root);
+  try {
+    const trigger = getByRole(root, "button", { name: /^Model:/ });
+    check(trigger, (tab) => {
+      if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
+      return getByRole(root, "tab", { name: tab }).querySelector("svg")!.outerHTML;
+    });
+  } finally {
+    dispose();
+    root.remove();
+  }
+}
+const fieldIcon = (field: HTMLElement) => field.querySelector("svg")!.outerHTML;
+
+it("shows the OpenAI mark in the field for a ChatGPT subscription model", () => {
+  withField([gptAstra, claude], gptAstra, (field, railIcon) => expect(fieldIcon(field)).toBe(railIcon("ChatGPT")));
+});
+
+it("shows the Claude mark in the field for a Claude subscription model", () => {
+  withField([gptAstra, claude], claude, (field, railIcon) => expect(fieldIcon(field)).toBe(railIcon("Claude")));
+});
+
+it.each([
+  { access: "API key", provider: "anthropic", source: "owned" as const, credentialType: "api_key" as const, rail: "Claude" },
+  { access: "environment key", provider: "openai", source: "environment" as const, credentialType: "api_key" as const, rail: "ChatGPT" },
+  { access: "API key", provider: "openai", source: "owned" as const, credentialType: "api_key" as const, rail: "ChatGPT" },
+  { access: "environment key", provider: "anthropic", source: "environment" as const, credentialType: "api_key" as const, rail: "Claude" },
+])("shows the $rail mark in the field for a $provider model with an $access", ({ provider, source, credentialType, rail }) => {
+  const keyed: Model = { ...gptAstra, provider, model: "kite", name: "Kite", source, credentialType };
+  withField([gptAstra, claude, keyed], keyed, (field, railIcon) => {
+    expect(fieldIcon(field)).toBe(railIcon(rail));
+    // The rail itself does not change: keys keep the key, the environment keeps the terminal.
+    expect(railIcon(source === "owned" ? "API keys" : "Environment")).toContain(source === "owned" ? "lucide-key-round" : "lucide-terminal");
+  });
+});
+
+it("keeps the CLI icon for a CLI model, and draws the image of a CLI that has one", () => {
+  // Claude Code runs Anthropic models: the field must still tell the CLI from a Claude subscription.
+  const cliClaude: Model = { ...willow, provider: "anthropic" };
+  withField([claude, cliClaude], cliClaude, (field, railIcon) => expect(fieldIcon(field)).toBe(railIcon("Claude Code")));
+  const grok: Model = { ...willow, provider: "openai", source: "cli", runtime: "grok", runtimeName: "Grok CLI", runtimeIcon: "data:image/png;base64,Z3Jvaw==" };
+  withField([grok], grok, (field) => expect(field.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,Z3Jvaw=="));
+  const bare: Model = { ...grok, runtimeIcon: undefined };
+  withField([bare], bare, (field, railIcon) => expect(fieldIcon(field)).toBe(railIcon("Grok CLI")));
+});
+
+it("keeps the key icon for another provider and the chip and warning without a usable model", () => {
+  const routed: Model = { ...gptAstra, provider: "openrouter", model: "anthropic/opus", name: "Claude Opus", credentialType: "api_key" };
+  withField([routed], routed, (field) => expect(fieldIcon(field)).toContain("lucide-key-round"));
+  // A login row of a removed source has no tab, so its source is unknown.
+  const loginOnly: Model = { ...claude, source: "pi" };
+  withField([loginOnly], loginOnly, (field) => expect(fieldIcon(field)).toContain("lucide-cpu"));
+  withField([claude], undefined, (field) => expect(fieldIcon(field)).toContain("lucide-cpu"));
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <ModelPicker models={[claude]} fieldTrigger disabled={false} onSelect={() => undefined}
+    unavailable={{ provider: "anthropic", source: "owned", model: "claude-gone" }} />, root);
+  try {
+    expect(fieldIcon(getByRole(root, "button", { name: /Model: claude-gone/ }))).toContain("lucide-circle-alert");
+  } finally {
+    dispose();
+    root.remove();
+  }
+});

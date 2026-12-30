@@ -141,7 +141,7 @@ function Face(props: { item: SidebarItem; root: () => HTMLElement }) {
     <span class="group-face">
       <Show when={avatar()} fallback={
         <span class="group-face-tile">
-          <Show when={icon()} fallback="#">{(name) => <Icon name={name()} size={18} aria-hidden="true" />}</Show>
+          <Show when={icon()} fallback="#">{(name) => <Icon name={name()} size={16} aria-hidden="true" />}</Show>
         </span>
       }>{(value) => <span class="session-avatar">{value().avatar()}</span>}</Show>
       <Show when={!props.item.working && props.item.big}>{(big) =>

@@ -109,10 +109,12 @@ export function TurnNotifier(props: { enabled: boolean }) {
     const cleanup = subscribeToRealtime({
       interests: [{ type: "status" }],
       onReconnect: () => {
+        window.dispatchEvent(new Event("sidebar-changed"));
         void activity?.refresh();
         void refresh();
       },
       onEvent: (event) => {
+        if (active && event.type === "sidebar_changed") window.dispatchEvent(new Event("sidebar-changed"));
         if (active && (event.type === "agent_activity" || event.type === "room_activity")) {
           activity?.nudge();
           if (durable()) window.dispatchEvent(new Event("room-activity"));

@@ -1,0 +1,43 @@
+/* The white panel of the page, with the corner and the line of the group page. */
+.item-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 1px 0 0 1px;
+  border-top-left-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: inset 1px 1px 0 var(--line);
+  overflow: hidden;
+}
+.item-page .frame-view { flex: 1; border: 0; border-radius: 0; }
+.item-page .frame-view iframe { background: var(--surface); }
+
+.item-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+.item-toolbar h1 {
+  overflow: hidden;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.item-tile {
+  display: grid;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--selected);
+  color: var(--ink-muted);
+}
+
+.item-note { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px 32px; color: var(--ink-muted); }
+.item-note p { margin: 0; }
+
+@media (max-width: 768px) {
+  .item-page { padding: 0; border-radius: 0; box-shadow: none; }
+}

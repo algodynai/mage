@@ -1,0 +1,120 @@
+/* The items of extensions as items of the sidebar. */
+import { createMemo, createSignal, Show } from "solid-js";
+import { answeredExtensions, extensionAnswers, extensionItemHref, runExtensionAction, watchExtensionItems, type AnsweredExtension, type ExtensionItem } from "../../lib/extension-items";
+import { showToast } from "../../lib/toast";
+import { impersonationStatus } from "../ImpersonationBanner";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { iconName } from "../ui/Icon";
+import type { SidebarItem, SidebarSourceFactory } from "./items";
+
+type Found = { extension: AnsweredExtension; item: ExtensionItem };
+
+export function extensionSource(props: {
+  selectedPath: string;
+  visible: boolean;
+  now: number;
+  relativeTime: (timestamp: number, now: number) => string;
+  onSelect?: () => void;
+}): SidebarSourceFactory {
+  return (host) => {
+    watchExtensionItems(() => props.visible);
+    const listed = createMemo(() => new Map(answeredExtensions().flatMap((extension) =>
+      extension.items.map((item) => [item.key, { extension, item }] as const))));
+
+    /** The server refuses a change while a person is viewed as another one. */
+    const readOnly = () => !!impersonationStatus()?.active;
+    const [asking, setAsking] = createSignal<{ question: string; label: string; run: () => Promise<void> }>();
+    const [askError, setAskError] = createSignal("");
+    const failed = (reason: unknown) => (reason as Error).message;
+
+    const items = new Map<string, SidebarItem>();
+    function extensionItem(key: string, first: Found): SidebarItem {
+      // A hidden item keeps its last data until its row is gone.
+      let last = first;
+      const found = () => last = listed().get(key) ?? last;
+      const item = () => found().item;
+      const type = () => found().extension.types.find(({ id }) => id === item().type);
+      const target = () => ({ extension: found().extension.id, type: item().type, id: item().id });
+      const href = () => extensionItemHref(found().extension.id, item().type, item().id);
+      return {
+        key,
+        get face() { return { icon: iconName(type()?.icon) }; },
+        get name() { return item().title; },
+        get about() { return type()?.name; },
+        get preview() { return item().lastMessage; },
+        get href() { return href(); },
+        get unread() { return item().unread === true; },
+        get working() { return item().working === true; },
+        get status() { return item().working ? ", working" : undefined; },
+        get time() {
+          const at = item().activityAt;
+          // An extension can send a time that no date holds.
+          return at && !Number.isNaN(new Date(at).getTime()) ? { at, label: props.relativeTime(at, props.now) } : undefined;
+        },
+        get selected() { return props.selectedPath === href(); },
+        get renameLabel() { return `${type()?.name ?? "Item"} name`; },
+        get rename() {
+          if (readOnly() || !item().canRename) return undefined;
+          return (name: string) => void runExtensionAction({ ...target(), rename: name })
+            .catch((reason) => showToast(failed(reason), "error"));
+        },
+        get actions() {
+          if (readOnly()) return undefined;
+          return item().actions?.map((action) => {
+            const call = { ...target(), action: action.id };
+            return {
+              label: action.name,
+              icon: action.icon === undefined ? undefined : iconName(action.icon),
+              run: () => {
+                host.dismissMenu();
+                if (!action.confirm) {
+                  void runExtensionAction(call).catch((reason) => showToast(failed(reason), "error"));
+                  return;
+                }
+                setAskError("");
+                setAsking({ question: action.confirm, label: action.name, run: () => runExtensionAction(call) });
+              },
+            };
+          });
+        },
+        onClick: () => props.onSelect?.(),
+      };
+    }
+
+    return {
+      keys: () => [...listed().keys()],
+      item: (key) => {
+        const known = items.get(key);
+        if (known) return known;
+        const found = listed().get(key);
+        if (!found) return;
+        const item = extensionItem(key, found);
+        items.set(key, item);
+        return item;
+      },
+      loaded: () => extensionAnswers() !== undefined,
+      entries: (group) => readOnly() ? [] : answeredExtensions().flatMap((extension) => extension.entries.map((entry) => ({
+        label: entry.name,
+        icon: iconName(entry.icon),
+        order: 3,
+        href: "/items/new?" + new URLSearchParams({ entry: entry.path, ...(group ? { group } : {}) }),
+      }))),
+      overlay: () => (
+        <Show when={asking()}>{(ask) =>
+          <ConfirmDialog title={ask().question} confirmLabel={ask().label} error={askError()}
+            onCancel={() => setAsking(undefined)}
+            onConfirm={async () => {
+              const current = ask();
+              setAskError("");
+              try {
+                await current.run();
+                if (asking() === current) setAsking(undefined);
+              } catch (reason) {
+                if (asking() === current) setAskError(failed(reason));
+              }
+            }} />
+        }</Show>
+      ),
+    };
+  };
+}

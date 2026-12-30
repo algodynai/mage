@@ -414,8 +414,13 @@ it("loads the example of the extension docs from a folder, and it works as writt
     await extension.start(bindExtensionContext(context, extension));
 
     type Item = { id: string; title: string; path: string; actions: { id: string; confirm?: string }[] };
-    const sidebar = async (user: "alice" | "bob") => (await (await gateway.request(user, read)).json()).extensions[0] as
-      { status: string; types: unknown[]; entries: { path: string }[]; items: Item[] };
+    const answer = async (user: "alice" | "bob") => (await (await gateway.request(user, read)).json()).extensions[0] as
+      { status: string; types: unknown[]; entries: { path: string }[]; items: (Item & { type: string })[] };
+    // The page with all jars is an item too.
+    const sidebar = async (user: "alice" | "bob") => {
+      const found = await answer(user);
+      return { ...found, items: found.items.filter(({ type }) => type === "jar") };
+    };
     const titles = async (user: "alice" | "bob") => (await sidebar(user)).items.map(({ title }) => title);
     const first = await sidebar("alice");
     expect(first.status).toBe("ok");
@@ -444,12 +449,35 @@ it("loads the example of the extension docs from a folder, and it works as writt
     expect(await run("alice", { action: jar.actions[0]!.id })).toBe(200);
     expect(await titles("alice")).toEqual(mine.slice(1));
 
+    const all = (await answer("alice")).items.find(({ type }) => type !== "jar")!;
+    const list = await (await gateway.request("alice", all.path)).text();
+    expect(list).toContain("mage:navigate");
+    expect(list).toContain("pickled-beans");
+
     const form = first.entries[0]!.path;
-    expect((await gateway.request("alice", form)).status).toBe(200);
-    const added = await gateway.request("alice", form, {
-      method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "title=Figs",
+    const tokenOf = async (user: "alice" | "bob") => {
+      const page = await gateway.request(user, form);
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain("mage:created");
+      return { html, token: /data-token="([^"]*)"/.exec(html)![1]! };
+    };
+    const { token } = await tokenOf("alice");
+    // The frame has an opaque origin. Bob's session shows that only the token names the person.
+    const save = (body: object) => gateway.request("bob", `${form}/save`, {
+      method: "POST", headers: { "Content-Type": "text/plain", Origin: "null", "Sec-Fetch-Site": "cross-site" },
+      body: JSON.stringify(body),
     });
-    expect(added.status).toBe(303);
+    expect((await save({ title: "Figs" })).status).toBe(401);
+    expect((await save({ title: "Figs", token: token + "x" })).status).toBe(401);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 16 * 60_000);
+    expect((await save({ title: "Figs", token })).status).toBe(401);
+    clock.mockRestore();
+    const added = await save({ title: "Figs", token });
+    expect(added.status).toBe(200);
+    expect(added.headers.get("access-control-allow-origin")).toBe("*");
+    expect(await added.json()).toEqual({ id: expect.any(String) });
     expect(await titles("alice")).toEqual([...mine.slice(1), "Figs"]);
     expect(await titles("bob")).toEqual(theirs);
   } finally {

@@ -964,3 +964,4 @@
   box-shadow: 0 0 0 2px var(--row-bg, var(--surface));
 }
 .durable-thread-badge .lucide { width: 10px; height: 10px; stroke-width: 2.5; }
+.session-action-no-icon { flex: none; width: 16px; }

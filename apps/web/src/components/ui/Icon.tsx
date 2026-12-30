@@ -174,6 +174,8 @@ import {
   WifiOff,
   X,
   Zap,
+  FolderKanban,
+  SquareKanban,
   type LucideProps,
 } from "lucide-solid";
 import { splitProps } from "solid-js";
@@ -311,6 +313,8 @@ const icons = {
   play: Play,
   plus: Plus,
   puzzle: Puzzle,
+  "square-kanban": SquareKanban,
+  "folder-kanban": FolderKanban,
   "refresh-cw": RefreshCw,
   reply: Reply,
   rocket: Rocket,
@@ -367,6 +371,9 @@ export type IconName = keyof typeof icons;
 export function isIconName(value: string): value is IconName {
   return Object.hasOwn(icons, value);
 }
+
+/** A name from outside the app, for example from an extension. An unknown one gives the icon of extensions. */
+export const iconName = (name: string | undefined): IconName => name && isIconName(name) ? name : "puzzle";
 
 export function Icon(props: LucideProps & { name: IconName }) {
   const [local, svg] = splitProps(props, ["name", "class"]);

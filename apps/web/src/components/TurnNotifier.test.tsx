@@ -484,3 +484,20 @@ it.each(["logout", "user-switch", "401", "disabled"])(
     ).toBeNull();
   }
 );
+
+it("tells the sidebar that the items of extensions changed, also after a reconnect", async () => {
+  const changed = vi.fn();
+  window.addEventListener("sidebar-changed", changed);
+  mount();
+  await flush();
+  Socket.instances.at(-1)!.onopen?.();
+  Socket.instances.at(-1)!.emit({ type: "sidebar_changed" });
+  expect(changed).toHaveBeenCalledTimes(1);
+  const before = Socket.instances.length;
+  Socket.instances.at(-1)!.close();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(Socket.instances.length).toBeGreaterThan(before);
+  Socket.instances.at(-1)!.onopen?.();
+  expect(changed).toHaveBeenCalledTimes(2);
+  window.removeEventListener("sidebar-changed", changed);
+});

@@ -128,6 +128,24 @@ it("says on a thread page where it is, and goes to the agent from there", async 
   await waitFor(() => expect(location.search).toBe(""));
 });
 
+it("does not mark the header of an agent as working for a run in one of its threads", async () => {
+  let working = { main: true, threads: [] as string[] };
+  agentThreads = [pear];
+  routes((url) => url === "/api/me/agent-activity"
+    ? Response.json({ agents: { pilot: { running: true, excerpt: "", unread: false, working } }, threads: [
+      { id: "th_1", agentId: "pilot", title: "Pear count", lastActivityAt: now, unread: false, working: !working.main },
+    ] }) : undefined);
+  const page = open("/chat/pilot");
+  await page.findByText("Pilot is working");
+  dispose?.();
+  working = { main: false, threads: ["th_1"] };
+  dispose = render(() => <App />, root);
+  await page.findByRole("link", { name: /thread with Pilot.*Working/ });
+  // The header is there too: it has the Threads button.
+  await page.findByRole("button", { name: "Threads" });
+  expect(page.queryByText("Pilot is working")).toBeNull();
+});
+
 it("shows a draft with the title New thread, and the owner link leaves it", async () => {
   routes();
   const page = open("/chat/pilot");

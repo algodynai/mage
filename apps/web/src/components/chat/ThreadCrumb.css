@@ -27,6 +27,9 @@
 
 @media (max-width: 768px) {
   /* On a phone, the avatar or `#` stands for the agent or room. */
+  /* The room tools take much of the width. The gaps shrink, so that a short title stays whole. */
+  .room-toolbar .thread-crumb { gap: 4px; }
+  .room-toolbar .thread-crumb ~ .room-toolbar-tools { margin-left: 0; }
   .thread-crumb-owner { justify-content: center; min-width: 44px; height: 44px; margin: 0 -7px; padding: 0; }
   .thread-crumb-name, .thread-crumb-gateway { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }

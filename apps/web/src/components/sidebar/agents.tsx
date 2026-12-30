@@ -4,7 +4,7 @@ import { createEffect, createMemo, createResource, createSignal, getOwner, on, o
 import { fetchAgentFocus, knownAgentFocus } from "../../api/agent-focus";
 import { deleteAgent } from "../../api/agents";
 import { fetchMainAgentPreference } from "../../api/main-agent";
-import { agentActivity, agentExitPhase, finishedAgentTurns } from "../../lib/agent-activity";
+import { agentActivity, agentExitPhase, finishedAgentTurns, mainWorking } from "../../lib/agent-activity";
 import { agentsChanged, knownAgents, loadAgents, setKnownAgents } from "../../lib/agent-list";
 import { createCanCreateAgent } from "../../lib/can-create-agent";
 import { prefetchChat } from "../../lib/chat-prefetch";
@@ -268,11 +268,7 @@ export function agentSource(props: {
     // With the threads in the sidebar, the row is about Main only.
     const apart = () => threadsInSidebar(gateway());
     const closing = () => exit()?.closing === true && !(apart() && exit()?.thread);
-    const active = () => {
-      const activity = entry();
-      if (!activity?.running) return false;
-      return !apart() || (activity.working?.main ?? !activity.workingThread);
-    };
+    const active = () => apart() ? mainWorking(entry()) : !!entry()?.running;
     const working = () => active() || closing();
     const thread = () => apart() ? undefined : closing() ? exit()?.thread : entry()?.workingThread;
     const news = () => (apart() ? mainChatUnread : agentUnread)(id, props.screen);

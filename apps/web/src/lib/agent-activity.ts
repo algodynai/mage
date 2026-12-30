@@ -26,6 +26,9 @@ type Activity = {
   mainMessageAt?: number;
 };
 type Activities = Record<string, Activity>;
+/** A run is live in Main of the agent. A run in one of its threads does not count. */
+export const mainWorking = (activity: Activity | undefined) =>
+  !!activity?.running && (activity.working?.main ?? !activity.workingThread);
 /** An open thread of an agent or of a room. A linked gateway's IDs are qualified. */
 export type OpenThread = {
   id: string; agentId?: string; roomId?: string; unread: boolean; working: boolean;

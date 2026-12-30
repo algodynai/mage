@@ -128,7 +128,7 @@ import { ChatSettingsMenu } from "./ChatSettingsMenu";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
 import { WarningBox } from "./ui/Notice";
-import { agentActivity, agentExitPhase, markAgentRead } from "../lib/agent-activity";
+import { agentActivity, agentExitPhase, mainWorking, markAgentRead } from "../lib/agent-activity";
 import { registerNova } from "../lib/nova";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { createWebhookAttention } from "../extensions/webhooks/attention";
@@ -1986,6 +1986,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const backLabel = () => projectId() ? "Back to project" : "Go back";
   /** The threads of this agent are items of the sidebar, so the page has no tabs. */
   const threadsApart = () => shell() && threadsInSidebar(agent()?.gateway);
+  // With the threads in the sidebar, the header of the agent is about Main only, as its row is.
+  const headerWorking = () => threadsApart() ? mainWorking(agentActivity(params.agentId)) : agentWorking();
+  const headerClosing = () => agentClosing() && !(threadsApart() && agentExitPhase(params.agentId)?.thread);
   /** The title of the thread or draft on screen, when the header says where it is. */
   const threadCrumb = () => {
     if (!threadsApart()) return undefined;
@@ -2006,15 +2009,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <div class="agent-avatar-wrap">
           <div class="agent-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
-              label={agent()?.avatar ? agent()?.name : undefined} state={agentWorking() ? "working" : "idle"} />
+              label={agent()?.avatar ? agent()?.name : undefined} state={headerWorking() ? "working" : "idle"} />
           </div>
-          <Show when={agentWorking() || agentClosing()}>
-            <span class="agent-energy" classList={{ closing: agentClosing() }} aria-hidden="true">
+          <Show when={headerWorking() || headerClosing()}>
+            <span class="agent-energy" classList={{ closing: headerClosing() }} aria-hidden="true">
               <canvas ref={(canvas) => onCleanup(registerNova(canvas, toolbarRef))} />
             </span>
           </Show>
           <span class="agent-working-sr" role="status">
-            {agentWorking() ? `${agent()?.name ?? "Agent"} is working` : ""}
+            {headerWorking() ? `${agent()?.name ?? "Agent"} is working` : ""}
           </span>
         </div>
         <div class="agent-info-text">

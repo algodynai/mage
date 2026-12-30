@@ -8,7 +8,7 @@ export function applyVisibleOrder(stored: readonly string[], shown: readonly str
   return replaceSlots(stored, shown, (id) => visible.has(id));
 }
 
-function replaceSlots(stored: readonly string[], replacement: readonly string[], replaceable: (id: string) => boolean): string[] {
+export function replaceSlots(stored: readonly string[], replacement: readonly string[], replaceable: (id: string) => boolean): string[] {
   const result: string[] = [];
   let next = 0;
   for (const id of stored) {

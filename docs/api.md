@@ -29,6 +29,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET    | `/api/media/download/:id`  | Managed media download                 |
 | GET/PUT | `/api/me/durable-mode`  | Read or set the caller's Durable mode   |
 | GET/PUT | `/api/me/sidebar-order` | Read or set the caller's sidebar agent order, pins, and groups |
+| GET/PUT | `/api/me/sidebar-arrangement` | Read or set one mixed order of agents, rooms, threads and groups ([details](#sidebar-arrangement)) |
 | GET | `/api/me/agent-activity` | Read the caller's continuous-session sidebar activity |
 | PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
 | GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
@@ -459,6 +460,52 @@ push to other links. It preserves memberships for agents from other gateways
 in surviving groups and preserves those agents' pin slots. Room keys stay in
 the device's layout and are omitted from link projections, local-only GETs,
 and peer PUT responses. Peer writes and reconciliation preserve their slots.
+
+### Sidebar arrangement
+
+`GET` and `PUT /api/me/sidebar-arrangement` read and save one list of items of
+any kind, with groups and pins, for each account. A single-user gateway serves
+it too. Multi-user gateways return 401 without an authenticated account.
+
+The answer is `{ items, pinned, groups: [{ id, name, items }], updatedAt? }`.
+`items` holds the place of each item, also of grouped and pinned ones. The list
+on screen is `items` without those. A key is in at most one group, a group
+cannot hold a group, and any key can be pinned, also a group. The `group/<id>`
+keys in `items` set the order of the groups.
+
+The text before the first `/` of a key is its kind:
+
+| Item | Key |
+| ---- | --- |
+| Agent | `agent/<agentId>`, with the ID as in the sidebar order (`scout`, `scout@Studio`) |
+| Room | `room/<gateway>/<roomId>` |
+| Thread of an agent | `thread/<gateway>/agent/<agentId>/<threadId>`, with the raw agent ID of that gateway |
+| Thread of a room | `thread/<gateway>/room/<roomId>/<threadId>` |
+| Group | `group/<groupId>` |
+| Extension item (reserved, not used yet) | `ext/<gateway>/<extension>/<type>/<item>` |
+
+In thread and extension keys, encode each part with `encodeURIComponent`. The
+local gateway is an empty part.
+
+Only keys that the account can open now are returned. All other keys are hidden:
+they keep their places, groups and pins in the file. This covers items without
+access, archived rooms, items of an offline linked gateway, threads while
+Natural conversations is off, threads of linked gateways and all `ext/` keys.
+All groups are returned, also when their items are hidden.
+
+A `GET` puts each new item at the top: threads, then rooms, then agents.
+Activity moves nothing. A closed or deleted thread leaves the list, its group
+and the pins. These changes keep `updatedAt`. The first `GET` makes the list
+from the sidebar order: rooms, agents, groups, with open threads above. The pin
+flag of a room counts only when the room gets its first place.
+
+A `PUT` needs all three lists and changes only the keys that it names. A named
+key that is not pinned or grouped in the body loses its pin or group. A group
+that the body leaves out is removed, and its items stay in the list. A list of
+the wrong shape, a bad group ID or a bad group name returns 400 (group rules as
+for the sidebar order). The save sets `updatedAt` and pushes only the agent
+layout to linked gateways. A save through `/api/me/sidebar-order` moves only
+agents, groups and the pins of agents and rooms.
 
 ### Sidebar activity
 

@@ -433,7 +433,7 @@ export function relayHttp(): MiddlewareHandler {
           revokeMcpAppSession({ agentId: first, sessionId: decodeURIComponent(segments[5]) });
         }
         if (deleteAgent && (response.ok || response.status === 404)) {
-          await new SidebarOrderStore(resolveHomeDir()).removeAgent(first);
+          await new SidebarOrderStore(resolveHomeDir()).removeAgent(first, { gateway: gateway.name, agentId: target.agentId });
         }
         return response;
       }

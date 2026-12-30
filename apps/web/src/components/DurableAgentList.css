@@ -695,10 +695,11 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
   background: none;
 }
 
-/* A room has no avatar: the badge sits on a 20px box around its hash, and leaves the name clear. */
+/* A room has no avatar: the badge sits on a 20px box around its hash, and leaves the name clear.
+   The offset and the row gap put the ring just right of the glyph. */
 .durable-room-hash .durable-agent-energy {
   --av: 20px;
-  right: calc(var(--off) - 2px);
+  right: calc(var(--off) - 6px);
   bottom: calc(50% - 10px + var(--off));
 }
 
@@ -742,7 +743,7 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 
 .durable-agent-list .durable-room-row:not(.durable-pinned-tile) > .durable-room-link {
   display: flex;
-  gap: 6px;
+  gap: 10px;
   min-height: 34px;
   align-items: center;
   padding: 0 8px;

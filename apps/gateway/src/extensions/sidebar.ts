@@ -4,6 +4,11 @@ import { z } from "zod";
 import { envLimit } from "../config/limits.js";
 import type { SidebarKind } from "../durable-mode/sidebar-arrangement-routes.js";
 import { logError, logWarn } from "../logging.js";
+import { linkFingerprint } from "../relay/dashboard-view-snapshots.js";
+import { mayUseLinks } from "../relay/link-trust.js";
+import { fetchRemote, isSafeRemotePath, listTimeoutMs } from "../relay/remote.js";
+import { getLinkedGateways } from "../relay/state.js";
+import type { RemoteGateway } from "../relay/store.js";
 import type { ExtensionRuntime } from "./runtime.js";
 
 // Stays under the time that a linked gateway gets for a list.
@@ -59,7 +64,85 @@ function thrownBy(hook: unknown): { error: Error; userFacing?: string; slow?: bo
 }
 
 /** The key of one item. The local gateway is an empty part. */
-const itemKey = (...parts: string[]) => ["ext", "", ...parts.map(encodeURIComponent)].join("/");
+const itemKey = (...parts: string[]) => ["ext", ...parts.map(encodeURIComponent)].join("/");
+
+/** One answer of an extension, local or linked, after the checks. */
+function checkAnswer(id: string, name: string, gateway: string, answer: unknown) {
+  const { types, entries = [], items } = ExtensionSidebarSchema.parse(answer);
+  function drop(reason: string, fields: Record<string, string>) {
+    logWarn(`[extensions] "${id}" sidebar: dropped ${reason}`, { extensionId: id, ...(gateway && { gateway }), ...fields });
+    return false;
+  }
+  // Narrower than the rule for frames in chat, which allows a query and a fragment.
+  // A linked path must also pass the proxy for linked pages when it prepares a view.
+  const inPages = ({ path }: { path: string }) =>
+    (isExtensionPageUrl(path, id) && !/[?#]/.test(path) && (!gateway || (path.length <= 2048 && isSafeRemotePath(path))))
+    || drop("a wrong path", { path });
+  const declared = new Set(types.map((type) => type.id));
+  const seen = new Set<string>();
+  return {
+    id, name, status: "ok" as const, types,
+    entries: entries.filter(inPages),
+    items: items.filter(inPages)
+      .filter(({ type }) => declared.has(type) || drop("an item of an unknown type", { type }))
+      .map((item) => ({ ...item, key: itemKey(gateway, id, item.type, item.id) }))
+      .filter(({ key }) => (!seen.has(key) && !!seen.add(key)) || drop("a repeated item", { key })),
+  };
+}
+
+/** The extension list of a linked gateway. An older gateway has no route or no list. Each other failure throws. */
+async function linkedList(gateway: RemoteGateway): Promise<unknown[]> {
+  // `local=1` keeps a third gateway out and stops loops.
+  // No redirect is followed: one could drop it.
+  const response = await fetchRemote(gateway, "/api/me/sidebar-extensions?local=1", {
+    signal: AbortSignal.timeout(listTimeoutMs()),
+  });
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    if (response.status === 404) return [];
+    throw new Error(`Answered with status ${response.status}`);
+  }
+  // Outside the `try`: a body that does not arrive in time is a failure, not an older gateway.
+  const text = await response.text();
+  try {
+    const { extensions } = JSON.parse(text) as { extensions?: unknown };
+    return Array.isArray(extensions) ? extensions : [];
+  } catch {
+    return [];
+  }
+}
+
+type Answer = ReturnType<typeof checkAnswer> | { id: string; name: string; status: "unavailable" };
+
+const linkedExtension = z.object({ id: z.string().min(1), name: z.string().optional().catch(undefined), status: z.unknown() });
+
+async function askLink(gateway: RemoteGateway) {
+  const unavailable = (what: string, thrown: unknown) =>
+    logWarn(`[extensions] ${what} sidebar is unavailable`, { gateway: gateway.name, reason: thrownBy(thrown).error.message });
+  let list: unknown[];
+  try {
+    list = await linkedList(gateway);
+  } catch (error) {
+    unavailable(`linked gateway "${gateway.name}"`, error);
+    return { gateway: gateway.name, status: "unavailable" as const };
+  }
+  const seen = new Set<string>();
+  const extensions = list.flatMap((answer): Answer[] => {
+    const head = linkedExtension.safeParse(answer);
+    if (!head.success || seen.has(head.data.id)) return [];
+    const { id, name, status } = head.data;
+    seen.add(id);
+    const failed: Answer = { id, name: name ?? id, status: "unavailable" };
+    if (status !== "ok" || name === undefined) return [failed];
+    try {
+      return [checkAnswer(id, name, gateway.name, answer)];
+    } catch (error) {
+      unavailable(`"${id}" of linked gateway "${gateway.name}"`, error);
+      return [failed];
+    }
+  });
+  return { gateway: gateway.name, status: "ok" as const, extensions };
+}
 
 /**
  * The sidebar items of extensions: the reads, their checks, the last known answers, the routes and the kind for the
@@ -72,12 +155,21 @@ export function createSidebarExtensions(deps: {
   isMultiUser(): boolean;
 }): { routes: Hono; kind: SidebarKind } {
   const routes = new Hono();
-  /** The item keys of the last answer, by person and then by extension. It is not saved, so a restart empties it. */
-  const known = new Map<string, Map<string, string[]>>();
+  /**
+   * The item keys of the last answer, by person, then gateway, then extension. A restart empties it.
+   * A linked gateway is the fingerprint of its link, so a new link under an old name starts with no keys.
+   */
+  const known = new Map<string, Map<string, Map<string, string[]>>>();
+
+  function answersOf(userId: string) {
+    const answers = known.get(userId) ?? new Map<string, Map<string, string[]>>();
+    known.set(userId, answers);
+    return answers;
+  }
 
   function remember(userId: string, extensionId: string, keys: string[]) {
-    const answers = known.get(userId) ?? new Map<string, string[]>();
-    known.set(userId, answers.set(extensionId, keys));
+    const local = answersOf(userId).get("") ?? new Map<string, string[]>();
+    answersOf(userId).set("", local.set(extensionId, keys));
   }
 
   function providers() {
@@ -101,39 +193,37 @@ export function createSidebarExtensions(deps: {
   }
 
   async function checked(extension: Extension, userId: string) {
-    const { types, entries = [], items } = ExtensionSidebarSchema.parse(
-      await within(envLimit("MAGE_SIDEBAR_LIST_TIMEOUT_MS", LIST_TIMEOUT_MS), () => extension.getSidebar!({ userId })),
-    );
-    function drop(reason: string, fields: Record<string, string>) {
-      logWarn(`[extensions] "${extension.id}" sidebar: dropped ${reason}`, { extensionId: extension.id, ...fields });
-      return false;
-    }
-    // Narrower than the rule for frames in chat, which allows a query and a fragment.
-    const inPages = ({ path }: { path: string }) =>
-      (isExtensionPageUrl(path, extension.id) && !/[?#]/.test(path)) || drop("a wrong path", { path });
-    const declared = new Set(types.map(({ id }) => id));
-    const seen = new Set<string>();
-    return {
-      id: extension.id, name: extension.displayName, status: "ok" as const, types,
-      entries: entries.filter(inPages),
-      items: items.filter(inPages)
-        .filter(({ type }) => declared.has(type) || drop("an item of an unknown type", { type }))
-        .map((item) => ({ ...item, key: itemKey(extension.id, item.type, item.id) }))
-        .filter(({ key }) => (!seen.has(key) && !!seen.add(key)) || drop("a repeated item", { key })),
-    };
+    const answer = await within(envLimit("MAGE_SIDEBAR_LIST_TIMEOUT_MS", LIST_TIMEOUT_MS), () => extension.getSidebar!({ userId }));
+    return checkAnswer(extension.id, extension.displayName, "", answer);
   }
 
-    /** The account of the request, `local` on a single-user gateway, or nothing without a needed account. */
+  /** The account of the request, `local` on a single-user gateway, or nothing without a needed account. */
   async function person(c: Context) {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return undefined;
     return userId ?? "local";
   }
 
+  /** The linked gateways that this request may read. */
+  const usableLinks = (c: Context) => mayUseLinks(c) ? getLinkedGateways() : [];
+  const askedLinks = (c: Context) => c.req.query("local") === "1" ? [] : usableLinks(c);
+
+  /** One answer replaces all that was known of that gateway, so an unavailable one has no keys. */
+  async function askAndRemember(gateway: RemoteGateway, userId: string) {
+    const answer = await askLink(gateway);
+    answersOf(userId).set(linkFingerprint(gateway), new Map((answer.extensions ?? []).map((extension) =>
+      [extension.id, extension.status === "ok" ? extension.items.map(({ key }) => key) : []])));
+    return answer;
+  }
+
   routes.get("/me/sidebar-extensions", async (c) => {
     const userId = await person(c);
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
-    return c.json({ extensions: await Promise.all(providers().map((extension) => ask(extension, userId))) });
+    const [extensions, linked] = await Promise.all([
+      Promise.all(providers().map((extension) => ask(extension, userId))),
+      Promise.all(askedLinks(c).map((gateway) => askAndRemember(gateway, userId))),
+    ]);
+    return c.json({ extensions, ...(linked.length && { linked }) });
   });
 
   routes.post("/me/sidebar-extensions/action", async (c) => {
@@ -173,7 +263,9 @@ export function createSidebarExtensions(deps: {
     kind: "ext",
     async list(c) {
       const answers = known.get(await deps.getUserId(c) ?? "local");
-      return { items: providers().flatMap(({ id }) => answers?.get(id) ?? []).map((key) => ({ key })) };
+      const local = providers().flatMap(({ id }) => answers?.get("")?.get(id) ?? []);
+      const linked = usableLinks(c).flatMap((link) => [...answers?.get(linkFingerprint(link))?.values() ?? []].flat());
+      return { items: [...local, ...linked].map((key) => ({ key })) };
     },
   };
 

@@ -58,6 +58,7 @@ Existing chat and media routes keep their contracts.
 | GET, POST, PUT, PATCH, DELETE | [Room routes](#rooms-on-linked-gateways) | Gateway prefix |
 | GET | `/me/open-loops` and `/me/open-loops/exchange` | Gateway prefix. The list gets the names of this gateway, see [Open loops](api.md#linked-gateways). |
 | PUT | `/me/open-loops/handled` | Gateway prefix. JSON inside the 1 MiB bound, from a trusted origin. |
+| POST | `/me/sidebar-extensions/action` | Gateway prefix. A rename or a row action of an [extension item](api.md#sidebar-items-of-extensions). JSON inside the 1 MiB bound, from a trusted origin. |
 | GET | `/teams`, `/admin/forks` | Gateway prefix |
 | PUT | `/admin/forks/:poolId/teams` | Gateway prefix |
 | PATCH | `/admin/forks/:poolId/visibility` | Gateway prefix |

@@ -25,6 +25,8 @@ const rules: Rule[] = [
   // Open loops: a page reads each linked gateway by itself. The post and withdraw routes do not pass.
   { methods: ["GET"], path: /^\/api\/me\/open-loops(?:\/exchange)?$/, prefixOnly: true },
   { methods: ["PUT"], path: /^\/api\/me\/open-loops\/handled$/, json: true, prefixOnly: true },
+  // A rename or a row action of an extension item. The remote asks its extension again and checks it.
+  { methods: ["POST"], path: /^\/api\/me\/sidebar-extensions\/action$/, json: true, prefixOnly: true },
   { methods: ["GET"], path: /^\/api\/agent-management\/(?:permissions|models)$/ },
   { methods: ["POST"], path: /^\/api\/agent-management\/agents$/, json: true, multipart: true },
   { methods: ["GET"], path: /^\/api\/agents\/[^/]+\/settings$/, agent: "path" },

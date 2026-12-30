@@ -31,6 +31,16 @@ that does not answer, of version 0.34 or older, or with Natural conversations of
 the list stays. See [open threads](api.md#open-threads). Their places, groups and pins in the
 [sidebar arrangement](api.md#sidebar-arrangement) stay until the linked gateway says that the thread is gone.
 
+## Extension items of a linked gateway
+
+This gateway reads the [sidebar items of extensions](api.md#sidebar-items-of-extensions) of each linked gateway.
+The linked gateway gives only its own extensions. It gives only the items of the account of the link, or of `local`
+when it has no sign-in. Renames and row actions go to that gateway, which checks them there.
+
+Your order, groups and pins stay on the gateway that you open. While a linked gateway is offline, its items are
+hidden and keep their places. A read of the items can then take three seconds. The order does not wait for it.
+An older gateway has no extension items and gives no error.
+
 ## Open loops of a linked gateway
 
 The [Open loops page](web-ui.md#open-loops) shows the items of each linked gateway. You can reply to an item,

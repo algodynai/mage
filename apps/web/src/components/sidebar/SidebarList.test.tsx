@@ -354,7 +354,9 @@ describe("drag and focus edge cases", () => {
     box(soup.parentElement!, 120);
     vi.useFakeTimers();
     drag(soup, 140, 60);
-    vi.advanceTimersByTime(650);
+    vi.advanceTimersByTime(549);
+    expect(heading.getAttribute("aria-expanded")).toBe("false");
+    vi.advanceTimersByTime(1);
     expect(heading.getAttribute("aria-expanded")).toBe("true");
     fireEvent.keyDown(soup, { key: "Escape" });
     expect(view.getByRole("button", { name: /^Baking(?! group)/ }).getAttribute("aria-expanded")).toBe("false");
@@ -372,18 +374,210 @@ describe("drag and focus edge cases", () => {
 });
 
 describe("touch", () => {
-  it("opens the menu of a tile, of an item and of a group, after a long press", async () => {
-    const { view } = await mount({ ...arranged(), pinned: ["recipe/soup", "group/baking"] }, soups());
-    const soup = await view.findByRole("link", { name: /Soup/ });
-    const baking = view.getByRole("button", { name: /^Baking(?! group)/ });
+  /** Rows of 40px from the top, in the order on screen: pins first, then the list. jsdom has no layout. */
+  async function touched(arrangement = arranged()) {
+    const ui = await mount(arrangement, soups());
+    await vi.waitFor(() => expect(ui.shown().length).toBeGreaterThan(1));
+    const list = ui.view.getByRole("list");
+    const all = () => [...document.querySelectorAll<HTMLElement>("[data-key]")];
+    const layOut = () => {
+      list.getBoundingClientRect = () => new DOMRect(0, 0, 240, 400);
+      for (const element of all()) element.getBoundingClientRect = () => new DOMRect(0, all().indexOf(element) * 40, 240, 40);
+    };
+    const target = (name: string) => {
+      layOut();
+      const row = all().find((element) => element.querySelector(".durable-agent-name, .durable-group-name")!.textContent === name)!;
+      return row.querySelector<HTMLElement>("a, button")!;
+    };
+    const pointer = (element: Element, type: string, y: number, pointerId = 1) => fireEvent(element, Object.assign(
+      new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 100, clientY: y }),
+      { pointerId, pointerType: "touch", isPrimary: pointerId === 1 }));
+    /** False when the page must not scroll with the finger. */
+    const scrolls = (element: Element) => fireEvent(element, new Event("touchmove", { bubbles: true, cancelable: true }));
+    const card = () => document.querySelector<HTMLElement>(".durable-agent-drag-card");
+    const menus = () => ui.view.queryAllByRole("group", { name: / menu actions$/ }).map((menu) => menu.getAttribute("aria-label"));
+    /** Puts a finger on the item and holds it until it lifts. */
+    const lift = (name: string) => {
+      const element = target(name);
+      const y = element.closest("[data-key]")!.getBoundingClientRect().top + 20;
+      pointer(element, "pointerdown", y);
+      vi.advanceTimersByTime(300);
+      return { element, y };
+    };
+    /** The release, and the events that a browser sends after a short hold. */
+    const release = (element: Element, y: number) => {
+      pointer(element, "pointerup", y);
+      const released = fireEvent(element, new Event("touchend", { bubbles: true, cancelable: true }));
+      const down = vi.fn();
+      document.addEventListener("mousedown", down);
+      fireEvent(element, new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
+      document.removeEventListener("mousedown", down);
+      const clicked = vi.fn();
+      element.addEventListener("click", clicked);
+      fireEvent(element, new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      element.removeEventListener("click", clicked);
+      return { released, outside: down.mock.calls.length, clicked: clicked.mock.calls.length };
+    };
     vi.useFakeTimers();
-    for (const [tile, label] of [[soup, "Soup menu actions"], [baking, "Baking group menu actions"]] as const) {
-      fireEvent(tile, Object.assign(new MouseEvent("pointerdown", { bubbles: true }), { pointerType: "touch", isPrimary: true }));
-      vi.advanceTimersByTime(499);
-      expect(view.queryByRole("group", { name: label })).toBeNull();
+    return { ...ui, target, pointer, scrolls, card, menus, lift, release };
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([["Soup", "Soup menu actions"], ["Baking", "Baking group menu actions"]])(
+    "lifts %s after 300 ms, and a release without a move opens its menu and nothing else", async (name, menu) => {
+      const ui = await touched();
+      const element = ui.target(name);
+      ui.pointer(element, "pointerdown", 140);
+      vi.advanceTimersByTime(299);
+      expect(ui.card()).toBeNull();
       vi.advanceTimersByTime(1);
-      expect(view.getByRole("group", { name: label })).toBeTruthy();
+      expect(ui.card()!.textContent).toContain(name);
+      expect(ui.menus()).toEqual([]);
+      expect(ui.release(element, 140)).toEqual({ released: false, outside: 0, clicked: 0 });
+      expect(ui.card()).toBeNull();
+      expect(ui.menus()).toEqual([menu]);
+      expect(element.getAttribute("aria-expanded")).not.toBe("false");
+      expect(writes).toEqual([]);
+    });
+
+  it("opens the menu of a pinned tile and of a pinned group", async () => {
+    const ui = await touched({ ...arranged(), pinned: ["recipe/soup", "group/baking"] });
+    for (const [name, menu] of [["Soup", "Soup menu actions"], ["Baking", "Baking group menu actions"]] as const) {
+      const { element, y } = ui.lift(name);
+      ui.release(element, y);
+      expect(ui.menus()).toContain(menu);
     }
-    vi.useRealTimers();
+  });
+
+  it("opens an item on a tap, and leaves a swipe to the scroll", async () => {
+    const ui = await touched();
+    const soup = ui.target("Soup");
+    ui.pointer(soup, "pointerdown", 140);
+    ui.pointer(soup, "pointermove", 131);
+    expect(ui.scrolls(soup)).toBe(true);
+    vi.advanceTimersByTime(600);
+    expect(ui.card()).toBeNull();
+    ui.pointer(soup, "pointerup", 60);
+    expect(ui.menus()).toEqual([]);
+    expect(writes).toEqual([]);
+
+    ui.pointer(soup, "pointerdown", 140);
+    vi.advanceTimersByTime(100);
+    expect(ui.release(soup, 140)).toEqual({ released: true, outside: 1, clicked: 1 });
+    expect(ui.menus()).toEqual([]);
+  });
+
+  it("drags a lifted row with the card above the finger, and the page does not scroll", async () => {
+    const ui = await touched();
+    const { element } = ui.lift("Soup");
+    expect(ui.scrolls(element)).toBe(false);
+    expect(element.closest(".session-row-wrap")!.classList.contains("is-source")).toBe(true);
+    ui.pointer(element, "pointermove", 60);
+    // jsdom gives the card no size: it is 24px above the finger.
+    expect([ui.card()!.style.left, ui.card()!.style.top]).toEqual(["100px", "36px"]);
+    ui.pointer(element, "pointermove", 5);
+    ui.release(element, 5);
+    expect(ui.shown()).toEqual(["Soup", "Tart", "Baking", "Pie"]);
+    expect(ui.card()).toBeNull();
+    expect(ui.menus()).toEqual([]);
+  });
+
+  it("drags a group, and a tile out of the pins", async () => {
+    const ui = await touched({ ...arranged(), pinned: ["recipe/soup"] });
+    const group = ui.lift("Baking");
+    ui.pointer(group.element, "pointermove", 45);
+    ui.release(group.element, 45);
+    expect(ui.shown()).toEqual(["Soup", "Baking", "Pie", "Tart"]);
+    const tile = ui.lift("Soup");
+    ui.pointer(tile.element, "pointermove", 230);
+    ui.release(tile.element, 230);
+    expect(ui.view.queryByRole("region", { name: "Pinned" })).toBeNull();
+  });
+
+  it.each([
+    ["a release back at the start", (ui: Touched, element: Element) => {
+      ui.pointer(element, "pointermove", 5);
+      ui.pointer(element, "pointermove", 140);
+      ui.release(element, 140);
+    }],
+    ["a cancelled touch", (ui: Touched, element: Element) => {
+      ui.pointer(element, "pointermove", 5);
+      ui.pointer(element, "pointercancel", 5);
+    }],
+    ["a second finger", (ui: Touched, element: Element) => {
+      ui.pointer(element, "pointermove", 5);
+      ui.pointer(ui.target("Tart"), "pointerdown", 20, 2);
+      ui.pointer(element, "pointerup", 5);
+    }],
+    ["Escape", (ui: Touched, element: Element) => {
+      ui.pointer(element, "pointermove", 5);
+      fireEvent.keyDown(element, { key: "Escape" });
+    }],
+    ["a lost window", (ui: Touched, element: Element) => {
+      ui.pointer(element, "pointermove", 5);
+      fireEvent.blur(window);
+    }],
+  ])("changes nothing on %s, and leaves no card or mark", async (_name, end) => {
+    const ui = await touched();
+    end(ui, ui.lift("Soup").element);
+    expect(ui.shown()).toEqual(["Tart", "Baking", "Pie", "Soup"]);
+    expect(ui.card()).toBeNull();
+    expect(document.querySelector(".is-source, .durable-agent-drop-line, .durable-drop-into, .is-dragging")).toBeNull();
+    expect(ui.menus()).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ["a second finger", (ui: Touched) => ui.pointer(ui.target("Tart"), "pointerdown", 20, 2)],
+    ["Escape", (_ui: Touched, element: Element) => fireEvent.keyDown(element, { key: "Escape" })],
+    ["a lost window", () => fireEvent.blur(window)],
+  ])("does not open the item when %s ends a hold before 300 ms", async (_name, end) => {
+    const ui = await touched();
+    const soup = ui.target("Soup");
+    ui.pointer(soup, "pointerdown", 140);
+    end(ui, soup);
+    expect(ui.release(soup, 140)).toEqual({ released: false, outside: 0, clicked: 0 });
+    expect(ui.menus()).toEqual([]);
+  });
+
+  it("opens an item on the tap after a cancelled touch", async () => {
+    const ui = await touched();
+    const { element, y } = ui.lift("Soup");
+    ui.pointer(element, "pointercancel", y);
+    const soup = ui.target("Soup");
+    ui.pointer(soup, "pointerdown", 140);
+    expect(ui.release(soup, 140)).toEqual({ released: true, outside: 1, clicked: 1 });
+  });
+
+  it("does not open a second menu for the context menu event of a long press", async () => {
+    const ui = await touched();
+    const { element, y } = ui.lift("Soup");
+    expect(fireEvent.contextMenu(element)).toBe(false);
+    expect(ui.menus()).toEqual([]);
+    ui.release(element, y);
+    expect(ui.menus()).toEqual(["Soup menu actions"]);
+  });
+
+  it("lifts nothing while the arrangement is not loaded, and still opens the menu", async () => {
+    vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}));
+    const container = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => <Router><Route path="*" component={() =>
+      <SidebarList label="Your agents" sources={[() => soups()]} Menu={Menu} dismissMenu={() => {}} />} /></Router>, container);
+    const view = within(container);
+    const soup = await view.findByRole("link", { name: /Soup/ });
+    vi.useFakeTimers();
+    const touch = (type: string) => fireEvent(soup, Object.assign(new MouseEvent(type, { bubbles: true, button: 0 }),
+      { pointerId: 1, pointerType: "touch", isPrimary: true }));
+    touch("pointerdown");
+    vi.advanceTimersByTime(300);
+    expect(document.querySelector(".durable-agent-drag-card")).toBeNull();
+    touch("pointerup");
+    expect(view.getByRole("group", { name: "Soup menu actions" })).toBeTruthy();
   });
 });
+
+type Touched = {
+  pointer: (element: Element, type: string, y: number, pointerId?: number) => boolean;
+  release: (element: Element, y: number) => unknown;
+  target: (name: string) => HTMLElement;
+};

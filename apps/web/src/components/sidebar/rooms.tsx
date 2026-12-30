@@ -16,6 +16,8 @@ export function roomSource(props: {
   selectedPath: string;
   visible: boolean;
   screen: Screen;
+  now: number;
+  relativeTime: (timestamp: number, now: number) => string;
   onSelect?: () => void;
 }): SidebarSourceFactory {
   return (host) => {
@@ -75,6 +77,10 @@ export function roomSource(props: {
         get gateway() { return room().gateway; },
         get unread() { return roomUnread(room(), props.screen); },
         get working() { return working(); },
+        get time() {
+          const at = room().lastMessageAt;
+          return at ? { at, label: props.relativeTime(at, props.now) } : undefined;
+        },
         get status() { return working() ? ", an agent is working" : undefined; },
         get selected() { return props.selectedPath === roomHref(room()); },
         get rename() { return room().role === "owner" ? (name: string) => void rename(room(), name) : undefined; },

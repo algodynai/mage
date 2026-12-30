@@ -1525,7 +1525,7 @@ available independently of the Durable mode preference.
 
 | Request | Body | Success (200) |
 | --- | --- | --- |
-| `GET /api/rooms` | | `{ items: [{ id, name, role, ownerUserId, archived, pinned, unread, working }] }`. Lists live rooms only. `?archived=1` lists only archived rooms, each with `archivedAt` (ms). |
+| `GET /api/rooms` | | `{ items: [{ id, name, role, ownerUserId, archived, pinned, unread, working, lastMessageAt? }] }`. Lists live rooms only. `lastMessageAt` (ms) is the time of the newest message in the room from a person or an agent. Thread summaries, subagent reports and messages in threads do not count. A room without messages has no `lastMessageAt`. `?archived=1` lists only archived rooms, each with `archivedAt` (ms). |
 | `POST /api/rooms` | `{ name, agentIds? }` | `{ id, name, role, ownerUserId, archived }` (201) |
 | `GET /api/rooms/borrowable-agents` | | `{ items: [{ id, name, description?, avatar? }] }` for the caller's connected lending gateways. A stored image avatar is a URL to `borrowable-avatar`, never image bytes. |
 | `GET /api/rooms/borrowable-avatar?agent=<id>@<gateway>&v=<version>` | | The lent agent's image, fetched from the lender over the link (`Cache-Control: private, max-age=3600`). Only for the user who owns the link. 404 with `no-store` when the lender is offline or the file is unusable. |

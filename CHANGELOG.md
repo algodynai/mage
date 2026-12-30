@@ -10,7 +10,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Changed
-- The sidebar is one list of agents, rooms and groups that you arrange. Rooms can be in groups, groups can be pinned, one **New** menu adds agents, rooms and groups, and row menus have **Move to group**. The fixed Rooms and Agents sections are gone.
+- The sidebar is one list of agents, rooms and groups that you arrange. Rooms can be in groups, groups can be pinned, one **New** menu adds agents, rooms and groups, and row menus have **Move to group**. The fixed Rooms and Agents sections are gone. Rows, groups, pins, drag marks and menus have a new look, also on a phone. Room rows show the time of their last message (`lastMessageAt` in `GET /api/rooms`). A right click opens the menu of an item. On a touch screen you can drag items after a short hold, and a hold without a move opens the menu.
 
 ### Changed
 

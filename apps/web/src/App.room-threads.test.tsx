@@ -1049,3 +1049,188 @@ it("drops the row dot at once after I close an unread room thread", async () => 
   (await page.findByRole("button", { name: "Close Pear count th_3" })).click();
   await waitFor(() => expect(rowUnread()).toBeNull());
 });
+
+/** A room with one thread whose title the gateway keeps. */
+function renameRoutes(role: string, renames: unknown[], stored = { title: "Crate sizes" },
+  handler?: (url: string) => Response | Promise<Response> | undefined) {
+  routes((url, init) => {
+    const custom = handler?.(url);
+    if (custom) return custom;
+    if (url === path) return Response.json({ ...room, role });
+    if (url === "/api/rooms") return Response.json({ items: [{ ...room, role, pinned: false, unread: false, working: false }] });
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3", { title: stored.title })] });
+    if (url === path + "/threads/th_3/rename") {
+      renames.push(body(init));
+      stored.title = body(init).title;
+      return Response.json(thread("th_3", { title: stored.title }));
+    }
+  });
+}
+const renameField = (page: ReturnType<typeof within>) => page.queryByRole("textbox", { name: "Rename thread" }) as HTMLInputElement | null;
+
+it("renames a thread from its tab with F2 for a member who can write", async () => {
+  const renames: unknown[] = [];
+  renameRoutes("write", renames);
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const tab = await page.findByRole("tab", { name: "Crate sizes" });
+  await waitFor(() => expect(tab.getAttribute("title")).toContain("Double-click to rename"));
+  fireEvent.keyDown(tab, { key: "F2" });
+  const field = renameField(page)!;
+  expect([field.value, field.maxLength]).toEqual(["Crate sizes", 80]);
+  fireEvent.input(field, { target: { value: "Frost notes" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await page.findByRole("tab", { name: "Frost notes" });
+  await waitFor(() => expect(renames).toEqual([{ title: "Frost notes" }]));
+});
+
+it("gives a Can chat member no rename field on a thread tab, by double-click or F2", async () => {
+  renameRoutes("read", []);
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const tab = await page.findByRole("tab", { name: "Crate sizes" });
+  await page.findByRole("button", { name: "New thread" });
+  fireEvent.dblClick(tab);
+  fireEvent.keyDown(tab, { key: "F2" });
+  expect(renameField(page)).toBeNull();
+  expect(tab.getAttribute("title")).toBe("Crate sizes\nStarted by You");
+});
+
+it("offers the rename once the member's role allows it, on the tabs that are already there", async () => {
+  let role = "read";
+  renameRoutes("read", [], undefined, (url) => {
+    if (url === path) return Response.json({ ...room, role });
+    if (url === "/api/rooms") return Response.json({ items: [{ ...room, role, pinned: false, unread: false, working: false }] });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const tab = await page.findByRole("tab", { name: "Crate sizes" });
+  fireEvent.dblClick(tab);
+  expect(renameField(page)).toBeNull();
+  role = "write";
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(tab.getAttribute("title")).toContain("Double-click to rename"));
+  fireEvent.dblClick(tab);
+  expect(renameField(page)).toBeTruthy();
+});
+
+it("keeps the typed text in the rename field when the thread list is read again", async () => {
+  const renames: unknown[] = [];
+  const stored = { title: "Crate sizes" };
+  renameRoutes("write", renames, stored);
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const tab = await page.findByRole("tab", { name: "Crate sizes" });
+  await waitFor(() => expect(tab.getAttribute("title")).toContain("Double-click to rename"));
+  fireEvent.dblClick(tab);
+  const field = renameField(page)!;
+  fireEvent.input(field, { target: { value: "Frost no" } });
+  stored.title = "Ladder list";
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === path + "/threads").length;
+  const before = reads();
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect([renameField(page) === field, field.value]).toEqual([true, "Frost no"]);
+  fireEvent.keyDown(field, { key: "Escape" });
+  await page.findByRole("tab", { name: "Ladder list" });
+  expect(renames).toEqual([]);
+});
+
+it("shows the name that another member gave a thread when the room push arrives", async () => {
+  const stored = { title: "Crate sizes" };
+  renameRoutes("write", [], stored);
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  await page.findByRole("tab", { name: "Crate sizes" });
+  // The reads of the first load must end before the name changes, so only the push can bring it.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  stored.title = "Frost notes";
+  fireEvent(window, new Event("room-activity"));
+  await page.findByRole("tab", { name: "Frost notes" });
+});
+
+it("keeps the old title and says that a linked gateway is too old to rename a thread", async () => {
+  const linked = "/api/relay/gateways/Mac%20Studio/api";
+  const remote = "orchard@Mac Studio";
+  const mine = { ...room, id: remote, role: "write" };
+  let answer = () => new Response("404 Not Found", { status: 404 });
+  routes((url) => {
+    if (url === "/api/relay/gateways") return Response.json({ gateways: [{ name: "Mac Studio" }] });
+    if (url === linked + "/capabilities") return Response.json({ multiUser: true, user: { id: "editor", name: "Morgan" } });
+    if (url === linked + "/rooms") return Response.json({ items: [{ ...mine, pinned: false, unread: false, working: false }] });
+    if (url === linked + "/rooms/orchard") return Response.json(mine);
+    if (url === linked + "/rooms/orchard/threads") return Response.json({ items: [thread("th_1", { title: "Crate sizes" })] });
+    if (url === linked + "/rooms/orchard/threads/th_1/rename") return answer();
+  });
+  history.replaceState({}, "", "/rooms/Mac%20Studio/orchard");
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const rename = async () => {
+    const tab = await page.findByRole("tab", { name: "Crate sizes" });
+    await waitFor(() => expect(tab.getAttribute("title")).toContain("Double-click to rename"));
+    fireEvent.dblClick(tab);
+    const field = renameField(page)!;
+    fireEvent.input(field, { target: { value: "Frost notes" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+  };
+  const says = async (message: string) => {
+    expect((await page.findByText(message)).getAttribute("role")).toBe("alert");
+    expect(page.getByRole("tab", { name: "Crate sizes" })).toBeTruthy();
+  };
+  await rename();
+  await says("The gateway “Mac Studio” is too old to rename a thread. Update it, then try again.");
+  answer = () => Response.json({ error: "gateway_offline" }, { status: 502 });
+  await rename();
+  await says("The gateway “Mac Studio” did not answer.");
+  answer = () => Response.json({ error: "Thread not found" }, { status: 404 });
+  await rename();
+  await says("Thread could not be renamed. Thread not found");
+});
+
+it("saves nothing for an empty name, and shows a new name in the Threads menu after a close", async () => {
+  const renames: unknown[] = [];
+  let closed = false;
+  const stored = { title: "Crate sizes" };
+  renameRoutes("write", renames, stored, (url) => {
+    if (url === path + "/threads") return Response.json({ items: [thread("th_3", { title: stored.title, closed })] });
+    if (url === path + "/threads/th_3/close") { closed = true; return Response.json(thread("th_3", { title: stored.title, closed })); }
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const submit = async (value: string) => {
+    const tab = await page.findByRole("tab", { name: "Crate sizes" });
+    await waitFor(() => expect(tab.getAttribute("title")).toContain("Double-click to rename"));
+    fireEvent.dblClick(tab);
+    fireEvent.input(renameField(page)!, { target: { value } });
+    fireEvent.keyDown(renameField(page)!, { key: "Enter" });
+  };
+  await submit("   ");
+  await page.findByRole("tab", { name: "Crate sizes" });
+  expect(renames).toEqual([]);
+  await submit("Frost notes");
+  fireEvent.click(await page.findByRole("button", { name: "Close Frost notes" }));
+  await waitFor(() => expect(page.queryByRole("tab", { name: "Frost notes" })).toBeNull());
+  fireEvent.click(page.getByRole("button", { name: /Threads/ }));
+  expect(await page.findByRole("menuitem", { name: /Frost notes/ })).toBeTruthy();
+});
+
+it("closes the open rename field and saves nothing when the member can no longer write", async () => {
+  const renames: unknown[] = [];
+  let role = "write";
+  renameRoutes("write", renames, undefined, (url) => {
+    if (url === path) return Response.json({ ...room, role });
+    if (url === "/api/rooms") return Response.json({ items: [{ ...room, role, pinned: false, unread: false, working: false }] });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  const tab = await page.findByRole("tab", { name: "Crate sizes" });
+  await waitFor(() => expect(tab.getAttribute("title")).toContain("Double-click to rename"));
+  fireEvent.dblClick(tab);
+  fireEvent.input(renameField(page)!, { target: { value: "Frost notes" } });
+  role = "read";
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(renameField(page)).toBeNull());
+  expect(page.getByRole("tab", { name: "Crate sizes" })).toBeTruthy();
+  expect(renames).toEqual([]);
+});

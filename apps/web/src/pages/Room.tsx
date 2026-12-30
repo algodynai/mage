@@ -121,7 +121,8 @@ function RoomView(props: { room: RoomRef }) {
     else query.delete("thread");
     navigate(location.pathname + (query.size ? `?${query}` : ""), { scroll: false });
   }
-  const threads = createDurableThreads(() => roomHref(room), threadParam, switchThread, undefined, roomThreadApi(room, () => !detail()?.archived));
+  const threads = createDurableThreads(() => roomHref(room), threadParam, switchThread, undefined, roomThreadApi(room, () => !detail()?.archived,
+    () => !!detail() && detail()!.role !== "read"));
   let roomAnchor: string | undefined;
   const roomThreads = () => threads.items() as RoomThread[];
   const activeThread = () => roomThreads().find((thread) => thread.id === threadParam());
@@ -403,10 +404,19 @@ function RoomView(props: { room: RoomRef }) {
       threads.refresh(true);
     };
     const timer = setInterval(refresh, 15_000);
+    // A push of the room, such as a new thread name, reads the list at once. A short delay joins a burst.
+    let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
+    const nudge = () => { nudgeTimer ??= setTimeout(() => {
+      nudgeTimer = undefined;
+      if (!document.hidden) threads.refresh(true);
+    }, 250); };
+    window.addEventListener("room-activity", nudge);
     window.addEventListener("focus", refresh);
     window.addEventListener("keydown", dismissPanel);
     onCleanup(() => {
       clearInterval(timer);
+      clearTimeout(nudgeTimer);
+      window.removeEventListener("room-activity", nudge);
       window.removeEventListener("focus", refresh);
       window.removeEventListener("keydown", dismissPanel);
     });

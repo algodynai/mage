@@ -6,6 +6,7 @@ import { deleteChatProject, validName } from "../chat-projects/routes.js";
 import { getAgent, getAgents } from "../config/index.js";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { parseDurableWebSend, type WebSender } from "../durable/contract.js";
+import { firstLine } from "../durable/threads.js";
 import { ingressFence } from "../durable-mode/fence.js";
 import type { DurableWeb } from "../durable/web.js";
 import { feedWindowQuery } from "../server/feed-query.js";
@@ -469,11 +470,12 @@ export function createRoomRoutes(deps: {
     return c.json(detail);
   }));
 
-  function threadRoute(action: (c: Context, rooms: RoomStore, room: RoomSummary, userId: string, threadId: string) => Response | Promise<Response>) {
+  function threadRoute(action: (c: Context, rooms: RoomStore, room: RoomSummary, userId: string, threadId: string) => Response | Promise<Response>,
+    minimumRole?: RoomSummary["role"]) {
     return roomRoute((c, rooms, room, userId) => {
       const threadId = c.req.param("threadId") ?? "";
       return rooms.thread(room.id, threadId) ? action(c, rooms, room, userId, threadId) : c.json({ error: "Thread not found" }, 404);
-    });
+    }, minimumRole);
   }
 
   routes.post("/rooms/:roomId/threads", roomRoute(async (c, rooms, room, userId) => {
@@ -520,6 +522,13 @@ export function createRoomRoutes(deps: {
   }));
 
   routes.post("/rooms/:roomId/threads/:threadId/messages", threadRoute(submitMessage));
+
+  routes.post("/rooms/:roomId/threads/:threadId/rename", threadRoute(async (c, rooms, room, _userId, threadId) => {
+    const body = await c.req.json().catch(() => null);
+    const title = typeof body?.title === "string" ? firstLine(body.title, 80) : "";
+    if (!title) return c.json({ error: "Thread title is required" }, 400);
+    return c.json(rooms.renameThread(room.id, threadId, title));
+  }, "write"));
 
   routes.post("/rooms/:roomId/threads/:threadId/close", threadRoute(async (c, rooms, room, userId, threadId) => {
     const body = await c.req.json().catch(() => null);

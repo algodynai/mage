@@ -122,7 +122,7 @@ const rules: Rule[] = [
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/files$/, multipart: MAX_UPLOAD_SIZE_BYTES + 64 * 1024 },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/agents\/[^/]+\/stop$/, json: "optional" },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads$/, json: "optional" },
-  { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/(?:messages|close)$/, json: true },
+  { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/(?:messages|close|rename)$/, json: true },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/agents\/[^/]+\/stop$/, json: "optional" },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/reopen$/, bodyless: true },
   { methods: ["PUT", "DELETE"], path: /^\/api\/rooms\/[^/]+\/(?:pin|archive|owner-history)$/, bodyless: true },

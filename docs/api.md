@@ -1564,6 +1564,7 @@ available independently of the Durable mode preference.
 | `GET /api/rooms/:roomId/threads/:threadId/feed` | | `FeedWindow` |
 | `GET /api/rooms/:roomId/threads/:threadId/feed/messages/:messageId` | | `FeedDetail` |
 | `POST /api/rooms/:roomId/threads/:threadId/messages` | `{ clientSendId, message }` | `{ id, seq, duplicate }` |
+| `POST /api/rooms/:roomId/threads/:threadId/rename` | `{ title }` | Thread description. Needs `write` or `owner`, so a `read` member gets 403. A blank or missing title returns 400. |
 | `POST /api/rooms/:roomId/threads/:threadId/close` | `{ generation }` | Thread description |
 | `POST /api/rooms/:roomId/threads/:threadId/reopen` | | Thread description |
 | `POST /api/rooms/:roomId/threads/:threadId/agents/:agentId/stop` | Optional `{ runId }` | `{ status: "stopped" \| "already_finished" }` |
@@ -1574,7 +1575,7 @@ Lists include owned rooms, explicit shares and general-access rooms. The room
 owner has the `owner` role. Everyone else uses the higher of their explicit share
 and the general-access share. General access applies to eligible platform users.
 A `read` member can read, send messages, mention agents, and manage shared files.
-A `write` member can also edit instructions and notes. Sharing, agent registration,
+A `write` member can also edit instructions and notes, and rename room threads. Sharing, agent registration,
 channel management and deletion require `owner`. Missing or inaccessible rooms
 return 404. An accessible route that requires a higher role returns 403.
 
@@ -1796,7 +1797,10 @@ thread from that room message, and an ID that is not a message of the room log r
 `{ id, title, preview, createdAt, lastActivityAt, closed, generation, startedBy: { id, name }, working, replyCount, participants, workingAgents, lastReplyAt?, fork? }`.
 The title is the first line of the first message, at most 80 characters. A thread opened
 from a message takes the first line of that message. It is `New thread` until the first
-message. `preview` is the first line of the last message, at most 120 characters, and
+message. A member who can write can rename a thread. The new title is its first line,
+trimmed and cut at 80 characters. A stored name is never replaced by an automatic title.
+A rename changes only the title, also on a closed thread or in an archived room, and sends
+`room_activity` to the people of the room. `preview` is the first line of the last message, at most 120 characters, and
 falls back to the fork message. `fork` is `{ messageId, authorName, text }` with the text
 capped at 500 characters. `replyCount` counts the thread's own messages from people and
 agents, not the fork source, and is 0 before the first reply. `participants` is up to three

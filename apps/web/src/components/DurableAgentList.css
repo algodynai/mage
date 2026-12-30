@@ -444,6 +444,7 @@
   min-width: 0;
 }
 :is(.durable-pinned-tile, .durable-pinned-card) .durable-agent-dot { box-shadow: 0 0 0 2px var(--row-bg); }
+.durable-pinned-tile.durable-group-tile .durable-agent-dot { box-shadow: 0 0 0 2px var(--canvas); }
 
 :is(.durable-pinned-tile, .durable-pinned-card) .durable-room-hash {
   width: 36px;

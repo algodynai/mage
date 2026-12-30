@@ -11,10 +11,10 @@ import { SidebarList } from "./SidebarList";
 import type { SidebarItem, SidebarSource } from "./items";
 
 /** A kind of item that the app does not have. */
-function recipes(items: { id: string; name: string; unread?: boolean }[]): SidebarSource {
+function recipes(items: { id: string; name: string; unread?: boolean; working?: boolean }[]): SidebarSource {
   const all = new Map(items.map((recipe): [string, SidebarItem] => ["recipe/" + recipe.id, {
     key: "recipe/" + recipe.id, name: recipe.name, face: { icon: "file" }, href: "/recipes/" + recipe.id,
-    unread: recipe.unread === true, working: false, selected: false,
+    unread: recipe.unread === true, working: recipe.working === true, selected: false,
   }]));
   return { keys: () => [...all.keys()], item: (key) => all.get(key) };
 }
@@ -605,6 +605,15 @@ describe("the group page from the list", () => {
     expect(arrow("Baking").getAttribute("aria-expanded")).toBe("false");
     expect(shown()).not.toContain("Pie");
     expect(location.pathname).toBe("/groups/baking");
+  });
+
+  it("keeps the unread dot on a pinned group while something works", async () => {
+    const source = recipes([{ id: "soup", name: "Soup", working: true }, { id: "pie", name: "Pie", unread: true }]);
+    const { view } = await mount({ items: ["group/baking"], pinned: ["group/baking"],
+      groups: [{ ...baking, items: ["recipe/soup", "recipe/pie"] }] }, source);
+    const tile = await view.findByRole("link", { name: /^Baking.*something is working, 1 with new messages/ });
+    expect(tile.querySelector(".durable-agent-dot")).toBeTruthy();
+    expect(tile.querySelector(".durable-agent-energy")).toBeTruthy();
   });
 
   it("marks the open pinned group", async () => {

@@ -997,7 +997,7 @@ export function SidebarList(props: {
               <Show when={working()}>{spinner()}</Show>
             </span>
             <span class="durable-agent-name">{group().name}</span>
-            <Show when={!working() && news()}><span class="durable-agent-meta"><span class="durable-agent-dot" aria-hidden="true" /></span></Show>
+            <Show when={news()}><span class="durable-agent-meta"><span class="durable-agent-dot" aria-hidden="true" /></span></Show>
             <span class="durable-agent-sr-only">{working() ? ", something is working" : ""}{news() ? `, ${news()} with new messages` : ""}</span>
           </A>
         </Show>

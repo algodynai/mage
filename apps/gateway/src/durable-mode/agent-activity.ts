@@ -8,10 +8,12 @@ import { mayUseLinks } from "../relay/link-trust.js";
 import type { RemoteGateway } from "../relay/store.js";
 import type { DurableWeb } from "../durable/web.js";
 import { agentFocusSchema, agentFocusState } from "./agent-focus-store.js";
-import { agentReadSchema, agentReadState, agentSeenAt } from "./agent-read-store.js";
+import { agentReadSchema, agentReadState, agentSeenAt, listSeenAt } from "./agent-read-store.js";
 import { writeLinkedSetting } from "./linked-sync.js";
 import { openLoopsInput } from "./open-loops-routes.js";
 import { openLoopWaits } from "./open-loops.js";
+import { openRoomThreads } from "./room-activity.js";
+import { unreadReply } from "./unread.js";
 import { durableAgentEligible, durableModeEnabledFor, durableModeFor } from "./resolve.js";
 
 const agentFocusPath = "/me/agent-focus";
@@ -64,9 +66,29 @@ const activitySchema = z.object({
   threadReply: z.object({ thread: z.string(), text: z.string(), at: timestamp }).optional(),
   lastMessageAt: timestamp.optional(),
   ownExcerpt: z.literal(true).optional(),
+  mainUnread: z.boolean().optional().catch(undefined),
   // Older gateways omit it. The browser then asks for the focus of that agent when it opens it.
   focus: linkedFocusSchema.optional().catch(undefined),
 });
+
+/** A thread of the list of a linked gateway: private with `agentId`, or of a room with `roomId`. */
+const linkedThreadSchema = z.object({
+  id: z.string().min(1), agentId: z.string().optional(), roomId: z.string().min(1).optional(),
+  title: z.string(), lastActivityAt: timestamp, unread: z.boolean(), working: z.boolean(),
+}).refine(({ agentId, roomId }) => (agentId === undefined) !== (roomId === undefined));
+
+/** The thread with the names that this gateway knows. Nothing for a bad item, so the others stay. */
+function linkedThread(item: unknown, gateway: string): (z.infer<typeof linkedThreadSchema> & { gateway: string })[] {
+  const thread = linkedThreadSchema.safeParse(item).data;
+  if (!thread) return [];
+  const { agentId, roomId } = thread;
+  if (roomId !== undefined) {
+    return isSupportedRemoteAgentId(roomId) ? [{ ...thread, gateway, roomId: addGatewaySuffix(roomId, gateway) }] : [];
+  }
+  if (!isSupportedRemoteAgentId(agentId!)) return [];
+  const qualified = addGatewaySuffix(agentId!, gateway);
+  return getAgent(qualified) ? [] : [{ ...thread, gateway, agentId: qualified }];
+}
 
 /**
  * A linked gateway lists a reply as new until it knows that I read it, so the read mark of a conversation goes there
@@ -88,7 +110,7 @@ async function sendLinkedReadMark(mark: z.infer<typeof agentReadSchema>) {
 async function remoteActivity() {
   const linked = await Promise.all(getLinkedGateways().map(async (gateway) => ({
     name: gateway.name,
-    body: await fetchRemoteJson<{ agents?: Record<string, unknown>; waiting?: unknown }>(gateway,
+    body: await fetchRemoteJson<{ agents?: Record<string, unknown>; waiting?: unknown; threads?: unknown }>(gateway,
       "/api/me/agent-activity?local=1"),
   })));
   const entries: [string, z.infer<typeof activitySchema>][] = [];
@@ -98,11 +120,14 @@ async function remoteActivity() {
       const qualified = addGatewaySuffix(id, name);
       if (getAgent(qualified)) continue;
       const parsed = activitySchema.safeParse(entry);
-      if (parsed.success) entries.push([qualified, parsed.data]);
+      // A gateway with no list of threads has no unread state of Main either.
+      if (parsed.success) entries.push([qualified, Array.isArray(body?.threads) ? parsed.data : { ...parsed.data, mainUnread: undefined }]);
     }
   }
   // An older gateway sends no `waiting`.
-  return { entries, waiting: linked.some(({ body }) => body?.waiting === true) };
+  const threads = linked.flatMap(({ name, body }) =>
+    Array.isArray(body?.threads) ? body.threads.flatMap((item) => linkedThread(item, name)) : []);
+  return { entries, threads, waiting: linked.some(({ body }) => body?.waiting === true) };
 }
 
 export function createAgentActivityRoutes(deps: {
@@ -143,42 +168,62 @@ export function createAgentActivityRoutes(deps: {
   routes.get("/me/agent-activity", async (c) => {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
-    if (!await durableModeEnabledFor(userId)) return c.json({ agents: {}, waiting: false });
-    const [read, saved] = await Promise.all([agentReadState(deps.dataDir, userId), agentFocusState(deps.dataDir, userId)]);
+    if (!await durableModeEnabledFor(userId)) return c.json({ agents: {}, waiting: false, threads: [] });
+    const [read, saved] = await Promise.all([
+      agentReadState(deps.dataDir, userId, undefined, { threads: true }), agentFocusState(deps.dataDir, userId),
+    ]);
     const web = (c.env as { durableWeb: DurableWeb }).durableWeb;
     const forLink = c.req.query("local") === "1";
-    const local = (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible);
+    const agentsHere = (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible);
+    // What the list of open threads needs of each local agent. A linked gateway applies its own marks.
+    const local = new Map<string, Pick<NonNullable<Awaited<ReturnType<DurableWeb["activity"]>>>, "openThreads" | "mainReply">>();
     const trusted = mayUseLinks(c);
     const [entries, remote] = await Promise.all([
-      Promise.all(local.map(async (agent) => {
-        const activity = await web.activity(agent, userId ?? "local");
-        if (!activity) return [agent.id, undefined] as const;
+      Promise.all(agentsHere.map(async (agent) => {
+        const found = await web.activity(agent, userId ?? "local");
+        if (!found) return [agent.id, undefined] as const;
+        const { openThreads, mainReply, ...activity } = found;
+        local.set(agent.id, { openThreads, mainReply });
         const responses = activity.replyStarts;
         const thread = Object.hasOwn(saved, agent.id) ? saved[agent.id].thread : null;
         return [agent.id, { ...activity, focus: { thread: openSavedThread(responses, thread), replies: responses } }] as const;
       })),
-      trusted && !forLink ? remoteActivity() : { entries: [], waiting: false },
+      trusted && !forLink ? remoteActivity() : { entries: [], threads: [], waiting: false },
     ]);
     const agents = Object.fromEntries([...entries, ...remote.entries].flatMap(([id, activity]) => {
       if (!activity) return [];
       const { focus, ...entry } = activity;
+      const mainReply = local.get(id)?.mainReply;
       const seenAt = agentSeenAt(read, id);
       return [[id, {
         ...entry,
         unread: !entry.running && entry.lastResponseAt > seenAt,
+        ...(mainReply && { mainUnread: unreadReply(mainReply, listSeenAt(read, id, null)) }),
         // The gateway that asks over a link applies its own read marks to `focus`.
         ...(focus && (forLink ? { focus } : { focusThread: selectFocus(focus.replies, seenAt, focus.thread) })),
       }]];
     }));
-    const waiting = remote.waiting || await openLoopWaits(await openLoopsInput(c, deps, userId));
-    return c.json({ agents, waiting });
+    const input = await openLoopsInput(c, deps, userId);
+    const waiting = remote.waiting || await openLoopWaits(input);
+    const threads = [
+      ...[...local].flatMap(([agentId, { openThreads }]) => openThreads.map(({ id, title, lastActivityAt, ...conversation }) => ({
+        id, agentId, title, lastActivityAt, working: conversation.running,
+        unread: unreadReply(conversation, listSeenAt(read, agentId, id)),
+      }))),
+      ...remote.threads,
+      // Last: the access checks of the rooms then hold for the answer.
+      ...await openRoomThreads(input.rooms, userId ?? "local", read.threadsBaselineAt!),
+    ];
+    return c.json({ agents, waiting, threads });
   });
   routes.put("/me/agent-read", async (c) => {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
     const body = agentReadSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "agentId and seenAt are required" }, 400);
-    await agentReadState(deps.dataDir, userId, body.data);
+    const web = (c.env as { durableWeb: DurableWeb }).durableWeb;
+    await agentReadState(deps.dataDir, userId, body.data,
+      { moved: () => web.activityChanged(body.data.agentId, userId ?? "local") });
     // A mark without a thread moves only the sidebar here.
     if (body.data.thread !== undefined && c.req.query("local") !== "1" && mayUseLinks(c)) await sendLinkedReadMark(body.data);
     return c.json({ ok: true });

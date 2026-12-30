@@ -15,6 +15,7 @@ import {
   type HandledReplies, type Question, type QuestionPlace,
 } from "./question-store.js";
 import { names, questionCheckOn } from "./questions.js";
+import { unreadReply, unreadRoomMessage } from "./unread.js";
 
 export type OpenLoop = {
   id: string;
@@ -89,7 +90,7 @@ async function privateLoops(
   { agents, web, userId, dataDir }: OpenLoopsInput, asked: Asked, handled: HandledReplies,
 ): Promise<OpenLoop[]> {
   // The first list read sets the baseline, also when there is no conversation yet.
-  const read = await agentReadState(dataDir, userId, undefined, true);
+  const read = await agentReadState(dataDir, userId, undefined, { conversations: true });
   const loops = await Promise.all(agents.map(async (agent) => {
     const conversations = await web.loopConversations(agent, userId ?? "local");
     return conversations.flatMap((conversation): OpenLoop[] => {
@@ -105,7 +106,7 @@ async function privateLoops(
           text: activityExcerpt(lastRequest?.text ?? "", textLength), at: lastRequest?.timestamp ?? lastMessageAt ?? 0 }];
       }
       const id = loopId("a", agent.id, threadId);
-      if (finishedReply && finishedReply.at > conversationSeenAt(read, agent.id, threadId) &&
+      if (finishedReply && unreadReply(conversation, conversationSeenAt(read, agent.id, threadId)) &&
           finishedReply.at > (handled[id] ?? 0) && !asked.get(id)?.has(finishedReply.at)) {
         return [{ ...item, id, type: "reply", status: "new",
           text: activityExcerpt(finishedReply.text, textLength), at: finishedReply.at }];
@@ -137,8 +138,8 @@ function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: A
     const id = loopId("r", room.id, thread?.id ?? null);
     const reply = rooms.newestMessage(room.id, thread?.id, "agent");
     const unread = !!reply && !asked.get(id)?.has(reply.seq) && reply.timestamp > (handled[id] ?? 0) && (thread
-      ? reply.seq > rooms.threadReadSeq(thread.id, userId) && reply.timestamp > state.threadBaselineAt
-      : reply.seq > state.readSeq);
+      ? unreadRoomMessage(reply, rooms.threadReadSeq(thread.id, userId), state.threadBaselineAt)
+      : unreadRoomMessage(reply, state.readSeq));
     if (unread) {
       loops.push({ id, type: "reply", status: "new", agent: roomAgent(rooms, room.id, reply.agentId!, reply.authorName), place,
         href: link, text: activityExcerpt(reply.text, textLength), at: reply.timestamp });
@@ -413,9 +414,9 @@ async function privateExchange(
   const user = userId ?? "local";
   const [conversation] = await web.loopConversations(agent, user, threadId);
   if (!conversation) return;
-  const read = await agentReadState(dataDir, userId, undefined, true);
+  const read = await agentReadState(dataDir, userId, undefined, { conversations: true });
   const { finishedReply, latest, lastRequest } = conversation;
-  const unread = !!finishedReply && finishedReply.at > conversationSeenAt(read, agentId, threadId);
+  const unread = unreadReply({ finishedReply }, conversationSeenAt(read, agentId, threadId));
   const reply = unread || latest?.role !== "user" ? finishedReply : undefined;
   const request = reply ? conversation.request : lastRequest;
   return {
@@ -436,8 +437,8 @@ async function roomExchange(
   if (!rooms || !room || (threadId !== undefined && !rooms.thread(room.id, threadId))) return;
   const state = rooms.listedState(room.id, user);
   const newest = rooms.newestMessage(room.id, threadId, "agent");
-  const unread = !!newest && (threadId === undefined ? newest.seq > state.readSeq
-    : newest.seq > rooms.threadReadSeq(threadId, user) && newest.timestamp > state.threadBaselineAt);
+  const unread = threadId === undefined ? unreadRoomMessage(newest, state.readSeq)
+    : unreadRoomMessage(newest, rooms.threadReadSeq(threadId, user), state.threadBaselineAt);
   const last = rooms.newestMessage(room.id, threadId, "any");
   const asked = !unread && !!last && last.authorKind === "user" && !last.agentId;
   const reply = asked ? undefined : newest;

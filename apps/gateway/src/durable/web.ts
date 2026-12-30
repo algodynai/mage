@@ -351,7 +351,7 @@ export class DurableWeb {
     if (!this.closing && event.type === "roomDeleted") {
       void this.questions.dropRoom(event.roomId).catch((error: unknown) => logError("Could not remove room questions", error));
     }
-    if (!this.rooms || this.closing || event.type === "accessChanged" || event.type === "agentStatus") return;
+    if (!this.rooms || this.closing || event.type === "accessChanged" || event.type === "agentStatus" || event.type === "threadRead") return;
     const { roomId } = event;
     const threadId = event.type === "threadAppended" || event.type === "resume" ? event.threadId : undefined;
     // A reconnect also wakes the threads of the room, so an answer finished during the outage is published.
@@ -549,6 +549,11 @@ export class DurableWeb {
     return host;
   }
 
+  /** Tells the clients of `owner` to read the sidebar activity again. */
+  activityChanged(agentId: string, owner: string) {
+    for (const listener of this.activityListeners) listener(agentId, owner);
+  }
+
   onActivity(listener: (agentId: string, owner: string) => void) {
     this.activityListeners.add(listener);
     return () => { this.activityListeners.delete(listener); };
@@ -586,7 +591,7 @@ export class DurableWeb {
 
   async activity(agent: AgentConfig, owner: string) {
     const host = await this.listedHost(agent);
-    return host ? host.activity(owner) : { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} as Record<string, number> }, excerpt: "" };
+    return host ? host.activity(owner) : { openThreads: [], mainReply: { running: false, finishedReply: undefined }, running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} as Record<string, number> }, excerpt: "" };
   }
 
   async conversationReplies(agent: AgentConfig, owner: string) {

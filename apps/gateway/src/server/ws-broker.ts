@@ -182,7 +182,10 @@ export class WsBroker {
     });
     if (unsubscribe) this.disposers.push(unsubscribe);
     const offRooms = this.options.rooms?.onEvent((event) => {
-      if (event.type === "agentStatus") this.broadcastRoomActivity(event.roomId, authAdapter.isMultiUserEnabled());
+      if (event.type === "agentStatus" || event.type === "threadAppended" || event.type === "threadRead") {
+        // A read mark concerns only the person who read.
+        this.broadcastRoomActivity(event.roomId, authAdapter.isMultiUserEnabled(), event.type === "threadRead" ? event.userId : undefined);
+      }
     });
     if (offRooms) this.disposers.push(offRooms);
     server.once("close", () => this.close());
@@ -763,13 +766,14 @@ export class WsBroker {
   }
 
   /** The frame names no room, so a linked gateway passes it through its relay bridge. */
-  private broadcastRoomActivity(roomId: string, multiUser: boolean): void {
+  private broadcastRoomActivity(roomId: string, multiUser: boolean, only?: string): void {
     const { rooms } = this.options;
     // The host gateway lists a mirror room and pushes its changes.
     if (!rooms || rooms.room(roomId)?.hostPeer) return;
     for (const ws of this.statusSubscribers) {
       const userId = this.authContexts.get(ws)?.session.userId;
-      if (canUseRooms(userId, multiUser) && rooms.mayAccess(roomId, userId ?? "local")) {
+      if ((only === undefined || only === (userId ?? "local")) && canUseRooms(userId, multiUser) &&
+          rooms.mayAccess(roomId, userId ?? "local")) {
         this.send(ws, { type: "room_activity" });
       }
     }

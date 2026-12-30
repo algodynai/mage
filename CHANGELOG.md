@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Added
+
+- The sidebar activity API (`GET /api/me/agent-activity`) now lists all open threads of your agents, rooms and linked gateways, with the unread and working state of each, and the unread state of Main. A read of a thread on one device now tells your other devices at once. Replies from before the update do not count as unread. The web app does not show this list yet. ([API](docs/api.md#open-threads))
+
 ## v0.34.0 — Open loops and remote access
 
 _Released 2026-12-30._

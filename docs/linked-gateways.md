@@ -23,6 +23,13 @@ Known limitations:
 
 See [remote configuration transport](relay-configuration.md) for the API and page contract.
 
+## Thread marks of a linked gateway
+
+The sidebar activity of this gateway lists the open agent and room threads of each linked gateway, with their
+unread and working state. The read marks are those of the account of the link on that gateway. A linked gateway
+that does not answer, or of version 0.34 or older, adds no threads. The rest of the list stays. See
+[open threads](api.md#open-threads).
+
 ## Open loops of a linked gateway
 
 The [Open loops page](web-ui.md#open-loops) shows the items of each linked gateway. You can reply to an item,

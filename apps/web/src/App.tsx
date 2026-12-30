@@ -108,6 +108,7 @@ const LazyDashboard = lazyPage(() => import("./pages/Dashboard"), (m) => m.Dashb
 const LazyArtifacts = lazyPage(() => import("./pages/Artifacts"), (m) => m.Artifacts);
 const LazyAgentConversations = lazyPage(() => import("./pages/AgentConversations"), (m) => m.AgentConversations);
 const LazyOpenLoops = lazyPage(() => import("./pages/OpenLoops"), (m) => m.OpenLoops);
+const LazyGroup = lazyPage(() => import("./pages/Group"), (m) => m.Group);
 const LazyConversationPage = lazyPage(() => import("./pages/agent-conversations/ConversationPage"), (m) => m.ConversationPage);
 const LazySkills = lazyPage(() => import("./pages/Skills"), (m) => m.Skills);
 const LazyRoomRoute = lazyPage(() => import("./pages/Room"), (m) => m.RoomRoute);
@@ -484,6 +485,7 @@ export default function App() {
       <Route path="/" component={AppFrame}>
         <Route path="/" component={HomeRoute} />
         <Route path="/open-loops" component={LazyOpenLoops} />
+        <Route path="/groups/:groupId" component={LazyGroup} />
         <Route path="/agents" component={AgentsRoute} preload={preloadAgents} />
         <Route path="/dashboards" component={LazyDashboards} preload={preloadDashboards} />
         <Route path="/artifacts" component={LazyArtifacts} />

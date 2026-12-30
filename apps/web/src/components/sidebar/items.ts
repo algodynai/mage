@@ -11,6 +11,10 @@ export type SidebarItem = {
   readonly key: string;
   readonly name: string;
   readonly face: SidebarFace;
+  /** What the item is, in a word or two. The group page shows it. */
+  readonly about?: string;
+  /** Its last message, for the group page. Absent when the message is not known. */
+  readonly preview?: string;
   readonly href: string;
   /** The second line. An item with it has a row of two lines. */
   readonly line?: () => JSX.Element;
@@ -47,9 +51,12 @@ export type SidebarSource = {
   /** The keys of the items that show, in their order before the arrangement places them. */
   keys: () => string[];
   item: (key: string) => SidebarItem | undefined;
-  /** The load state, at the top of the list. */
-  notice?: () => JSX.Element;
-  entries?: () => SidebarEntry[];
+  /** True after the first read of the items ended. A source without it has its items at once. */
+  loaded?: () => boolean;
+  /** The load state, at the top of the list. A group page passes its group. */
+  notice?: (group?: string) => JSX.Element;
+  /** The entries of the New menu. From the Add menu of a group page, the new item goes to that group. */
+  entries?: (group?: string) => SidebarEntry[];
   /** Dialogs. */
   overlay?: () => JSX.Element;
 };

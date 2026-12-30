@@ -6,6 +6,7 @@ import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { PageToolbarSlot } from "../components/PageToolbar";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+import { resetSidebarArrangementForTests, sidebarArrangement } from "../lib/sidebar-arrangement";
 import { NewAgent } from "./NewAgent";
 
 let dispose: (() => void) | undefined;
@@ -15,6 +16,7 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
   document.documentElement.removeAttribute("data-mage-desktop");
+  resetSidebarArrangementForTests();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -462,4 +464,69 @@ it("highlights the avatar row while an image is dragged over it, and creates wit
   fireEvent.click(byRole("button", "Create agent"));
   await waitFor(() => expect(created).toHaveLength(1));
   expect(created[0].image).toBe(image);
+});
+
+// ALG-1229 "Testing Decisions": the trap of the store.
+it("puts the new agent first in its group and keeps all groups, though the order was not read before", async () => {
+  history.replaceState(null, "", "/agents/new?group=b");
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const groups = [{ id: "a", name: "Alpha", items: ["agent/one"] }, { id: "b", name: "Beta", items: ["agent/two"] }];
+  const stored = { items: ["group/a", "group/b"], pinned: [], groups };
+  const writes: unknown[] = [];
+  const reads: Array<() => void> = [];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit = {}) => {
+    if (path === "/api/relay/gateways") return Response.json({ gateways: [] });
+    if (path === "/api/agent-management/permissions") return Response.json({ canCreate: true });
+    if (path === "/api/agent-management/models") {
+      return Response.json({ models: [{ provider: "openai", model: "oak", name: "Oak", source: "owned", credentialType: "api_key", ready: true }] });
+    }
+    if (path === "/api/agent-management/agents" && options.method === "POST") return Response.json({ id: "fern" }, { status: 201 });
+    if (path === "/api/me/sidebar-arrangement") {
+      if (options.method === "PUT") {
+        writes.push(JSON.parse(String(options.body)));
+        return Response.json(writes.at(-1));
+      }
+      await new Promise<void>((resolve) => reads.push(resolve));
+      return Response.json(stored);
+    }
+    return Response.json({}, { status: 404 });
+  });
+  dispose = render(() => <Shell><Router>
+    <Route path="/agents/new" component={NewAgent} />
+    <Route path="/chat/:agentId" component={() => <h1>Chat opened</h1>} />
+  </Router></Shell>, document.body);
+  fireEvent.input(getByRole(document.body, "textbox", { name: "Name" }), { target: { value: "Fern" } });
+  const button = (name: string | RegExp) => getByRole(document.body, "button", { name }) as HTMLButtonElement;
+  await waitFor(() => expect(button(/^Model:/).disabled).toBe(false));
+  fireEvent.click(button(/^Model:/));
+  fireEvent.keyDown(getByRole(document.body, "combobox", { name: "Search models" }), { key: "Enter" });
+  await waitFor(() => expect(button("Create agent").disabled).toBe(false));
+  fireEvent.click(button("Create agent"));
+  await waitFor(() => expect(reads).toHaveLength(1), { timeout: 3000 });
+  // A second read starts while the first one runs, as on window focus.
+  const other = sidebarArrangement().read();
+  reads[0]!();
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual({ items: ["agent/fern", "group/a", "group/b"], pinned: [], groups: [
+    groups[0], { id: "b", name: "Beta", items: ["agent/fern", "agent/two"] },
+  ] });
+  reads[1]!();
+  await other;
+  await waitFor(() => expect(getByRole(document.body, "heading", { name: "Chat opened" })).toBeTruthy(), { timeout: 2000 });
+});
+
+it("returns to its group on Back and on Cancel", async () => {
+  for (const name of ["Back", "Cancel"]) {
+    history.replaceState(null, "", "/agents/new?group=b");
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 404 }));
+    dispose?.();
+    document.body.replaceChildren();
+    dispose = render(() => <Shell><Router>
+      <Route path="/agents/new" component={NewAgent} />
+      <Route path="/groups/:groupId" component={() => <h1>Group page</h1>} />
+    </Router></Shell>, document.body);
+    fireEvent.click(getByRole(document.body, "button", { name }));
+    await waitFor(() => expect(location.pathname).toBe("/groups/b"));
+  }
 });

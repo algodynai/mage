@@ -1,6 +1,7 @@
 import { Icon } from "../components/ui/Icon";
+import { putAtTopOfGroup } from "../lib/sidebar-arrangement";
 import { agentIdFromName } from "@mage/shared/ribbon-avatar-wire";
-import { useBeforeLeave, useNavigate } from "@solidjs/router";
+import { useBeforeLeave, useNavigate, useSearchParams } from "@solidjs/router";
 import { Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { avatarForGateway, createAgent, fetchAgentModels, fetchCreationGateways, type CreationGateway, type ModelChoice } from "../api/agent-management";
 import { startNewChat } from "../api/chat";
@@ -30,6 +31,9 @@ function createRequestId() {
 
 export function NewAgent() {
   const navigate = useNavigate();
+  // The group page that asked for the agent.
+  const [search] = useSearchParams<{ group?: string }>();
+  const home = () => search.group ? `/groups/${encodeURIComponent(search.group)}` : "/agents";
   const [gateways] = createResource(fetchCreationGateways);
   const [chosen, setChosen] = createSignal<CreationGateway>();
   const gateway = createMemo(() => chosen() ?? gateways()?.[0]);
@@ -75,7 +79,7 @@ export function NewAgent() {
     discard.request(() => { finished = true; event.retry(true); });
   });
   const leave = () => {
-    if (!saving()) discard.request(() => { finished = true; navigate("/agents"); });
+    if (!saving()) discard.request(() => { finished = true; navigate(home()); });
   };
   onMount(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -115,6 +119,7 @@ export function NewAgent() {
       if (disposed) return;
       finished = true;
       startNewChat(agentId);
+      if (search.group) void putAtTopOfGroup("agent/" + agentId, search.group, name().trim());
       window.dispatchEvent(new Event("chat-projects-changed"));
       navigate(`/chat/${encodeURIComponent(agentId)}`);
     } catch (cause) {
@@ -144,7 +149,7 @@ export function NewAgent() {
   return <main class="new-agent-page">
     <PageToolbar>
       <Tooltip label="Back" placement="bottom">
-        <button type="button" class="new-agent-back" aria-label="Back" onClick={() => navigate("/agents")}>
+        <button type="button" class="new-agent-back" aria-label="Back" onClick={() => navigate(home())}>
           <Icon name="arrow-left" aria-hidden="true" />
         </button>
       </Tooltip>

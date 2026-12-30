@@ -4,9 +4,10 @@
  */
 import { API_BASE, apiFetch } from "../api/core";
 import type { RoomRef } from "../api/rooms";
-import { emptyArrangement, keepLeftOut, pin, removeKey, unpin, type Arrangement } from "./arrangement";
+import { emptyArrangement, keepLeftOut, pin, removeKey, toTopOfGroup, unpin, type Arrangement } from "./arrangement";
 import { capabilities } from "./capabilities";
 import { roomPinKey } from "./sidebar-room-key";
+import { showToast } from "./toast";
 
 const url = API_BASE + "/me/sidebar-arrangement";
 
@@ -49,6 +50,7 @@ function createStore(owner: string | undefined) {
   let removed: string[] = [];
   /** A read that is older than the newest revision is thrown away. */
   let revision = 0;
+  let newest: { started: number; run: Promise<void> } | undefined;
   const listeners = new Set<Listener>();
   const publish = (next: ArrangementState, cause: "read" | "change" = "change") => {
     state = next;
@@ -82,18 +84,39 @@ function createStore(owner: string | undefined) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    /** Throws when the newest read fails. Does nothing while a save runs. */
-    async read() {
-      if (state.pending) return;
+    /**
+     * Throws when the newest read fails, also for a reader that a newer read overtook: each view must
+     * learn of the failure. Does nothing while a save runs.
+     */
+    read(): Promise<void> {
+      if (state.pending) return Promise.resolve();
       const started = ++revision;
-      try {
-        const answer = await request();
-        if (started !== revision) return;
-        confirmed = keepLeftOut(answer, confirmed ?? emptyArrangement);
-        publish({ ...state, arrangement: confirmed }, "read");
-      } catch (error) {
-        if (started === revision) throw error;
-      }
+      /** The read that overtook this one. None after a change or a drag, which also outdate the answer. */
+      const overtaking = () => newest && newest.started > started ? newest.run : undefined;
+      const run = (async (): Promise<void> => {
+        try {
+          const answer = await request();
+          if (started !== revision) return overtaking();
+          confirmed = keepLeftOut(answer, confirmed ?? emptyArrangement);
+          publish({ ...state, arrangement: confirmed }, "read");
+        } catch (error) {
+          if (started === revision) throw error;
+          return overtaking();
+        }
+      })();
+      newest = { started, run };
+      return run;
+    },
+    /**
+     * Waits for the first answer of the gateway. Unlike `read`, it keeps its answer when a newer read starts:
+     * a change before the first answer would save no groups, and the gateway would delete them all.
+     */
+    async answer() {
+      if (confirmed) return;
+      const answer = await request();
+      if (confirmed) return;
+      confirmed = answer;
+      publish({ ...state, arrangement: confirmed }, "read");
     },
     /** Drops the answer of each read that runs now, for example when a drag starts. */
     hold() { revision++; },
@@ -139,4 +162,20 @@ export async function setRoomPinned(room: RoomRef & { name: string }, pinned: bo
     error: "Couldn't save the room’s position.",
   });
   if (!saved) throw new Error("Room pin was not saved");
+}
+
+/** Puts a new or moved item first in a group. A group that is gone leaves it where the gateway puts it. */
+export async function putAtTopOfGroup(key: string, groupId: string, name: string) {
+  const store = sidebarArrangement();
+  const error = `Couldn't put ${name} in the group.`;
+  try {
+    await store.answer();
+  } catch {
+    return showToast(error, "error");
+  }
+  const group = store.current().arrangement.groups.find((other) => other.id === groupId);
+  if (!group) return;
+  const saved = await store.change((current) => toTopOfGroup(current, key, groupId),
+    { message: `Moved ${name} to ${group.name}.`, error, movedId: key });
+  if (!saved) showToast(error, "error");
 }

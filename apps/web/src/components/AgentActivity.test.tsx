@@ -231,9 +231,11 @@ it("summarizes a collapsed group and keeps the agent being read in view", async 
   const view = mount();
   await flush();
   const group = within(getByRole(view, "region", { name: "Research" }));
-  expect(group.getByRole("button", { name: /Research.*something is working.*1 with new messages/, expanded: false })).toBeTruthy();
+  expect(group.getByRole("link", { name: /Research.*something is working.*1 with new messages/ })).toBeTruthy();
+  expect(group.getByRole("button", { name: "Show items of Research", expanded: false })).toBeTruthy();
   expect(group.getByRole("link", { name: /Local role/ })).toBeTruthy();
-  expect(group.getAllByRole("link")).toHaveLength(1);
+  // The heading and the agent being read.
+  expect(group.getAllByRole("link")).toHaveLength(2);
 });
 
 it("shows pinned members in their group's summary while keeping their links on the shelf", async () => {
@@ -247,12 +249,11 @@ it("shows pinned members in their group's summary while keeping their links on t
   const view = mount();
   await flush();
   const group = within(getByRole(view, "region", { name: "Research" }));
-  const heading = group.getByRole("button", { name: /Research.*something is working.*1 with new messages/, expanded: false });
-
-  heading.click();
-  expect(group.getByRole("button", { name: "Research", expanded: true })).toBeTruthy();
+  group.getByRole("button", { name: "Show items of Research", expanded: false }).click();
+  expect(group.getByRole("button", { name: "Show items of Research", expanded: true })).toBeTruthy();
+  expect(group.getByRole("link", { name: "Research" })).toBeTruthy();
   expect(group.getByText("2 pinned above")).toBeTruthy();
-  expect(group.queryByRole("link")).toBeNull();
+  expect(group.getAllByRole("link")).toHaveLength(1);
   expect(getByRole(view, "link", { name: /New.*Working/ })).toBeTruthy();
 });
 
@@ -339,7 +340,8 @@ it("waits for Nova to release unread when a group expands during the fade", asyn
   entries = { local: { ...idle, lastResponseAt: responseAt, excerpt: "Ready.", unread: true } };
   Socket.instances[0].nudge("local");
   await flush();
-  group.getByRole("button", { name: /Research.*1 with new messages/, expanded: false }).click();
+  expect(group.getByRole("link", { name: /Research.*1 with new messages/ })).toBeTruthy();
+  group.getByRole("button", { name: "Show items of Research", expanded: false }).click();
   const row = () => within(group.getByRole("link", { name: /^Local/ }));
   expect(row().getByText("Working…")).toBeTruthy();
   expect(row().queryByText(", New messages")).toBeNull();

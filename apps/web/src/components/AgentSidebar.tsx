@@ -71,7 +71,7 @@ export function positionSidebarMenu(
   };
 }
 
-function relativeTime(timestamp: number, now: number): string {
+export function relativeTime(timestamp: number, now: number): string {
   const diff = Math.max(0, now - timestamp);
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return "now";

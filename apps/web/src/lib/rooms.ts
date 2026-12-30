@@ -11,6 +11,9 @@ const [snapshot, setSnapshot] = createSignal<{
   owner: string; lists: Map<GatewayName, SidebarRoom[]>; loaded: Set<GatewayName>;
 }>();
 let revision = 0;
+const [readOwner, setReadOwner] = createSignal<string>();
+/** True after the first read of all room lists ended, with or without an answer. */
+export const roomListsRead = () => !!owner() && readOwner() === owner();
 
 let reading: { owner: string; done: Promise<void>; next?: Promise<void> } | undefined;
 
@@ -95,7 +98,9 @@ export function refreshRooms(): Promise<void> {
     // stalls, and preserve a read requested after a write during the active pass.
     return reading.next ??= reading.done.then(() => owner() === account ? refreshRooms() : undefined);
   }
-  const done = readLists(account).finally(() => { if (reading?.done === done) reading = undefined; });
+  const done = readLists(account).finally(() => {
+    setReadOwner(account);
+    if (reading?.done === done) reading = undefined; });
   reading = { owner: account, done };
   return done;
 }

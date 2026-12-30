@@ -3,7 +3,8 @@ import { normalizeMcpServerUrl } from "@mage/shared/mcp-url";
 import { gatewayKey, type GatewayName } from "../api/gateway";
 import { OAuthClientRequiredError, fetchMcpOAuthStatus, type McpOAuthStatus } from "../api/mcp-oauth-client";
 import { addMcpServer, mcpDisplayName, type McpScope, type McpServerList } from "../api/mcp-servers";
-import { createOAuthPopupFlow, newMcpFailedAttempt, type OAuthVerdict } from "../lib/oauth-popup-flow";
+import { createOAuthPopupFlow, DESKTOP_SIGN_IN_WAITING, newMcpFailedAttempt, type OAuthVerdict } from "../lib/oauth-popup-flow";
+import { isDesktopWindow } from "../lib/desktop-window";
 import { McpOAuthStep } from "./McpOAuthApp";
 import { Button } from "./ui/Button";
 import { WarningBox } from "./ui/Notice";
@@ -375,7 +376,7 @@ export function AddCustomExtension(props: {
       <p role="alert" class="ext-add-error">The server list could not be read after the error, and the server may exist. Read the list before you add again. <button type="button" class="ext-add-link" disabled={mcpBusy()} onClick={() => void retryListRead()}>Read list</button></p>
     </Show>
   );
-  const waitingLine = () => <span class="ext-settings-saved" role="status">Finish the sign-in in the new window.</span>;
+  const waitingLine = () => <span class="ext-settings-saved" role="status">{isDesktopWindow() ? DESKTOP_SIGN_IN_WAITING : "Finish the sign-in in the new window."}</span>;
 
   const addView = () => (
     <form class="ext-settings ext-add" noValidate onSubmit={(event) => { if (oauthStep()) connectOAuthApp(event); else void addCustomExtension(event); }}>

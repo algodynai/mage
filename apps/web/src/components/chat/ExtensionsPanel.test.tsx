@@ -257,6 +257,55 @@ test.each([undefined, "studio"])("connects an account notice in a popup on gatew
   }
 });
 
+test.each([undefined, "studio"])("an account notice signs in with the default browser in the desktop app, gateway %s", async (gateway) => {
+  const agentId = gateway ? "pif@studio" : "pif";
+  document.documentElement.setAttribute("data-mage-desktop", "");
+  const providerUrl = "https://accounts.example/authorize";
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const starts: string[] = [];
+  let connected = false;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === "/api/relay/oauth/start") {
+      starts.push(String(init?.body));
+      return Response.json({ authorizationUrl: providerUrl });
+    }
+    if (path.startsWith("/api/oauth/atlas/authorize")) {
+      starts.push(path);
+      return Response.json({ authorizationUrl: providerUrl });
+    }
+    if (path.includes("/api/oauth/atlas/status")) return Response.json({ connected, provider: "atlas", scopes: ["read"] });
+    if (path.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [], system: { extensions: [], mcp: [] } });
+    return Response.json({ extensions: [{ ...ext, oauth: { provider: "atlas", scopes: ["read"] }, oauthConnected: connected }] });
+  });
+  const root = document.createElement("div");
+  document.body.append(root);
+  try {
+    dispose = render(() => <MemoryRouter><Route path="/" component={() => {
+      const state = createAgentExtensions(() => agentId, () => gateway, () => ({ ...requester, gateway }));
+      return <ExtensionsPanel agentName="Pif" extensions={state} openPanel={() => undefined} />;
+    }} /></MemoryRouter>, root);
+    fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Connect" })));
+    expect(getByRole(root, "status").textContent).toBe("Finish sign-in in your browser…");
+    expect(root.textContent).not.toContain("can use it once you connect");
+    expect(getByRole(root, "button", { name: "Waiting for sign-in…" }).hasAttribute("disabled")).toBe(true);
+    await waitFor(() => expect(open.mock.calls).toEqual([[providerUrl, "_blank", "noopener,noreferrer"]]));
+    expect(starts).toEqual([gateway
+      ? JSON.stringify({ gateway: "studio", agentId: "pif@studio", scope: "team", kind: "core", provider: "atlas", scopes: ["read"] })
+      : "/api/oauth/atlas/authorize?agent=pif&scopes=read&scope=team"]);
+    fireEvent.click(getByRole(root, "button", { name: "Cancel" }));
+    expect(root.textContent).toContain("Pif can use it once you connect.");
+    fireEvent.click(getByRole(root, "button", { name: "Connect" }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    connected = true;
+    await waitFor(() => expect(getByRole(root, "button", { name: "Configure Atlas" })).toBeTruthy(), { timeout: 4_000 });
+    await waitFor(() => expect(queryByRole(root, "button", { name: "Connect" })).toBeNull());
+    expect(queryByRole(root, "alert")).toBeNull();
+  } finally {
+    document.documentElement.removeAttribute("data-mage-desktop");
+    open.mockRestore();
+  }
+});
+
 test("keeps OAuth setup in the panel until Done, then shows the enabled extension", async () => {
   const popup = { location: { href: "" }, closed: false, close: vi.fn() };
   const open = vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);

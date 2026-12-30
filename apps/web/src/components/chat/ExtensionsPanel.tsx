@@ -12,6 +12,8 @@ import { extensionRowKey, type createAgentExtensions, type ExtensionRow } from "
 import { createExtensionsView, type ExtensionsTab, type ExtensionsView, type SettingsKind } from "./extensions-view";
 import { createAgentConnections } from "./agent-connections";
 import { AgentConnectionsView } from "./AgentConnectionsView";
+import { DESKTOP_SIGN_IN_WAITING } from "../../lib/oauth-popup-flow";
+import { isDesktopWindow } from "../../lib/desktop-window";
 import { ExtensionLogo } from "./ExtensionLogo";
 import { ExtensionDetails } from "../../pages/ExtensionDetails";
 import { ReleaseCatalog } from "../../pages/admin/ReleaseCatalog";
@@ -189,7 +191,10 @@ export function ExtensionsPanel(props: {
               return <div class="extensions-notice">
                 <ExtensionLogo logo={entry().logo} />
                 <div class="extensions-notice-copy">
-                  <strong>{entry().message}</strong><br />{props.agentName} can use it once you connect.
+                  <strong>{entry().message}</strong><br />
+                  <Show when={isDesktopWindow() && waiting()} fallback={<>{props.agentName} can use it once you connect.</>}>
+                    <span role="status">{DESKTOP_SIGN_IN_WAITING}</span>
+                  </Show>
                   <Show when={error()}>{(message) => <div class="extensions-error" role="alert">{message()}</div>}</Show>
                 </div>
                 <div class="extensions-notice-actions">

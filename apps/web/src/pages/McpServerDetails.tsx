@@ -18,7 +18,8 @@ import { EXTENSION_DETAILS_STYLES } from "./ExtensionDetails";
 import { onOAuthReturn } from "../lib/oauth-popup";
 import { showToast } from "../lib/toast";
 import { isSingleUser, type Requester } from "../lib/requester";
-import { createOAuthPopupFlow, mcpOAuthPopupRequest } from "../lib/oauth-popup-flow";
+import { createOAuthPopupFlow, DESKTOP_SIGN_IN_WAITING, mcpOAuthPopupRequest } from "../lib/oauth-popup-flow";
+import { isDesktopWindow } from "../lib/desktop-window";
 import { gatewayKey, type GatewayName } from "../api/gateway";
 import { ActionMenu, type ActionMenuItem } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui/Button";
@@ -361,7 +362,7 @@ export function McpServerDetails(props: {
                   <Show when={unreachable() && !connected()}>{troubleLine()}</Show>
                   <Show when={flowBusy()}>
                     <p class="ext-account-note" role="status">
-                      Finish the sign-in in the new window. This page confirms the connection.{" "}
+                      {isDesktopWindow() ? DESKTOP_SIGN_IN_WAITING : "Finish the sign-in in the new window. This page confirms the connection."}{" "}
                       <Button size="sm" variant="ghost" onClick={() => flow.cancel()}>Cancel</Button>
                     </p>
                   </Show>

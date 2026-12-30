@@ -10,7 +10,7 @@ import { createDesktopUpdateBridge } from "./desktop-update.js";
 import { createDevHome, seedDevHome } from "./dev-home.js";
 import { errorPageUrl } from "./error-page.js";
 import { readFixedGatewayPort, readFixedUiPort } from "./fixed-port.js";
-import { chromeUserAgent, decideNavigation, decideWindowOpen, isOAuthFrame, isPermissionAllowed, SIGN_IN_FRAME } from "./links.js";
+import { chromeUserAgent, decideNavigation, decideWindowOpen, isPermissionAllowed, SIGN_IN_FRAME } from "./links.js";
 import { LogBuffer } from "./log-buffer.js";
 import { createDevLaunchPlan, createPackagedLaunchPlan, type LaunchPlan, type LaunchPorts } from "./launch-plan.js";
 import { preparePackagedHome } from "./packaged-env.js";
@@ -177,7 +177,7 @@ function createWindow(userData: string, desktopTheme: ReturnType<typeof createDe
   attachRendererErrorLog(win, userData, app.getVersion(), activeOrigin);
   updateBridge.attach(win, activeOrigin, desktopUpdater);
   attachWindowButtons(win);
-  // Child windows (OAuth) must reach identity providers, so only the main window is pinned.
+  // Child windows (the Google sign-in) must reach identity providers, so only the main window is pinned.
   win.webContents.on("will-navigate", (event, url) => {
     const decision = decideNavigation({ url, uiOrigin: stackController.current()?.uiOrigin ?? "" });
     if (decision === "allow") return;
@@ -200,8 +200,8 @@ app.on("web-contents-created", (_event, contents) => {
   attachContextMenu(contents);
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.on("did-create-window", (child, { frameName }) => {
-    if (isOAuthFrame(frameName)) oauthWindows.add(child.webContents);
     if (frameName !== SIGN_IN_FRAME) return;
+    oauthWindows.add(child.webContents);
     // The callback redirects to the UI after it saves the session. The page cannot close the window itself,
     // because some Google pages cut the link between the two windows.
     // The window that opened it reloads to read the session: it gets no focus when the app is not in front.

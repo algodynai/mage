@@ -24,6 +24,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- The desktop app opens each MCP and extension sign-in in your default browser, so that your existing sessions work. It waits in place and then shows the connection. The web app keeps its popup. Update the MCP extension to 0.3.5 or later.
 - The sidebar now saves your pins, groups and order in the new mixed order. A new agent shows first under Agents. A move among the pins no longer changes the place of an agent after Unpin. A room pin that cannot be saved goes back, and you can pin a room only after the sidebar order loads.
 
 ### Added

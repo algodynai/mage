@@ -114,20 +114,28 @@ describe("MCP sign-in of a remote agent", () => {
   it.each(["browser", "desktop"])("starts %s sign-in through the relay and confirms from fresh remote status", async (surface) => {
     if (surface === "desktop") document.documentElement.setAttribute("data-mage-desktop", "");
     await connectMcp();
-    expect(open).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
     const startIndex = gateways.order.findIndex((line) => line === "fetch POST /api/relay/oauth/start");
     expect(startIndex).toBeGreaterThan(-1);
     expect(gateways.requests.find((request) => request.url === "/api/relay/oauth/start")).toMatchObject({
       body: { gateway: "east", agentId: "assistant@east", scope: "personal", kind: "mcp", server: "docs" },
       headers: { "content-type": "application/json" },
     });
-    await vi.waitFor(() => expect(popup.location.href).toBe(PROVIDER_URL));
-    expect(text()).toContain("Finish the sign-in in the new window.");
+    if (surface === "desktop") {
+      // The linked sign-in runs in the default browser: no blank window, only the provider page.
+      expect(open.mock.calls).toEqual([[PROVIDER_URL, "_blank", "noopener,noreferrer"]]);
+      expect(popup.location.href).toBe("");
+      expect(text()).toContain("Finish sign-in in your browser…");
+    } else {
+      await vi.waitFor(() => expect(popup.location.href).toBe(PROVIDER_URL));
+      expect(text()).toContain("Finish the sign-in in the new window.");
+    }
     personal = "connected";
     await vi.advanceTimersByTimeAsync(OAUTH_POLL_INTERVAL_MS);
     await vi.waitFor(() => expect(button("Disconnect")).toBeDefined());
-    expect(popup.closed).toBe(true);
+    expect(popup.closed).toBe(surface === "browser");
     expect(text()).not.toContain("Finish the sign-in");
+    expect(text()).not.toContain("Finish sign-in");
     // The view never navigates, never sends a return path, and never leaves the relay.
     expect(gateways.localConfigurationRequests([/^\/api\/agents$/, /^\/api\/relay\/oauth\/start$/])).toEqual([]);
     expect(JSON.stringify(gateways.requests.map((request) => request.body))).not.toContain("returnTo");

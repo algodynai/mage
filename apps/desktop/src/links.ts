@@ -2,7 +2,6 @@ export type WindowOpenDecision = "child-window" | "system-browser" | "deny";
 export type NavigationDecision = "allow" | "system-browser" | "restart" | "deny";
 
 export const RESTART_URL = "mage-desktop://restart";
-const OAUTH_FRAME_PREFIX = "mage-oauth";
 const FILE_FRAME_PREFIX = "mage-file";
 /** The Google sign-in window of the sign-in page. */
 export const SIGN_IN_FRAME = "mage-oauth-sign-in";
@@ -11,10 +10,6 @@ const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 /** Strip Electron's product tokens while retaining the Chromium and platform details. */
 export function chromeUserAgent(userAgent: string, appName: string): string {
   return userAgent.split(" ").filter((token) => !token.startsWith("Electron/") && !token.startsWith(`${appName}/`)).join(" ");
-}
-
-export function isOAuthFrame(frameName: string): boolean {
-  return frameName.startsWith(OAUTH_FRAME_PREFIX) || frameName.startsWith("yoplai-oauth");
 }
 
 /** True for URLs the system browser may open. */
@@ -28,12 +23,12 @@ export function isExternalUrl(url: string): boolean {
 
 /**
  * Decide what `window.open` and `target=_blank` do.
- * OAuth popups stay in-app so the opener and postMessage keep working. A blank
+ * The Google sign-in of Mage stays in-app: it needs the cookie of the app window. A blank
  * window stays in-app only for the file open button: Chromium kills a sandboxed
  * file or dashboard that opens one. Web and mail links go to the system browser.
  */
 export function decideWindowOpen(input: { url: string; frameName: string }): WindowOpenDecision {
-  if (isOAuthFrame(input.frameName)) return "child-window";
+  if (input.frameName === SIGN_IN_FRAME) return "child-window";
   if (input.url === "about:blank" || input.url === "") {
     return input.frameName.startsWith(FILE_FRAME_PREFIX) ? "child-window" : "deny";
   }

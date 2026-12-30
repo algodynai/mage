@@ -14,7 +14,8 @@ import {
 import { disconnectOAuth, fetchOAuthStatus, oauthAuthorizeUrl, readOAuthStatus, type OAuthConnectionState, type OAuthStatus } from "../api/oauth";
 import { RequesterFailure } from "../lib/page-visit";
 import { isSingleUser, type Requester } from "../lib/requester";
-import { coreOAuthPopupRequest, createOAuthPopupFlow } from "../lib/oauth-popup-flow";
+import { coreOAuthPopupRequest, createOAuthPopupFlow, DESKTOP_SIGN_IN_WAITING } from "../lib/oauth-popup-flow";
+import { isDesktopWindow } from "../lib/desktop-window";
 import { CredentialScopeTabs, preferredScope, STATUS_CONNECTED, STATUS_NOT_SET_UP, STATUS_RECONNECT, type CredentialScope, type ScopeStatus } from "./CredentialScopeTabs";
 import { onOAuthReturn } from "../lib/oauth-popup";
 import { readOAuthResult, type OAuthResult } from "../lib/oauth-return";
@@ -196,13 +197,15 @@ export function OAuthConnectCard(props: {
     ));
   };
 
+  const waitingText = () => isDesktopWindow() ? DESKTOP_SIGN_IN_WAITING : "Finish the sign-in in the new window. This page confirms the connection.";
   const flowBusy = () => flow.state().phase === "preparing" || flow.state().phase === "waiting";
   const pendingConnect = () => redirecting() || flowBusy();
   const connectingLabel = () => (flowBusy() ? "Waiting for sign-in…" : "Redirecting…");
 
   const connect = async () => {
     if (!props.agentId) return;
-    if (props.popup || props.gateway !== undefined) return connectPopup();
+    // The desktop app never leaves the page: the sign-in runs in the default browser.
+    if (props.popup || props.gateway !== undefined || isDesktopWindow()) return connectPopup();
     const target = scope();
     setRedirecting(true);
     try {
@@ -283,7 +286,7 @@ export function OAuthConnectCard(props: {
       </Show>
       <Show when={flowBusy()}>
         <p class="ext-account-note" role="status">
-          Finish the sign-in in the new window. This page confirms the connection.{" "}
+          {waitingText()}{" "}
           <Button size="sm" variant="ghost" onClick={() => flow.cancel()}>Cancel</Button>
         </p>
       </Show>
@@ -310,7 +313,7 @@ export function OAuthConnectCard(props: {
       </Show>
       <Show when={flowBusy()}>
         <div class="oauth-quiet" role="status">
-          Finish the sign-in in the new window. This page confirms the connection.{" "}
+          {waitingText()}{" "}
           <button type="button" class="oauth-btn" onClick={() => flow.cancel()}>Cancel</button>
         </div>
       </Show>

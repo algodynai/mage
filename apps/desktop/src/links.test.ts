@@ -25,9 +25,15 @@ describe("chromeUserAgent", () => {
 });
 
 describe("decideWindowOpen", () => {
-  it("keeps OAuth popups as child windows", () => {
-    expect(decideWindowOpen({ url: "https://idp.example/auth", frameName: "mage-oauth" })).toBe("child-window");
-    expect(decideWindowOpen({ url: "", frameName: "mage-oauth-3" })).toBe("child-window");
+  it("keeps the sign-in window of the sign-in page as a child window", () => {
+    expect(decideWindowOpen({ url: "https://idp.example/auth", frameName: "mage-oauth-sign-in" })).toBe("child-window");
+    expect(decideWindowOpen({ url: "about:blank", frameName: "mage-oauth-sign-in" })).toBe("child-window");
+  });
+
+  it.each(["mage-oauth", "mage-oauth-3", "mage-oauth-sign-in-2", "yoplai-oauth"])("sends a web link named %j to the system browser, and denies it blank", (frameName) => {
+    expect(decideWindowOpen({ url: "https://idp.example/auth", frameName })).toBe("system-browser");
+    expect(decideWindowOpen({ url: "", frameName })).toBe("deny");
+    expect(decideWindowOpen({ url: "about:blank", frameName })).toBe("deny");
   });
 
   it("keeps the blank window of the file open button as a child window", () => {

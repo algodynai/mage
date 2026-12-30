@@ -2,7 +2,7 @@ import { Icon } from "./ui/Icon";
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import "./GatewayPicker.css";
 
-export type GatewayPickerOption = { name: string; role?: string };
+export type GatewayPickerOption = { name: string; role?: string; update?: boolean };
 
 /**
  * A custom list for choosing the gateway to administer: a trigger button and a listbox. Arrow keys, Home and
@@ -21,6 +21,7 @@ export function GatewayPicker(props: {
   let list: HTMLDivElement | undefined;
   const choices = () => Array.from(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
   const selected = () => props.options.find((option) => option.name === props.value);
+  const otherUpdate = () => props.options.some((option) => option.update && option.name !== props.value);
 
   function show(from: "selected" | "first" | "last" = "selected") {
     setOpen(true);
@@ -74,7 +75,7 @@ export function GatewayPicker(props: {
 
   return <div class="gateway-picker" ref={root}>
     <button ref={trigger} type="button" class="gateway-picker-trigger" aria-haspopup="listbox" aria-expanded={open()}
-      aria-label={`Gateway to administer: ${props.value ?? ""}`}
+      aria-label={`Gateway to administer: ${props.value ?? ""}${otherUpdate() ? ". Another gateway has an update" : ""}`}
       onClick={() => open() ? setOpen(false) : show()}
       onKeyDown={(event) => {
         if (event.key === "ArrowDown") { event.preventDefault(); show(); }
@@ -84,20 +85,24 @@ export function GatewayPicker(props: {
       <Icon name="server" class="gateway-picker-icon" aria-hidden="true" />
       <span class="gateway-picker-value">{props.value}</span>
       <Show when={selected()?.role}>{(role) => <span class="gateway-picker-role">{role()}</span>}</Show>
+      <Show when={otherUpdate()}><span class="sidebar-item-dot" role="img" aria-label="Another gateway has an update" /></Show>
       <Icon name="chevron-down" class="gateway-picker-chevron" aria-hidden="true" />
     </button>
     <Show when={open()}>
       <div class="gateway-picker-menu">
         <div ref={list} role="listbox" aria-label="Gateway to administer">
-          <For each={props.options}>{(option) =>
-            <div role="option" tabindex="-1" class="gateway-picker-option" aria-selected={option.name === props.value}
-              onClick={() => pick(option.name)} onKeyDown={(event) => move(event, option.name)}>
+          {/* By name: a new status gives new option objects, and the focused row must stay. */}
+          <For each={props.options.map((option) => option.name)}>{(name) => {
+            const option = () => props.options.find((item) => item.name === name)!;
+            return <div role="option" tabindex="-1" class="gateway-picker-option" aria-selected={option().name === props.value}
+              onClick={() => pick(name)} onKeyDown={(event) => move(event, name)}>
               <Icon name="server" class="gateway-picker-icon" aria-hidden="true" />
-              <span class="gateway-picker-name">{option.name}</span>
-              <Show when={option.role}>{(role) => <span class="gateway-picker-role">{role()}</span>}</Show>
-              <Icon name="check" class="gateway-picker-check" aria-hidden="true" style={{ visibility: option.name === props.value ? "visible" : "hidden" }} />
-            </div>
-          }</For>
+              <span class="gateway-picker-name">{option().name}</span>
+              <Show when={option().update}><span class="sidebar-item-dot" aria-hidden="true" /></Show>
+              <Show when={option().update ? "Update available" : option().role}>{(role) => <span class="gateway-picker-role">{role()}</span>}</Show>
+              <Icon name="check" class="gateway-picker-check" aria-hidden="true" style={{ visibility: option().name === props.value ? "visible" : "hidden" }} />
+            </div>;
+          }}</For>
         </div>
         <Show when={props.members?.length}>
           <p class="gateway-picker-note">

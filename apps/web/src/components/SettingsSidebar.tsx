@@ -4,6 +4,7 @@ import { For, Show } from "solid-js";
 import type { GatewayName } from "../api/gateway";
 import { useAccountTeams } from "../lib/account-teams";
 import { capabilities, isExtensionEnabled } from "../lib/capabilities";
+import { hasUpdateDot, isGatewayRestarting } from "../lib/gateway-update";
 import { isDesktopWindow } from "../lib/desktop-window";
 import { useSectionGateways } from "../lib/section-gateway";
 import {
@@ -48,7 +49,9 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
   const administration = () => capabilities.multiUser || gateway() !== undefined ? adminItems(requester()) : [];
   const current = (scope: SettingsScope, page: string) => route()?.scope === scope && route()?.page === page
     && (scope !== "admin" || requestedGateway() === gateway());
-  const options = () => gateways.names().map((name) => ({ name, role: adminRole(gateways.requesterFor(name)) }));
+  const options = () => gateways.names().map((name) => ({ name, role: adminRole(gateways.requesterFor(name)), update: hasUpdateDot(name) }));
+  const updateDot = (page: string) => page === "updates" && hasUpdateDot(gateway()!) ? "Update available" : undefined;
+  const itemOff = (page: string) => page !== "updates" && gateway() !== undefined && isGatewayRestarting(gateway()!);
 
   function choose(name: string) {
     const target = gateways.requesterFor(name);
@@ -94,7 +97,7 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
           : undefined}>
         <For each={administration()}>{(item) =>
           <SidebarItem href={adminHref(item.page, gateway())} icon={item.icon} current={current("admin", item.page)} onSelect={props.onSelect}
-            trailing={trailing()}>{item.label}</SidebarItem>
+            dot={updateDot(item.page)} disabled={itemOff(item.page)} trailing={trailing()}>{item.label}</SidebarItem>
         }</For>
       </SidebarGroup>
     </Show>

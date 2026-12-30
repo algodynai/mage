@@ -43,6 +43,12 @@
 
 .gateway-picker-name { flex: 1; }
 
+/* The update dot sits before the chevron, and after the name in the list. */
+.gateway-picker-trigger .sidebar-item-dot { margin-left: auto; }
+.gateway-picker-trigger .sidebar-item-dot + .gateway-picker-chevron { margin-left: 0; }
+.gateway-picker-name:has(+ .sidebar-item-dot) { flex: 0 1 auto; }
+.gateway-picker-option .sidebar-item-dot { margin: 0 -4px 0 auto; }
+
 .gateway-picker-role {
   flex: none;
   color: var(--ink-faint);

@@ -1,4 +1,5 @@
 import type { AgentConfig } from "@mage/shared";
+import { shorten } from "../durable/memory.js";
 import { getAgent } from "../config/index.js";
 import { oneLine } from "../history/condense.js";
 import { activityExcerpt } from "../durable/feed.js";
@@ -221,7 +222,7 @@ const stillShows = (at: number) => at > Date.now() - closedShowsMs;
 
 /** The record as the list gives it. The reason is one line. */
 function closedRecord(at: number, by: "agent" | "keeper", reason: string | undefined, unanswered: boolean): ClosedLoop["closed"] {
-  const line = oneLine(reason ?? "").slice(0, textLength);
+  const line = shorten(oneLine(reason ?? ""), textLength);
   return { at, by, ...(line && { reason: line }), unanswered };
 }
 
@@ -486,7 +487,7 @@ export async function openLoopExchange(
   if (memory) {
     const document = await memoryDocument(input, memory.agentId, memory.key);
     const topic = document?.topics.find((topic) => topic.id === memory.topicId);
-    return topic && { reply: { text: topic.note, ...(topic.updatedAt !== undefined && { at: topic.updatedAt }) } };
+    return topic && { reply: { text: topic.fullNote ?? topic.note, ...(topic.updatedAt !== undefined && { at: topic.updatedAt }) } };
   }
   const parts = decodeId(id);
   if (parts?.length !== 3) return;

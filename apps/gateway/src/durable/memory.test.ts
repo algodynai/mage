@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { applyKeeperResult, changeLoop, editTopic, emptyMemory, parseKeeperResult, putThreadDigest, renderMemory, threadDigest } from "./memory.js";
+import { applyDailyCheck, applyKeeperResult, changeLoop, editTopic, emptyMemory, parseKeeperResult, putThreadDigest, renderMemory, setLoopClosed, threadDigest, topicEditParameters } from "./memory.js";
 
 function apply(doc: ReturnType<typeof emptyMemory>, reply: unknown, refs: ReadonlySet<string>) {
   return applyKeeperResult(doc, parseKeeperResult(reply), refs, 200);
@@ -96,7 +96,7 @@ it("bounds stored memory and trims long notes, refs and drift", () => {
   expect(merged.topics.filter(({ kind }) => kind === "digest")).toHaveLength(8);
   expect(merged.topics[0]).toMatchObject({
     title: "Packing list",
-    note: "a".repeat(600),
+    note: "a".repeat(599) + "…",
     refs: ["m_5", "m_6", "m_7", "m_8", "m_9", "m_10", "m_11", "m_12"],
   });
   expect(merged.drift).toHaveLength(8);
@@ -279,9 +279,9 @@ it("requires a title and a note for a new loop and refuses to save a decision", 
 
 it("ignores a bad due date and keeps one-line bounded waiting fields", () => {
   const doc = emptyMemory();
-  editTopic(doc, { action: "save", title: "Gate", note: "Stopped.", waitsOn: "Casey\n" + "x".repeat(200), question: "Which\ngate? " + "y".repeat(300), due: "next Friday" }, 100, "agent");
+  editTopic(doc, { action: "save", title: "Gate", note: "Stopped.", waitsOn: "Casey\n" + "x".repeat(200), question: "Which\ngate? " + "y".repeat(200), due: "next Friday" }, 100, "agent");
   expect(doc.topics[0]!.waitsOn).toBe("Casey " + "x".repeat(94));
-  expect(doc.topics[0]!.question).toBe("Which gate? " + "y".repeat(228));
+  expect(doc.topics[0]!.question).toBe("Which gate? " + "y".repeat(200));
   expect(doc.topics[0]).not.toHaveProperty("due");
 
   const merged = apply(doc, { topics: [{ id: "t_1", note: "Stopped.", question: "North or south?", due: "2027-02-30" }] }, new Set());
@@ -365,4 +365,146 @@ it("tags a loop in a memory with more than 12 quiet loops, and removes none", ()
   expect(changeLoop(doc, "t_13", { action: "tag", waitsOn: null }, 400)).toBe(true);
   expect(doc.topics.map(({ id }) => id)).toEqual(ids);
   expect(changeLoop(doc, "t_99", { action: "tag", waitsOn: null }, 400)).toBe(false);
+});
+
+it("refuses a note, title or question over its limit in editTopic, and saves nothing", () => {
+  const doc = gateDoc();
+  const save = (patch: object) => () => editTopic(doc, { action: "save", id: "t_1", ...patch }, 500, "agent");
+  expect(save({ note: "n".repeat(601) })).toThrow("note: expected at most 600 characters");
+  expect(save({ title: "t".repeat(101) })).toThrow("title: expected at most 100 characters");
+  expect(save({ question: "q".repeat(241) })).toThrow("question: expected at most 240 characters");
+  expect(() => editTopic(doc, { action: "resolve", id: "t_1", note: "n".repeat(601) }, 500, "agent")).toThrow("note: expected at most 600");
+  expect(() => editTopic(doc, { action: "drop", id: "t_1", note: "n".repeat(601) }, 500, "agent")).toThrow("note: expected at most 600");
+  expect(doc).toEqual(gateDoc());
+
+  const exact = { note: "n".repeat(600), title: "t".repeat(100), question: "q".repeat(240) };
+  save(exact)();
+  expect(doc.topics[0]).toMatchObject(exact);
+});
+
+it("accepts a long withdraw reason from the list and cuts it after a whole word", () => {
+  const doc = gateDoc();
+  // 120 words are 599 characters, so with "…" they fill the limit of 600.
+  expect(changeLoop(doc, "t_1", { action: "drop", note: "gate ".repeat(150) }, 500)).toBe(true);
+  expect(doc.closed![0]!.closed.reason).toBe("gate ".repeat(120).trim() + "…");
+});
+
+// "gate " has 5 characters, so n words and "…" fill a limit of 5n.
+const words = (count: number) => "gate ".repeat(count).trim();
+
+it("cuts each long keeper text after a whole word and keeps the other changes of the reply", () => {
+  const merged = apply(emptyMemory(), {
+    topics: [
+      { kind: "open", title: words(30), note: words(150), question: words(60), waitsOn: "user" },
+      { kind: "digest", title: "Delivery", note: "Use the south gate." },
+    ],
+    drift: [{ note: words(150) }],
+  }, new Set());
+  expect(merged.topics).toMatchObject([
+    { title: words(20) + "…", note: words(120) + "…", question: words(48) + "…", waitsOn: "user" },
+    { title: "Delivery", note: "Use the south gate." },
+  ]);
+  expect(merged.drift[0]!.note).toBe(words(120) + "…");
+
+  const closed = apply(merged, { topics: [{ id: "t_1", note: words(150), dropped: true }] }, new Set());
+  expect(closed.closed![0]!.closed.reason).toBe(words(120) + "…");
+});
+
+it("saves a keeper text at exactly its limit unchanged", () => {
+  const exact = { title: "t".repeat(100), note: "n".repeat(600), question: "q".repeat(240), waitsOn: "user" };
+  expect(apply(emptyMemory(), { topics: [{ kind: "open", ...exact }] }, new Set()).topics[0]).toMatchObject(exact);
+});
+
+it("cuts a long daily check reason after a whole word", () => {
+  const doc = gateDoc();
+  const shown = new Map(doc.topics.map((topic) => [topic.id, topic]));
+  for (const change of [{ dropped: true }, { kind: "digest" }]) {
+    const result = applyDailyCheck(doc, parseKeeperResult({ topics: [{ id: "t_1", note: words(150), ...change }] }), 500, shown);
+    expect(result.closed![0]!.closed.reason).toBe(words(120) + "…");
+  }
+});
+
+it("cuts a long thread digest title and note after a whole word", () => {
+  expect(threadDigest("gate", words(30), words(150))).toMatchObject({ title: words(20) + "…", note: words(120) + "…" });
+  expect(threadDigest("gate", "t".repeat(101), "n".repeat(600))).toMatchObject({ title: "t".repeat(99) + "…", note: "n".repeat(600) });
+});
+
+const long = words(150);
+const openGate = (note: string) => apply(emptyMemory(), { topics: [{ kind: "open", title: "Gate", note }] }, new Set());
+
+it("keeps the full text of a keeper note over the limit, up to 8000 characters", () => {
+  expect(openGate(long).topics[0]).toMatchObject({ note: words(120) + "…", fullNote: long });
+  expect(openGate("n".repeat(600)).topics[0]).not.toHaveProperty("fullNote");
+  expect(openGate("n".repeat(9_000)).topics[0]!.fullNote).toBe("n".repeat(7_999) + "…");
+});
+
+it("keeps the full text while the note does not change", () => {
+  const doc = openGate(long);
+  editTopic(doc, { action: "save", id: "t_1", title: "North gate", ...waiting }, 300, "agent");
+  editTopic(doc, { action: "save", id: "t_1", note: words(120) + "…" }, 300, "agent");
+  const waited = apply(doc, { topics: [{ id: "t_1", waitsOn: null }] }, new Set());
+  const echoed = apply(waited, { topics: [{ id: "t_1", note: words(120) + "…", title: "Gate" }] }, new Set());
+  expect(echoed.topics[0]).toMatchObject({ title: "Gate", fullNote: long });
+
+  expect(setLoopClosed(echoed, "t_1", true, 400, "user:local")).toBe("changed");
+  expect(setLoopClosed(echoed, "t_1", false, 500, "user:local")).toBe("changed");
+  expect(echoed.topics[0]!.fullNote).toBe(long);
+
+  const checked = applyDailyCheck(echoed, parseKeeperResult({ topics: [{ id: "t_1", kind: "digest", note: "Still a talk." }] }), 600,
+    new Map(echoed.topics.map((topic) => [topic.id, topic])));
+  expect(checked.topics[0]).toMatchObject({ kind: "digest", fullNote: long });
+});
+
+it("replaces or clears the full text with a new note", () => {
+  const next = "path ".repeat(150).trim();
+  expect(apply(openGate(long), { topics: [{ id: "t_1", note: next }] }, new Set()).topics[0]!.fullNote).toBe(next);
+  expect(apply(openGate(long), { topics: [{ id: "t_1", note: "Short now." }] }, new Set()).topics[0])
+    .not.toHaveProperty("fullNote");
+  for (const action of ["save", "resolve"]) {
+    const doc = openGate(long);
+    editTopic(doc, { action, id: "t_1", note: "The agent wrote this." }, 300, "agent");
+    expect(doc.topics[0]).not.toHaveProperty("fullNote");
+  }
+});
+
+it("refuses a keeper change to a topic whose full text changed after the prompt", () => {
+  const shown = openGate(long);
+  const live = openGate(long + " more");
+  const result = applyKeeperResult(live, parseKeeperResult({ topics: [{ id: "t_1", note: "Stale." }] }), new Set(), 300,
+    new Map(shown.topics.map((topic) => [topic.id, topic])));
+  expect(result.topics).toEqual(live.topics);
+});
+
+it("states the limits of a note, a title and a question in the topics_update schema", () => {
+  expect(topicEditParameters).toMatchObject({ properties: { note: { maxLength: 600 }, title: { maxLength: 100 }, question: { maxLength: 240 } } });
+});
+
+it("does not save a text that the daily check prompt shortened", () => {
+  const doc = { ...emptyMemory(), topics: [{ id: "t_1", kind: "open" as const, title: "Gate", note: "Wait for the gate choice.", question: "Which gate opens first?", refs: [] }] };
+  const shown = new Map(doc.topics.map((topic) => [topic.id, topic]));
+  const texts = new Map([["t_1", { note: "Wait for…", question: "Which gate…" }]]);
+  const check = (change: object) => applyDailyCheck(doc, parseKeeperResult({ topics: [{ id: "t_1", ...change }] }), 500, shown, texts);
+  expect(check({ waitsOn: "user", question: "Which gate…" }).topics[0]).toMatchObject({ waitsOn: "user", question: "Which gate opens first?" });
+  expect(check({ note: "Wait for…", dropped: true }).closed![0]!.closed.reason).toBe("Wait for the gate choice.");
+});
+
+it("cuts before a word that the limit splits, also at a tab or a line break", () => {
+  // 594 characters and a space, so the limit of 600 falls inside the next word.
+  for (const space of [" ", "\t", "\n"]) {
+    expect(threadDigest("gate", "Gate", "n".repeat(594) + space + "southern path").note).toBe("n".repeat(594) + "…");
+  }
+});
+
+it("keeps the stored title, question and name when the keeper sends back the shortened ones", () => {
+  const topic = { id: "t_1", kind: "open" as const, title: "Gate choice for the orchard", note: "Stopped.", waitsOn: "Casey Morgan", question: "Which gate opens first?", refs: [] };
+  const result = applyKeeperResult({ ...emptyMemory(), topics: [topic] },
+    parseKeeperResult({ topics: [{ id: "t_1", note: "Still stopped.", title: "Gate…", waitsOn: "Casey…", question: "Which…" }] }), new Set(), 200,
+    new Map([["t_1", topic]]), new Map([["t_1", { title: "Gate…", note: "Stopped.", waitsOn: "Casey…", question: "Which…" }]]));
+  expect(result.topics).toEqual([{ ...topic, note: "Still stopped.", updatedAt: 200 }]);
+});
+
+it("never puts the full text in the memory of a prompt or a compaction summary", () => {
+  const doc = openGate(long + " LASTWORD");
+  expect(renderMemory(doc, 4_000)).toContain(words(120) + "…");
+  expect(renderMemory(doc, 4_000)).not.toContain("LASTWORD");
 });

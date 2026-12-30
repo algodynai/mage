@@ -35,7 +35,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET | `/api/me/agent-activity` | Read the caller's continuous-session sidebar activity |
 | PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
 | GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
-| GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item, or the note of a memory loop |
+| GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item, or the full note of a memory loop |
 | PUT | `/api/me/open-loops/handled` | Mark one item as handled or close a memory loop, or undo that |
 | POST | `/api/me/open-loops/posts` | Post or update an item outside a run |
 | DELETE | `/api/me/open-loops/posts` | Withdraw an item outside a run |

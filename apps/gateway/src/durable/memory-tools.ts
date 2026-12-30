@@ -50,7 +50,7 @@ export async function runMemoryTool(access: MemoryAccess, id: ConversationId, na
   if (name === "topics_get") {
     if (key === undefined) return { topics: [] };
     const { topics } = await access.read(key);
-    return { topics };
+    return { topics: topics.map(({ fullNote: _personOnly, ...topic }) => topic) };
   }
   if (key === undefined) throw new Error("Memory audience is unavailable.");
   if (name === "topics_update") return access.edit(key, args, access.now());

@@ -186,7 +186,7 @@ it("lets the agent resolve and drop topics by id through the memory tool", async
     await vi.waitFor(async () => expect((await (await gateway.request("local", "/api/agents/pilot/feed?thread=" + thread.id)).json()).live).toBeNull());
     expect((await post(`${threads}/${thread.id}/close`, { generation: thread.generation })).status).toBe(200);
 
-    gateway.script({ tool: "topics_update", id: "resolve", args: { id: "t_1", action: "resolve", note: "x".repeat(650) } }, "Resolved.");
+    gateway.script({ tool: "topics_update", id: "resolve", args: { id: "t_1", action: "resolve", note: "x".repeat(600) } }, "Resolved.");
     expect((await gateway.send("local", "Resolve the orchard loop.", { clientSendId: "resolve" })).status).toBe(202);
     expect(toolValue(gateway, "resolve")).toMatchObject({ id: "t_1", action: "resolve" });
     expect(await memory()).toMatchObject({ topics: [
@@ -1132,9 +1132,9 @@ const batchLines = (log: { mock: { calls: unknown[][] } }) =>
   log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('"msg":"Durable memory keeper batch"'));
 const parsed = (log: { mock: { calls: unknown[][] } }) => batchLines(log).map((line) => JSON.parse(line));
 
-async function setup() {
+async function setup(options: Parameters<typeof startDurableTestGateway>[0] = {}) {
   const onBatch = vi.fn();
-  const gateway = await startDurableTestGateway({ keeper: { turns: 1, onBatch } });
+  const gateway = await startDurableTestGateway({ ...options, keeper: { turns: 1, onBatch } });
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete");
   const log = vi.spyOn(console, "log");
@@ -1827,3 +1827,123 @@ it("gives the keeper only the open questions of its own audience", async () => {
     complete.mockRestore();
   }
 }, 20_000);
+
+it("names the limits of a note, a title and a question in the keeper prompt", async () => {
+  const { gateway, onBatch, complete, turn } = await setup();
+  complete.mockResolvedValue('{"topics":[]}');
+  try {
+    await turn("Remember the gate.");
+    await vi.waitFor(() => expect(onBatch).toHaveBeenCalledWith("committed"));
+    const system = complete.mock.calls[0]![0].system;
+    expect(system).toMatch(/"note" [^.]*600 characters/);
+    expect(system).toMatch(/"title" [^.]*100\b/);
+    expect(system).toMatch(/"question" [^.]*240\b/);
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);
+
+it("keeps the full note when the keeper sends back the shortened note from its prompt", async () => {
+  const { gateway, onBatch, complete, turn } = await setup();
+  const note = (index: number) => ("Orchard loop " + index + ". " + "gate ".repeat(120)).slice(0, 590).trim();
+  const seed = Array.from({ length: 12 }, (_, index) => ({ kind: "open", title: "Loop " + index, note: note(index) }));
+  let shown: { id: string; note: string; title: string }[] = [];
+  let batches = 0;
+  complete.mockImplementation(async ({ prompt }) => {
+    const input = JSON.parse(prompt);
+    // The daily check has no transcript.
+    if (!input.messages || ++batches > 2) return '{"topics":[]}';
+    if (batches === 1) return JSON.stringify({ topics: seed });
+    shown = input.topics;
+    const [first, second, third] = shown;
+    return JSON.stringify({ topics: [
+      { id: first!.id, title: first!.title, note: first!.note, waitsOn: "user", question: "Which gate?" },
+      { id: second!.id, note: "A new shorter note." },
+      { id: third!.id, note: third!.note, resolved: true },
+    ] });
+  });
+  const topics = async () => (await (await gateway.request("local", memoryRoute)).json()).topics as { id: string; kind: string; note: string; waitsOn?: string }[];
+  try {
+    await turn("Seed memory.");
+    await vi.waitFor(() => expect(onBatch).toHaveBeenCalledTimes(1));
+    const before = await topics();
+    await turn("Another turn.");
+    await vi.waitFor(() => expect(onBatch).toHaveBeenCalledTimes(2));
+    // The prompt shortened the notes.
+    expect(shown[0]!.note).toMatch(/…$/);
+    expect(shown[0]!.note.length).toBeLessThan(200);
+    const after = await topics();
+    const stored = (list: typeof after, index: number) => list.find(({ id }) => id === shown[index]!.id)!;
+    expect(stored(after, 0)).toMatchObject({ note: stored(before, 0).note, waitsOn: "user" });
+    expect(stored(after, 1).note).toBe("A new shorter note.");
+    expect(stored(after, 2)).toMatchObject({ kind: "decision", note: stored(before, 2).note });
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);
+
+it("shows the full text of a long keeper note to the person, and only the short note to the agent", async () => {
+  const { gateway, onBatch, complete, turn } = await setup({
+    fixtureExtensions: async () => [(await import("../durable-mode/open-loops-extension.js")).openLoopsExtension],
+  });
+  const full = "gate ".repeat(150).trim() + " LASTWORD";
+  const short = "gate ".repeat(120).trim() + "…";
+  complete.mockResolvedValueOnce(JSON.stringify({ topics: [{ kind: "open", title: "Gate", note: full }] })).mockResolvedValue('{"topics":[]}');
+  const read = async (path: string) => (await gateway.request("local", path)).json();
+  const exchangeText = async () => {
+    const { items } = await read("/api/me/open-loops") as { items: { id: string; place: { kind: string } }[] };
+    const item = items.find(({ place }) => place.kind === "memory")!;
+    return (await read("/api/me/open-loops/exchange?id=" + encodeURIComponent(item.id))).reply.text as string;
+  };
+  try {
+    await turn("Remember the gate.");
+    await vi.waitFor(() => expect(onBatch).toHaveBeenCalledWith("committed"));
+    expect(await exchangeText()).toBe(full);
+    const [panel] = (await read(memoryRoute)).topics;
+    expect(panel.note).toBe(full);
+    expect(panel).not.toHaveProperty("fullNote");
+
+    gateway.script({ tool: "topics_get", id: "get" }, "Read.");
+    expect((await gateway.send("local", "What is open?", { clientSendId: "get" })).status).toBe(202);
+    const got = toolValue(gateway, "get") as { topics: object[] };
+    expect(got.topics[0]).toMatchObject({ note: short });
+    expect(got.topics[0]).not.toHaveProperty("fullNote");
+    await vi.waitFor(() => expect(onBatch).toHaveBeenCalledTimes(2));
+    expect(complete.mock.calls.map(([{ prompt }]) => prompt).join("\n")).not.toContain("LASTWORD");
+
+    gateway.script({ tool: "open_loops_list", id: "list" }, "Listed.");
+    expect((await gateway.send("local", "List the loops.", { clientSendId: "list" })).status).toBe(202);
+    const listed = JSON.stringify(toolValue(gateway, "list"));
+    expect(listed).toContain(short);
+    expect(listed).not.toContain("LASTWORD");
+
+    gateway.script({ tool: "topics_update", id: "new", args: { id: "t_1", action: "save", note: "The gate is north." } }, "Saved.");
+    expect((await gateway.send("local", "The gate is north.", { clientSendId: "new" })).status).toBe(202);
+    expect(await exchangeText()).toBe("The gate is north.");
+    expect((await read(memoryRoute)).topics[0].note).toBe("The gate is north.");
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("tells the agent the limit of a long topics_update, saves nothing, and saves the shorter text", async () => {
+  const gateway = await startDurableTestGateway({ keeper: { idleMs: 60_000 } });
+  const memory = async () => (await (await gateway.request("local", memoryRoute)).json()).topics;
+  const save = async (id: string, args: object) => {
+    gateway.script({ tool: "topics_update", id, args: { action: "save", title: "Gate", note: "Two gates.", ...args } }, "Done " + id);
+    expect((await gateway.send("local", "Save " + id, { clientSendId: id })).status).toBe(202);
+    return gateway.requests.at(-1)!.messages.find((message) => message.role === "toolResult" && message.toolCallId === id);
+  };
+  try {
+    for (const [field, max] of [["note", 600], ["title", 100], ["question", 240]] as const) {
+      expect(await save(field, { [field]: "x".repeat(max + 1) })).toMatchObject({
+        isError: true, content: [{ type: "text", text: expect.stringContaining(`${field}: expected at most ${max} characters`) }],
+      });
+    }
+    expect(await memory()).toEqual([]);
+    await save("shorter", { note: "x".repeat(600) });
+    expect(await memory()).toMatchObject([{ note: "x".repeat(600) }]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

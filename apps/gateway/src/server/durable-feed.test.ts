@@ -615,6 +615,8 @@ it("keeps excluded records and fields out of every feed and compatibility respon
   });
   const gateway = await startDurableTestGateway({
     extraYaml: "retryMaxAttempts: 1\ntoolDeferral: { enabled: false }",
+    // A compaction between the tool round and the answer would split the turn.
+    fauxLimits: { contextWindow: 128_000 },
     fixture: { extension, invisibleTools: ["hidden_orchard_probe"] },
     reviewer: {
       begin() {}, end() {},

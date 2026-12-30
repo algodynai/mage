@@ -761,3 +761,17 @@ it("tags a room loop for the person of the run, and keeps a shared room run to t
     await gateway.close();
   }
 }, 180_000);
+
+it("shows a long close reason in the list cut after a whole word", async () => {
+  const gateway = await start();
+  try {
+    await loops(gateway);
+    await update(gateway, { action: "save", title: "Gate choice", note: "Two gates." });
+    const [topic] = (await call(gateway, "local", "/api/agents/pilot/memory")).topics as { id: string }[];
+    // 80 words of 5 characters: longer than the 240 of the list, shorter than the 600 of a note.
+    await update(gateway, { id: topic!.id, action: "resolve", note: "gate ".repeat(80).trim() });
+    expect((await loops(gateway)).closed[0]!.closed.reason).toBe("gate ".repeat(48).trim() + "…");
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

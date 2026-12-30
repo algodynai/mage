@@ -7,7 +7,7 @@ Use a local deterministic model for replies, memory, and checklist steps.
 
 | Scenario | Check | Evidence |
 | --- | --- | --- |
-| Sidebar | Enable Durable as the first user. Drag an agent, then move it with Alt+Up or Alt+Down and the row menu. Reload and sign in from a second browser context to verify the same order. | Screenshot, DOM, and authenticated `GET /api/me/sidebar-order`. |
+| Sidebar | Enable Durable as the first user. Drag an agent, then move it with Alt+Up or Alt+Down and the row menu. Reload and sign in from a second browser context to verify the same order. | Screenshot, DOM, and authenticated `GET /api/me/sidebar-arrangement`. |
 | Account scope | In the second dummy account, verify the default order, save a different order, and check the first account still has its previous order. | Redacted responses for both users. |
 | Threads | Open Main, create an empty thread, send a message, and switch between tabs. Verify Main stays first. Fork a Main message from the icon next to Copy, close the thread, and reopen it from Threads. Try closing a running thread and verify the inline error. | DOM and thread/feed responses. |
 | Memory | Open Memory, expand topics one at a time, follow a Main reference to its highlighted message, and open a closed thread from its summary. Check the gauge and plan. | Screenshot and DOM for panel and both jumps. |

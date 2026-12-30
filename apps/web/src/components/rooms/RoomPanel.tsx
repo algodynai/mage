@@ -10,7 +10,8 @@ import {
 } from "../../api/rooms";
 import { registerNova } from "../../lib/nova";
 import { refreshRooms, sidebarRooms } from "../../lib/rooms";
-import { setSidebarRoomPin } from "../../lib/sidebar-order";
+import { setRoomPinned, sidebarArrangement } from "../../lib/sidebar-arrangement";
+import { roomPinKey } from "../../lib/sidebar-room-key";
 import { showToast } from "../../lib/toast";
 import { createCachedRead } from "../../lib/cached-read";
 import { roomTextQuery } from "../../lib/page-reads";
@@ -394,11 +395,23 @@ export function RoomPanel(props: {
     }
   }
   const askExit = () => { setConfirmError(""); setConfirm(true); };
-  const roomPin = () => sidebarRooms().find((row) => row.id === props.room.id && row.gateway === props.room.gateway);
-  onMount(() => { void refreshRooms(); });
+  const arrangement = sidebarArrangement();
+  const readPins = () => arrangement.answered() ? arrangement.current().arrangement.pinned : undefined;
+  const [pins, setPins] = createSignal(readPins());
+  onCleanup(arrangement.subscribe(() => setPins(readPins())));
+  // The sidebar may not be on the page, so the panel reads for itself. Without an answer it has no pin entry.
+  const readArrangement = () => { void arrangement.read().catch(() => {}); };
+  window.addEventListener("focus", readArrangement);
+  onCleanup(() => window.removeEventListener("focus", readArrangement));
+  const roomPin = () => {
+    const keys = pins();
+    const room = sidebarRooms().find((row) => row.id === props.room.id && row.gateway === props.room.gateway);
+    return keys && room && { room, pinned: keys.includes(roomPinKey(room)) };
+  };
+  onMount(() => { void refreshRooms(); readArrangement(); });
   const togglePin = () => {
-    const room = roomPin();
-    if (room) void setSidebarRoomPin(room, !room.pinned).catch(() => showToast("Room pin could not be updated.", "error"));
+    const entry = roomPin();
+    if (entry) void setRoomPinned(entry.room, !entry.pinned).catch(() => showToast("Room pin could not be updated.", "error"));
   };
   const exitLabel = () => owner() ? "Delete room" : "Leave room";
   const exitIcon = (): "trash-2" | "log-out" => owner() ? "trash-2" : "log-out";

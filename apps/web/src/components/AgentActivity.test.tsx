@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toArrangement } from "../test-arrangement";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getByRole, queryByRole, within } from "@testing-library/dom";
 import { ErrorBoundary, Suspense } from "solid-js";
@@ -102,7 +103,9 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const path = String(input).split("?")[0];
     if (path.endsWith("/me/durable-mode")) return Response.json({ enabled: continuous });
-    if (path.endsWith("/me/sidebar-order")) return Response.json({ agentIds: [], pinned, groups });
+    if (path.endsWith("/me/sidebar-arrangement")) return Response.json(toArrangement({
+      agentIds: [], pinned: [...pinned, ...rooms.filter((entry) => entry.pinned).map((entry) => "room//" + entry.id)], groups,
+    }));
     if (path === "/api/rooms") return Response.json({ items: rooms });
     if (path === "/api/relay/gateways") return Response.json({ gateways: [{ name: "studio" }] });
     if (path === "/api/relay/gateways/studio/api/rooms") {

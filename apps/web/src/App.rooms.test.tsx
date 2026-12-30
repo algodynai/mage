@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toArrangement, toLayout } from "./test-arrangement";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { activityDisclosure } from "./components/chat/activity-test-utils";
@@ -6,6 +7,7 @@ import { render } from "solid-js/web";
 import App from "./App";
 import { saveDurableMode } from "./api/durable-mode";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
+import { resetSidebarArrangementForTests } from "./lib/sidebar-arrangement";
 import { setDetailLevel } from "./lib/detail-level";
 import { setSidebarCollapsed } from "./lib/layout";
 
@@ -45,7 +47,7 @@ function routes(handler?: (url: string, init?: RequestInit) => Response | Promis
     if (custom) return custom;
     if (url === "/api/capabilities") return Response.json({ multiUser: false, extensions: {}, agents: [], version: 2 });
     if (url === "/api/me/durable-mode") return Response.json({ enabled: true });
-    if (url === "/api/me/sidebar-order") return Response.json({ agentIds: [] });
+    if (url === "/api/me/sidebar-arrangement") return Response.json(toArrangement({ agentIds: [] }));
     if (url === "/api/me/agent-activity") return Response.json({ agents: {} });
     if (url === "/api/relay/gateways") return Response.json({ gateways: [] });
     if (url === "/api/rooms") return Response.json({ items: [{ ...room, pinned: false, unread: false, working: false }] });
@@ -73,6 +75,7 @@ afterEach(() => {
   authSession.user = undefined;
   root.remove();
   resetCapabilitiesForTests();
+  resetSidebarArrangementForTests();
   vi.unstubAllGlobals();
 });
 
@@ -782,18 +785,13 @@ it("does not offer a later run when an older page arrives with a stale working r
 
 it("replaces the first-room hint and keeps the heading create button after pinning the room", async () => {
   let created = false;
-  let pinned = false;
   routes((url, init) => {
-    if (url === path + "/pin" && init?.method === "PUT") {
-      pinned = true;
-      return Response.json({ pinned });
-    }
     if (url !== "/api/rooms") return;
     if (init?.method === "POST") {
       created = true;
       return Response.json(room, { status: 201 });
     }
-    return Response.json({ items: created ? [{ ...room, pinned, unread: false, working: false }] : [] });
+    return Response.json({ items: created ? [{ ...room, pinned: false, unread: false, working: false }] : [] });
   });
   history.replaceState({}, "", "/");
   dispose = render(() => <App />, root);
@@ -901,24 +899,21 @@ it("changes a member's role and removes their personal share from the Room panel
 });
 
 it("appends and removes the room's layout slot from the room panel menu", async () => {
-  let pinned = false;
-  let order = ["pilot"];
+  let stored = toArrangement({ agentIds: ["pilot"], pinned: ["pilot"] });
+  const pinRoute: string[] = [];
   const writes: string[][] = [];
   routes((url, init) => {
-    if (url === "/api/me/sidebar-order") {
+    if (url === "/api/me/sidebar-arrangement") {
       if (init?.method === "PUT") {
-        order = JSON.parse(String(init.body)).pinned;
-        writes.push(order);
+        stored = JSON.parse(String(init.body));
+        writes.push(toLayout(stored).pinned);
       }
-      return Response.json({ agentIds: ["pilot"], pinned: order });
+      return Response.json(stored);
     }
-    if (url === path + "/pin") {
-      pinned = init?.method === "PUT";
-      return Response.json({ pinned });
-    }
+    if (url === path + "/pin") pinRoute.push(url);
     if (url === path + "/files") return Response.json({ items: [] });
     if (url === path + "/instructions" || url === path + "/notes") return Response.json({ text: "" });
-    if (url === "/api/rooms") return Response.json({ items: [{ ...room, pinned, unread: false, working: false }] });
+    if (url === "/api/rooms") return Response.json({ items: [{ ...room, pinned: false, unread: false, working: false }] });
   });
   dispose = render(() => <App />, root);
   const page = within(root);
@@ -936,37 +931,33 @@ it("appends and removes the room's layout slot from the room panel menu", async 
   page.getByRole("menuitem", { name: "Unpin room" }).click();
   await waitFor(() => expect(writes[1]).toEqual(["pilot"]));
   await waitFor(() => expect(page.queryByRole("region", { name: "Pinned" })).toBeNull());
+  expect(pinRoute).toEqual([]);
 });
 
 it("unpins from a direct mobile room visit using the current gateway layout", async () => {
   const id = "mobile-room";
-  const detail = { ...room, id, name: "Mobile Research", pinned: true };
+  const detail = { ...room, id, name: "Mobile Research" };
   const writes: string[][] = [];
-  let pinned = true;
   history.replaceState({}, "", "/rooms/" + id);
   window.matchMedia = vi.fn((media: string): MediaQueryList => ({
     media, matches: media === "(max-width: 768px)" || media === "(prefers-reduced-motion: reduce)", onchange: null,
     addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => true,
   }));
   routes((url, init) => {
-    if (url === "/api/me/sidebar-order") {
+    if (url === "/api/me/sidebar-arrangement") {
       if (init?.method === "PUT") {
-        const layout = JSON.parse(String(init.body));
-        writes.push(layout.pinned);
-        return Response.json(layout);
+        const sent = JSON.parse(String(init.body));
+        writes.push(toLayout(sent).pinned);
+        return Response.json(sent);
       }
-      return Response.json({ agentIds: ["support", "pilot"], pinned: ["support", "room//mobile-room", "pilot"] });
+      return Response.json(toArrangement({ agentIds: ["support", "pilot"], pinned: ["support", "room//mobile-room", "pilot"] }));
     }
     const mobilePath = "/api/rooms/" + id;
-    if (url === "/api/rooms") return Response.json({ items: [{ ...detail, pinned, unread: false, working: false }] });
+    if (url === "/api/rooms") return Response.json({ items: [{ ...detail, pinned: false, unread: false, working: false }] });
     if (url === mobilePath) return Response.json(detail);
     if (url.startsWith(mobilePath + "/feed?")) return Response.json(feed);
     if (url === mobilePath + "/files") return Response.json({ items: [] });
     if (url === mobilePath + "/instructions" || url === mobilePath + "/notes") return Response.json({ text: "" });
-    if (url === mobilePath + "/pin" && init?.method === "DELETE") {
-      pinned = false;
-      return Response.json({ pinned });
-    }
   });
   dispose = render(() => <App />, root);
   const page = within(root);
@@ -978,7 +969,6 @@ it("unpins from a direct mobile room visit using the current gateway layout", as
     panel.getByRole("button", { name: "More room actions" }).click();
     (await panel.findByRole("menuitem", { name: "Unpin room" })).click();
     await waitFor(() => expect(writes).toEqual([["support", "pilot"]]));
-    expect(pinned).toBe(false);
   } finally {
     dispose?.();
     dispose = undefined;
@@ -986,40 +976,32 @@ it("unpins from a direct mobile room visit using the current gateway layout", as
   }
 });
 
-it("announces a room pin without unlocking layout edits when the layout cannot load", async () => {
+it("offers no room pin, in the sidebar or the panel, when the arrangement cannot load", async () => {
   const id = "garden";
   const detail = { ...room, id, name: "Garden" };
-  let pinned = false;
-  let writes = 0;
   history.replaceState({}, "", "/rooms/" + id);
-  routes((url, init) => {
-    if (url === "/api/me/sidebar-order") {
-      if (init?.method === "PUT") writes++;
-      return new Response(null, { status: 503 });
-    }
+  routes((url) => {
+    if (url === "/api/me/sidebar-arrangement") return new Response(null, { status: 503 });
     const roomUrl = "/api/rooms/" + id;
-    if (url === "/api/rooms") return Response.json({ items: [{ ...detail, pinned, unread: false, working: false }] });
+    if (url === "/api/rooms") return Response.json({ items: [{ ...detail, pinned: false, unread: false, working: false }] });
     if (url === roomUrl) return Response.json(detail);
     if (url.startsWith(roomUrl + "/feed?")) return Response.json(feed);
     if (url === roomUrl + "/files") return Response.json({ items: [] });
     if (url === roomUrl + "/instructions" || url === roomUrl + "/notes") return Response.json({ text: "" });
-    if (url === roomUrl + "/pin" && init?.method === "PUT") {
-      pinned = true;
-      return Response.json({ pinned });
-    }
   });
   dispose = render(() => <App />, root);
   const page = within(root);
   const sidebar = within(await page.findByRole("region", { name: "Your agents" }));
   await sidebar.findByText("Agent order could not be loaded.");
   await page.findByRole("heading", { name: /Garden/, level: 1 });
+  (await sidebar.findByLabelText("Garden menu")).click();
+  expect((await within(document.body).findByRole<HTMLButtonElement>("button", { name: "Pin to top" })).disabled).toBe(true);
+  sidebar.getByLabelText("Garden menu").click();
   fireEvent.click(page.getByRole("button", { name: "Room: agents and files" }));
   const panel = within(await page.findByRole("complementary", { name: "Room" }));
   panel.getByRole("button", { name: "More room actions" }).click();
-  (await panel.findByRole("menuitem", { name: "Pin room" })).click();
-  await waitFor(() => expect(sidebar.getByRole("status").textContent).toBe("Garden pinned to the top."));
-  expect(writes).toBe(0);
-  expect(sidebar.getByText("Agent order could not be loaded.")).toBeTruthy();
+  expect(await panel.findByRole("menuitem", { name: "Copy link" })).toBeTruthy();
+  expect(panel.queryByRole("menuitem", { name: "Pin room" })).toBeNull();
 });
 
 it("offers borrowed agents in both pickers and uses the raw mention in a room", async () => {
@@ -1289,6 +1271,7 @@ async function openRoomMenu(name: string, role: "owner" | "write" | "read", pinn
     if (url === `/api/rooms/${id}/archive`) { calls.push(init?.method ?? "GET"); gone = true; return Response.json({ ok: true, archived: true }); }
     if (url === `/api/rooms/${id}` && init?.method === "DELETE") { calls.push("DELETE room"); gone = true; return Response.json({ ok: true }); }
     if (url === "/api/rooms") return Response.json({ items: gone ? [] : [own] });
+    if (url === "/api/me/sidebar-arrangement") return Response.json(toArrangement({ agentIds: [], pinned: pinned ? ["room//" + id] : [] }));
   });
   history.replaceState({}, "", "/");
   dispose = render(() => <App />, root);
@@ -1503,7 +1486,7 @@ async function openRename(name: string, answer: (body: { name: string }) => Resp
       return Promise.resolve(answer(body)).then((response) => { if (response.ok) current = body.name; return response; });
     }
     if (url === "/api/rooms") return held ?? list();
-    if (url === "/api/me/sidebar-order") return Response.json({ agentIds: [], pinned: pinned ? ["room//" + id] : [] });
+    if (url === "/api/me/sidebar-arrangement") return Response.json(toArrangement({ agentIds: [], pinned: pinned ? ["room//" + id] : [] }));
   });
   history.replaceState({}, "", "/");
   dispose = render(() => <App />, root);

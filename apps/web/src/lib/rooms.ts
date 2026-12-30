@@ -137,7 +137,6 @@ function cacheRoom(room: RoomRef, change: Partial<SidebarRoom>) {
     rows.map((entry) => entry.id === room.id ? { ...entry, ...change } : entry)) });
 }
 
-export const cacheRoomPin = (room: RoomRef, pinned: boolean) => cacheRoom(room, { pinned });
 export const cacheRoomName = (room: RoomRef, name: string) => cacheRoom(room, { name });
 
 export function removeSidebarRoom(room: RoomRef) {

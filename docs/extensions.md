@@ -334,7 +334,8 @@ An extension can give items of its own to the sidebar: items for each person,
 entries for the New and Add menus, and row actions. It gives data, and Mage draws
 the row. The gateway serves the items on
 [`/api/me/sidebar-extensions`](api.md#sidebar-items-of-extensions). The web app
-does not show them yet.
+shows the items of this gateway in the sidebar and on the group page. A click
+opens the page of the item in the frame of the main area.
 
 **Access.** The gateway cannot check who may see an item, because it does not
 know the items. `getSidebar` must return only what that person may open. The page
@@ -396,12 +397,42 @@ an error with `userFacing: true` (`UserFacingError` in `@mage/shared`). The
 gateway sends no signal after an action. Call `notifySidebarChanged` yourself,
 because only you know who else sees the item.
 
+### Pages in the frame
+
+The page of an item or entry runs in a sandboxed frame with an opaque origin. The
+first load has the cookies. A link, a form or a `fetch` inside the page sends no
+cookies, and has `Sec-Fetch-Site: cross-site`. So:
+
+- A write needs a token route (`tokenAuthenticatedRoutes`, see
+  [Browser pages and tool frames](#browser-pages-and-tool-frames)).
+- A link to another item needs the *navigate* message.
+- Your extension clears `unread` itself. Then it calls `notifySidebarChanged`.
+
+A page can send 2 messages to Mage. They name only the type and the ID of an
+item of your extension:
+
+```javascript
+parent.postMessage({ type: "mage:navigate", item: { type: "jar", id: "plum-jam" } }, "*");
+parent.postMessage({ type: "mage:created", item: { type: "jar", id: "plum-jam" } }, "*");
+```
+
+- `mage:navigate` opens an item that exists. It moves nothing.
+- `mage:created` says that an item is new. Mage opens it. From Add on a group
+  page, Mage also puts it first in that group. Send it only from an entry page.
+
+Mage reads the items again for each message. An item that `getSidebar` does not
+return opens nothing, and the person sees a message.
+
+The page gets the theme of Mage from the `mage-theme` cookie on its first load.
+
 ### Example
 
 Save this file as `<extensionsPath>/pantry/index.js`. It needs no build step. It
 keeps the jars in memory, so a gateway restart brings back the jars of the config.
 
 ```js
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+
 const jars = new Map(); // by person
 let ctx;
 
@@ -421,6 +452,31 @@ const escape = (text) => text.replace(/[&<>"]/g, (char) => entities[char]);
 // The gateway signs the visitor in. A single-user gateway has no account.
 const visitor = (c) => c.get("multiUserAuthContext")?.session.userId ?? "local";
 
+// A token lets the New page save without cookies. It names one person, and it expires.
+const secret = randomBytes(32);
+const sign = (text) => createHmac("sha256", secret).update(text).digest("base64url");
+function issue(userId) {
+  const body = Buffer.from(JSON.stringify([userId, Date.now() + 15 * 60_000])).toString("base64url");
+  return `${body}.${sign(body)}`;
+}
+function holder(token) {
+  const [body = "", mac = ""] = String(token).split(".");
+  const [given, expected] = [Buffer.from(mac), Buffer.from(sign(body))];
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined;
+  const [userId, expires] = JSON.parse(Buffer.from(body, "base64url").toString());
+  return Date.now() < expires ? userId : undefined;
+}
+
+// The theme of Mage, from the cookie of the first load. Without it, the theme of the system.
+function page(c, body) {
+  const theme = /(?:^|;\s*)mage-theme=(light|dark)/.exec(c.req.header("cookie") ?? "")?.[1];
+  return c.html(`<!doctype html><html${theme ? ` data-theme="${theme}"` : ""}><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>:root{color-scheme:${theme ?? "light dark"}}
+body{font:15px/1.5 system-ui,sans-serif;margin:24px;background:Canvas;color:CanvasText}
+button,input{font:inherit;padding:6px 12px}</style>${body}`);
+}
+
 export default {
   id: "pantry",
   displayName: "Pantry",
@@ -436,16 +492,17 @@ export default {
 
   async getSidebar({ userId }) {
     return {
-      types: [{ id: "jar", name: "Jar", icon: "package" }],
+      types: [{ id: "jar", name: "Jar", icon: "archive" }, { id: "shelf", name: "Jar list", icon: "folder-kanban" }],
       entries: [{ name: "New jar", icon: "plus", path: "/x/pantry/new" }],
-      items: shelf(userId).map((jar) => ({
+      // A page with all jars is an item too.
+      items: [{ type: "shelf", id: "all", title: "All jars", path: "/x/pantry/all" }, ...shelf(userId).map((jar) => ({
         type: "jar",
         id: jar.id,
         title: jar.title,
         path: `/x/pantry/jar/${encodeURIComponent(jar.id)}`,
         canRename: true,
         actions: [{ id: "discard", name: "Throw out", icon: "trash", confirm: "Throw this jar out?" }],
-      })),
+      }))],
     };
   },
 
@@ -457,24 +514,59 @@ export default {
     ctx.notifySidebarChanged?.(userId);
   },
 
+  // The form of the frame sends no cookies, so this route checks its own token.
+  tokenAuthenticatedRoutes: [{ method: "POST", path: "/new/save" }],
+
   registerPageRoutes(app) {
     app.get("/jar/:id", (c) => {
       const jar = shelf(visitor(c)).find(({ id }) => id === c.req.param("id"));
-      return jar ? c.html(`<h1>${escape(jar.title)}</h1>`) : c.notFound();
+      return jar ? page(c, `<h1>${escape(jar.title)}</h1>`) : c.notFound();
     });
-    app.get("/new", (c) => c.html(
-      '<form method="post"><input name="title" aria-label="Title" required><button>Add jar</button></form>',
-    ));
-    app.post("/new", async (c) => {
-      // Another website must not add a jar with the session of the visitor.
-      if (c.req.header("sec-fetch-site") === "cross-site") return c.text("Refused", 403);
-      const title = String((await c.req.parseBody()).title ?? "").trim();
-      if (!title) return c.text("A title is necessary.", 400);
-      const userId = visitor(c);
-      const jar = { id: crypto.randomUUID(), title };
+    // A link in the frame sends no cookies, so each button asks Mage to open the jar.
+    app.get("/all", (c) => page(c, `<h1>All jars</h1>${shelf(visitor(c)).map((jar) =>
+      `<p><button data-id="${escape(jar.id)}">${escape(jar.title)}</button></p>`).join("")}
+<script>
+for (const button of document.querySelectorAll("button")) button.onclick = () =>
+  parent.postMessage({ type: "mage:navigate", item: { type: "jar", id: button.dataset.id } }, "*");
+</script>`));
+    app.get("/new", (c) => {
+      // No token while an admin views the app as another person.
+      const token = c.get("multiUserAuthContext")?.impersonator ? "" : issue(visitor(c));
+      return page(c, `<form data-token="${token}"><input name="title" aria-label="Title" required>
+<button${token ? "" : " disabled"}>Add jar</button></form><p role="alert"></p>
+<script>
+const form = document.querySelector("form");
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    // text/plain needs no preflight request.
+    const response = await fetch(location.pathname.replace(/\\/+$/, "") + "/save", {
+      method: "POST", headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ token: form.dataset.token, title: form.elements.title.value }),
+    });
+    if (!response.ok) throw new Error();
+    const { id } = await response.json();
+    parent.postMessage({ type: "mage:created", item: { type: "jar", id } }, "*");
+  } catch {
+    document.querySelector("[role=alert]").textContent = "The jar was not saved. Reload the page.";
+    button.disabled = false;
+  }
+};
+</script>`);
+    });
+    app.post("/new/save", async (c) => {
+      c.header("Access-Control-Allow-Origin", "*");
+      const body = await c.req.json().catch(() => ({}));
+      const userId = holder(body?.token);
+      if (!userId) return c.json({ error: "This form is too old." }, 401);
+      const title = String(body.title ?? "").trim();
+      if (!title) return c.json({ error: "A title is necessary." }, 400);
+      const jar = { id: randomUUID(), title };
       shelf(userId).push(jar);
       ctx.notifySidebarChanged?.(userId);
-      return c.redirect(`/x/pantry/jar/${jar.id}`, 303);
+      return c.json({ id: jar.id });
     });
   },
 };

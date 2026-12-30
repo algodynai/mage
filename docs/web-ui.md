@@ -160,6 +160,12 @@ A click on a group heading or on a pinned group opens `/groups/<groupId>`. The p
 
 The gateway saves the order for each person, so it is the same on all your devices.
 
+### Items of extensions
+
+With Natural conversations on, [items of extensions](extensions.md#sidebar-items) on this gateway are in the same list and on the group page. You move, group and pin them like an agent or a room. A row has the icon of its type, the title and a time. The unread dot and the spinner are what the extension says. The row menu has **Rename** and the actions of the extension. An action with a question asks first. **New** and **Add** have the entries of extensions. While you view the app as another person, there are no entries, no **Rename** and no actions.
+
+A click opens `/items/<extension>/<type>/<id>`: the page of the item in the main area. An entry opens `/items/new?entry=<page path>&group=<group ID>`, with the group only from **Add**. An item or entry that the gateway does not list shows "This item is not available". An open page stays when its extension misses one read. While an extension does not answer, Mage hides its items and reads again every 15 seconds. They come back to their old places.
+
 ### Show threads as tabs
 
 **Show threads as tabs** is in Settings > General, under **Natural conversations**. It shows only with Natural conversations on, and it is on by default. The gateway saves it for each person. Another open browser gets a change after a reload.

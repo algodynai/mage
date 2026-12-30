@@ -669,10 +669,12 @@ export function SidebarList(props: {
     if (first) focusRow(first);
   }
 
-  const action = (label: string, icon: IconName, run: () => void, options?: { disabled?: boolean; danger?: boolean }) => (
+  const action = (label: string, icon: IconName | undefined, run: () => void, options?: { disabled?: boolean; danger?: boolean }) => (
     <button type="button" class="session-action" classList={{ "durable-agent-delete-action": options?.danger }}
       disabled={options?.disabled} onClick={run}>
-      <Icon name={icon} aria-hidden="true" />{label}
+      <Show when={icon} fallback={<span class="session-action-no-icon" aria-hidden="true" />}>
+        {(name) => <Icon name={name()} aria-hidden="true" />}
+      </Show>{label}
     </button>
   );
   const separator = () => <hr class="session-menu-separator" />;
@@ -912,13 +914,13 @@ export function SidebarList(props: {
       const name = input.value.trim();
       setRenamingItem(undefined);
       if (refocus) queueMicrotask(() => focusRow(item.key));
-      if (keep && name && name !== original) item.rename!(name);
+      if (keep && name && name !== original) item.rename?.(name);
     };
     return (
       <div class={"session-row " + (twoLines ? "durable-agent-link" : "durable-room-link")} classList={{ active: item.selected }}>
         {renderFace(item)}
         <span class="durable-room-line">
-          <input class="durable-group-rename" type="text" aria-label="Room name" maxLength={200}
+          <input class="durable-group-rename" type="text" aria-label={item.renameLabel ?? "Room name"} maxLength={200}
             autocomplete="off" spellcheck={false} value={original}
             ref={(input) => queueMicrotask(() => { input.focus(); input.select(); })}
             onKeyDown={(event) => {

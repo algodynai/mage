@@ -23,6 +23,7 @@ export type RealtimeEvent =
     }
   | { type: "agent_activity"; agentId: string }
   | { type: "room_activity" }
+  | { type: "sidebar_changed" }
   | { type: "agent_changed"; projectId: string }
   | WsSubagentChangedEvent
   | WsAgentRunChangedEvent
@@ -72,7 +73,9 @@ function shouldDeliver(
       ? interest.type === "room-feed" && interest.roomId === event.roomId && interest.threadId === event.threadId
       : interest.type === "feed" && interest.agentId === event.agentId);
   }
-  if (event.type === "status" || event.type === "agent_activity" || event.type === "room_activity") return hasInterest(interests, "status");
+  if (event.type === "status" || event.type === "agent_activity" || event.type === "room_activity" || event.type === "sidebar_changed") {
+    return hasInterest(interests, "status");
+  }
   if (event.type === "agent_changed") {
     return matchesProject(interests, event);
   }

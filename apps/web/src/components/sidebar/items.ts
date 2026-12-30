@@ -4,7 +4,7 @@ import type { IconName } from "../ui/Icon";
 
 export type SidebarFace = "hash" | { icon: IconName } | { avatar: () => JSX.Element };
 
-export type SidebarAction = { label: string; icon: IconName; danger?: boolean; disabled?: boolean; note?: string; run: () => void };
+export type SidebarAction = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; note?: string; run: () => void };
 
 /** The fields are read where they show, so a getter keeps its row current. */
 export type SidebarItem = {
@@ -36,6 +36,8 @@ export type SidebarItem = {
   readonly phase?: "closing" | "released";
   readonly actions?: SidebarAction[];
   rename?: (name: string) => void;
+  /** The label of the name field. "Room name" when it is absent. */
+  readonly renameLabel?: string;
   onClick?: (event: MouseEvent) => void;
   /** The pointer or the focus is on the row. `now` is false for a pointer that can pass by. */
   onIntent?: (now: boolean) => void;

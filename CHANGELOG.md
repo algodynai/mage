@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Items of extensions show in the sidebar and on the group page. You can move, group and pin them, rename them and run their actions. A click opens the page of the item next to the sidebar, and **New** and **Add** have the entries of extensions. Pages can open an item or report a new one with two messages ([extension docs](docs/extensions.md#sidebar-items)).
 - **Show threads as tabs** in Settings > General, on by default. When it is off, each open thread is its own item in the sidebar that you can move, group and pin. Agent and room pages then have no tab bar, and their **Threads** menu is in the header. A linked gateway that sends no thread list keeps its tabs.
 
 ### Changed

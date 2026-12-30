@@ -42,6 +42,8 @@ export type FrameViewProps = {
   stage?: boolean;
   /** A remote dashboard link of the same gateway. Without it, the frame shows the new dashboard itself. */
   onNavigate?: (next: { id: string; query: string }) => void;
+  /** A message that the window of this local frame sends. Its origin is opaque, so the window is the check. */
+  onMessage?: (data: unknown) => void;
 };
 
 /** A frame with a `gateway` uses the linked gateway’s viewer transport. */
@@ -78,6 +80,11 @@ function LocalFrameView(props: FrameViewProps) {
   const [revision, setRevision] = createSignal(0);
   const instance = createMemo(() => ({ url: url(), revision: revision() }));
   const [loaded, setLoaded] = createSignal<ReturnType<typeof instance>>();
+  const receive = (event: MessageEvent) => {
+    if (frame?.contentWindow && event.source === frame.contentWindow) props.onMessage?.(event.data);
+  };
+  window.addEventListener("message", receive);
+  onCleanup(() => window.removeEventListener("message", receive));
   const renderFrame = (src: Accessor<string>, onLoad?: () => void) => <iframe
     ref={frame}
     title={`${title()} ${props.target.kind === "dashboard" ? "dashboard" : "view"}`}

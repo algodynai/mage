@@ -11,6 +11,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The daily memory check can set who an old open loop waits for, and its question, when the note says so clearly. It can also move an ongoing brainstorm to a digest, with a reason in **Closed** and **Reopen**.
+
 - The model provider setup and the **Model access** dialog list each saved API key with its provider and a masked hint, such as `sk-o…7f2c`. The setup section header shows how many keys are saved. The full key stays in the gateway.
 - Agents can close and tag their own open memory loops from any chat, room or private job with a person. The list that agents read gives the ID and the note of each of these loops, and marks a loop of a disabled or deleted team job. A closed loop shows in **Closed** for 7 days, with **Reopen**. The new tool `open_loops_tag` sets who a loop waits for, its question and its due date ([read the list in a run](docs/api.md#read-the-list-in-a-run)).
 - A superadmin can update a linked gateway through the link, with no shell on the server. Set `"selfUpdate": true` in `mage.json` to allow it. The gateway builds the new release while it stays online, waits for working agents, and restarts in the same process. The routes are `/api/admin/gateway-update` ([upgrades](docs/self-hosting.md#update-from-the-ui)). A superadmin of the linked gateway uses **Settings > Administration > Updates**. An orange dot shows a gateway with an update. The page follows the wait, the restart and the result. Each server needs one more update by hand, to the first release that has this feature.
@@ -21,6 +23,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 - The working spinner uses the accent colors in the direct chat mention picker and on the Agent Conversations page, as in the rest of the app.
+- Agents save less noise as open loops. A brainstorm becomes a digest, and status facts and casual offers stay out. In a room, an agent saves a loop only for its own next step or its own work that waits for a person.
 - Open loops shows a reply, a redirect and **Ask for status** as **Sent** at once, without a wait for the gateway. A failed send brings the row back with your text and the reason. A close says **Closed** or **Handled** in its row. The row then collapses, and the rows below slide up.
 - The sidebar is one list of agents, rooms and groups that you arrange. Rooms can be in groups, groups can be pinned, one **New** menu adds agents, rooms and groups, and row menus have **Move to group**. The fixed Rooms and Agents sections are gone. Rows, groups, pins, drag marks and menus have a new look, also on a phone. Room rows show the time of their last message (`lastMessageAt` in `GET /api/rooms`). A click on a group or a pinned group opens its page: its items with their last message (`lastMessage` in `GET /api/rooms`) and state, and an **Add** menu that creates an agent or a room in the group or moves an item into it. The arrow of the heading opens and closes the group. A right click opens the menu of an item. On a touch screen you can drag items after a short hold, and a hold without a move opens the menu.
 

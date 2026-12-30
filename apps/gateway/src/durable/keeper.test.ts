@@ -5,16 +5,18 @@ import type { DurableFeed } from "./feed.js";
 import { MemoryKeeper } from "./keeper.js";
 import { MaintenanceCompletion } from "../maintenance/completion.js";
 
-const configState = vi.hoisted(() => ({ maintenance: true, sdk: undefined as string | undefined }));
+const configState = vi.hoisted(() => ({ maintenance: true, sdk: undefined as string | undefined, name: undefined as string | undefined }));
 vi.mock("../config/index.js", () => ({
   loadConfig: () => configState.maintenance ? { maintenance: { provider: "acme", model: "small" } } : {},
-  getAgent: () => configState.sdk ? { sdk: configState.sdk, model: { provider: "acme", model: "small" } } : undefined,
+  getAgent: () => configState.sdk || configState.name
+    ? { name: configState.name, sdk: configState.sdk, model: { provider: "acme", model: "small" } } : undefined,
 }));
 
 afterEach(() => {
   vi.restoreAllMocks();
   configState.maintenance = true;
   configState.sdk = undefined;
+  configState.name = undefined;
 });
 
 it("keeper batch line: a room-readability failure after the batch is read logs one failed line with the attempted range", async () => {
@@ -310,12 +312,17 @@ it("hygiene: only open-loop drops apply, decisions and new topics in the reply a
     { id: "t2", dropped: true, note: "Drop the decision." },
     { id: "t1", resolved: true, note: "Resolve instead." },
     { kind: "open", title: "Sneaky", note: "New loop." },
+    { id: "t2", note: "Edit the decision." },
+    { id: "t2", kind: "digest", note: "Move the decision." },
+    { id: "t2", waitsOn: "user", question: "Which fix?" },
+    { id: "t3", note: "Edit the digest." },
   ], drift: [{ note: "Drift." }] }));
   vi.spyOn(console, "log").mockImplementation(() => {});
   const memory = emptyMemory();
   memory.topics = [
     { id: "t1", kind: "open", title: "Old loop", note: "Settled later.", refs: [] },
     { id: "t2", kind: "decision", title: "Fix merged", note: "The fix merged.", refs: [] },
+    { id: "t3", kind: "digest", title: "Ideas", note: "Old ideas.", refs: [] },
   ];
   memory.hygieneAt = FIXED_NOW - 25 * 3_600_000;
   const { keeper, memory: stored } = manualKeeper(memory, []);
@@ -324,7 +331,9 @@ it("hygiene: only open-loop drops apply, decisions and new topics in the reply a
     expect(report.hygiene).toEqual({ outcome: "committed" });
     expect(report.changes.dropped).toEqual([{ id: "t1", title: "Old loop" }]);
     expect(report.changes.added).toEqual([]);
-    expect(stored.topics).toHaveLength(2);
+    expect(report.changes.resolved).toEqual([]);
+    expect(report.changes.edited).toEqual([]);
+    expect(stored.topics).toHaveLength(3);
   } finally {
     keeper.close();
   }
@@ -580,4 +589,87 @@ it("clears the waiting fields from a reply without a note, and keeps the stored 
   expect(memory.topics).toEqual([
     { id: "t_1", kind: "open", title: "Gate", note: "Work stopped.", refs: [], updatedAt: NOW },
   ]);
+});
+
+const oldLoop = { id: "t_1", kind: "open" as const, title: "Gate", note: "Work waits for the user to pick a gate.", refs: [] };
+const withLoop = (loop: ReturnType<typeof emptyMemory>["topics"][number]) => ({ ...emptyMemory(), topics: [{ ...loop }] });
+/** A live run whose batch changes nothing and whose daily check replies with `topics`. */
+const dailyCheck = (memory: ReturnType<typeof emptyMemory>, ...topics: object[]) =>
+  keeperRun({ memory, replies: ['{"topics":[]}', JSON.stringify({ topics })] });
+
+it.each([
+  ["without a note", {}],
+  ["with a note", { note: "Rewritten by the model." }],
+])("daily check: tags an old loop from a reply %s, and keeps the stored text", async (_name, extra) => {
+  const { memory, report } = await dailyCheck(withLoop(oldLoop),
+    { id: "t_1", waitsOn: "user", question: "Which gate do we use?", due: "2027-02-01", ...extra });
+  expect(report.status).toBe("ok");
+  expect(memory.topics).toEqual([{ ...oldLoop, waitsOn: "user", question: "Which gate do we use?", updatedAt: NOW }]);
+});
+
+it.each([
+  ["a tag without a question", oldLoop, { id: "t_1", waitsOn: "user" }],
+  ["a tag with a blank question", oldLoop, { id: "t_1", waitsOn: "user", question: "  " }],
+  ["a tag with a blank person", oldLoop, { id: "t_1", waitsOn: " ", question: "Which gate do we use?" }],
+  ["a tag on a loop that already waits", { ...gateLoop }, { id: "t_1", waitsOn: "Robin", question: "Which fence?" }],
+])("daily check: ignores %s", async (_name, loop, change) => {
+  const { memory, report } = await dailyCheck(withLoop(loop), change);
+  expect(report.status).toBe("ok");
+  expect(memory.topics).toEqual([loop]);
+});
+
+it("daily check: moves a brainstorm to a digest with the same text, and closes the loop with the reason", async () => {
+  const brainstorm = { ...gateLoop, title: "Garden ideas", note: "Robin and the agent still compare layouts." };
+  const { memory, report } = await dailyCheck(withLoop(brainstorm), { id: "t_1", kind: "digest", note: "A discussion that goes on." });
+  expect(report.status).toBe("ok");
+  expect(memory.topics).toEqual([
+    { id: "t_1", kind: "digest", title: "Garden ideas", note: "Robin and the agent still compare layouts.", refs: [], updatedAt: NOW },
+  ]);
+  expect(memory.closed).toEqual([{ ...brainstorm, closed: { by: "keeper", at: NOW, reason: "A discussion that goes on." } }]);
+});
+
+it("daily check: stores no drift and ignores a resolve", async () => {
+  const { memory } = await keeperRun({ memory: withLoop(oldLoop), replies: ['{"topics":[]}',
+    '{"topics":[{"id":"t_1","resolved":true,"note":"Resolve instead."}],"drift":[{"note":"Drift."}]}'] });
+  expect(memory.topics).toEqual([oldLoop]);
+  expect(memory.drift).toEqual([]);
+});
+
+it.each([
+  ["its name", "Nova Gardener", "Nova Gardener"],
+  ["its ID without a name", undefined, "pilot"],
+])("room: both prompts tell the keeper about its own agent by %s", async (_name, configured, shown) => {
+  configState.name = configured;
+  const { calls } = await keeperRun({ memory: withLoop(oldLoop), replies: [], key: "room:r1" });
+  expect(calls).toHaveLength(2);
+  for (const { system } of calls) expect(system).toContain(shown);
+});
+
+it("private chat: no prompt has the room rule", async () => {
+  configState.name = "Nova Gardener";
+  const { calls } = await keeperRun({ memory: withLoop(oldLoop), replies: [] });
+  expect(calls).toHaveLength(2);
+  for (const { system } of calls) expect(system).not.toContain("Nova Gardener");
+});
+
+it("daily check: sees the open questions that the chat already lists", async () => {
+  const { calls } = await keeperRun({ memory: withLoop(oldLoop), replies: [], openQuestions: async () => ["Which gate do we use?"] });
+  expect(calls[1]!.prompt.openQuestions).toEqual(["Which gate do we use?"]);
+  expect(calls[1]!.system).toContain("openQuestions");
+});
+
+it("daily check: a digest of a loop above the cap keeps the loop and records the close", async () => {
+  // A reopen skips the cap, so a document can hold 13 open loops.
+  const loops = Array.from({ length: 13 }, (_, i) => ({ id: "t_" + (i + 1), kind: "open" as const, title: "Gate " + (i + 1), note: "Ideas go on.", refs: [] }));
+  vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[{"id":"t_13","kind":"digest","note":"A discussion that goes on."}]}');
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const { keeper, memory } = manualKeeper({ ...emptyMemory(), topics: loops }, []);
+  try {
+    await keeper.runManual({ key: "user:u1", pending: [], mode: "live", hygieneForce: true });
+    expect(memory.topics.map(({ id, kind }) => [id, kind])).toContainEqual(["t_13", "digest"]);
+    expect(memory.topics.filter(({ kind }) => kind === "open")).toHaveLength(12);
+    expect(memory.closed).toEqual([{ ...loops[12], closed: { by: "keeper", at: FIXED_NOW, reason: "A discussion that goes on." } }]);
+  } finally {
+    keeper.close();
+  }
 });

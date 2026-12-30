@@ -221,8 +221,8 @@ const keeperResult = z.object({
   topics: z.array(z.union([
     topicChange.extend({ id: z.string().min(1), kind: topicKind.optional(), title: note.optional(), resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
     topicChange.extend({ id: z.undefined(), kind: topicKind, title: note, resolved: z.boolean().optional(), dropped: z.boolean().optional() }),
-    // Only clears the waiting fields. A prompt can clip a note, so the keeper must not have to send it back.
-    z.object({ id: z.string().min(1), waitsOn: z.null(), question: z.unknown(), due: z.unknown(), refs: z.array(z.string()).optional() }).strict(),
+    // Only sets or clears the waiting fields. A prompt can clip a note, so the keeper must not have to send it back.
+    z.object({ id: z.string().min(1), waitsOn: z.union([z.string(), z.null()]), question: z.unknown(), due: z.unknown(), refs: z.array(z.string()).optional() }).strict(),
   ])),
   drift: z.array(change).default([]),
 });
@@ -293,6 +293,37 @@ export function applyKeeperResult(
   const next = [...topics.values()];
   const closed = closedAfter(doc, next, "keeper", at, (id) => reasons.get(id));
   return { ...doc, topics: keepTopics(next, changed), drift, ...(closed && { closed }) };
+}
+
+/** The daily check: drops an open loop, moves it to a digest, or says who it waits for. It ignores all other changes. */
+export function applyDailyCheck(
+  doc: Readonly<Memory>, update: ReturnType<typeof parseKeeperResult>, at: number, shownTopics: ReadonlyMap<string, Topic>,
+): Memory {
+  const topics = new Map(doc.topics.map((topic) => [topic.id, topic]));
+  const changed = new Set<string>();
+  const reasons = new Map<string, string>();
+  const text = (value: unknown) => typeof value === "string" && oneLine(value) !== "";
+  for (const change of update.topics) {
+    const topic = change.id === undefined ? undefined : topics.get(change.id);
+    // A topic that changed after the prompt stays as it is.
+    if (topic?.kind !== "open" || !sameTopic(topic, shownTopics.get(topic.id))) continue;
+    if ("note" in change && change.dropped) {
+      reasons.set(topic.id, change.note.slice(0, MAX_NOTE_CHARS));
+      topics.delete(topic.id);
+    } else if ("note" in change && change.kind === "digest") {
+      // Here the note is only the reason. The stored title and note stay.
+      reasons.set(topic.id, change.note.slice(0, MAX_NOTE_CHARS));
+      topics.set(topic.id, withWaiting({ ...topic, kind: "digest", updatedAt: at }, {}));
+      changed.add(topic.id);
+    } else if (topic.waitsOn === undefined && text(change.waitsOn) && text(change.question)) {
+      // The list shows a loop as waiting only with a person and a question, so a tag needs both.
+      topics.set(topic.id, withWaiting({ ...topic, updatedAt: at }, { waitsOn: change.waitsOn, question: change.question }));
+      changed.add(topic.id);
+    }
+  }
+  const next = [...topics.values()];
+  const closed = closedAfter(doc, next, "keeper", at, (id) => reasons.get(id));
+  return { ...doc, topics: keepTopics(next, changed), ...(closed && { closed }) };
 }
 
 export function renderMemory(doc: Readonly<Memory>, maxChars: number): string | undefined {

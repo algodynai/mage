@@ -4163,14 +4163,13 @@ it.each([["", "a new text"], ["One more thing.", "the same text again"]])(
   expect(box().value).toBe("One more thing.");
 });
 
-/** The full check and "Sent" at once, and the row leaves about 650 ms after that. */
+/** The full check and "Sent" at once. The row stays for a moment, and then leaves with no answer of the gateway. */
 async function confirmsAndLeaves(page: ReturnType<typeof start>) {
-  const from = performance.now();
   const entry = page.getByText("Sent").closest("li")!;
   expect(entry.querySelector(".done .open-loops-circle")).toBeTruthy();
-  await waitFor(() => expect(entry.isConnected).toBe(false), { timeout: 2000, interval: 10 });
-  expect(performance.now() - from).toBeGreaterThan(380);
-  expect(performance.now() - from).toBeLessThan(1500);
+  await later(150);
+  expect(entry.isConnected).toBe(true);
+  await waitFor(() => expect(entry.isConnected).toBe(false), { timeout: 1500 });
 }
 const room = { kind: "room", room: { id: "orchard", name: "Orchard" } };
 it.each([
@@ -4189,6 +4188,27 @@ it.each([
   await confirmsAndLeaves(page);
   expect(within(box().closest("li")!).getByText("Question 2?")).toBeTruthy();
   expect(requests.map(({ url }) => url)).toEqual([path]);
+});
+
+it("holds Sent for 400 ms, then takes 250 ms to collapse the row", async () => {
+  items = [ask(1), ask(2)];
+  const { route } = heldSend();
+  closing([], route);
+  Element.prototype.animate = (() => ({ cancel() {} })) as unknown as Element["animate"];
+  try {
+    const page = start();
+    fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+    type(box(), "Yes.");
+    vi.useFakeTimers();
+    press("Enter");
+    const entry = page.getByText("Sent").closest("li")!;
+    await vi.advanceTimersByTimeAsync(600);
+    expect(entry.isConnected).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(entry.isConnected).toBe(false);
+  } finally {
+    delete (Element.prototype as Partial<Element>).animate;
+  }
 });
 
 it("shows Sent at once for Ask for status, then opens the next item", async () => {

@@ -54,11 +54,15 @@
   box-shadow: inset 0 0 0 1px var(--line);
 }
 /* The Pi mark uses its original brand artwork colors on the redrawn surfaces. */
-:is(.model-picker-panel, .model-access-dialog) .model-source-pi {
+:is(.model-picker-panel, .model-access-dialog, .model-picker-field-icon) .model-source-pi {
   --pi-mark-top: #f08f88;
   --pi-mark-right: #f1be58;
   --pi-mark-left: #4d9abf;
 }
+/* The closed field keeps the 16px icon place. A CLI image keeps its 20px tile, centered on that place. */
+.model-picker-field-icon, .model-picker-field-icon .model-source-icon { display: flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; }
+.model-picker-field-icon .model-source-icon svg { width: 16px; height: 16px; }
+.model-picker-field-icon .model-source-image { flex: none; }
 .model-source-image img { width: 100%; height: 100%; object-fit: contain; }
 .model-picker-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .model-picker-header {

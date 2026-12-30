@@ -37,6 +37,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- The closed model field shows the OpenAI, Claude or CLI icon instead of a chip, also for API keys and environment keys. Subagent profile rows show the OpenAI or Claude icon instead of a key.
 - MCP and extension sign-ins no longer show "The sign-in window closed before the connection finished." while the window is open. This occurred with providers that send `Cross-Origin-Opener-Policy`, for example TradingView. The page waits until success, failure, **Cancel** or the 5-minute limit. A denied MCP sign-in shows "Sign-in failed. Try again."
 - On a single-user gateway, Agent Conversations shows your photo from Settings in place of your initial.
 

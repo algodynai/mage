@@ -39,7 +39,7 @@ import { createArtifactList } from "./chat/artifactList";
 import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
 import { CloseThreadButton } from "./chat/CloseThreadButton";
 import { DurableThreadTabs, HeaderThreadsMenu, createDurableThreads } from "./chat/DurableThreadTabs";
-import { takeStartedThread } from "./chat/thread-actions";
+import { createDraftRequest } from "./sidebar/new-thread";
 import { ThreadCrumb } from "./chat/ThreadCrumb";
 import { threadsInSidebar } from "../lib/thread-items";
 import { watchThreadFeed } from "./chat/thread-feed";
@@ -1132,8 +1132,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const isStreaming = () => !threads.draftActive() && (!!feed()?.live() || sessionStreaming() || threadPosting().has(currentSession()));
   const loading = () => !threads.draftActive() && (feed() ? feed()?.status() === "loading" : sessionLoading());
   createEffect(() => {
-    const id = threadId();
-    if (id && !loading() && takeStartedThread(id) && !isPhone()) queueMicrotask(() => textareaRef?.focus());
+    if (threads.takeDraftFocus() && !isPhone()) queueMicrotask(() => textareaRef?.focus());
   });
   const historyLoaded = () => {
     if (threads.draftActive()) return;
@@ -1739,7 +1738,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         let target = { agentId, thread: selectedThread!, scope };
         if (draft) {
           if (composers.get(scope) !== sendingComposer || params.agentId !== agentId || !threads.hasDraft()) return;
-          const created = await threads.createFromDraft((error) => {
+          const created = await threads.createFromDraft({ agentId, gateway: agent()?.gateway }, (error) => {
             if (scope === currentSession()) setDurableSendError(error);
           });
           if (!created) return;
@@ -1995,6 +1994,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // With the threads in the sidebar, the avatars of this page are about Main only, as the row is.
   const shownWorking = () => threadsApart() ? mainWorking(agentActivity(params.agentId)) : agentWorking();
   const shownClosing = () => agentClosing() && !(threadsApart() && agentExitPhase(params.agentId)?.thread);
+  createDraftRequest(() => threadsApart() && !agent.loading && agent()?.id === params.agentId && !threads.busy(), threads.startDraft);
   /** The title of the thread or draft on screen, when the header says where it is. */
   const threadCrumb = () => {
     if (!threadsApart()) return undefined;
@@ -2040,7 +2040,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           </Show>
         </div>
       </div>
-        <Show when={threadsApart()}><HeaderThreadsMenu threads={threads} owner={{ agentId: params.agentId!, gateway: agent()?.gateway }} /></Show>
+        <Show when={threadsApart()}><HeaderThreadsMenu threads={threads} /></Show>
       </>}>
         <ThreadCrumb href={`/chat/${encodeURIComponent(params.agentId)}`} name={agent()?.name ?? "Agent"}
           gateway={agent()?.gateway} title={threadCrumb()!} leave={() => void threads.select()}

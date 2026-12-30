@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Index, onCleanup, Show, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
 import { roomMentionId, roomMentions, roomMentionTokens } from "@mage/shared/room-mentions";
 import { roomAgentMention } from "../../api/rooms";
 import type { RoomAgentProfile } from "../../lib/room-agents";
@@ -23,8 +23,8 @@ export function RoomComposer(props: {
   workingAgentIds?: readonly string[];
   hasAgents?: boolean;
   registerInsert: (insert: (agent: RoomAgentProfile) => void) => void;
-  /** Takes the focus when it shows, for a thread that was just started. */
-  focus?: boolean;
+  /** Read when it shows and on each change: true moves the focus to the message field. */
+  takeFocus?: () => boolean;
   registerReply?: (reply: (agent: RoomAgentProfile) => void) => void;
   onSend: (text: string, clientSendId: string, files: PendingFile[]) => Promise<void>;
   files: ReturnType<typeof createChatAttachmentRuntime>;
@@ -73,7 +73,7 @@ export function RoomComposer(props: {
     place(start, textarea.selectionEnd, (prefix && !/\s$/.test(prefix) ? " " : "") + `@${roomAgentMention(agent)} `);
   }
   props.registerInsert(insert);
-  onMount(() => { if (props.focus) queueMicrotask(() => textarea?.focus()); });
+  createEffect(() => { if (props.takeFocus?.()) queueMicrotask(() => textarea?.focus()); });
   props.registerReply?.((agent) => {
     if (uploading()) return;
     if (roomMentions(message(), agentIds()).includes(agent.id)) {

@@ -26,8 +26,9 @@ import { agentConversationsHint } from "../components/chat/AgentConversationsPan
 import { RoomThreadFork, RoomThreadLink } from "../components/rooms/RoomThreadParts";
 import { roomThreadApi } from "../components/rooms/room-threads";
 import { CloseThreadButton } from "../components/chat/CloseThreadButton";
+import { createDraftRequest } from "../components/sidebar/new-thread";
 import { createDurableThreads, DurableThreadTabs, HeaderThreadsMenu } from "../components/chat/DurableThreadTabs";
-import { onThreadChange, takeStartedThread } from "../components/chat/thread-actions";
+import { onThreadChange } from "../components/chat/thread-actions";
 import { ThreadCrumb } from "../components/chat/ThreadCrumb";
 import { threadsInSidebar } from "../lib/thread-items";
 import { impersonationStatus } from "../components/ImpersonationBanner";
@@ -131,7 +132,7 @@ function RoomView(props: { room: RoomRef }) {
    */
   const leaving = new Set<string>();
   onCleanup(onThreadChange((change) => {
-    if (change.conversation !== roomHref(room)) return;
+    if (change.conversation !== roomHref(room) || change.state === "owner-clicked") return;
     if (change.state === "closing") leaving.add(change.id);
     else if (change.state !== "closed") leaving.delete(change.id);
   }));
@@ -208,6 +209,7 @@ function RoomView(props: { room: RoomRef }) {
   });
   /** The threads of this room are items of the sidebar, so the page has no tabs. */
   const threadsApart = () => threadsInSidebar(room.gateway);
+  createDraftRequest(() => !!detail() && threadsApart() && !threads.busy(), threads.startDraft);
   /** The title of the thread or draft on screen, when the header says where it is. */
   const threadCrumb = () => !threadsApart() ? undefined
     : threads.draftActive() ? "New thread" : threadParam() ? activeThread()?.title ?? "Thread" : undefined;
@@ -476,7 +478,7 @@ function RoomView(props: { room: RoomRef }) {
           }</Show>
         </Show>
         <div class="chat-toolbar-tools room-toolbar-tools">
-          <Show when={threadsApart() && !threadCrumb()}><HeaderThreadsMenu threads={barThreads} owner={{ roomId: room.id, gateway: room.gateway }} /></Show>
+          <Show when={threadsApart() && !threadCrumb()}><HeaderThreadsMenu threads={barThreads} /></Show>
           <Tooltip label={facesLabel()} placement="bottom">
             <button ref={roomButton} type="button" class="room-faces-button"
               aria-label={requester().multiUser ? "Room: people, agents and files" : "Room: agents and files"}
@@ -525,7 +527,6 @@ function RoomView(props: { room: RoomRef }) {
             const threadId = untrack(() => { const current = pane(); return current === "room" || current === "draft" ? undefined : current; });
             const paneName = untrack(pane);
             const scope: RoomScope = { ...room, threadId };
-            const justStarted = !!threadId && untrack(() => takeStartedThread(threadId) && !isPhone());
             const feedKey = `room-feed:${JSON.stringify([room.gateway, room.id, threadId])}`;
             const draft = unsent.get(paneName) ?? newDraft();
             unsent.set(paneName, draft);
@@ -546,12 +547,13 @@ function RoomView(props: { room: RoomRef }) {
               <Show when={!context().archived} fallback={archivedNotice(context())}>
               <RoomComposer agents={profiles()} hasAgents={context().hasAgents} roomName={context().name} files={draft.files} draft={draft.text} drop={drop}
                 placeholder={"Start a thread in " + context().name}
+                takeFocus={() => threads.takeDraftFocus() && !isPhone()}
                 registerInsert={(insert) => { insertMention = insert; }}
                 onSend={async (message, id, selected) => {
                   const target = await sendWithFiles(async () => {
                     if (lifetime.signal.aborted || unsent.get(paneName) !== draft) throw new Error("The draft was closed.");
                     let failure = "";
-                    draft.startedThread ??= await threads.createFromDraft((error) => { failure = error; });
+                    draft.startedThread ??= await threads.createFromDraft({ roomId: room.id, gateway: room.gateway }, (error) => { failure = error; });
                     if (!draft.startedThread) throw new Error(failure || "Could not start the thread.");
                     return { ...room, threadId: draft.startedThread.id };
                   }, id, message, selected);
@@ -851,7 +853,6 @@ function RoomView(props: { room: RoomRef }) {
               </div>
               <Show when={!context().archived} fallback={archivedNotice(context())}>
               <RoomComposer agents={profiles()} hasAgents={context().hasAgents} roomName={context().name} files={draft.files} draft={draft.text} drop={drop} registerInsert={(insert) => { insertMention = insert; }}
-                focus={justStarted}
                 workingAgentIds={feed.roomStatus().roomRuns?.map(({ agentId }) => agentId)}
                 registerReply={(reply) => { replyToAgent = reply; }}
                 placeholder={threadId ? "Reply in thread…" : undefined}

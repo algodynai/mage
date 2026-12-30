@@ -7,6 +7,8 @@ import { render } from "solid-js/web";
 import App from "./App";
 import { setImpersonationStatus } from "./components/ImpersonationBanner";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
+import { resetSidebarArrangementForTests } from "./lib/sidebar-arrangement";
+import { clearCached } from "./api/cache";
 
 let root: HTMLElement;
 let dispose: (() => void) | undefined;
@@ -26,6 +28,9 @@ let agentThreads: Thread[];
 let roomThreads: Thread[];
 let archived: boolean;
 let posted: string[];
+let failCreate: boolean;
+let failMessage: boolean;
+let stored: ReturnType<typeof toArrangement>;
 
 class Socket {
   static OPEN = 1;
@@ -44,6 +49,7 @@ function threadRoutes(url: string, init?: RequestInit) {
   const rows = inRoom ? roomThreads : agentThreads;
   if (!init?.method || init.method === "GET") return Response.json(inRoom ? { items: rows } : rows);
   posted.push(url);
+  if (failCreate) return Response.json({ error: "The agent is not ready." }, { status: 500 });
   if (match[2]) {
     const row = rows.find((entry) => entry.id === match[2])!;
     row.title = (JSON.parse(String(init.body)) as { title: string }).title;
@@ -60,6 +66,9 @@ beforeEach(() => {
   phone = false;
   archived = false;
   posted = [];
+  failCreate = false;
+  failMessage = false;
+  stored = toArrangement({ agentIds: [] });
   agentThreads = [thread("th_1", "Pear count")];
   roomThreads = [thread("th_2", "Crate sizes")];
   vi.stubGlobal("WebSocket", Socket);
@@ -71,9 +80,17 @@ beforeEach(() => {
     const url = String(input);
     const answer = threadRoutes(url, init);
     if (answer) return answer;
+    if (init?.method === "POST" && url.endsWith("/messages")) {
+      posted.push(url);
+      if (failMessage) return Response.json({ error: "The message was not sent." }, { status: 500 });
+      return Response.json({ status: "accepted", id: "m1", seq: 1 });
+    }
     if (url === "/api/capabilities") return Response.json({ multiUser: false, extensions: {}, agents: [], version: 2 });
     if (url === "/api/me/durable-mode") return Response.json({ enabled: true, threadsAsTabs: false });
-    if (url === "/api/me/sidebar-arrangement") return Response.json(toArrangement({ agentIds: [] }));
+    if (url === "/api/me/sidebar-arrangement") {
+      if (init?.method === "PUT") stored = JSON.parse(String(init.body));
+      return Response.json(stored);
+    }
     if (url === "/api/me/agent-activity") {
       return Response.json({ agents: {}, threadGateways: {}, threads: [
         ...agentThreads.map((entry) => ({ id: entry.id, title: entry.title, agentId: "pilot", lastActivityAt: now, unread: false, working: false })),
@@ -96,6 +113,8 @@ afterEach(() => {
   document.body.innerHTML = "";
   history.replaceState({}, "", "/");
   resetCapabilitiesForTests();
+  resetSidebarArrangementForTests();
+  clearCached();
   vi.unstubAllGlobals();
 });
 
@@ -106,6 +125,20 @@ const open = (url: string) => {
 };
 const at = () => location.pathname + location.search;
 const composer = () => document.activeElement?.getAttribute("role") === "combobox" || document.activeElement?.tagName === "TEXTAREA";
+const field = () => document.querySelector("textarea.input") as HTMLTextAreaElement;
+function write(text: string) {
+  fireEvent.input(field(), { target: { value: text } });
+}
+function send(text: string) {
+  write(text);
+  fireEvent.keyDown(field(), { key: "Enter" });
+}
+/** The draft of the header button, ready for text. */
+async function draft(page: ReturnType<typeof within>) {
+  fireEvent.click(await headerButton(page));
+  await page.findByRole("heading", { name: "New thread" });
+  await waitFor(() => expect(composer()).toBe(true));
+}
 /** The button of the header. The menu of a row has the same name, and it is closed. */
 const headerButton = (page: ReturnType<typeof within>) => page.findByRole("button", { name: "New thread" });
 
@@ -113,37 +146,130 @@ describe.each([
   ["an agent", "/chat/pilot", "/api/agents/pilot/threads", "Pilot"],
   ["a room", "/rooms/orchard", path + "/threads", "Orchard"],
 ])("the page of %s", (_, url, route, name) => {
-  it("starts a thread from the header button, after Threads, and focuses the composer", async () => {
+  it("opens a draft from the header button, after Threads, and focuses the composer", async () => {
     const page = open(url);
     const button = await headerButton(page);
     expect(button.previousElementSibling?.textContent).toContain("Threads");
     fireEvent.click(button);
-    await waitFor(() => expect(at()).toBe(url + "?thread=new-1"));
-    expect(posted).toEqual([route]);
     await page.findByRole("heading", { name: "New thread" });
     await waitFor(() => expect(composer()).toBe(true));
-    await waitFor(() => expect(page.getByRole("link", { name: new RegExp("^New thread, thread (with|in) " + name) }).getAttribute("aria-current")).toBe("page"));
+    expect(at()).toBe(url);
+    expect(posted).toEqual([]);
   });
 
-  it("starts a thread from New thread in the Threads menu, not a draft", async () => {
+  it("opens a draft from New thread in the Threads menu, with the focus in the composer", async () => {
     const page = open(url);
     fireEvent.click(await page.findByRole("button", { name: "Threads" }));
     fireEvent.click(await page.findByRole("menuitem", { name: "New thread" }));
+    await page.findByRole("heading", { name: "New thread" });
+    await waitFor(() => expect(composer()).toBe(true));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(composer()).toBe(true);
+    expect(posted).toEqual([]);
+  });
+
+  const row = (page: ReturnType<typeof within>) => page.queryByRole("link", { name: new RegExp("^New thread, thread (with|in) " + name) });
+  const message = url === "/chat/pilot" ? "/api/agents/pilot/messages" : path + "/threads/new-1/messages";
+
+  it("creates one thread with the first message, opens it and shows its row", async () => {
+    const page = open(url);
+    await draft(page);
+    expect(row(page)).toBeNull();
+    send("Count the pears");
     await waitFor(() => expect(at()).toBe(url + "?thread=new-1"));
+    await waitFor(() => expect(posted).toEqual([route, message]));
+    await waitFor(() => expect(row(page)?.getAttribute("aria-current")).toBe("page"));
+    await waitFor(() => expect(field().value).toBe(""));
+  });
+
+  it("keeps the text and shows the error when the create fails", async () => {
+    failCreate = true;
+    const page = open(url);
+    await draft(page);
+    send("Count the pears");
+    await waitFor(() => expect(document.body.textContent).toContain("The agent is not ready."));
+    expect(field().value).toBe("Count the pears");
+    expect(at()).toBe(url);
+    expect(row(page)).toBeNull();
     expect(posted).toEqual([route]);
   });
 
-  it("keeps the thread that the sidebar starts while the page is open", async () => {
+  it("keeps the text when the message fails, and sends it to the same thread the next time", async () => {
+    failMessage = true;
     const page = open(url);
-    await page.findByRole("button", { name: "Threads" });
+    await draft(page);
+    send("Count the pears");
+    await waitFor(() => expect(posted).toEqual([route, message]));
+    await waitFor(() => expect(row(page)).not.toBeNull());
+    // A room shows the message of the gateway, and an agent says that the send failed.
+    await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/not sent|not send|failed/i));
+    expect(field().value).toBe("Count the pears");
+    failMessage = false;
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(posted).toEqual([route, message, message]));
+  });
+
+  const fromSidebar = async (page: ReturnType<typeof within>) => {
     fireEvent.click(page.getByLabelText("New", { selector: "summary" }));
     const menu = () => within(page.getByRole("group", { name: "New actions" }));
     fireEvent.click(await waitFor(() => menu().getByRole("button", { name: "New thread" })));
     fireEvent.click(menu().getByRole("button", { name: new RegExp(name + "$") }));
-    await waitFor(() => expect(at()).toBe(url + "?thread=new-1"));
     await page.findByRole("heading", { name: "New thread" });
+    await waitFor(() => expect(composer()).toBe(true));
+  };
+  const thread = url === "/chat/pilot" ? { id: "th_1", title: "Pear count" } : { id: "th_2", title: "Crate sizes" };
+  const noDraft = () => waitFor(() => expect(document.querySelector(".thread-crumb-title")).toBeNull());
+  const ownerRow = () => [...document.querySelectorAll(".durable-agent-name")]
+    .find((entry) => entry.textContent === name)!.closest("a")!;
+
+  it("opens a draft from the sidebar while the page is open, with no new history entry", async () => {
+    const page = open(url);
+    await page.findByRole("button", { name: "Threads" });
+    await waitFor(() => expect(ownerRow()).toBeTruthy());
+    const entries = history.length;
+    await fromSidebar(page);
     await new Promise((done) => setTimeout(done, 50));
-    expect(at()).toBe(url + "?thread=new-1");
+    expect(at()).toBe(url);
+    expect(history.length).toBe(entries);
+    expect((history.state as { newThread?: unknown } | null)?.newThread).toBeUndefined();
+    expect(posted).toEqual([]);
+  });
+
+  it("opens a draft from the sidebar on a thread of the same page", async () => {
+    const page = open(url + "?thread=" + thread.id);
+    await page.findByRole("heading", { name: thread.title });
+    await fromSidebar(page);
+    await waitFor(() => expect(at()).toBe(url));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(at()).toBe(url);
+    expect(page.getByRole("heading", { name: "New thread" })).toBeTruthy();
+    expect(posted).toEqual([]);
+  });
+
+  it.each([
+    ["its row in the sidebar", () => ownerRow()],
+    ["its name in the header", () => document.querySelector(".thread-crumb-owner")!],
+  ])("leaves the draft on a click on %s, and New thread brings the text back", async (_, target) => {
+    const page = open(url);
+    await draft(page);
+    write("Count the pears");
+    await waitFor(() => expect(ownerRow()).toBeTruthy());
+    fireEvent.click(target(), { button: 0 });
+    await noDraft();
+    expect(field().value).toBe("");
+    await fromSidebar(page);
+    expect(field().value).toBe("Count the pears");
+    expect(posted).toEqual([]);
+  });
+
+  it("keeps the text through a thread of the same page", async () => {
+    const page = open(url);
+    await draft(page);
+    write("Count the pears");
+    fireEvent.click(page.getByRole("link", { name: new RegExp("^" + thread.title) }));
+    await page.findByRole("heading", { name: thread.title });
+    await fromSidebar(page);
+    expect(field().value).toBe("Count the pears");
   });
 
   it("shows a new name from the sidebar in the header without a reload", async () => {
@@ -167,12 +293,101 @@ it("has no header button on the page of an archived room", async () => {
   await waitFor(() => expect(page.queryByRole("button", { name: "New thread" })).toBeNull());
 });
 
+describe("Add on a group page", () => {
+  const places = () => stored.groups[0]?.items;
+  const addPilot = async (page: ReturnType<typeof within>) => {
+    fireEvent.click(await page.findByRole("button", { name: "Add" }));
+    const menu = () => within(page.getByRole("group", { name: "Add to group" }));
+    fireEvent.click(await waitFor(() => menu().getByRole("button", { name: "New thread" })));
+    fireEvent.click(await waitFor(() => menu().getByRole("button", { name: "Pilot" })));
+    await page.findByRole("heading", { name: "New thread" });
+    await waitFor(() => expect(composer()).toBe(true));
+  };
+  beforeEach(() => {
+    stored = { items: ["group/g", "agent/pilot"], pinned: [], groups: [{ id: "g", name: "Launch", items: ["room//orchard"] }] };
+  });
+
+  it("puts the thread first in the group at the first send, and not before", async () => {
+    const page = open("/groups/g");
+    await addPilot(page);
+    await waitFor(() => expect(at()).toBe("/chat/pilot"));
+    expect(posted).toEqual([]);
+    expect(places()).toEqual(["room//orchard"]);
+    send("Count the pears");
+    await waitFor(() => expect(places()).toEqual(["thread//agent/pilot/new-1", "room//orchard"]));
+    expect(posted[0]).toBe("/api/agents/pilot/threads");
+  });
+
+  it("drops the group when a later start of the same draft has none", async () => {
+    const page = open("/groups/g");
+    await addPilot(page);
+    write("Count the pears");
+    fireEvent.click(await waitFor(() => page.getByLabelText("Pilot menu")));
+    fireEvent.click(await page.findByRole("button", { name: "New thread" }));
+    await waitFor(() => expect(composer()).toBe(true));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(posted).toEqual(["/api/agents/pilot/threads", "/api/agents/pilot/messages"]));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(places()).toEqual(["room//orchard"]);
+  });
+});
+
+it("drafts and sends to an agent of a linked gateway", async () => {
+  const base = globalThis.fetch;
+  const scout = { id: "scout@Studio", name: "Scout", gateway: "Studio", durable: true };
+  const made: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/agents") return Response.json([scout]);
+    if (url === "/api/agents/scout%40Studio") return Response.json(scout);
+    if (url === "/api/me/agent-activity") return Response.json({ agents: {}, threads: [], threadGateways: { Studio: true } });
+    if (url.startsWith("/api/agents/scout%40Studio/") && init?.method === "POST") {
+      made.push(url);
+      return url.endsWith("/threads") ? Response.json(thread("new-1", "New thread"), { status: 201 }) : Response.json({ status: "accepted" });
+    }
+    return base(input, init);
+  }));
+  const page = open("/chat/scout%40Studio");
+  await draft(page);
+  expect(made).toEqual([]);
+  send("Count the pears");
+  await waitFor(() => expect(made).toEqual(["/api/agents/scout%40Studio/threads", "/api/agents/scout%40Studio/messages"]));
+  await waitFor(() => expect(at()).toBe("/chat/scout%40Studio?thread=new-1"));
+});
+
+it("opens the draft of a start from the sidebar after a pending delete of a thread ends", async () => {
+  agentThreads.push({ ...thread("th_9", "Old plums"), closed: true });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "DELETE") return base(input, init);
+    await held;
+    agentThreads = agentThreads.filter((entry) => entry.id !== "th_9");
+    return Response.json({ ok: true });
+  }));
+  const page = open("/chat/pilot");
+  fireEvent.click(await page.findByRole("button", { name: "Threads" }));
+  fireEvent.click(await page.findByRole("button", { name: "Delete Old plums" }));
+  fireEvent.click(await page.findByRole("button", { name: "Delete" }));
+  // The header button cannot open a draft now, so it says so.
+  const button = () => document.querySelector<HTMLButtonElement>(".thread-header-new")!;
+  await waitFor(() => expect(button().disabled).toBe(true));
+  fireEvent.click(page.getByLabelText("New", { selector: "summary" }));
+  const menu = () => within(page.getByRole("group", { name: "New actions" }));
+  fireEvent.click(await waitFor(() => menu().getByRole("button", { name: "New thread" })));
+  fireEvent.click(menu().getByRole("button", { name: /Pilot$/ }));
+  await new Promise((done) => setTimeout(done, 50));
+  release();
+  await page.findByRole("heading", { name: "New thread" });
+  expect(posted).toEqual([]);
+});
+
 it("does not focus the composer on a phone", async () => {
   phone = true;
   const page = open("/chat/pilot");
   fireEvent.click(await page.findByRole("button", { name: "Threads" }));
   fireEvent.click(await page.findByRole("menuitem", { name: "New thread" }));
-  await waitFor(() => expect(at()).toBe("/chat/pilot?thread=new-1"));
   await page.findByRole("heading", { name: "New thread" });
   await new Promise((done) => setTimeout(done, 50));
   expect(composer()).toBe(false);

@@ -5,8 +5,8 @@ import { prefetchChat } from "../../lib/chat-prefetch";
 import { dropCachedKey, loadCached, peekCached, putCached, watchCached } from "../../api/cache";
 import { isRefusal } from "../../lib/cached-read";
 import { impersonationStatus } from "../ImpersonationBanner";
-import { onThreadChange, type ThreadOwner } from "./thread-actions";
-import { useNewThread } from "../sidebar/new-thread";
+import { onThreadChange, threadKey, type ThreadOwner } from "./thread-actions";
+import { putAtTopOfGroup } from "../../lib/sidebar-arrangement";
 import { ThreadWorking } from "./ThreadWorking";
 import { durableThreadApi, type ThreadApi, type ThreadRow } from "./thread-scope";
 import "./styles/durable-thread-tabs.css";
@@ -21,7 +21,7 @@ export function createDurableThreads(
   const [actionError, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [savingOrder, setSavingOrder] = createSignal(false);
-  const [draft, setDraft] = createSignal<{ agent: string; selected: boolean; from?: string }>();
+  const [draft, setDraft] = createSignal<{ agent: string; selected: boolean; from?: string; group?: string }>();
   const hasDraft = createMemo(() => !!draft() && draft()?.agent === agentId());
   const draftActive = createMemo(() => hasDraft() && !!draft()?.selected && (!active() || active() === draft()?.from));
   const shown = (threadId?: string) => active() === threadId && !draftActive();
@@ -39,11 +39,20 @@ export function createDurableThreads(
     return selectThread(id);
   }
   const canStart = () => api.canStart?.() ?? true;
-  function openDraft() {
+  /** `group`: the sidebar group of the thread of this draft. The draft keeps the one of its last start. */
+  function openDraft(group?: string) {
     const agent = agentId();
-    if (!agent || busy() || impersonationStatus()?.active || !canStart()) return;
-    setDraft({ agent, selected: true, from: active() });
+    if (!agent || busy() || impersonationStatus()?.active || !canStart()) return false;
+    setDraft({ agent, selected: true, from: active(), group });
     selectThread();
+    return true;
+  }
+  // Starts whose composer still has to take the focus. With tabs on, a draft does not move the focus.
+  const [starts, setStarts] = createSignal(0);
+  let focusedStarts = 0;
+  /** "New thread" with the threads in the sidebar: a draft whose composer takes the focus. */
+  function startDraft(group?: string) {
+    if (openDraft(group)) setStarts((count) => count + 1);
   }
   const [threads, { refetch, mutate }] = createResource<{ agentId: string; items: ThreadRow[]; loadFailed?: boolean; unknown?: boolean }, string, { quiet: boolean }>(
     agentId,
@@ -202,9 +211,12 @@ export function createDurableThreads(
 
   /** The page left its thread for a close from the header: the Threads button gets the focus. */
   let focusThreads = false;
-  // A start, a close or an Undo from the sidebar or the header. The page learns of it before its next read.
+  // A close, a rename or an Undo from the sidebar or the header. The page learns of it before its next read.
   onCleanup(onThreadChange((change) => {
     const id = agentId();
+    if (change.conversation === id && change.state === "owner-clicked") {
+      setDraft((current) => current?.selected ? { ...current, selected: false } : current);
+    }
     // Only a change that has the thread changes the list.
     if (change.conversation !== id || !("thread" in change)) return false;
     const { thread } = change;
@@ -220,7 +232,13 @@ export function createDurableThreads(
   }));
 
   return {
-    items, active, select, error, busy, openTabs, hasDraft, draftActive, openDraft,
+    items, active, select, error, busy, openTabs, hasDraft, draftActive, openDraft, startDraft,
+    /** True once for each start, for the composer of its draft. A reactive read. */
+    takeDraftFocus: () => {
+      if (starts() === focusedStarts) return false;
+      focusedStarts = starts();
+      return true;
+    },
     unread, working,
     settled, known,
     takeFocus: () => {
@@ -260,7 +278,16 @@ export function createDurableThreads(
       setSavingOrder(false);
     },
     start: (messageId: string) => change((id) => api.start(id, messageId), (thread) => select(thread.id)),
-    createFromDraft: (onError: (message: string) => void) => change((id) => api.start(id), undefined, onError),
+    /** `owner`: the agent or room of the draft, for the place of its thread in the sidebar. */
+    createFromDraft: (owner: ThreadOwner, onError: (message: string) => void) => {
+      const group = draft()?.group;
+      return change(async (id) => {
+        const thread = await api.start(id);
+        // Here, so that the thread gets its place also when the page is gone by now.
+        if (group) void putAtTopOfGroup(threadKey({ ...owner, id: thread.id }), group, "the new thread");
+        return thread;
+      }, undefined, onError);
+    },
     rename(thread: ThreadRow, title: string) { return editNow(thread, { title }, (id) => api.rename!(id, thread.id, title)); },
     close(thread: ThreadRow) {
       const wasActive = active() === thread.id;
@@ -335,8 +362,8 @@ function ClosedThreadMenu(props: {
   canChange: Accessor<boolean>;
   /** The menu is the Threads button of a page header, with the open threads in the sidebar. */
   header?: boolean;
-  threads: Pick<ReturnType<typeof createDurableThreads>, "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread">
-    & Partial<Pick<ReturnType<typeof createDurableThreads>, "takeFocus">>;
+  threads: Pick<ReturnType<typeof createDurableThreads>, "open" | "remove" | "canRemove" | "canStart" | "working" | "unread">
+    & Partial<Pick<ReturnType<typeof createDurableThreads>, "takeFocus">> & { openDraft(): void };
 }) {
   const menuId = createUniqueId();
   const [open, setOpen] = createSignal(false);
@@ -671,7 +698,7 @@ function ClosedThreadMenu(props: {
               }}</For>
             </Show>
           </div>
-          {/* In a header, "New thread" creates the thread at once, so an admin who views the app as another person has none. */}
+          {/* A header has no "New thread" for an admin who views the app as another person. */}
           <Show when={!props.header || !impersonationStatus()?.active}>
             <div class="durable-thread-pop-foot">
               <button type="button" role="menuitem" tabIndex={-1} class="durable-thread-new-row" ref={footer} disabled={disabled() || !props.threads.canStart()}
@@ -688,24 +715,21 @@ function ClosedThreadMenu(props: {
 
 /**
  * The Threads menu of the header of an agent or a room, in place of the thread bar, and its "New thread"
- * button. Both create the thread at once.
+ * button. Both open the draft of this page.
  */
 export function HeaderThreadsMenu(props: {
   threads: Pick<ReturnType<typeof createDurableThreads>,
-    "items" | "busy" | "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread" | "takeFocus">;
-  owner: ThreadOwner;
+    "items" | "busy" | "open" | "remove" | "startDraft" | "canRemove" | "canStart" | "working" | "unread" | "takeFocus">;
 }) {
-  const newThread = useNewThread();
-  const start = () => newThread(props.owner);
   const items = () => [...props.threads.items()]
     .sort((a, b) => Number(a.closed) - Number(b.closed) || b.lastActivityAt - a.lastActivityAt);
   return <>
     <ClosedThreadMenu header items={items} all={() => true} current={() => undefined}
       canChange={() => !props.threads.busy() && !impersonationStatus()?.active}
-      threads={{ ...props.threads, openDraft: start }} />
+      threads={{ ...props.threads, openDraft: () => props.threads.startDraft() }} />
     {/* On a phone the Threads menu has the same action. */}
     <Show when={props.threads.canStart() && !impersonationStatus()?.active}>
-      <button type="button" class="thread-header-new" onClick={start}>
+      <button type="button" class="thread-header-new" disabled={props.threads.busy()} onClick={() => props.threads.startDraft()}>
         <Icon name="message-square-plus" aria-hidden="true" /><span>New thread</span>
       </button>
     </Show>
@@ -917,7 +941,7 @@ export function DurableThreadTabs(props: {
             onDragOver={() => setDropIndex(undefined)}>
             <button id={mainId + draftId} type="button" class="durable-thread-tab" role="tab"
               aria-selected={threads.draftActive()} tabIndex={threads.draftActive() ? 0 : -1}
-              onClick={threads.openDraft} onKeyDown={(event) => navigateTabs(event, draftId)}>
+              onClick={() => threads.openDraft()} onKeyDown={(event) => navigateTabs(event, draftId)}>
               <span class="durable-thread-label">Draft</span>
             </button>
             <span class="durable-thread-end">
@@ -935,7 +959,7 @@ export function DurableThreadTabs(props: {
         </Show>
       </div>
       <button type="button" class="durable-thread-action" title="New thread" aria-label="New thread"
-        disabled={!canChange() || !threads.canStart()} onClick={threads.openDraft}><Icon name="plus" aria-hidden="true" /></button>
+        disabled={!canChange() || !threads.canStart()} onClick={() => threads.openDraft()}><Icon name="plus" aria-hidden="true" /></button>
       <ClosedThreadMenu items={menuItems} all={menuAll} current={() => threads.draftActive() ? undefined : threads.active() ?? ""} canChange={canChange} threads={threads} />
     </div>
     </Show>

@@ -15,6 +15,7 @@ import { Button, ButtonLink } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import type { SidebarItem, SidebarSourceFactory } from "./items";
 import { newThreadAction, useNewThread } from "./new-thread";
+import { clickOwner } from "../chat/thread-actions";
 
 const prefix = "agent/";
 
@@ -336,6 +337,7 @@ export function agentSource(props: {
       },
       onClick: (event) => {
         if (confirming(id)) return event.preventDefault();
+        if (apart()) clickOwner(event, id);
         openAgent(event, id, gateway() ? { name: name(), gateway: gateway() } : undefined);
       },
       onIntent: (now) => {

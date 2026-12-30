@@ -823,6 +823,7 @@
 .thread-header-threads .durable-thread-trigger .lucide,
 .thread-header-new .lucide { width: 16px; height: 16px; }
 .thread-header-new { flex: none; white-space: nowrap; }
+.thread-header-new:disabled { opacity: .5; cursor: default; }
 .thread-header-threads .durable-thread-pop { right: 0; left: auto; }
 @media (max-width: 768px) {
   .thread-header-threads .durable-thread-trigger { justify-content: center; width: 44px; height: 44px; padding: 0; }

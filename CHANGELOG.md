@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- A daily tidy run for open loops. Each agent checks its own loops with its tools, closes the settled ones with the proof as the reason, tags the ones that wait for you, and asks once "close or keep?" about an old loop that it cannot check. A reply to that question keeps the loop. The run writes nothing in Main. It is off by default: set `openLoopsTidy.enabled` in `mage.json` ([tidy run](docs/scheduling.md#open-loops-tidy-run)).
 - The daily memory check can set who an old open loop waits for, and its question, when the note says so clearly. It can also move an ongoing brainstorm to a digest, with a reason in **Closed** and **Reopen**.
 
 - The model provider setup and the **Model access** dialog list each saved API key with its provider and a masked hint, such as `sk-o…7f2c`. The setup section header shows how many keys are saved. The full key stays in the gateway.

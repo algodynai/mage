@@ -19,7 +19,7 @@ const partSize = 50;
 const noPerson = "No person started this run, so it has no Open loops list. A person can ask again in a chat or a room.";
 
 /** What the list reads for an account, as for a page request of that account. */
-async function listInput(userId: string, multiUser: boolean): Promise<OpenLoopsInput> {
+export async function listInput(userId: string, multiUser: boolean): Promise<OpenLoopsInput> {
   const { web, rooms } = openLoopHost()!;
   let agents = getActiveAgents();
   if (multiUser) {
@@ -45,7 +45,7 @@ function age(since: number, now: number) {
  * The team jobs of an agent that are off, and a check for one that is gone, by the `teamParent` of a memory
  * document. A job that is now private gets no mark: its state belongs to its owner.
  */
-async function jobMarks(agentId: string) {
+export async function jobMarks(agentId: string) {
   if (!hasSchedulerContext()) return () => undefined;
   const jobs = new Map((await getScheduler().list(agentId)).map((job) => [job.id, job]));
   return (teamParent: string | undefined) => {

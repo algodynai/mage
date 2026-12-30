@@ -43,7 +43,9 @@ const tagBody = z.object({
   waitsOn: line(100).nullable(),
   question: line(240).optional(),
   due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDate, "due must be a real date").optional(),
-}).refine((body) => body.waitsOn === null || body.question !== undefined, { path: ["question"], message: "question is required with waitsOn" });
+  closeOrKeep: z.boolean().optional(),
+}).refine((body) => body.waitsOn === null || body.question !== undefined, { path: ["question"], message: "question is required with waitsOn" })
+  .refine((body) => !body.closeOrKeep || body.waitsOn !== null, { path: ["closeOrKeep"], message: "closeOrKeep needs a waitsOn" });
 const invalid = (error: z.ZodError) => error.issues.map(({ path, message }) => path.join(".") + ": " + message).join("; ");
 
 /** What the gateway knows about the run that posts. Nothing of it comes from the arguments of the call. */
@@ -177,9 +179,10 @@ export async function tagOpenLoop(run: PostingRun, args: unknown) {
   if (!parsed.success) throw refuse(invalid(parsed.error));
   const { id, ...tag } = parsed.data;
   const { changeMemoryLoop } = await import("./open-loops-read.js");
-  if (!run.readerId || !await changeMemoryLoop(run, run.readerId, run.roomId, id, { action: "tag", ...tag })) {
-    throw refuse("No item has this id.");
-  }
+  const changed = run.readerId !== undefined &&
+    await changeMemoryLoop(run, run.readerId, run.roomId, id, { action: "tag", ...tag });
+  if (!run.readerId || !changed) throw refuse("No item has this id.");
+  if (changed === "asked") throw refuse("This loop already had a close-or-keep question. Never ask it again.");
   host?.questions.changed(run.agent.id, run.readerId);
   return { status: "tagged" };
 }

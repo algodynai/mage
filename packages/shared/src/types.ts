@@ -1321,6 +1321,12 @@ const GatewayCommonFields = {
   }).optional(),
   /** The switch and limits for agents that ask each other with `ask_agent`. Without `enabled`, the feature is on. */
   agentConversations: z.object({ enabled: z.boolean().optional(), hopLimit: HopLimitSchema.optional() }).strict().optional(),
+  /** The daily run in which each agent reviews its open loops. Off unless `enabled` is true. */
+  openLoopsTidy: z.object({
+    enabled: z.boolean().default(false),
+    /** `HH:MM` in the time zone of the gateway. */
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "time must be HH:MM").default("04:00"),
+  }).strict().optional(),
   localUser: z.object({ name: z.string().optional(), email: z.string().optional() }).optional(),
   modelRouting: ModelRoutingConfigSchema.optional().default({}),
   apps: z.object({
@@ -1663,6 +1669,8 @@ export type JobTickInput = BackgroundInputScope & {
   prompt: string;
   /** The schedule of the job, for the origin of a conversation that the tick starts. */
   schedule?: Schedule;
+  /** The run writes no digest in Main and is no source for the memory keeper. */
+  noTrace?: boolean;
   signal: AbortSignal;
   onAdmitted?: (tickKey: string) => void;
 };

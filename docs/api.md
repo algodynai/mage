@@ -934,6 +934,8 @@ Native subagents do not get them.
   another person, or `null` to clear all three waiting fields, at most 100 characters), `question` (one sentence, at
   most 240 characters, required unless `waitsOn` is `null`) and `due?` (`YYYY-MM-DD`; left out, the stored date
   stays). The result is `{ status: "tagged" }`.
+  - `closeOrKeep: true` says that the question asks to close or keep the loop. It needs a `waitsOn` that is not
+    `null`. The loop keeps this mark for good, and a second `closeOrKeep: true` is refused and changes nothing.
   - It changes only the waiting fields and the date of the loop. It removes no other loop.
   - Outside the private memory of the person, a multi-user gateway stores their name in place of `user`.
   - Each person who can open a room or team memory can read the question.
@@ -973,6 +975,10 @@ list item, and answers `{ ok: true }`. It says that the caller is done with the 
 It does not change the chat or the read marks. `handled: false` undoes it. An unknown
 ID and a forbidden ID both give 404. After a change, the caller gets an
 `agent_activity` frame.
+
+- `reply: true` says that the mark follows a reply of the person. A memory loop that waits and had a
+  `closeOrKeep` question then stays open: the gateway clears its waiting fields and sets its update date. A second
+  `reply` to it changes nothing. For a loop without such a question, `reply` has no effect.
 
 - A handled question is not listed and does not count as waiting. The reply that asked
   it last is handled too. The same question in a later reply is a new item with a new

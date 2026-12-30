@@ -2009,7 +2009,8 @@ it.each([
   await gone(page, /Which pallet/);
   expect(changes()).toEqual([
     mainSend(`The small one.\n\n> **Question:** Which pallet do we use?\n>\n${quotedNote}\n\n${source(href)}`),
-    handledBody(loop("m"), true),
+    // The gateway keeps the loop open when it had a close-or-keep question. A redirect and Close loop send no `reply`.
+    { ...handledBody(loop("m"), true), body: { ...handledBody(loop("m"), true).body, reply: true } },
   ]);
 });
 

@@ -358,6 +358,22 @@ it("hygiene: a live empty pass stamps hygieneAt and leaves undated kept topics u
   }
 });
 
+it("hygiene: the daily check does not tag a loop that had a close-or-keep question", async () => {
+  const tag = (id: string) => ({ id, waitsOn: "Sam Rivera", question: "Which gate opens?" });
+  vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue(JSON.stringify({ topics: [tag("t1"), tag("t2")], drift: [] }));
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const memory = emptyMemory();
+  const gate = { kind: "open" as const, title: "Gate", note: "Sam Rivera picks the gate.", refs: [] };
+  memory.topics = [{ id: "t1", ...gate, closeOrKeep: true }, { id: "t2", ...gate }];
+  const { keeper, memory: stored } = manualKeeper(memory, []);
+  try {
+    await keeper.runManual({ key: "user:u1", pending: [], mode: "live", hygieneForce: true });
+    expect(Object.fromEntries(stored.topics.map(({ id, waitsOn }) => [id, waitsOn]))).toEqual({ t1: undefined, t2: "Sam Rivera" });
+  } finally {
+    keeper.close();
+  }
+});
+
 it("no work: nothing unread and hygiene not due returns no_work without a completion", async () => {
   const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[],"drift":[]}');
   const memory = emptyMemory();

@@ -270,7 +270,7 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 **Memory loops:** the list also has the open loops that agents keep in memory. A loop that needs your answer is in **Waiting for you**, with its question, its due date or age, and **<agent>’s memory**. All other loops are in **Still open**. A loop without a stored date comes last and shows no age. An open row shows the note of the loop and a link: **Open chat**, **Open room** or **Open runs**. In **Still open**, it also shows when the loop was last updated, or that no date is stored.
 
 - A reply goes to your Main chat with the agent, also for a room or a team loop. It has your text, then the question or title, the note and a link.
-- After a reply, a loop that waited for you is closed. A loop in **Still open** stays open and hides for one minute. **Ask for status** works in the same way.
+- After a reply, a loop that waited for you is closed. A loop for which the agent asked once to close or keep it stays open: reply "keep" to keep it, or "close it" to let the agent close it. A loop in **Still open** stays open and hides for one minute. **Ask for status** works in the same way.
 - A redirect starts a new thread that quotes the loop, and closes the loop.
 - **Close loop** closes the loop in the memory of the agent. **Undo** puts it back. In a room or a team, the change applies to all people who see the loop.
 

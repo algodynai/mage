@@ -131,7 +131,8 @@ async function deliver(draft: Draft, { text, agent, to, fixed, shown }: Post): P
   // A redirect leaves the source thread open, so also a quiet item is handled.
   // A handled memory loop is closed: a reply closes only one that waited for me.
   const handled = to || (item.place.kind === "memory" ? item.status === "waiting" : item.type !== "thread");
-  if (handled) await setOpenLoopHandled(item, true, started).catch(() => {});
+  const reply = !to && item.place.kind === "memory" ? true : undefined;
+  if (handled) await setOpenLoopHandled(item, true, started, reply).catch(() => {});
   batch(() => {
     page?.sent(item);
     drop([item.id]);

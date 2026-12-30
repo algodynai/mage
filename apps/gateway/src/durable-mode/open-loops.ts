@@ -286,7 +286,7 @@ function runsPath(agentId: string, teamParent: string) {
  * The memory documents of these agents that the user can open, with where each one leads. The list, the open row,
  * Close and Undo all use it.
  */
-async function memoryDocuments({ web, rooms, userId }: OpenLoopsInput, agents: AgentConfig[]) {
+export async function memoryDocuments({ web, rooms, userId }: OpenLoopsInput, agents: AgentConfig[]) {
   const user = userId ?? "local";
   const memberOf = new Map(agents.map((agent) => [agent.id, rooms?.roomsForAgent(agent.id).map(({ roomId }) => roomId) ?? []]));
   const accessible = [...memberOf.values()].some((ids) => ids.length) ? await rooms!.listAccessibleRooms(user) : [];
@@ -342,6 +342,14 @@ async function memoryLoops(input: OpenLoopsInput): Promise<{ open: OpenLoop[]; c
     };
   });
   return { open: loops.flatMap(({ open }) => open), closed: loops.flatMap(({ closed }) => closed) };
+}
+
+/** The item ID of a topic in a memory document. */
+export const memoryLoopId = (agentId: string, key: string, topicId: string) => loopId("m", agentId, key, topicId);
+
+/** The questions and posted items of an agent that wait for the user. */
+export async function waitingQuestions(input: OpenLoopsInput, agentId: string): Promise<string[]> {
+  return (await postedAndAsked(input)).questions.filter(({ agent }) => agent.id === agentId).map(({ text }) => text);
 }
 
 /** The memory document of a memory item. Undefined for an unknown one and for a forbidden one. */
@@ -493,7 +501,8 @@ export async function openLoopExchange(
  * `changed` hears of each agent whose list changed.
  */
 export async function setOpenLoopHandled(
-  input: OpenLoopsInput, { id, at, handled, thread: answered }: { id: string; at: number; handled: boolean; thread?: string },
+  input: OpenLoopsInput,
+  { id, at, handled, thread: answered, reply }: { id: string; at: number; handled: boolean; thread?: string; reply?: boolean },
   changed: (agentId: string) => void,
   setHandledQuestion: (matches: (question: Question) => boolean, handled: boolean) => Promise<void>,
 ): Promise<boolean> {
@@ -516,7 +525,7 @@ export async function setOpenLoopHandled(
   if (memory) {
     const document = await memoryDocument(input, memory.agentId, memory.key);
     if (!document) return false;
-    const done = await input.web.setMemoryLoopClosed(document.agent, input.userId ?? "local", memory.key, memory.topicId, handled, document.stillOpen);
+    const done = await input.web.setMemoryLoopClosed(document.agent, input.userId ?? "local", memory.key, memory.topicId, handled, document.stillOpen, reply);
     if (done === "changed") changed(memory.agentId);
     return done !== "missing";
   }

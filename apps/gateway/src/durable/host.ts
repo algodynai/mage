@@ -216,6 +216,7 @@ type RoomThreadAdmission = ChannelMessageInput & {
 const CHANNEL_NO_LONGER_ELIGIBLE = Symbol("channel-no-longer-eligible");
 type ChildAdmission = {
   schedule?: Schedule;
+  noTrace?: boolean;
   scope: { owner: string; teamParent?: never; teamOwner?: never } | { owner?: never; teamParent: string; teamOwner?: never }
     | { owner?: never; teamParent?: never; teamOwner: string };
   kind: BackgroundChild["kind"];
@@ -233,8 +234,8 @@ type ChildAdmission = {
 
 export type AgentCallerContext = Pick<AskToolInput, "owner" | "userName" | "caller">;
 
-/** One memory document with its open loops. `teamParent` is `teamjob:<id>` or `hook:<name>`. */
-export type LoopMemory = { key: string; roomId?: string; teamParent?: string; topics: readonly Topic[]; closed: readonly ClosedTopic[] };
+/** One memory document with its open loops. `teamParent` is `teamjob:<id>` or `hook:<name>`, `name` its job or webhook. */
+export type LoopMemory = { key: string; roomId?: string; teamParent?: string; name?: string; topics: readonly Topic[]; closed: readonly ClosedTopic[] };
 
 export class DurableHost {
   readonly deliveries: DeliveryQueue;
@@ -998,7 +999,7 @@ export class DurableHost {
     input.onAdmitted?.(key);
     const admitted = await this.admitChild({
       key, scope: input.team ? { teamParent: "teamjob:" + input.jobId } : { owner: input.owner },
-      kind: "job", name: input.jobName, text: input.prompt, signal: input.signal, schedule: input.schedule,
+      kind: "job", name: input.jobName, text: input.prompt, signal: input.signal, schedule: input.schedule, noTrace: input.noTrace,
     });
     afterAdmission?.();
     if (!admitted) throw new Error("Durable tick belongs to another owner.");
@@ -1542,7 +1543,7 @@ export class DurableHost {
     );
   }
 
-  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted, requestId = key, noSeed, caller, schedule }: ChildAdmission) {
+  private async admitChild({ key, scope, kind, name, text, deliveryId, signal, onCommitted, requestId = key, noSeed, caller, schedule, noTrace }: ChildAdmission) {
     const { owner, teamParent, teamOwner } = scope;
     signal?.throwIfAborted();
     const identity = await this.harness.commit(async (tx) => {
@@ -1560,6 +1561,7 @@ export class DurableHost {
       const child = existing ?? (map.children[key] = {
         id: (await tx.createConversation({ ownership: { kind: "ownerless" } })).id, ...scope, kind, name, ...(caller !== undefined && { caller }),
         ...(schedule && { schedule: JSON.stringify(schedule) }),
+        ...(noTrace && { noTrace }),
         ...(teamParent !== undefined && { createdAt: Date.now() }),
       });
       return { id: child.id, parentId };
@@ -1642,7 +1644,7 @@ export class DurableHost {
     if (!key || this.waitingDigests.has(key)) return;
     const child = (await this.harness.snapshot(MainMap, context))?.children?.[key];
     // An agent run returns its answer to the caller, not to Main or to memory.
-    if (!child || child.kind === "agent") return;
+    if (!child || child.kind === "agent" || child.noTrace) return;
     // A digest is written once, so it waits for the last turn of the run.
     const background = this.options.agentRuns?.backgroundState(this.agent.id, key);
     // A stop or a failure is final, also when the last turn said "done" before a restart.
@@ -2809,8 +2811,8 @@ export class DurableHost {
 
   private async recoverChildDigests(map: MainIdentityMap | undefined) {
     for (const [key, child] of Object.entries(map?.children ?? {})) {
-      // An agent run writes no digest; the agent run service reconciles it.
-      if (child.kind === "agent") continue;
+      // An agent run writes no digest; the agent run service reconciles it. A run with no trace has none to recover.
+      if (child.kind === "agent" || child.noTrace) continue;
       const parent = child.teamParent === undefined
         ? map?.conversations[`main:${child.owner}`] as ConversationId | undefined
         : map?.teamParents?.[child.teamParent]?.id;
@@ -3395,8 +3397,8 @@ export class DurableHost {
     ];
     if (await userMayReadTeamRuns(this.agent.id, owner)) {
       const map = await this.harness.snapshot(MainMap, context);
-      for (const [teamParent, { id }] of Object.entries(map?.teamParents ?? {})) {
-        documents.push({ key: sharedMemoryKey(id), teamParent });
+      for (const [teamParent, { id, name }] of Object.entries(map?.teamParents ?? {})) {
+        documents.push({ key: sharedMemoryKey(id), teamParent, name });
       }
     }
     const read = await Promise.all(documents.map(async (document) => {
@@ -3412,10 +3414,10 @@ export class DurableHost {
   }
 
   /** `key` is a document that `loopMemory` gave for this person. `allowed` checks the access again in the commit. */
-  setMemoryLoopClosed(owner: string, key: string, topicId: string, closed: boolean, allowed: () => boolean) {
+  setMemoryLoopClosed(owner: string, key: string, topicId: string, closed: boolean, allowed: () => boolean, reply?: boolean) {
     return this.harness.commit(async (tx) => {
       const memory = await tx.doc(MemoryDoc, key, null);
-      return allowed() ? setLoopClosed(memory, topicId, closed, this.now(), `user:${owner}`) : "missing";
+      return allowed() ? setLoopClosed(memory, topicId, closed, this.now(), `user:${owner}`, reply) : "missing";
     }, context);
   }
 

@@ -148,6 +148,30 @@ mage dream my-agent
 mage dream my-agent --dry-run
 ```
 
+## Open loops tidy run
+
+Once a day, the gateway can start one run for each agent that has open [memory loops](web-ui.md). The agent
+gets its loops in the prompt, checks them with its tools, and closes, tags or leaves each one. When it cannot
+confirm that a loop with no update for more than 7 days is settled, it asks once: close or keep? A reply keeps the
+loop, and the loop is not asked again.
+
+The run is off by default. Turn it on in `mage.json`:
+
+```json
+{ "openLoopsTidy": { "enabled": true, "time": "04:00" } }
+```
+
+- `time` is `HH:MM` in the time zone of the gateway. A change of the setting applies without a restart. A gateway
+  that was off or asleep at that time starts the run later on the same day. The `scheduler` switch has no effect on it.
+- The run is a system job, not a scheduled job: it needs no agent setup, is not in the job list, writes nothing in
+  Main and is no source for the memory keeper. An agent with no open loops makes no model call.
+- On a gateway with several users, each account that can use the agent and has Natural conversations on gets its own
+  private run, with only the loops that it can see. A room or team loop is in one run only: admins come first.
+- A run has the tools, model and credentials of a private job of that person, and a limit of 30 minutes. A failed
+  run has no retry on that day. The gateway log has one line for each run, without loop text. A restart on the same day can log
+  a finished run a second time, with no new model call.
+- A linked gateway has its own setting and tidies its own agents only.
+
 ## Alerts in Open loops
 
 A job with the target `openLoops` puts its alerts in the Open loops view of a person. Use

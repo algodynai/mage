@@ -48,12 +48,14 @@ const away = (code: unknown) => code === "gateway_offline" || code === "remote_t
 /** Marks an item as done with, or clears the mark. `thread` becomes the place of a posted item without a chat. */
 export async function setOpenLoopHandled(
   { id, at, gateway }: Pick<OpenLoop, "id" | "at" | "gateway">, handled: boolean, thread?: string,
+  /** The mark follows a reply: a loop that had a close-or-keep question stays open. */
+  reply?: boolean,
 ) {
   const response = await apiFetch(path(gateway, "/handled"), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     // The gateway requires `at`, and does not use it for a memory loop.
-    body: JSON.stringify({ id: rawAgentId(id, gateway), at: at ?? 0, handled, thread }),
+    body: JSON.stringify({ id: rawAgentId(id, gateway), at: at ?? 0, handled, thread, reply }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {

@@ -2,6 +2,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { z } from "zod";
+import { GatewayConfigSchema } from "@mage/shared";
+import { ExtensionRuntime } from "../extensions/runtime.js";
+import { createSidebarExtensions } from "../extensions/sidebar.js";
 import { createSidebarOrderRoutes } from "./sidebar-order.js";
 import { createSidebarArrangementRoutes, type SidebarKind } from "./sidebar-arrangement-routes.js";
 import { SidebarOrderStore } from "./sidebar-order-store.js";
@@ -300,4 +304,40 @@ it("lists again when the file changes during a read", async () => {
   const closed: SidebarKind = { kind: "plant", list: async () => ({ items: [], gone: ["plant/mint"] }) };
   expect(await open(agents, closed).get()).toMatchObject({ items: ["agent/bo"] });
   expect((await new SidebarOrderStore(dataDir).readArrangement()).items).toEqual(["agent/bo"]);
+});
+
+it("keeps the places of extension items over a restart, until the items are read again", async () => {
+  const runtime = new ExtensionRuntime();
+  runtime.load([{
+    id: "garden", displayName: "Garden", description: "Fixture", dependencies: [], routePrefixes: [],
+    configSchema: z.object({}), validateConfig: () => ({ valid: true, errors: [] }), registerRoutes() {},
+    async start() {}, async stop() {}, capabilities: () => [],
+    getSidebar: async () => ({
+      types: [{ id: "bed", name: "Bed", icon: "sprout" }],
+      items: ["north", "south"].map((id) => ({ type: "bed", id, title: id, path: "/x/garden/" + id })),
+    }),
+  }]);
+  /** A new pair of modules on the same home, as after a gateway restart. */
+  function start() {
+    const sidebar = createSidebarExtensions({
+      getRuntime: () => runtime, getConfig: () => GatewayConfigSchema.parse({ agents: [] }),
+      getUserId: async () => undefined, isMultiUser: () => false,
+    });
+    return { ...open(sidebar.kind, plants("basil")), readItems: () => sidebar.routes.request("/me/sidebar-extensions") };
+  }
+  const first = start();
+  await first.readItems();
+  const arranged = {
+    items: ["plant/basil", "group/beds", "ext//garden/bed/south", "ext//garden/bed/north"],
+    pinned: ["ext//garden/bed/north"],
+    groups: [{ id: "beds", name: "Beds", items: ["ext//garden/bed/south"] }],
+  };
+  await (await first.put(arranged)).json();
+
+  const restarted = start();
+  const hidden = { items: ["plant/basil", "group/beds"], pinned: [], groups: [{ id: "beds", name: "Beds", items: [] }] };
+  expect(await restarted.get()).toMatchObject(hidden);
+  await (await restarted.put(hidden)).json();
+  await restarted.readItems();
+  expect(await restarted.get()).toMatchObject(arranged);
 });

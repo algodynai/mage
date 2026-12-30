@@ -173,7 +173,7 @@ app.use("/api/*", (c, next) => {
 const localProfilePaths = new Set(["/api/me/profile", "/api/me/profile/photo"]);
 const singleUserCorePaths = new Set([
   ...localProfilePaths,
-  "/api/me/main-agent", "/api/me/durable-mode", "/api/me/sidebar-order", "/api/me/sidebar-arrangement", "/api/me/agent-activity", "/api/me/agent-read", "/api/me/agent-focus",
+  "/api/me/main-agent", "/api/me/durable-mode", "/api/me/sidebar-order", "/api/me/sidebar-arrangement", "/api/me/sidebar-extensions", "/api/me/sidebar-extensions/action", "/api/me/agent-activity", "/api/me/agent-read", "/api/me/agent-focus",
   "/api/me/open-loops", "/api/me/open-loops/exchange", "/api/me/open-loops/handled", "/api/me/open-loops/posts",
   "/api/admin/top-extensions", "/api/admin/model-quota", "/api/admin/agent-management", "/api/admin/cli-runtimes",
   "/api/admin/subagents", "/api/admin/subagents/models", "/api/admin/subagents/builtin-models", "/api/admin/subagents/profiles",

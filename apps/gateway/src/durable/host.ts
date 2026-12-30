@@ -1700,10 +1700,10 @@ export class DurableHost {
    */
   async createThread(
     owner: string, options: { messageId?: string; title?: string; dashboardId?: string },
-    first?: { sender: WebSender; message: string; clientSendId: string },
+    first?: { sender: WebSender } & DurableWebInput,
   ) {
     if (!first) return this.createOwnedThread(owner, options);
-    const { sender, message, clientSendId: id } = first;
+    const { sender, message, attachments, clientSendId: id } = first;
     return inLane(this.sharedAdmissions, "thread-first:" + id, async () => {
       const taken = (await this.harness.snapshot(ThreadMap, context))?.threads[id];
       // Refuses a thread of another owner, and a deleted one.
@@ -1718,7 +1718,7 @@ export class DurableHost {
       // Only an empty thread can be left from a start that stopped half way.
       if (existing?.closed || (existing && described.preview)) throw new ThreadError(409, "This send ID is taken");
       try {
-        await this.acceptWebInput(sender, { message, clientSendId: id, threadId: id });
+        await this.acceptWebInput(sender, { message, attachments, clientSendId: id, threadId: id });
       } catch (error) {
         if (!existing && !await accepted()) await this.dropThread(id);
         throw error;

@@ -1996,7 +1996,7 @@ api.post("/agents/:id/threads", (c) => durableRoute(c, async (open, principal) =
     return c.json(await (await open()).createThread(principal, options), 201);
   }
   // As a send: all checks come before the thread exists.
-  const send = parseDurableWebSend(raw as DurableWebRequest, { allowAttachments: false });
+  const send = parseDurableWebSend(raw as DurableWebRequest);
   if (!send.ok) return c.json({ error: send.error }, 400);
   if ("stop" in send) return c.json({ error: "Use this command in the chat." }, 400);
   if (!send.input.message.trim()) return c.json({ error: "Supply a message and a valid clientSendId." }, 400);
@@ -2005,10 +2005,11 @@ api.post("/agents/:id/threads", (c) => durableRoute(c, async (open, principal) =
   const release = await ingressFence.enter(principal);
   try {
     return c.json(await (await open()).createThread(principal, options, {
-      sender, message: send.input.message, clientSendId: send.input.clientSendId,
+      sender, message: send.input.message, clientSendId: send.input.clientSendId, attachments: send.input.attachments,
     }), 201);
   } catch (error) {
     if (error instanceof ThreadError) throw error;
+    if (error instanceof DurableAttachmentError) return c.json({ error: error.message }, 400);
     return c.json({ error: error instanceof Error ? error.message : String(error) }, 500);
   } finally {
     release();

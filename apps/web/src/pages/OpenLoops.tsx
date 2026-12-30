@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { ClosedLoop, OpenLoop } from "../api/open-loops";
 import { useDurableMode, durableModeSettled } from "../api/durable-mode";
+import { createFileDrop } from "../components/chat/file-drop";
 import { ThreadWorking } from "../components/chat/ThreadWorking";
 import { impersonationStatus } from "../components/ImpersonationBanner";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -18,6 +19,7 @@ import { AwayNote } from "./open-loops/AwayNote";
 import { useIsPhone } from "../lib/viewport";
 import { PageToolbar } from "../components/PageToolbar";
 import "../components/chat/styles/durable-thread-tabs.css";
+import "../components/chat/styles/chat-attachments.css";
 import "./OpenLoops.css";
 
 type State = ReturnType<typeof createOpenLoops>;
@@ -106,6 +108,16 @@ function Page() {
   let page!: HTMLDivElement;
   let newButton: HTMLButtonElement | undefined;
   const readOnly = () => impersonationStatus()?.active;
+  // A signal: a failed first load replaces the page element.
+  const [dropRoot, setDropRoot] = createSignal<HTMLDivElement>();
+  const drop = createFileDrop({
+    root: dropRoot,
+    canAttach: () => task.isOpen() && !readOnly(),
+    refusal: () => task.isOpen() && task.files.uploadingFiles()
+      ? "Wait for the current upload to finish before attaching files." : "",
+    onFiles: task.attach,
+    onRefusal: task.files.setUploadError,
+  });
   const openTask = () => {
     if (readOnly()) return;
     task.open();
@@ -153,7 +165,7 @@ function Page() {
     <EmptyState variant="page" icon="inbox" title="Couldn’t load open loops" alert
       actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void state.refresh() }]} />
   }>
-    <div class="open-loops" ref={page}>
+    <div class="open-loops" ref={(element) => { page = element; setDropRoot(element); }}>
       <Show when={full()} fallback={message()}>
         <FullItem state={state} agents={agents} message={message()} onBack={() => goBack(state, page)}
           onClose={(item) => void close(state, item, page)}
@@ -186,6 +198,7 @@ function Page() {
             <ReplyBox agent={task.agent()} agents={agents.list()} name="New task" placeholder="What needs doing?"
               text={task.draft().text} sending={task.draft().sending} error={task.draft().error} readOnly={readOnly()}
               actions={<Button variant="ghost" size="md" onClick={cancelTask}>Cancel</Button>}
+              attach={{ files: task.files, add: task.attach, drop: drop.isFileDragActive() }}
               onPick={task.pick} onInput={task.type} onSend={() => void sendNewTask()} onEscape={cancelTask} />
           </div>
         </Show>

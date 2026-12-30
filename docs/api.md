@@ -1459,7 +1459,7 @@ An unavailable agent or disabled Durable mode returns 404.
 
 | Request | Body | Success |
 | --- | --- | --- |
-| `POST /api/agents/:id/threads` | Optional `{ messageId?, title?, dashboardId?, message?, clientSendId? }` | 201 with the thread |
+| `POST /api/agents/:id/threads` | Optional `{ messageId?, title?, dashboardId?, message?, clientSendId?, attachments? }` | 201 with the thread |
 | `GET /api/agents/:id/threads` | | 200 with open and closed threads, newest activity first |
 | `POST /api/agents/:id/threads/order` | `{ ids: string[] }` in tab order | 204 with an empty body |
 | `POST /api/agents/:id/threads/:threadId/close` | `{ generation }` | 200 with the thread description (`closed: true`) |
@@ -1470,7 +1470,10 @@ An unavailable agent or disabled Durable mode returns 404.
 `message` and `clientSendId` come together and start the thread with the first message of
 the caller. The checks are those of `POST /api/agents/:id/messages`. `clientSendId` is a
 UUID, and it becomes the thread ID. A missing or empty message, `/stop` and `/abort` give
-400 before a thread exists. If the message is not accepted, no thread stays. A second call
+400 before a thread exists. The first message can have `attachments`, as a message of
+`POST /api/agents/:id/messages` has them. A file outside the inbound media directory gives
+400. A blank `message` with files gives 400: the web app sends `Attached file(s).` for files
+without text. If the message is not accepted, no thread stays. A second call
 with the same `clientSendId` returns the same thread and sends nothing. An ID that is the
 thread of another owner gives 404.
 

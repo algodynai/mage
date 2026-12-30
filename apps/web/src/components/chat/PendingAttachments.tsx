@@ -3,10 +3,10 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import type { createChatAttachmentRuntime } from "../../lib/chat-runtime";
 
-export function ComposerAttachmentNotices(props: { drop?: boolean; error?: string }) {
+export function ComposerAttachmentNotices(props: { drop?: boolean; dropText?: string; error?: string }) {
   return <>
     <Show when={props.drop}>
-      <div class="drop-banner" role="status"><Icon name="paperclip" size={15} aria-hidden="true" />Drop files into the chat.</div>
+      <div class="drop-banner" role="status"><Icon name="paperclip" size={15} aria-hidden="true" />{props.dropText ?? "Drop files into the chat."}</div>
     </Show>
     <Show when={props.error}>
       {(error) => <div class="upload-error" role="alert">{error()}</div>}

@@ -100,13 +100,10 @@
         .composer-tools { margin: 6px 0 0 -8px; }
         .composer-actions { min-width: 0; margin-inline-start: auto; }
 
-        .composer-busy-hint, .uploading-label {
+        .composer-busy-hint {
           color: var(--ink-faint);
           font-size: var(--type-xs);
           line-height: var(--leading-xs);
-        }
-
-        .composer-busy-hint {
           margin-inline-end: 2px;
           white-space: nowrap;
           overflow: hidden;
@@ -133,9 +130,6 @@
         }
 
         .input-pill .pill-btn:disabled { cursor: default; }
-        .input-pill .attach-btn { color: var(--ink-muted); background: transparent; }
-        .input-pill .attach-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-        .input-pill .attach-btn:disabled { opacity: .5; }
         .input-pill .send-btn { background: var(--accent); color: var(--on-accent); }
         .input-pill .send-btn:disabled { background: var(--field); color: var(--ink-faint); opacity: 1; filter: none; }
         .input-pill :is(.send-btn, .stop-btn):active:not(:disabled) { transform: scale(.94); }
@@ -154,71 +148,6 @@
         .input-pill .stop-icon { width: 32px; padding: 0; }
         .stop-square { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
         .input-pill .stop-btn.stopping { opacity: .55; cursor: wait; }
-
-        .drop-banner, .upload-error {
-          margin: 0 0 8px;
-          padding-inline-start: 4px;
-          font-size: var(--type-sm);
-          line-height: var(--leading-sm);
-        }
-
-        .drop-banner {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          color: var(--accent-ink);
-          font-weight: 500;
-          pointer-events: none;
-        }
-
-        .upload-error { color: var(--danger); }
-
-        .pending-attachments {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 6px;
-          margin: -4px 0 10px -6px;
-        }
-
-        .attachment-pill {
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-          min-width: 0;
-          max-width: min(240px, 100%);
-          height: 36px;
-          padding: 0 4px 0 6px;
-          border-radius: var(--r-md);
-          background: var(--sunken);
-          color: var(--ink);
-          font-size: var(--type-sm);
-          font-weight: 500;
-          line-height: var(--leading-sm);
-        }
-
-        .attachment-thumb, .attachment-file-icon { width: 24px; height: 24px; flex: none; }
-        .attachment-thumb { object-fit: cover; border-radius: var(--r-xs); }
-        .attachment-file-icon { display: grid; place-items: center; color: var(--ink-muted); }
-        .attachment-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-        .input-pill .attachment-remove {
-          flex: none;
-          display: grid;
-          place-items: center;
-          width: 26px;
-          height: 26px;
-          padding: 0;
-          border: 0;
-          border-radius: var(--r-md);
-          background: transparent;
-          color: var(--ink-faint);
-          cursor: pointer;
-        }
-
-        .input-pill .attachment-remove:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-        .input-pill .attachment-remove:disabled { opacity: .4; cursor: default; }
-        .uploading-label { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: 4px; }
 
         @media (max-width: 760px) {
           .composer-zone, .room-comp-wrap { padding: 0 10px 10px; }

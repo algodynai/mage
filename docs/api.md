@@ -266,7 +266,7 @@ request passes the desktop access checks below.
 | ------ | ---- | ------- |
 | GET/PUT | `/api/desktop-setup` | Read or patch the setup state |
 | GET | `/api/desktop-setup/turns/:agentId/:sessionId/:turnId` | `{ state }`: `none`, `running`, `answered` or `failed` |
-| GET | `/api/model-access` | `{ cliRuntimes, owned, oauthProviders, apiKeyProviders, attempts }`. `cliRuntimes` has one `{ id, name, detected, installed, enabled, version? }` entry for each of `codex`, `claude-code`, `opencode`, `pi-cli`, `grok` and `antigravity` |
+| GET | `/api/model-access` | `{ cliRuntimes, owned, oauthProviders, apiKeyProviders, attempts }`. `owned` has one `{ providerId, type, name, keyHint? }` entry for each saved credential. `keyHint` is a masked hint of a saved literal API key: the first and last 4 characters (20 or more characters) or the last 2 (12 to 19). Sign-ins, shorter keys, `$VAR` and `!command` values have none. `cliRuntimes` has one `{ id, name, detected, installed, enabled, version? }` entry for each of `codex`, `claude-code`, `opencode`, `pi-cli`, `grok` and `antigravity` |
 | POST | `/api/model-access/oauth/:provider` | Start sign-in for `openai-codex` or `anthropic`; body `{ replace?, warningAccepted? }`. Returns `202` with the attempt, or `200` with the existing attempt and `resumed: true`. |
 | GET | `/api/model-access/oauth/attempts/:handle` | Read `{ handle, provider, state, message? }` |
 | POST | `/api/model-access/oauth/attempts/:handle/answer` | Submit `{ code }`; returns the attempt |
@@ -279,7 +279,7 @@ request passes the desktop access checks below.
 | POST | `/api/agents` | Create a desktop agent (same guard as the routes above) |
 
 Attempt `state` is `waiting-browser`, `waiting-code`, `done`, `failed`, or
-`cancelled`. Model access responses do not return stored keys. Use
+`cancelled`. Model access responses never return a full stored key, only a masked hint. Use
 `checkOnly: true` to check an API key without saving it.
 
 Each model row identifies one eligible `(source, provider, model)` and reports

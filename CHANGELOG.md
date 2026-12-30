@@ -11,6 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The model provider setup and the **Model access** dialog list each saved API key with its provider and a masked hint, such as `sk-o…7f2c`. The setup section header shows how many keys are saved. The full key stays in the gateway.
 - A superadmin can update a linked gateway through the link, with no shell on the server. Set `"selfUpdate": true` in `mage.json` to allow it. The gateway builds the new release while it stays online, waits for working agents, and restarts in the same process. The routes are `/api/admin/gateway-update` ([upgrades](docs/self-hosting.md#update-from-the-ui)). The page in Settings comes later. Each server needs one more update by hand, to the first release that has this feature.
 - Items of extensions on linked gateways show in the sidebar and on the group page, with the name of their gateway. You can move, group, pin, open, rename and act on them. **New** and **Add** ask for the gateway when several have the entry. The gateway API gives the items in the `linked` field of `GET /api/me/sidebar-extensions` ([linked gateways](docs/linked-gateways.md#extension-items-of-a-linked-gateway)).
 - The **New task** form on Open loops takes files, from a paperclip button and by drag and drop. A linked gateway must also have this version to take files for its agents.

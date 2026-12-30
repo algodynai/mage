@@ -413,3 +413,70 @@ it("names each extra CLI's tab and gives it the icon its extension ships", async
     getExtensionRuntime().publish([]);
   }
 });
+
+it("names each saved key and hints only at literal API keys", async () => {
+  const { createModelAccess } = await import("./model-access.js");
+  const file = path.join(home, "auth.json");
+  const long = "sk-or-invented-000000007f2c";
+  await fs.writeFile(file, JSON.stringify({ openrouter: { type: "api_key", key: long } }));
+  const { routes } = createModelAccess(home);
+  const read = async () => {
+    const text = await (await routes.request("/")).text();
+    return { text, owned: (JSON.parse(text) as { owned: unknown[] }).owned };
+  };
+  const first = await read();
+  expect(first.owned).toEqual([{ providerId: "openrouter", type: "api_key", name: "OpenRouter", keyHint: "sk-o…7f2c" }]);
+  expect(first.text).not.toContain(long);
+});
+
+it("shortens or drops the hint of short keys, references, commands and sign-ins", async () => {
+  const { createModelAccess } = await import("./model-access.js");
+  const keys = {
+    openai: "invented-key-00wxyz7", // 20
+    openrouter: "invented-19-chars-q",
+    google: "invented12ab",
+    zai: "invented11c",
+  };
+  const variableValue = "invented-variable-value-9999";
+  const commandOutput = "invented-command-output-8888";
+  const signIn = "invented-signin-access-token-7777";
+  const subscription = "sk-ant-oat-invented-subscription-6666";
+  vi.stubEnv("MAGE_TEST_SAVED_KEY", variableValue);
+  const saved = (key?: string) => ({ type: "api_key", ...(key !== undefined && { key }) });
+  await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({
+    ...Object.fromEntries(Object.entries(keys).map(([provider, key]) => [provider, saved(key)])),
+    deepseek: saved("$MAGE_TEST_SAVED_KEY"),
+    mistral: saved("${MAGE_TEST_SAVED_KEY}"),
+    opencode: saved(`!printf ${commandOutput}`),
+    groq: saved(),
+    anthropic: saved(subscription),
+    "openai-codex": { type: "oauth", access: signIn, refresh: `${signIn}-refresh`, expires: 4_102_444_800_000 },
+  }));
+  const { routes } = createModelAccess(home);
+  const text = await (await routes.request("/")).text();
+  const owned = (JSON.parse(text) as { owned: { providerId: string; name: string; keyHint?: string }[] }).owned;
+  expect(Object.fromEntries(owned.map((row) => [row.providerId, [row.name, row.keyHint]]))).toEqual({
+    openai: ["OpenAI", "inve…xyz7"],
+    openrouter: ["OpenRouter", "…-q"],
+    google: ["Google", "…ab"],
+    zai: ["Z.AI", undefined],
+    deepseek: ["DeepSeek", undefined],
+    mistral: ["Mistral", undefined],
+    opencode: ["OpenCode Zen", undefined],
+    groq: ["Groq", undefined],
+    anthropic: ["Anthropic", undefined],
+    "openai-codex": ["OpenAI Codex", undefined],
+  });
+  for (const secret of [...Object.values(keys), variableValue, commandOutput, signIn, subscription]) expect(text).not.toContain(secret);
+});
+
+it("shows the new hint after a key is replaced", async () => {
+  const { createModelAccess } = await import("./model-access.js");
+  await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "invented-old-key-000001111" } }));
+  const { routes } = createModelAccess(home, { checkKey: vi.fn(async () => true as const) });
+  const hint = async () => ((await (await routes.request("/")).json()) as { owned: { keyHint?: string }[] }).owned[0].keyHint;
+  expect(await hint()).toBe("inve…1111");
+  const saved = await routes.request("/api-key", { method: "POST", body: JSON.stringify({ provider: "openai", key: "fresh-replacement-key-2222", replace: true }) });
+  expect(saved.status).toBe(200);
+  expect(await hint()).toBe("fres…2222");
+});

@@ -59,6 +59,17 @@
   font: 500 12px/16px var(--font);
 }
 :is(.model-access-dialog, .model-access-page) .setup-ready::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+:is(.model-access-dialog, .model-access-page) .setup-saved-keys {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0 44px;
+  padding: 0;
+  list-style: none;
+  font: 400 12px/16px var(--font);
+}
+:is(.model-access-dialog, .model-access-page) .setup-saved-keys li { display: flex; justify-content: space-between; gap: 12px; }
+:is(.model-access-dialog, .model-access-page) .setup-saved-keys span { min-width: 0; overflow-wrap: anywhere; }
+:is(.model-access-dialog, .model-access-page) .setup-saved-keys code { flex: none; color: var(--ink-muted); font: 400 12px/16px var(--mono); }
 :is(.model-access-dialog, .model-access-page) :is(.setup-row-detail, .setup-key-form) {
   display: grid;
   justify-items: start;

@@ -152,7 +152,7 @@ it("shows a loading line on the first read and keeps the rows while it reads aga
 });
 
 it("places the Claude warning in its dialog row and restores the row action on cancel", async () => {
-  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: [], owned: [{ providerId: "anthropic", type: "oauth" }] });
+  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: [], owned: [{ providerId: "anthropic", type: "oauth", name: "Anthropic" }] });
   vi.mocked(readModels).mockResolvedValue([{
     provider: "anthropic", model: "haiku", name: "Haiku", source: "owned",
     credentialType: "oauth", default: false, ready: true, free: false,
@@ -247,7 +247,7 @@ it("shows three disclosure rows with subscriptions open and all six CLIs in orde
 it("shows N ready in a group header only when that group has a ready source", async () => {
   vi.mocked(readAccess).mockResolvedValue({
     ...noAccess, cliRuntimes: six(),
-    owned: [{ providerId: "openai-codex", type: "oauth" }],
+    owned: [{ providerId: "openai-codex", type: "oauth", name: "OpenAI Codex" }],
   });
   vi.mocked(readModels).mockResolvedValue([
     { provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false },
@@ -318,7 +318,7 @@ it("aborts a stalled sign-in poll on cancel and resumes polling a new sign-in at
   let pollSignal: AbortSignal | undefined;
   vi.mocked(readAccess).mockImplementation(async () => ({
     ...noAccess,
-    owned: owned ? [{ providerId: "openai-codex", type: "oauth" }] : [],
+    owned: owned ? [{ providerId: "openai-codex", type: "oauth", name: "OpenAI Codex" }] : [],
     cliRuntimes: [],
   }));
   vi.mocked(readModels).mockImplementation(async () => owned
@@ -378,7 +378,7 @@ it("times out a stalled sign-in status GET and resumes polling on the next tick"
   let firstSignal: AbortSignal | undefined;
   vi.mocked(readAccess).mockImplementation(async () => ({
     ...noAccess,
-    owned: owned ? [{ providerId: "openai-codex", type: "oauth" }] : [],
+    owned: owned ? [{ providerId: "openai-codex", type: "oauth", name: "OpenAI Codex" }] : [],
     cliRuntimes: [],
   }));
   vi.mocked(readModels).mockImplementation(async () => owned
@@ -453,7 +453,7 @@ it("keeps a failed Submit code alert visible across a waiting poll and clears it
   let answerAttempts = 0;
   vi.mocked(readAccess).mockImplementation(async () => ({
     ...noAccess,
-    owned: owned ? [{ providerId: "openai-codex", type: "oauth" }] : [],
+    owned: owned ? [{ providerId: "openai-codex", type: "oauth", name: "OpenAI Codex" }] : [],
     attempts: owned ? [] : [{ provider: "openai-codex", handle: "h1", state: "waiting-code" }],
     cliRuntimes: [],
   }));
@@ -543,7 +543,7 @@ it("keeps a failed Cancel alert visible across a waiting poll and clears it when
   let polls = 0;
   vi.mocked(readAccess).mockImplementation(async () => ({
     ...noAccess,
-    owned: owned ? [{ providerId: "openai-codex", type: "oauth" }] : [],
+    owned: owned ? [{ providerId: "openai-codex", type: "oauth", name: "OpenAI Codex" }] : [],
     attempts: owned ? [] : [{ provider: "openai-codex", handle: "h1", state: "waiting-code" }],
     cliRuntimes: [],
   }));
@@ -616,6 +616,68 @@ it("clears a transient poll error on the next waiting status response", async ()
     expect(row().queryByRole("alert")).toBeNull();
   } finally {
     vi.useRealTimers();
+    done();
+  }
+});
+
+const savedKeys: Awaited<ReturnType<typeof readAccess>>["owned"] = [
+  { providerId: "openrouter", type: "api_key", name: "OpenRouter", keyHint: "sk-o…7f2c" },
+  { providerId: "anthropic", type: "oauth", name: "Anthropic" },
+  { providerId: "openai", type: "api_key", name: "OpenAI", keyHint: "…9z" },
+];
+const keyList = (root: HTMLElement) => queryAllByRole(root, "list", { name: "Saved API keys" });
+const keyLines = (root: HTMLElement) => keyList(root).flatMap((list) => within(list).getAllByRole("listitem").map((item) => item.textContent));
+
+it("lists each saved API key with its hint under the key row, and counts them in the header", async () => {
+  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: [], owned: savedKeys });
+  vi.mocked(readModels).mockResolvedValue([]);
+  const { root, done } = mount();
+  try {
+    await waitFor(() => expect(keyLines(root)).toEqual(["OpenRoutersk-o…7f2c", "OpenAI…9z"]));
+    expect(getByRole(root, "region", { name: "A key from any provider" }).contains(keyList(root)[0])).toBe(true);
+    expect(getByText(root, "Add an API key").closest("summary")!.textContent).toContain("2 saved");
+  } finally {
+    done();
+  }
+});
+
+it("shows the same key list in the dialog, without a count, and a name alone for a key without a hint", async () => {
+  vi.mocked(readAccess).mockResolvedValue({
+    ...noAccess, cliRuntimes: [], owned: [...savedKeys, { providerId: "groq", type: "api_key", name: "Groq" }],
+  });
+  vi.mocked(readModels).mockResolvedValue([]);
+  const { root, done } = mount(true);
+  try {
+    await waitFor(() => expect(keyLines(root)).toEqual(["OpenRoutersk-o…7f2c", "OpenAI…9z", "Groq"]));
+    expect(getByRole(root, "region", { name: "API key" }).contains(keyList(root)[0])).toBe(true);
+    expect(root.textContent).not.toContain("saved");
+  } finally {
+    done();
+  }
+});
+
+it("adds a saved key to the list without a new mount", async () => {
+  let saved = false;
+  vi.mocked(readAccess).mockImplementation(async () => ({
+    ...noAccess, cliRuntimes: [], apiKeyProviders: [{ id: "openrouter", name: "OpenRouter" }],
+    owned: saved ? [savedKeys[0]] : [],
+  }));
+  vi.mocked(readModels).mockResolvedValue([]);
+  vi.mocked(request).mockImplementation(async () => { saved = true; return {}; });
+  const { root, done } = mount();
+  try {
+    fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Add a key" })));
+    // No saved key yet: no list and no count.
+    expect(keyList(root)).toEqual([]);
+    expect(getByText(root, "Add an API key", { selector: "summary span" }).closest("summary")!.textContent).toBe("Add an API key");
+    const form = within(await waitFor(() => getByRole(root, "form", { name: "Add an API key" })));
+    fireEvent.click(form.getByRole("button", { name: "Provider: Select a provider" }));
+    fireEvent.click(form.getByRole("option", { name: "OpenRouter" }));
+    fireEvent.input(form.getByLabelText("API key"), { target: { value: "invented-new-key" } });
+    fireEvent.click(form.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(keyLines(root)).toEqual(["OpenRoutersk-o…7f2c"]));
+    expect(getByText(root, "Add an API key", { selector: "summary span" }).closest("summary")!.textContent).toContain("1 saved");
+  } finally {
     done();
   }
 });

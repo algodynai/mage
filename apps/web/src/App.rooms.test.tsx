@@ -1311,6 +1311,7 @@ it("shows Unpin with the slashed thumbtack for a pinned room and only the pin it
   const menu = roomActions();
   const unpin = await menu.findByRole("button", { name: "Unpin" });
   expect(unpin.querySelector("svg.lucide-pin-off")).toBeTruthy();
+  expect(menu.queryByRole("button", { name: "Rename" })).toBeNull();
   expect(menu.queryByRole("button", { name: "Archive" })).toBeNull();
   expect(menu.queryByRole("button", { name: "Delete room…" })).toBeNull();
 });
@@ -1486,4 +1487,194 @@ it("names a room from the sidebar before its detail arrives, and opens a known r
   history.back();
   await page.findByRole("combobox", { name: "Message" });
   expect(page.queryByText("Loading room…")).toBeNull();
+});
+
+/** Opens the rename field of a room from its menu. `answer` answers the rename call of the gateway. */
+async function openRename(name: string, answer: (body: { name: string }) => Response | Promise<Response>, pinned = false) {
+  const id = name.toLowerCase();
+  const sent: unknown[] = [];
+  let current = name;
+  let held: Promise<Response> | undefined;
+  const list = () => Response.json({ items: [{ ...room, id, name: current, pinned, unread: false, working: false }] });
+  routes((url, init) => {
+    if (url === `/api/rooms/${id}` && init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body));
+      sent.push(body);
+      return Promise.resolve(answer(body)).then((response) => { if (response.ok) current = body.name; return response; });
+    }
+    if (url === "/api/rooms") return held ?? list();
+    if (url === "/api/me/sidebar-order") return Response.json({ agentIds: [], pinned: pinned ? ["room//" + id] : [] });
+  });
+  history.replaceState({}, "", "/");
+  dispose = render(() => <App />, root);
+  const sidebar = within(await within(root).findByRole("region", { name: "Your agents" }));
+  const open = async () => {
+    sidebar.getByLabelText(new RegExp(" menu$")).click();
+    (await roomActions().findByRole("button", { name: "Rename" })).click();
+    const field = await sidebar.findByRole<HTMLInputElement>("textbox", { name: "Room name" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    return field;
+  };
+  await sidebar.findByLabelText(name + " menu");
+  return {
+    sidebar, sent, open,
+    /** Holds all later list reads. `answerStale` answers the first of them with the old name. */
+    holdList() {
+      const stale = list();
+      const read = Promise.withResolvers<Response>();
+      held = read.promise;
+      const later = Promise.withResolvers<Response>();
+      return {
+        answerStale() { held = later.promise; read.resolve(stale); },
+        answerLater() { held = undefined; later.resolve(list()); },
+      };
+    },
+  };
+}
+
+const renamed = (body: { name: string }) => Response.json({ ...room, name: body.name });
+const type = (field: HTMLInputElement, value: string, key?: string) => {
+  fireEvent.input(field, { target: { value } });
+  if (key) fireEvent.keyDown(field, { key });
+};
+
+it("renames a room in place from its menu, with Enter", async () => {
+  const { sidebar, sent, open } = await openRename("Orchard", renamed);
+  sidebar.getByLabelText("Orchard menu").click();
+  const items = () => within(roomActions().getByRole("group", { name: "Orchard menu actions" }))
+    .getAllByRole("button").map((button) => button.textContent?.trim());
+  await waitFor(() => expect(items().slice(0, 2)).toEqual(["Pin to top", "Rename"]));
+  sidebar.getByLabelText("Orchard menu").click();
+
+  const field = await open();
+  expect(field.value).toBe("Orchard");
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 7]);
+  expect(field.maxLength).toBe(200);
+  expect(sidebar.queryByRole("link", { name: /Orchard/ })).toBeNull();
+  type(field, "  Apple orchard  ", "Enter");
+
+  const link = await sidebar.findByRole("link", { name: /Apple orchard/ });
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(sidebar.queryByRole("textbox", { name: "Room name" })).toBeNull();
+  expect(sidebar.getByLabelText("Apple orchard menu")).toBeTruthy();
+  expect(sent).toEqual([{ name: "Apple orchard" }]);
+});
+
+it("keeps the old name and says why when the gateway refuses a rename", async () => {
+  const { sidebar, open } = await openRename("Orchard", () => Response.json({ error: "Insufficient room access" }, { status: 403 }));
+  type(await open(), "Apple orchard", "Enter");
+  expect(await roomActions().findByText("Room could not be renamed. Insufficient room access")).toBeTruthy();
+  expect(sidebar.getByRole("link", { name: /Orchard/ })).toBeTruthy();
+});
+
+it.each([
+  ["Escape", "Apple orchard", "Escape"],
+  ["an empty name", "   ", "Enter"],
+  ["an unchanged name", " Orchard ", "Enter"],
+])("saves nothing for %s, and gives the focus back to the row", async (_case, value, key) => {
+  const { sidebar, sent, open } = await openRename("Orchard", renamed);
+  type(await open(), value, key);
+  const link = await sidebar.findByRole("link", { name: /Orchard/ });
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(sent).toEqual([]);
+});
+
+it("saves a new name when the field loses the focus", async () => {
+  const { sidebar, sent, open } = await openRename("Orchard", renamed);
+  const field = await open();
+  type(field, "Apple orchard");
+  field.blur();
+  expect(await sidebar.findByRole("link", { name: /Apple orchard/ })).toBeTruthy();
+  expect(sent).toEqual([{ name: "Apple orchard" }]);
+});
+
+it("renames a pinned room on its tile, and pointer moves in the field start no drag", async () => {
+  const { sidebar, sent, open } = await openRename("Orchard", renamed, true);
+  const shelf = within(await sidebar.findByRole("region", { name: "Pinned" }));
+  const field = await open();
+  expect(shelf.getByRole("textbox", { name: "Room name" })).toBe(field);
+  field.dispatchEvent(Object.assign(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }),
+    { pointerType: "mouse", pointerId: 1, isPrimary: true }));
+  window.dispatchEvent(Object.assign(new MouseEvent("pointermove", { clientX: 90, clientY: 90 }), { pointerId: 1 }));
+  expect(document.querySelector(".durable-agent-drag-card")).toBeNull();
+  type(field, "Apple orchard", "Enter");
+  expect(await shelf.findByRole("link", { name: /Apple orchard/ })).toBeTruthy();
+  expect(sent).toEqual([{ name: "Apple orchard" }]);
+});
+
+it("keeps the confirmed name when a list read that started earlier answers late", async () => {
+  const { sidebar, open, holdList } = await openRename("Orchard", renamed);
+  const field = await open();
+  const reads = holdList();
+  window.dispatchEvent(new Event("focus"));
+  type(field, "Apple orchard", "Enter");
+  expect(await sidebar.findByRole("link", { name: /Apple orchard/ })).toBeTruthy();
+  reads.answerStale();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(sidebar.getByRole("link", { name: /Apple orchard/ })).toBeTruthy();
+  reads.answerLater();
+});
+
+async function renameLinkedRoom(answer: (body: { name: string }) => Response) {
+  const linked = "/api/relay/gateways/Studio/api/rooms";
+  const sent: unknown[] = [];
+  let name = "Grove";
+  routes((url, init) => {
+    if (url === "/api/relay/gateways") return Response.json({ gateways: [{ name: "Studio" }] });
+    if (url === linked) return Response.json({ items: [{ ...room, id: "grove@Studio", name, pinned: false, unread: false, working: false }] });
+    if (url === linked + "/grove" && init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body));
+      sent.push(body);
+      const response = answer(body);
+      if (response.ok) name = body.name;
+      return response;
+    }
+  });
+  history.replaceState({}, "", "/");
+  dispose = render(() => <App />, root);
+  const sidebar = within(await within(root).findByRole("region", { name: "Your agents" }));
+  (await sidebar.findByLabelText("Grove menu")).click();
+  (await roomActions().findByRole("button", { name: "Rename" })).click();
+  type(await sidebar.findByRole<HTMLInputElement>("textbox", { name: "Room name" }), "Cedar grove", "Enter");
+  return { sidebar, sent };
+}
+
+it("renames a room on a linked gateway", async () => {
+  const { sidebar, sent } = await renameLinkedRoom(renamed);
+  expect(await sidebar.findByRole("link", { name: /Cedar grove/ })).toBeTruthy();
+  expect(sent).toEqual([{ name: "Cedar grove" }]);
+});
+
+const tooOld = "The gateway “Studio” is too old to rename a room. Update it, then try again.";
+const noAnswer = "The gateway “Studio” did not answer.";
+
+it.each([
+  ["a plain 404 of an old gateway", () => new Response("404 Not Found", { status: 404 }), tooOld],
+  ["a plain 405 of an old gateway", () => new Response(null, { status: 405 }), tooOld],
+  ["a linked gateway that is away", () => Response.json({ error: "gateway_offline" }, { status: 502 }), noAnswer],
+  ["a refusal that is only a code", () => Response.json({ error: "forbidden" }, { status: 403 }), "Room could not be renamed."],
+  ["a room that is gone", () => Response.json({ error: "Room not found" }, { status: 404 }),
+    "Room could not be renamed. Room not found"],
+])("keeps the old name and explains %s", async (_case, answer, message) => {
+  const { sidebar } = await renameLinkedRoom(answer);
+  expect(await roomActions().findByText(message)).toBeTruthy();
+  expect(sidebar.getByRole("link", { name: /Grove/ })).toBeTruthy();
+});
+
+it("shows a name that another member changed on the open room page", async () => {
+  let name = "Orchard";
+  routes((url) => {
+    if (url === "/api/rooms") return Response.json({ items: [{ ...room, role: "write", name, pinned: false, unread: false, working: false }] });
+    if (url === path) return Response.json({ ...room, role: "write", name });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  expect(await page.findByRole("heading", { name: /Orchard/, level: 1 })).toBeTruthy();
+  await page.findByRole("link", { name: /Orchard/ });
+  await waitFor(() => expect(Socket.sockets.some((socket) => socket.onmessage)).toBe(true));
+  name = "Apple orchard";
+  for (const socket of Socket.sockets) socket.frame({ type: "room_activity" });
+  expect(await page.findByRole("heading", { name: /Apple orchard/, level: 1 })).toBeTruthy();
+  expect(page.getByRole("link", { name: /Apple orchard/ })).toBeTruthy();
+  await waitFor(() => expect(document.title).toContain("Apple orchard"));
 });

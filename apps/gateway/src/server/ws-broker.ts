@@ -182,7 +182,7 @@ export class WsBroker {
     });
     if (unsubscribe) this.disposers.push(unsubscribe);
     const offRooms = this.options.rooms?.onEvent((event) => {
-      if (event.type === "agentStatus" || event.type === "threadAppended" || event.type === "threadRead") {
+      if (event.type === "agentStatus" || event.type === "threadAppended" || event.type === "threadRead" || event.type === "renamed") {
         // A read mark concerns only the person who read.
         this.broadcastRoomActivity(event.roomId, authAdapter.isMultiUserEnabled(), event.type === "threadRead" ? event.userId : undefined);
       }

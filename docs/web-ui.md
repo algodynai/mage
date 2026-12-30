@@ -342,6 +342,8 @@ A run of an agent on a linked gateway shows its steps and files in the run detai
 
 The Durable sidebar lists rooms above Agents. Use **+** beside Rooms to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu to keep it near the top. While an agent works in a room or in one of its threads, the room shows a spinner in place of the unread dot.
 
+The owner renames a room with **Rename** in its row menu, also on a pinned tile. A text field takes the place of the name. Enter or a click outside saves, and Escape cancels. An empty name keeps the old one. The name has at most 200 characters. Everyone in the room sees the new name without a reload. It also works for a room on a linked gateway. If that gateway is too old, the old name stays and a message asks you to update it.
+
 Mention a room agent in the composer to request a reply. Agents can mention each other too, and the runs that they start show in the room and on the Agent Conversations page. Open the mention pill to check its status or view the run, or use **View run** in the action row under an agent reply. Message actions show on hover or keyboard focus, and on tap without hover. The **Room** button opens people, agents, instructions, shared files, and notes. Owners can share rooms on multi-user gateways. In the Agents section, the owner has the **Agents can read your private chats** switch, off by default. Owners and editors can edit instructions and notes. A click on a file card, or on a file in the Room panel, opens the file beside the conversation. HTML previews are isolated from the app, and can load fonts, styles and scripts from jsDelivr, cdnjs, unpkg and Google Fonts.
 
 #### Room threads

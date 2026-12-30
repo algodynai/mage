@@ -351,7 +351,7 @@ export class DurableWeb {
     if (!this.closing && event.type === "roomDeleted") {
       void this.questions.dropRoom(event.roomId).catch((error: unknown) => logError("Could not remove room questions", error));
     }
-    if (!this.rooms || this.closing || event.type === "accessChanged" || event.type === "agentStatus" || event.type === "threadRead") return;
+    if (!this.rooms || this.closing || event.type === "accessChanged" || event.type === "agentStatus" || event.type === "threadRead" || event.type === "renamed") return;
     const { roomId } = event;
     const threadId = event.type === "threadAppended" || event.type === "resume" ? event.threadId : undefined;
     // A reconnect also wakes the threads of the room, so an answer finished during the outage is published.

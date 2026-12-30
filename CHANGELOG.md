@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - The sidebar activity API (`GET /api/me/agent-activity`) now lists all open threads of your agents, rooms and linked gateways, with the unread and working state of each, and the unread state of Main. A read of a thread on one device now tells your other devices at once. Replies from before the update do not count as unread. The web app does not show this list yet. ([API](docs/api.md#open-threads))
 - The gateway can save one mixed order of agents, rooms, threads and groups for each account, with group contents and pins (`GET`/`PUT /api/me/sidebar-arrangement`). Your current groups and pins move over. No screen changes yet.
+- The owner can rename a room from its menu in the sidebar, also on a linked gateway. Everyone in the room sees the new name without a reload.
 
 ## v0.34.0 — Open loops and remote access
 

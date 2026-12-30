@@ -199,6 +199,17 @@ describe("configuration transport", () => {
     }
   });
 
+  it("relays a room rename with its name to the owning gateway", async () => {
+    const response = await app.request(`${prefix()}/api/rooms/orchard`, {
+      ...json({ name: "Apple orchard" }), method: "PATCH",
+    });
+    expect(response.status).toBe(200);
+    expect(records.at(-1)?.url.href).toBe("https://east.test/api/rooms/orchard");
+    expect(records.at(-1)?.init.method).toBe("PATCH");
+    expect(JSON.parse(records.at(-1)!.body)).toEqual({ name: "Apple orchard" });
+    expect(localCalls).toEqual([]);
+  });
+
   it("relays room archiving and the archived room list to the owning gateway", async () => {
     for (const method of ["PUT", "DELETE"]) {
       const response = await app.request(`${prefix()}/api/rooms/orchard/archive`, { method });

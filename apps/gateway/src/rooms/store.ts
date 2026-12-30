@@ -132,6 +132,7 @@ export type RoomEvent =
   /** The read mark of a thread moved for one person. */
   | { type: "threadRead"; roomId: string; userId: string }
   | { type: "ownerHistoryChanged"; roomId: string }
+  | { type: "renamed"; roomId: string }
   | { type: "agentAdded"; roomId: string; agentId: string }
   | { type: "mirrorSynced"; roomId: string; agentId: string }
   | { type: "agentRemoved"; roomId: string; agentId: string; membership: RoomMembership }
@@ -504,6 +505,14 @@ export class RoomStore {
     }
     for (const { id: agentId } of agents) this.emit({ type: "agentAdded", roomId: project.id, agentId });
     return { id: project.id, name: project.name, role: "owner", ownerUserId, archived: false };
+  }
+
+  /** The name of a room is the name of the chat project of its owner. Returns undefined if the user no longer owns it. */
+  async rename(id: string, userId: string, name: string): Promise<RoomSummary | undefined> {
+    const project = await this.projects(userId).update(id, { name }, () => this.roleOf(id, userId) === "owner");
+    if (!project) return;
+    this.emit({ type: "renamed", roomId: id });
+    return { id, name: project.name, role: "owner", ownerUserId: userId, archived: this.isArchived(id) };
   }
 
   roleOf(id: string, userId: string): RoomSummary["role"] | undefined {

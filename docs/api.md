@@ -1491,6 +1491,7 @@ available independently of the Durable mode preference.
 | `GET /api/rooms/:roomId` | | `{ id, name, role, ownerUserId, archived, owner, shares, people, agents }` |
 | `GET /api/rooms/:roomId/agent-avatar?agent=<id>@<gateway>&v=<version>` | | A borrowed member's image, for any reader of the room. Same response as `borrowable-avatar`. |
 | `DELETE /api/rooms/:roomId` | | `{ ok: true }` |
+| `PATCH /api/rooms/:roomId` | `{ name }` | `{ id, name, role, ownerUserId, archived }`. Owner only. The name has 1 to 200 characters after a trim, else 400. Another member gets 403 and an outsider 404. It sends `room_activity` to the people of the room and starts no agent. A linked gateway without this route answers a plain 404. |
 | `PATCH /api/rooms/:roomId/sharing` | `{ shares }` | `{ shares }` |
 | `GET /api/rooms/:roomId/{instructions,notes}` | | `{ text }` |
 | `PUT /api/rooms/:roomId/{instructions,notes}` | `{ text }` | `{ text }` |

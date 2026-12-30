@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { listDashboardRecipients } from "../canvas/http-auth.js";
 import { fileListItem, uploadProjectFile } from "../chat-projects/file-http.js";
-import { deleteChatProject } from "../chat-projects/routes.js";
+import { deleteChatProject, validName } from "../chat-projects/routes.js";
 import { getAgent, getAgents } from "../config/index.js";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { parseDurableWebSend, type WebSender } from "../durable/contract.js";
@@ -159,6 +159,13 @@ export function createRoomRoutes(deps: {
       ...(members.length > 0 && !agents.length && { hasAgents: true }),
     });
   }));
+
+  routes.patch("/rooms/:roomId", roomRoute(async (c, rooms, room, userId) => {
+    const body = await c.req.json().catch(() => null);
+    if (!validName(body?.name)) return c.json({ error: "Invalid room name" }, 400);
+    const renamed = await rooms.rename(room.id, userId, body.name);
+    return renamed ? c.json(renamed) : notFound(c);
+  }, "owner"));
 
   routes.patch("/rooms/:roomId/sharing", roomRoute(async (c, rooms, room, userId) => {
     const parsed = sharing.safeParse(await c.req.json().catch(() => null));

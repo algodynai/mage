@@ -388,6 +388,9 @@ function RoomView(props: { room: RoomRef }) {
   createEffect(on(() => roomRow()?.role, (role, previous) => {
     if (!lost && (role || previous) && detail() && role !== detail()?.role) void loadDetail();
   }, { defer: true }));
+  createEffect(on(() => roomRow()?.name, (name) => {
+    if (!lost && name && detail() && name !== detail()?.name) void loadDetail();
+  }, { defer: true }));
   createEffect(() => {
     const name = detail()?.name;
     if (name) document.title = documentTitle({ pathname: roomHref(room), roomName: name, brandingName: capabilities.branding?.name });

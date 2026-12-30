@@ -11,6 +11,7 @@ import { stripBase } from "../../lib/path";
 import { sidebarArrangement } from "../../lib/sidebar-arrangement";
 import { Icon, type IconName } from "../ui/Icon";
 import type { SidebarEntry, SidebarHost, SidebarItem, SidebarSourceFactory } from "./items";
+import { EntryMenu } from "./EntryMenu";
 import "../DurableAgentList.css";
 import "../RemoteAgentMark.css";
 
@@ -1065,13 +1066,7 @@ export function SidebarList(props: {
       </Show>
       <div class="durable-new-row">
         <props.Menu list label="New" trigger={<><span class="durable-new-icon"><Icon name="plus" aria-hidden="true" /></span>New</>}>
-          <For each={entries()}>{(entry) => (
-            <Show when={entry.href} fallback={
-              <button class="session-action" type="button" disabled={entry.label === "New group" && !ready()} onClick={() => entry.run?.()}>
-                <Icon name={entry.icon} aria-hidden="true" />{entry.label}
-              </button>
-            }>{(href) => <A class="session-action" href={href()}><Icon name={entry.icon} aria-hidden="true" />{entry.label}</A>}</Show>
-          )}</For>
+          <EntryMenu entries={entries()} disabled={(entry) => entry.label === "New group" && !ready()} />
         </props.Menu>
       </div>
       <div class="sessions-list" classList={{ "is-dragging": dragging() }} role="list" aria-describedby={hintId} aria-busy={pendingSaves() > 0 || !ready()} ref={list}

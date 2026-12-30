@@ -48,7 +48,16 @@ export type SidebarItem = {
   readonly footnote?: () => JSX.Element;
 };
 
-export type SidebarEntry = { label: string; icon: IconName; order: number; href?: string; run?: () => void };
+export type SidebarEntry = {
+  label: string;
+  icon: IconName;
+  order: number;
+  href?: string;
+  run?: () => void;
+  /** A question with its answers, under a title. An entry with them has no `href` and no `run`. */
+  title?: string;
+  choices?: { label: string; href: string }[];
+};
 
 /** The items of one kind. */
 export type SidebarSource = {

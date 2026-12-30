@@ -1,8 +1,9 @@
 import { Icon } from "../ui/Icon";
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { ExtensionViewError, prepareExtensionView, releaseExtensionView } from "../../api/extension-views";
 import { Button } from "../ui/Button";
 import frameViewStyles from "./FrameView.css?inline";
+import type { FrameControls } from "./FrameView";
 
 const PREPARE_TIMEOUT_MS = 10_000;
 const errors: Record<string, string> = {
@@ -16,6 +17,10 @@ type Props = {
   mode: "inline" | "panel";
   onExpand?: () => void;
   onCollapse?: () => void;
+  /** Replaces the built-in toolbar. It gets the reload of the view. */
+  renderHeader?: (controls: FrameControls) => JSX.Element;
+  /** A message that the window of this frame sends. Its origin is opaque, so the window is the check. */
+  onMessage?: (data: unknown) => void;
 };
 
 export function RemoteExtensionFrameView(props: Props) {
@@ -63,22 +68,35 @@ export function RemoteExtensionFrameView(props: Props) {
     });
   }));
 
+  let frame: HTMLIFrameElement | undefined;
+  const receive = (event: MessageEvent) => {
+    if (frame?.isConnected && event.source === frame.contentWindow) props.onMessage?.(event.data);
+  };
+  window.addEventListener("message", receive);
+  onCleanup(() => window.removeEventListener("message", receive));
+
+  /** A view is still being prepared, so there is nothing to reload. */
+  const preparing = () => !pageUrl() && !error();
+  const reload = () => setAttempt((n) => n + 1);
   const panel = () => props.mode === "panel";
   const toggle = () => panel() ? props.onCollapse : props.onExpand;
   const toggleLabel = () => panel() ? "Collapse" : "Expand";
 
-  return (
+  return (<>
+    {props.renderHeader?.({ loading: preparing, reload })}
     <section class="frame-view" classList={{ "frame-view-panel": panel() }}>
-      <header class="frame-view-header">
-        <Icon name="app-window" aria-hidden="true" />
-        <strong>{props.target.title}</strong>
-        <Button variant="ghost" icon="rotate-cw" aria-label="Reload" title="Reload"
-          disabled={!pageUrl() && !error()} onClick={() => setAttempt((n) => n + 1)}>{null}</Button>
-        <Show when={toggle()}>
-          <Button variant="ghost" icon={panel() ? "minimize-2" : "maximize-2"}
-            aria-label={toggleLabel()} title={toggleLabel()} onClick={() => toggle()?.()}>{null}</Button>
-        </Show>
-      </header>
+      <Show when={!props.renderHeader}>
+        <header class="frame-view-header">
+          <Icon name="app-window" aria-hidden="true" />
+          <strong>{props.target.title}</strong>
+          <Button variant="ghost" icon="rotate-cw" aria-label="Reload" title="Reload"
+            disabled={preparing()} onClick={reload}>{null}</Button>
+          <Show when={toggle()}>
+            <Button variant="ghost" icon={panel() ? "minimize-2" : "maximize-2"}
+              aria-label={toggleLabel()} title={toggleLabel()} onClick={() => toggle()?.()}>{null}</Button>
+          </Show>
+        </header>
+      </Show>
       <Show when={error()}>
         <p class="frame-view-error" role="status">{error()}</p>
       </Show>
@@ -87,12 +105,12 @@ export function RemoteExtensionFrameView(props: Props) {
       </Show>
       <Show when={pageUrl()}>
         {(url) => (
-          <iframe title={`${props.target.title} view`} src={url()} onLoad={() => setLoaded(true)}
+          <iframe ref={frame} title={`${props.target.title} view`} src={url()} onLoad={() => setLoaded(true)}
             sandbox="allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
             referrerpolicy="no-referrer" />
         )}
       </Show>
       <style>{frameViewStyles}</style>
     </section>
-  );
+  </>);
 }

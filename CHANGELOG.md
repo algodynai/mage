@@ -11,7 +11,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
-- The gateway API gives the extension items of linked gateways, in the `linked` field of `GET /api/me/sidebar-extensions`. You can order, group and pin them, and the relay forwards their renames and row actions. The web app does not show them yet ([linked gateways](docs/linked-gateways.md#extension-items-of-a-linked-gateway)).
+- Items of extensions on linked gateways show in the sidebar and on the group page, with the name of their gateway. You can move, group, pin, open, rename and act on them. **New** and **Add** ask for the gateway when several have the entry. The gateway API gives the items in the `linked` field of `GET /api/me/sidebar-extensions` ([linked gateways](docs/linked-gateways.md#extension-items-of-a-linked-gateway)).
 - The **New task** form on Open loops takes files, from a paperclip button and by drag and drop. A linked gateway must also have this version to take files for its agents.
 - Items of extensions show in the sidebar and on the group page. You can move, group and pin them, rename them and run their actions. A click opens the page of the item next to the sidebar, and **New** and **Add** have the entries of extensions. Pages can open an item or report a new one with two messages ([extension docs](docs/extensions.md#sidebar-items)).
 - **Show threads as tabs** in Settings > General, on by default. When it is off, each open thread is its own item in the sidebar that you can move, group and pin. Agent and room pages then have no tab bar, and their **Threads** menu is in the header. Close a thread from its row or its header, with **Undo** to put it back at its old place. Delete shows only on closed threads. A linked gateway that sends no thread list keeps its tabs.

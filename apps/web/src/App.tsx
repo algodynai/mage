@@ -487,7 +487,7 @@ export default function App() {
         <Route path="/" component={HomeRoute} />
         <Route path="/open-loops" component={LazyOpenLoops} />
         <Route path="/groups/:groupId" component={LazyGroup} />
-        <Route path={["/items/new", "/items/:extension/:type/:id"]} component={LazyExtensionItem} />
+        <Route path={["/items/new", "/items/:extension/:type/:id", "/items/:gateway/:extension/:type/:id"]} component={LazyExtensionItem} />
         <Route path="/agents" component={AgentsRoute} preload={preloadAgents} />
         <Route path="/dashboards" component={LazyDashboards} preload={preloadDashboards} />
         <Route path="/artifacts" component={LazyArtifacts} />

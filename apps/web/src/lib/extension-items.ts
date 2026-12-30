@@ -5,6 +5,8 @@
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { API_BASE, apiFetch } from "../api/core";
 import { useDurableMode } from "../api/durable-mode";
+import { gatewayApiPath } from "../api/gateway";
+import { linkedAway } from "../api/rooms";
 import { sidebarArrangement } from "./sidebar-arrangement";
 import { capabilities } from "./capabilities";
 
@@ -21,15 +23,18 @@ export type ExtensionItem = {
   canRename?: boolean;
   actions?: { id: string; name: string; icon?: string; confirm?: string }[];
 };
-export type ExtensionAnswer = { id: string; name: string } & ({ status: "unavailable" } | {
+/** `gateway` is the name of the linked gateway. A local extension has none. */
+export type ExtensionAnswer = { id: string; name: string; gateway?: string } & ({ status: "unavailable" } | {
   status: "ok";
   types: { id: string; name: string; icon: string }[];
   entries: { name: string; icon: string; path: string }[];
   items: ExtensionItem[];
 });
 export type AnsweredExtension = Extract<ExtensionAnswer, { status: "ok" }>;
+type LinkedAnswer = { gateway: string } & ({ status: "unavailable" } | { status: "ok"; extensions: ExtensionAnswer[] });
 
-type State = { owner: string; extensions?: ExtensionAnswer[]; failed: boolean };
+/** `away` has the linked gateways that did not answer. */
+type State = { owner: string; extensions?: ExtensionAnswer[]; away: string[]; failed: boolean };
 
 const owner = () => capabilities.multiUser ? capabilities.user?.id : "local";
 const [state, setState] = createSignal<State>();
@@ -41,10 +46,11 @@ const current = () => {
 /** The last answer. A failed read keeps it. Undefined before the first answer. */
 export const extensionAnswers = () => current()?.extensions;
 export const extensionReadFailed = () => current()?.failed === true;
+export const awayGateways = () => current()?.away ?? [];
 export const answeredExtensions = () => (extensionAnswers() ?? []).filter((entry) => entry.status === "ok");
 
-export const extensionItemHref = (extension: string, type: string, id: string) =>
-  `/items/${[extension, type, id].map(encodeURIComponent).join("/")}`;
+export const extensionItemHref = (extension: string, type: string, id: string, gateway?: string) =>
+  `/items/${[...(gateway === undefined ? [] : [gateway]), extension, type, id].map(encodeURIComponent).join("/")}`;
 
 /** A key without a place would show at the top, then jump. So the order is read again before such a key shows. */
 async function placeNewKeys(extensions: ExtensionAnswer[]) {
@@ -60,13 +66,20 @@ async function readOnce(account: string) {
   try {
     const response = await apiFetch(`${API_BASE}/me/sidebar-extensions`, { signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error("Unable to load the items of extensions");
-    const { extensions } = await response.json() as { extensions: ExtensionAnswer[] };
-    if (!Array.isArray(extensions)) throw new Error("Invalid items of extensions");
+    const { extensions: local, linked = [] } = await response.json() as { extensions: ExtensionAnswer[]; linked?: LinkedAnswer[] };
+    if (!Array.isArray(local)) throw new Error("Invalid items of extensions");
+    // An extension is a gateway and an ID. The local ones come first.
+    const extensions = [...local, ...linked.flatMap((answer) => answer.status === "ok"
+      ? answer.extensions.map((extension) => ({ ...extension, gateway: answer.gateway })) : [])];
     await placeNewKeys(extensions);
-    if (owner() === account) setState({ owner: account, extensions, failed: false });
+    const away = linked.flatMap((answer) => answer.status === "ok" ? [] : [answer.gateway]);
+    const next = { owner: account, extensions, away, failed: false };
+    // An equal answer keeps the last one, so an open menu keeps its focus.
+    if (owner() === account) setState((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
   } catch {
     if (owner() === account) setState((previous) => ({
-      owner: account, extensions: previous?.owner === account ? previous.extensions : undefined, failed: true,
+      owner: account, extensions: previous?.owner === account ? previous.extensions : undefined,
+      away: previous?.owner === account ? previous.away : [], failed: true,
     }));
   }
 }
@@ -85,18 +98,25 @@ export function readExtensionItems(): Promise<void> {
   return done;
 }
 
-/** Renames an item or runs one of its actions. Rejects with the error text of the gateway. */
+/**
+ * Renames an item or runs one of its actions, on the gateway of the item. Rejects with a text that is ready
+ * to show: the text of the extension, or a sentence of the app. It never rejects with a code.
+ */
 export async function runExtensionAction(
-  target: { extension: string; type: string; id: string } & ({ rename: string } | { action: string }),
+  { gateway, ...target }: { gateway?: string; extension: string; type: string; id: string } & ({ rename: string } | { action: string }),
 ) {
+  const silent = gateway === undefined ? "The action failed." : `The gateway “${gateway}” did not answer.`;
   try {
-    const response = await apiFetch(`${API_BASE}/me/sidebar-extensions/action`, {
+    const response = await apiFetch(gatewayApiPath(gateway, "/api/me/sidebar-extensions/action"), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(target),
       signal: AbortSignal.timeout(20_000),
-    });
+    }).catch(() => { throw new Error(silent); });
     if (!response.ok) {
-      const body = await response.json().catch(() => undefined) as { error?: string } | undefined;
-      throw new Error(body?.error ?? "The action failed.");
+      const { error } = await response.json().catch(() => ({})) as { error?: string };
+      if (error && linkedAway.includes(error)) throw new Error(silent);
+      // The relay also answers with codes, which are words joined by "_". A local text shows as it is.
+      const code = gateway !== undefined && /^[a-z0-9]+(_[a-z0-9]+)+$/.test(error ?? "");
+      throw new Error(error && !code ? error : "The action failed.");
     }
   } finally {
     void readExtensionItems();
@@ -111,7 +131,9 @@ const onScreen = () => [...watchers].some((visible) => visible());
 function start() {
   const refresh = () => { if (!document.hidden && watchers.size) void readExtensionItems(); };
   const timer = window.setInterval(() => {
-    const missing = extensionReadFailed() || extensionAnswers()?.some((entry) => entry.status === "unavailable");
+    // A linked gateway can go away without a message, so its items are read again while it has any.
+    const missing = extensionReadFailed() || awayGateways().length > 0 ||
+      extensionAnswers()?.some((entry) => entry.gateway !== undefined || entry.status === "unavailable");
     if (missing && onScreen()) refresh();
   }, 15_000);
   window.addEventListener("focus", refresh);

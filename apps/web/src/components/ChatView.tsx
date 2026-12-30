@@ -37,6 +37,7 @@ import { DashboardDialogs } from "./chat/DashboardDialogs";
 import { artifactChatHref } from "./chat/artifactChatHref";
 import { createArtifactList } from "./chat/artifactList";
 import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
+import { CloseThreadButton } from "./chat/CloseThreadButton";
 import { DurableThreadTabs, HeaderThreadsMenu, createDurableThreads } from "./chat/DurableThreadTabs";
 import { ThreadCrumb } from "./chat/ThreadCrumb";
 import { threadsInSidebar } from "../lib/thread-items";
@@ -419,12 +420,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const thread = threadId();
     return thread ? "thread:" + thread : explicitSessionId();
   };
-  const switchThread = (id?: string) => {
+  const switchThread = (id?: string, options?: { replace: boolean }) => {
     if (id === threadId()) return;
     const query = new URLSearchParams(location.search);
     if (id) query.set("thread", id);
     else query.delete("thread");
-    navigate(location.pathname + (query.size ? `?${query}` : ""), { scroll: false });
+    navigate(location.pathname + (query.size ? `?${query}` : ""), { scroll: false, ...options });
   };
   const dashboardFromUrl = () => typeof searchParams.dashboard === "string" ? searchParams.dashboard : undefined;
   if (dashboardFromUrl() && searchParams.new === "1" && !explicitSessionId()) startNewChat(params.agentId);
@@ -1996,6 +1997,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const id = threadId();
     return id ? threads.items().find((thread) => thread.id === id)?.title ?? "Thread" : undefined;
   };
+  /** The thread on screen that can be closed from the header. */
+  const closable = () => !threadsApart() || threads.draftActive() ? undefined
+    : threads.items().find((thread) => thread.id === threadId() && !thread.closed)?.id;
   let toolbarRef!: HTMLDivElement;
   const toolbar = () => (
     <div class="chat-toolbar" ref={toolbarRef}>
@@ -2038,6 +2042,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           face={<span class="thread-crumb-face" aria-hidden="true">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji" />
           </span>} />
+        <Show when={closable()} keyed>{(id) => <CloseThreadButton thread={{
+          id, gateway: agent()?.gateway, agentId: params.agentId!, agentName: agent()?.name ?? "the agent",
+        }} />}</Show>
       </Show>
       <Show when={!isPhone()}>
         <div class="chat-toolbar-tools">

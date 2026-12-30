@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addGroup, keepLeftOut, orderedGroups, move, reorder, step, ungroup, toTopOfGroup } from "./arrangement";
+import { addGroup, keepLeftOut, orderedGroups, move, reorder, step, ungroup, toTopOfGroup, restoreKey } from "./arrangement";
 
 describe("sidebar arrangement changes", () => {
   it("moves the items on screen in their own slots, and other keys keep their places", () => {
@@ -115,5 +115,26 @@ describe("toTopOfGroup", () => {
 
   it("changes nothing when the group is gone", () => {
     expect(toTopOfGroup(current, "agent/x", "gone")).toBe(current);
+  });
+});
+
+describe("restoreKey", () => {
+  const before = { items: ["a", "t", "b", "group/g"], pinned: ["b", "t", "a"], groups: [{ id: "g", name: "G", items: ["x", "t"] }] };
+
+  it("puts one key back in the list, the pins and its group, and keeps the other moves", () => {
+    const now = { items: ["b", "a", "group/g"], pinned: ["a", "b"], groups: [{ id: "g", name: "G", items: ["y", "x"] }] };
+    expect(restoreKey(now, before, "t")).toEqual({
+      items: ["b", "a", "t", "group/g"], pinned: ["a", "b", "t"], groups: [{ id: "g", name: "G", items: ["y", "x", "t"] }],
+    });
+  });
+
+  it("does not bring back another key that left, and drops the group place of a group that is gone", () => {
+    const now = { items: ["a"], pinned: [], groups: [] };
+    expect(restoreKey(now, before, "t")).toEqual({ items: ["a", "t"], pinned: ["t"], groups: [] });
+  });
+
+  it("moves a key that got a new place meanwhile", () => {
+    const now = { items: ["t", "a", "b"], pinned: [], groups: [] };
+    expect(restoreKey(now, before, "t").items).toEqual(["a", "t", "b"]);
   });
 });

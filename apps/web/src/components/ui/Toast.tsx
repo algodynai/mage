@@ -1,4 +1,5 @@
-import { onCleanup, onMount } from "solid-js";
+import { onCleanup, onMount, Show } from "solid-js";
+import "./Toast.css";
 
 export type ToastVariant = "error" | "info" | "success" | "warning";
 
@@ -78,6 +79,49 @@ export function ToastNotification(props: {
       >
         ×
       </button>
+    </div>
+  );
+}
+
+/** How long the message stays, when it has neither the focus nor the pointer. */
+const noticeStayMs = 6000;
+
+/** The message after a change that a person can take back. */
+export function ToastNotice(props: { message: string; action?: { label: string; run: () => void }; onClose: () => void }) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let focused = false;
+  let pointed = false;
+  const wait = () => {
+    clearTimeout(timer);
+    if (!focused && !pointed) timer = setTimeout(() => props.onClose(), noticeStayMs);
+  };
+  const act = () => {
+    const { run } = props.action!;
+    props.onClose();
+    run();
+  };
+  // Command or Control Z, except in a field with text: there it takes back the typing.
+  const keys = (event: KeyboardEvent) => {
+    if (!props.action || event.defaultPrevented || event.shiftKey || event.altKey || !(event.metaKey || event.ctrlKey)
+      || event.key.toLowerCase() !== "z") return;
+    const field = event.target instanceof Element
+      ? event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') : null;
+    if (field && ((field as HTMLInputElement).value || field.textContent)) return;
+    event.preventDefault();
+    act();
+  };
+  wait();
+  window.addEventListener("keydown", keys);
+  onCleanup(() => {
+    clearTimeout(timer);
+    window.removeEventListener("keydown", keys);
+  });
+  return (
+    <div class="toast-notice" data-testid="toast-notice"
+      onPointerEnter={() => { pointed = true; wait(); }} onPointerLeave={() => { pointed = false; wait(); }}
+      onFocusIn={() => { focused = true; wait(); }} onFocusOut={() => { focused = false; wait(); }}>
+      <span>{props.message}</span>
+      <Show when={props.action}>{(action) => <button type="button" onClick={act}>{action().label}</button>}</Show>
     </div>
   );
 }

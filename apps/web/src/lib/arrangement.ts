@@ -198,3 +198,16 @@ export function toTopOfGroup(current: Arrangement, key: string, groupId: string)
       .map((group) => group.id === groupId ? { ...group, items: [key, ...group.items] } : group),
   };
 }
+
+/** Puts `key` where `before` had it: in the list, the pins and its group. Each other key stays. */
+export function restoreKey(current: Arrangement, before: Arrangement, key: string): Arrangement {
+  const next = removeKey(current, key);
+  const only = (kept: string[], here: string[]) => kept.filter((other) => other === key || here.includes(other));
+  return keepLeftOut(next, {
+    items: only(before.items, next.items),
+    pinned: only(before.pinned, next.pinned),
+    groups: next.groups.map((group) => ({
+      ...group, items: only(before.groups.find((other) => other.id === group.id)?.items ?? [], group.items),
+    })),
+  });
+}

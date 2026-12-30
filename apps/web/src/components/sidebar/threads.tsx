@@ -13,24 +13,13 @@ import { sidebarArrangement } from "../../lib/sidebar-arrangement";
 import { threadsInSidebar } from "../../lib/thread-items";
 import { conversationUnread, roomConversationUnread, type Screen } from "../../lib/unread";
 import { AgentAvatarFill } from "../AgentAvatarFill";
+import { closeThreadWithUndo, seenThreads, threadKey, type ThreadTarget } from "../chat/thread-actions";
+import { impersonationStatus } from "../ImpersonationBanner";
 import type { SidebarItem, SidebarSourceFactory } from "./items";
 
 const prefix = "thread/";
 
-/** The key of docs/api.md: raw IDs, and an empty gateway for this one. */
-function threadKey(thread: OpenThread) {
-  const owner = thread.agentId !== undefined ? "agent" : "room";
-  const ownerId = rawAgentId(thread.agentId ?? thread.roomId!, thread.gateway);
-  return prefix + [thread.gateway ?? "", owner, ownerId, thread.id].map(encodeURIComponent).join("/");
-}
-
 type Owner = { agent: Agent; room?: undefined } | { room: SidebarRoom; agent?: undefined };
-
-/**
- * The open threads of the last answers, for each account. Its store is the key: a source can leave the page
- * with the phone sidebar, and the next one must know which threads closed since then.
- */
-const seenThreads = new WeakMap<object, Map<string, OpenThread>>();
 
 export function threadSource(props: {
   screen: Screen;
@@ -96,6 +85,17 @@ export function threadSource(props: {
         && (agentId !== undefined ? props.screen.agentId === agentId : props.screen.roomId === first.roomId);
       const unread = () => !selected() && (agentId !== undefined
         ? conversationUnread(agentId, id) : roomConversationUnread(room()!, id));
+      async function close() {
+        const target: ThreadTarget = agentId !== undefined
+          ? { id, gateway: first.gateway, agentId, agentName: ownerName() }
+          : { id, gateway: first.gateway, roomId: first.roomId! };
+        // The focus goes to the next row, or to the one before the last.
+        const keys = [...host.root().querySelectorAll<HTMLElement>("[data-key]")].map((row) => row.dataset.key!);
+        const at = keys.indexOf(key);
+        const neighbour = keys[at + 1] ?? keys[at - 1];
+        host.dismissMenu();
+        if (await closeThreadWithUndo(target) && neighbour) host.focus(neighbour);
+      }
       const avatar = () => <AgentAvatarFill avatar={holder().agent?.avatar} agentId={agentId!} draggable={false} />;
       return {
         key,
@@ -120,6 +120,11 @@ export function threadSource(props: {
             + (thread().working ? ", Working" : "");
         },
         get tooltip() { return [about(), thread().gateway, preview()].filter(Boolean).join(" · "); },
+        // The gateway refuses a close while an admin views the app as another person.
+        get actions() {
+          return impersonationStatus()?.active ? undefined
+            : [{ label: "Close thread", icon: "check" as const, run: () => void close() }];
+        },
         onClick: () => props.onSelect?.(),
         onIntent: (now) => { if (now && agentId !== undefined && !selected()) prefetchChat(agentId, id); },
       };

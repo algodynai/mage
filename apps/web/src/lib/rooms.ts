@@ -1,4 +1,4 @@
-import { batch, createEffect, createSignal, onCleanup, runWithOwner, untrack } from "solid-js";
+import { createEffect, createSignal, onCleanup, runWithOwner, untrack } from "solid-js";
 import { fetchGatewayList, type GatewayName } from "../api/gateway";
 import { listRooms, type RoomListRow, type RoomRef } from "../api/rooms";
 import { readStamp } from "./agent-activity";
@@ -10,24 +10,9 @@ const owner = () => capabilities.multiUser ? capabilities.user?.id : "local";
 const [snapshot, setSnapshot] = createSignal<{
   owner: string; lists: Map<GatewayName, SidebarRoom[]>; loaded: Set<GatewayName>;
 }>();
-const [loadedOwner, setLoadedOwner] = createSignal<string>();
 let revision = 0;
 
-// The empty state stands above the agents. Its place must be right from the first frame,
-// long before every linked gateway has answered, or the agents move under the pointer.
-const emptyKey = (account: string) => `mage:rooms-empty:${account}`;
-const [firstReadDone, setFirstReadDone] = createSignal<string>();
-/** The last visit found no rooms, and this visit does not know better yet. */
-export const roomsExpectedEmpty = () => {
-  const account = owner();
-  return account !== undefined && firstReadDone() !== account && localStorage.getItem(emptyKey(account)) === "1";
-};
 let reading: { owner: string; done: Promise<void>; next?: Promise<void> } | undefined;
-
-export const roomsLoaded = () => {
-  const account = owner();
-  return account !== undefined && loadedOwner() === account;
-};
 
 export function roomListLoaded(gateway: GatewayName): boolean {
   const current = snapshot();
@@ -43,7 +28,6 @@ export const sidebarRooms = () => {
 async function readLists(account: string) {
   const request = ++revision;
   if (snapshot()?.owner !== account) setSnapshot(undefined);
-  if (loadedOwner() !== account) setLoadedOwner(undefined);
   const update = (change: (lists: Map<GatewayName, SidebarRoom[]>, loaded: Set<GatewayName>) => void) => {
     if (owner() !== account || request !== revision) return;
     setSnapshot((previous) => {
@@ -61,14 +45,12 @@ async function readLists(account: string) {
         lists.set(gateway, rows.map((row) => ({ ...row, gateway, readStamp: stamp })));
         loaded.add(gateway);
       });
-      return true;
     } catch {
       // Keep this gateway's last list for display, but it no longer confirms absence.
       update((_, loaded) => loaded.delete(gateway));
-      return false;
     }
   };
-  const [defaultLoaded, discoveryLoaded] = await Promise.all([publish(undefined), (async () => {
+  await Promise.all([publish(undefined), (async () => {
     // This list outlives the page that asked for it, so the end of that page must not fail the read.
     const links = await runWithOwner(null, () => fetchGatewayList(AbortSignal.timeout(10_000)))!.catch(() => undefined);
     const previous = snapshot();
@@ -84,16 +66,7 @@ async function readLists(account: string) {
       });
     }
     await Promise.all(names.map(publish));
-    return links !== undefined;
   })()]);
-  if (owner() === account && request === revision) {
-    const loaded = defaultLoaded && discoveryLoaded;
-    if (loaded) localStorage.setItem(emptyKey(account), sidebarRooms().length ? "0" : "1");
-    batch(() => {
-      setLoadedOwner(loaded ? account : undefined);
-      setFirstReadDone(account);
-    });
-  }
 }
 
 /** Archived rooms of the default gateway and every linked gateway. A linked gateway that fails is named in `failed`. */

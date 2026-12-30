@@ -74,23 +74,19 @@ const without = (keys: string[], key: string) => keys.filter((other) => other !=
 const leaveGroups = (groups: ArrangementGroup[], key: string) =>
   groups.map((group) => ({ ...group, items: without(group.items, key) }));
 
+/** A new group is at the top. With a member, it takes the place of the member. */
 export function addGroup(current: Arrangement, group: { id: string; name: string }, member?: string): Arrangement {
+  const items = withPlaces(current.items, [member]);
+  const holder = member === undefined ? undefined : current.groups.find((other) => other.items.includes(member));
+  // A group cannot be in a group: a member of a group gives the place of that group.
+  const at = holder ? items.indexOf(groupKey(holder.id)) + 1 : member === undefined ? 0 : items.indexOf(member);
+  items.splice(Math.max(0, at), 0, groupKey(group.id));
   return {
-    items: [...withPlaces(current.items, [member]), groupKey(group.id)],
-    pinned: current.pinned,
+    items,
+    pinned: member ? without(current.pinned, member) : current.pinned,
     groups: [...(member ? leaveGroups(current.groups, member) : current.groups),
       { id: group.id, name: group.name, items: member ? [member] : [] }],
   };
-}
-
-export function moveGroup(current: Arrangement, id: string, step: number): Arrangement {
-  const keys = orderedGroups(current).map((group) => groupKey(group.id));
-  const from = keys.indexOf(groupKey(id));
-  const to = from + step;
-  if (from < 0 || to < 0 || to >= keys.length) return current;
-  keys.splice(from, 1);
-  keys.splice(to, 0, groupKey(id));
-  return { ...current, items: replaceSlots(withPlaces(current.items, keys), keys) };
 }
 
 /** Where to put a key: before or after another key. */
@@ -120,14 +116,66 @@ export function moveToGroup(current: Arrangement, key: string, groupId?: string)
   };
 }
 
+/** A list of the sidebar: the pins, the list itself (`{}`) or a group. */
+export type List = "pinned" | { group?: string };
+
+/** `order` is the list on screen after the move, with `key` in it. */
+export function move(current: Arrangement, key: string, to: List, order: string[]): Arrangement {
+  if (to === "pinned") return reorder(current.pinned.includes(key) ? current : pin(current, key), order, key, "pinned");
+  return reorder(moveToGroup(current, key, to.group), order, key, to.group === undefined ? undefined : { group: to.group });
+}
+
+/** The keys on screen, in each list. */
+export type View = { pinned: string[]; top: string[]; groups: Record<string, string[]> };
+
+const swapped = (keys: string[], from: number, to: number) => {
+  const next = [...keys];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
+};
+
+/** Where one keyboard step takes `key`. Undefined at the end of the pins or of the list. */
+export function step(view: View, key: string, by: -1 | 1, closed: Set<string>): { to: List; order: string[] } | undefined {
+  const pin = view.pinned.indexOf(key);
+  if (pin >= 0) {
+    const next = pin + by;
+    return next < 0 || next >= view.pinned.length ? undefined : { to: "pinned", order: swapped(view.pinned, pin, next) };
+  }
+  const group = Object.keys(view.groups).find((id) => view.groups[id]!.includes(key));
+  if (group !== undefined) {
+    const members = view.groups[group]!;
+    const next = members.indexOf(key) + by;
+    if (next >= 0 && next < members.length) return { to: { group }, order: swapped(members, next - by, next) };
+    const order = [...view.top];
+    const at = order.indexOf(groupKey(group));
+    // A pinned group has no row in the list: the item goes to the end that it moves to.
+    order.splice(at < 0 ? (by < 0 ? 0 : order.length) : at + Number(by > 0), 0, key);
+    return { to: {}, order };
+  }
+  const from = view.top.indexOf(key);
+  const neighbour = view.top[from + by];
+  if (from < 0 || neighbour === undefined) return undefined;
+  const into = !key.startsWith(groupKey("")) && neighbour.startsWith(groupKey("")) ? neighbour.slice(groupKey("").length) : undefined;
+  if (into !== undefined && !closed.has(into)) {
+    const members = view.groups[into] ?? [];
+    return { to: { group: into }, order: by > 0 ? [key, ...members] : [...members, key] };
+  }
+  return { to: {}, order: swapped(view.top, from, from + by) };
+}
+
 export function renameGroup(current: Arrangement, id: string, name: string): Arrangement {
   return { ...current, groups: current.groups.map((group) => group.id === id ? { ...group, name } : group) };
 }
 
+/** The items of the group take its place, in their order. */
 export function ungroup(current: Arrangement, id: string): Arrangement {
+  const members = current.groups.find((group) => group.id === id)?.items ?? [];
+  const items = current.items.filter((key) => !members.includes(key));
+  const at = items.indexOf(groupKey(id));
+  items.splice(Math.max(0, at), Number(at >= 0), ...members);
   return {
-    ...current,
-    items: without(current.items, groupKey(id)),
+    items,
+    pinned: without(current.pinned, groupKey(id)),
     groups: current.groups.filter((group) => group.id !== id),
   };
 }

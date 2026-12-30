@@ -10,6 +10,9 @@ Breaking changes are marked **⚠ BREAKING**.
 ## [Unreleased]
 
 ### Changed
+- The sidebar is one list of agents, rooms and groups that you arrange. Rooms can be in groups, groups can be pinned, one **New** menu adds agents, rooms and groups, and row menus have **Move to group**. The fixed Rooms and Agents sections are gone.
+
+### Changed
 
 - The sidebar now saves your pins, groups and order in the new mixed order. A new agent shows first under Agents. A move among the pins no longer changes the place of an agent after Unpin. A room pin that cannot be saved goes back, and you can pin a room only after the sidebar order loads.
 

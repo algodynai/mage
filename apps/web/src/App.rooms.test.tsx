@@ -783,7 +783,7 @@ it("does not offer a later run when an older page arrives with a stale working r
   } finally { refreshed.resolve(Response.json({ ...request, mentions: [{ agentId: "pilot", state: "ended" }] })); }
 });
 
-it("replaces the first-room hint and keeps the heading create button after pinning the room", async () => {
+it("keeps New after the first room is made and pinned", async () => {
   let created = false;
   routes((url, init) => {
     if (url !== "/api/rooms") return;
@@ -796,7 +796,8 @@ it("replaces the first-room hint and keeps the heading create button after pinni
   history.replaceState({}, "", "/");
   dispose = render(() => <App />, root);
   const sidebar = within(await within(root).findByRole("region", { name: "Your agents" }));
-  (await sidebar.findByRole("button", { name: "New room" })).click();
+  (await sidebar.findByLabelText("New")).click();
+  (await within(document.body).findByRole("button", { name: "New room" })).click();
   const dialog = within(await within(document.body).findByRole("dialog", { name: "New room" }));
   fireEvent.input(await dialog.findByLabelText("Name"), { target: { value: "Orchard" } });
   await vi.waitFor(() => expect(dialog.getByRole("button", { name: "Create room" }).hasAttribute("disabled")).toBe(false));
@@ -804,16 +805,16 @@ it("replaces the first-room hint and keeps the heading create button after pinni
   dialog.getByRole("button", { name: "Create room" }).click();
 
   expect(await sidebar.findByRole("link", { name: /#\s*Orchard/ })).toBeTruthy();
-  expect(sidebar.getByRole("button", { name: "New room" })).toBeTruthy();
+  expect(sidebar.getByLabelText("New")).toBeTruthy();
   expect(sidebar.queryByRole("button", { name: "Create a room" })).toBeNull();
   expect(sidebar.queryByText(/No rooms yet\./)).toBeNull();
   expect(location.pathname).toBe("/rooms/orchard");
 
   sidebar.getByLabelText("Orchard menu").click();
-  (await within(document.body).findByRole("button", { name: "Pin to top" })).click();
+  (await within(document.body).findByRole("button", { name: "Pin" })).click();
   const shelf = within(await sidebar.findByRole("region", { name: "Pinned" }));
   expect(await shelf.findByRole("link", { name: /Orchard/ })).toBeTruthy();
-  expect(sidebar.getByRole("button", { name: "New room" })).toBeTruthy();
+  expect(sidebar.getByLabelText("New")).toBeTruthy();
   expect(sidebar.queryByText(/No rooms yet\./)).toBeNull();
 });
 
@@ -995,7 +996,7 @@ it("offers no room pin, in the sidebar or the panel, when the arrangement cannot
   await sidebar.findByText("Agent order could not be loaded.");
   await page.findByRole("heading", { name: /Garden/, level: 1 });
   (await sidebar.findByLabelText("Garden menu")).click();
-  expect((await within(document.body).findByRole<HTMLButtonElement>("button", { name: "Pin to top" })).disabled).toBe(true);
+  expect((await within(document.body).findByRole<HTMLButtonElement>("button", { name: "Pin" })).disabled).toBe(true);
   sidebar.getByLabelText("Garden menu").click();
   fireEvent.click(page.getByRole("button", { name: "Room: agents and files" }));
   const panel = within(await page.findByRole("complementary", { name: "Room" }));
@@ -1031,7 +1032,8 @@ it("offers borrowed agents in both pickers and uses the raw mention in a room", 
   history.replaceState({}, "", "/");
   dispose = render(() => <App />, root);
   const page = within(root);
-  (await page.findByRole("button", { name: "New room" })).click();
+  (await page.findByLabelText("New")).click();
+  (await within(document.body).findByRole("button", { name: "New room" })).click();
   const dialog = within(await within(document.body).findByRole("dialog", { name: "New room" }));
   (await dialog.findByRole("checkbox", { name: /Iris.*ridge/ })).click();
   fireEvent.input(dialog.getByLabelText("Name"), { target: { value: "Orchard" } });
@@ -1280,10 +1282,10 @@ async function openRoomMenu(name: string, role: "owner" | "write" | "read", pinn
   return { sidebar, calls };
 }
 
-it("offers Pin to top, Archive and Delete room to the owner of a room", async () => {
+it("offers Pin, Archive and Delete room to the owner of a room", async () => {
   await openRoomMenu("Grove", "owner");
   const menu = roomActions();
-  const pin = await menu.findByRole("button", { name: "Pin to top" });
+  const pin = await menu.findByRole("button", { name: "Pin" });
   expect(pin.querySelector("svg.lucide-pin")).toBeTruthy();
   expect(menu.getByRole("button", { name: "Archive" })).toBeTruthy();
   expect(menu.getByRole("button", { name: "Delete room…" })).toBeTruthy();
@@ -1526,7 +1528,7 @@ it("renames a room in place from its menu, with Enter", async () => {
   sidebar.getByLabelText("Orchard menu").click();
   const items = () => within(roomActions().getByRole("group", { name: "Orchard menu actions" }))
     .getAllByRole("button").map((button) => button.textContent?.trim());
-  await waitFor(() => expect(items().slice(0, 2)).toEqual(["Pin to top", "Rename"]));
+  await waitFor(() => expect(items().slice(0, 5)).toEqual(["Pin", "Move to group", "Move up", "Move down", "Rename"]));
   sidebar.getByLabelText("Orchard menu").click();
 
   const field = await open();

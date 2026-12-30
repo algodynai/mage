@@ -1,3 +1,4 @@
+import type { LoopChange } from "./memory.js";
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -613,6 +614,11 @@ export class DurableWeb {
     allowed: () => boolean) {
     const host = await this.listedHost(agent);
     return host ? host.setMemoryLoopClosed(owner, key, topicId, closed, allowed) : "missing";
+  }
+
+  async changeMemoryLoop(agent: AgentConfig, key: string, topicId: string, change: LoopChange, allowed: () => boolean) {
+    const host = await this.listedHost(agent);
+    return host ? host.changeMemoryLoop(key, topicId, change, allowed) : false;
   }
 
   async loopClosedThreads(agent: AgentConfig, owner: string) {

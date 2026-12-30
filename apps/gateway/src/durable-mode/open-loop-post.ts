@@ -33,9 +33,17 @@ export const postBody = z.object({
 /** The reason of a close. The list shows one line of it. */
 export const closeReason = z.string().transform(oneLine).pipe(z.string().min(1, "give the reason in one line").max(2_000));
 export const withdrawBody = z.object({
-  key: key.optional(), id: z.string().trim().min(1).max(200).optional(), reason: closeReason,
+  key: key.optional(), id: z.string().trim().min(1).max(1_000).optional(), reason: closeReason,
   answered: z.boolean().optional(), person,
 }).refine((body) => (body.key === undefined) !== (body.id === undefined), { path: ["key"], message: "give key or id, exactly one" });
+/** A field of one line. */
+const line = (max: number) => z.string().transform(oneLine).pipe(z.string().min(1).max(max));
+const tagBody = z.object({
+  id: z.string().trim().min(1).max(1_000),
+  waitsOn: line(100).nullable(),
+  question: line(240).optional(),
+  due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDate, "due must be a real date").optional(),
+}).refine((body) => body.waitsOn === null || body.question !== undefined, { path: ["question"], message: "question is required with waitsOn" });
 const invalid = (error: z.ZodError) => error.issues.map(({ path, message }) => path.join(".") + ": " + message).join("; ");
 
 /** What the gateway knows about the run that posts. Nothing of it comes from the arguments of the call. */
@@ -142,6 +150,14 @@ export async function withdrawOpenLoop(run: PostingRun, args: unknown) {
   // In a room that nobody else reads, a key still reaches each item of each person.
   const limited = id !== undefined || (run.roomId !== undefined && host!.rooms!.othersMayRead(run.roomId, run.readerId!));
   if (limited && userId !== run.readerId) throw missing();
+  // The ID of a question or a posted item starts with q_. Each other ID can only be a memory loop.
+  if (id !== undefined && !id.startsWith("q_")) {
+    const { changeMemoryLoop } = await import("./open-loops-read.js");
+    const change = { action: "drop" as const, note: reason, ...(answered && { answered }) };
+    if (!await changeMemoryLoop(run, userId, run.roomId, id, change)) throw missing();
+    host?.questions.changed(run.agent.id, userId);
+    return { status: "withdrawn" };
+  }
   // Read before the list: a post that moves the item during that read then changes its place here.
   const before = limited ? await readStoredQuestions(CONFIG_DIR, account(userId)) : [];
   const shown = limited ? await (await import("./open-loops-read.js")).shownInRun(run, userId, run.roomId) : undefined;
@@ -153,6 +169,19 @@ export async function withdrawOpenLoop(run: PostingRun, args: unknown) {
   if (!await withdrawQuestion(CONFIG_DIR, account(userId), matches, { reason, ...(answered && { answered }) })) throw missing();
   host?.questions.changed(run.agent.id, userId);
   return { status: "withdrawn" };
+}
+
+/** Sets who a memory loop waits for. Only a run with a person can do it. */
+export async function tagOpenLoop(run: PostingRun, args: unknown) {
+  const parsed = tagBody.safeParse(args);
+  if (!parsed.success) throw refuse(invalid(parsed.error));
+  const { id, ...tag } = parsed.data;
+  const { changeMemoryLoop } = await import("./open-loops-read.js");
+  if (!run.readerId || !await changeMemoryLoop(run, run.readerId, run.roomId, id, { action: "tag", ...tag })) {
+    throw refuse("No item has this id.");
+  }
+  host?.questions.changed(run.agent.id, run.readerId);
+  return { status: "tagged" };
 }
 
 type JobTarget = { agent: AgentConfig; destination: DeliveryDestination; job: DeliveryJob };

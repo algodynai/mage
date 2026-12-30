@@ -59,7 +59,7 @@ import { turnPlanTools } from "./turn-plan.js";
 import { MemoryKeeper, type KeeperOptions, type ReadOpenQuestions, type TeamOutcomes } from "./keeper.js";
 import { packTeamOutcomes } from "./team-outcomes.js";
 import { createMemoryTools, runMemoryTool, type KeeperRunArgs, type MemoryAccess } from "./memory-tools.js";
-import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, setLoopClosed, threadDigest, type Topic, recentClosed, CLOSED_MS, type ClosedTopic } from "./memory.js";
+import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, setLoopClosed, threadDigest, type Topic, recentClosed, CLOSED_MS, type ClosedTopic, changeLoop, type LoopChange } from "./memory.js";
 import { durableHistoryIds, durableSessionHistory, type ReadableConversation } from "./session-history.js";
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied } from "./tools.js";
@@ -3416,6 +3416,14 @@ export class DurableHost {
     return this.harness.commit(async (tx) => {
       const memory = await tx.doc(MemoryDoc, key, null);
       return allowed() ? setLoopClosed(memory, topicId, closed, this.now(), `user:${owner}`) : "missing";
+    }, context);
+  }
+
+  /** `key` is a document that `loopMemory` gave for the person of the run. `allowed` checks the access again in the commit. */
+  changeMemoryLoop(key: string, topicId: string, change: LoopChange, allowed: () => boolean) {
+    return this.harness.commit(async (tx) => {
+      const memory = await tx.doc(MemoryDoc, key, null);
+      return allowed() && changeLoop(memory, topicId, change, this.now());
     }, context);
   }
 

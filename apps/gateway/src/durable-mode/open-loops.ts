@@ -61,7 +61,11 @@ export type OpenLoopsInput = {
   web: DurableWeb;
   /** Absent when the user cannot use rooms. */
   rooms?: RoomStore;
+  /** Gets what the list does not hold of each open memory loop, from the same read as the list. */
+  onMemoryLoop?: (id: string, details: MemoryLoopDetails) => void;
 };
+
+export type MemoryLoopDetails = { note: string; waitsOn?: string; teamParent?: string };
 
 const textLength = 240;
 /** `["a", agent, thread]` or `["r", room, thread]`. A run adds its agent, so it has no exchange. */
@@ -308,7 +312,10 @@ async function memoryDocuments({ web, rooms, userId }: OpenLoopsInput, agents: A
 async function memoryLoops(input: OpenLoopsInput): Promise<{ open: OpenLoop[]; closed: ClosedLoop[] }> {
   const user = input.userId ?? "local";
   const documents = await memoryDocuments(input, input.agents);
-  const loops = documents.map(({ agent, key, topics, closed, place, href: link }) => {
+  const loops = documents.map(({ agent, key, teamParent, topics, closed, place, href: link }) => {
+    for (const { id, note, waitsOn } of topics) {
+      input.onMemoryLoop?.(loopId("m", agent.id, key, id), { note, waitsOn, teamParent });
+    }
     const loop = ({ id, title, question, waitsOn, due, updatedAt }: LoopMemory["topics"][number]): OpenLoop => {
       // On a shared gateway, "user" names no person outside the private memory.
       const waiting = !!question && !!waitsOn && ((waitsOn === "user" && (key === "user:" + user || input.userId === undefined)) ||
@@ -338,13 +345,13 @@ async function memoryLoops(input: OpenLoopsInput): Promise<{ open: OpenLoop[]; c
 }
 
 /** The memory document of a memory item. Undefined for an unknown one and for a forbidden one. */
-async function memoryDocument(input: OpenLoopsInput, agentId: string, key: string) {
+export async function memoryDocument(input: OpenLoopsInput, agentId: string, key: string) {
   const agent = input.agents.find(({ id }) => id === agentId);
   return agent && (await memoryDocuments(input, [agent])).find((document) => document.key === key);
 }
 
 /** The agent, document and topic of a memory item ID. */
-function memoryId(id: string): { agentId: string; key: string; topicId: string } | undefined {
+export function memoryId(id: string): { agentId: string; key: string; topicId: string } | undefined {
   const parts = decodeId(id);
   if (parts?.length !== 4 || parts[0] !== "m" || !parts.every((part) => typeof part === "string")) return;
   const [, agentId, key, topicId] = parts as string[];

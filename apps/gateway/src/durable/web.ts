@@ -611,9 +611,9 @@ export class DurableWeb {
   }
 
   async setMemoryLoopClosed(agent: AgentConfig, owner: string, key: string, topicId: string, closed: boolean,
-    allowed: () => boolean) {
+    allowed: () => boolean, reply?: boolean) {
     const host = await this.listedHost(agent);
-    return host ? host.setMemoryLoopClosed(owner, key, topicId, closed, allowed) : "missing";
+    return host ? host.setMemoryLoopClosed(owner, key, topicId, closed, allowed, reply) : "missing";
   }
 
   async changeMemoryLoop(agent: AgentConfig, key: string, topicId: string, change: LoopChange, allowed: () => boolean) {

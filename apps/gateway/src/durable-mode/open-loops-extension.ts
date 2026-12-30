@@ -1,6 +1,7 @@
 import type { DeliverySink, Extension, ExtensionAgentToolContext } from "@mage/shared";
 import { z } from "zod";
 import { readOpenLoops } from "./open-loops-read.js";
+import { startOpenLoopsTidy, stopOpenLoopsTidy } from "./open-loops-tidy.js";
 import { openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, tagOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { durableAgentEligible } from "./resolve.js";
 
@@ -70,8 +71,10 @@ export const openLoopsExtension: Extension = {
   async start(ctx) {
     unregisterDeliverySink = ctx.registerDeliverySink("openLoops", jobSink,
       ({ agent, userId }) => openLoopOffer({ agent, config: ctx.getConfig(), userId }));
+    startOpenLoopsTidy(ctx);
   },
   async stop() {
+    stopOpenLoopsTidy();
     unregisterDeliverySink?.();
     unregisterDeliverySink = undefined;
   },
@@ -120,6 +123,7 @@ export const openLoopsExtension: Extension = {
             },
             question: text(240, "One sentence that makes sense without the chat. Required unless waitsOn is null."),
             due: { type: "string", description: "YYYY-MM-DD. Left out, the stored date stays." },
+            closeOrKeep: { type: "boolean", description: "True: asks to close or keep. Once per loop." },
           },
           required: ["id", "waitsOn"],
           additionalProperties: false,

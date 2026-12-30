@@ -23,7 +23,9 @@ export function recentClosed(doc: Readonly<Memory>, at: number): ClosedTopic[] {
 const topicKind = z.enum(["open", "decision", "digest"]);
 export type Topic = { id: string; kind: z.infer<typeof topicKind>; title: string; note: string; refs: string[]; createdAt?: number; updatedAt?: number;
   /** Only an open topic has these three. `waitsOn` is "user" or the name of a person. `due` is YYYY-MM-DD. */
-  waitsOn?: string; question?: string; due?: string };
+  waitsOn?: string; question?: string; due?: string;
+  /** The loop had a close-or-keep question. It stays for good: the question is asked once. */
+  closeOrKeep?: true };
 export type ClosedTopic = Topic & { closed: { by: string; at: number; reason?: string; answered?: boolean } };
 type Drift = { note: string; at: number; refs: string[] };
 type Plan = { goals: string[]; nextSteps: string[]; updatedAt: number | null };
@@ -85,11 +87,19 @@ function closedAfter(
 /**
  * A person closes an open loop, or undoes a close. `unchanged`: the loop is already there. `missing`: the
  * document has no open loop and no record of the last 7 days. The undo skips the cap, so the loop stays.
+ * A `reply` never closes a loop that had a close-or-keep question: after it, the loop waits for nobody.
  */
 export function setLoopClosed(
-  doc: Memory, id: string, closed: boolean, at: number, by: `user:${string}`,
+  doc: Memory, id: string, closed: boolean, at: number, by: `user:${string}`, reply?: boolean,
 ): "changed" | "unchanged" | "missing" {
-  const open = doc.topics.some((topic) => topic.id === id && topic.kind === "open");
+  const current = doc.topics.find((topic) => topic.id === id && topic.kind === "open");
+  const open = current !== undefined;
+  if (reply && closed && current?.closeOrKeep) {
+    // A second send of the same reply must not close the loop that the first one kept.
+    if (current.waitsOn === undefined) return "unchanged";
+    changeLoop(doc, id, { action: "tag", waitsOn: null }, at);
+    return "changed";
+  }
   // The store removes an old record only at the next close.
   const record = doc.closed?.filter((item) => item.id === id && at - item.closed.at <= CLOSED_MS).at(-1);
   if (closed && open) {
@@ -109,15 +119,19 @@ export function setLoopClosed(
 export type LoopChange =
   | { action: "drop"; note: string; answered?: boolean }
   /** `waitsOn: null` clears all three waiting fields. A `due` left out keeps the stored date. */
-  | { action: "tag"; waitsOn: string | null; question?: string; due?: string };
+  | { action: "tag"; waitsOn: string | null; question?: string; due?: string; closeOrKeep?: boolean };
 
-/** False when the document has no open loop with this ID. */
-export function changeLoop(doc: Memory, id: string, change: LoopChange, at: number): boolean {
+/** False when the document has no open loop with this ID. "asked": it had its one close-or-keep question before. */
+export function changeLoop(doc: Memory, id: string, change: LoopChange, at: number): boolean | "asked" {
   const topic = doc.topics.find((topic) => topic.id === id && topic.kind === "open");
   if (!topic) return false;
   if (change.action === "drop") editTopic(doc, { id, ...change }, at, "agent");
-  // No cap here: a tag must not remove another loop.
-  else doc.topics = doc.topics.map((item) => item === topic ? withWaiting({ ...topic, updatedAt: at }, change) : item);
+  else {
+    if (change.closeOrKeep && topic.closeOrKeep) return "asked";
+    const mark = change.closeOrKeep ? { closeOrKeep: true as const } : {};
+    // No cap here: a tag must not remove another loop.
+    doc.topics = doc.topics.map((item) => item === topic ? withWaiting({ ...topic, ...mark, updatedAt: at }, change) : item);
+  }
   return true;
 }
 
@@ -315,7 +329,7 @@ export function applyDailyCheck(
       reasons.set(topic.id, change.note.slice(0, MAX_NOTE_CHARS));
       topics.set(topic.id, withWaiting({ ...topic, kind: "digest", updatedAt: at }, {}));
       changed.add(topic.id);
-    } else if (topic.waitsOn === undefined && text(change.waitsOn) && text(change.question)) {
+    } else if (topic.waitsOn === undefined && !topic.closeOrKeep && text(change.waitsOn) && text(change.question)) {
       // The list shows a loop as waiting only with a person and a question, so a tag needs both.
       topics.set(topic.id, withWaiting({ ...topic, updatedAt: at }, { waitsOn: change.waitsOn, question: change.question }));
       changed.add(topic.id);

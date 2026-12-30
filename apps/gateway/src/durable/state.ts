@@ -36,6 +36,8 @@ export type BackgroundChild = {
   teamOwner?: string;
   /** The `Schedule` of a job run, as JSON. */
   schedule?: string;
+  /** A job run with no digest in Main and no source for the memory keeper. */
+  noTrace?: boolean;
   /** The agent that asked, for an agent run. */
   caller?: string;
   createdAt?: number;

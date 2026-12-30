@@ -9,7 +9,7 @@ import { openLoopExchange, readLoops, setOpenLoopHandled, type OpenLoopsInput } 
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
-const handledBody = z.object({ id: z.string().min(1), at: z.number().int().nonnegative(), handled: z.boolean(), thread: z.string().min(1).optional() });
+const handledBody = z.object({ id: z.string().min(1), at: z.number().int().nonnegative(), handled: z.boolean(), thread: z.string().min(1).optional(), reply: z.boolean().optional() });
 const outsideBody = z.object({ agent: z.string(), person: z.unknown().optional() }).passthrough();
 
 type OpenLoopDeps = {

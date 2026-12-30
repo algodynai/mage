@@ -48,6 +48,27 @@ export function setRoomPin(room: RoomRef, pinned: boolean) {
   return roomRequest<{ pinned: boolean }>(roomPath(room, "/pin"), { method: pinned ? "PUT" : "DELETE" });
 }
 
+// Codes of the relay for a linked gateway that it cannot reach.
+const linkedAway = ["gateway_offline", "remote_timeout", "unknown_gateway", "relay_unavailable"];
+
+/** Throws an error whose message is ready to show. It never contains an error code. */
+export async function renameRoom(room: RoomRef, name: string): Promise<RoomSummary> {
+  const { gateway } = room;
+  const failed = "Room could not be renamed.";
+  const silent = gateway === undefined ? failed : `The gateway “${gateway}” did not answer.`;
+  const response = await apiFetch(roomPath(room, ""), { signal: AbortSignal.timeout(15_000), ...json("PATCH", { name }) })
+    .catch(() => { throw new Error(silent); });
+  const body = await response.json().catch(() => undefined) as (RoomSummary & { error?: string }) | undefined;
+  if (response.ok && body) return body;
+  const error = body?.error;
+  if (gateway !== undefined && !error && (response.status === 404 || response.status === 405)) {
+    throw new Error(`The gateway “${gateway}” is too old to rename a room. Update it, then try again.`);
+  }
+  if (error && linkedAway.includes(error)) throw new Error(silent);
+  // A message of a gateway has words. One word alone, or words joined by "_", is a code.
+  throw new Error(error && /\s/.test(error) ? `${failed} ${error}` : failed);
+}
+
 export function archiveRoom(room: RoomRef, archived: boolean) {
   return roomRequest<{ archived: boolean }>(roomPath(room, "/archive"), { method: archived ? "PUT" : "DELETE" });
 }

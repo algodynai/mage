@@ -124,15 +124,18 @@ export function refreshRooms(): Promise<void> {
   return done;
 }
 
-// Publish the acknowledged flag before another layout save can read the old list.
-export function cacheRoomPin(room: RoomRef, pinned: boolean) {
+// Publish an acknowledged write before a list read that started earlier can bring the old value back.
+function cacheRoom(room: RoomRef, change: Partial<SidebarRoom>) {
   const current = snapshot();
   const rows = current?.lists.get(room.gateway);
   if (!current || current.owner !== owner() || !rows?.some((entry) => entry.id === room.id)) return;
   ++revision;
   setSnapshot({ ...current, lists: new Map(current.lists).set(room.gateway,
-    rows.map((entry) => entry.id === room.id ? { ...entry, pinned } : entry)) });
+    rows.map((entry) => entry.id === room.id ? { ...entry, ...change } : entry)) });
 }
+
+export const cacheRoomPin = (room: RoomRef, pinned: boolean) => cacheRoom(room, { pinned });
+export const cacheRoomName = (room: RoomRef, name: string) => cacheRoom(room, { name });
 
 export function removeSidebarRoom(room: RoomRef) {
   const account = owner();

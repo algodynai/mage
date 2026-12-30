@@ -775,6 +775,20 @@ button.durable-group-heading:is(:hover, :focus-visible) { color: var(--ink); }
 }
 
 :is(.durable-pinned-tile, .durable-pinned-card) .durable-room-line { align-items: baseline; }
+/* A tile is too narrow for a name field: the field floats over its neighbors, so no tile moves. */
+.durable-pinned-tile .durable-room-line:has(> .durable-group-rename) { position: relative; width: 100%; height: var(--leading-xs); }
+.durable-pinned-tile .durable-room-line > .durable-group-rename {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 0;
+  width: 160px;
+  translate: 0 -50%;
+}
+/* In the two right columns, the field grows to the left to stay inside the sidebar. */
+.durable-pinned-tile:nth-of-type(4n + 3) .durable-room-line > .durable-group-rename,
+.durable-pinned-tile:nth-of-type(4n) .durable-room-line > .durable-group-rename { right: 0; left: auto; }
+
 .durable-pinned-tile.durable-room-row > .session-actions {
   display: flex;
   bottom: auto;

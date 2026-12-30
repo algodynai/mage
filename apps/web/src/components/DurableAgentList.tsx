@@ -1,7 +1,7 @@
 import { Icon, type IconName } from "./ui/Icon";
 import { Button, ButtonLink } from "./ui/Button";
 import { A, useBeforeLeave, useNavigate } from "@solidjs/router";
-import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, lazy, on, onCleanup, onMount, Show, Suspense, type JSX } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, lazy, on, onCleanup, onMount, Show, Suspense, untrack, type JSX } from "solid-js";
 import { fetchAgentFocus, knownAgentFocus } from "../api/agent-focus";
 import { deleteAgent } from "../api/agents";
 import { fetchMainAgentPreference } from "../api/main-agent";
@@ -13,8 +13,8 @@ import { registerNova } from "../lib/nova";
 import { gatewayInitials } from "../lib/gateway-initials";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { peekCached, putCached } from "../api/cache";
-import { archiveRoom, deleteRoom, roomHref } from "../api/rooms";
-import { refreshRooms, removeSidebarRoom, roomsExpectedEmpty, roomsLoaded, sidebarRooms, watchSidebarRooms, roomListLoaded, type SidebarRoom } from "../lib/rooms";
+import { archiveRoom, deleteRoom, renameRoom, roomHref } from "../api/rooms";
+import { cacheRoomName, refreshRooms, removeSidebarRoom, roomsExpectedEmpty, roomsLoaded, sidebarRooms, watchSidebarRooms, roomListLoaded, type SidebarRoom } from "../lib/rooms";
 import { completePins, readOrder, saverForViewer, setSidebarRoomPin, type SidebarGroup, type SidebarLayout } from "../lib/sidebar-order";
 import { roomPinKey, roomPinPrefix } from "../lib/sidebar-room-key";
 import { showToast } from "../lib/toast";
@@ -144,15 +144,52 @@ export function DurableAgentList(props: {
     const working = () => room().working && roomListLoaded(room().gateway);
     if (tile) onCleanup(() => { if (press?.id === id) clearDrag(); });
 
+    // The name that the field started with. Undefined while the row shows its link.
+    const [renaming, setRenaming] = createSignal<string>();
+    let link!: HTMLAnchorElement;
+    async function finishRename(input: HTMLInputElement, keep: boolean, refocus: boolean) {
+      const original = renaming();
+      if (original === undefined) return;
+      const name = input.value.trim();
+      setRenaming(undefined);
+      if (refocus) queueMicrotask(() => link.focus());
+      if (!keep || !name || name === original) return;
+      const target = room();
+      try {
+        const saved = await renameRoom(target, name);
+        cacheRoomName(target, saved.name);
+        void refreshRooms();
+      } catch (reason) {
+        showToast((reason as Error).message, "error");
+      }
+    }
+
     return (
       <div class="session-row-wrap durable-room-row" classList={{ "durable-pinned-tile": tile }}
         role={tile ? "listitem" : undefined} data-agent-id={tile ? id : undefined}
         onPointerDown={(event) => {
-          if (tile && !deletionBusy() && !(event.target as Element).closest(".session-actions")) {
+          if (tile && renaming() === undefined && !deletionBusy() && !(event.target as Element).closest(".session-actions")) {
             pointerDown(event, id, event.currentTarget);
           }
         }}>
-        <A href={href} class="session-row durable-room-link" draggable={false}
+        <Show when={renaming() === undefined} fallback={
+          <div class="session-row durable-room-link" classList={{ active: props.selectedPath === href }}>
+            <span class="durable-room-hash">#</span>
+            <span class="durable-room-line">
+              <input class="durable-group-rename" type="text" aria-label="Room name" maxLength={200}
+                autocomplete="off" spellcheck={false} value={untrack(renaming)}
+                ref={(input) => queueMicrotask(() => { input.focus(); input.select(); })}
+                onKeyDown={(event) => {
+                  if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void finishRename(event.currentTarget, event.key === "Enter", true);
+                }}
+                onBlur={(event) => void finishRename(event.currentTarget, true, false)} />
+            </span>
+          </div>
+        }>
+        <A ref={link} href={href} class="session-row durable-room-link" draggable={false}
           classList={{ active: props.selectedPath === href }} onClick={() => props.onSelect?.()}
           aria-current={props.selectedPath === href ? "page" : undefined}
           aria-keyshortcuts={tile ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
@@ -175,6 +212,7 @@ export function DurableAgentList(props: {
             <span class="durable-agent-sr-only">, an agent is working</span>
           </Show>
         </A>
+        </Show>
         <props.Menu label={room().name + " menu"}>
           <button type="button" class="session-action" onClick={async () => {
             const target = room();
@@ -189,6 +227,12 @@ export function DurableAgentList(props: {
             {room().pinned ? "Unpin" : "Pin to top"}
           </button>
           <Show when={room().role === "owner"}>
+            <button type="button" class="session-action" onClick={() => {
+              props.dismissMenu();
+              setRenaming(room().name);
+            }}>
+              <Icon name="pen" aria-hidden="true" />Rename
+            </button>
             <hr class="session-menu-separator" />
             <button type="button" class="session-action" onClick={async () => {
               const target = room();

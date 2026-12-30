@@ -117,7 +117,7 @@ const rules: Rule[] = [
   { methods: ["GET"], path: /^\/api\/rooms\/[^/]+\/threads(?:\/[^/]+\/(?:feed|agents\/[^/]+\/run)|\/[^/]+\/feed\/messages\/[^/]+)?$/ },
   { methods: ["PUT"], path: /^\/api\/rooms\/[^/]+\/(?:instructions|notes|channels|read)$/, json: true },
   { methods: ["PUT"], path: /^\/api\/rooms\/[^/]+\/threads\/[^/]+\/read$/, json: true },
-  { methods: ["PATCH"], path: /^\/api\/rooms\/[^/]+\/sharing$/, json: true },
+  { methods: ["PATCH"], path: /^\/api\/rooms\/[^/]+(?:\/sharing)?$/, json: true },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/(?:members|agents|messages)$/, json: true },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/files$/, multipart: MAX_UPLOAD_SIZE_BYTES + 64 * 1024 },
   { methods: ["POST"], path: /^\/api\/rooms\/[^/]+\/agents\/[^/]+\/stop$/, json: "optional" },

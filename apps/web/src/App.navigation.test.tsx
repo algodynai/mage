@@ -174,7 +174,7 @@ it.each([
   await findByRole(root, "heading", { name: heading });
   expect(getByRole(root, "link", { name: "Chats" }).getAttribute("aria-current")).toBe("page");
   expect(getByRole(root, "link", { name: "Agents" }).getAttribute("aria-current")).toBeNull();
-  await waitFor(() => expect(getByRole(root, "complementary").querySelector('[data-agent-id="demo"] a[aria-current="page"]')).not.toBeNull());
+  await waitFor(() => expect(getByRole(root, "complementary").querySelector('[data-key="agent/demo"] a[aria-current="page"]')).not.toBeNull());
 });
 
 function holdResponse(path: string) {

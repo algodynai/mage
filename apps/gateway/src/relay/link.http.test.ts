@@ -545,7 +545,7 @@ describe("browser link between two real gateways", () => {
     const result = await toggleDurable(localBase, true);
     expect(result.status).toBe(200);
     const saved = await json(result);
-    expect(saved).toEqual({ enabled: true, updatedAt: expect.any(String) });
+    expect(saved).toEqual({ enabled: true, updatedAt: expect.any(String), threadsAsTabs: true });
     const readRemote = async (sessionCookie: string) => {
       const response = await fetch(remoteBase + durableRoute, { headers: { Cookie: sessionCookie } });
       expect(response.status).toBe(200);

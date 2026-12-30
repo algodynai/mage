@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { fireEvent, getByRole, getByText, queryByRole, waitFor } from "@testing-library/dom";
+import { fireEvent, getByRole, getByText, queryByRole, queryByText, waitFor } from "@testing-library/dom";
 import { mountExtensionsPanel } from "./ExtensionSettings.test-harness";
 import { createExtensionsView } from "./extensions-view";
+import { OAUTH_POLL_INTERVAL_MS } from "../../lib/oauth-popup-flow";
 import type { Requester } from "../../lib/requester";
 
 const requester: Requester = {
@@ -24,7 +25,7 @@ afterEach(() => {
 
 type Answer = () => Response | Promise<Response>;
 /** A gateway with no MCP server. `add` answers the add request. `added` puts the server in the list. */
-function mount(options: { who?: Requester; add?: (gateway: { added: () => void }) => Response | Promise<Response>; readList?: Answer; signedIn?: () => boolean; failedSignIn?: () => string | undefined } = {}) {
+function mount(options: { who?: Requester; add?: (gateway: { added: () => void }) => Response | Promise<Response>; readList?: Answer; signedIn?: () => boolean; failedSignIn?: () => string | undefined; failedAttempts?: () => unknown[]; pendingRow?: boolean; statusDown?: () => boolean } = {}) {
   const who = options.who ?? requester;
   const posts: [string, unknown][] = [];
   const reads: string[] = [];
@@ -42,9 +43,11 @@ function mount(options: { who?: Requester; add?: (gateway: { added: () => void }
     reads.push(input);
     if (path.endsWith("/top-extensions")) return Response.json({ extensions: [], mcp: [], system: { extensions: [], mcp: [] } });
     if (path.endsWith("/mcp/oauth/status")) {
+      if (options.statusDown?.()) return new Response("down", { status: 500 });
       const kind = options.failedSignIn?.();
       failedAt = kind ? "2" : failedAt;
-      return Response.json({ servers: options.signedIn?.() ? [{ name: "cedar", url, state: "connected" }] : [], failedAttempts: kind ? [{ url, kind, at: failedAt }] : [] });
+      const pending = options.pendingRow && added ? [{ name: "cedar", url, state: "disconnected" }] : [];
+      return Response.json({ servers: options.signedIn?.() ? [{ name: "cedar", url, state: "connected" }] : pending, failedAttempts: options.failedAttempts?.() ?? (kind ? [{ url, kind, at: failedAt }] : []) });
     }
     if (path.endsWith("/mcp/servers")) return options.readList?.() ?? Response.json({ servers: added ? [server] : [], canConfigureTeam: true });
     if (path.endsWith("/connections")) return Response.json({ connections: [] });
@@ -118,6 +121,49 @@ test("a normal sign-in returns to the list at once, waits under it, and Cancel e
   expect(popup.close).toHaveBeenCalled();
   expect(queryByRole(root, "button", { name: "Cancel" })).toBeNull();
 });
+
+test("a sign-in that fails after the add ends the wait, but an older failure does not", async () => {
+  const popup = { location: { href: "" }, closed: false, close: vi.fn() };
+  vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);
+  let failedAt = 1;
+  mount({
+    add: (gateway) => { gateway.added(); return Response.json({ server: { ...server, auth: "oauth" }, authorizationUrl: "https://accounts.example/x" }); },
+    signedIn: () => false,
+    failedAttempts: () => [{ url, kind: "other", at: failedAt }],
+    pendingRow: true,
+  });
+  await openAdd();
+  submitUrl();
+  await waitFor(() => expect(popup.location.href).toBe("https://accounts.example/x"));
+  await new Promise((resolve) => setTimeout(resolve, OAUTH_POLL_INTERVAL_MS + 200));
+  getByText(root, "Finish the sign-in in the new window.");
+  expect(queryByText(root, "Sign-in failed. Try again.")).toBeNull();
+  failedAt = 2;
+  await waitFor(() => getByText(root, "Sign-in failed. Try again."), { timeout: OAUTH_POLL_INTERVAL_MS * 2 });
+  expect(queryByRole(root, "button", { name: "Cancel" })).toBeNull();
+}, 15_000);
+
+test("when the status read before the add fails, a later sign-in failure still ends the wait", async () => {
+  const popup = { location: { href: "" }, closed: false, close: vi.fn() };
+  vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);
+  let failedAt = 1;
+  let down = false;
+  mount({
+    add: (gateway) => { gateway.added(); return Response.json({ server: { ...server, auth: "oauth" }, authorizationUrl: "https://accounts.example/x" }); },
+    statusDown: () => { const fail = down; down = false; return fail; },
+    failedAttempts: () => [{ url, kind: "other", at: failedAt }],
+    pendingRow: true,
+  });
+  await openAdd();
+  // The next status read is the one that the sign-in does before the add.
+  down = true;
+  submitUrl();
+  await waitFor(() => expect(popup.location.href).toBe("https://accounts.example/x"));
+  await new Promise((resolve) => setTimeout(resolve, OAUTH_POLL_INTERVAL_MS + 200));
+  expect(queryByText(root, "Sign-in failed. Try again.")).toBeNull();
+  failedAt = 2;
+  await waitFor(() => getByText(root, "Sign-in failed. Try again."), { timeout: OAUTH_POLL_INTERVAL_MS * 2 });
+}, 15_000);
 
 const slack = { name: "cedar", displayName: "Slack", redirectUri: "http://localhost:3000/api/mcp/oauth/callback" };
 const needsApp = () => Response.json({ error: "oauth_client_required", ...slack }, { status: 422 });

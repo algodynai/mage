@@ -1,5 +1,6 @@
 import { createSignal, getOwner, onCleanup } from "solid-js";
-import { fetchMcpStatus, type McpServerStatus } from "../api/connections";
+import { normalizeMcpServerUrl } from "@mage/shared/mcp-url";
+import { fetchMcpOAuthStatus, type McpFailedAttempt, type McpOAuthServerStatus, type McpOAuthStatus } from "../api/mcp-oauth-client";
 import type { GatewayName } from "../api/gateway";
 import { oauthAuthorizeUrl, readOAuthStatus, startRemoteOAuth, type OAuthScope, type OAuthStatus } from "../api/oauth";
 
@@ -62,21 +63,38 @@ export function coreOAuthPopupRequest(
   };
 }
 
+/**
+ * The failed sign-in of this server URL that is newer than the first read. Without a URL,
+ * a first read, or a report from the gateway, there is none and the flow keeps waiting.
+ */
+export function newMcpFailedAttempt(url: string | undefined, before: McpOAuthStatus | undefined, now: McpOAuthStatus): McpFailedAttempt | undefined {
+  const wanted = url ? normalizeMcpServerUrl(url) : null;
+  if (wanted === null || !before) return undefined;
+  const find = (status: McpOAuthStatus) => status.failedAttempts.find((item) => normalizeMcpServerUrl(item.url) === wanted);
+  const failed = find(now);
+  return failed && failed.at !== find(before)?.at ? failed : undefined;
+}
+
 export function mcpOAuthPopupRequest(
   gateway: GatewayName, agent: string, server: string, scope: OAuthScope,
-  onConnected: OAuthFlowRequest<McpServerStatus[]>["onConnected"], { selectOnRead = false } = {},
-): OAuthFlowRequest<McpServerStatus[]> {
-  const findServer = (statuses: McpServerStatus[]) => statuses.find((item) => item.name === server);
-  const read = (signal: AbortSignal) => fetchMcpStatus(agent, scope, gateway, signal);
+  onConnected: OAuthFlowRequest<McpOAuthStatus>["onConnected"], { selectOnRead = false } = {},
+): OAuthFlowRequest<McpOAuthStatus> {
+  const findServer = (status: McpOAuthStatus): McpOAuthServerStatus | undefined => status.servers.find((item) => item.name === server);
+  const read = (signal: AbortSignal) => fetchMcpOAuthStatus(agent, scope, gateway, signal);
   return {
     read: selectOnRead ? async (signal) => {
-      const selected = findServer(await read(signal));
-      return selected ? [selected] : [];
+      const status = await read(signal);
+      const selected = findServer(status);
+      return { ...status, servers: selected ? [selected] : [] };
     } : read,
     start: async (signal) => gateway === undefined
       ? new URL(`/api/mcp/oauth/authorize?${new URLSearchParams({ agent, server, scope })}`, window.location.origin).href
       : startRemoteOAuth(gateway, agent, scope, { kind: "mcp", server }, signal),
-    verdict: (before, now) => findServer(now)?.state === "connected" && findServer(before)?.state !== "connected" ? "connected" : "pending",
+    verdict: (before, now) => {
+      const failed = newMcpFailedAttempt(findServer(now)?.url, before, now);
+      if (failed) return { failed: failed.kind };
+      return findServer(now)?.state === "connected" && findServer(before)?.state !== "connected" ? "connected" : "pending";
+    },
     canProve: (before) => findServer(before)?.state !== "connected",
     onConnected,
   };
@@ -209,7 +227,6 @@ export function createOAuthPopupFlow() {
     setState({ phase: "waiting" });
     let failures = 0;
     while (current()) {
-      const closed = opened.closed;
       try {
         const now = await withDeadline((signal) => request.read(signal), controller.signal, Math.min(OAUTH_PREPARE_TIMEOUT_MS, remaining()));
         if (!current()) return state();
@@ -229,10 +246,8 @@ export function createOAuthPopupFlow() {
         if (!current()) return state();
         failures += 1;
         if (remaining() === 0) return fail(request.canProve(before) ? "timed_out" : "unconfirmed");
-        if (failures >= MAX_POLL_FAILURES || closed) return fail("status_failed");
+        if (failures >= MAX_POLL_FAILURES) return fail("status_failed");
       }
-      // The read above ran after the popup closed. Closure alone proves nothing.
-      if (closed) return fail(request.canProve(before) ? "closed" : "unconfirmed");
       if (remaining() === 0) return fail(request.canProve(before) ? "timed_out" : "unconfirmed");
       await pause(Math.min(OAUTH_POLL_INTERVAL_MS, remaining()), controller.signal);
     }

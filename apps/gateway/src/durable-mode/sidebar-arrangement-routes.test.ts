@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { createSidebarOrderRoutes } from "./sidebar-order.js";
 import { createSidebarArrangementRoutes, type SidebarKind } from "./sidebar-arrangement-routes.js";
 import { SidebarOrderStore } from "./sidebar-order-store.js";
 
@@ -159,25 +160,55 @@ it("moves the layout of the old sidebar once, and lets the pin flag of a room de
   });
 });
 
-it("moves no room or invented item on a save through the agent layout", async () => {
+it("moves no room, thread or invented item on a save through the current route", async () => {
   const kind = (name: string, ...keys: string[]): SidebarKind =>
     ({ kind: name, list: async () => ({ items: keys.map((key) => ({ key })) }) });
-  const kinds = () => [kind("room", "room//hall"), kind("plant", "plant/basil"), kind("agent", "agent/ada", "agent/bo")];
+  const thread = "thread//agent/ada/t1";
+  const kinds = () => [kind("thread", thread), kind("room", "room//hall"), kind("plant", "plant/basil"),
+    kind("agent", "agent/ada", "agent/bo", "agent/cy")];
   await open(...kinds()).get();
   await open(...kinds()).put({
-    items: ["agent/ada", "room//hall", "agent/bo", "plant/basil"], pinned: ["plant/basil"],
-    groups: [{ id: "a", name: "A", items: ["room//hall", "agent/ada"] }],
+    items: ["agent/ada", "room//hall", "agent/bo", thread, "agent/cy", "plant/basil", "group/a"],
+    pinned: ["plant/basil", thread],
+    groups: [{ id: "a", name: "A", items: ["room//hall", thread, "plant/basil"] }],
   });
-  const layout = new SidebarOrderStore(dataDir);
-  await layout.update((current) => ({
-    ...current, agentIds: ["bo", "ada"], pinned: ["ada"], groups: [{ id: "a", name: "A", agentIds: [] }],
-  }));
-  expect(await layout.read()).not.toHaveProperty("arrangement");
+  const current = createSidebarOrderRoutes({
+    dataDir, getUserId: async () => undefined, isMultiUser: () => false, getVisibleAgentIds: async () => ["ada", "bo", "cy"],
+  });
+  const saved = await current.request("/me/sidebar-order", {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ agentIds: ["cy", "ada", "bo"], pinned: ["ada"], groups: [{ id: "a", name: "A", agentIds: [] }] }),
+  });
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).not.toHaveProperty("arrangement");
+  // Only the agent slots change: 1, 3 and 5.
   expect(await open(...kinds()).get()).toMatchObject({
-    items: ["group/a", "agent/bo", "room//hall", "agent/ada", "plant/basil"],
-    pinned: ["plant/basil", "agent/ada"],
-    groups: [{ id: "a", name: "A", items: ["room//hall"] }],
+    items: ["agent/cy", "room//hall", "agent/ada", thread, "agent/bo", "plant/basil", "group/a"],
+    pinned: ["plant/basil", thread, "agent/ada"],
+    groups: [{ id: "a", name: "A", items: ["room//hall", thread, "plant/basil"] }],
   });
+});
+
+it("puts a new agent first, also after a save", async () => {
+  const agents = (...ids: string[]): SidebarKind =>
+    ({ kind: "agent", list: async () => ({ items: ids.map((id) => ({ key: "agent/" + id })) }) });
+  await open(agents("ada", "bo")).get();
+  await open(agents("ada", "bo")).put({ items: ["agent/bo", "agent/ada"], pinned: [], groups: [] });
+  expect((await open(agents("ada", "bo", "cy")).get()).items).toEqual(["agent/cy", "agent/bo", "agent/ada"]);
+});
+
+it("puts an unpinned item and group at their old places", async () => {
+  const garden = plants("basil", "mint", "thyme");
+  await open(garden).get();
+  const arranged = {
+    items: ["plant/thyme", "group/herbs", "plant/basil", "plant/mint"],
+    groups: [{ id: "herbs", name: "Herbs", items: [] }],
+  };
+  await open(garden).put({ ...arranged, pinned: [] });
+  await open(garden).put({ ...arranged, pinned: ["plant/basil", "group/herbs"] });
+  expect(await open(garden).get()).toMatchObject({ ...arranged, pinned: ["plant/basil", "group/herbs"] });
+  await open(garden).put({ ...arranged, pinned: [] });
+  expect(await open(garden).get()).toMatchObject({ ...arranged, pinned: [] });
 });
 
 it("removes the threads of a deleted agent and restores them on rollback", async () => {

@@ -83,3 +83,40 @@ it("serves a single-user gateway, hides threads without Natural conversations an
     await gateway.close();
   }
 }, 20_000);
+
+it("moves nothing when a thread or a room gets a new reply", async () => {
+  const gateway = await startDurableTestGateway();
+  const read = async () => (await gateway.request("local", route)).json();
+  const post = async (pathname: string, body: unknown) => {
+    const response = await gateway.request("local", pathname, json("POST", body));
+    expect(response.status).toBeLessThan(300);
+    return response.json() as Promise<{ id: string }>;
+  };
+  try {
+    const older = await post("/api/agents/pilot/threads", { title: "Seeds" });
+    const newer = await post("/api/agents/pilot/threads", { title: "Soil" });
+    const room = await post("/api/rooms", { name: "Greenhouse", agentIds: ["pilot"] });
+    await read();
+    const arranged = {
+      items: [`thread//agent/pilot/${newer.id}`, `room//${room.id}`, `thread//agent/pilot/${older.id}`, "agent/pilot"],
+      pinned: [], groups: [],
+    };
+    expect((await gateway.request("local", route, json("PUT", arranged))).status).toBe(200);
+    const before = await read();
+    expect(before.items).toEqual(arranged.items);
+
+    // Replies count as unread from the first activity read.
+    await gateway.request("local", "/api/me/agent-activity");
+    gateway.script("Twelve beds.");
+    expect((await gateway.send("local", "Count the beds.", { sessionId: "thread:" + older.id, clientSendId: "beds" })).status).toBe(202);
+    await post(`/api/rooms/${room.id}/messages`, { clientSendId: "pears", message: "Pears are ripe." });
+    await vi.waitFor(async () => {
+      const activity = await (await gateway.request("local", "/api/me/agent-activity")).json();
+      expect(activity.threads.find((thread: { id: string }) => thread.id === older.id)).toMatchObject({ unread: true, working: false });
+    }, { timeout: 10_000 });
+
+    expect(await read()).toEqual(before);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

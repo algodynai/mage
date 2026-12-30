@@ -1986,9 +1986,9 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const backLabel = () => projectId() ? "Back to project" : "Go back";
   /** The threads of this agent are items of the sidebar, so the page has no tabs. */
   const threadsApart = () => shell() && threadsInSidebar(agent()?.gateway);
-  // With the threads in the sidebar, the header of the agent is about Main only, as its row is.
-  const headerWorking = () => threadsApart() ? mainWorking(agentActivity(params.agentId)) : agentWorking();
-  const headerClosing = () => agentClosing() && !(threadsApart() && agentExitPhase(params.agentId)?.thread);
+  // With the threads in the sidebar, the avatars of this page are about Main only, as the row is.
+  const shownWorking = () => threadsApart() ? mainWorking(agentActivity(params.agentId)) : agentWorking();
+  const shownClosing = () => agentClosing() && !(threadsApart() && agentExitPhase(params.agentId)?.thread);
   /** The title of the thread or draft on screen, when the header says where it is. */
   const threadCrumb = () => {
     if (!threadsApart()) return undefined;
@@ -2009,15 +2009,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <div class="agent-avatar-wrap">
           <div class="agent-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
-              label={agent()?.avatar ? agent()?.name : undefined} state={headerWorking() ? "working" : "idle"} />
+              label={agent()?.avatar ? agent()?.name : undefined} state={shownWorking() ? "working" : "idle"} />
           </div>
-          <Show when={headerWorking() || headerClosing()}>
-            <span class="agent-energy" classList={{ closing: headerClosing() }} aria-hidden="true">
+          <Show when={shownWorking() || shownClosing()}>
+            <span class="agent-energy" classList={{ closing: shownClosing() }} aria-hidden="true">
               <canvas ref={(canvas) => onCleanup(registerNova(canvas, toolbarRef))} />
             </span>
           </Show>
           <span class="agent-working-sr" role="status">
-            {headerWorking() ? `${agent()?.name ?? "Agent"} is working` : ""}
+            {shownWorking() ? `${agent()?.name ?? "Agent"} is working` : ""}
           </span>
         </div>
         <div class="agent-info-text">
@@ -2104,7 +2104,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <div class="hero" aria-hidden={linked() ? !heroShown() : undefined}>
           <div class="hero-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
-              label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={agentWorking() ? "working" : "idle"} />
+              label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={shownWorking() ? "working" : "idle"} />
           </div>
           <h1 class="hero-one-liner">{heroOneLiner()}</h1>
         </div>

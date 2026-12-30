@@ -69,12 +69,6 @@ a.agent-conversations-page-row:hover { background: var(--selected); }
 .agent-conversations-page-guides i.elbow::after { bottom: 0; }
 .agent-conversations-page-guides i.tee::after { top: 50%; }
 
-/* The multicolor Nova, as in the mention picker. */
-.agent-conversations-page .agent-conversations-page-column .durable-thread-nova {
-  --e2: oklch(from var(--accent) calc(l + .1) c calc(h + 155));
-  --e3: oklch(from var(--accent) calc(l + .04) c calc(h - 60));
-}
-
 /* The shared status, with the colors of this page. */
 .agent-conversations-page-table .agent-run-status { vertical-align: middle; }
 .agent-conversations-page .agent-conversations-page-column .agent-run-status { color: var(--ink-muted); }

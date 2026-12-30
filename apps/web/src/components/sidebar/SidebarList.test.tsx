@@ -233,7 +233,7 @@ describe("mouse drag", () => {
     const pointer = (target: Element, type: string, clientY: number) => fireEvent(target, Object.assign(
       new MouseEvent(type, { bubbles: true, button: 0, clientX: 20, clientY }),
       { pointerId: 1, pointerType: "mouse", isPrimary: true }));
-    const drag = (name: string, to: number, finish: "drop" | "escape" = "drop") => {
+    const drag = (name: string, to: number, finish: "drop" | "escape" | "hold" = "drop") => {
       layOut();
       const source = row(name).querySelector("a, button")!;
       const from = row(name).getBoundingClientRect().top + 20;
@@ -241,7 +241,7 @@ describe("mouse drag", () => {
       pointer(source, "pointermove", from + 8);
       pointer(source, "pointermove", to);
       if (finish === "escape") fireEvent.keyDown(source, { key: "Escape" });
-      pointer(source, "pointerup", to);
+      if (finish !== "hold") pointer(source, "pointerup", to);
     };
     return { ...ui, drag };
   }
@@ -254,6 +254,13 @@ describe("mouse drag", () => {
     expect(shown()).toEqual(["Soup", "Tart", "Baking", "Pie"]);
     drag("Soup", 125);
     expect(shown()).toEqual(["Tart", "Baking", "Soup", "Pie"]);
+  });
+
+  it("draws the line between rows 8px inside the row", async () => {
+    const { drag } = await mounted();
+    drag("Soup", 5, "hold");
+    const line = document.querySelector<HTMLElement>(".durable-agent-drop-line")!;
+    expect([line.style.left, line.style.width]).toEqual(["8px", "224px"]);
   });
 
   it("puts an item last in a closed group and drags a group between rows", async () => {

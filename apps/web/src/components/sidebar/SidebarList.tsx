@@ -317,7 +317,7 @@ export function SidebarList(props: {
       const rect = row.getBoundingClientRect();
       const line = to === "pinned"
         ? { x: rect.left + (after ? rect.width : 0) - 1, y: rect.top, width: 2, height: rect.height }
-        : { x: rect.left, y: rect.top + (after ? rect.height : 0) - 1, width: rect.width, height: 2 };
+        : { x: rect.left + 8, y: rect.top + (after ? rect.height : 0) - 1, width: rect.width - 16, height: 2 };
       return at(to, relative, after, line);
     };
     const into = (id: string): Drop | undefined => {

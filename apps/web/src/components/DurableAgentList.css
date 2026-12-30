@@ -495,6 +495,7 @@ button.durable-group-heading:focus-visible,
 .session-menu.durable-menu .session-action .lucide { flex: none; width: 16px; height: 16px; color: var(--ink-muted); }
 .session-menu.durable-menu .session-action:enabled:is(:hover, :focus-visible),
 .session-menu.durable-menu a.session-action:is(:hover, :focus-visible) { background: var(--hover); }
+.session-menu.durable-menu .session-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .session-menu.durable-menu .session-action:disabled { opacity: .5; cursor: default; background: none; }
 .session-menu.durable-menu .session-menu-separator { height: 1px; margin: 5px 4px; border: 0; background: var(--line); flex: none; }
 .session-menu.durable-menu .durable-group-menu-label {
@@ -718,6 +719,7 @@ button.durable-group-heading:focus-visible,
   border-radius: var(--r-md);
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--line), var(--elev-3);
+  opacity: .96;
   color: var(--ink);
   font-family: var(--font);
   text-align: left;
@@ -897,14 +899,16 @@ button.durable-group-heading:focus-visible,
 
 
 @media (max-width: 768px) {
-  .durable-agent-list.sidebar-sessions :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile) > .session-row { min-height: 44px; }
+  .durable-agent-list.sidebar-sessions :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile) > .session-row,
+  .durable-agent-drag-card.session-row:not(.durable-pinned-card) { min-height: 44px; }
   .durable-new-row .session-actions summary,
   .durable-group-heading { height: 44px; }
-  .durable-agent-list :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile) .durable-agent-name { font-size: 16px; line-height: 20px; }
+  .durable-agent-list :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile) .durable-agent-name,
+  .durable-agent-drag-card:not(.durable-pinned-card) .durable-agent-name { font-size: 16px; line-height: 20px; }
   .durable-agent-list .durable-agent-description { font-size: 13px; line-height: 18px; }
   .durable-group-name { font-size: 14px; }
   /* The list is a page of its own on a phone: no row is the open one. */
-  .durable-agent-list :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile):has(> .session-row.active) { --row-bg: var(--canvas); }
+  .durable-agent-list.sidebar-sessions :is(.durable-agent-row, .durable-room-row):not(.durable-pinned-tile):has(> .session-row.active) { --row-bg: var(--canvas); }
   .session-menu.durable-menu .session-action { min-height: 44px; }
   .durable-agent-list .durable-group-rename { height: 44px; font-size: 16px; }
 }

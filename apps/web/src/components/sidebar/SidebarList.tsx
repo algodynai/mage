@@ -128,6 +128,11 @@ export function SidebarList(props: {
   const pins = createMemo(() => drawn().pinned.filter(exists));
   const pinned = createMemo(() => new Set(pins()));
   const membersOf = (id: string) => groups().get(id)?.items.filter((key) => available().has(key)) ?? [];
+  /** The text for a group that has only items that a source holds back. */
+  const heldBack = (keys: string[]) => {
+    const texts = keys.map((key) => sources.map((source) => source.heldBack?.(key)).find(Boolean));
+    return texts.every(Boolean) ? texts[0] : undefined;
+  };
   const shownMembers = (id: string) => membersOf(id).filter((key) => !pinned().has(key));
   const holder = createMemo(() => new Map([...groups().values()].flatMap((group) =>
     group.items.map((key) => [key, group] as const))));
@@ -784,7 +789,7 @@ export function SidebarList(props: {
   );
 
   const smallFace = (item: SidebarItem) => {
-    const face = item.face;
+    const face = item.big?.face ?? item.face;
     if (face === "hash") return <span class="durable-small-face">#</span>;
     if ("icon" in face) return <span class="durable-small-face"><Icon name={face.icon} aria-hidden="true" /></span>;
     return <span class="durable-small-face session-avatar">{face.avatar()}</span>;
@@ -796,8 +801,11 @@ export function SidebarList(props: {
     </span>
   );
 
-  function renderFace(item: SidebarItem) {
-    const face = () => item.face;
+  function renderFace(item: SidebarItem, tile = false) {
+    const face = () => (tile ? item.big?.face : undefined) ?? item.face;
+    const badge = () => tile && !item.working && item.big
+      ? <span class="durable-thread-badge" aria-hidden="true"><Icon name={item.big.badge} aria-hidden="true" /></span>
+      : undefined;
     const title = () => item.gateway ? `Runs on ${item.gateway} (linked gateway)` : undefined;
     const avatar = () => { const value = face(); return typeof value === "object" && "avatar" in value ? value : undefined; };
     const icon = () => { const value = face(); return typeof value === "object" && "icon" in value ? value.icon : undefined; };
@@ -805,15 +813,30 @@ export function SidebarList(props: {
       <Show when={avatar()} fallback={
         <span class="durable-room-hash" title={title()}>
           <Show when={icon()} fallback="#">{(name) => <Icon name={name()} aria-hidden="true" />}</Show>
+          {badge()}
           <Show when={item.working}>{spinner()}</Show>
         </span>
       }>{(value) =>
         <span class="durable-agent-avatar" title={title()}>
           <span class="session-avatar">{value().avatar()}</span>
+          {badge()}
           <Show when={item.working}>{spinner()}</Show>
         </span>
       }</Show>
     );
+  }
+
+  /**
+   * Only the item says if it is selected. `A` of the router marks each link to the open path, whatever its
+   * query, and a thread has the path of its agent or room. This effect runs after the one of `A`.
+   */
+  function markSelected(link: HTMLAnchorElement, item: SidebarItem) {
+    createEffect(() => {
+      void location.pathname;
+      void location.search;
+      if (item.selected) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
   }
 
   function renderItem(key: string, tile = false) {
@@ -839,15 +862,15 @@ export function SidebarList(props: {
         onContextMenu={(event) => contextMenu(event, openMenu)}>
         <Show when={tile || !item.replacement} fallback={untrack(() => item.replacement!())}>
           <Show when={renamingItem() !== key} fallback={renameField(item, twoLines)}>
-          <A href={item.href} draggable={false}
+          <A href={item.href} draggable={false} activeClass="route-active" ref={(link: HTMLAnchorElement) => markSelected(link, item)}
             class={"session-row " + (twoLines ? "durable-agent-link" : "durable-room-link")}
-            classList={{ active: item.selected }} aria-current={item.selected ? "page" : undefined}
-            title={tile ? [item.tooltip ?? item.name, gatewayTitle()].filter(Boolean).join(" · ") : twoLines ? item.name : undefined}
+            classList={{ active: item.selected }}
+            title={tile ? [item.tooltip ?? item.name, gatewayTitle()].filter(Boolean).join(" · ") : twoLines ? item.name : item.tooltip}
             onFocus={() => item.onIntent?.(true)}
             onClick={(event) => item.onClick?.(event)}
             onKeyDown={(event) => onItemKey(event, key, openMenu)}
           >
-            {renderFace(item)}
+            {renderFace(item, tile)}
             <span class="durable-agent-copy">
               <span class="durable-agent-line">
                 {name()}
@@ -970,7 +993,7 @@ export function SidebarList(props: {
           </For>
           <Show when={!collapsed() && rows().length === 0}>
             <div class="durable-group-empty" data-group-drop={id}>
-              {members().length ? `${members().length} pinned above` : "Drag anything here"}
+              {members().length ? `${members().length} pinned above` : heldBack(group().items) ?? "Drag anything here"}
             </div>
           </Show>
         </div>

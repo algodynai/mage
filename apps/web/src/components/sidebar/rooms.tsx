@@ -7,7 +7,8 @@ import { cacheRoomName, refreshRooms, removeSidebarRoom, roomListLoaded, roomLis
 import { roomPinKey } from "../../lib/sidebar-room-key";
 import { putAtTopOfGroup } from "../../lib/sidebar-arrangement";
 import { showToast } from "../../lib/toast";
-import { roomUnread, type Screen } from "../../lib/unread";
+import { threadsInSidebar } from "../../lib/thread-items";
+import { roomLogUnread, roomUnread, type Screen } from "../../lib/unread";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import type { SidebarItem, SidebarSourceFactory } from "./items";
 
@@ -70,7 +71,8 @@ export function roomSource(props: {
       let last = first;
       const room = () => last = rooms().get(key) ?? last;
       // An unreadable gateway keeps its last list on screen, so its run flag is stale.
-      const working = () => room().working === true && roomListLoaded(room().gateway);
+      const apart = () => threadsInSidebar(room().gateway);
+      const working = () => (apart() ? room().roomWorking : room().working) === true && roomListLoaded(room().gateway);
       return {
         key,
         face: "hash",
@@ -84,14 +86,14 @@ export function roomSource(props: {
           if (last === undefined) return undefined;
           return last ? `${last.own ? "You" : last.author}: ${last.text}` : "No messages yet";
         },
-        get unread() { return roomUnread(room(), props.screen); },
+        get unread() { return (apart() ? roomLogUnread : roomUnread)(room(), props.screen); },
         get working() { return working(); },
         get time() {
           const at = room().lastMessageAt;
           return at ? { at, label: props.relativeTime(at, props.now) } : undefined;
         },
         get status() { return working() ? ", an agent is working" : undefined; },
-        get selected() { return props.selectedPath === roomHref(room()); },
+        get selected() { return props.selectedPath === roomHref(room()) && !(apart() && props.screen.thread); },
         get rename() { return room().role === "owner" ? (name: string) => void rename(room(), name) : undefined; },
         get actions() {
           if (room().role !== "owner") return undefined;

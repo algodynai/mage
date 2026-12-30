@@ -307,6 +307,8 @@ function ClosedThreadMenu(props: {
   all: Accessor<boolean>;
   current: Accessor<string | undefined>;
   canChange: Accessor<boolean>;
+  /** The menu is the Threads button of a page header, with the open threads in the sidebar. */
+  header?: boolean;
   threads: Pick<ReturnType<typeof createDurableThreads>, "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread">;
 }) {
   const menuId = createUniqueId();
@@ -510,11 +512,12 @@ function ClosedThreadMenu(props: {
     onCleanup(() => document.removeEventListener("mousedown", outside));
   });
 
-  return <div class="durable-thread-menu" ref={wrapper}>
+  return <div class="durable-thread-menu" classList={{ "thread-header-threads": props.header }} ref={wrapper}>
     <button type="button" class="durable-thread-trigger" ref={trigger} aria-haspopup="menu" aria-expanded={open()}
       aria-controls={menuId} onKeyDown={triggerKey} onClick={() => open() ? closePopup() : setOpen(true)}>
-      {"Threads "}
-      <Icon name="chevron-down" aria-hidden="true" />
+      <Show when={props.header} fallback={<>{"Threads "}<Icon name="chevron-down" aria-hidden="true" /></>}>
+        <Icon name="messages-square" aria-hidden="true" /><span>Threads</span>
+      </Show>
     </button>
     <Show when={open()}>
       <div class="durable-thread-pop" ref={popup} onKeyDown={popupKey}>
@@ -546,8 +549,8 @@ function ClosedThreadMenu(props: {
             <Show when={matches().size} fallback={
               <div class="durable-thread-pop-empty">
                 <Show when={props.items().length} fallback={<>
-                  <b>No closed threads</b>
-                  <span>Close a tab and it waits here, ready to reopen.</span>
+                  <b>{props.header ? "No threads yet" : "No closed threads"}</b>
+                  <span>{props.header ? "Start one with New thread." : "Close a tab and it waits here, ready to reopen."}</span>
                 </>}>
                   <b>No matching threads</b>
                   <span>Nothing titled “{query().trim()}”.</span>
@@ -562,7 +565,7 @@ function ClosedThreadMenu(props: {
                 const section = () => {
                   if (!props.all()) return undefined;
                   const before = matches().get([...matches().keys()][position() - 1]);
-                  return !before || before.closed !== thread().closed ? (thread().closed ? "Closed" : "Open") : undefined;
+                  return !before || before.closed !== thread().closed ? (thread().closed ? "Closed" : props.header ? "In the sidebar" : "Open") : undefined;
                 };
                 const here = () => props.all() && props.current() === id;
                 const highlight = () => {
@@ -651,8 +654,21 @@ function ClosedThreadMenu(props: {
   </div>;
 }
 
+/** The Threads menu of the header of an agent or a room, in place of the thread bar. */
+export function HeaderThreadsMenu(props: {
+  threads: Pick<ReturnType<typeof createDurableThreads>,
+    "items" | "busy" | "open" | "remove" | "openDraft" | "canRemove" | "canStart" | "working" | "unread">;
+}) {
+  const items = () => [...props.threads.items()]
+    .sort((a, b) => Number(a.closed) - Number(b.closed) || b.lastActivityAt - a.lastActivityAt);
+  return <ClosedThreadMenu header items={items} all={() => true} current={() => undefined}
+    canChange={() => !props.threads.busy() && !impersonationStatus()?.active} threads={props.threads} />;
+}
+
 export function DurableThreadTabs(props: {
   agentId?: string;
+  /** The threads are in the sidebar: no tabs, and only the error message shows. */
+  inSidebar?: boolean;
   threads: Pick<ReturnType<typeof createDurableThreads>,
     "items" | "active" | "select" | "unread" | "error" | "busy" | "openTabs" | "move" | "hasDraft" | "draftActive" | "openDraft" | "closeDraft" | "close" | "open" | "remove" | "rename">
     & Partial<Pick<ReturnType<typeof createDurableThreads>, "rootLabel" | "tablistLabel" | "allThreadsInMenu" | "canRename" | "canRemove" | "canReorder" | "canStart" | "working">>;
@@ -760,6 +776,7 @@ export function DurableThreadTabs(props: {
   }
 
   return <>
+    <Show when={!props.inSidebar}>
     <div class="durable-thread-bar" classList={{ "durable-thread-bar-menu-all": threads.allThreadsInMenu }}>
       <div class="durable-thread-tabs" role="tablist" aria-label={threads.tablistLabel}
         onPointerOver={(event) => prefetchTab(event, 50)} onPointerLeave={() => clearTimeout(dwell)}
@@ -874,6 +891,7 @@ export function DurableThreadTabs(props: {
         disabled={!canChange() || !threads.canStart()} onClick={threads.openDraft}><Icon name="plus" aria-hidden="true" /></button>
       <ClosedThreadMenu items={menuItems} all={menuAll} current={() => threads.draftActive() ? undefined : threads.active() ?? ""} canChange={canChange} threads={threads} />
     </div>
+    </Show>
     <Show when={threads.error()}><div role="alert" class="durable-thread-error">{threads.error()}</div></Show>
   </>;
 }

@@ -134,7 +134,7 @@ export function GroupPage(props: { groupId: string; sources: SidebarSourceFactor
 }
 
 function Face(props: { item: SidebarItem; root: () => HTMLElement }) {
-  const face = () => props.item.face;
+  const face = () => props.item.big?.face ?? props.item.face;
   const avatar = () => { const value = face(); return typeof value === "object" && "avatar" in value ? value : undefined; };
   const icon = () => { const value = face(); return typeof value === "object" && "icon" in value ? value.icon : undefined; };
   return (
@@ -144,6 +144,9 @@ function Face(props: { item: SidebarItem; root: () => HTMLElement }) {
           <Show when={icon()} fallback="#">{(name) => <Icon name={name()} size={18} aria-hidden="true" />}</Show>
         </span>
       }>{(value) => <span class="session-avatar">{value().avatar()}</span>}</Show>
+      <Show when={!props.item.working && props.item.big}>{(big) =>
+        <span class="durable-thread-badge" aria-hidden="true"><Icon name={big().badge} aria-hidden="true" /></span>
+      }</Show>
       <Show when={props.item.working}>
         <span class="durable-agent-energy" aria-hidden="true">
           <canvas ref={(canvas) => onCleanup(registerNova(canvas, props.root()))} />

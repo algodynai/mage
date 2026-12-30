@@ -3,8 +3,9 @@ import type { Screen } from "../../lib/unread";
 import { agentSource } from "./agents";
 import type { SidebarSourceFactory } from "./items";
 import { roomSource } from "./rooms";
+import { threadSource } from "./threads";
 
 export type SidebarSourceProps = Parameters<typeof agentSource>[0] & Parameters<typeof roomSource>[0] & { screen: Screen };
 
 /** Before the first answer of the gateway, the rooms come before the agents. */
-export const sidebarSources = (props: SidebarSourceProps): SidebarSourceFactory[] => [roomSource(props), agentSource(props)];
+export const sidebarSources = (props: SidebarSourceProps): SidebarSourceFactory[] => [threadSource(props), roomSource(props), agentSource(props)];

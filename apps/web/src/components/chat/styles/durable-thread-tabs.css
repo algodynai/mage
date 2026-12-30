@@ -800,3 +800,27 @@
     min-width: 44px;
   }
 }
+
+/* The Threads button of a page header, with the threads in the sidebar. */
+.thread-header-threads { flex: none; margin-left: auto; }
+.thread-header-threads .durable-thread-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink-muted);
+  font: 500 13px/18px var(--font);
+  cursor: pointer;
+}
+.thread-header-threads .durable-thread-trigger:hover,
+.thread-header-threads .durable-thread-trigger[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+.thread-header-threads .durable-thread-trigger .lucide { width: 16px; height: 16px; }
+.thread-header-threads .durable-thread-pop { right: 0; left: auto; }
+@media (max-width: 768px) {
+  .thread-header-threads .durable-thread-trigger { justify-content: center; width: 44px; height: 44px; padding: 0; }
+  .thread-header-threads .durable-thread-trigger span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

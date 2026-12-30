@@ -37,7 +37,9 @@ import { DashboardDialogs } from "./chat/DashboardDialogs";
 import { artifactChatHref } from "./chat/artifactChatHref";
 import { createArtifactList } from "./chat/artifactList";
 import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
-import { DurableThreadTabs, createDurableThreads } from "./chat/DurableThreadTabs";
+import { DurableThreadTabs, HeaderThreadsMenu, createDurableThreads } from "./chat/DurableThreadTabs";
+import { ThreadCrumb } from "./chat/ThreadCrumb";
+import { threadsInSidebar } from "../lib/thread-items";
 import { watchThreadFeed } from "./chat/thread-feed";
 import "./chat/styles/durable-header.css";
 import { fetchFeedDetail, fetchFeedWindow, subscribeToFeed, type FeedSelector } from "../api/feed";
@@ -1982,6 +1984,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     beforeUserOpen: showArtifact,
   };
   const backLabel = () => projectId() ? "Back to project" : "Go back";
+  /** The threads of this agent are items of the sidebar, so the page has no tabs. */
+  const threadsApart = () => shell() && threadsInSidebar(agent()?.gateway);
+  /** The title of the thread or draft on screen, when the header says where it is. */
+  const threadCrumb = () => {
+    if (!threadsApart()) return undefined;
+    if (threads.draftActive()) return "New thread";
+    const id = threadId();
+    return id ? threads.items().find((thread) => thread.id === id)?.title ?? "Thread" : undefined;
+  };
   let toolbarRef!: HTMLDivElement;
   const toolbar = () => (
     <div class="chat-toolbar" ref={toolbarRef}>
@@ -1990,6 +2001,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <Icon name="arrow-left" />
         </A>
       </Tooltip>
+      <Show when={threadCrumb()} fallback={<>
       <div class="agent-info">
         <div class="agent-avatar-wrap">
           <div class="agent-avatar">
@@ -2016,6 +2028,14 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           </Show>
         </div>
       </div>
+        <Show when={threadsApart()}><HeaderThreadsMenu threads={threads} /></Show>
+      </>}>
+        <ThreadCrumb href={`/chat/${encodeURIComponent(params.agentId)}`} name={agent()?.name ?? "Agent"}
+          gateway={agent()?.gateway} title={threadCrumb()!} leave={() => void threads.select()}
+          face={<span class="thread-crumb-face" aria-hidden="true">
+            <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji" />
+          </span>} />
+      </Show>
       <Show when={!isPhone()}>
         <div class="chat-toolbar-tools">
           <PanelButtons host={panels} leading />
@@ -2066,7 +2086,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     >
       <div class="chat-main" inert={isPhone() && (viewsCovered() || appViews.tabs().length > 0)}>
       <Show when={shell()}>
-        <DurableThreadTabs agentId={params.agentId} threads={threads} />
+        <DurableThreadTabs agentId={params.agentId} threads={threads} inSidebar={threadsApart()} />
       </Show>
       <Show when={firstChat.readError()}><p role="status">{configuredPlatformName()} could not check the first turn. {configuredPlatformName()} will try again.</p></Show>
       <ArchivedSessionBanner

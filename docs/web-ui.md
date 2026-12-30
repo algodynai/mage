@@ -160,6 +160,22 @@ A click on a group heading or on a pinned group opens `/groups/<groupId>`. The p
 
 The gateway saves the order for each person, so it is the same on all your devices.
 
+### Show threads as tabs
+
+**Show threads as tabs** is in Settings > General, under **Natural conversations**. It shows only with Natural conversations on, and it is on by default. The gateway saves it for each person. Another open browser gets a change after a reload.
+
+With the setting off, each open thread of an agent or a room is its own item in the sidebar:
+
+- A thread row shows the avatar of its agent, or a thread icon for a room, then the title and the time or the unread dot. A spinner shows while it works. Point at the row to see the agent or room, the linked gateway and the last message.
+- You move, group and pin a thread like an agent or a room. A pinned thread has a small thread badge. The group page shows with whom or in which room it is, and its last message.
+- An agent row and a room row show only the state of Main or of the room itself. A click on an agent opens Main.
+- The agent, room and thread pages have no tab bar. A thread header shows its agent or room, which you click to open it, then the title. The **Threads** button in the header of an agent or a room lists open threads under **In the sidebar** and closed ones under **Closed**. It also has search, **New thread**, and delete for agent threads.
+- A closed thread leaves the sidebar. If you reopen it, it is a new item at the top.
+
+A switch back to tabs, and off again, puts each thread at its old place. With tabs on, a group that has only threads says "Only threads here, shown as tabs".
+
+A linked gateway of version 0.34 or older sends no thread list. A linked gateway with Natural conversations off sends none too. Its agents and rooms keep their tabs, and their threads are not items. While a linked gateway does not answer, its threads leave the list and keep their places.
+
 Agent and room rows show the time of the last message. A dot takes its place when there is something unread. Messages in threads do not change the time of a room. A room of an older linked gateway shows no time.
 Local and linked agent rows show a Nova orb and the name of the active thread
 while an agent works. When the turn ends, the row shows the latest message time
@@ -368,6 +384,8 @@ The owner renames a room with **Rename** in its row menu, also on a pinned tile.
 Mention a room agent in the composer to request a reply. Agents can mention each other too, and the runs that they start show in the room and on the Agent Conversations page. Open the mention pill to check its status or view the run, or use **View run** in the action row under an agent reply. Message actions show on hover or keyboard focus, and on tap without hover. The **Room** button opens people, agents, instructions, shared files, and notes. Owners can share rooms on multi-user gateways. In the Agents section, the owner has the **Agents can read your private chats** switch, off by default. Owners and editors can edit instructions and notes. A click on a file card, or on a file in the Room panel, opens the file beside the conversation. HTML previews are isolated from the app, and can load fonts, styles and scripts from jsDelivr, cdnjs, unpkg and Google Fonts.
 
 #### Room threads
+
+With **Show threads as tabs** off, a room has no thread bar ([see above](#show-threads-as-tabs)). The rest of this part applies to both layouts.
 
 A bar under the room header holds the **Room** tab, one tab per open thread, **+** and a **Threads** menu. Every member sees every thread. **+** opens a Draft tab, and the first message creates the thread. **Reply in thread**, in the action row under any room message (a person's or an agent's), opens a thread from that message. The thread shows the source message, muted, above its feed. A message that already has a thread offers no second one. Once the thread has replies, a link under the source message shows who replied, the reply count, and either who is working or the time of the last reply. It opens the thread, and reopens a closed one.
 

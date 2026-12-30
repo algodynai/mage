@@ -1,6 +1,6 @@
 import { A } from "@solidjs/router";
 import { Match, Show, Switch as Choose, createMemo, createResource, createSignal } from "solid-js";
-import { getDurableMode, saveDurableMode } from "../api/durable-mode";
+import { getDurableMode, saveDurableMode, saveThreadsAsTabs } from "../api/durable-mode";
 import { saveModelQuotaSettings, type ModelQuotaSettings, type QuotaDisplay } from "../api/model-quota";
 import { gatewayLinksRevision } from "../api/relay-link";
 import { canUseFullView, detailLevel, setDetailLevel } from "../lib/detail-level";
@@ -112,6 +112,22 @@ export function AccountSettings() {
     }
   }
 
+  async function toggleThreadsAsTabs() {
+    const previous = mode();
+    if (!previous || saving()) return;
+    const threadsAsTabs = !previous.threadsAsTabs;
+    setSaving(true);
+    mutate({ ...previous, threadsAsTabs });
+    try {
+      await saveThreadsAsTabs(threadsAsTabs);
+    } catch {
+      mutate(previous);
+      showToast("Could not save Show threads as tabs. Try again.", "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <SettingsPage account title="General">
       <Show when={firstRead()}><Skeleton rows={4} /></Show>
@@ -123,7 +139,7 @@ export function AccountSettings() {
               <Notice onAction={() => void refetch()}>Couldn’t load your account settings.</Notice>
             </Match>
             <Match when={!mode.loading && mode()}>
-              {(setting) => (
+              {(setting) => (<>
                 <SettingRow inline label="Natural conversations"
                   help={<>
                     One ongoing conversation per agent{hasLinkedGateways() ? ", here and on linked gateways" : ""}. {configuredPlatformName()} manages context and memory for you.
@@ -134,7 +150,14 @@ export function AccountSettings() {
                   {(field) => <Switch label="Natural conversations" checked={setting().enabled} busy={saving()}
                     aria-describedby={field.describedBy} onChange={() => void toggle()} />}
                 </SettingRow>
-              )}
+                <Show when={setting().enabled}>
+                  <SettingRow nested inline label="Show threads as tabs"
+                    help="Threads open as tabs in their agent or room. When off, each thread is its own item in the sidebar.">
+                    {(field) => <Switch label="Show threads as tabs" checked={setting().threadsAsTabs} busy={saving()}
+                      aria-describedby={field.describedBy} onChange={() => void toggleThreadsAsTabs()} />}
+                  </SettingRow>
+                </Show>
+              </>)}
             </Match>
           </Choose>
           <Show when={canUseFullView()}>

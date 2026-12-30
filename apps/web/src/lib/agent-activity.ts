@@ -22,13 +22,21 @@ type Activity = {
   focusThread?: string | null;
   /** Older linked gateways omit it, and they have no items in the thread list. */
   mainUnread?: boolean;
+  /** The time of the latest message of Main. */
+  mainMessageAt?: number;
 };
 type Activities = Record<string, Activity>;
 /** An open thread of an agent or of a room. A linked gateway's IDs are qualified. */
-export type OpenThread = { id: string; agentId?: string; roomId?: string; unread: boolean; working: boolean };
+export type OpenThread = {
+  id: string; agentId?: string; roomId?: string; unread: boolean; working: boolean;
+  title: string; lastActivityAt: number; gateway?: string; excerpt?: string; ownExcerpt?: true;
+};
+/** `threadGateways` has each linked gateway that answered: false when it sent no thread list. */
+type OpenThreads = { items: OpenThread[]; stamp: number; threadGateways: Record<string, boolean> };
 
 const [snapshot, setSnapshot] = createSignal<Activities>({});
-const [threads, setThreads] = createSignal<{ items: OpenThread[]; stamp: number }>({ items: [], stamp: 0 });
+const noThreads: OpenThreads = { items: [], stamp: 0, threadGateways: {} };
+const [threads, setThreads] = createSignal<OpenThreads>(noThreads);
 /** The open threads of the last answer, and the stamp of the start of its read. */
 export const openThreads = threads;
 const conversationKey = (id: string, thread: string | null) => JSON.stringify([id, thread]);
@@ -150,7 +158,9 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
     try {
       const result = await apiFetch(API_BASE + "/me/agent-activity", { signal: signal() });
       if (!result.ok) return;
-      const { agents, waiting, threads = [] }: { agents: Activities; waiting?: boolean; threads?: OpenThread[] } = await result.json();
+      const { agents, waiting, threads = [], threadGateways = {} }: {
+        agents: Activities; waiting?: boolean; threads?: OpenThread[]; threadGateways?: Record<string, boolean>;
+      } = await result.json();
       if (controller.signal.aborted) return;
       setWaitingQuestion(!!waiting);
       onSnapshot(agents);
@@ -163,7 +173,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
         previous = next;
         snapshotReadAt = readAt;
         setSnapshot(next);
-        setThreads({ items: threads, stamp });
+        setThreads({ items: threads, stamp, threadGateways });
         if (finished.length) setFinishedAgentTurns(finished);
       });
       markFinished();
@@ -289,7 +299,7 @@ export function startAgentActivity(onSnapshot: (entries: Activities) => void) {
         saveFinishedRead = undefined;
         batch(() => {
           setSnapshot({});
-          setThreads({ items: [], stamp: 0 });
+          setThreads(noThreads);
           setRoomReads(new Map());
           setSavedReads(new Map());
           setWaitingQuestion(false);

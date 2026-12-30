@@ -509,3 +509,51 @@ it("keeps local profile fields hidden in multi-user General settings", () => {
   expect(page.queryByRole("button", { name: "Upload photo" })).toBeNull();
   expect(fetch).not.toHaveBeenCalledWith("/api/me/profile", expect.anything());
 });
+
+describe("Show threads as tabs", () => {
+  const name = "Show threads as tabs";
+
+  it("is on without a saved value and saves the change", async () => {
+    const puts: unknown[] = [];
+    let stored: object = { enabled: true };
+    serve((url, init) => {
+      if (url !== "/api/me/durable-mode") return;
+      if (init?.method === "PUT") {
+        puts.push(JSON.parse(String(init.body)));
+        stored = { ...stored, ...puts.at(-1) as object };
+      }
+      return Response.json(stored);
+    });
+    const page = mount();
+    const control = await page.findByRole("switch", { name });
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    expect(page.getByText("Threads open as tabs in their agent or room. When off, each thread is its own item in the sidebar.")).toBeTruthy();
+    fireEvent.click(control);
+    await waitFor(() => expect(puts).toEqual([{ threadsAsTabs: false }]));
+    await waitFor(() => expect(page.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("goes back with a message when the save fails", async () => {
+    await saveDurableModeFor({ enabled: true });
+    serve((url, init) => url !== "/api/me/durable-mode" ? undefined
+      : init?.method === "PUT" ? new Response("", { status: 500 }) : Response.json({ enabled: true }));
+    const page = mount();
+    fireEvent.click(await page.findByRole("switch", { name }));
+    await waitFor(() => expect(showToastMock).toHaveBeenCalledWith("Could not save Show threads as tabs. Try again.", "error"));
+    expect(page.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("does not show with Natural conversations off", async () => {
+    await saveDurableModeFor({ enabled: false });
+    serve((url) => url === "/api/me/durable-mode" ? Response.json({ enabled: false }) : undefined);
+    const page = mount();
+    await page.findByRole("switch", { name: "Natural conversations" });
+    expect(page.queryByRole("switch", { name })).toBeNull();
+  });
+});
+
+/** The setting is read once for each account, so a test sets the shared value by a save. */
+async function saveDurableModeFor(answer: { enabled: boolean }) {
+  serve((url) => url === "/api/me/durable-mode" ? Response.json(answer) : undefined);
+  await saveDurableMode(answer.enabled);
+}

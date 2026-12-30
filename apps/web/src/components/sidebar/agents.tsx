@@ -8,7 +8,8 @@ import { agentActivity, agentExitPhase, finishedAgentTurns } from "../../lib/age
 import { agentsChanged, knownAgents, loadAgents, setKnownAgents } from "../../lib/agent-list";
 import { createCanCreateAgent } from "../../lib/can-create-agent";
 import { prefetchChat } from "../../lib/chat-prefetch";
-import { agentUnread, type Screen } from "../../lib/unread";
+import { threadsInSidebar } from "../../lib/thread-items";
+import { agentUnread, mainChatUnread, type Screen } from "../../lib/unread";
 import { AgentAvatarFill } from "../AgentAvatarFill";
 import { Button, ButtonLink } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
@@ -57,8 +58,11 @@ export function agentSource(props: {
   /** The pointer or the focus is on a row: read what a click on it needs. */
   function prefetchAgent(id: string) {
     clearTimeout(dwell);
-    if (id === props.selectedId) return;
-    const linked = agentList().some((agent) => agent.id === id && agent.gateway);
+    const agent = agentList().find((item) => item.id === id);
+    const apart = threadsInSidebar(agent?.gateway);
+    if (id === props.selectedId && !(apart && props.screen.thread)) return;
+    if (apart) return prefetchChat(id, undefined);
+    const linked = !!agent?.gateway;
     const thread = linked ? undefined : knownAgentFocus(id);
     if (thread !== undefined) prefetchChat(id, thread ?? undefined);
     else void fetchAgentFocus(id).then((found) => prefetchChat(id, found ?? undefined), () => undefined);
@@ -83,6 +87,8 @@ export function agentSource(props: {
       navigate(`/chat/${encodeURIComponent(id)}${query}`, { state });
       props.onSelect?.();
     };
+    // With its threads in the sidebar, the row opens Main.
+    if (threadsInSidebar(linked?.gateway)) return go(null);
     // The activity of a linked agent can be a minute old, so its gateway must answer. The pointer already asked it.
     const known = linked ? undefined : knownAgentFocus(id);
     if (known !== undefined) {
@@ -257,18 +263,25 @@ export function agentSource(props: {
     const gateway = () => agent()?.gateway;
     const protectedMain = () => !gateway() && mainAgent.latest?.mainAgentId === id;
     const entry = () => agentActivity(id);
-    const timestamp = () => entry()?.lastMessageAt ?? entry()?.lastResponseAt ?? 0;
+    const timestamp = () => (apart() ? entry()?.mainMessageAt : entry()?.lastMessageAt ?? entry()?.lastResponseAt) ?? 0;
     const exit = () => agentExitPhase(id);
-    const closing = () => exit()?.closing === true;
-    const active = () => !!entry()?.running;
+    // With the threads in the sidebar, the row is about Main only.
+    const apart = () => threadsInSidebar(gateway());
+    const closing = () => exit()?.closing === true && !(apart() && exit()?.thread);
+    const active = () => {
+      const activity = entry();
+      if (!activity?.running) return false;
+      return !apart() || (activity.working?.main ?? !activity.workingThread);
+    };
     const working = () => active() || closing();
-    const thread = () => closing() ? exit()?.thread : entry()?.workingThread;
+    const thread = () => apart() ? undefined : closing() ? exit()?.thread : entry()?.workingThread;
+    const news = () => (apart() ? mainChatUnread : agentUnread)(id, props.screen);
     // While the spinner fades, the dot stays as before the end of the run.
-    const unread = createMemo((held: boolean) => closing() ? held : agentUnread(id, props.screen), false);
+    const unread = createMemo((held: boolean) => closing() ? held : news(), false);
     const subtitle = createMemo((): { text?: string; where?: string; who?: string; tail?: string } => {
       if (working()) return thread() ? { text: "Working in ", where: thread() } : { text: "Working…" };
       const activity = entry();
-      if (activity?.threadReply) return { where: activity.threadReply.thread + ":", tail: " " + activity.threadReply.text };
+      if (!apart() && activity?.threadReply) return { where: activity.threadReply.thread + ":", tail: " " + activity.threadReply.text };
       if (activity?.excerpt) return activity.ownExcerpt ? { who: "You:", tail: " " + activity.excerpt } : { text: activity.excerpt };
       return { text: agent()?.role?.trim() || agent()?.description || "" };
     });
@@ -284,14 +297,14 @@ export function agentSource(props: {
       get preview() {
         const activity = entry();
         if (!activity) return undefined;
-        if (activity.threadReply) return `${activity.threadReply.thread}: ${activity.threadReply.text}`;
+        if (!apart() && activity.threadReply) return `${activity.threadReply.thread}: ${activity.threadReply.text}`;
         if (activity.excerpt) return (activity.ownExcerpt ? "You: " : "") + activity.excerpt;
         return "No messages yet";
       },
       get unread() { return unread(); },
-      get news() { return agentUnread(id, props.screen); },
+      get news() { return news(); },
       get working() { return working(); },
-      get selected() { return (opening() ?? props.selectedId) === id; },
+      get selected() { return (opening() ?? props.selectedId) === id && !(apart() && props.screen.thread); },
       get phase() { return closing() ? "closing" as const : exit()?.closing === false ? "released" as const : undefined; },
       get time() { return timestamp() ? { at: timestamp(), label: time() } : undefined; },
       get status() {

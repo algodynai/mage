@@ -943,3 +943,24 @@
   .session-menu.durable-menu .session-action { min-height: 44px; }
   .durable-agent-list .durable-group-rename { height: 44px; font-size: 16px; }
 }
+
+/* A one-line row of a thread of an agent: a small avatar in the face column. */
+.durable-room-row:not(.durable-pinned-tile) > .session-row > .durable-agent-avatar,
+.durable-agent-drag-card.durable-room-link:not(.durable-pinned-card) > .durable-agent-avatar { --av: 20px; justify-self: center; }
+.durable-room-row:not(.durable-pinned-tile) .durable-room-hash .lucide { width: 16px; height: 16px; }
+
+/* The badge of a big face, for example of a thread. */
+.durable-thread-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: var(--r-full);
+  background: var(--ink);
+  color: var(--surface);
+  box-shadow: 0 0 0 2px var(--row-bg, var(--surface));
+}
+.durable-thread-badge .lucide { width: 10px; height: 10px; stroke-width: 2.5; }

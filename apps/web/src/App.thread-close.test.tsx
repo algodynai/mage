@@ -101,6 +101,8 @@ function gateway(handler?: (url: string, init?: RequestInit) => Response | undef
   routes((url, init) => {
     const custom = handler?.(url, init);
     if (custom) return custom;
+    if (url.startsWith("/api/rooms/orchard/threads/") && url.includes("/feed?")) return Response.json(feed);
+    if (url === "/api/top-extensions") return Response.json({ extensions: [], mcp: [], system: { extensions: [], mcp: [] } });
     if (url === "/api/me/agent-activity") {
       return Response.json({ agents: {}, threadGateways, threads: [
         ...lists.agent.filter((row) => !row.closed).map((row) => ({ ...row, agentId: "pilot" })),

@@ -3565,6 +3565,15 @@ export class DurableHost {
     }
     const lastMessageAt = threadReply?.at ?? mainActivity.lastMessageAt;
     return {
+      // The sidebar list of open threads. The activity route takes it out of the answer for the agent.
+      openThreads: threadActivities.map(({ id, thread, activity }) => ({
+        id,
+        title: thread.title ?? (thread.summary?.title || "New thread"),
+        lastActivityAt: thread.lastActivityAt ?? activity.lastMessageAt ?? thread.createdAt,
+        running: activity.running,
+        finishedReply: activity.finishedReply,
+      })),
+      mainReply: { running: mainActivity.running, finishedReply: mainActivity.finishedReply },
       running: mainActivity.running || workingThread !== undefined,
       working: { main: mainActivity.running, threads: workingThreads },
       lastResponseAt,

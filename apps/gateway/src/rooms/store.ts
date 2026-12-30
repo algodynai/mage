@@ -129,6 +129,8 @@ export type RoomEvent =
   | { type: "appended"; roomId: string; row: RoomMessage }
   | { type: "threadAppended"; roomId: string; threadId: string; row: RoomMessage }
   | { type: "accessChanged"; roomId: string; userId?: string }
+  /** The read mark of a thread moved for one person. */
+  | { type: "threadRead"; roomId: string; userId: string }
   | { type: "ownerHistoryChanged"; roomId: string }
   | { type: "agentAdded"; roomId: string; agentId: string }
   | { type: "mirrorSynced"; roomId: string; agentId: string }
@@ -596,16 +598,33 @@ export class RoomStore {
       .get(roomId, userId) as { pinned: number; readSeq: number; threadBaselineAt: number };
   }
 
+  /** The thread baseline of a user in a room. Absent until the first listing of the room, and this does not set it. */
+  threadBaselineAt(roomId: string, userId: string): number | undefined {
+    return this.open().prepare("SELECT threadBaselineAt FROM room_user_state WHERE roomId = ? AND userId = ?")
+      .pluck().get(roomId, userId) as number | null | undefined ?? undefined;
+  }
+
+  /** The newest message of a thread from an agent or from another person: what the unread mark of the room counts. */
+  newestUnreadable(threadId: string, userId: string): { seq: number; timestamp: number } | undefined {
+    return this.open().prepare(`
+      SELECT seq, timestamp FROM room_thread_log WHERE threadId = ?
+      AND (authorKind = 'agent' OR (authorKind = 'user' AND authorId != ?)) ORDER BY seq DESC LIMIT 1
+    `).get(threadId, userId) as { seq: number; timestamp: number } | undefined;
+  }
+
   threadReadSeq(threadId: string, userId: string): number {
     return this.open().prepare("SELECT readSeq FROM room_thread_user_state WHERE threadId = ? AND userId = ?")
       .pluck().get(threadId, userId) as number | undefined ?? 0;
   }
 
   markThreadRead(roomId: string, threadId: string, userId: string, seq: number) {
+    const next = Math.min(seq, this.lastSeq(roomId, threadId));
+    if (next <= this.threadReadSeq(threadId, userId)) return;
     this.open().prepare(`
       INSERT INTO room_thread_user_state (threadId, userId, readSeq) VALUES (?, ?, ?)
       ON CONFLICT (threadId, userId) DO UPDATE SET readSeq = MAX(readSeq, excluded.readSeq)
-    `).run(threadId, userId, Math.min(seq, this.lastSeq(roomId, threadId)));
+    `).run(threadId, userId, next);
+    this.emit({ type: "threadRead", roomId, userId });
   }
 
   /**
@@ -1385,6 +1404,14 @@ export class RoomStore {
     const rows = this.open().prepare("SELECT * FROM room_threads WHERE roomId = ? ORDER BY lastActivityAt DESC, createdAt DESC, id")
       .all(roomId) as StoredThread[];
     return rows.map((thread) => this.describeThread(thread));
+  }
+
+  /** The open threads of a room, with no read of their logs. */
+  openThreads(roomId: string): { id: string; title: string; lastActivityAt: number; working: boolean }[] {
+    const rows = this.open().prepare("SELECT id, title, lastActivityAt FROM room_threads WHERE roomId = ? AND closed = 0 ORDER BY lastActivityAt DESC, createdAt DESC, id")
+      .all(roomId) as Pick<StoredThread, "id" | "title" | "lastActivityAt">[];
+    return rows.map(({ id, title, lastActivityAt }) =>
+      ({ id, title: title ?? "New thread", lastActivityAt, working: this.runs.has("thread:" + id) }));
   }
 
   threadClosed(roomId: string, threadId: string): boolean | undefined {

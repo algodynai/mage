@@ -462,7 +462,7 @@ and peer PUT responses. Peer writes and reconciliation preserve their slots.
 
 ### Sidebar activity
 
-`GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } } }`
+`GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } }, waiting, threads }`
 for visible continuous-session agents. Beside `agents`, `waiting` is `true` while the
 open-loops list of the caller has a question or a memory loop that waits, or while a linked gateway says so with its
 own `waiting`. An answer to a linked gateway (`?local=1`) has the flag of this gateway only. An older gateway sends
@@ -478,6 +478,8 @@ characters with whitespace collapsed. A file-only message appears as `Sent <file
 Feed events do not count toward the sidebar's message scan limit.
 Entries also include these optional fields when applicable:
 
+- `mainUnread` is the unread state of Main only, by the rules of the [open threads](#open-threads). `unread` keeps
+  its meaning: it follows the mark of the agent.
 - `workingThread` names the most recently active running thread when Main is idle.
 - `working: { main, threads }` reports whether Main is running and the IDs of all running open threads. Older linked gateways may omit it.
 - `threadReply` is `{ thread, text, at }` for the newest reply in an open thread
@@ -495,6 +497,42 @@ that reply, which is the time of its feed item.
 Trusted requests include linked agents with qualified IDs. Older peers may omit
 the optional fields. Peers can request `?local=1` to limit the result to their own agents.
 
+#### Open threads
+
+`threads` lists each open thread that the caller can open:
+
+```ts
+type OpenThread = {
+  id: string; // the ID of the thread routes
+  agentId?: string; // private thread
+  roomId?: string; // room thread
+  gateway?: string; // linked gateway only
+  title: string;
+  lastActivityAt: number; // epoch milliseconds
+  unread: boolean; // false while the thread works
+  working: boolean;
+};
+```
+
+It has each open private thread of the caller with each visible agent, and each open thread of each live room that
+the caller can open. It includes empty threads, quiet threads and threads with only people. It does not include
+closed or deleted threads, archived rooms or copies of rooms that a linked gateway hosts. The list is empty when
+continuous-session mode is off. The title is the stored title, else the first line of the first own message, else
+`New thread`.
+
+- A private thread, and Main (`mainUnread`), is unread when its newest finished reply is newer than the read mark
+  of that conversation and nothing runs in it.
+- A room thread is unread when a message of an agent or of another person is after the read mark of the thread and
+  nothing runs in it. No thread of a room is unread before the first `GET /api/rooms` or `GET /api/me/open-loops`
+  of the caller sets the state of that room. An activity read never sets it.
+- The first activity read of a person saves a baseline for this list and `mainUnread`. An older reply or message is
+  not unread. Open loops does not use this baseline.
+- Handling an item in Open loops does not change `unread`.
+
+The threads of linked gateways have `gateway`, and a qualified `agentId` or `roomId` (`<id>@<name>`). Their state
+uses the read marks of the account of the link on that gateway. A linked gateway that does not answer in time, or
+that sends no `threads` (version 0.34 or older), gives no threads and no `mainUnread`. All other items stay.
+
 `PUT /api/me/agent-read` accepts `{ agentId, seenAt }` and returns `{ ok: true }`.
 Seen timestamps are in milliseconds and only move forward. The serving gateway
 keeps marks per account and uses the first activity read or mark as a baseline
@@ -502,7 +540,8 @@ for old replies. In multi-user mode, both routes require authentication.
 
 `PUT /api/me/agent-read` also accepts an optional `thread`: a thread ID, or `null`
 for Main. With `thread`, the call moves only the read mark of that conversation,
-which only the open-loops list uses. Without it, the call moves only the agent mark.
+which the open-loops list, `threads` and `mainUnread` use. Without it, the call moves only the agent mark.
+When a conversation mark moves, the status sockets of the caller get an `agent_activity` frame.
 
 With `thread` and a linked agent ID (`<agentId>@<name>`), the gateway saves the mark and then sends it to that
 linked gateway, with the raw agent ID, when the request may use links. It waits at most 3 seconds. A failure of
@@ -761,8 +800,9 @@ A `subscribeStatus` socket receives `{ type: "agent_activity", agentId }` for
 its owner's changing activity and can refetch the summary.
 
 It also receives `{ type: "room_activity" }` when an agent run starts or ends in
-a room, or in a thread of a room, that the user can access. The frame names no
-room. The client reads its room lists again. Linked gateways pass the frame through.
+a room, or in a thread of a room, that the user can access, and for each new message
+in a thread of such a room. A read mark of a room thread that moves sends it to the
+sockets of the reader only. The frame names no room. The client reads its room lists again. Linked gateways pass the frame through.
 
 ### Last focused tab
 
@@ -1411,7 +1451,7 @@ available independently of the Durable mode preference.
 | `PUT\|DELETE /api/rooms/:roomId/owner-history` | | `{ ok: true, ownerHistory }`. Owner only. Turns on or off the agents' access to the owner's direct chat and private threads. `GET /api/rooms/:roomId` returns `ownerHistory` to every reader. |
 | `PUT\|DELETE /api/rooms/:roomId/archive` | | `{ ok: true, archived }`. Owner only. The archive is shared by all members: the room leaves every member's list but keeps its history, pins and read marks. |
 | `PUT /api/rooms/:roomId/read` | `{ seq }` | `{ ok: true }` |
-| `PUT /api/rooms/:roomId/threads/:threadId/read` | `{ seq }` | `{ ok: true }`. Marks only advance, and never past the last thread message. |
+| `PUT /api/rooms/:roomId/threads/:threadId/read` | `{ seq }` | `{ ok: true }`. Marks only advance, and never past the last thread message. A mark that moves sends `room_activity` to the caller. See [open threads](#open-threads). |
 | `GET /api/rooms/:roomId/files` | | `{ items: [...] }` with file metadata and an `extracted` boolean |
 | `GET /api/rooms/:roomId/files/:fileId` | | Original file bytes as an attachment |
 | `POST /api/rooms/:roomId/files` | Multipart `file` | File metadata (201) |

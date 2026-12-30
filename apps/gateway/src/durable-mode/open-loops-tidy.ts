@@ -156,7 +156,7 @@ Rules:
 4. Of two loops about the same matter, close one, and name the other in the reason. Keep the one that waits for a person, else the newer one.
 5. When the loop waits for a person, tag it with open_loops_tag and a question that makes sense without the chat. Leave a loop that already waits as it is, unless rule 2 applies.
 6. When it is your own unfinished work, leave it without a tag.
-7. When it had no update for more than 7 days, or has no date, and you cannot confirm that it is settled or still your work, ask once: tag it with closeOrKeep: true and a question that says what the loop is about and asks to close or keep it. A missing tool is such a case. When the note names another person, ask that person by name.
+7. Ask only when "daysSinceUpdate" is more than 7 or is "no date". A newer loop that you cannot check stays without a question. When such an old loop cannot be confirmed as settled or still your work, ask once: tag it with closeOrKeep: true and a question that says what the loop is about and asks to close or keep it. A missing tool is such a case. When the note names another person, ask that person by name.
 8. Never ask about a loop with "kept": true. You may close it under rule 2.
 9. Age alone is never a reason to close.
 10. Other people can read the reason and the question of a room or team loop. Write no private detail there. A private chat loop is private: when you close a room or team loop as its duplicate, write only "duplicate", with no title or detail of the private loop. This limit goes before rule 4.

@@ -111,7 +111,7 @@ export const openLoopsExtension: Extension = {
       },
       {
         name: "open_loops_tag",
-        description: "Set who one of your memory loops of open_loops_list waits for, by id. Use it when an old loop needs a person. " +
+        description: "Set who one of your memory loops of open_loops_list waits for, by id. " +
           "Other people who can open a room or team memory can read the question, so write no private detail there.",
         parameters: {
           type: "object",
@@ -123,7 +123,7 @@ export const openLoopsExtension: Extension = {
             },
             question: text(240, "One sentence that makes sense without the chat. Required unless waitsOn is null."),
             due: { type: "string", description: "YYYY-MM-DD. Left out, the stored date stays." },
-            closeOrKeep: { type: "boolean", description: "True: asks to close or keep. Once per loop." },
+            closeOrKeep: { type: "boolean" },
           },
           required: ["id", "waitsOn"],
           additionalProperties: false,

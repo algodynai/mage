@@ -20,6 +20,7 @@ import { DurableAttachmentError, durableWebSender, isDurableChatId, isDurableSto
 import type { DurableWeb } from "../durable/web.js";
 import { ingressFence } from "../durable-mode/fence.js";
 import { durableAgentEligible, durableModeEnabledFor, durableModeFor } from "../durable-mode/resolve.js";
+import { onSidebarChanged } from "../extensions/sidebar.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
 import { watchRoomFeed } from "../rooms/watch.js";
@@ -188,6 +189,12 @@ export class WsBroker {
       }
     });
     if (offRooms) this.disposers.push(offRooms);
+    this.disposers.push(onSidebarChanged((only) => {
+      for (const ws of this.statusSubscribers) {
+        const userId = this.authContexts.get(ws)?.session.userId ?? "local";
+        if (only === undefined || only === userId) this.send(ws, { type: "sidebar_changed" });
+      }
+    }));
     server.once("close", () => this.close());
   }
 

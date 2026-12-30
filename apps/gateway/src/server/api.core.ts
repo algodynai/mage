@@ -124,6 +124,7 @@ import { createOpenLoopRoutes } from "../durable-mode/open-loops-routes.js";
 import { createSidebarOrderRoutes } from "../durable-mode/sidebar-order.js";
 import { createSidebarArrangementRoutes } from "../durable-mode/sidebar-arrangement-routes.js";
 import { sidebarKinds } from "../durable-mode/sidebar-kinds.js";
+import { createSidebarExtensions } from "../extensions/sidebar.js";
 import { ingressFence } from "../durable-mode/fence.js";
 import { logError } from "../logging.js";
 import { durableAgentEligible, durableModeEnabledFor, durableModeFor } from "../durable-mode/resolve.js";
@@ -755,11 +756,21 @@ api.route("/", createSidebarOrderRoutes({
   isMultiUser: () => isExtensionLoaded("multiUser"),
   getVisibleAgentIds: async (c) => (await getVisibleAgents(c)).map((agent) => agent.id),
 }));
+const sidebarExtensions = createSidebarExtensions({
+  getRuntime: getExtensionRuntime,
+  getConfig: loadConfig,
+  getUserId: getRequestUserId,
+  isMultiUser: () => isExtensionLoaded("multiUser"),
+});
+api.route("/", sidebarExtensions.routes);
 api.route("/", createSidebarArrangementRoutes({
   dataDir: CONFIG_DIR,
   getUserId: getRequestUserId,
   isMultiUser: () => isExtensionLoaded("multiUser"),
-  kinds: sidebarKinds({ getUserId: getRequestUserId, isMultiUser: () => isExtensionLoaded("multiUser"), getVisibleAgents }),
+  kinds: [
+    ...sidebarKinds({ getUserId: getRequestUserId, isMultiUser: () => isExtensionLoaded("multiUser"), getVisibleAgents }),
+    sidebarExtensions.kind,
+  ],
 }));
 api.route("/", createAgentActivityRoutes({
   dataDir: CONFIG_DIR,

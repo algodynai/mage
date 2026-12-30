@@ -30,6 +30,8 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET/PUT | `/api/me/durable-mode`  | Read or set the caller's Durable mode   |
 | GET/PUT | `/api/me/sidebar-order` | Read or set the caller's sidebar agent order, pins, and groups |
 | GET/PUT | `/api/me/sidebar-arrangement` | Read or set one mixed order of agents, rooms, threads and groups ([details](#sidebar-arrangement)) |
+| GET | `/api/me/sidebar-extensions` | Read the sidebar items of extensions for the caller ([details](#sidebar-items-of-extensions)) |
+| POST | `/api/me/sidebar-extensions/action` | Run a rename or a row action of one extension item |
 | GET | `/api/me/agent-activity` | Read the caller's continuous-session sidebar activity |
 | PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
 | GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
@@ -482,7 +484,7 @@ The text before the first `/` of a key is its kind:
 | Thread of an agent | `thread/<gateway>/agent/<agentId>/<threadId>`, with the raw agent ID of that gateway |
 | Thread of a room | `thread/<gateway>/room/<roomId>/<threadId>` |
 | Group | `group/<groupId>` |
-| Extension item (reserved, not used yet) | `ext/<gateway>/<extension>/<type>/<item>` |
+| [Extension item](#sidebar-items-of-extensions) | `ext/<gateway>/<extension>/<type>/<item>` |
 
 In thread and extension keys, encode each part with `encodeURIComponent`. The
 local gateway is an empty part.
@@ -490,10 +492,12 @@ local gateway is an empty part.
 Only keys that the account can open now are returned. All other keys are hidden:
 they keep their places, groups and pins in the file. This covers items without
 access, archived rooms, items of an offline linked gateway, threads while
-Natural conversations is off, threads of linked gateways and all `ext/` keys.
+Natural conversations is off, threads of linked gateways and extension items
+that the last [read of the items](#sidebar-items-of-extensions) did not have.
 All groups are returned, also when their items are hidden.
 
-A `GET` puts each new item at the top: threads, then rooms, then agents.
+A `GET` puts each new item at the top: threads, then rooms, then agents, then
+extension items.
 Activity moves nothing. A closed or deleted thread leaves the list, its group
 and the pins. These changes keep `updatedAt`. The first `GET` makes the list
 from the sidebar order: rooms, agents, groups, with open threads above. The pin
@@ -506,6 +510,40 @@ the wrong shape, a bad group ID or a bad group name returns 400 (group rules as
 for the sidebar order). The save sets `updatedAt` and pushes only the agent
 layout to linked gateways. A save through `/api/me/sidebar-order` moves only
 agents, groups and the pins of agents and rooms.
+
+### Sidebar items of extensions
+
+A single-user gateway serves both routes too. Multi-user gateways return 401
+without an authenticated account. See
+[the extension contract](extensions.md#sidebar-items).
+
+`GET /api/me/sidebar-extensions` asks all enabled extensions that have sidebar
+items, in parallel. It returns `{ extensions: [...] }`, one entry for each:
+
+- `{ id, name, status: "ok", types, entries, items }`. Each item also has its
+  `key` for the [sidebar arrangement](#sidebar-arrangement). The local gateway is
+  an empty part, for example `ext//pantry/jar/jar-1`.
+- `{ id, name, status: "unavailable" }` when the extension failed, took more than
+  2 s or returned data of the wrong shape.
+
+An extension that is off, removed or without sidebar items is not in the list.
+
+**Read the items before the order.** The sidebar arrangement never asks an
+extension. It returns only the `ext/` keys of the last read of the items for this
+account. After a gateway restart, these keys are hidden until the first read.
+A hidden `ext/` key keeps its place, group and pin, and is never removed. An
+account that loses access to an item can get its key until the next read.
+
+`POST /api/me/sidebar-extensions/action` takes
+`{ extension, type, id, rename }` or `{ extension, type, id, action }`, where
+`action` is the ID of a row action. It returns `{ ok: true }`, or `{ error }`:
+
+| Status | Meaning |
+| ------ | ------- |
+| 400 | The body has the wrong shape, or `rename` is empty |
+| 403 | The session is a read-only impersonation |
+| 404 | The extension, item or action is not in the current answer for the caller |
+| 502 | The extension did not answer, failed, or took more than 10 s. A slow action may still finish. |
 
 ### Sidebar activity
 
@@ -850,6 +888,10 @@ It also receives `{ type: "room_activity" }` when an agent run starts or ends in
 a room, or in a thread of a room, that the user can access, and for each new message
 in a thread of such a room. A read mark of a room thread that moves sends it to the
 sockets of the reader only. The frame names no room. The client reads its room lists again. Linked gateways pass the frame through.
+
+It receives `{ type: "sidebar_changed" }`, with no other field, when an extension
+says that its sidebar items changed for this account or for everyone. Read the
+items again.
 
 ### Last focused tab
 

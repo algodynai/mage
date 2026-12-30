@@ -78,6 +78,7 @@ import { CredentialStore } from "../credentials/store.js";
 import { resolveCredential } from "../credentials/resolver.js";
 import { credentialConnectHost } from "../credentials/connect.js";
 import { recordSettingsChange } from "../audit/store.js";
+import { notifySidebarChanged } from "./sidebar.js";
 import { updateAgentEnv, updateAgentExtensionConfig } from "./agent-config-writer.js";
 import { assertOutsideExtensionMutation } from "./registry.js";
 import { isSingleUserWebhookMode, runWebhookAdmin, WebhookAdminError } from "../webhooks/admin.js";
@@ -182,6 +183,7 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
 
   return {
     roomStore,
+    notifySidebarChanged,
     resolveRoomReportTarget: (agentId, owner, scope) => resolveRoomReportTarget(roomStore, agentId, owner, scope),
     isChannelBound: (address) => !!roomStore.channelBinding(address),
     connectChannelInput(submit) { submitChannelInput = submit; },

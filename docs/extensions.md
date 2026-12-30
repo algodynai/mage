@@ -327,3 +327,175 @@ An agent with no access record is Public by default. Every approved user and adm
 ## Optional web routes
 
 Web app fetches `/api/capabilities` and lazy-loads enabled route bundles.
+
+## Sidebar items
+
+An extension can give items of its own to the sidebar: items for each person,
+entries for the New and Add menus, and row actions. It gives data, and Mage draws
+the row. The gateway serves the items on
+[`/api/me/sidebar-extensions`](api.md#sidebar-items-of-extensions). The web app
+does not show them yet.
+
+**Access.** The gateway cannot check who may see an item, because it does not
+know the items. `getSidebar` must return only what that person may open. The page
+of an item and `runSidebarAction` must check the access again.
+
+**Speed.** `getSidebar` must be fast and must not block the process. The time
+limit cannot stop synchronous code.
+
+### Contract
+
+All three functions are optional. An extension without `getSidebar` works as before.
+
+```ts
+getSidebar?(person: { userId: string }): Promise<ExtensionSidebar>;
+runSidebarAction?(
+  person: { userId: string },
+  action: { type: string; id: string } & ({ rename: string } | { action: string }),
+): Promise<void>;
+// On ExtensionContext
+notifySidebarChanged?(userId?: string): void; // no userId: everyone
+```
+
+`userId` is the account ID in multi-user mode, and `local` on a single-user
+gateway. During impersonation it is the viewed person.
+
+`getSidebar` returns `{ types, entries?, items }`:
+
+| Field | Meaning |
+| ----- | ------- |
+| `types[]` | `id`, `name`, `icon`. Each item has one of these types. |
+| `entries[]` | `name`, `icon`, `path`. One list for the New menu and for Add on a group page. |
+| `items[].type`, `id` | The type and the ID. They name the item and give its key. |
+| `items[].title`, `path` | The text of the row, and the page that a click opens. |
+| `items[].lastMessage`, `activityAt`, `unread`, `working` | Optional. `activityAt` is in epoch milliseconds. |
+| `items[].canRename` | Optional. `true` offers Rename. |
+| `items[].actions[]` | Optional one-click actions: `id`, `name`, optional `icon`, optional `confirm`. `confirm` is the question text. Without it, the action runs at once. |
+
+`icon` is a name from the icon set of Mage. The gateway passes an unknown name on.
+
+**Paths.** A path of an item or entry stays inside `/x/<extension>` and has no
+`?` or `#`. The gateway drops an item or entry with another path and logs a
+warning. It also drops an item of a type that `types` does not declare, and the
+second of two items with the same type and ID. It removes all other fields, so an
+extension gives no HTML, CSS, pin or place.
+
+**Limits.** These are starting values.
+
+| Call | Limit | Environment variable |
+| ---- | ----- | -------------------- |
+| `getSidebar` | 2 s | `MAGE_SIDEBAR_LIST_TIMEOUT_MS` |
+| `runSidebarAction` | 10 s | `MAGE_SIDEBAR_ACTION_TIMEOUT_MS` |
+
+An extension that throws, is too slow or returns data of the wrong shape is
+`unavailable` for this read. Only its own items are lost.
+
+**Row actions.** Before an action, the gateway calls `getSidebar` again and runs
+the action only when the item still offers it. To show your own error text, throw
+an error with `userFacing: true` (`UserFacingError` in `@mage/shared`). The
+gateway sends no signal after an action. Call `notifySidebarChanged` yourself,
+because only you know who else sees the item.
+
+### Example
+
+Save this file as `<extensionsPath>/pantry/index.js`. It needs no build step. It
+keeps the jars in memory, so a gateway restart brings back the jars of the config.
+
+```js
+const jars = new Map(); // by person
+let ctx;
+
+/** The jars of one person. No person can reach the jars of another. */
+function shelf(userId) {
+  if (!jars.has(userId)) {
+    // An ID must name the same item after a restart, so it is part of the data.
+    const stored = ctx?.getConfig().extensions?.pantry?.jars?.[userId] ?? [];
+    jars.set(userId, stored.map((jar) => ({ ...jar })));
+  }
+  return jars.get(userId);
+}
+
+const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+const escape = (text) => text.replace(/[&<>"]/g, (char) => entities[char]);
+
+// The gateway signs the visitor in. A single-user gateway has no account.
+const visitor = (c) => c.get("multiUserAuthContext")?.session.userId ?? "local";
+
+export default {
+  id: "pantry",
+  displayName: "Pantry",
+  description: "Jars in the sidebar",
+  dependencies: [],
+  routePrefixes: [],
+  configSchema: { parse: (value) => value, safeParse: (value) => ({ success: true, data: value }) },
+  validateConfig: () => ({ valid: true, errors: [] }),
+  registerRoutes() {},
+  async start(context) { ctx = context; },
+  async stop() {},
+  capabilities: () => [],
+
+  async getSidebar({ userId }) {
+    return {
+      types: [{ id: "jar", name: "Jar", icon: "package" }],
+      entries: [{ name: "New jar", icon: "plus", path: "/x/pantry/new" }],
+      items: shelf(userId).map((jar) => ({
+        type: "jar",
+        id: jar.id,
+        title: jar.title,
+        path: `/x/pantry/jar/${encodeURIComponent(jar.id)}`,
+        canRename: true,
+        actions: [{ id: "discard", name: "Throw out", icon: "trash", confirm: "Throw this jar out?" }],
+      })),
+    };
+  },
+
+  async runSidebarAction({ userId }, action) {
+    const jar = shelf(userId).find(({ id }) => id === action.id);
+    if (!jar) throw Object.assign(new Error("This jar is not yours."), { userFacing: true });
+    if ("rename" in action) jar.title = action.rename;
+    else shelf(userId).splice(shelf(userId).indexOf(jar), 1);
+    ctx.notifySidebarChanged?.(userId);
+  },
+
+  registerPageRoutes(app) {
+    app.get("/jar/:id", (c) => {
+      const jar = shelf(visitor(c)).find(({ id }) => id === c.req.param("id"));
+      return jar ? c.html(`<h1>${escape(jar.title)}</h1>`) : c.notFound();
+    });
+    app.get("/new", (c) => c.html(
+      '<form method="post"><input name="title" aria-label="Title" required><button>Add jar</button></form>',
+    ));
+    app.post("/new", async (c) => {
+      // Another website must not add a jar with the session of the visitor.
+      if (c.req.header("sec-fetch-site") === "cross-site") return c.text("Refused", 403);
+      const title = String((await c.req.parseBody()).title ?? "").trim();
+      if (!title) return c.text("A title is necessary.", 400);
+      const userId = visitor(c);
+      const jar = { id: crypto.randomUUID(), title };
+      shelf(userId).push(jar);
+      ctx.notifySidebarChanged?.(userId);
+      return c.redirect(`/x/pantry/jar/${jar.id}`, 303);
+    });
+  },
+};
+```
+
+Turn it on in `mage.json`, with the jars of two people. A single-user gateway
+uses the person `local`. In multi-user mode, use account IDs as the keys. Each
+jar has its own ID, which names it in a saved sidebar order.
+
+```json
+{
+  "extensions": {
+    "pantry": {
+      "jars": {
+        "local": [
+          { "id": "plum-jam", "title": "Plum jam" },
+          { "id": "pickled-beans", "title": "Pickled beans" }
+        ],
+        "second-account-id": [{ "id": "dried-mint", "title": "Dried mint" }]
+      }
+    }
+  }
+}
+```

@@ -1864,7 +1864,35 @@ export interface SubagentModelInfo {
   tier?: "fast" | "strong" | "fast,strong";
 }
 
+const sidebarId = z.string().min(1);
+
+/** What one person gets from an extension for the sidebar. Parsing removes all other fields. */
+export const ExtensionSidebarSchema = z.object({
+  types: z.array(z.object({ id: sidebarId, name: z.string(), icon: z.string() })),
+  /** Shown in the New menu and in Add on a group page. */
+  entries: z.array(z.object({ name: z.string(), icon: z.string(), path: z.string() })).optional(),
+  items: z.array(z.object({
+    type: sidebarId,
+    id: sidebarId,
+    title: z.string(),
+    path: z.string(),
+    lastMessage: z.string().optional(),
+    /** Epoch milliseconds. */
+    activityAt: z.number().finite().optional(),
+    unread: z.boolean().optional(),
+    working: z.boolean().optional(),
+    canRename: z.boolean().optional(),
+    /** `confirm` is the question text. Without it, the action runs at once. */
+    actions: z.array(z.object({ id: sidebarId, name: z.string(), icon: z.string().optional(), confirm: z.string().optional() })).optional(),
+  })),
+});
+export type ExtensionSidebar = z.infer<typeof ExtensionSidebarSchema>;
+
+export type ExtensionSidebarAction = { type: string; id: string } & ({ rename: string } | { action: string });
+
 export interface ExtensionContext {
+  /** Tell open browsers to read the sidebar items again. No `userId` means everyone. */
+  notifySidebarChanged?(userId?: string): void;
   /** List picker-eligible models with configured credentials. Bound to subagents only. */
   listPiSubagentModels?(input: { agentId: string }): Promise<SubagentModelInfo[]>;
   /** Resolve a model before committing a run. Bound to subagents only. */
@@ -2268,6 +2296,13 @@ export interface Extension {
   registerRoutes(app: Hono): void;
   /** Browser routes mounted by the host at /x/<extension id>. */
   registerPageRoutes?(app: Hono): void;
+  /**
+   * The sidebar items of one person. Return only what that person may open, and answer fast without blocking the process.
+   * `userId` is the account ID, or `local` on a single-user gateway.
+   */
+  getSidebar?(person: { userId: string }): Promise<ExtensionSidebar>;
+  /** Runs a rename or a row action of one item. Check the access of this person again. */
+  runSidebarAction?(person: { userId: string }, action: ExtensionSidebarAction): Promise<void>;
   /** POST patterns relative to the page prefix; extension-issued tokens replace cookies. */
   tokenAuthenticatedRoutes?: Array<{ method: "POST"; path: string }>;
   start(ctx: ExtensionContext): Promise<void>;
@@ -2368,6 +2403,8 @@ export const ExtensionDefinitionSchema = z.object({
     .returns(z.object({ valid: z.boolean(), errors: z.array(z.string()) })),
   registerRoutes: z.function().args(z.unknown()).returns(z.void()),
   registerPageRoutes: z.function().args(z.unknown()).returns(z.void()).optional(),
+  getSidebar: z.function().optional(),
+  runSidebarAction: z.function().optional(),
   tokenAuthenticatedRoutes: z.array(z.object({ method: z.literal("POST"), path: z.string().startsWith("/") })).optional(),
   start: z.function().args(z.unknown()).returns(z.promise(z.void())),
   stop: z.function().args().returns(z.promise(z.void())),
@@ -3214,6 +3251,8 @@ export type WsServerMessage =
   | { type: "agent_activity"; agentId: string }
   /** A room run started or ended. It names no room: the client reads its room lists again. */
   | { type: "room_activity" }
+  /** An extension changed its sidebar items. The client reads them again. */
+  | { type: "sidebar_changed" }
   | WsAgentChangedEvent
   | WsSubagentChangedEvent
   | WsAgentRunChangedEvent

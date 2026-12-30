@@ -14,7 +14,7 @@ it("defaults off and saves the single-user setting across gateway restarts", asy
   try {
     const initial = await gateway.request("local", route);
     expect(initial.status).toBe(200);
-    expect(await initial.json()).toEqual({ enabled: false });
+    expect(await initial.json()).toEqual({ enabled: false, threadsAsTabs: true });
     const invalid = await gateway.request("local", route, put({ enabled: "true" }));
     expect(invalid.status).toBe(400);
     for (const updatedAt of ["yesterday", null, 42]) {
@@ -23,7 +23,7 @@ it("defaults off and saves the single-user setting across gateway restarts", asy
     const saved = await gateway.request("local", route, put({ enabled: true }));
     expect(saved.status).toBe(200);
     const state = await saved.json() as { enabled: boolean; updatedAt: string };
-    expect(state).toEqual({ enabled: true, updatedAt: expect.any(String) });
+    expect(state).toEqual({ enabled: true, updatedAt: expect.any(String), threadsAsTabs: true });
     expect(Number.isFinite(Date.parse(state.updatedAt))).toBe(true);
     await gateway.restart();
     expect(await (await gateway.request("local", route)).json()).toEqual(state);
@@ -31,6 +31,32 @@ it("defaults off and saves the single-user setting across gateway restarts", asy
     await gateway.close();
   }
 });
+
+it("saves threadsAsTabs for each account, apart from the Durable mode change", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, enableDurableMode: false });
+  try {
+    const read = async (user: "alice" | "bob") => (await gateway.request(user, route)).json();
+    const save = async (user: "alice" | "bob", body: unknown) => (await gateway.request(user, route, put(body))).json();
+    expect(await read("alice")).toEqual({ enabled: false, threadsAsTabs: true });
+    // A save of the choice alone gives no time to a setting that has none.
+    expect(await save("alice", { threadsAsTabs: false })).toEqual({ enabled: false, threadsAsTabs: false });
+    for (const threadsAsTabs of ["false", null, 0]) {
+      expect((await gateway.request("alice", route, put({ threadsAsTabs }))).status).toBe(400);
+    }
+    const on = await save("alice", { enabled: true, threadsAsTabs: true });
+    expect(on).toEqual({ enabled: true, updatedAt: expect.any(String), threadsAsTabs: false });
+    expect(await save("alice", { threadsAsTabs: false })).toEqual(on);
+    expect(await read("bob")).toEqual({ enabled: false, threadsAsTabs: true });
+    await gateway.restart();
+    expect(await read("alice")).toEqual(on);
+    expect(await save("alice", { enabled: false })).toMatchObject({ enabled: false, threadsAsTabs: false });
+    // Two saves at the same time keep both changes.
+    await Promise.all([save("bob", { enabled: true }), save("bob", { threadsAsTabs: false })]);
+    expect(await read("bob")).toEqual({ enabled: true, updatedAt: expect.any(String), threadsAsTabs: false });
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);
 
 it("routes new sends with the current setting and keeps the earlier Durable Main history", async () => {
   const gateway = await startDurableTestGateway({ enableDurableMode: false, legacyAnswer: "Watered on the old runner." });
@@ -76,11 +102,11 @@ it("keeps each account's setting, HTTP and WebSocket replies, and feed separate 
   try {
     expect((await gateway.request("local", route)).status).toBe(401);
     expect((await gateway.request("local", route, put({ enabled: true }))).status).toBe(401);
-    expect(await (await gateway.request("alice", route)).json()).toEqual({ enabled: false });
+    expect(await (await gateway.request("alice", route)).json()).toEqual({ enabled: false, threadsAsTabs: true });
     const saved = await gateway.request("alice", route, put({ enabled: true, userId: gateway.accountId("bob") }));
     expect(saved.status).toBe(200);
-    expect(await (await gateway.request("alice", route)).json()).toEqual({ enabled: true, updatedAt: expect.any(String) });
-    expect(await (await gateway.request("bob", route)).json()).toEqual({ enabled: false });
+    expect(await (await gateway.request("alice", route)).json()).toEqual({ enabled: true, updatedAt: expect.any(String), threadsAsTabs: true });
+    expect(await (await gateway.request("bob", route)).json()).toEqual({ enabled: false, threadsAsTabs: true });
     expect(await (await gateway.request("alice", "/api/agents/pilot")).json()).toHaveProperty("durable", true);
     expect(await (await gateway.request("bob", "/api/agents/pilot")).json()).not.toHaveProperty("durable");
     expect(await (await gateway.request("alice", "/api/agents")).json()).toContainEqual(

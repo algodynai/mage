@@ -65,6 +65,7 @@ const activitySchema = z.object({
   working: z.object({ main: z.boolean(), threads: z.array(z.string()) }).optional(),
   threadReply: z.object({ thread: z.string(), text: z.string(), at: timestamp }).optional(),
   lastMessageAt: timestamp.optional(),
+  mainMessageAt: timestamp.optional().catch(undefined),
   ownExcerpt: z.literal(true).optional(),
   mainUnread: z.boolean().optional().catch(undefined),
   // Older gateways omit it. The browser then asks for the focus of that agent when it opens it.
@@ -75,10 +76,12 @@ const activitySchema = z.object({
 const linkedThreadSchema = z.object({
   id: z.string().min(1), agentId: z.string().optional(), roomId: z.string().min(1).optional(),
   title: z.string(), lastActivityAt: timestamp, unread: z.boolean(), working: z.boolean(),
+  excerpt: z.string().min(1).max(120).optional().catch(undefined),
+  ownExcerpt: z.literal(true).optional().catch(undefined),
 }).refine(({ agentId, roomId }) => (agentId === undefined) !== (roomId === undefined));
 
 /** The thread with the names that this gateway knows. Nothing for a bad item, so the others stay. */
-function linkedThread(item: unknown, gateway: string): (z.infer<typeof linkedThreadSchema> & { gateway: string })[] {
+export function linkedThread(item: unknown, gateway: string): (z.infer<typeof linkedThreadSchema> & { gateway: string })[] {
   const thread = linkedThreadSchema.safeParse(item).data;
   if (!thread) return [];
   const { agentId, roomId } = thread;
@@ -127,7 +130,9 @@ async function remoteActivity() {
   // An older gateway sends no `waiting`.
   const threads = linked.flatMap(({ name, body }) =>
     Array.isArray(body?.threads) ? body.threads.flatMap((item) => linkedThread(item, name)) : []);
-  return { entries, threads, waiting: linked.some(({ body }) => body?.waiting === true) };
+  // Each linked gateway that answered, and whether it sent its list of threads.
+  const threadGateways = Object.fromEntries(linked.flatMap(({ name, body }) => body ? [[name, Array.isArray(body.threads)]] : []));
+  return { entries, threads, threadGateways, waiting: linked.some(({ body }) => body?.waiting === true) };
 }
 
 export function createAgentActivityRoutes(deps: {
@@ -168,12 +173,15 @@ export function createAgentActivityRoutes(deps: {
   routes.get("/me/agent-activity", async (c) => {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
-    if (!await durableModeEnabledFor(userId)) return c.json({ agents: {}, waiting: false, threads: [] });
+    const forLink = c.req.query("local") === "1";
+    if (!await durableModeEnabledFor(userId)) {
+      // Over a link, an empty list would say that all threads are closed. No list says that there is none.
+      return c.json({ agents: {}, waiting: false, ...(!forLink && { threads: [], threadGateways: {} }) });
+    }
     const [read, saved] = await Promise.all([
       agentReadState(deps.dataDir, userId, undefined, { threads: true }), agentFocusState(deps.dataDir, userId),
     ]);
     const web = (c.env as { durableWeb: DurableWeb }).durableWeb;
-    const forLink = c.req.query("local") === "1";
     const agentsHere = (await deps.getVisibleAgentIds(c)).map(getAgent).filter(durableAgentEligible);
     // What the list of open threads needs of each local agent. A linked gateway applies its own marks.
     const local = new Map<string, Pick<NonNullable<Awaited<ReturnType<DurableWeb["activity"]>>>, "openThreads" | "mainReply">>();
@@ -188,7 +196,7 @@ export function createAgentActivityRoutes(deps: {
         const thread = Object.hasOwn(saved, agent.id) ? saved[agent.id].thread : null;
         return [agent.id, { ...activity, focus: { thread: openSavedThread(responses, thread), replies: responses } }] as const;
       })),
-      trusted && !forLink ? remoteActivity() : { entries: [], threads: [], waiting: false },
+      trusted && !forLink ? remoteActivity() : { entries: [], threads: [], threadGateways: {}, waiting: false },
     ]);
     const agents = Object.fromEntries([...entries, ...remote.entries].flatMap(([id, activity]) => {
       if (!activity) return [];
@@ -206,15 +214,16 @@ export function createAgentActivityRoutes(deps: {
     const input = await openLoopsInput(c, deps, userId);
     const waiting = remote.waiting || await openLoopWaits(input);
     const threads = [
-      ...[...local].flatMap(([agentId, { openThreads }]) => openThreads.map(({ id, title, lastActivityAt, ...conversation }) => ({
+      ...[...local].flatMap(([agentId, { openThreads }]) => openThreads.map(({ id, title, lastActivityAt, lastMessage, ...conversation }) => ({
         id, agentId, title, lastActivityAt, working: conversation.running,
         unread: unreadReply(conversation, listSeenAt(read, agentId, id)),
+        ...lastMessage,
       }))),
       ...remote.threads,
       // Last: the access checks of the rooms then hold for the answer.
       ...await openRoomThreads(input.rooms, userId ?? "local", read.threadsBaselineAt!),
     ];
-    return c.json({ agents, waiting, threads });
+    return c.json({ agents, waiting, threads, ...(!forLink && { threadGateways: remote.threadGateways }) });
   });
   routes.put("/me/agent-read", async (c) => {
     const userId = await deps.getUserId(c);

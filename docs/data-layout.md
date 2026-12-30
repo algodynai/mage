@@ -15,7 +15,7 @@
 | `agents/<id>/cron/jobs.json` | Scheduler jobs                                  |
 | `agents/<id>/cron/output/`   | Scheduler/heartbeat run output                  |
 | `<workspace>/durable/agent.sqlite` | Pi Durable transcript, Main identity map, submissions and review decisions. See [Durable store location](#durable-store-location) |
-| `durable-mode.json` | Single-user Durable mode preference, `{ enabled: boolean, updatedAt?: string }`. The ISO timestamp is optional for older files. Multi-user preferences have the same shape at `sessions/users/<userId>/durable-mode.json`. |
+| `durable-mode.json` | Single-user Durable mode preference, `{ enabled: boolean, updatedAt?: string, threadsAsTabs?: boolean }`. The ISO timestamp is optional for older files. A missing `threadsAsTabs` counts as `true`, and the sync with linked gateways does not send it. Multi-user preferences have the same shape at `sessions/users/<userId>/durable-mode.json`. |
 | `agents/<id>/dreams/`        | Dream journals/state/staged sessions            |
 | `<workspace>/data/`          | Agent data: dashboards, databases and scripts. See [Data and upload folders](#data-and-upload-folders) |
 | `uploads/<id>/<session>/`    | Chat attachment copies of a sandboxed agent with an external workspace |

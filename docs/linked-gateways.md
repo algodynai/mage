@@ -27,8 +27,9 @@ See [remote configuration transport](relay-configuration.md) for the API and pag
 
 The sidebar activity of this gateway lists the open agent and room threads of each linked gateway, with their
 unread and working state. The read marks are those of the account of the link on that gateway. A linked gateway
-that does not answer, or of version 0.34 or older, adds no threads. The rest of the list stays. See
-[open threads](api.md#open-threads).
+that does not answer, of version 0.34 or older, or with Natural conversations off, adds no threads. The rest of
+the list stays. See [open threads](api.md#open-threads). Their places, groups and pins in the
+[sidebar arrangement](api.md#sidebar-arrangement) stay until the linked gateway says that the thread is gone.
 
 ## Open loops of a linked gateway
 

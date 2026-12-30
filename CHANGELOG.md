@@ -18,6 +18,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The gateway has what threads as sidebar items need: a saved "threads as tabs" choice for each account (`threadsAsTabs` in `GET`/`PUT /api/me/durable-mode`), the last message of each open thread, the state of Main and of a room without their threads (`mainMessageAt`, `roomWorking`), `threadGateways`, and the saved places of threads of linked gateways. No screen changes yet. ([API](docs/api.md#open-threads))
 - The sidebar activity API (`GET /api/me/agent-activity`) now lists all open threads of your agents, rooms and linked gateways, with the unread and working state of each, and the unread state of Main. A read of a thread on one device now tells your other devices at once. Replies from before the update do not count as unread. ([API](docs/api.md#open-threads))
 - The gateway can save one mixed order of agents, rooms, threads and groups for each account, with group contents and pins (`GET`/`PUT /api/me/sidebar-arrangement`). Your current groups and pins move over. No screen changes yet.
 - Members who can write can rename a room thread from its tab, also on a linked gateway. Everyone in the room sees the new name without a reload.

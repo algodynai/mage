@@ -34,7 +34,7 @@ it("keeps an existing project private and opens its room for the local owner", a
       owner: { id: "local", name: "Local user" }, shares: [], people: [{ id: "local", name: "Local user", image: null }], agents: [], ownerHistory: false,
     });
     expect(await list()).toEqual({ items: [
-      { id: project.id, name: "Orchard", ownerUserId: "local", role: "owner", archived: false, pinned: false, unread: false, working: false },
+      { id: project.id, name: "Orchard", ownerUserId: "local", role: "owner", archived: false, pinned: false, unread: false, working: false, roomWorking: false },
     ] });
     expect(await (await gateway.request("local", room + "/feed")).json()).toEqual({
       items: [], hasBefore: false, hasAfter: false, live: null, roomRuns: [], roomQueued: [],
@@ -119,7 +119,7 @@ it("admits only current members, lets them catch up, and reserves management for
 
     const summary = { id: project.id, name: "Orchard", role: "read", ownerUserId: gateway.accountId("alice") };
     expect(await (await gateway.request("bob", "/api/rooms")).json()).toEqual({ items: [
-      { ...summary, archived: false, pinned: false, unread: false, working: false, lastMessageAt: expect.any(Number) },
+      { ...summary, archived: false, pinned: false, unread: false, working: false, roomWorking: false, lastMessageAt: expect.any(Number) },
     ] });
     expect(await (await gateway.request("bob", room)).json()).toMatchObject({ ...summary, shares: [{ kind: "user", id: bobId, mode: "read" }], agents: [] });
     expect((await gateway.request("bob", "/api/chat-projects/" + project.id)).status).toBe(404);
@@ -414,7 +414,7 @@ it("tracks pins and unread messages independently for each room member", async (
       expect((await gateway.request(user, room + "/messages", jsonPost({ message, clientSendId }))).status).toBe(200);
     const list = async (user: "alice" | "bob", pinned: boolean, unread: boolean) =>
       expect(await (await gateway.request(user, "/api/rooms")).json()).toMatchObject({
-        items: [{ id, pinned, unread, working: false }],
+        items: [{ id, pinned, unread, working: false, roomWorking: false }],
       });
     const read = async (seq: number) =>
       expect((await gateway.request("bob", room + "/read", { ...jsonPost({ seq }), method: "PUT" })).status).toBe(200);

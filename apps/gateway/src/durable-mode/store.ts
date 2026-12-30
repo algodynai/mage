@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { getUserSessionsPath } from "@mage/extension-multi-user/isolation";
 
-export type DurableMode = { enabled: boolean; updatedAt?: string };
+export type DurableMode = { enabled: boolean; updatedAt?: string; threadsAsTabs: boolean };
 
 const writes = new Map<string, Promise<DurableMode>>();
 
@@ -31,16 +31,31 @@ export class DurableModeStore {
       return {
         enabled: setting?.enabled === true,
         ...(typeof updatedAt === "string" && durableModeTime(updatedAt) !== -Infinity ? { updatedAt } : {}),
+        threadsAsTabs: setting?.threadsAsTabs !== false,
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { enabled: false };
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { enabled: false, threadsAsTabs: true };
       throw error;
     }
   }
 
-  async set(enabled: boolean, updatedAt?: string): Promise<DurableMode> {
+  set(enabled: boolean, updatedAt?: string): Promise<DurableMode> {
+    return this.update((current) => {
+      const time = updatedAt === undefined ? Date.now() : durableModeTime(updatedAt);
+      if (updatedAt !== undefined && time <= durableModeTime(current.updatedAt)) return current;
+      return { ...current, enabled, updatedAt: new Date(time).toISOString() };
+    });
+  }
+
+  /** Not a change of Durable mode: `updatedAt` stays, so linked gateways see nothing new. */
+  setThreadsAsTabs(threadsAsTabs: boolean): Promise<DurableMode> {
+    return this.update((current) => ({ ...current, threadsAsTabs }));
+  }
+
+  /** The file is written as a whole, so each writer reads it inside the write queue. */
+  private async update(change: (current: DurableMode) => DurableMode): Promise<DurableMode> {
     const write = (writes.get(this.file)?.catch(() => undefined) ?? Promise.resolve())
-      .then(() => this.write(enabled, updatedAt));
+      .then(() => this.write(change));
     writes.set(this.file, write);
     try {
       return await write;
@@ -49,13 +64,10 @@ export class DurableModeStore {
     }
   }
 
-  private async write(enabled: boolean, updatedAt: string | undefined): Promise<DurableMode> {
-    const time = updatedAt === undefined ? Date.now() : durableModeTime(updatedAt);
-    if (updatedAt !== undefined) {
-      const current = await this.read();
-      if (time <= durableModeTime(current.updatedAt)) return current;
-    }
-    const setting = { enabled, updatedAt: new Date(time).toISOString() };
+  private async write(change: (current: DurableMode) => DurableMode): Promise<DurableMode> {
+    const current = await this.read();
+    const setting = change(current);
+    if (setting === current) return current;
     await fs.mkdir(path.dirname(this.file), { recursive: true });
     const temporary = `${this.file}.${randomUUID()}.tmp`;
     try {

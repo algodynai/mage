@@ -9,6 +9,7 @@ import { fetchRemoteJson } from "../relay/remote.js";
 import { getLinkedGateways } from "../relay/state.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
+import { linkedThread } from "./agent-activity.js";
 import type { SidebarKind } from "./sidebar-arrangement-routes.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 import { roomPinPrefix } from "./sidebar-room-key.js";
@@ -75,7 +76,42 @@ function roomKind(deps: Deps): SidebarKind {
   };
 }
 
-/** Open private threads and open room threads of this gateway. */
+type LinkedActivity = { agents?: object; threads?: unknown } | null;
+
+/**
+ * The open threads of linked gateways. `read` has a prefix only where a gateway says which threads exist: it sent a
+ * thread list, and it listed the agent or the room. `listed` has every thread that it named, also one not shown here.
+ */
+async function linkedThreads(c: Context, deps: Deps) {
+  const [answers, rooms] = await Promise.all([
+    fromLinks(c, deps, "/api/me/agent-activity?local=1", (body, gateway) => [{ gateway, body: body as LinkedActivity }]),
+    fromLinks(c, deps, "/api/rooms", (body, gateway) => {
+      const items = (body as { items?: unknown } | null)?.items;
+      return (Array.isArray(items) ? items : []).flatMap((room: { id?: unknown }) =>
+        typeof room?.id === "string" ? [{ gateway, id: room.id }] : []);
+    }),
+  ]);
+  const read: string[] = [];
+  const listed: string[] = [];
+  const open: string[] = [];
+  for (const { gateway, body } of answers) {
+    if (!Array.isArray(body?.threads)) continue;
+    read.push(...Object.keys(body.agents ?? {}).map((id) => key("thread", gateway, "agent", id, "")),
+      ...rooms.filter((room) => room.gateway === gateway).map((room) => key("thread", gateway, "room", room.id, "")));
+    for (const item of body.threads as { id?: unknown; agentId?: unknown; roomId?: unknown }[]) {
+      if (typeof item?.id !== "string") continue;
+      const [parent, id] = typeof item.roomId === "string" ? ["room", item.roomId] : ["agent", item.agentId];
+      if (typeof id !== "string") continue;
+      const named = key("thread", gateway, parent!, id, item.id);
+      listed.push(named);
+      // Shown only with a listed agent or room.
+      if (read.includes(key("thread", gateway, parent!, id, "")) && linkedThread(item, gateway).length) open.push(named);
+    }
+  }
+  return { read, listed, open };
+}
+
+/** Open private threads and open room threads, of this gateway and of linked gateways. */
 function threadKind(deps: Deps): SidebarKind {
   return {
     kind: "thread",
@@ -83,6 +119,8 @@ function threadKind(deps: Deps): SidebarKind {
       const userId = await deps.getUserId(c);
       if (!await durableModeEnabledFor(userId)) return { items: [] };
       const owner = userId ?? "local";
+      // Starts now, so that a read waits for a linked gateway only one time.
+      const linked = linkedThreads(c, deps);
       // Each prefix is an agent or a room whose thread list was read.
       const read: string[] = [];
       const open: string[] = [];
@@ -104,7 +142,10 @@ function threadKind(deps: Deps): SidebarKind {
       for (const list of lists) if (list) add(["agent", list.agent.id], list.threads);
       const { rooms, items } = await localRooms(c, deps);
       for (const room of items) add(["room", room.id], rooms!.threads(room.id));
-      const listed = new Set(open);
+      const theirs = await linked;
+      const listed = new Set([...open, ...theirs.listed]);
+      read.push(...theirs.read);
+      open.push(...theirs.open);
       return {
         items: open.map((key) => ({ key })),
         gone: stored.filter((key) => !listed.has(key) && read.some((prefix) => key.startsWith(prefix))),

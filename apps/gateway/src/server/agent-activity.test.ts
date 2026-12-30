@@ -19,10 +19,11 @@ it("preserves sidebar fields from linked gateways and still accepts older peers"
     threadReply: { thread: "Nursery", text: "The soil is ready.", at }, unread: false,
   };
   const running = { ...updated, running: true, workingThread: "Kiln", working: { main: false, threads: ["kiln"] } };
+  const timed = { ...legacy, mainMessageAt: at - 5 };
   const peer = createServer((request, response) => {
     if (request.url === "/api/me/agent-activity?local=1") {
       response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({ agents: { legacy, updated, running } }));
+      response.end(JSON.stringify({ agents: { legacy, updated, running, timed, mistimed: { ...legacy, mainMessageAt: "noon" } } }));
     } else response.writeHead(404).end();
   });
   try {
@@ -36,6 +37,9 @@ it("preserves sidebar fields from linked gateways and still accepts older peers"
       expect(agents["legacy@studio"]).toEqual({ ...legacy, unread: false });
       expect(agents["updated@studio"]).toEqual({ ...updated, unread: true });
       expect(agents["running@studio"]).toEqual(running);
+      expect(agents["timed@studio"]).toEqual({ ...timed, unread: false });
+      // A bad value drops the field, not the agent.
+      expect(agents["mistimed@studio"]).toEqual({ ...legacy, unread: false });
     } finally {
       links.remove("studio");
     }
@@ -167,7 +171,7 @@ it("shows live Main and its reply to the owner, and keeps the read mark across r
     await vi.waitFor(async () => expect(await activity()).toMatchObject({ running: true, working: { main: true, threads: [] } }));
     expect((await send).status).toBe(202);
     const result = await activity();
-    expect(result).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: expect.any(Number), lastResponseThread: null, replies: { main: expect.any(Number), threads: {} }, replyStarts: { main: expect.any(Number), threads: {} }, lastMessageAt: expect.any(Number), excerpt: "Two basil plants. Water daily.", unread: true, mainUnread: true, focusThread: null });
+    expect(result).toEqual({ running: false, working: { main: false, threads: [] }, lastResponseAt: expect.any(Number), lastResponseThread: null, replies: { main: expect.any(Number), threads: {} }, replyStarts: { main: expect.any(Number), threads: {} }, lastMessageAt: expect.any(Number), mainMessageAt: expect.any(Number), excerpt: "Two basil plants. Water daily.", unread: true, mainUnread: true, focusThread: null });
     expect(result.lastResponseAt).toBeGreaterThan(0);
     expect(result.replies.main).toBeGreaterThanOrEqual(result.lastResponseAt);
     expect((await mark(result.lastResponseAt)).status).toBe(200);
@@ -178,6 +182,7 @@ it("shows live Main and its reply to the owner, and keeps the read mark across r
       agents: { pilot: { running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} }, excerpt: "", unread: false, mainUnread: false, focusThread: null } },
       waiting: false,
       threads: [],
+      threadGateways: {},
     });
   } finally {
     await gateway.close();
@@ -289,6 +294,8 @@ it("observes channel and private-thread turns, then removes a closed thread from
       expect(summary.replies.threads[thread.id]).toBeGreaterThanOrEqual(summary.threadReply.at);
       expect(summary.threadReply).toEqual({ thread: "Apples", text: "Six apples.", at: summary.lastResponseAt });
       expect(summary.lastMessageAt).toBe(summary.threadReply.at);
+      expect(summary.mainMessageAt).toBe(main.lastMessageAt);
+      expect(summary.lastMessageAt).toBeGreaterThan(summary.mainMessageAt);
     });
     const beforeClose = nudges().length;
     expect((await post(threads + "/" + thread.id + "/close", { generation: thread.generation })).status).toBe(200);
@@ -365,6 +372,7 @@ it("finds the last reply behind unanswered inputs and leaves pre-upgrade replies
       replies: { main: initial.replies.main, threads: {} },
       replyStarts: { main: initial.replyStarts.main, threads: {} },
       lastMessageAt: expect.any(Number),
+      mainMessageAt: expect.any(Number),
       unread: false,
       mainUnread: false,
       focusThread: null,

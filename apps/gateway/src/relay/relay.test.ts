@@ -187,7 +187,7 @@ describe("desktop relay: chat relay", () => {
     return JSON.stringify(await response.json());
   }
 
-  async function durableSetting(base: string, setting?: { enabled: boolean; updatedAt?: string }, suffix = "", origin?: string) {
+  async function durableSetting(base: string, setting?: { enabled?: boolean; updatedAt?: string; threadsAsTabs?: boolean }, suffix = "", origin?: string) {
     const response = await fetch(base + "/api/me/durable-mode" + suffix, {
       method: setting ? "PUT" : "GET",
       headers: { ...(setting && { "content-type": "application/json" }), ...(origin && pageAtBaseUrl(origin)) },
@@ -525,14 +525,14 @@ describe("desktop relay: chat relay", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2030-06-01T11:00:00.000Z"));
     try {
-      expect(await durableSetting(localBase)).toEqual({ enabled: true });
-      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: false });
+      expect(await durableSetting(localBase)).toEqual({ enabled: true, threadsAsTabs: true });
+      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: false, threadsAsTabs: true });
 
       await durableSetting(localBase, { enabled: true, updatedAt: "2030-06-01T11:00:00.000Z" });
       await durableSetting(remoteBase, { enabled: false, updatedAt: "2030-06-01T11:00:00.000Z" });
       vi.setSystemTime(new Date("2030-06-01T11:01:00.000Z"));
-      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T11:00:00.000Z" });
-      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: false, updatedAt: "2030-06-01T11:00:00.000Z" });
+      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T11:00:00.000Z", threadsAsTabs: true });
+      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: false, updatedAt: "2030-06-01T11:00:00.000Z", threadsAsTabs: true });
     } finally {
       vi.useRealTimers();
     }
@@ -542,8 +542,8 @@ describe("desktop relay: chat relay", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2030-06-01T12:00:00.000Z"));
     try {
-      expect(await durableSetting(localBase, { enabled: true })).toEqual({ enabled: true, updatedAt: "2030-06-01T12:00:00.000Z" });
-      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: true, updatedAt: "2030-06-01T12:00:00.000Z" });
+      expect(await durableSetting(localBase, { enabled: true })).toEqual({ enabled: true, updatedAt: "2030-06-01T12:00:00.000Z", threadsAsTabs: true });
+      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: true, updatedAt: "2030-06-01T12:00:00.000Z", threadsAsTabs: true });
     } finally {
       vi.useRealTimers();
     }
@@ -555,14 +555,14 @@ describe("desktop relay: chat relay", () => {
     try {
       await durableSetting(localBase, { enabled: true, updatedAt: "2030-06-01T12:01:00.000Z" });
       await durableSetting(remoteBase, { enabled: false, updatedAt: "2030-06-01T12:02:00.000Z" });
-      expect(await durableSetting(localBase)).toEqual({ enabled: false, updatedAt: "2030-06-01T12:02:00.000Z" });
+      expect(await durableSetting(localBase)).toEqual({ enabled: false, updatedAt: "2030-06-01T12:02:00.000Z", threadsAsTabs: true });
 
       await durableSetting(localBase, { enabled: true, updatedAt: "2030-06-01T12:03:00.000Z" });
       expect(await durableSetting(localBase, { enabled: false, updatedAt: "2030-06-01T12:02:00.000Z" }))
-        .toEqual({ enabled: true, updatedAt: "2030-06-01T12:03:00.000Z" });
+        .toEqual({ enabled: true, updatedAt: "2030-06-01T12:03:00.000Z", threadsAsTabs: true });
       vi.setSystemTime(new Date("2030-06-01T13:01:00.000Z"));
-      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T12:03:00.000Z" });
-      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: true, updatedAt: "2030-06-01T12:03:00.000Z" });
+      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T12:03:00.000Z", threadsAsTabs: true });
+      expect(await durableSetting(remoteBase, undefined, "?local=1")).toEqual({ enabled: true, updatedAt: "2030-06-01T12:03:00.000Z", threadsAsTabs: true });
     } finally {
       vi.useRealTimers();
     }
@@ -573,12 +573,12 @@ describe("desktop relay: chat relay", () => {
     saveGateway({ name: "downstream", url: downstream.url });
     try {
       const copied = { enabled: true, updatedAt: "2030-06-01T15:00:00.000Z" };
-      expect(await durableSetting(localBase, copied)).toEqual(copied);
-      expect(await durableSetting(localBase, undefined, "?local=1")).toEqual(copied);
+      expect(await durableSetting(localBase, copied)).toEqual({ ...copied, threadsAsTabs: true });
+      expect(await durableSetting(localBase, undefined, "?local=1")).toEqual({ ...copied, threadsAsTabs: true });
       const externalOrigin = "https://example.test";
-      expect(await durableSetting(localBase, undefined, "", externalOrigin)).toEqual(copied);
+      expect(await durableSetting(localBase, undefined, "", externalOrigin)).toEqual({ ...copied, threadsAsTabs: true });
       expect(await durableSetting(localBase, { enabled: false }, "", externalOrigin))
-        .toEqual({ enabled: false, updatedAt: expect.any(String) });
+        .toEqual({ enabled: false, updatedAt: expect.any(String), threadsAsTabs: true });
       expect(downstream.requests).toHaveLength(0);
     } finally {
       removeGateway("downstream");
@@ -595,12 +595,12 @@ describe("desktop relay: chat relay", () => {
     try {
       const start = performance.now();
       expect(await durableSetting(localBase, { enabled: true })).toEqual({
-        enabled: true, updatedAt: expect.any(String), unsynced: ["stalled"],
+        enabled: true, updatedAt: expect.any(String), unsynced: ["stalled"], threadsAsTabs: true
       });
       expect(performance.now() - start).toBeLessThan(5_000);
       expect(stalled.requests.map(({ method }) => method)).toEqual(["PUT"]);
       expect(await durableSetting(localBase, undefined, "", "https://example.test"))
-        .toEqual({ enabled: true, updatedAt: expect.any(String) });
+        .toEqual({ enabled: true, updatedAt: expect.any(String), threadsAsTabs: true });
     } finally {
       removeGateway("stalled");
       stalled.close();
@@ -612,12 +612,12 @@ describe("desktop relay: chat relay", () => {
     vi.setSystemTime(new Date("2030-06-01T14:00:00.000Z"));
     try {
       await durableSetting(localBase, { enabled: true, updatedAt: "2030-06-01T13:59:00.000Z" });
-      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T13:59:00.000Z" });
+      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T13:59:00.000Z", threadsAsTabs: true });
       await durableSetting(remoteBase, { enabled: false, updatedAt: "2030-06-01T14:00:01.000Z" });
       vi.setSystemTime(new Date("2030-06-01T14:00:59.000Z"));
-      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T13:59:00.000Z" });
+      expect(await durableSetting(localBase)).toEqual({ enabled: true, updatedAt: "2030-06-01T13:59:00.000Z", threadsAsTabs: true });
       vi.setSystemTime(new Date("2030-06-01T14:01:00.000Z"));
-      expect(await durableSetting(localBase)).toEqual({ enabled: false, updatedAt: "2030-06-01T14:00:01.000Z" });
+      expect(await durableSetting(localBase)).toEqual({ enabled: false, updatedAt: "2030-06-01T14:00:01.000Z", threadsAsTabs: true });
     } finally {
       vi.useRealTimers();
     }
@@ -640,11 +640,44 @@ describe("desktop relay: chat relay", () => {
       pendingPush?.writeHead(503).end();
       const saved = await push;
       pendingRead?.writeHead(503).end();
-      expect(await reconcile).toMatchObject({ enabled: false, unsynced: ["overlap"] });
+      expect(await reconcile).toMatchObject({ enabled: false, unsynced: ["overlap"], threadsAsTabs: true });
       expect(saved).toMatchObject({ enabled: false, unsynced: ["overlap"] });
     } finally {
       removeGateway("overlap");
       remote.close();
+    }
+  });
+
+  it("syncs only enabled and updatedAt, and keeps the saved threadsAsTabs", async () => {
+    const theirs = { enabled: false, updatedAt: "2030-06-01T14:31:00.000Z", threadsAsTabs: true };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2030-06-01T14:30:00.000Z"));
+    const peer = await startFakeGateway((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(theirs));
+    });
+    saveGateway({ name: "tabs", url: peer.url });
+    const sent = () => peer.requests.filter(({ method }) => method === "PUT").map(({ body }) => JSON.parse(body));
+    try {
+      await durableSetting(localBase, { threadsAsTabs: false });
+      expect(peer.requests).toEqual([]);
+      // The push of a change, with a value that a PUT with `enabled` ignores.
+      expect(await durableSetting(localBase, { enabled: true, threadsAsTabs: true })).toMatchObject({ threadsAsTabs: false });
+      expect(sent()).toEqual([{ enabled: true, updatedAt: expect.any(String) }]);
+      // A newer remote change, with a value that the reconcile does not read.
+      expect(await durableSetting(localBase)).toEqual({ ...theirs, threadsAsTabs: false });
+      // An older remote setting: the reconcile sends the local one back.
+      theirs.updatedAt = "2030-06-01T14:00:00.000Z";
+      vi.setSystemTime(new Date("2030-06-01T14:32:00.000Z"));
+      await durableSetting(localBase);
+      expect(sent().at(-1)).toEqual({ enabled: false, updatedAt: "2030-06-01T14:31:00.000Z" });
+    } finally {
+      removeGateway("tabs");
+      peer.close();
+      vi.useRealTimers();
+      // A save without a timestamp takes the real time, so no later test meets a setting from 2030.
+      await durableSetting(localBase, { threadsAsTabs: true });
+      await durableSetting(localBase, { enabled: false });
     }
   });
 

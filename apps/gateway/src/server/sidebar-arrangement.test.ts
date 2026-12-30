@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
@@ -120,3 +122,91 @@ it("moves nothing when a thread or a room gets a new reply", async () => {
     await gateway.close();
   }
 }, 30_000);
+
+it("keeps the places of the threads of a linked gateway until that gateway says they are gone", async () => {
+  type State = "list" | "old" | "off" | "unlisted" | "noParent" | "noRooms" | "closed" | "down";
+  let state: State = "list";
+  const item = (id: string, place: object) => ({ id, ...place, title: id, lastActivityAt: 7, unread: false, working: false });
+  const threads = [item("t1", { agentId: "clay" }), item("t2", { roomId: "barn" })];
+  const clay = { running: false, lastResponseAt: 0, excerpt: "" };
+  const activity: Record<Exclude<State, "down">, object> = {
+    list: { agents: { clay }, threads },
+    old: { agents: { clay } },
+    off: { agents: {} },
+    unlisted: { agents: {}, threads: [] },
+    // The threads are in the answer, but their agent and room are not listed.
+    noParent: { agents: {}, threads },
+    noRooms: { agents: {}, threads },
+    closed: { agents: { clay }, threads: [] },
+  };
+  const paths: string[] = [];
+  const peer = createServer((request, response) => {
+    paths.push(request.url!);
+    const path = request.url!.split("?")[0];
+    const body = state === "down" || (state === "noRooms" && path === "/api/rooms") ? undefined : path === "/api/agents" ? [{ id: "clay" }]
+      : path === "/api/rooms" ? { items: state === "unlisted" || state === "noParent" ? [] : [{ id: "barn" }] }
+        : path === "/api/me/agent-activity" ? activity[state] : {};
+    response.writeHead(body ? 200 : 503, { "content-type": "application/json" });
+    response.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
+  const gateway = await startDurableTestGateway();
+  const { getRemoteGatewayStore } = await import("../relay/state.js");
+  type Arrangement = { items: string[]; pinned: string[]; groups: { id: string; name: string; items: string[] }[] };
+  const call = async (body?: Arrangement) => {
+    const response = await gateway.request("local", route, body && json("PUT", body));
+    expect(response.status).toBe(200);
+    return response.json() as Promise<Arrangement>;
+  };
+  const agentThread = "thread/studio/agent/clay/t1";
+  const roomThread = "thread/studio/room/barn/t2";
+  const theirs = (keys: string[]) => keys.filter((key) => key.startsWith("thread/"));
+  try {
+    getRemoteGatewayStore().save({ name: "studio", url: "http://127.0.0.1:" + (peer.address() as AddressInfo).port });
+    const first = await call();
+    // New threads are at the top.
+    expect(first.items.slice(0, 2)).toEqual([agentThread, roomThread]);
+    expect(paths).toContain("/api/me/agent-activity?local=1");
+    const arranged = {
+      items: ["agent/pilot", roomThread, "group/bed", agentThread,
+        ...first.items.filter((key) => !key.startsWith("thread/") && key !== "agent/pilot")],
+      pinned: [roomThread],
+      groups: [{ id: "bed", name: "Bed", items: [agentThread] }],
+    };
+    expect(await call(arranged)).toMatchObject(arranged);
+    await gateway.restart();
+    expect(await call()).toMatchObject(arranged);
+    for (const hidden of ["down", "old", "off", "unlisted", "noParent", "noRooms"] as const) {
+      state = hidden;
+      const without = await call();
+      expect(theirs(without.items), hidden).toEqual([]);
+      expect(without.pinned, hidden).toEqual([]);
+      expect(without.groups, hidden).toEqual([{ id: "bed", name: "Bed", items: [] }]);
+      await call(without);
+      state = "list";
+      expect(await call(), hidden).toMatchObject(arranged);
+    }
+    await gateway.setDurableMode("local", false);
+    expect(theirs((await call()).items)).toEqual([]);
+    await gateway.setDurableMode("local", true);
+    expect(await call()).toMatchObject(arranged);
+    // A save only hides the closed threads.
+    state = "closed";
+    await call({ items: ["agent/pilot", "group/bed"], pinned: [], groups: [{ id: "bed", name: "Bed", items: [] }] });
+    state = "list";
+    expect(await call()).toMatchObject({ pinned: [roomThread], groups: arranged.groups });
+    // A read removes them: they come back as new items.
+    state = "closed";
+    expect(theirs((await call()).items)).toEqual([]);
+    state = "list";
+    const again = await call();
+    expect(again.items.slice(0, 2)).toEqual([agentThread, roomThread]);
+    expect(again.pinned).toEqual([]);
+    expect(again.groups).toEqual([{ id: "bed", name: "Bed", items: [] }]);
+  } finally {
+    getRemoteGatewayStore().remove("studio");
+    await gateway.close();
+    peer.closeAllConnections();
+    await new Promise<void>((resolve) => peer.close(() => resolve()));
+  }
+}, 40_000);

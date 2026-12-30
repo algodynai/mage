@@ -241,7 +241,7 @@ it("shows a live thread run, lets only its starter or the owner stop it, and kee
     expect((await get(gateway, "dave", room.path + "/threads")).items[0]).toMatchObject({
       id, working: true, workingAgents: [{ id: "pilot", name: "pilot" }], replyCount: 1,
     });
-    expect((await get(gateway, "alice", "/api/rooms")).items[0]).toMatchObject({ unread: true, working: true });
+    expect((await get(gateway, "alice", "/api/rooms")).items[0]).toMatchObject({ unread: true, working: true, roomWorking: false });
 
     await vi.waitFor(() => expect(nudges(member).at(0)).toEqual({ type: "room_activity" }));
     await member.flush();
@@ -260,6 +260,10 @@ it("shows a live thread run, lets only its starter or the owner stop it, and kee
     await outsider.flush();
     expect(nudges(outsider)).toEqual([]);
     expect(await (await stop("alice")).json()).toEqual({ status: "already_finished" });
+    gateway.script({ tool: "hold_orchard" }, "The pears are ready.");
+    await post(gateway, "bob", room.path + "/messages", { clientSendId: "r2", message: "@pilot Check the orchard." });
+    await vi.waitFor(() => expect(tool.executions()).toBe(2));
+    expect((await get(gateway, "alice", "/api/rooms")).items[0]).toMatchObject({ working: true, roomWorking: true });
   } finally {
     release.resolve();
     await gateway.close();

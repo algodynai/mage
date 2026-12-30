@@ -4,6 +4,17 @@ import path from "node:path";
 
 export type HomeLock = { release(): void };
 
+const kept: Database.Database[] = [];
+let keep = false;
+
+/**
+ * For a restart in the same process: the shutdown steps then leave each lock held, until the process replaces
+ * itself or ends.
+ */
+export function keepHomeLocks(): void {
+  keep = true;
+}
+
 /** SQLite holds the OS lock until this connection closes or the process dies. */
 export function acquireHomeLock(home: string): HomeLock {
   fs.mkdirSync(home, { recursive: true });
@@ -28,5 +39,9 @@ export function acquireHomeLock(home: string): HomeLock {
     lock.close();
     throw error;
   }
-  return { release: () => { if (lock.open) lock.close(); } };
+  return { release: () => {
+    // The reference keeps the connection, and so the lock, from the garbage collector.
+    if (keep) kept.push(lock);
+    else if (lock.open) lock.close();
+  } };
 }

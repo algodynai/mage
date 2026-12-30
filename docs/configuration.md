@@ -275,6 +275,12 @@ Provider SDKs and `$env:OPENROUTER_API_KEY` config references can resolve that v
 
 Never commit `.env`, `auth.json`, agent credentials, bot tokens, or webhook secrets. `$secret:` support was removed; use `$env:`.
 
+## Updates from the UI
+
+| Key | Type | Meaning |
+|---|---|---|
+| `selfUpdate` | boolean | `true` lets a superadmin of a multi-user gateway update it from its settings. Missing or `false`: the host manages updates. See [update from the UI](self-hosting.md#update-from-the-ui). |
+
 ## Root configuration reference
 
 Core `mage.json` fields:

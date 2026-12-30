@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// First, so that it holds the environment from before any `.env` value.
+import { startEnv } from "../update/start-env.js";
 import { Command } from "commander";
 import {
   spawn,
@@ -10,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { once } from "node:events";
 import {
   readEnv,
   resolveBindHost,
@@ -449,6 +452,8 @@ process.on("unhandledRejection", (reason) => {
 async function registerGatewayCommands(program: Command): Promise<void> {
   const { startGatewayCommand } = await import("./gateway.js");
   const { registerGatewayServiceCommands } = await import("./service.js");
+  const { keepHomeLocks } = await import("../durable-mode/home-lock.js");
+  const { restartGateway, setGatewayRestart, stopGatewayUpdate } = await import("../update/restart.js");
 
   const gatewayCmd = program
     .command("gateway")
@@ -483,12 +488,11 @@ async function registerGatewayCommands(program: Command): Promise<void> {
         logError("Failed to start gateway", error);
       });
 
-      const shutdown = () => {
-        if (shuttingDown) return;
-        shuttingDown = true;
+      const shutdownSteps = (exit: (code: number) => void) => {
         console.log("\nShutting down...");
-        void runShutdown([
+        return runShutdown([
           ["startup", () => startup],
+          ["stopGatewayUpdate", () => stopGatewayUpdate()],
           ["shutdownServer", () => gateway?.shutdownServer()],
           ["stopDreamTimers", async () => {
             (await import("../dream/service.js")).stopDreamTimers();
@@ -512,9 +516,32 @@ async function registerGatewayCommands(program: Command): Promise<void> {
           ["closeDurableHosts", () => gateway?.closeDurableHosts()],
         ], {
           logError: (message, error) => logError(message, error),
-          exit: (code) => process.exit(startupFailed ? 1 : code),
+          exit,
         });
       };
+      const shutdown = () => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        void shutdownSteps((code) => process.exit(startupFailed ? 1 : code));
+      };
+      setGatewayRestart((swap) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        // No second gateway may start during the swap.
+        keepHomeLocks();
+        void restartGateway({
+          shutdown: shutdownSteps,
+          swap: async () => {
+            // The old preview must end first, or it stays as a child that the new process does not know.
+            if (webProcess && webProcess.exitCode === null && webProcess.signalCode === null) {
+              await Promise.race([once(webProcess, "exit"), new Promise((resolve) => setTimeout(resolve, 3000))]);
+            }
+            await swap();
+          },
+          env: startEnv,
+          log: (message, error) => logError(message, error),
+        });
+      });
 
       process.on("SIGTERM", shutdown);
       process.on("SIGINT", shutdown);

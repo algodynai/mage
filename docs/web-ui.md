@@ -144,7 +144,7 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 Press **Stop** to interrupt a reply. Any text already streamed stays in the
 chat, marked **Stopped**, and is still there after you reload the page.
 
-With Natural conversations on, the sidebar is one list of agents, rooms and groups. You put it in your order, and new messages move no row. New agents and rooms come in at the top. **New** adds an agent, a room or a group.
+With Natural conversations on, the sidebar is one list of agents, rooms and groups. You put it in your order, and new messages move no row. New agents and rooms come in at the top. **New** adds an agent, a room or a group, and a thread with [Show threads as tabs](#show-threads-as-tabs) off.
 
 - **Move:** drag a row, a group heading or a pinned tile with the mouse. On a touch screen, hold the item for a moment, then move your finger. You can also press Option+↑/↓, or use **Move up** and **Move down** in the row menu.
 - **Menu:** right click a row, a group heading or a pinned tile. On a touch screen, hold the item and release without a move. With a mouse, **⋯** also shows on the row.
@@ -156,7 +156,7 @@ With Natural conversations on, the sidebar is one list of agents, rooms and grou
 
 A click on a group heading or on a pinned group opens `/groups/<groupId>`. The page shows all items of the group in their sidebar order, with the pinned ones. Each row shows what the item is, its last message, the unread dot, and the time or **Working**. A click opens the same place as a click in the sidebar. A group of another person and a deleted group both show "This group is gone". The page needs Natural conversations.
 
-**Add** has the entries of the **New** menu, so a new agent or room goes to the top of this group. **New agent** shows only if you can create agents. Under **Move to this group**, find an item of your sidebar and click it. It goes to the top of the group, out of its old group and out of the pins. **Ungroup** on the open page takes you to the first item of the group, or to the home page. On a phone, the button at the left of the header opens the list.
+**Add** has the entries of the **New** menu, so a new agent, room or [thread](#show-threads-as-tabs) goes to the top of this group. **New agent** shows only if you can create agents. Under **Move to this group**, find an item of your sidebar and click it. It goes to the top of the group, out of its old group and out of the pins. **Ungroup** on the open page takes you to the first item of the group, or to the home page. On a phone, the button at the left of the header opens the list.
 
 The gateway saves the order for each person, so it is the same on all your devices.
 
@@ -172,10 +172,14 @@ A click opens `/items/<extension>/<type>/<id>`: the page of the item in the main
 
 With the setting off, each open thread of an agent or a room is its own item in the sidebar:
 
+- **New thread** is the first entry of **New** and of **Add** on a group page. It asks for an agent with continuous sessions or a room. With more than 6 of them, a field searches by name. **New thread** is also first in the row menu of an agent or a room, at the foot of the **Threads** menu and, on the desktop, next to **Threads** in the header.
+- The thread is created at once and opens, and the composer has the focus, except on a phone. Its row is **New thread** until the first message names it. It is at the top of the list, or first in the group from **Add**.
+- **Rename** in the row menu of a thread edits its name in the row, with at most 80 characters. A **Can chat** member of a room has no **Rename** on its threads. An admin who views the app as another person has no **New thread** and no **Rename**.
+
 - A thread row shows the avatar of its agent, or a thread icon for a room, then the title and the time or the unread dot. A spinner shows while it works. Point at the row to see the agent or room, the linked gateway and the last message.
 - You move, group and pin a thread like an agent or a room. A pinned thread has a small thread badge. The group page shows with whom or in which room it is, and its last message.
 - An agent row and a room row show only the state of Main or of the room itself. A click on an agent opens Main.
-- The agent, room and thread pages have no tab bar. A thread header shows its agent or room, which you click to open it, then the title. The **Threads** button in the header of an agent or a room lists open threads under **In the sidebar** and closed ones under **Closed**. It also has search, **New thread**, and delete for closed agent threads. The gateway deletes only closed threads.
+- The agent, room and thread pages have no tab bar. A thread header shows its agent or room, which you click to open it, then the title. The **Threads** button in the header of an agent or a room lists open threads under **In the sidebar** and closed ones under **Closed**. It also has search, **New thread** (which creates the thread at once), and delete for closed agent threads. The gateway deletes only closed threads.
 - **Close thread** is the last entry of the row menu of a thread, and a button at the right in the header of an open thread. A closed thread leaves the sidebar. If you reopen it from the **Threads** menu, it is a new item at the top. After a close of the thread on screen, the page shows its agent or room.
 - A message after the close has **Undo**, which puts the thread back at its old place, in its group and in the pins. The message stays for 6 seconds, and longer while the pointer or the focus is on it. Command or Control + Z does the same, except in a field with text. An agent thread without a message is deleted on close, so its message has no **Undo**.
 - A thread that still works does not close, and a message says whom to stop. An admin who views the app as another person cannot close a thread.
@@ -407,7 +411,7 @@ Mention a room agent in the composer to request a reply. Agents can mention each
 
 #### Room threads
 
-With **Show threads as tabs** off, a room has no thread bar, and you close a thread from its sidebar row or its header ([see above](#show-threads-as-tabs)). The rest of this part applies to both layouts.
+With **Show threads as tabs** off, a room has no thread bar, and you start and close a thread from the sidebar or its header, and rename it in its sidebar row ([see above](#show-threads-as-tabs)). The rest of this part applies to both layouts.
 
 A bar under the room header holds the **Room** tab, one tab per open thread, **+** and a **Threads** menu. Every member sees every thread. **+** opens a Draft tab, and the first message creates the thread. **Reply in thread**, in the action row under any room message (a person's or an agent's), opens a thread from that message. The thread shows the source message, muted, above its feed. A message that already has a thread offers no second one. Once the thread has replies, a link under the source message shows who replied, the reply count, and either who is working or the time of the last reply. It opens the thread, and reopens a closed one.
 

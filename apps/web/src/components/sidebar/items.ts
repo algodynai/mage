@@ -34,10 +34,14 @@ export type SidebarItem = {
   readonly selected: boolean;
   /** The end of a run: the spinner fades out, then the line and the dot come in. */
   readonly phase?: "closing" | "released";
+  /** The action at the top of its menu, with a line below it. */
+  readonly first?: SidebarAction;
   readonly actions?: SidebarAction[];
   rename?: (name: string) => void;
   /** The label of the name field. "Room name" when it is absent. */
   readonly renameLabel?: string;
+  /** The longest name. 200 characters when it is absent. */
+  readonly nameLimit?: number;
   onClick?: (event: MouseEvent) => void;
   /** The pointer or the focus is on the row. `now` is false for a pointer that can pass by. */
   onIntent?: (now: boolean) => void;
@@ -56,8 +60,14 @@ export type SidebarEntry = {
   run?: () => void;
   /** A question with its answers, under a title. An entry with them has no `href` and no `run`. */
   title?: string;
-  choices?: { label: string; href: string }[];
+  /** The placeholder of a field that filters the choices by name. No field without it. */
+  search?: string;
+  /** Read at the click, so a getter gives the choices of that moment. */
+  choices?: SidebarChoice[];
 };
+
+/** A choice opens `href`, or else it calls `run`. */
+export type SidebarChoice = { label: string; face?: SidebarFace; gateway?: string; href?: string; run?: () => void };
 
 /** The items of one kind. */
 export type SidebarSource = {

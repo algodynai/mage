@@ -11,6 +11,7 @@ import { threadsInSidebar } from "../../lib/thread-items";
 import { roomLogUnread, roomUnread, type Screen } from "../../lib/unread";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import type { SidebarItem, SidebarSourceFactory } from "./items";
+import { newThreadAction, useNewThread } from "./new-thread";
 
 const LazyNewRoomDialog = lazy(async () => ({ default: (await import("../NewRoomDialog")).NewRoomDialog }));
 
@@ -24,6 +25,7 @@ export function roomSource(props: {
 }): SidebarSourceFactory {
   return (host) => {
     const navigate = useNavigate();
+    const newThread = useNewThread(props.onSelect);
     watchSidebarRooms(() => props.visible);
     const rooms = () => new Map(sidebarRooms().map((room) => [roomPinKey(room), room]));
     /** The open New room dialog, and the group that the room goes to. */
@@ -95,6 +97,9 @@ export function roomSource(props: {
         get status() { return working() ? ", an agent is working" : undefined; },
         get selected() { return props.selectedPath === roomHref(room()) && !(apart() && props.screen.thread); },
         get rename() { return room().role === "owner" ? (name: string) => void rename(room(), name) : undefined; },
+        get first() {
+          return apart() ? newThreadAction(() => newThread({ roomId: room().id, gateway: room().gateway })) : undefined;
+        },
         get actions() {
           if (room().role !== "owner") return undefined;
           return [

@@ -5,6 +5,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import App from "./App";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
+import { seedRestoredDrafts } from "./lib/desktop-update";
 
 let root: HTMLElement;
 const pilot = { id: "pilot", name: "Pilot", durable: true };
@@ -148,11 +149,11 @@ it("does not mark the header of an agent as working for a run in one of its thre
   expect(page.queryByText("Pilot is working")).toBeNull();
 });
 
-it("shows a draft with the title New thread, and the owner link leaves it", async () => {
+it("shows a restored draft with the title New thread, and the owner link leaves it", async () => {
   routes();
+  // A desktop update keeps unsent text for the reload.
+  seedRestoredDrafts({ "chat:pilot:main:draft": "Half a question" });
   const page = open("/chat/pilot");
-  fireEvent.click(await page.findByRole("button", { name: "Threads" }));
-  fireEvent.click(await page.findByRole("menuitem", { name: "New thread" }));
   await page.findByRole("heading", { name: "New thread" });
   fireEvent.click(header(page as never, "New thread").getByRole("link", { name: "Pilot" }));
   await waitFor(() => expect(page.queryByRole("heading", { name: "New thread" })).toBeNull());

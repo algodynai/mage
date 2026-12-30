@@ -13,9 +13,10 @@ import { sidebarArrangement } from "../../lib/sidebar-arrangement";
 import { threadsInSidebar } from "../../lib/thread-items";
 import { conversationUnread, roomConversationUnread, type Screen } from "../../lib/unread";
 import { AgentAvatarFill } from "../AgentAvatarFill";
-import { closeThreadWithUndo, seenThreads, threadKey, type ThreadTarget } from "../chat/thread-actions";
+import { closeThreadWithUndo, renameThread, seenThreads, threadKey, type ThreadTarget } from "../chat/thread-actions";
 import { impersonationStatus } from "../ImpersonationBanner";
-import type { SidebarItem, SidebarSourceFactory } from "./items";
+import type { SidebarChoice, SidebarItem, SidebarSourceFactory } from "./items";
+import { useNewThread } from "./new-thread";
 
 const prefix = "thread/";
 
@@ -28,6 +29,7 @@ export function threadSource(props: {
   onSelect?: () => void;
 }): SidebarSourceFactory {
   return (host) => {
+    const newThread = useNewThread(props.onSelect);
     const agents = createMemo(() => new Map((watchCached<Agent[]>(agentsKey) ?? []).map((agent) => [agent.id, agent])));
     const rooms = createMemo(() => new Map(sidebarRooms().map((room) => [JSON.stringify([room.gateway, room.id]), room])));
     /** The agent or room of a thread. A thread shows only while it is in its list. */
@@ -68,6 +70,22 @@ export function threadSource(props: {
       });
     });
 
+    /** The agents and rooms that take a new thread, in the order of their list. */
+    const takers = (group?: string): SidebarChoice[] => impersonationStatus()?.active ? [] : [
+      ...(watchCached<Agent[]>(agentsKey) ?? []).filter((agent) => agent.durable && threadsInSidebar(agent.gateway))
+        .map((agent) => ({
+          label: agent.name, gateway: agent.gateway,
+          face: { avatar: () => <AgentAvatarFill avatar={agent.avatar} agentId={agent.id} draggable={false} /> },
+          run: () => newThread({ agentId: agent.id, gateway: agent.gateway }, group),
+        })),
+      ...sidebarRooms().filter((room) => threadsInSidebar(room.gateway)).map((room) => ({
+        label: room.name, gateway: room.gateway, face: "hash" as const,
+        run: () => newThread({ roomId: room.id, gateway: room.gateway }, group),
+      })),
+    ];
+    // The entry changes only when it comes or goes: a new one would take the focus out of an open menu.
+    const offered = createMemo(() => takers().length > 0);
+
     const owner = getOwner();
     const items = new Map<string, SidebarItem>();
 
@@ -85,16 +103,18 @@ export function threadSource(props: {
         && (agentId !== undefined ? props.screen.agentId === agentId : props.screen.roomId === first.roomId);
       const unread = () => !selected() && (agentId !== undefined
         ? conversationUnread(agentId, id) : roomConversationUnread(room()!, id));
+      const target = (): ThreadTarget => agentId !== undefined
+        ? { id, gateway: first.gateway, agentId, agentName: ownerName() }
+        : { id, gateway: first.gateway, roomId: first.roomId! };
+      // A member who can only chat cannot rename a room thread, and the gateway refuses an admin who views as another person.
+      const renames = () => !impersonationStatus()?.active && room()?.role !== "read";
       async function close() {
-        const target: ThreadTarget = agentId !== undefined
-          ? { id, gateway: first.gateway, agentId, agentName: ownerName() }
-          : { id, gateway: first.gateway, roomId: first.roomId! };
         // The focus goes to the next row, or to the one before the last.
         const keys = [...host.root().querySelectorAll<HTMLElement>("[data-key]")].map((row) => row.dataset.key!);
         const at = keys.indexOf(key);
         const neighbour = keys[at + 1] ?? keys[at - 1];
         host.dismissMenu();
-        if (await closeThreadWithUndo(target) && neighbour) host.focus(neighbour);
+        if (await closeThreadWithUndo(target()) && neighbour) host.focus(neighbour);
       }
       const avatar = () => <AgentAvatarFill avatar={holder().agent?.avatar} agentId={agentId!} draggable={false} />;
       return {
@@ -120,6 +140,9 @@ export function threadSource(props: {
             + (thread().working ? ", Working" : "");
         },
         get tooltip() { return [about(), thread().gateway, preview()].filter(Boolean).join(" · "); },
+        get rename() { return renames() ? (name: string) => void renameThread(target(), name) : undefined; },
+        renameLabel: "Thread name",
+        nameLimit: 80,
         // The gateway refuses a close while an admin views the app as another person.
         get actions() {
           return impersonationStatus()?.active ? undefined
@@ -132,6 +155,11 @@ export function threadSource(props: {
 
     return {
       keys: () => [...listed().keys()],
+      entries: (group) => offered() ? [{
+        label: "New thread", icon: "message-square-plus", order: 0, title: "New thread with",
+        get search() { return takers().length > 6 ? "Find an agent or room" : undefined; },
+        get choices() { return takers(group); },
+      }] : [],
       heldBack: (key) => key.startsWith(prefix) && !threadsAsItems() ? "Only threads here, shown as tabs" : undefined,
       item: (key) => {
         const known = items.get(key);

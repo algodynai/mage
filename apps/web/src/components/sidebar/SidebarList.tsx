@@ -2,7 +2,7 @@
  * The one list of the sidebar: pins, the New row, then items and groups in the order of the arrangement.
  * It works on items and groups only. A source owns what is special to its kind.
  */
-import { A, useLocation, useNavigate } from "@solidjs/router";
+import { A, useIsRouting, useLocation, useNavigate } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { peekCached, putCached } from "../../api/cache";
 import { addGroup, groupKey, move, orderedGroups, pin, renameGroup, step, ungroup, unpin, type Arrangement, type ArrangementGroup, type List, type View } from "../../lib/arrangement";
@@ -66,6 +66,7 @@ export function SidebarList(props: {
   dismissMenu: () => void;
 }) {
   const location = useLocation();
+  const routing = useIsRouting();
   const navigate = useNavigate();
   const pageOpen = (id: string) => stripBase(location.pathname) === groupHref(id);
   let root!: HTMLElement;
@@ -736,6 +737,7 @@ export function SidebarList(props: {
     const current = () => pinned().has(key) ? undefined : holder().get(key);
     return (
       <Show when={choosing()} fallback={<>
+        <Show when={menu.item.first}>{(first) => <>{action(first().label, first().icon, first().run)}{separator()}</>}</Show>
         {pinAction(key)}
         <button type="button" class="session-action" disabled={!ready()} onClick={(event) => {
           event.stopPropagation();
@@ -832,11 +834,15 @@ export function SidebarList(props: {
   /**
    * Only the item says if it is selected. `A` of the router marks each link to the open path, whatever its
    * query, and a thread has the path of its agent or room. This effect runs after the one of `A`.
+   * A row that comes while a page change waits for its data does not hear of it, so the end of the wait
+   * runs this again. A new thread has such a row.
    */
   function markSelected(link: HTMLAnchorElement, item: SidebarItem) {
     createEffect(() => {
       void location.pathname;
       void location.search;
+      void routing();
+      link.classList.toggle("active", item.selected);
       if (item.selected) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     });
@@ -864,7 +870,7 @@ export function SidebarList(props: {
         }}
         onContextMenu={(event) => contextMenu(event, openMenu)}>
         <Show when={tile || !item.replacement} fallback={untrack(() => item.replacement!())}>
-          <Show when={renamingItem() !== key} fallback={renameField(item, twoLines)}>
+          <Show when={renamingItem() !== key} fallback={untrack(() => renameField(item, twoLines))}>
           <A href={item.href} draggable={false} activeClass="route-active" ref={(link: HTMLAnchorElement) => markSelected(link, item)}
             class={"session-row " + (twoLines ? "durable-agent-link" : "durable-room-link")}
             classList={{ active: item.selected }}
@@ -921,7 +927,7 @@ export function SidebarList(props: {
       <div class={"session-row " + (twoLines ? "durable-agent-link" : "durable-room-link")} classList={{ active: item.selected }}>
         {renderFace(item)}
         <span class="durable-room-line">
-          <input class="durable-group-rename" type="text" aria-label={item.renameLabel ?? "Room name"} maxLength={200}
+          <input class="durable-group-rename" type="text" aria-label={item.renameLabel ?? "Room name"} maxLength={item.nameLimit ?? 200}
             autocomplete="off" spellcheck={false} value={original}
             ref={(input) => queueMicrotask(() => { input.focus(); input.select(); })}
             onKeyDown={(event) => {

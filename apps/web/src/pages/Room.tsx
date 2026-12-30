@@ -27,7 +27,7 @@ import { RoomThreadFork, RoomThreadLink } from "../components/rooms/RoomThreadPa
 import { roomThreadApi } from "../components/rooms/room-threads";
 import { CloseThreadButton } from "../components/chat/CloseThreadButton";
 import { createDurableThreads, DurableThreadTabs, HeaderThreadsMenu } from "../components/chat/DurableThreadTabs";
-import { onThreadChange } from "../components/chat/thread-actions";
+import { onThreadChange, takeStartedThread } from "../components/chat/thread-actions";
 import { ThreadCrumb } from "../components/chat/ThreadCrumb";
 import { threadsInSidebar } from "../lib/thread-items";
 import { impersonationStatus } from "../components/ImpersonationBanner";
@@ -476,7 +476,7 @@ function RoomView(props: { room: RoomRef }) {
           }</Show>
         </Show>
         <div class="chat-toolbar-tools room-toolbar-tools">
-          <Show when={threadsApart() && !threadCrumb()}><HeaderThreadsMenu threads={barThreads} /></Show>
+          <Show when={threadsApart() && !threadCrumb()}><HeaderThreadsMenu threads={barThreads} owner={{ roomId: room.id, gateway: room.gateway }} /></Show>
           <Tooltip label={facesLabel()} placement="bottom">
             <button ref={roomButton} type="button" class="room-faces-button"
               aria-label={requester().multiUser ? "Room: people, agents and files" : "Room: agents and files"}
@@ -525,6 +525,7 @@ function RoomView(props: { room: RoomRef }) {
             const threadId = untrack(() => { const current = pane(); return current === "room" || current === "draft" ? undefined : current; });
             const paneName = untrack(pane);
             const scope: RoomScope = { ...room, threadId };
+            const justStarted = !!threadId && untrack(() => takeStartedThread(threadId) && !isPhone());
             const feedKey = `room-feed:${JSON.stringify([room.gateway, room.id, threadId])}`;
             const draft = unsent.get(paneName) ?? newDraft();
             unsent.set(paneName, draft);
@@ -850,6 +851,7 @@ function RoomView(props: { room: RoomRef }) {
               </div>
               <Show when={!context().archived} fallback={archivedNotice(context())}>
               <RoomComposer agents={profiles()} hasAgents={context().hasAgents} roomName={context().name} files={draft.files} draft={draft.text} drop={drop} registerInsert={(insert) => { insertMention = insert; }}
+                focus={justStarted}
                 workingAgentIds={feed.roomStatus().roomRuns?.map(({ agentId }) => agentId)}
                 registerReply={(reply) => { replyToAgent = reply; }}
                 placeholder={threadId ? "Reply in thread…" : undefined}

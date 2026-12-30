@@ -296,15 +296,16 @@ export async function fetchRoomThreads(room: RoomRef) {
 }
 /** Opens an empty thread, or the thread of a room message. */
 export async function startRoomThread(room: RoomRef, messageId?: string) {
-  return rawRoomThread(await roomRequest<RoomThread>(roomPath(room, "/threads"), json("POST", messageId ? { messageId } : {})), room.gateway);
+  const started = roomRequest<RoomThread>(roomPath(room, "/threads"), json("POST", messageId ? { messageId } : {}));
+  return rawRoomThread(await refreshingActivity(started), room.gateway);
 }
 export async function closeRoomThread(room: RoomRef, { id, generation }: Pick<RoomThread, "id" | "generation">) {
   const closed = roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/close`), json("POST", { generation }));
   return rawRoomThread(await refreshingActivity(closed), room.gateway);
 }
 export async function renameRoomThread(room: RoomRef, id: string, title: string) {
-  const renamed = await rename<RoomThread>(room, "thread", `/threads/${encodeURIComponent(id)}/rename`, json("POST", { title }));
-  return rawRoomThread(renamed, room.gateway);
+  const renamed = rename<RoomThread>(room, "thread", `/threads/${encodeURIComponent(id)}/rename`, json("POST", { title }));
+  return rawRoomThread(await refreshingActivity(renamed), room.gateway);
 }
 export async function reopenRoomThread(room: RoomRef, id: string) {
   const reopened = roomRequest<RoomThread>(roomPath(room, `/threads/${encodeURIComponent(id)}/reopen`), { method: "POST" });

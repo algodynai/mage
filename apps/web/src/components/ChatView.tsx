@@ -39,6 +39,7 @@ import { createArtifactList } from "./chat/artifactList";
 import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
 import { CloseThreadButton } from "./chat/CloseThreadButton";
 import { DurableThreadTabs, HeaderThreadsMenu, createDurableThreads } from "./chat/DurableThreadTabs";
+import { takeStartedThread } from "./chat/thread-actions";
 import { ThreadCrumb } from "./chat/ThreadCrumb";
 import { threadsInSidebar } from "../lib/thread-items";
 import { watchThreadFeed } from "./chat/thread-feed";
@@ -1130,6 +1131,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const [threadPosting, setThreadPosting] = createSignal<ReadonlySet<string>>(new Set());
   const isStreaming = () => !threads.draftActive() && (!!feed()?.live() || sessionStreaming() || threadPosting().has(currentSession()));
   const loading = () => !threads.draftActive() && (feed() ? feed()?.status() === "loading" : sessionLoading());
+  createEffect(() => {
+    const id = threadId();
+    if (id && !loading() && takeStartedThread(id) && !isPhone()) queueMicrotask(() => textareaRef?.focus());
+  });
   const historyLoaded = () => {
     if (threads.draftActive()) return;
     const window = feed();
@@ -2035,7 +2040,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           </Show>
         </div>
       </div>
-        <Show when={threadsApart()}><HeaderThreadsMenu threads={threads} /></Show>
+        <Show when={threadsApart()}><HeaderThreadsMenu threads={threads} owner={{ agentId: params.agentId!, gateway: agent()?.gateway }} /></Show>
       </>}>
         <ThreadCrumb href={`/chat/${encodeURIComponent(params.agentId)}`} name={agent()?.name ?? "Agent"}
           gateway={agent()?.gateway} title={threadCrumb()!} leave={() => void threads.select()}

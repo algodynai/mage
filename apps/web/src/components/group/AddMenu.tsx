@@ -2,7 +2,7 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { positionSidebarMenu } from "../AgentSidebar";
-import { EntryMenu } from "../sidebar/EntryMenu";
+import { EntryMenu, MenuFace } from "../sidebar/EntryMenu";
 import type { SidebarEntry, SidebarItem } from "../sidebar/items";
 import { Icon } from "../ui/Icon";
 
@@ -47,13 +47,6 @@ export function AddMenu(props: { entries: SidebarEntry[]; candidates: Candidate[
     panel.style.top = `${position.top}px`;
   };
 
-  const face = (item: SidebarItem) => {
-    const value = item.face;
-    if (value === "hash") return <span class="group-add-face">#</span>;
-    if ("icon" in value) return <span class="group-add-face"><Icon name={value.icon} aria-hidden="true" /></span>;
-    return <span class="group-add-face session-avatar">{value.avatar()}</span>;
-  };
-
   return (<>
     <button ref={button} type="button" class="group-add" aria-label="Add" aria-haspopup="true" aria-expanded={open()}
       onClick={() => { setQuery(""); setOpen(!open()); }}>
@@ -73,13 +66,13 @@ export function AddMenu(props: { entries: SidebarEntry[]; candidates: Candidate[
             <Show when={props.candidates.length}>
               <hr class="session-menu-separator" />
               <div class="durable-group-menu-label">Move to this group</div>
-              <input type="search" class="group-add-search" aria-label="Find in the sidebar" placeholder="Find in the sidebar"
+              <input type="search" class="menu-search" aria-label="Find in the sidebar" placeholder="Find in the sidebar"
                 autocomplete="off" spellcheck={false} onInput={(event) => setQuery(event.currentTarget.value)} />
               <For each={found()}>{(candidate) => (
                 <button type="button" class="session-action group-add-item"
                   onClick={() => { close(true); props.move(candidate.item); }}>
-                  {face(candidate.item)}
-                  <span class="group-add-name">{candidate.item.name}</span>
+                  <MenuFace face={candidate.item.face} />
+                  <span class="menu-name">{candidate.item.name}</span>
                   <Show when={candidate.group}><span class="group-add-group">{candidate.group}</span></Show>
                 </button>
               )}</For>

@@ -57,8 +57,7 @@
 
 .group-face { --av: 36px; position: relative; display: flex; }
 /* The round avatar gets its look from the sidebar, which is not on a phone page. */
-.group-face .session-avatar,
-.group-add-face.session-avatar {
+.group-face .session-avatar {
   display: inline-grid;
   flex: none;
   place-items: center;
@@ -66,8 +65,7 @@
   border-radius: var(--r-full);
 }
 .group-face .session-avatar { width: 36px; height: 36px; }
-.group-face .session-avatar img,
-.group-add-face.session-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.group-face .session-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .group-face-tile {
   display: grid;
   width: 36px;
@@ -139,26 +137,8 @@
   cursor: pointer;
 }
 .group-add-menu .session-menu-separator { flex: none; }
-.group-add-search {
-  flex: none;
-  box-sizing: border-box;
-  width: 100%;
-  height: 34px;
-  margin-bottom: 4px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r-md);
-  background: var(--field);
-  color: var(--ink);
-  font: 400 14px/20px var(--font);
-}
-.group-add-search:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.group-add-face { --av: 20px; display: grid; flex: none; width: 20px; height: 20px; place-items: center; color: var(--ink-muted); }
-.group-add-face.session-avatar { width: 20px; height: 20px; }
-.group-add-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .group-add-group { max-width: 45%; overflow: hidden; color: var(--ink-faint); font-size: var(--type-xs); line-height: var(--leading-xs); text-overflow: ellipsis; }
 
 @media (max-width: 768px) {
   .session-menu.durable-menu.group-add-menu .session-action { min-height: 44px; }
-  .group-add-search { height: 44px; font-size: 16px; }
 }
